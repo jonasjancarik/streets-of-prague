@@ -18,11 +18,24 @@ impl GroundPicture {
         render(mesh,t,color,up)
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn surface(self,world:&World,p:[[f64;2];3],lift:f64,cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<()>{
-        let Self::Quality{spacing,bytes}=self else{return world.surface_source(p,lift,cut,emit);};
-        let remaining=SOURCE_GROUND_WORK.checked_sub(*work).context("ground render remaining work")?;
-        let n=finish(world,p,lift,spacing,bytes,remaining,cancel,emit)?;*work=work.checked_add(n).context("ground render work overflow")?;Ok(())
+    pub(super) fn surface(self,world:&World,p:[[f64;2];3],lift:f64,cut:&mut Option<crate::terrain_cut::Index>,_cancel:Option<&dyn Fn()->bool>,_work:&mut u64,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<()>{
+        if matches!(self,Self::Quality{..}){return emit(p.map(|p|[p[0],p[1],0.]));}
+        world.surface_source(p,lift,cut,emit)
+
     }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<()>{
+        let Self::Quality{spacing,bytes}=self else{return Ok(());};
+        if input.is_empty(){return Ok(());}
+        let remaining=SOURCE_GROUND_WORK.checked_sub(*work).context("ground render remaining work")?;
+        // Source geometry and its real display upload Vec coexist while emitting.
+        // The existing16MiB mesh ceiling bounds both current+growth allocations;
+        // reserve that exact worst construction band BEFORE the kernel allocates.
+        let bytes=bytes.checked_sub(32*1024*1024).context("ground batch geometry/display overlap")?;
+        let n=finish(world,input,spacing,bytes,remaining,cache,cancel,emit)?;
+        *work=work.checked_add(n).context("ground render work overflow")?;Ok(())
+    }
+
 }
 struct Source<'a> { world:&'a World, sides:Option<crate::steps::Sides<'a>>, cancel:Option<&'a dyn Fn()->bool> }
 impl Source<'_>{fn h(&self,x:f64,y:f64,side:Side)->Result<f64>{ensure!(!self.cancel.is_some_and(|f|f()),"ground render cancelled");let h=self.world.tram_ground(x,y,match side{Side::Label(n)=>Some(n),_=>None});ensure!(h.is_finite(),"ground render authenticated height absent");Ok(h)}}
@@ -44,21 +57,26 @@ fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
     let mut out=Vec::new();out.try_reserve_exact(grouped.len())?;out.extend(grouped.into_iter().map(|(_,b)|b));Ok((out,work))
 }
 #[allow(clippy::too_many_arguments)]
-fn finish(world:&World,mut p:[[f64;2];3],lift:f64,spacing:Spacing,available:usize,work_budget:u64,cancel:Option<&dyn Fn()->bool>,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<u64>{
+fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<u64>{
     spacing.validate()?;ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");
     // Existing shared kernel's128MiB ceiling remains unchanged. This child is
     // additionally capped by the real remaining prepaid Source worker tail.
     let available=available.min(g::Limits::default().bytes);let tile=&world.tiles[0].metadata;
-    let (boxes,grade_work)=grade_boxes(world,available)?;
+    let grade_work=if cache.is_none(){let (boxes,work)=grade_boxes(world,available)?;*cache=Some(boxes);work}else{0};
+    let boxes=cache.as_ref().context("ground page grade context absent")?;
     let mut source=Source{world,sides:crate::steps::Sides::new(world.water_has_labels().then(||tile.terraces.as_deref().unwrap_or(&[])),tile.areas.get("water").map_or(&[],Vec::as_slice)),cancel};
     let outlines=source.sides.as_ref().map_or(0,|s|s.outlines().count());
     let outline_bytes=source.sides.as_ref().map_or(0,|s|s.outlines().map(|(_,p)|std::mem::size_of::<Polygon>()+p.len()*std::mem::size_of::<Vec<[f64;2]>>()+p.iter().map(|r|r.len()*16).sum::<usize>()).sum());
     let held=std::mem::size_of::<Source<'_>>()+boxes.capacity()*32+outline_bytes+outlines*std::mem::size_of::<Polygon>();
     ensure!(held+512<=available,"ground render step input phase");
     let limits=g::Limits{vertices:131_072,indices:786_432,bytes:available-held,work:work_budget.checked_sub(grade_work).context("ground grade remaining work")?.min(g::Limits::default().work)};
-    if cross(p[0],p[1],p[2])<0.{p.swap(1,2);}
-    let mut geometry=g::Geometry::default();geometry.positions.try_reserve_exact(3)?;geometry.indices.try_reserve_exact(3)?;
-    geometry.positions.extend(p.map(|[x,y]|[x,0.,-y]));geometry.indices.extend([0,1,2]);
+    let vertices=input.len().checked_mul(3).context("ground seed vertices")?;
+    ensure!(vertices<=limits.vertices&&vertices<=limits.indices,"ground Source batch seed count");
+    let seed_bytes=vertices.checked_mul(24+std::mem::size_of::<usize>()).context("ground seed bytes")?;
+    ensure!(seed_bytes<=limits.bytes,"ground Source batch seed phase");
+    let mut geometry=g::Geometry::default();geometry.positions.try_reserve_exact(vertices)?;geometry.indices.try_reserve_exact(vertices)?;
+    for t in input{let mut p=t.map(|p|[p[0],p[1]]);if cross(p[0],p[1],p[2])<0.{p.swap(1,2);}
+        let first=geometry.positions.len();geometry.positions.extend(p.map(|[x,y]|[x,0.,-y]));geometry.indices.extend([first,first+1,first+2]);}
     // Source tileWorker ignores fine on a lattice; only a genuine TIN reads it.
     let fine=if world.tin.is_some(){spacing.fine}else{8.};
     let refined=kernel(g::prepare_refined(geometry,g::RefinementSettings{bend:g::BendSettings{fine,flat:spacing.flat,road_boxes:(!boxes.is_empty()).then_some(boxes.as_slice()),has_sides:source.sides.is_some()},afloat:false,raster:None},&mut source,limits))?;
@@ -66,7 +84,7 @@ fn finish(world:&World,mut p:[[f64;2];3],lift:f64,spacing:Spacing,available:usiz
     let mut conformed=kernel(g::conform(refined,sides,tile.r#box,2.,limits))?;
     // Same height-present tail as pack_draped, retaining f64 until the existing
     // renderer handoff. No display Mesh can enter the physical collector.
-    for (i,p) in conformed.prepared.geometry.positions.iter_mut().enumerate(){let side=conformed.sides.as_ref().map_or(Side::False,|s|Side::Label(s[i]));p[1]=source.h(p[0],-p[2],side)?+lift;}
+    for (i,p) in conformed.prepared.geometry.positions.iter_mut().enumerate(){let side=conformed.sides.as_ref().map_or(Side::False,|s|Side::Label(s[i]));p[1]=source.h(p[0],-p[2],side)?;}
     let work=conformed.prepared.work.checked_add(grade_work).and_then(|n|n.checked_add((conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len()) as u64)).context("ground render aggregate work")?;ensure!(work<=work_budget,"ground render aggregate work limit");
     let g=conformed.prepared.geometry;for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}))?;}Ok(work)
 }
