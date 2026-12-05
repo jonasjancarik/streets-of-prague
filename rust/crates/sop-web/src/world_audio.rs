@@ -392,6 +392,7 @@ impl World {
         serde_json::json!({
             "density":{"ready":self.density.is_some(),"error":self.density_error,"cpu_charge":self.density_bytes(),
                 "retained_bytes":self.density.as_ref().map(|d|d.map.retained_bytes()),"samples":self.density.as_ref().map(|d|d.map.sample_count()),
+                "owner":if self.source_density{"SourceJob"}else{"Audio"},"owner_cpu_charge":self.density.as_ref().map_or(0,|d|d.charge.bytes()),
                 "size":self.density.as_ref().and_then(|d|d.map.meta()).map(|m|m.size())},
             "input_error":self.input_error.map(|e|format!("{e:?}")),"spatial_error":self.spatial_error.map(|e|format!("{e:?}")),
             "cached":self.cached.map(|c|serde_json::json!({"actor":c.actor,"busy":c.busy,"road":c.road})),

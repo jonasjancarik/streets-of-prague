@@ -161,14 +161,17 @@ async function observeWorld(page,record){
  if(clear)assert.equal(l.a.foreground.weatherPeak,0,'clear Weather must leave the weather bus silent');else assert(l.a.foreground.weatherPeak>0);
  // One permanent synth loan plus the paid density.
  const s=l.s.audio.synth;assert(s.retained_bytes<=s.cpu_charge&&s.cpu_charge===s.invoice);
- assert(w.density.cpu_charge>=w.density.retained_bytes&&l.s.audio.ledger.total===s.cpu_charge+w.density.cpu_charge,JSON.stringify(l.s.audio.ledger));
+ if(args.includes('--traffic')){
+  assert.equal(w.density.owner,'SourceJob');assert.equal(w.density.cpu_charge,0,'borrowed Footfall must not be double-debited to audio');
+  assert(w.density.owner_cpu_charge>=w.density.retained_bytes&&w.density.owner_cpu_charge===l.s.streaming.footfall.owner.cpu_bytes,'the shared raster must retain its actual SourceJob credit');
+ }else assert(w.density.cpu_charge>=w.density.retained_bytes);
+ assert.equal(l.s.audio.ledger.total,s.cpu_charge+w.density.cpu_charge,JSON.stringify(l.s.audio.ledger));
  // Source passing traffic (with --traffic) on real frames: every actual
  // Traffic agent and nothing else (no detached loose car), known only after
  // the genuine constructors; the nearest four within 60 m rendered by the
  // shared passing DSP into the traffic bus; bikes silent; mute holds it.
  let traffic=null,horns=null;
  if(args.includes('--traffic')){
-  result.source_people_inputs=preflightPeople(root);
   const tb=await both(page);await page.waitForTimeout(1000);
   let tl;for(let n=0;n<10;n++){tl=await both(page);if(tl.s.audio.traffic.sources===tl.s.streaming.traffic?.actors.length)break;await page.waitForTimeout(50);}
   record('traffic-audio-real-frames',tl.s);
@@ -329,6 +332,7 @@ try{
  const first=record('cold',await page.evaluate(()=>__rust.step(1)));if(args.includes('--rapier')){assert(first.streaming.physics?.requested&&first.streaming.physics.r2.original_present,'actual shared Original Hatch Scene absent');assert.equal(first.streaming.physics.r2.pending_contacts,false);}if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
  if(ordinary||args.includes('--owned-van')){assert.equal(first.source_materials.road_transport,backend==='webgl2'?'rgba32uint':'storage');assert.equal(first.source_materials.road_pose_texture_bytes>0,backend==='webgl2');}
  if(args.includes('--traffic')){
+  result.source_people_inputs=preflightPeople(root);
   const c=first.streaming.traffic,p=c?.crowd?.source;
   assert(c?.runtime.initial_complete&&c.arrival?.ready&&p?.initialized&&!p.scatter_pending,'Source people/traffic must finish genuine constructors before first picture');
   assert.equal(p.constructed,2400);assert(c.crowd.ambient===p.wanted&&p.wanted>=40&&p.wanted<=1200,'actual Source demand/room must not be silently clipped');
