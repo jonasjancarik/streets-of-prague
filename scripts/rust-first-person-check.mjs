@@ -476,6 +476,6 @@ export async function checkGroundSpacing({call,shot,profile}) {
   await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',3,start===2?'decrease':'increase');await settled(start);
   await shot('ground-spacing-restored-eye','eye');
   const receipt={fine:start,flat:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return receipt;
 }

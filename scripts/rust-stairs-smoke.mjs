@@ -107,7 +107,7 @@ async function materialSettingsAndRecovery(){
     assert.deepEqual(inputs,original,'close relief changed another quality consumer');assert.deepEqual(frozen(s),held,'surface settings moved body or Source clock');
     await shot('granite-relief-'+(on?'on':'off')+'-eye','eye',-.6);
   }
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');
   s=await call({op:'status'});assert(s.pause_menu.state.open&&s.game.paused);
   await call({op:'gpu_destroy'});const until=Date.now()+90000;
   for(;;){s=await call({op:'status'});if(s.ready&&s.graphics.ready&&!s.graphics.initializing&&s.graphics.generation>generation&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'bounded same-source granite recovery');await sleep(30);}

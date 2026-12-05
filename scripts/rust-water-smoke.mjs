@@ -125,7 +125,7 @@ const trace=[],captures=[],runs=[],surfaceChecks=[],paths=[];
   assert.equal(state.generation,before.generation);assert.equal(state.settings.graphics.whole_preset_ready,false);
   assert.deepEqual({clock:state.progress.clock,elapsed:state.game.elapsed,walker:state.game.walker,car:state.game.car},held,'surface controls advanced the held scene');
   materialSettings.steps.push({restore,controls:state.settings.graphics.material_controls,generation:state.generation});
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return call({op:'pause',value:true});
  }
  // The same ordinary pause/settings page, same actual Source scene and device.
