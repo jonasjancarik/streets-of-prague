@@ -6,14 +6,25 @@
 //! The CPU picture belongs to the application and survives GPU loss: a
 //! recovered renderer rebuilds its road masks from it on the next frame.
 //!
-//! Ownership: every retained CPU byte (current + candidate picture, key table,
-//! nearby-tile scratch, the two bounded error lines and this struct) is paid
-//! by one TemporaryCpu loan from the Source tile cache BEFORE anything is
-//! allocated, and that loan is dropped after the storage (last field). The
-//! renderer's minimap buffers/masks are prepaid in the Source actor GPU
-//! admission (`source::State::charge_actor_gpu`) before the renderer exists.
+//! Ownership, all from the SAME Source tile cache and always BEFORE the
+//! storage exists (each loan is dropped only after the storage it pays for):
+//! - header (this struct incl. the shared State header, the nearby-tile
+//!   scratch and the two bounded error lines): one loan for the Minimap's
+//!   life (`charge`, last field);
+//! - accepted picture: its exact segments, held by the shared State with its
+//!   own loan, replaced (old freed, then returned) when a newer one is
+//!   accepted and freed on a scene reset;
+//! - candidate (tagged staging picture + street-key table): a phase loan
+//!   only inside one admitted rebuild, returned before `update` returns.
+//!   While a required tile job holds the cache, that loan is refused and the
+//!   rebuild is deferred to the next look: the accepted map and arrow stay
+//!   live, physics and streaming never wait for the minimap.
+//!
+//! The renderer's minimap buffers/masks plus one Queue staging of its
+//! segment buffers are prepaid in the Source presentation GPU admission
+//! (`source::State::charge_presentation_gpu`) before the renderer exists.
 use anyhow::{Context, Result, ensure};
-use sop_app::minimap::{Actor, KnownRoads, State};
+use sop_app::minimap::{Actor, KnownRoads, Rebuild, State};
 use sop_render::minimap::{Frame, Layer, Segment};
 use sop_world::{
     streaming::{Cache, Coverage, NearbyTiles, TemporaryCpu},
@@ -76,26 +87,37 @@ impl Line {
     }
 }
 
+type Picture = State<Segment, TemporaryCpu>;
 pub struct Minimap {
-    state: State<Segment>,
+    state: Picture,
     nearby: NearbyTiles,
     error: Line,
     draw_error: Line,
-    /// Same-cache loan for everything above; declared last so it is released
-    /// only after the storage it pays for has been freed.
+    /// Same-cache loan for the header storage above; declared last so it is
+    /// released only after that storage has been freed. The accepted
+    /// picture's loan lives inside `state`, next to the picture.
     charge: TemporaryCpu,
 }
 impl Minimap {
-    /// Exactly what a Minimap retains (checked arithmetic, no allocation).
+    /// What a Minimap retains for its whole life (checked, no allocation):
+    /// this struct (which contains the shared State header), the nearby-tile
+    /// scratch and the two bounded error lines.
     pub fn retained_bytes_bound() -> Result<usize> {
-        State::<Segment>::retained_bytes_bound()?
-            .checked_add(NearbyTiles::retained_bytes_bound(NEARBY)?)
-            .and_then(|n| n.checked_add(2 * ERROR_BYTES))
+        NearbyTiles::retained_bytes_bound(NEARBY)?
+            .checked_add(2 * ERROR_BYTES)
             .and_then(|n| n.checked_add(std::mem::size_of::<Self>()))
             .context("browser minimap invoice overflow")
     }
-    /// Pays the whole invoice from the Source cache first; a refusal is an
-    /// admission error for the caller, never a hidden map or a smaller one.
+    /// The phase loan of one rebuild and the largest accepted picture, for
+    /// the admission ledger (no allocation).
+    pub fn candidate_bytes_bound() -> Result<usize> {
+        Picture::candidate_bytes_bound()
+    }
+    pub fn picture_bytes_bound() -> Result<usize> {
+        Picture::picture_bytes_bound()
+    }
+    /// Pays the header from the Source cache first; a refusal is an admission
+    /// error for the caller, never a hidden map or a smaller one.
     pub fn new(cache: &Cache<PreparedTile>) -> Result<Self> {
         let bound = Self::retained_bytes_bound()?;
         let charge = cache
@@ -110,17 +132,29 @@ impl Minimap {
             charge,
         };
         ensure!(
-            map.retained_bytes() <= map.charge.bytes(),
+            map.header_bytes() <= map.charge.bytes(),
             "browser minimap storage exceeds its paid invoice"
         );
         Ok(map)
     }
-    fn retained_bytes(&self) -> usize {
-        self.state.retained_bytes()
-            + self.nearby.retained_bytes()
+    fn header_bytes(&self) -> usize {
+        self.nearby.retained_bytes()
             + self.error.text.capacity()
             + self.draw_error.text.capacity()
             + std::mem::size_of::<Self>()
+    }
+    fn picture_credit(&self) -> usize {
+        self.state.picture_credit().map_or(0, TemporaryCpu::bytes)
+    }
+    /// A shown picture whose rebuild was refused room at its last look.
+    pub fn waiting_for_room(&self) -> bool {
+        let s = self.state.status();
+        s.visible && s.pending && s.last == Rebuild::Deferred
+    }
+    /// Named same-cache CPU this owner holds between frames: (header loan,
+    /// accepted picture loan). No candidate loan survives `update`.
+    pub fn cpu_loans(&self) -> (usize, usize) {
+        (self.charge.bytes(), self.picture_credit())
     }
     /// Source g.count stand-in: changes whenever the set of resident tiles
     /// whose streets are known changes (the picture is then redrawn, at most
@@ -148,9 +182,17 @@ impl Minimap {
     ) {
         let count = Self::learnt(cache);
         let nearby = &mut self.nearby;
+        // Same-cache credit, asked for before the candidate and before the
+        // accepted picture are allocated; refused while a tile job's loan
+        // leaves no room (a deferral, not an error).
+        let admit = |bytes: usize| {
+            cache
+                .reserve_temporary_cpu(bytes)
+                .filter(|credit| cache.owns_temporary_cpu(credit))
+        };
         let result = self
             .state
-            .update(dt, show, actor, count, dpr, None, |centre, radius, b| {
+            .update(dt, show, actor, count, dpr, None, admit, |centre, radius, b| {
                 coverage.around(centre, radius, nearby)?;
                 let mut known = KnownRoads::default();
                 for &(_, tile) in nearby.entries() {
@@ -172,15 +214,15 @@ impl Minimap {
                 Ok(known)
             });
         match result {
-            Ok(true) => self.error.clear(),
-            Ok(false) => {}
+            Ok(true) if self.state.status().last == Rebuild::Accepted => self.error.clear(),
+            Ok(_) => {}
             Err(error) => self.error.record(&error),
         }
     }
     /// Hand the retained picture and this frame's placement to the renderer.
     /// No placement (hidden, nothing learnt yet) hides the panel. The Queue
     /// staging of one call is at most `sop_render::minimap::QUEUE_BYTES`,
-    /// inside the prepaid actor GPU allowance's second (Queue) half.
+    /// prepaid with the renderer's minimap in the presentation GPU charge.
     pub fn draw(&mut self, renderer: &mut sop_render::Renderer, width: u32, height: u32) {
         let layer = self.state.layer().map(|(revision, segments, ends)| Layer {
             revision,
@@ -201,7 +243,7 @@ impl Minimap {
         }
     }
     /// A whole scene replacement (Source load): the next look starts again.
-    /// Storage and its loan are kept; nothing is reallocated.
+    /// The accepted picture is freed and its loan returned; the header stays.
     pub fn reset_scene(&mut self) {
         self.state.reset_scene();
         self.error.clear();
@@ -209,7 +251,9 @@ impl Minimap {
     }
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         serde_json::json!({"state":self.state.status(),"placement":self.state.placement().map(|p|serde_json::json!({"dpr":p.dpr,"offset":p.offset,"heading":p.heading})),
-            "state_cpu_bytes":self.retained_bytes(),"cpu_charge":self.charge.bytes(),"gpu_invoice":sop_render::minimap::GPU_BYTES,"queue_invoice":sop_render::minimap::QUEUE_BYTES,
+            "header_cpu_bytes":self.header_bytes(),"cpu_charge":self.charge.bytes(),"picture_cpu_bytes":self.state.picture_bytes(),"picture_charge":self.picture_credit(),
+            "candidate_invoice":Self::candidate_bytes_bound().ok(),"picture_bound":Self::picture_bytes_bound().ok(),"state_cpu_bytes":self.header_bytes()+self.state.picture_bytes(),
+            "gpu_invoice":sop_render::minimap::GPU_BYTES,"queue_invoice":sop_render::minimap::QUEUE_BYTES,
             "error":self.error.get(),"draw_error":self.draw_error.get(),
             "render":renderer.and_then(|r|r.minimap_status())})
     }

@@ -111,3 +111,16 @@ The existing ordinary `scripts/rust-traffic-theft-smoke.mjs` remains the practic
 replay: genuine default Praha Foot, full Source population and Police, then the
 real nearby occupied Traffic E/cancel/ejection/return/save path. This patch makes
 no claim that the previously blocked theft interaction has passed device acceptance.
+
+The follow-up receipt `1796460614095-31528` passed both initial Source+Police
+captures with no missing-body/Police GPU error, then found a stale spray camera
+after the ordinary Top/pause/GPU-recovery step. Held spray now stages the SAME
+retained world-space ring and sequence with the current final camera/extent/sky
+at its accepted `ring.time`. It never resolves emitters against the incomplete
+roster or calls ring update/retain/reset. Existing staging performs a frame-only
+update on the same GPU bank and restores all retained rows to a recreated bank.
+Foreign map/epoch rows are cleared instead of rebound. This adds no storage or
+changes to Source clocks/RNG/physics. The focused pure Render filter is
+`held_world_spray_reprojects_current_camera_and_recovery_without_advancing_ring`;
+actual camera/recovery acceptance remains the existing theft scenario in the
+next integration batch.

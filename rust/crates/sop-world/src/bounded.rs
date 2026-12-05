@@ -70,6 +70,7 @@ pub struct TileSurfaces {
 }
 pub struct World {
     pub render_spacing:Option<crate::ground_quality::Spacing>,
+    pub sheds:crate::sheds::Stats,
     pub utility:crate::utility_covers::Stats,
     pub sports:crate::sports_ground::Stats,
     pub road_markings:crate::road_markings::Stats,
@@ -393,6 +394,7 @@ impl World {
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let mut world = Self {
             render_spacing:surfaces.ground_spacing.map(crate::ground_quality::Spacing::validate).transpose()?,
+            sheds:Default::default(),
             utility:Default::default(),
             sports:Default::default(),
             road_markings:Default::default(),
@@ -631,6 +633,11 @@ impl World {
                 }
             }
         }
+        if !perimeter&&pavement_budget.is_some()&&world.tiles.iter().any(|t|!t.metadata.sheds.is_empty()){
+            let scope=stage_scope!([render_parts.as_ref().map_or(0,|p|p.retained_bytes()),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed mask actual worker credit")?;
+            let geo=crate::raster::Geo{size:[bounds[2]-bounds[0],bounds[3]-bounds[1]],origin:[-bounds[0],-bounds[1]]};
+            for tile in &world.tiles{let fold=width.checked_mul(height).context("shed mask fold work")? as u64;let work=20_000_000u64.checked_sub(world.sheds.work).and_then(|n|n.checked_sub(fold)).context("shed whole mask work before paint")?;let(mask,peak)=crate::tile_grid::shed_mask(&tile.metadata.sheds,geo,available,work)?;ensure!(mask.width==width&&mask.height==height,"shed actual base-grid orientation");world.sheds.mask_phase=world.sheds.mask_phase.max(held.checked_add(peak).context("shed mask phase")?);world.sheds.work+=mask.work+fold;for row in 0..height{ensure!(!source_cancel.is_some_and(|f|f()),"shed mask cancelled");for col in 0..width{let red=mask.red[(height-1-row)*width+col];if red!=0{world.cells[row*width+col]=world.cells[row*width+col].max(red);world.sheds.mask_cells+=1;}}}}
+        }
         if let Some(passages)=&world.passages.prepared{passages.open_raster(&mut world.cells,world.width,world.height,world.bounds)?;}
         if !world.landmarks.replacements.is_empty(){
             let budget=surfaces.pavement_budget.as_ref().context("landmark raster requires actual Source-worker credit")?.as_ref().map_err(|e|anyhow::anyhow!("landmark raster worker: {e:?}"))?;
@@ -754,6 +761,11 @@ impl World {
                 c.complete(crate::physics_source::Kind::Barrier)?;
             }
         }
+        if !perimeter&&pavement_budget.is_some(){
+            let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed actual remaining worker")?;
+            let (sheds,mut stats)=crate::sheds::prepare(&world,available,capture.as_deref_mut(),&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("shed full phase")?;world.structure_triangles+=stats.triangles;stats.mask_cells=world.sheds.mask_cells;stats.mask_phase=world.sheds.mask_phase;stats.work+=world.sheds.work;world.sheds=stats;
+            if !sheds.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(sheds,captured_bores.as_ref(),scope)?;}else if let Some(props)=buildings.as_mut(){physics::append(props,sheds,captured)?;}else{physics::append(&mut world.mesh,sheds,captured)?;}}
+        }else if let Some(c)=capture.as_deref_mut(){ensure!(world.tiles.iter().all(|t|t.metadata.sheds.is_empty()),"perimeter cannot certify source sheds");c.absent(crate::physics_source::Kind::Shed)?;}
         // Source road/pavement polygons retain their holes, then intersect the terrain grid.
         let mut surfaces = Vec::new();
         for tile in &world.tiles {

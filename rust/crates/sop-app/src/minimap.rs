@@ -5,9 +5,55 @@
 //! a look 12 times a second; the streets again when the player has gone far
 //! into the picture, the pixel ratio changed, or more streets were learnt (at
 //! most every 2 s). A failed or empty query keeps the previous picture.
+//!
+//! Lifetimes (every byte paid by the host's `admit` BEFORE it is allocated):
+//! - retained: this header and the accepted picture, sized exactly to its
+//!   segments and held with its own credit (old picture freed, then its
+//!   credit returned, when a new one is accepted);
+//! - candidate: the tagged staging picture and the street-key table exist
+//!   only inside one admitted rebuild call and are freed, then their credit
+//!   returned, before `update` returns. Nothing survives between frames.
+//!
+//! A refused candidate credit is a resource deferral, not a failure: the
+//! accepted picture and the arrow stay live and the rebuild is asked for
+//! again at the next look (no allocation happens while refused). A query
+//! error, an empty query or a refused credit for an already built picture
+//! keeps the accepted picture and is retried after Source's 2 s or as soon
+//! as more streets are learnt, so a failing rebuild never allocates per look.
 use anyhow::{Result, ensure};
 use sop_core::network::{DriveEdge, RawStreetEdge};
 use std::mem::size_of;
+
+/// A same-owner CPU payment made by the host before the minimap allocates.
+/// Dropping it returns the payment; the minimap always drops the storage a
+/// credit pays for before the credit itself.
+pub trait Credit {
+    fn bytes(&self) -> usize;
+}
+impl Credit for sop_world::streaming::TemporaryCpu {
+    fn bytes(&self) -> usize {
+        sop_world::streaming::TemporaryCpu::bytes(self)
+    }
+}
+/// What the last wanted rebuild did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rebuild {
+    #[default]
+    Idle,
+    /// A new picture replaced the accepted one.
+    Accepted,
+    /// The candidate credit was refused: nothing was allocated, the accepted
+    /// picture stays, asked again at the next look.
+    Deferred,
+    /// The picture was built but its retained credit was refused: candidate
+    /// freed, accepted picture kept, retried after 2 s or new streets.
+    PictureDeferred,
+    /// No learnt tile around the player: the accepted picture is kept.
+    Empty,
+    /// The query or an allocation failed: the accepted picture is kept.
+    Failed,
+}
 
 /// Source R: metres from the middle to the edge.
 pub const RADIUS: f64 = 560.;
@@ -49,6 +95,12 @@ pub struct Status {
     pub segments: usize,
     pub learnt: u64,
     pub target: Option<[f64; 2]>,
+    /// The accepted picture is not the one Source would draw now (far, pixel
+    /// ratio, or learnt streets not yet in it, incl. during Source's 2 s);
+    /// the accepted one is still drawn meanwhile.
+    pub pending: bool,
+    pub deferrals: u64,
+    pub last: Rebuild,
 }
 /// Where the player is on the retained picture this look.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -184,10 +236,16 @@ impl<S: Copy> Builder<'_, S> {
         Ok(())
     }
 }
-pub struct State<S> {
+fn reserved<T>(n: usize) -> Result<Vec<T>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)?;
+    Ok(v)
+}
+pub struct State<S, C> {
+    /// The accepted picture, exactly its segments (declared before its
+    /// credit, so it is always freed first).
     segments: Vec<S>,
-    staging: Vec<Tagged<S>>,
-    seen: Vec<u64>,
+    picture: Option<C>,
     make: MakeSegment<S>,
     ends: [u32; 3],
     centre: Option<[f64; 2]>,
@@ -196,42 +254,42 @@ pub struct State<S> {
     clock: f64,
     wait: f64,
     built_at: f64,
+    /// Pixel ratio of the current look / of the accepted picture.
     dpr: f32,
+    built_dpr: f32,
+    /// (learnt, clock) of the last rebuild that allocated and did not
+    /// produce a picture: retried after 2 s or when the streets change.
+    retry: Option<(u64, f64)>,
     status: Status,
 }
-impl<S: Copy> State<S> {
-    /// Exactly what `new` retains for this segment type, so an owner can pay
-    /// before anything is allocated: the struct, the current picture
-    /// (`MAX_SEGMENTS` segments), the candidate picture being built
-    /// (`MAX_SEGMENTS` tagged segments; a failed or empty query keeps the
-    /// current one) and the fixed street-key table. Nothing grows later.
+impl<S: Copy, C: Credit> State<S, C> {
+    /// What the minimap itself retains between frames for this segment type:
+    /// only this header. The accepted picture is paid separately at its exact
+    /// size (`picture_bytes_bound` at most) and the candidate only while a
+    /// rebuild runs (`candidate_bytes_bound`).
     pub fn retained_bytes_bound() -> Result<usize> {
-        let part = |n: usize, each: usize| {
-            n.checked_mul(each)
-                .ok_or_else(|| anyhow::anyhow!("minimap invoice overflow"))
-        };
-        [
-            part(MAX_SEGMENTS, size_of::<S>())?,
-            part(MAX_SEGMENTS, size_of::<Tagged<S>>())?,
-            part(TABLE, size_of::<u64>())?,
-        ]
-        .into_iter()
-        .try_fold(size_of::<Self>(), usize::checked_add)
-        .ok_or_else(|| anyhow::anyhow!("minimap invoice overflow"))
+        Ok(size_of::<Self>())
     }
-    /// All picture storage is reserved once here, within `retained_bytes_bound`.
+    /// The phase loan of one rebuild: the tagged staging picture
+    /// (`MAX_SEGMENTS`) and the fixed street-key table.
+    pub fn candidate_bytes_bound() -> Result<usize> {
+        MAX_SEGMENTS
+            .checked_mul(size_of::<Tagged<S>>())
+            .and_then(|n| n.checked_add(TABLE.checked_mul(size_of::<u64>())?))
+            .ok_or_else(|| anyhow::anyhow!("minimap candidate invoice overflow"))
+    }
+    /// The largest accepted picture (`MAX_SEGMENTS` segments).
+    pub fn picture_bytes_bound() -> Result<usize> {
+        MAX_SEGMENTS
+            .checked_mul(size_of::<S>())
+            .ok_or_else(|| anyhow::anyhow!("minimap picture invoice overflow"))
+    }
+    /// No storage exists until a rebuild is admitted.
     pub fn new(make: MakeSegment<S>) -> Result<Self> {
-        fn reserved<T>(n: usize) -> Result<Vec<T>> {
-            let mut v = Vec::new();
-            v.try_reserve_exact(n)?;
-            Ok(v)
-        }
-        let mut seen = reserved(TABLE)?;
-        seen.resize(TABLE, 0);
-        let state = Self {
-            segments: reserved(MAX_SEGMENTS)?,
-            staging: reserved(MAX_SEGMENTS)?,
-            seen,
+        ensure!(size_of::<S>() > 0, "minimap segment type has no size");
+        Ok(Self {
+            segments: Vec::new(),
+            picture: None,
             make,
             ends: [0; 3],
             centre: None,
@@ -241,26 +299,29 @@ impl<S: Copy> State<S> {
             wait: 0.,
             built_at: f64::NEG_INFINITY,
             dpr: 1.,
+            built_dpr: 0.,
+            retry: None,
             status: Status::default(),
-        };
-        ensure!(
-            state.retained_bytes() <= Self::retained_bytes_bound()?,
-            "minimap storage exceeds its invoice"
-        );
-        Ok(state)
+        })
     }
-    /// A whole scene replacement: the next look starts a new picture.
+    /// A whole scene replacement: the next look starts a new picture. The
+    /// accepted picture is freed, then its credit returned.
     pub fn reset_scene(&mut self) {
+        self.segments = Vec::new();
+        self.picture = None;
         self.centre = None;
         self.actor = None;
         self.goal = None;
-        self.segments.clear();
         self.ends = [0; 3];
         self.wait = 0.;
         self.clock = 0.;
         self.built_at = f64::NEG_INFINITY;
+        self.built_dpr = 0.;
+        self.retry = None;
         self.status.ready = false;
         self.status.visible = false;
+        self.status.pending = false;
+        self.status.segments = 0;
         self.status.target = None;
         self.status.revision = self
             .status
@@ -270,7 +331,10 @@ impl<S: Copy> State<S> {
     }
     /// Source minimap.update(dt, show, me, ...). `count` is how many streets
     /// the host has learnt (Source g.count); `query` runs only for a new
-    /// picture, with the picture's centre and Source's R*LAYER*0.75 radius.
+    /// picture, with the picture's centre and Source's R*LAYER*0.75 radius,
+    /// after `admit` has paid the candidate. `admit(bytes)` is the host's
+    /// same-owner credit (None = refused); it is asked for the candidate and
+    /// then for the exact accepted picture, each before allocation.
     /// Returns whether this call was a look.
     #[allow(clippy::too_many_arguments)]
     pub fn update(
@@ -281,6 +345,7 @@ impl<S: Copy> State<S> {
         count: u64,
         dpr: f32,
         target: Option<[f64; 2]>,
+        mut admit: impl FnMut(usize) -> Option<C>,
         query: impl FnOnce([f64; 2], f64, &mut Builder<'_, S>) -> Result<KnownRoads>,
     ) -> Result<bool> {
         self.status.visible = show;
@@ -308,9 +373,9 @@ impl<S: Copy> State<S> {
             return Ok(false);
         }
         self.wait = TICK;
-        let dpr = dpr.min(2.);
-        let resized = self.dpr != dpr;
-        self.dpr = dpr;
+        // The renderer re-rasterises the accepted picture at this ratio, so
+        // the panel stays crisp even while a rebuild is deferred.
+        self.dpr = dpr.min(2.);
         self.actor = Some(actor);
         self.goal = goal.map(|p| [p[0] as f32, p[1] as f32]);
         self.status.target = target;
@@ -318,66 +383,127 @@ impl<S: Copy> State<S> {
         let far = self.centre.is_none_or(|c| {
             !((actor.x - c[0]).abs() < RADIUS * 0.45 && (actor.y - c[1]).abs() < RADIUS * 0.45)
         });
-        if far || resized || (count != self.status.learnt && self.clock - self.built_at > 2.) {
-            self.staging.clear();
-            self.seen.fill(0);
-            let mut builder = Builder {
-                centre: [actor.x, actor.y],
-                staging: &mut self.staging,
-                seen: &mut self.seen,
-                make: self.make,
-                inputs: 0,
-                work: TABLE,
-                roads: 0,
-            };
-            let result = query([actor.x, actor.y], RADIUS * LAYER * 0.75, &mut builder).and_then(
-                |coverage| {
-                    builder.charge(builder.staging.len() * 3)?;
-                    Ok(coverage)
-                },
-            );
-            let roads = builder.roads;
-            match result {
-                Ok(coverage) if coverage.known_tiles > 0 => {
-                    // The thin ones first, so main roads run over the side
-                    // streets; stable order inside each, no sorting scratch.
-                    self.segments.clear();
-                    for group in 0..3 {
-                        for item in &self.staging {
-                            if item.group == group {
-                                self.segments.push(item.segment);
-                            }
-                        }
-                        self.ends[group] = self.segments.len() as u32;
-                    }
-                    self.centre = Some([actor.x, actor.y]);
-                    self.built_at = self.clock;
-                    self.status.learnt = count;
-                    self.status.ready = true;
-                    self.status.known_tiles = coverage.known_tiles;
-                    self.status.missing_tiles = coverage.missing_tiles;
-                    self.status.roads = roads;
-                    self.status.segments = self.segments.len();
-                    self.status.rebuilds += 1;
-                    self.status.revision = self
-                        .status
-                        .revision
-                        .checked_add(1)
-                        .expect("minimap revision exhausted");
-                }
-                Ok(coverage) => {
-                    self.status.known_tiles = coverage.known_tiles;
-                    self.status.missing_tiles = coverage.missing_tiles;
-                }
-                Err(error) => {
-                    self.status.refusals += 1;
-                    return Err(error);
-                }
+        let resized = self.built_dpr != self.dpr;
+        let wanted = far
+            || resized
+            || (count != self.status.learnt && self.clock - self.built_at > 2.);
+        // Also pending: learnt streets waiting for Source's 2 s.
+        self.status.pending = wanted || count != self.status.learnt;
+        let throttled = self
+            .retry
+            .is_some_and(|(learnt, at)| learnt == count && self.clock - at <= 2.);
+        if !wanted || throttled {
+            return Ok(true);
+        }
+        let outcome = self.rebuild(actor, count, &mut admit, query);
+        self.status.last = match &outcome {
+            Ok(r) => *r,
+            Err(_) => Rebuild::Failed,
+        };
+        match self.status.last {
+            Rebuild::Accepted => {
+                self.retry = None;
+                self.status.pending = false;
             }
+            Rebuild::Deferred => self.status.deferrals += 1,
+            Rebuild::PictureDeferred => {
+                self.status.deferrals += 1;
+                self.retry = Some((count, self.clock));
+            }
+            Rebuild::Empty | Rebuild::Failed => self.retry = Some((count, self.clock)),
+            Rebuild::Idle => {}
+        }
+        if let Err(error) = outcome {
+            self.status.refusals += 1;
+            return Err(error);
         }
         Ok(true)
     }
-    /// The retained streets: revision, segments, cumulative group ends.
+    /// One admitted rebuild. Locals drop in reverse order, so on every path
+    /// (including `?`) the candidate storage is freed before its credit.
+    fn rebuild(
+        &mut self,
+        actor: Actor,
+        count: u64,
+        admit: &mut impl FnMut(usize) -> Option<C>,
+        query: impl FnOnce([f64; 2], f64, &mut Builder<'_, S>) -> Result<KnownRoads>,
+    ) -> Result<Rebuild> {
+        let bytes = Self::candidate_bytes_bound()?;
+        let Some(candidate) = admit(bytes) else {
+            return Ok(Rebuild::Deferred);
+        };
+        ensure!(candidate.bytes() >= bytes, "minimap candidate credit below its invoice");
+        let mut staging = reserved::<Tagged<S>>(MAX_SEGMENTS)?;
+        let mut seen = reserved::<u64>(TABLE)?;
+        seen.resize(TABLE, 0);
+        ensure!(
+            staging.capacity() * size_of::<Tagged<S>>() + seen.capacity() * size_of::<u64>()
+                <= candidate.bytes(),
+            "minimap candidate storage exceeds its paid credit"
+        );
+        let mut builder = Builder {
+            centre: [actor.x, actor.y],
+            staging: &mut staging,
+            seen: &mut seen,
+            make: self.make,
+            inputs: 0,
+            work: TABLE,
+            roads: 0,
+        };
+        let coverage = query([actor.x, actor.y], RADIUS * LAYER * 0.75, &mut builder).and_then(
+            |coverage| {
+                builder.charge(builder.staging.len() * 3)?;
+                Ok(coverage)
+            },
+        )?;
+        let roads = builder.roads;
+        self.status.known_tiles = coverage.known_tiles;
+        self.status.missing_tiles = coverage.missing_tiles;
+        if coverage.known_tiles == 0 {
+            return Ok(Rebuild::Empty);
+        }
+        let n = staging.len();
+        let picture_bytes = n
+            .checked_mul(size_of::<S>())
+            .ok_or_else(|| anyhow::anyhow!("minimap picture invoice overflow"))?;
+        let Some(picture) = admit(picture_bytes) else {
+            return Ok(Rebuild::PictureDeferred);
+        };
+        ensure!(picture.bytes() >= picture_bytes, "minimap picture credit below its invoice");
+        let mut next = reserved::<S>(n)?;
+        ensure!(
+            next.capacity() * size_of::<S>() <= picture.bytes(),
+            "minimap picture storage exceeds its paid credit"
+        );
+        // The thin ones first, so main roads run over the side streets;
+        // stable order inside each, no sorting scratch.
+        let mut ends = [0; 3];
+        for (group, end) in ends.iter_mut().enumerate() {
+            for item in staging.iter().filter(|item| item.group == group) {
+                next.push(item.segment);
+            }
+            *end = next.len() as u32;
+        }
+        // Old picture freed, then its credit returned.
+        self.segments = next;
+        self.picture = Some(picture);
+        self.ends = ends;
+        self.centre = Some([actor.x, actor.y]);
+        self.built_at = self.clock;
+        self.built_dpr = self.dpr;
+        self.status.learnt = count;
+        self.status.ready = true;
+        self.status.roads = roads;
+        self.status.segments = self.segments.len();
+        self.status.rebuilds += 1;
+        self.status.revision = self
+            .status
+            .revision
+            .checked_add(1)
+            .expect("minimap revision exhausted");
+        Ok(Rebuild::Accepted)
+    }
+    /// The accepted streets: revision, segments, cumulative group ends.
     pub fn layer(&self) -> Option<(u64, &[S], [u32; 3])> {
         self.status
             .ready
@@ -402,11 +528,17 @@ impl<S: Copy> State<S> {
     pub fn status(&self) -> Status {
         self.status
     }
+    /// The accepted picture's credit (None before the first picture).
+    pub fn picture_credit(&self) -> Option<&C> {
+        self.picture.as_ref()
+    }
+    /// Storage the accepted picture actually holds.
+    pub fn picture_bytes(&self) -> usize {
+        self.segments.capacity() * size_of::<S>()
+    }
+    /// Everything retained between frames: header + accepted picture.
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>()
-            + self.segments.capacity() * size_of::<S>()
-            + self.staging.capacity() * size_of::<Tagged<S>>()
-            + self.seen.capacity() * size_of::<u64>()
+        size_of::<Self>() + self.picture_bytes()
     }
 }
 

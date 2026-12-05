@@ -44,6 +44,11 @@ pub struct WebGame {
     unavailable_frames: u8,
     session: crate::session::Session,
     audio: crate::audio::Audio,
+    /// The page's retained planar PCM array for `audio_render`.
+    audio_block: Option<js_sys::Float32Array>,
+    /// Throttle of the latest fixed step's actual merged controls (Source
+    /// Sound.update reads the driving input once per render update).
+    audio_throttle: f64,
     haptic_impact: f64,
     pad: sop_app::gamepad::State,
     jump_pending: bool,
@@ -131,14 +136,17 @@ impl WebGame {
         if !self.materials { return Err(js_error("Source material profile absent")); }
         let gpu=self.gpu.as_mut().ok_or_else(||js_error("Source renderer unavailable"))?;
         let source=self.source.as_mut().ok_or_else(||js_error("Source material scope absent"))?;
-        let prior=source.begin_target(bytes).map_err(js_error)?;
+        source.begin_target(bytes).map_err(js_error)?;
         match gpu.resize_materials(width,height,&self.canvas).await {
-            Ok(())=>{source.material_ready(bytes);Ok(())},
-            Err(e)=>{source.target_failed(prior);Err(js_error(e))}
+            Ok(())=>source.material_ready(bytes).map_err(js_error),
+            Err(e)=>{source.target_failed();Err(js_error(e))}
         }
     }
     pub fn source_job(&mut self)->Result<Option<crate::source::SourceJob>,JsValue> {
-        self.source.as_mut().map_or(Ok(None),|s|s.job()).map_err(js_error)
+        // A visible minimap whose rebuild was deferred for room gets the next
+        // frame before optional prefetch takes the room again (one look).
+        let hold=self.minimap.as_ref().is_some_and(|m|m.waiting_for_room());
+        self.source.as_mut().map_or(Ok(None),|s|s.job(hold)).map_err(js_error)
     }
     pub fn source_finish(&mut self,result:crate::source::SourceResult)->Result<(),JsValue> {
         self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result).map_err(js_error)
@@ -245,11 +253,58 @@ impl WebGame {
         }
     }
 
-    pub fn audio_state(&mut self, running: bool, on: bool, seconds: f64) -> Result<(), JsValue> {
-        self.audio.state(running, on, seconds).map_err(js_error)
+    /// Page context state: running context with play not held, the Source
+    /// sound preference, and the decoded door/footfall recording lengths.
+    pub fn audio_state(&mut self, running: bool, on: bool, door_seconds: f64, feet_seconds: f64) -> Result<(), JsValue> {
+        self.audio.state(running, on, door_seconds, feet_seconds, self.game.paused).map_err(js_error)
     }
     pub fn take_audio(&mut self) -> Result<String, JsValue> {
         self.audio.take().map_err(js_error)
+    }
+    /// Build the shared Source engine/tyre/crash graph once for a running
+    /// context at the native rate, paid from the Source cache first. Returns
+    /// the fixed block layout the page plays.
+    pub fn audio_prepare(&mut self, rate: f64) -> Result<String, JsValue> {
+        self.audio.prepare(self.source.as_ref().map(|s| &s.cache), rate).map_err(js_error)?;
+        if self.audio_block.is_none() {
+            self.audio_block = Some(js_sys::Float32Array::new_with_length((crate::foreground_audio::CHANNELS * crate::foreground_audio::BLOCK) as u32));
+        }
+        serde_json::to_string(&serde_json::json!({"rate":crate::foreground_audio::RATE,"block":crate::foreground_audio::BLOCK,"channels":crate::foreground_audio::CHANNELS})).map_err(js_error)
+    }
+    /// Source-compatible stored sound preferences for the page's output graph:
+    /// `sound` on/off, `mix` bus volumes (Source bus names) and `anc`.
+    pub fn audio_preferences(&self) -> Result<String, JsValue> {
+        let a = self.settings.as_ref().map(|s| s.audio().clone());
+        let json = a.map_or(serde_json::Value::Null, |a| {
+            let volumes: serde_json::Map<_, _> = sop_app::persistence::preferences::BUSES.iter().map(|b| (b.as_str().to_owned(), serde_json::json!(a.volume(*b)))).collect();
+            serde_json::json!({"on":a.on,"volumes":volumes,"anc":a.anc})
+        });
+        serde_json::to_string(&json).map_err(js_error)
+    }
+    /// Source M / Sound button: toggles and stores `sound` through the shared
+    /// preferences (before Settings start, nothing is stored). Returns the
+    /// new state.
+    pub fn audio_toggle(&mut self) -> bool {
+        let on = match self.settings.as_mut() {
+            Some(s) => s.toggle_sound(),
+            None => !self.audio.on(),
+        };
+        if !on {
+            self.audio.clear();
+        }
+        on
+    }
+    /// One decoded Source crash recording (mono, 44.1 kHz) by Source name.
+    pub fn audio_recording(&mut self, name: &str, pcm: &[f32]) -> Result<(), JsValue> {
+        self.audio.attach(name, pcm).map_err(js_error)
+    }
+    /// Render the next planar block into the one retained page array (no
+    /// allocation on either side). Refused while held.
+    pub fn audio_render(&mut self, frames: u32) -> Result<js_sys::Float32Array, JsValue> {
+        let out = self.audio_block.clone().ok_or_else(|| js_error("foreground audio block absent"))?;
+        let block = self.audio.render(frames as usize).map_err(js_error)?;
+        out.copy_from(block);
+        Ok(out)
     }
     /// Actual controlled-car collision/landing strength, independent of sound.
     /// Coalesce the at-most-eight fixed steps; consuming it never advances play.
@@ -458,12 +513,18 @@ impl WebGame {
         drop(actor_cold);
         if let Some((camera,input))=initial {
             let source=self.source.as_mut().ok_or_else(||js_error("Source material scope"))?;
+            // The job was drained before recovery (host.mjs): decode the
+            // canonical pixels again for this renderer only.
+            source.reload_materials(self.mvp.tunnel_finishes.as_ref().ok_or_else(||js_error("Source tunnel inputs"))?).await.map_err(js_error)?;
             let bytes=crate::gpu::BrowserGpu::target_bytes(next.config.width,next.config.height).map_err(js_error)?;
             let deferred=self.van.as_ref().map(|v|v.deferred_gpu_bytes(&next.renderer)).transpose().map_err(js_error)?.unwrap_or(0);
-            let _cold=if deferred==0{source.begin_material_gpu(bytes)}else{source.begin_material_gpu_deferred(bytes,deferred)}.map_err(js_error)?;
+            let shadow=next.renderer.shadow_quality();
+            let _cold=if deferred==0{source.begin_material_gpu(bytes,shadow)}else{source.begin_material_gpu_deferred(bytes,deferred,shadow)}.map_err(js_error)?;
             next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera).await.map_err(js_error)?;
-            source.material_ready(bytes);
+            source.material_ready(bytes).map_err(js_error)?;
+            source.check_atmosphere(&next.renderer).map_err(js_error)?;
             drop(_cold);
+            source.release_material_pixels().map_err(js_error)?;
             source.admit_actor_gpu().map_err(js_error)?;
             if let Some(v)=self.van.as_ref(){v.prepare_near(&mut next.renderer,&source.cache).await.map_err(js_error)?;}
         }
@@ -521,6 +582,10 @@ impl WebGame {
         // A loaded game is a new scene for the eye lens and the minimap.
         self.eye.reset();
         self.cockpit.reset();
+        // New scene: new event epoch/car lifetimes; the old car's graph and
+        // pending one-shots are discarded (native Sound::begin_epoch).
+        self.audio.begin_epoch();
+        self.audio_throttle = 0.;
         if let Some(map) = self.minimap.as_mut() {
             map.reset_scene();
         }
@@ -633,11 +698,12 @@ impl WebGame {
             let (s,m)=crate::source::State::load(data,&assets,materials,foreground,physics).await?;(Some(s),m)
         }else{(None,sop_app::mvp::load(&FetchAssets(data), &assets).await?)};
         // The renderer below creates the shared minimap's retained buffers and
-        // masks; prepay them (and their Queue copy) in the same Source actor
-        // GPU allowance before it exists. Base keeps the explicit minimap gate.
-        if let Some(state)=source.as_mut(){state.charge_actor_gpu(usize::try_from(sop_render::minimap::GPU_BYTES)?,"Source renderer minimap")?;}
+        // masks; prepay them and one Queue staging of its buffers (the masks
+        // are render targets, never Queue copies) in the same Source GPU
+        // admission before it exists. Base keeps the explicit minimap gate.
+        if let Some(state)=source.as_mut(){state.charge_presentation_gpu(usize::try_from(sop_render::minimap::GPU_BYTES)?,usize::try_from(sop_render::minimap::QUEUE_BYTES)?,"Source renderer minimap")?;}
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
-        let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.actor_gpu=state.actor_gpu.checked_add(data.gpu_bytes()).context("saved road actual GPU invoice overflow")?;ensure!(state.actor_gpu*2<512*1024*1024,"saved road actor cold GPU admission");Some(data)}else{None};
+        let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
         let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
         ensure!(game.step_ready(mvp.world.as_ref(),1./60.),"initial browser collision support absent");
         let mut detailed=crate::detailed::State::new(&mvp,&game)?;
@@ -651,13 +717,17 @@ impl WebGame {
             state.load_materials(&assets,mvp.tunnel_finishes.as_ref().context("Source tunnel inputs")?).await?;
             let bytes=crate::gpu::BrowserGpu::target_bytes(gpu.config.width,gpu.config.height)?;
             let deferred=van.as_ref().map(|v|v.deferred_gpu_bytes(&gpu.renderer)).transpose()?.unwrap_or(0);
-            let _cold=if deferred==0{state.begin_material_gpu(bytes)}else{state.begin_material_gpu_deferred(bytes,deferred)}?;
+            let shadow=gpu.renderer.shadow_quality();
+            let _cold=if deferred==0{state.begin_material_gpu(bytes,shadow)}else{state.begin_material_gpu_deferred(bytes,deferred,shadow)}?;
             let mut query=Game::default();query.refresh_support(mvp.world.as_ref());
             let camera=query.camera(mvp.world.as_ref(),0.);
             let input=Self::source_input(&session,&query);
             gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera).await?;
-            state.material_ready(bytes);
+            state.material_ready(bytes)?;
+            state.check_atmosphere(&gpu.renderer)?;
             drop(_cold);
+            // Acknowledged on the device: no CPU copy beside the textures.
+            state.release_material_pixels()?;
             state.admit_actor_gpu()?;
             if let Some(v)=van.as_ref(){v.prepare_near(&mut gpu.renderer,&state.cache).await?;}
         }
@@ -693,6 +763,8 @@ impl WebGame {
             unavailable_frames: 0,
             session,
             audio: crate::audio::Audio::default(),
+            audio_block: None,
+            audio_throttle: 0.,
             haptic_impact: 0.,
             pad: sop_app::gamepad::State::default(),
             jump_pending: false,
@@ -821,15 +893,35 @@ impl WebGame {
                     let w=self.session.progress.weather.conditions();
                     let road=sop_core::vehicle::RoadConditions{wet:w.wet,snow:w.cover,street_snow:1.-w.cleared,driven:self.game.driving};
                     ensure!(physics.step(&mut self.game,&ground,controls,road)?,"Source Rapier preflight/step disagreement");
+                    // Bind the step's actual notifications to the occupied body
+                    // before any contact/ownership change (native order).
+                    let key=physics.owner.as_ref().and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
+                    let listener=crate::audio::Audio::listener(&self.game,key,self.last_camera);
+                    self.audio.impacts(self.game.take_native_impacts(),key,listener)?;
                     if let Some(owner)=physics.owner.as_mut(){
                         for event in owner.self_contacts(&mut self.game,&ground)?.into_iter().flatten(){match event{
                             sop_app::road_people::Event::PlayerHurt{points}=>{self.session.progress.health.hurt(points);},
                             sop_app::road_people::Event::Shake{amount}=>self.haptic_impact=self.haptic_impact.max(amount),
-                            sop_app::road_people::Event::PersonCrash{..}=>{}, // Browser impact samples remain a separately required audio family.
+                            sop_app::road_people::Event::PersonCrash{car,point,speed,mass}=>{
+                                let car=match car{sop_app::road_motion::Key::Foreground=>self.audio.hatch_key(),sop_app::road_motion::Key::City(id)=>id.encoded()};
+                                self.audio.person(car,point,speed,mass,crate::audio::Audio::listener(&self.game,key,self.last_camera))?;
+                            }
                         }}
                     }
-                }else{let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);self.game.tick(&ground, controls, 1. / 60.);}
-                self.eye.after_step(&self.game, foot_before, 1. / 60.);
+                }else{
+                    let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);self.game.tick(&ground, controls, 1. / 60.);
+                    let key=self.audio.hatch_key();
+                    self.audio.impacts(self.game.take_native_impacts(),key,crate::audio::Audio::listener(&self.game,key,self.last_camera))?;
+                }
+                self.audio_throttle=controls.throttle;
+                // Source FPV gait contact -> footfall/landing (sound on only,
+                // as native audio_clock.on(); the gait itself always advances).
+                if let Some((contact,strength))=self.eye.after_step(&self.game, foot_before, 1. / 60.) && self.audio.on() {
+                    let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
+                    let w=self.session.progress.weather.conditions();
+                    let footing=crate::audio::footing(&ground,&self.game,w.cover,w.cleared);
+                    self.audio.footfall(contact,strength,footing)?;
+                }
                 if self.game.driving && self.game.last_impact.is_finite() {
                     self.haptic_impact = self.haptic_impact.max(self.game.last_impact);
                 }
@@ -851,6 +943,17 @@ impl WebGame {
             owner.player.advance_parked_doors(presentation_dt,&mut record).map_err(|e|anyhow::anyhow!("same parked Original doors: {e:?}"))?;
             owner.motion.advance_loose_doors(presentation_dt,&mut record).map_err(|e|anyhow::anyhow!("same parked Van doors: {e:?}"))?;
         }
+        // Source render-clock audio (native update_audio_frame): the shelter
+        // latch for the next contacts (roofs stay Missing until the shared
+        // roof provider exists, as native), then exactly ONE Sound.update with
+        // the actual occupied car, render dt and the latest step's throttle.
+        let shelter_sample=self.eye.shelter_sample(&self.game).then(||{let w=&self.game.walker;sop_world::sound_surface::PassageSample{x:w.x,y:w.y,mesh_y:self.game.walker_support.view(&ground).height(w.x,w.y)+w.visual_offset(),joined:sop_core::play::Ground::revision(&ground,w.x,w.y)}});
+        self.audio.refresh_shelter(shelter_sample,|x,y|crate::audio::passage(&ground,x,y),|_,_|Err(sop_world::sound_surface::Error::Missing(sop_world::sound_surface::Missing::RoofCoverage)));
+        let car_key=owner.as_ref().and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
+        // Source surfaceT/surfaceUnder at the occupied car from the resident
+        // tiles' own street receipts (shared TyreLatch), then the one update.
+        self.audio.tyre_material(&ground,&self.game,dt);
+        self.audio.foreground(crate::foreground_audio::Frame::from_game(&self.game,self.audio_throttle,car_key,dt),self.session.progress.weather.conditions().wet);
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
         let immersive=self.xr_graphics.is_some();
@@ -1025,9 +1128,36 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
+            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
 
         )?)
+    }
+}
+
+impl WebGame {
+    /// The Source cache CPU ledger with this host's named same-cache owners,
+    /// each read from its own loan (status numbers, no differences).
+    fn cpu_ledger(&self) -> Option<serde_json::Value> {
+        let source = self.source.as_ref()?;
+        let n = |v: &serde_json::Value| v.as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+        let road = self.van.as_ref().map(|a| a.status());
+        let road = road.as_ref();
+        let owned = source.physics.as_ref().and_then(|p| p.owner.as_ref()).map(|o| o.status());
+        let (header, picture) = self.minimap.as_ref().map_or((0, 0), |m| m.cpu_loans());
+        // Foreground audio (audio owner): its synth's permanent same-cache
+        // loan and the tyre surface query's tile records, each as that owner
+        // reports its own loan (absent = not activated / not paid = 0).
+        let audio = self.audio.snapshot();
+        Some(source.cpu_ledger(&[
+            ("foreground_audio", n(&audio["synth"]["cpu_charge"])),
+            ("tyre_query", n(&audio["tyre"]["cpu_charge"])),
+            ("road_assets", road.map_or(0, |r| n(&r["retained_cpu"]))),
+            ("bus_family", road.map_or(0, |r| n(&r["bus"]["retained_cpu"]))),
+            ("formed_family", road.map_or(0, |r| n(&r["formed"]["retained_cpu"]))),
+            ("owned_body", owned.as_ref().map_or(0, |o| n(&o["cpu"]))),
+            ("minimap_header", header),
+            ("minimap_picture", picture),
+        ]))
     }
 }
 
