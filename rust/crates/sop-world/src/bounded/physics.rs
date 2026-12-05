@@ -365,8 +365,15 @@ pub(crate) fn coverage<'a>(
     work: u64,
     bounds: Option<[f64; 4]>,
 ) -> Result<(Mask, u64)> {
+    coverage_prepared(polys.map(|p|(p,None)),extra,None,cancel,work,bounds)
+}
+fn coverage_prepared<'a>(
+    polys:impl Iterator<Item=(&'a Polygon,Option<[f64;4]>)>,extra:&[[[f64;3];3]],extra_bounds:Option<&[[f64;4]]>,cancel:Option<&dyn Fn()->bool>,work:u64,bounds:Option<[f64;4]>,
+)->Result<(Mask,u64)>{
+    ensure!(extra_bounds.is_none_or(|b|b.len()==extra.len()),"Source cached footprint bounds identity");
     let mut scans = 0u64;
-    let mut relevant = |points: &mut dyn Iterator<Item = [f64; 2]>| -> Result<bool> {
+    let mut relevant = |points: &mut dyn Iterator<Item = [f64; 2]>,cached:Option<[f64;4]>| -> Result<bool> {
+        if let Some(b)=cached{if let Some(a)=bounds{scans=scans.checked_add(8).context("R1 cached coverage query work")?;ensure!(scans<=work,"R1 cached coverage work limit");return Ok(!(a[2]+1e-7<b[0]||a[3]+1e-7<b[1]||a[0]-1e-7>b[2]||a[1]-1e-7>b[3]));}return Ok(true);}
         let mut b = [
             f64::INFINITY,
             f64::INFINITY,
@@ -391,9 +398,9 @@ pub(crate) fn coverage<'a>(
         }))
     };
     let mut triangles = Vec::new();
-    for p in polys {
+    for (p,cached) in polys {
         ensure!(!cancel.is_some_and(|f| f()), "R1 coverage cancelled");
-        if !relevant(&mut p.iter().flatten().copied())? {
+        if !relevant(&mut p.iter().flatten().copied(),cached)? {
             continue;
         }
         polygon(p, &mut |t| {
@@ -401,9 +408,9 @@ pub(crate) fn coverage<'a>(
             push(&mut triangles, t.map(|p| [p[0], p[1], 0.]))
         })?;
     }
-    for &t in extra {
+    for (i,&t) in extra.iter().enumerate() {
         ensure!(!cancel.is_some_and(|f| f()), "R1 coverage cancelled");
-        if !relevant(&mut t.into_iter().map(|p| [p[0], p[1]]))? {
+        if !relevant(&mut t.into_iter().map(|p| [p[0], p[1]]),extra_bounds.map(|b|b[i]))? {
             continue;
         }
         ensure!(triangles.len() < 8192, "R1 coverage footprint limit");
@@ -564,17 +571,19 @@ impl World {
             ensure!(upper.len() < 4096, "R1 upper footprint limit");
             push(&mut upper, t)?;
         }
-        let (mut terrain_mask, scans) = coverage(
-            ordered.iter().map(|(_, p)| *p),
-            &upper,
-            cancel,
-            SOURCE_GROUND_WORK - work,
-            None,
+        let cached_bounds=if quality{
+            let bytes=ground_render::Bounds::bytes(ordered.len(),upper.len())?;let _=picture.remaining(bytes)?;
+            let cache=ground_render::Bounds::prepare(ordered.iter().map(|(_,p)|*p),&upper,SOURCE_GROUND_WORK-work,cancel)?;
+            work=work.checked_add(cache.work).context("ground immutable bounds preparation work")?;Some(cache)
+        }else{None};
+        let (mut terrain_mask, scans) = coverage_prepared(
+            ordered.iter().enumerate().map(|(i,(_,p))|(*p,cached_bounds.as_ref().map(|b|b.polys[i]))),
+            &upper,cached_bounds.as_ref().map(|b|b.extra.as_slice()),cancel,SOURCE_GROUND_WORK-work,None,
         )
         .context("R1 terrain coverage")?;
         // Real source input-growth bound + one existing8MiB mask, paid beside
         // current output meshes before any optional refinement allocation.
-        let fixed=crate::streaming::checked_bytes([(if quality{3}else{2})*TRIANGLES*72,if quality{self.tiles[0].metadata.magistrala.len()*32+std::mem::size_of::<Vec<[f64;4]>>()}else{0},8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
+        let fixed=crate::streaming::checked_bytes([cached_bounds.as_ref().map_or(0,|b|b.retained_bytes()),(if quality{3}else{2})*TRIANGLES*72,if quality{self.tiles[0].metadata.magistrala.len()*32+std::mem::size_of::<Vec<[f64;4]>>()}else{0},8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
         let mut render_work=0u64;
         let terrain_picture=picture.remaining(fixed)?;
         let mut input = Vec::new();
@@ -647,12 +656,9 @@ impl World {
                     bounds[3].max(p[1]),
                 ];
             }
-            let (mut mask, scans) = coverage(
-                ordered[i + 1..].iter().map(|(_, p)| *p),
-                &upper,
-                cancel,
-                SOURCE_GROUND_WORK - work,
-                Some(bounds),
+            let (mut mask, scans) = coverage_prepared(
+                ordered[i+1..].iter().enumerate().map(|(offset,(_,p))|(*p,cached_bounds.as_ref().map(|b|b.polys[i+1+offset]))),
+                &upper,cached_bounds.as_ref().map(|b|b.extra.as_slice()),cancel,SOURCE_GROUND_WORK-work,Some(bounds),
             )
             .with_context(|| format!("R1 {name} coverage {i}; prior work={work}"))?;
             let color = match *name {
@@ -791,6 +797,11 @@ mod coverage_tests {
                 a, b,
                 "same actual f64 positions, heights, winding and sequence"
             );
+            let polys=contributors().collect::<Vec<_>>();
+            let cache=ground_render::Bounds::prepare(polys.iter().copied(),&[],100_000_000,None).unwrap();
+            let(mut cached,_)=coverage_prepared(polys.iter().enumerate().map(|(i,p)|(*p,Some(cache.polys[i]))),&[],Some(&cache.extra),None,100_000_000-cache.work,Some(bounds)).unwrap();
+            let mut cached_faces=Vec::new();cached.clip_source(&input,|t|push(&mut cached_faces,t)).unwrap();
+            assert_eq!(b,cached_faces,"immutable bounds cache keeps exact Source mask output/order");
             retained_faces += b.len();
             saved += reference.work().saturating_sub(bounded.work());
         }

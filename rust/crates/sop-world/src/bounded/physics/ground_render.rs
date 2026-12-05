@@ -116,3 +116,19 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     let work=conformed.prepared.work.checked_add(grade_work).and_then(|n|n.checked_add(index_work)).and_then(|n|n.checked_add((conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len()) as u64)).context("ground render aggregate work")?;ensure!(work<=work_budget,"ground render aggregate work limit");
     let g=conformed.prepared.geometry;for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}))?;}Ok(work)
 }
+
+/// Exact immutable Source footprint AABBs. Existing inclusive rejection,
+/// triangulation, holes and contributor order remain in coverage_prepared.
+pub(super) struct Bounds{pub polys:Vec<[f64;4]>,pub extra:Vec<[f64;4]>,pub work:u64}
+impl Bounds{
+    pub fn bytes(polys:usize,extra:usize)->Result<usize>{ensure!(polys<=4096&&extra<=4096,"Source immutable bounds count");(polys+extra).checked_mul(32).and_then(|n|n.checked_add(std::mem::size_of::<Self>())).context("Source immutable bounds bytes")}
+    pub fn retained_bytes(&self)->usize{std::mem::size_of::<Self>()+(self.polys.capacity()+self.extra.capacity())*32}
+    pub fn prepare<'a>(polys:impl ExactSizeIterator<Item=&'a Polygon>,extra:&[[[f64;3];3]],budget:u64,cancel:Option<&dyn Fn()->bool>)->Result<Self>{
+        let count=polys.len();let bytes=Self::bytes(count,extra.len())?;
+        let mut out=Self{polys:Vec::new(),extra:Vec::new(),work:0};out.polys.try_reserve_exact(count)?;out.extra.try_reserve_exact(extra.len())?;ensure!(out.retained_bytes()<=bytes,"Source immutable bounds allocation capacity");
+        let mut scan=|points:&mut dyn Iterator<Item=[f64;2]>|->Result<[f64;4]>{let mut b=[f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY];for p in points{ensure!(!cancel.is_some_and(|f|f()),"Source immutable bounds cancelled");out.work=out.work.checked_add(8).context("Source immutable bounds work")?;ensure!(out.work<=budget,"Source immutable bounds preparation limit");ensure!(p.iter().all(|v|v.is_finite()),"R1 coverage coordinate");b=[b[0].min(p[0]),b[1].min(p[1]),b[2].max(p[0]),b[3].max(p[1])];}Ok(b)};
+        for p in polys{out.polys.push(scan(&mut p.iter().flatten().copied())?);}
+        for t in extra{out.extra.push(scan(&mut t.iter().map(|p|[p[0],p[1]]))?);}
+        Ok(out)
+    }
+}
