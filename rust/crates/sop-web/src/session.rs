@@ -132,7 +132,7 @@ impl Session {
     }
     fn capture_damage(data:SaveData,game:&Game,owned:bool)->Result<SaveData>{
         if game.driving {
-            {let data=persistence::damage::patch(data,game.car.damage_state().context("actual body damage state absent")?)?;if owned{persistence::four_wheel::source_optionals(data)}else{Ok(data)}}
+            {let data=persistence::damage::patch(data,game.car.damage_state().context("actual body damage state absent")?)?;if owned&&game.car.four_wheel().is_some_and(|p|p.class!=sop_core::vehicle::FourWheelClass::Sedan){persistence::four_wheel::source_optionals(data)}else{Ok(data)}}
         }else{Ok(data)}
     }
     /// Validate host capability without changing gameplay, inputs or streaming.

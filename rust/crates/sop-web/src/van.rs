@@ -33,9 +33,10 @@ use std::{mem::size_of, sync::Arc};
 const ASSET_COLD: usize = 32 * 1024 * 1024;
 const FAR_PICTURE_CPU: usize = 256 * 1024;
 const GRAPH_BYTES: usize = 1024 * 1024;
+#[path="formed.rs"] mod formed;
 /// Requested browser capability, not a Source save schema or a model fallback.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Request { None, Van, Ordinary }
+pub enum Request { None, Van, Ordinary, Sedan, Coupe }
 impl Request {
     pub fn admits(self,car:&Car)->bool{
         let Some(p)=car.four_wheel()else{return false;};
@@ -43,6 +44,8 @@ impl Request {
             Self::None=>false,
             Self::Van=>p.class==FourWheelClass::Van&&p.variant.is_none(),
             Self::Ordinary=>matches!(p.class,FourWheelClass::Hatch|FourWheelClass::Van|FourWheelClass::Suv|FourWheelClass::Estate|FourWheelClass::Pickup|FourWheelClass::Taxi),
+            Self::Sedan=>p.class==FourWheelClass::Sedan&&p.variant.is_some(),
+            Self::Coupe=>p.class==FourWheelClass::Coupe&&p.variant.is_some(),
         }
     }
 }
@@ -51,6 +54,7 @@ pub struct Assets {
     pub far: Arc<PreparedTrafficBodies>,
     gpu: usize,
     request:Request,
+    formed:Option<Box<formed::Family>>,
     _retained: TemporaryCpu,
 }
 impl Assets {
@@ -88,7 +92,7 @@ impl Assets {
                     + include_bytes!("../../../assets/near-traffic-v1.bin.gz").len()
                     + size_of::<Self>()
                     + near_city_cars::BODY_PICTURE_CPU_BYTES
-                    + FAR_PICTURE_CPU,
+                    + FAR_PICTURE_CPU + formed::EMBEDDED,
             )
             .context("saved Van catalogue/current-picture retained CPU credit")?;
         // raw + expanded cache + decoded complete geometry/metadata all coexist
@@ -99,10 +103,12 @@ impl Assets {
         );
         drop(raw);
         drop(cold);
+        let formed=formed::Family::prepare(cache,source,request).await?.map(Box::new);
+        let gpu=gpu+formed.as_ref().map_or(0,|f|f.gpu_bytes());
         Ok(Self {
             near,
             far,
-            gpu,request,
+            gpu,request,formed,
             _retained: retained,
         })
     }
@@ -113,7 +119,8 @@ impl Assets {
     pub async fn prepare_far(&self, r: &mut Renderer) -> Result<()> {
         r.prepare_city_cars(&self.far).await
     }
-    pub async fn prepare_near(&self, r: &mut Renderer) -> Result<()> {
+    pub async fn prepare_near(&self, r: &mut Renderer,cache:&Cache<PreparedTile>) -> Result<()> {
+        let cold=cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("near body GPU preparation cold credit")?;
         let ready = r.prepare_near_city_cars(&self.near).await?;
         ensure!(
             ready.buffer_bytes() as usize + r.retained_city_car_buffer_bytes() as usize <= self.gpu,
@@ -130,13 +137,15 @@ impl Assets {
             r.retained_near_city_car_texture_bytes() == 0,
             "saved Van unexpected duplicate atlas owner"
         );
+        drop(cold);
+        if let Some(formed)=&self.formed{formed.prepare_gpu(cache,r).await?;}
         Ok(())
     }
     pub fn ready(&self, r: &Renderer) -> bool {
-        r.city_cars_ready() && r.near_city_cars_owns(&self.near)
+        r.city_cars_ready() && r.near_city_cars_owns(&self.near)&&self.formed.as_ref().is_none_or(|f|f.ready(r))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"request":format!("{:?}",self.request),"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true})
+        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"request":format!("{:?}",self.request),"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true,"formed":self.formed.as_ref().map(|f|f.status())})
     }
 }
 
@@ -344,9 +353,10 @@ impl Owner {
         camera: sop_core::Camera,
         aspect: f32,
         r: &mut Renderer,
+        weather:sop_render::formed_sedan::Weather,
     ) -> Result<()> {
         ensure!(assets.ready(r), "saved Van real GPU banks unavailable");
-        r.update_city_cars_with_player(camera, aspect, self.view(game), &[], self.draw.as_ref())?;
+        r.update_city_cars_with_player_and_weather(camera, aspect, self.view(game), &[], self.draw.as_ref(),weather)?;
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {

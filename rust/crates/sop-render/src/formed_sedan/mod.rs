@@ -22,6 +22,7 @@ pub const PREPARATION_WAIT: std::time::Duration = std::time::Duration::from_secs
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Profile {
     NativeSunHemi,
+    PortableSunHemi,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Weather {
@@ -213,6 +214,7 @@ pub struct ReadyFormedSedan {
     scene: Arc<()>,
     lighting: Arc<()>,
     profile: SourceProfile,
+    preparation:Profile,
     samples: u32,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -239,7 +241,7 @@ impl ReadyFormedSedan {
         s.owns(&self.owner) && s.instruments().is_some_and(|p| p.owns(&self.instrument))
     }
     pub fn profile(&self) -> Profile {
-        Profile::NativeSunHemi
+        self.preparation
     }
     pub fn sample_count(&self) -> u32 {
         self.samples

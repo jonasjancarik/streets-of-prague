@@ -53,6 +53,7 @@ pub struct ReadyFormedCoupe {
     light: Arc<()>,
     near: Arc<()>,
     profile: SourceProfile,
+    preparation:crate::formed_sedan::Profile,
     samples: u32,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -71,7 +72,7 @@ impl ReadyFormedCoupe {
         self.profile
     }
     pub const fn profile(&self) -> crate::formed_sedan::Profile {
-        crate::formed_sedan::Profile::NativeSunHemi
+        self.preparation
     }
     pub fn instance_count(&self, near: &ReadyNearCityCars) -> Result<u32> {
         ensure!(
@@ -283,9 +284,15 @@ pub fn validate_source(s: &PreparedFormedCoupe, l: &wgpu::Limits) -> Result<()> 
 }
 impl Renderer {
     pub async fn prepare_formed_coupe(&self, s: &PreparedFormedCoupe) -> Result<ReadyFormedCoupe> {
+        self.prepare_formed_coupe_profile(s,crate::formed_sedan::Profile::NativeSunHemi).await
+    }
+    pub async fn prepare_formed_coupe_portable(&self,s:&PreparedFormedCoupe)->Result<ReadyFormedCoupe>{
+        self.prepare_formed_coupe_profile(s,crate::formed_sedan::Profile::PortableSunHemi).await
+    }
+    async fn prepare_formed_coupe_profile(&self,s:&PreparedFormedCoupe,preparation:crate::formed_sedan::Profile)->Result<ReadyFormedCoupe>{
         ensure!(
-            !cfg!(target_arch = "wasm32"),
-            "formed Coupe native profile awaits independent browser preparation qualification"
+            !cfg!(target_arch = "wasm32")||preparation==crate::formed_sedan::Profile::PortableSunHemi,
+            "browser formed Coupe preparation requires explicit portable request"
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -480,10 +487,7 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let submission = self.queue.submit([]);
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })?;
+        crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,std::time::Duration::from_secs(30),"formed Coupe complete GPU acknowledgement").await?;
         let validation = validation.await;
         let oom = oom.await;
         self.device_loss
@@ -498,7 +502,7 @@ impl Renderer {
             scene: scene.city_token().clone(),
             light: light.atmosphere_resources().3.clone(),
             near: near.token().clone(),
-            profile: scene.profile(),
+            profile: scene.profile(),preparation,
             samples: scene.sample_count(),
             vertices,
             indices,

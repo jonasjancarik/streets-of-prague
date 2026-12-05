@@ -10,6 +10,16 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, mem::size_of, sync::Arc};
+pub const PORTABLE_BYTES: &[u8] = include_bytes!("../../../../assets/formed-sedan-v1.bin.gz");
+/// Only the two authenticated complete formed artifacts use this bounded loan.
+pub(super) fn portable_cache(compressed:&[u8],length:usize,digest:&str)->Result<Vec<u8>>{
+    use std::io::Read;
+    ensure!(compressed.len()<=4*1024*1024&&length<=MAX_CACHE_BYTES,"formed portable encoded/decoded bounds");
+    let mut raw=Vec::new();raw.try_reserve_exact(length+1)?;
+    flate2::read::GzDecoder::new(compressed).take((length+1)as u64).read_to_end(&mut raw)?;
+    ensure!(raw.len()==length&&sha256(&raw)==hash(digest)?,"complete formed portable artifact authentication");
+    Ok(raw)
+}
 pub const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 const MAX_METADATA: usize = 256 * 1024;
@@ -99,6 +109,12 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 impl PreparedFormedSedan {
+    pub fn from_portable(cars:&[u8],sedan:&[u8],upholstery:&[u8])->Result<Self>{
+        let raw=portable_cache(PORTABLE_BYTES,5_850_966,"8ec245533c008218feb122498ddd08b701fd53c34d8c50cd335ee193f7186304")?;
+        let mut prepared=Self::decode(&raw,cars,sedan,Some(upholstery))?;
+        prepared.attach_instruments(Arc::new(textures::InstrumentTexture::from_embedded()?))?;
+        Ok(prepared)
+    }
     pub fn identity(&self) -> ModelIdentity {
         self.owner.clone()
     }

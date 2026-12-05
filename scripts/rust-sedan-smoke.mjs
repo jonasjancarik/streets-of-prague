@@ -60,7 +60,7 @@ export function deriveBrowserVan(seed){
   return deriveCarFields(seed,'van',null);
 }
 // Same actual descriptor factory for the already prepared ordinary browser kit.
-export const BROWSER_ORDINARY_NAMES=Object.freeze({hatch:'Nordwerk|Vento|1.6',suv:SOURCE_NAMES.suv,estate:SOURCE_NAMES.estate,pickup:SOURCE_NAMES.pickup,taxi:SOURCE_NAMES.taxi});
+export const BROWSER_ORDINARY_NAMES=Object.freeze({hatch:'Nordwerk|Vento|1.6',suv:SOURCE_NAMES.suv,estate:SOURCE_NAMES.estate,pickup:SOURCE_NAMES.pickup,taxi:SOURCE_NAMES.taxi,sedan:SOURCE_NAMES.sedan,coupe:SOURCE_NAMES.coupe});
 export function deriveBrowserOrdinary(seed,vehicle){
   assert(Object.hasOwn(BROWSER_ORDINARY_NAMES,vehicle),'browser class needs its real additional consumer');
   const name=BROWSER_ORDINARY_NAMES[vehicle];sourceVariant(vehicle,name);

@@ -23,7 +23,12 @@ export async function beginSavedRoad(page,out,record,kind){
  const o=owner(restored,kind);assert(restored.game.driving&&o.return_reserved&&o.controlled,'saved road body did not receive linear controlled/return ownership');
  assert((restored.saved_road_gpu_ready||restored.saved_van_gpu_ready)&&(restored.saved_road||restored.saved_van)?.catalogue===8,'actual complete near/far bank not ready');
  const saved=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000101)));
- assert.equal(saved.car.type,kind);assert.equal(saved.car.variant,derived.car.variant);assert.equal(saved.car.paint,kind==='taxi'?TAXI_PAINT:derived.car.paint);assert(!Object.hasOwn(saved.car,'ram'));
+ assert.equal(saved.car.type,kind);assert.equal(saved.car.variant,derived.car.variant);assert.equal(saved.car.paint,kind==='taxi'?TAXI_PAINT:derived.car.paint);if(kind==='sedan')assert.equal(saved.car.ram,false);else assert(!Object.hasOwn(saved.car,'ram'));
+ if(['sedan','coupe'].includes(kind)){
+  assert.equal(restored.saved_road.formed?.class,kind);assert.equal(restored.saved_road.formed?.near_substitute,false);
+  assert(restored.source_materials.formed?.[kind]?.ready,'genuine complete formed GPU family absent');
+  assert(restored.source_materials.formed?.[kind]?.instances>0,'selected formed model did not draw');
+ }
  for(const field of ['clock','money','health','heat','weather','street','jobs','rep'])assert.deepEqual(saved[field],derived[field]);
  for(const v of ['third','eye','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},v);await page.screenshot({path:join(out,'saved-'+kind+'-seated-'+v+'.png')});}
  await page.evaluate(()=>__rust.view('third'));
