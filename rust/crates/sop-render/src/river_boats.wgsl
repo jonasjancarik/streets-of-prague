@@ -22,7 +22,7 @@ fn boat_wear(c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32)->vec3<f32>{
  let g=(1.-smoothstep(0.,max(FERRY_WEAR_FOOT,.001),p.y-edge))*(1.-.7*smoothstep(.6,.95,n.y));
  c=mix(c,vec3(.15,.125,.09),g*FERRY_WEAR_GRIME*.85*(.7+.6*m));
  let d=smoothstep(.6,.92,n.y)*smoothstep(.3,.8,mix(.55,tram_noise(p.xz*1.9+5.3),fine));
- return mix(c,vec3(.27,.24,.195),d*FERRY_WEAR_DUST*.5);
+ return mix(c0,(mix(c,vec3(.27,.24,.195),d*FERRY_WEAR_DUST*.5)),select(1.,0.,light.sun.w>.5));
 }
 fn boat_vnoise(p:vec2<f32>)->f32{
  let cell=floor(p);let f=p-cell;let wrapped=cell-floor(cell/256.)*256.;

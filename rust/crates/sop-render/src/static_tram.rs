@@ -13,6 +13,8 @@ pub struct Input {
     held: [f32; 4],
 }
 impl Input {
+    /// Same supported Source Metro DIG, distinct from facade CUT.
+    pub(crate) fn source_dig(self)->[f32;4]{[self.cut[0],self.cut[2],self.cut[3],0.]}
     pub fn from_source(cut: Option<[f32; 4]>) -> Result<Self> {
         ensure!(
             cut.is_none_or(|c| c.iter().all(|v| v.is_finite()) && c[3] > 0.),
@@ -68,7 +70,7 @@ pub fn shader(pavement: bool) -> Result<String> {
         let end = start + s[start..].find("};").context("tram output end")?;
         s.insert_str(end, "@location(4) lay:f32,");
     }
-    let fragment = include_str!("../../../shaders/static_tram.wgsl").replace("let paved=id==20u||id>=22u;","let paved=id==18u||id==20u||id>=22u;").replace("var lit=source_ground_lit(c,n,i.world,shine);","let rough=surface_roughness(id,p,i.lay,tram_normal(i.world,front));var lit:vec3<f32>;if(id==18u||id==20u){lit=surface_standard(c,n,i.world,rough,shine);}else{lit=source_ground_lit(c,n,i.world,shine);}").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");
+    let fragment = include_str!("../../../shaders/static_tram.wgsl").replace("let paved=id==20u||id>=22u;","let paved=id==18u||id==20u||id>=22u;").replace("var lit=source_ground_lit(c,n,i.world,shine);","let geometry=tram_normal(i.world,front);let rough=surface_roughness(id,p,i.lay,geometry);let geometry_rough=surface_geometry_roughness(geometry);var lit:vec3<f32>;if(id==18u||id==20u){lit=surface_standard(c,n,i.world,rough,geometry_rough,shine);}else{lit=source_ground_lit(c,n,i.world,shine);}").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");
     s.push_str(if pavement {
         &fragment[..fragment
             .find("fn tram_profile")

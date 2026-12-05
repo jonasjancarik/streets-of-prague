@@ -11,6 +11,7 @@ import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 import {pointer} from './rust-ui-pointer-check.mjs';
+import {fixedStepper} from './rust-fixed-steps.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const option=name=>process.argv.slice(2).find(v=>v.startsWith(`--${name}=`))?.slice(name.length+3);
@@ -48,10 +49,11 @@ function valid(s){
 }
 function mark(label,s=last){assert(trace.length<40);trace.push({label,frame:s.frames,walker:s.game.walker,support:s.game.walker_support,
   terrain:s.terrain,ground:s.ground,level:s.level,camera:s.camera,eye:s.eye_camera,stairs:s.stairs??null});}
-async function step(input={}){return valid(await call({op:'step',dt:1/60,input}));}
+const fixed=fixedStepper({call,validate:valid,fast:true});
+async function step(input={},count=1){return fixed.step(input,count);}
 async function shot(name,view,pitch=0,yaw=0){
   await call({op:'view',view});await call({op:'orbit',yaw,pitch});
-  for(let i=0;i<30;i++)await step();
+  await step({},30);
   await call({op:'capture',path:join(out,`${name}.png`)});
   const m=JSON.parse(readFileSync(join(out,`${name}.json`)));
   assert(m.capture_draw.world_draws>0,'captured scene omitted the world');
@@ -64,6 +66,11 @@ async function shot(name,view,pitch=0,yaw=0){
 }
 async function walkTo(y,label){
   let s=valid(await call({op:'status'}));
+  // The preceding pedestrian kerb look turns the actual walker. Restore the
+  // ordinary northward heading before following this authored stair corridor.
+  await call({op:'view',view:'eye'});
+  await call({op:'orbit',yaw:Math.atan2(Math.sin(Math.PI/2-s.game.walker.h),Math.cos(Math.PI/2-s.game.walker.h)),pitch:0});
+  s=await step();
   for(let i=0;i<480&&s.game.walker.y<y;i++)s=await step({throttle:1});
   assert(s.game.walker.y>=y,`ordinary walking did not reach ${label}`);
   assert(Math.abs(s.game.walker.x+.5)<.35,'stair walk drifted away from its real corridor');
@@ -75,7 +82,7 @@ async function launch(extra=[]){
   confirmed=false;exited=false;log='';clearTimeout(hardTimer);
   const reservation=createServer();await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port=reservation.address().port;await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
-  const args=['--stream','--source-atmosphere',...(surfaceSheen?['--rapier-r1','--rapier-r2']:[]),'--scripted','--mute','--diagnostics','basic',...(!extra.includes('--resume')?['--at=-0.5,34']:[]),
+  const args=['--stream','--source-atmosphere',...(surfaceSheen?['--rapier-r1','--rapier-r2']:[]),'--scripted','--mute','--test-render-hz','5','--diagnostics','basic',...(!extra.includes('--resume')?['--at=-0.5,34']:[]),
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,
     '--test-port',String(port),'--width','960','--height','640',...(facadeCache?['--facade-cache',facadeCache]:[]),...extra];
   child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
@@ -126,8 +133,21 @@ try{
     noonSeed=await seedNoonSave({out,profile,call,stop:stopOwned});
     logName='native.log';s=await launch(['--resume','hand:1']);assertNoonResume(s,noonSeed);
   }
-  assert(Math.hypot(s.game.walker.x+.5,s.game.walker.y-34)<.01,'cold stair start was changed');
-  assert.equal(s.game.walker.h,Math.PI/2,'stair walk must face north');mark('cold-start',s);
+  // Source chooses a supported foot spawn near --at; it is not an exact pose
+  // setter. Walk the short actual approach and turn with ordinary controls.
+  assert(Math.hypot(s.game.walker.x+.5,s.game.walker.y-34)<4,'cold stair spawn is outside the actual approach');
+  const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+  for(let n=0;n<480;n++){
+    const w=s.game.walker,d=Math.hypot(w.x+.5,w.y-34);
+    if(d<.12)break;
+    await call({op:'view',view:'eye'});
+    await call({op:'orbit',yaw:wrap(Math.atan2(34-w.y,-.5-w.x)-w.h),pitch:0});
+    s=await step({throttle:d<.5?.25:.55});
+    assert(n<479,'ordinary stair approach is obstructed');
+  }
+  await call({op:'orbit',yaw:wrap(Math.PI/2-s.game.walker.h),pitch:0});
+  for(let n=0;n<30;n++)s=await step({});
+  assert(Math.abs(wrap(s.game.walker.h-Math.PI/2))<.01,'ordinary stair turn did not face north');mark('cold-start',s);
   for(const view of ['third','eye','overhead'])await shot(`before-${view}`,view);
   await shot('before-eye-down','eye',-.6);
   if(surfaceSheen){

@@ -19,7 +19,7 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
     )?;
     let start = s.find("struct Output").context("Coupe output moved")?;
     let end = start + s[start..].find("};").context("Coupe output end")?;
-    s.insert_str(end,"@location(7) local:vec3<f32>,@location(8) original_color:vec3<f32>,@location(9) finish:f32,");
+    s.insert_str(end,"@location(9) finish:f32,");
     if profile == SourceProfile::BaseLightingNoPost {
         let end = s.find("struct Output").unwrap()
             + s[s.find("struct Output").unwrap()..].find("};").unwrap();
@@ -33,7 +33,7 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
     replace(
         &mut s,
         "out.clip=camera.view_projection*world;",
-        "out.local=position;out.original_color=color;out.finish=round(fract(painted)*16.);out.clip=camera.view_projection*world;",
+        "out.finish=round(fract(painted)*16.);out.clip=camera.view_projection*world;",
     )?;
     s.truncate(
         s.find("fn lighting(")
@@ -65,6 +65,7 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
             },
         );
     s.push_str(&fragment);
+    s.push_str(crate::source_wear::WGSL);
     // car.ts carCoat (the near shader's copy went with its lighting above).
     s.push_str(&crate::car_environment::frame::wgsl());
     s.push_str(crate::city_cars::near::dents::WGSL);

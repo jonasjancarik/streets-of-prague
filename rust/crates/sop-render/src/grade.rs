@@ -59,6 +59,9 @@ impl GradeUniform {
             ],
         })
     }
+    /// Source LOOK follows the accepted graphics input; exposure/curve comes
+    /// from that same sky snapshot, while screen fade stays independent.
+    pub fn with_look(mut self,on:bool)->Self{self.control[1]=f32::from(on);self}
     /// Native equivalent of the Source CSS black fade after canvas/HUD.
     /// Existing grade and normal frames are unchanged; padding z carries alpha.
     pub fn with_screen_fade(mut self,alpha:f32)->Result<Self>{

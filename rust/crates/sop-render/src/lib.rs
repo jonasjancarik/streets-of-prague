@@ -56,6 +56,7 @@ pub mod source_streaks;
 pub mod car_environment;
 mod shelter_chips;
 mod source_shaders;
+pub mod source_wear;
 use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
@@ -103,6 +104,7 @@ pub mod native_masonry;
 pub mod native_metals;
 pub mod native_finish;
 pub mod foot_shade;
+pub mod car_shade;
 pub mod native_asphalt;
 pub mod pavement_assets;
 pub mod native_pavement;
@@ -213,6 +215,7 @@ pub struct Renderer {
     native_metals: Option<native_metals::ReadyNativeMetals>,
     native_finish: Option<native_finish::ReadyNativeFinish>,
     foot_shade: Option<foot_shade::Ready>,
+    car_shade:Option<car_shade::Ready>,
     native_asphalt: Option<native_asphalt::Ready>,
     native_pavement:Option<native_pavement::Ready>,
     native_passages:Option<native_passages::Ready>,
@@ -516,6 +519,7 @@ impl Renderer {
             native_metals: None,
             native_finish: None,
             foot_shade: None,
+            car_shade:None,
             native_asphalt: None,
             native_pavement:None,
             native_passages:None,
@@ -1157,6 +1161,7 @@ impl Renderer {
             + self.retained_source_river_buffer_bytes()
             + self.retained_source_streak_buffer_bytes()
             + self.retained_car_environment_buffer_bytes()
+            + self.retained_car_shade_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()

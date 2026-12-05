@@ -65,8 +65,8 @@ impl crate::App {
         let stage_error = gpu
             .renderer
             .stage_car_environment(sop_render::car_environment::EnvironmentFrame {
-                // graphics.ts wantStrips(look): the native Source profile is High.
-                strips_wanted: true,
+                // graphics.ts wantStrips(look), from the same accepted input.
+                strips_wanted: self.graphics_settings.inputs().look,
                 // car.ts CAR_STREET: CarPool.render's streetView (not overhead).
                 street_view,
                 wet: weather.wet.clamp(0., 1.) as f32,

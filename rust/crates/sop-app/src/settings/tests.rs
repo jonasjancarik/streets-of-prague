@@ -803,7 +803,11 @@ fn material_controls_preserve_pending_families_and_use_same_localized_pause_comm
     let mut p=Panel::default();graphics_page(&mut p);
     let ready=Snapshot{supports:Supports{materials:true,..NATIVE},..snap()};
     assert_eq!(p.input(Key::Right,ready),Action::Consumed);assert_eq!(p.page(),Page::Materials);
-    assert_eq!(p.input(Key::Activate,ready),Action::Consumed); // look remains pending
+    assert_eq!(p.input(Key::Activate,ready),Action::Consumed); // partial materials do not unlock full Look
+    let whole=Snapshot{graphics:Graphics{look_ready:true,..ready.graphics},..ready};
+    assert_eq!(p.input(Key::Activate,whole),Action::Edit(Edit::Look(false)));
+    let busy=Snapshot{graphics:Graphics{ground_preparing:true,..whole.graphics},..whole};
+    assert_eq!(p.input(Key::Activate,busy),Action::Consumed);
     p.input(Key::Down,ready);assert_eq!(p.selected(),Row::CloseRelief);
     assert_eq!(p.input(Key::Activate,ready),Action::Edit(Edit::CloseRelief(false)));
     assert_eq!(p.input(Key::Activate,snap()),Action::Consumed);

@@ -1,14 +1,14 @@
 # Rust parallel implementation
 
-## Current critical path and owners, 5 December at 12:35 CET
+## Current critical path and owners, 5 December at 13:47 CET
 
-1. Integration: finish one combined Native ground/kerb/shed/sheen/spray candidate using R81 passed production/geometry checks; run remaining coherent shader and worker ownership checks, build once, then affected ordinary recovery/settings/surface routes. R82 matching browser Wasm includes the returned startup stack repair; actual Bus/audio/save/recovery on WebGPU then GL2 is required. No mixed package/host evidence.
-2. Vehicles, codex/rust-ambient-parking: finish real accepted parking census and paid tile registry with actual constructors, same-body Motion/E and Source-save publication. Cold reconstruction uses genuine immutable source receipts and a fresh funded candidate overlay, never relabels mutable accepted Worlds.
-3. World, codex/rust-standing-traffic-signs: finish actual sign atlas/draw/knock/application return. Next required family is authentic OSM/no-IPR extrusion walls and roofs.
-4. Presentation, codex/rust-native-global-look-20261205: complete genuine Look consumers and canonical prebody ground placement for car shades, coordinated with Vehicles. Ground2/4 CPU integrity and base Kerb29 are returned/integrated. Investigate the bounded recorded white-edge diagnostic without expanding a corpus.
-5. Claude Opus high audio startup worker returned code0 and8d08f17f is integrated. Browser traffic owner is prepared, no process, pending task-specific sharing approval. Actual Codex limit4, configured future8; no usage-reset schedule is warranted.
+1. Integration: R83 Nativebb7765c1 frozen; ordinary stairs/support/settings/persistence/paused GPU case passes. R84 actual53_61 ground and Home signs pass. Batch integrated signs, ground repair, capture records and relief fix with compatible ready OSM/Look/audio returns before the next release/Wasm build. Reuse unchanged lifecycles and worker-control evidence.
+2. World, codex/rust-osm-building-source: complete genuine3_0 non-IPR walls/roofs/facades/physical IR/Shell and allocation-free source_roof_readiness().is_ready(); standing signs are returned/integrated, not yet device-qualified. This unblocks the actual browser route and roof audio.
+3. Vehicles, codex/rust-ambient-parking: finish cold/live census and registry publication, original placement-only lamp receipt, same-ID pre-solve activation, logical pictures and ordinary E/save lifetime. Query/identity foundations are checkpointed, not playable parking acceptance.
+4. Presentation, codex/rust-native-global-look-20261205: finish complete Look/wear and all accepted-picture car shades, independent of lamp radius, coordinated with logical parked pictures. Ground53_61 repair passes. Relief edge fix53815917 needs the exact paused-view comparison in the next candidate, not a whole lifecycle replay.
+5. Claude Opus high roof-audio follow-through returned code0,5 uncommitted files in rust-ui-accessibility-native on codex/rust-browser-audio-roof-exposure, pending the realWorld readiness API. Distinct browser-traffic sharing approval remains pending; no Claude process is running.
 
-Owners deliver runnable end-to-end slices including application wiring. Batch compatible integration and affected checks; reuse unchanged evidence, preserve failures and serialize device/performance. Source f64/order work serves observable behavior, not incidental helper identity.
+Owners deliver complete runnable slices and application wiring including captured-owner receipts. Focused affected checks during development; compatible features share one build and scenario batch. Preserve strong data/save/money/order/collision/crash/ownership checks and existing failures. Actual Codex slots4, configured future8. Usage78% with ordinary work allowed; no reset consumed or handoff schedule warranted.
 
 ## Current owners, 5 December at 10:47 CET
 

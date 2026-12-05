@@ -271,7 +271,7 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("heavy Source shader seam")?;
     Ok(format!(
-        "{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
@@ -286,7 +286,7 @@ pub fn shader() -> Result<String> {
                 "heavy_poses[instance].blows.rows"
             ),
         format_args!("{}\n{}",include_str!("heavy_road.wgsl"),include_str!("refuse_beacons.wgsl")),
-        crate::car_environment::frame::wgsl()
+        crate::car_environment::frame::wgsl(),crate::source_wear::WGSL
     ))
 }
 
@@ -352,7 +352,7 @@ impl Renderer {
     pub async fn prepare_heavy_roads(&self, source: &PreparedHeavyRoad) -> Result<ReadyHeavyRoad> {
         let environment=self.car_environment()?;
         let limits=self.device.limits();
-        ensure!(limits.max_inter_stage_shader_variables>=9&&limits.max_sampled_textures_per_shader_stage>=13&&limits.max_samplers_per_shader_stage>=6,"heavy shared environment adapter limits");
+        ensure!(limits.max_inter_stage_shader_variables>=11&&limits.max_sampled_textures_per_shader_stage>=13&&limits.max_samplers_per_shader_stage>=6,"heavy shared environment adapter limits");
         let scene = self.source_scene.as_ref().context("heavy Source scene")?;
         self.check_source_owner(scene)?;
         ensure!(

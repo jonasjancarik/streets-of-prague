@@ -313,7 +313,8 @@ fn light_body(
     }
     state.push(crate::native_vehicle_lights::Body::from_car(
         key, car, mode, ground, below, transform, mount, fitted,
-    )?)
+    )?)?;
+    Ok(())
 }
 impl App {
     /// Keep the whole light/spray/shadow picture during an authenticated partial
@@ -368,7 +369,7 @@ impl App {
             navigation: None,
         };
         let lights = &mut self.street_lamps.vehicles;
-        lights.begin();
+        lights.begin_source(self.scene_epoch);
         let near = |car: &sop_core::driving::Car| {
             (car.x - view.point[0]).abs() < view.radius + 2.
                 && (car.y - view.point[1]).abs() < view.radius + 2.

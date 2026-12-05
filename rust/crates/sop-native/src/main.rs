@@ -9,6 +9,7 @@ mod native_river_mirror_main;
 /// Source car environment atlas inputs (kinds of area, per-picture frame).
 mod native_car_environment;
 mod native_car_environment_main;
+mod native_car_shade;
 mod assets;
 mod audio;
 mod benchmark;
@@ -5016,11 +5017,12 @@ impl App {
                 self.camera
                     .context("initial atmosphere camera absent")
                     .and_then(|camera| {
-                        lighting::sky_with_policy(
+                        lighting::sky_with_policy_look(
                             &self.progress,
                             self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
                             self.weather.borrow().time,
                             camera,
+                            self.graphics_settings.inputs().look,
                         )
                     })
                     .and_then(|sky| {
@@ -5029,14 +5031,15 @@ impl App {
                             sky.lighting,
                             sop_render::shared_lighting::LightingUniform::from_snapshot(
                                 &sky.lighting,
-                            )?,
+                            )?.with_look(self.graphics_settings.inputs().look),
                         ))
                     })
             } else {
-                lighting::sample_with_street(
+                lighting::sample_with_street_look(
                     &self.progress,
                     self.render_life_size(),
                     self.weather.borrow().time,
+                    self.graphics_settings.inputs().look,
                 )
             };
             match sampled {
@@ -5935,7 +5938,7 @@ impl App {
             (&mut self.car_areas,ground.as_ref()),
         )?;
         self.refresh_umbrella_picture()?;
-        self.update_vehicle_lights()?;self.refresh_spray_picture()?;self.update_lamp_shadows()?;
+        self.refresh_vehicle_light_picture()?;self.refresh_car_shade_picture()?;
         // Source streaks for exactly the camera this capture draws.
         self.refresh_streaks();
         self.refresh_car_environment();
@@ -6173,6 +6176,10 @@ impl App {
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
         record["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
+        record["sheds"]=self.streaming.as_ref().map(Streaming::shed_status).into();
+        record["sports_ground"]=self.streaming.as_ref().map(Streaming::sports_status).into();
+        record["utility_covers"]=self.streaming.as_ref().map(Streaming::utility_status).into();
+        record["traffic_signs"]=self.streaming.as_ref().map(|s|s.road_signs_status(Some(r))).into();
         record["landmarks"]=self.streaming.as_ref().map(|s|s.landmark_status()).into();
         record["sun_shadows"]=serde_json::json!({"gpu":r.sun_shadow_status(u64::from(self.scene_epoch)),"coverage":self.streaming.as_ref().map(|s|s.sun_shadow_status(self.scene_epoch))});
         record["landmark_pages"]=serde_json::to_value(r.landmark_pages_status()).expect("serializable landmark page status");
@@ -7730,20 +7737,22 @@ impl App {
         };
         if self.streaming.is_some() {
             if self.options.source_atmosphere {
-                let sky = lighting::sky_with_policy(
+                let sky = lighting::sky_with_policy_look(
                     &self.progress,
                     render_life_size, show_sky,
                     self.weather.borrow().time,
                     self.camera.expect("refreshed actual camera"),
+                    self.graphics_settings.inputs().look,
                 )
                 .expect("validated source atmosphere owners");
                 self.lighting_state = Some(sky.lighting);
                 self.sky_state = Some(sky);
             } else {
-                let (state, uniform) = lighting::sample_with_street(
+                let (state, uniform) = lighting::sample_with_street_look(
                     &self.progress,
                     render_life_size,
                     self.weather.borrow().time,
+                    self.graphics_settings.inputs().look,
                 )
                 .expect("validated source lighting owners");
                 if !self.options.source_lighting {
@@ -10243,6 +10252,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
                 if let Err(error)=self.refresh_vehicle_light_picture(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                if let Err(error)=self.refresh_car_shade_picture(){self.fail(event_loop,format!("Source under-car picture: {error:#}"));return;}
                 // Source streaks.update after the lights as drawn, for this frame's camera.
                 self.refresh_streaks();
                 if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}

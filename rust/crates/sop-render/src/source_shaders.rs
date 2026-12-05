@@ -19,6 +19,7 @@ struct SharedLight {sun:vec4<f32>,radiance:vec4<f32>,sky:vec4<f32>,ground:vec4<f
 @group(3) @binding(2) var dfg_sampler:sampler;
 @group(3) @binding(3) var clouds:texture_2d<f32>;
 @group(3) @binding(4) var cloud_sampler:sampler;
+fn source_look_enabled()->bool{return light.sun.w<.5;}
 fn source_cloud(world:vec3<f32>)->f32{let uv=base_cloud_uv(world.xz,light.cloud.xy,light.cloud.w);return base_cloud_lit(textureSampleLevel(clouds,cloud_sampler,uv,0.).r,light.cloud.z);}
 fn source_lambert(color:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{return base_lambert(color,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),source_cloud(world),1.);}
 "#;
@@ -66,9 +67,14 @@ pub fn shader(f: Family) -> Result<String> {
             s.push_str(r#"
 @fragment fn fs_main(in:Output)->@location(0) vec4<f32>{return vec4(source_lambert(in.color,normalize(in.normal),in.world),1.);}
 @fragment fn fs_double_sided(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return vec4(source_lambert(in.color,normalize(select(-in.normal,in.normal,front)),in.world),1.);}
+@fragment fn fs_traffic(in:Output)->@location(0) vec4<f32>{return vec4(source_lambert(source_world_color(in),normalize(in.normal),in.world),1.);}
 "#);
             let fragment = s.find("@fragment").context("world fragment moved")?;
             s.insert_str(fragment, crate::city_cars::VERTEX_WGSL);
+            crate::source_wear::far(&mut s)?;
+            let helper=s.split_off(s.find(crate::source_wear::WGSL).context("far Source wear helper")?);
+            let fragment=s.find("@fragment").context("far Source wear fragment")?;
+            s.insert_str(fragment,&helper);
         }
         Family::Actor => {
             replace(
@@ -259,14 +265,7 @@ pub fn atmosphere_shader(f: Family) -> Result<String> {
         index = begin + wrapped.len() + 1;
         count += 1;
     }
-    let expected = if matches!(
-        f,
-        Family::World | Family::Canopy | Family::Hatch | Family::Avatar
-    ) {
-        2
-    } else {
-        1
-    };
+    let expected = if matches!(f,Family::World){3}else if matches!(f,Family::Canopy|Family::Hatch|Family::Avatar){2}else{1};
     ensure!(count == expected, "source fragment fog membership changed");
     let lamp=crate::street_lamps::WGSL;
     let sun=crate::sun_shadows::WGSL;
@@ -357,8 +356,17 @@ mod tests {
             ("CharlesStatues",crate::charles_statues::shader().unwrap()),
             ("NearCars",crate::near_city_cars::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)).unwrap()),
             ("Coupe",crate::formed_coupe::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost).unwrap()),
+            ("Sedan",crate::formed_sedan::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)),
+            ("Bus",crate::bus_service::shader().unwrap()),
+            ("Heavy",crate::heavy_road::shader().unwrap()),
+            ("Medical",crate::ambulance_service::shader().unwrap()),
+            ("Fire",crate::fire_service::shader().unwrap()),
+            ("StandingFineLeaves",crate::standing_trees::shader().unwrap()),
         ] {
             if family=="Asphalt"{assert!(source.contains("fn fs_kerb_stone("));assert!(source.contains("fn surface_kerb_height("));}
+            if family=="Masonry"{assert!(source.contains("if(frame.parameters.z<1.5){wall=mix(wall,grime"));assert!(source.contains("(sample.gb-vec2(.5))*(frame.parameters.y*.41)"));}
+            if matches!(family,"NearCars"|"Coupe"|"Sedan"|"Bus"|"Heavy"|"Medical"|"Fire"){assert_eq!(source.matches("fn source_car_wear(").count(),1);assert!(source.contains("wear_local"));assert!(source.contains("light.sun.w>.5"));}
+            if matches!(family,"Asphalt"|"StaticTram"){assert!(source.contains("max(roughness,.045)+geometry_rough"));assert!(source.contains("let valid=det*det>dot(area,area)*9.094947e-13"));}
             let installed=crate::shadow_quality::adapt(source.into(),true).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:#}"));
             let module=wgpu::naga::front::wgsl::parse_str(&installed).unwrap_or_else(|e|panic!("Source Ultra {family}: {}",e.emit_to_string(&installed)));
             wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:?}"));

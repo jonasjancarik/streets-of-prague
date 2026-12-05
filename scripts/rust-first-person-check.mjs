@@ -464,7 +464,8 @@ export async function checkGroundSpacing({call,shot,profile}) {
     }
   }
   const changed=start===2?4:2,before=custom();
-  await ui.item('settings',3,start===2?'increase':'decrease');s=await call({op:'status'});
+  // Surfaces uses the actual row's Enter/cycle target, not numeric arrows.
+  await ui.item('settings',3);s=await call({op:'status'});
   if(controls().ground_edit_pending)assert.equal(custom(),before,'ground preference written before required publication');
   await settled(changed);
   // One paused same-state recovery keeps the actually accepted descriptor and
@@ -473,9 +474,56 @@ export async function checkGroundSpacing({call,shot,profile}) {
   for(;;){s=await call({op:'status'});if(s.graphics.ready&&s.graphics.generation>generation&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'ground same-state recovery');await sleep(30);}
   await settled(changed);
   for(const view of ['eye','third','overhead'])await shot('ground-spacing-'+changed+'-'+view,view);
-  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',3,start===2?'decrease':'increase');await settled(start);
+  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',3);await settled(start);
   await shot('ground-spacing-restored-eye','eye');
   const receipt={fine:start,flat:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  return receipt;
+}
+
+// Same ordinary saved-Foot/Settings route. All actions hit actual published HUD
+// rectangles; no preferences, clock, source picture or camera are injected.
+export async function checkGlobalLook({call,shot,profile}) {
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),ui=pointer(call);
+  let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+  const held=freeze(s),physicsEpoch=s.physics.epoch;
+  const stored=()=>readSettings(profile,'graphicsCustom');
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
+  s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
+  const controls=()=>s.settings.graphics.material_controls;
+  assert(controls().global_look_consumers_ready&&controls().global_look_edit_ready,'actual complete Source Look owner unavailable');
+  const original=structuredClone(s.settings.graphics.source_inputs),start=controls().look;
+  const shade=structuredClone(controls().car_shade),water=s.settings.graphics.view.water;
+  assert(shade.renderer?.ready&&!shade.ground_pending&&shade.accepted_rows>0,'actual accepted under-car Source picture absent');
+  assert.equal(shade.credit,shade.renderer.gpu_allowance,'under-car region not prepaid exactly');
+  assert(shade.accepted_rows<=1500);assert.equal(shade.source_mover,false);
+  async function settled(on){
+    const until=Date.now()+90000;
+    for(;;){s=await call({op:'status'});const c=controls();
+      assert.deepEqual(freeze(s),held,'Look advanced paused body or Source clock');assert.equal(s.physics.epoch,physicsEpoch);
+      assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);
+      if(s.graphics.ready&&s.ground_ready&&s.physics.ready&&c.global_look_consumers_ready){
+        assert.equal(c.look,on);assert.equal(s.settings.graphics.view.water,water,'Look overwrote independent Water choice');
+        assert.equal(JSON.parse(stored()).look,on);
+        const changed=structuredClone(s.settings.graphics.source_inputs);changed.tier=original.tier;changed.look=original.look;
+        assert.deepEqual(changed,original,'Look changed another quality consumer');
+        assert.deepEqual(c.car_shade.accepted_keys,shade.accepted_keys,'Look/recovery changed accepted Source car owners');
+        assert.equal(c.car_shade.accepted_rows,shade.accepted_rows);return;
+      }
+      assert(Date.now()<until,'bounded same-state Source Look readiness');await sleep(30);
+    }
+  }
+  // The actual Materials first row uses its existing Enter cycle.
+  async function picture(label,view,on){const c=await shot(label,view);assert.equal(c.settings.graphics.material_controls.look,on);assert.equal(c.capture_draw.car_shade_instances,on?controls().car_shade.accepted_rows:0,'actual Source under-car draw flag differs');assert.equal(c.capture_draw.car_shade_draws,on?1:0);return c;}
+  await ui.item('settings',0);await settled(!start);
+  for(const view of ['eye','third','overhead'])await picture('source-look-'+(!start?'on':'off')+'-'+view,view,!start);
+  const generation=s.graphics.generation;await call({op:'gpu_destroy'});await settled(!start);
+  assert(s.graphics.generation>generation,'actual Look GPU recreation absent');
+  await picture('source-look-recovered-eye','eye',!start);
+  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',0);await settled(start);
+  for(const view of ['eye','third','overhead'])await picture('source-look-restored-'+view,view,start);
+  const receipt={look:start,accepted_shade_rows:shade.accepted_rows,source_keys:shade.accepted_keys,
+    same_body_clock:true,same_source_picture:true,gpu_recreated:true,whole_presets_qualified:false,browser_qualified:false};
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return receipt;
 }
