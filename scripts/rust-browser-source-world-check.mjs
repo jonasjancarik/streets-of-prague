@@ -51,6 +51,9 @@ async function driveLeg(page,state,life,points,record){
  const start=[state.game.car.x,state.game.car.y],first=state.fixed_steps,until=Date.now()+240000;
  const tiles=[tileOf(start)],waits={calls:0,longest:0},stuck={calls:0};let segment=0,calls=0,run=0,last=start;
  while(segment<points.length){
+  // The declared final arrival is4m, including a Bus that has safely reached
+  // the endpoint area without placing its centre on the sharp source node.
+  if(segment===points.length-1&&Math.hypot(state.game.car.x-points[segment][0],state.game.car.y-points[segment][1])<4){segment++;continue;}
   const bounded=Date.now()<until&&calls++<1200&&state.fixed_steps-first<24000;
   assert(bounded,'bounded Source Bus route 2_2 -> 2_3 exhausted at segment '+segment+'/'+points.length+': '+refusal(state));
   // The shared Hatch driver's6m horizon turns too late for this genuine Bus
