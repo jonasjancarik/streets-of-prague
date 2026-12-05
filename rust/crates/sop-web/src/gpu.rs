@@ -139,9 +139,9 @@ impl BrowserGpu {
         self.target=Some(target);Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="One actual accepted camera/weather/body packet, shared across Source post and scene")]
-    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings,post_scene:&sop_render::source_post::PostScene,sky:&sop_render::atmosphere::SourceSkyFrame)->Result<sop_render::diagnostics::DrawStats>{
+    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings,mist:Option<([f64;3],f64)>,post_scene:&sop_render::source_post::PostScene,sky:&sop_render::atmosphere::SourceSkyFrame)->Result<sop_render::diagnostics::DrawStats>{
         let target=self.target.as_ref().context("Source HDR target absent")?;
-        let precipitation=ground.map(|ground|sop_render::precipitation::Input::from_source(sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather,sky)?.rain_snow_only()).transpose()?;
+        let precipitation=ground.map(|ground|sop_render::precipitation::Input::from_source(sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather,sky)?.with_mist_origin(mist)).transpose()?;
         self.renderer.precipitation_cover(&weather.pixels,weather.published)?;
         let mut packet=sop_render::source_host::facade_frame(sky,camera,target.extent(),input.weather.wet as f32)?
             .with_native_roof_snow(input.weather.snow)?

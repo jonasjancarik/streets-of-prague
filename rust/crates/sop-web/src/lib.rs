@@ -97,6 +97,8 @@ mod umbrella_picture;
 mod umbrellas;
 #[cfg(target_arch="wasm32")]
 mod spray;
+#[cfg(target_arch="wasm32")]
+mod mist;
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use anyhow::{Result, anyhow, ensure};

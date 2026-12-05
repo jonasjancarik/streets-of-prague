@@ -39,6 +39,7 @@ pub struct WebGame {
     car_areas:Option<crate::car_environment::Owner>,
     umbrellas:Option<crate::umbrella_picture::State>,umbrella_renderer_cpu:Option<sop_world::streaming::TemporaryCpu>,
     spray:Option<crate::spray::State>,spray_renderer_cpu:Option<sop_world::streaming::TemporaryCpu>,
+    mist:Option<crate::mist::State>,
     detailed:Option<crate::detailed::State>,
     van:Option<crate::van::Assets>,
     traffic_assets:Option<crate::traffic::assets::Assets>,
@@ -790,6 +791,7 @@ impl WebGame {
         if let Some(areas)=self.car_areas.as_mut(){areas.reset_scene();}
         if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}
         if let Some(spray)=self.spray.as_mut(){spray.clear();}
+        if let Some(mist)=self.mist.as_mut(){mist.clear();}
         if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();gpu.renderer.clear_spray();}
         session.base_car=physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         self.session=session;self.game=game;self.detailed=detailed;self.post_picture.clear();
@@ -1023,6 +1025,7 @@ impl WebGame {
             memory.shrink_to(sop_render::spray::RETAINED_CPU_BYTES)?;
             spray=Some(current);spray_renderer_cpu=Some(memory);
         }
+        let mist=if materials{Some(crate::mist::State::new(&source.as_ref().context("Source mist actual Cache")?.cache)?)}else{None};
         let minimap_capable = gpu.renderer.minimap_status().is_some();
         Ok(Self {
             gpu: Some(gpu),
@@ -1032,7 +1035,7 @@ impl WebGame {
             previous_loss_callback: false,
             mvp,
             source,
-            materials,post_asked:None,post_request,ambient_prepared:materials&&post_request.level>0,blur_asked_off:false,blur_full:false,post_picture:Default::default(),car_areas,umbrellas,umbrella_renderer_cpu,spray,spray_renderer_cpu,detailed,van,traffic_assets,material_draws:None,
+            materials,post_asked:None,post_request,ambient_prepared:materials&&post_request.level>0,blur_asked_off:false,blur_full:false,post_picture:Default::default(),car_areas,umbrellas,umbrella_renderer_cpu,spray,spray_renderer_cpu,mist,detailed,van,traffic_assets,material_draws:None,
             game,
             avatar,
             car,
@@ -1339,6 +1342,7 @@ impl WebGame {
             (self.steps-steps_before)as f64/60.
         }else{dt};
         let post=self.post_settings();
+        let weather_detail=self.settings.as_ref().is_none_or(crate::settings::Settings::weather_detail);
         let input=Self::source_input(&self.session,&self.game);
         let (ground,mut owner,mut weather,mut city)=if let Some(source)=self.source.as_mut(){
             (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut())
@@ -1556,6 +1560,10 @@ impl WebGame {
             let context=crate::post::Context{epoch:owner.as_deref().map_or(0,|o|o.epoch),night:sky.lighting.dark,wet:input.weather.wet};
             if !self.post_picture.accept(&self.game,&ground,crate::post::Owners{owner:owner.as_deref(),city:city.as_deref()},post,context)?{return Ok(());}
         }
+        let mist_candidate=if let Some(mist)=self.mist.as_mut(){
+            let context=crate::mist::Context{epoch:owner.as_deref().map_or(0,|o|o.epoch),dt:presentation_dt,zoom:self.overhead_zoom.factor(),street:input.street,fov:camera.fov,aspect:gpu.config.width as f64/gpu.config.height as f64,time:weather.as_deref().context("mist shared visual clock")?.time,amount:input.weather.mist,detail:weather_detail};
+            Some(mist.candidate(&self.game,&ground,&self.mvp.world.index,context)?)
+        }else{None};
         if let Some(spray)=self.spray.as_mut(){
             let sky=post_sky.as_ref().context("Source spray same accepted sky")?;
             let now=weather.as_deref().context("Source spray shared visual clock")?.time;
@@ -1564,6 +1572,8 @@ impl WebGame {
             if !spray.accept(&self.game,&ground,crate::post::Owners{owner:owner.as_deref(),city:city.as_deref()},&self.mvp.world.index,context)?{return Ok(());}
             spray.project(&self.mvp.world.index,epoch,&gpu.renderer,camera,[gpu.config.width,gpu.config.height],sky)?;
         }
+        if let Some(candidate)=mist_candidate{self.mist.as_mut().expect("actual mist candidate owner").publish(candidate);}
+        let mist_origin=self.mist.as_ref().and_then(|m|m.picture(&self.mvp.world.index,owner.as_deref().map_or(0,|o|o.epoch)));
         self.last_camera=Some(camera);
         if let Some(city)=city{
             self.audio.doors(door_events,&self.game,camera)?;
@@ -1589,7 +1599,7 @@ impl WebGame {
                     let height=if input.street{100.}else{camera.eye[1]-camera.target[1]};
                     let radius=height*(camera.fov.to_radians()/2.).tan()*1f64.hypot(gpu.config.width as f64/gpu.config.height as f64)+15.;
                     if support.is_none(){weather.pending=true;}
-                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?)?);
+                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,mist_origin,self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?)?);
                 }else{gpu.renderer.draw_frame(&view,gpu.depth.as_ref().context("legacy depth")?,camera,gpu.config.width,gpu.config.height,None);}
                 gpu.renderer.queue.present(output);
                 self.frames += 1;
@@ -1615,6 +1625,7 @@ impl WebGame {
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
             "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
+        status["mist"]=self.mist.as_ref().map(|m|m.status(&self.mvp.world.index,self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch),self.material_draws.as_ref().map_or(0,|d|d.mist_sheets))).into();
         status["spray"]=serde_json::json!({"requested":self.spray.is_some(),"picture":self.spray.as_ref().map(crate::spray::State::status),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.spray_status())});
         status["umbrellas"]=serde_json::json!({"requested":self.umbrellas.is_some(),"pending":self.umbrellas.is_some()&&self.game.view!=View::Overhead&&self.session.progress.weather.conditions().rain>0.2&&self.source.as_ref().is_none_or(|s|!s.weather.coverage_ready||s.weather.pending||s.weather.cover[3]<=0.),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.umbrella_status()),"picture":self.umbrellas.as_ref().zip(self.source.as_ref()).and_then(|(u,s)|s.traffic.as_ref().and_then(|c|u32::try_from(c.epoch).ok().map(|epoch|u.status(epoch,&s.index,self.last_camera.map(|c|c.eye)))))});
         status["car_environment"]=serde_json::json!({"renderer":self.gpu.as_ref().and_then(|g|g.renderer.car_environment_status()),"foreground":self.car_areas.as_ref().map(crate::car_environment::Owner::status),"traffic":self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.pictures.as_ref()).map(|p|p.areas.status())});
@@ -1655,6 +1666,7 @@ impl WebGame {
             ("umbrella_renderer",self.umbrella_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
             ("spray",self.spray.as_ref().map_or(0,crate::spray::State::bytes)),
             ("spray_renderer",self.spray_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
+            ("mist",self.mist.as_ref().map_or(0,crate::mist::State::bytes)),
             ("foreground_car_areas",self.car_areas.as_ref().map_or(0,crate::car_environment::Owner::bytes)),
             ("minimap_header", header),
             ("minimap_picture", picture),
