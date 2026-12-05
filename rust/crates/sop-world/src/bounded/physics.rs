@@ -597,7 +597,7 @@ impl World {
         };
         let mut seeds=Vec::new();
         terrain_mask
-            .clip_source_cancellable(&input, cancel, |t| {
+            .clip_ground_source_cancellable(&input, cancel, quality, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;}
                 if quality{push(&mut seeds,t)}else{terrain_picture.render(
                     &mut out.terrain,t,[crate::linear(145), crate::linear(158), crate::linear(122)],true)}
@@ -660,7 +660,7 @@ impl World {
                 _ => [0.30, 0.29, 0.26],
             };
             let render_first = out.road.vertices.len();let mut seeds=Vec::new();
-            mask.clip_source_cancellable(&input, cancel, |t| {
+            mask.clip_ground_source_cancellable(&input, cancel, quality, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)
                     .with_context(|| format!("R1 actual road {name} polygon {i}"))?;}
                 if quality{push(&mut seeds,t)}else{road_picture.render(&mut out.road, t, color, true)}
@@ -692,7 +692,7 @@ impl World {
         }
         let granite = [crate::linear(154), crate::linear(152), crate::linear(147)];
         let mut seeds=Vec::new();let mut seed_origins=Vec::new();
-        stair_mask.clip_source_with_origin(&input, cancel, |ordinal,t| {
+        stair_mask.clip_source_with_origin(&input, cancel, quality, |ordinal,t| {
             if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)?;}
             if quality{push(&mut seeds,t)?;kerb_render::origin_push(&mut seed_origins,usize::from(origins[ordinal]))?;}
             else{kerb_picture.render(&mut out.kerb,t,granite,true)?;
