@@ -18,6 +18,9 @@ pub struct State {
     external:Option<sop_render::hatch::ExternalWheels>,
     idle: sop_core::random::SessionRandom,
 }
+pub(crate) fn candidate_bytes(mvp:&Mvp)->usize{
+    if mvp.detailed_avatar.is_some(){std::mem::size_of::<State>()+PreparedAvatar::CONTROLLER_BYTES}else{0}
+}
 pub fn cpu_bytes(mvp: &Mvp) -> usize {
     mvp.detailed_avatar.as_ref().map_or(0, |p| {
         p.retained_bytes() + PreparedAvatar::CONTROLLER_BYTES + std::mem::size_of::<State>()

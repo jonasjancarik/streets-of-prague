@@ -213,10 +213,21 @@ impl State {
         )?;
         if let Some(restored)=restored{candidate.owner=Some(Box::new(match city{Some(scope)=>crate::van::Owner::restore_in_city(cache,assets.context("requested saved Van assets absent")?,mvp,game,restored,ground,candidate.epoch,Some(scope))?,None=>crate::van::Owner::restore(cache,assets.context("requested saved Van assets absent")?,mvp,game,restored,ground,candidate.epoch)?}));}
         if candidate.owner.is_none()&&let Some((graph,ids))=city{candidate.owner=Some(Box::new(crate::van::Owner::traffic_startup(cache,mvp,candidate.epoch,graph,ids)?));}
-        candidate.plan(coverage, game)?;
+        candidate.install_current(cache,coverage,game,ground)?;
+        Ok(candidate)
+    }
+    /// The candidate body/issuer is already constructed once. Delay this rigid
+    /// owner until its CPU-only cold population/support work has completed.
+    pub(crate) fn from_prepared_owner(cache:&Cache<PreparedTile>,index:Arc<MapIndex>,coverage:&Coverage,game:&Game,ground:&impl Ground,epoch:u64,owner:Box<crate::van::Owner>)->Result<Self>{
+        ensure!(owner.epoch==epoch,"candidate same prepared body epoch");
+        let mut candidate=Self::new(cache,index,epoch)?;candidate.owner=Some(owner);
+        candidate.install_current(cache,coverage,game,ground)?;Ok(candidate)
+    }
+    fn install_current(&mut self,cache:&Cache<PreparedTile>,coverage:&Coverage,game:&Game,ground:&impl Ground)->Result<()>{
+        self.plan(coverage, game)?;
         for resident in cache
             .residents()
-            .filter(|r| r.payload.is_some() && candidate.required.contains(&r.ticket.tile))
+            .filter(|r| r.payload.is_some() && self.required.contains(&r.ticket.tile))
         {
             let tile = resident.payload.as_ref().unwrap();
             let source = tile
@@ -233,23 +244,23 @@ impl State {
                 )
                 .context("Source restore collider construction credit")?;
             let cooked = cook(tile, || false)?;
-            candidate
+            self
                 .scene
-                .expect(candidate.epoch, resident.ticket)
+                .expect(self.epoch, resident.ticket)
                 .map_err(error)?;
-            candidate
+            self
                 .scene
-                .install(candidate.epoch, resident.ticket, cooked)
+                .install(self.epoch, resident.ticket, cooked)
                 .map_err(error)?;
         }
         // Readiness with a paused candidate is checked without advancing Game/Scene.
         let mut query = game.clone();
         query.paused = false;
         ensure!(
-            candidate.ready(&query, ground)?,
+            self.ready(&query, ground)?,
             "Source restored Rapier support unavailable"
         );
-        Ok(candidate)
+        Ok(())
     }
     /// This Scene's same-cache CPU loan (for the browser CPU ledger).
     pub fn cpu_reservation(&self) -> usize {

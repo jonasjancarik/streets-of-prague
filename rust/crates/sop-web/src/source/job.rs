@@ -2,10 +2,11 @@
 use super::*;
 use sop_physics::Cooked;
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
-pub(super) enum Key{Page(Ticket),Roof(super::roofs::Key),TrafficGround(super::grounds::Key),TrafficMetadata(super::grounds::Key)}
-impl Key{pub fn tile(self)->TileId{match self{Self::Page(t)=>t.tile,Self::Roof(k)=>k.tile,Self::TrafficGround(k)|Self::TrafficMetadata(k)=>k.tile}}}
+pub(super) enum Key{Page(Ticket),Roof(super::roofs::Key),TrafficGround(super::grounds::Key),TrafficMetadata(super::grounds::Key),Footfall(super::footfall::Key)}
+impl Key{pub fn tile(self)->Result<TileId>{Ok(match self{Self::Page(t)=>t.tile,Self::Roof(k)=>k.tile,Self::TrafficGround(k)|Self::TrafficMetadata(k)=>k.tile,Self::Footfall(_)=>anyhow::bail!("map Footfall is not a Cache tile")})}}
 
 pub(super) enum Work {
+    Footfall,
     TrafficMetadata,
     TrafficGround,
     Roof,
@@ -22,6 +23,7 @@ pub(super) enum Work {
 }
 #[allow(clippy::large_enum_variant, reason="One bounded owned worker result; embedding its PreparedTile avoids another allocation and preserves owner-before-credit drop order")]
 pub(super) enum Finished {
+    Footfall(super::footfall::Payload),
     TrafficMetadata(crate::traffic::roads::Metadata),
     TrafficGround{world:Arc<sop_world::bounded::World>,input:[u8;32]},
     Roof{roof:sop_world::bounded::roof_projection::RoofProjection,input:[u8;32]},
@@ -84,15 +86,16 @@ impl SourceJob {
         let result = async {
             ensure!(!cancelled(), "Source job cancelled");
             match work {
+                Work::Footfall=>Ok(Finished::Footfall(super::footfall::Payload::prepare(&data,&index,held,&cancelled).await?)),
                 Work::TrafficMetadata=>{
                     ensure!(held==crate::traffic::roads::COLD_BYTES,"traffic metadata paid worker recipe");
-                    let metadata=crate::traffic::roads::Metadata::prepare(&data,&index,ticket.tile(),held,&cancelled).await?;
+                    let metadata=crate::traffic::roads::Metadata::prepare(&data,&index,ticket.tile()?,held,&cancelled).await?;
                     ensure!(!cancelled(),"traffic metadata cancelled");
                     Ok(Finished::TrafficMetadata(metadata))
                 }
                 Work::TrafficGround=>{
                     ensure!(held==RECIPE.bytes(),"traffic donor exact shared worker recipe");
-                    let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()).await?;
+                    let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()?).await?;
                     bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
                     ensure!(!cancelled(),"traffic donor cancelled");
                     let tile=bytes.with_source_ground().with_worker_budget(RECIPE)
@@ -109,7 +112,7 @@ impl SourceJob {
                 }
                 Work::Roof=>{
                     ensure!(held==RECIPE.bytes(),"roof donor exact worker recipe");
-                    let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()).await?;
+                    let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()?).await?;
                     bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
                     ensure!(!cancelled(),"roof donor cancelled");
                     let tile=bytes.with_source_ground().with_worker_budget(RECIPE)
@@ -132,7 +135,7 @@ impl SourceJob {
                     // Every World phase below is checked against `recipe`; the
                     // loan must be exactly that, never a different allowance.
                     ensure!(held == recipe.bytes(), "Source worker loan {held} differs from its recipe {recipe:?}");
-                    let mut bytes = TileBytes::fetch(&data, &index, ticket.tile()).await?;
+                    let mut bytes = TileBytes::fetch(&data, &index, ticket.tile()?).await?;
                     if materials {
                         bytes
                             .fetch_shell(

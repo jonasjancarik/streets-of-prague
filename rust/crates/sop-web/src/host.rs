@@ -11,6 +11,7 @@ use sop_render::actors::Pose;
 use sop_world::models::{ActionSample, BakedSample, PoseEvaluator};
 use wasm_bindgen::prelude::*;
 mod xr;
+mod arrival;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Profile { Base, Source, Materials, Detailed, Rapier{materials:bool,detailed:bool}, Van, Ordinary, Formed(crate::van::Request), Bus(crate::van::Request), Traffic }
@@ -164,17 +165,38 @@ impl WebGame {
     }
 
     pub fn source_restore_request(&mut self,raw:&str)->Result<(),JsValue>{
+        let arrival=if self.traffic_assets.is_some(){
+            let source=self.source.as_ref().ok_or_else(||js_error("actual Source arrival owner"))?;
+            if source.arrival.is_some()||source.arrival_request.is_some(){return Err(js_error("one Source arrival is already preparing"));}
+            Some(crate::source::arrival::Request::reserve(&source.cache,raw,&self.mvp).map_err(js_error)?)
+        }else{None};
         // Reject unsupported saved consumers before funding or requesting pages.
         let owned=if let Some(assets)=self.van.as_ref(){self.session.prepare_restore_with_request(&self.mvp,raw,assets.request()).map_err(js_error)?.2}else{self.session.prepare_restore(&self.mvp,raw).map_err(js_error)?;false};
         self.cancel_cycle_command().map_err(js_error)?;
-        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.restore_request(raw,owned).map_err(js_error)
+        let source=self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?;
+        source.restore_request(raw,owned).map_err(js_error)?;
+        source.arrival_request=arrival;source.arrival_error=None;Ok(())
     }
-    pub fn source_restore_ready(&self)->bool {self.source.as_ref().is_some_and(|s|s.restore_ready())}
+    pub fn source_restore_ready(&mut self)->Result<bool,JsValue> {
+        let source=self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?;
+        if let Some(error)=&source.arrival_error{return Err(js_error(error));}
+        if let Some(a)=&source.arrival{return Ok(a.ready);}
+        if !source.restore_ready(){return Ok(false);}
+        if let Some(request)=source.arrival_request.take(){self.prepare_traffic_arrival(request).map_err(js_error)?;return Ok(false);}
+        Ok(true)
+    }
     pub fn source_slot_raw(&self,slot:&str)->Result<String,JsValue>{
         slot_key(slot).map_err(js_error)?;
         storage().map_err(js_error)?.get_item(&sop_app::persistence::key(slot))?.ok_or_else(||js_error("save slot not found"))
     }
     pub fn source_restore_cancel(&mut self){if let Some(source)=self.source.as_mut(){source.restore_cancel();}}
+    pub fn arriving(&self)->bool{self.source.as_ref().is_some_and(|s|s.arrival_request.is_some()||s.arrival.is_some()||s.traffic.as_ref().is_some_and(|c|!c.ready()))}
+    pub fn source_density_ready(&self)->bool{self.source.as_ref().is_some_and(|s|s.density.as_ref().is_some_and(|d|d.owns(&s.index)))}
+    pub fn source_random_draws(&self)->u64{self.session.random.draws()}
+    pub fn arrival_state(&self)->Result<String,JsValue>{
+        let value=self.source.as_ref().map(|s|serde_json::json!({"loading":self.arriving(),"replacement":s.arrival_request.is_some()||s.arrival.is_some(),"footfall":s.density.is_some(),"error":s.arrival_error.as_ref().or(s.density_error()),"city":s.arrival.as_ref().map(|a|a.city.arrival_status()).or_else(||s.traffic.as_ref().map(|c|c.arrival_status()))}));
+        serde_json::to_string(&value).map_err(js_error)
+    }
     pub fn source_cancel(&mut self){if let Some(source)=self.source.as_mut(){source.cancel();}}
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
         self.configure(width, height).map_err(js_error)
@@ -357,6 +379,7 @@ impl WebGame {
         }
         let Some(source)=self.source.as_mut()else{return self.game.interact(self.mvp.world.as_ref());};
         if let Some(city)=source.traffic.as_mut(){
+            if !city.ready(){return false;}
             let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
             let result=(||{let physics=source.physics.as_mut().context("actual Traffic Scene")?;let roads=self.van.as_ref().context("actual Traffic road bank")?;let gpu=self.gpu.as_ref().context("actual Traffic renderer")?;city.interact(physics,&self.mvp,&mut self.game,&ground,roads,&gpu.renderer,&mut self.session.random)})();
             if result.is_ok()&&let Some(outcome)=source.physics.as_mut().and_then(|p|p.owner.as_mut()).and_then(|o|o.outcome.take()){self.session.progress.health.hurt(outcome.hurt_points);self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);}
@@ -659,6 +682,7 @@ impl WebGame {
         sop_app::persistence::encode(&data).map_err(js_error)
     }
     pub fn import_source(&mut self, raw: &str) -> Result<(), JsValue> {
+        if self.traffic_assets.is_some(){return self.publish_traffic_arrival(raw).map_err(js_error);}
         let (mut session,mut game,restored)={let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);if let Some(assets)=self.van.as_ref(){self.session.candidate_restore_with_request(&self.mvp,&ground,&self.game,raw,assets.request())}else{self.session.candidate_restore(&self.mvp,&ground,&self.game,raw).map(|(s,g)|(s,g,None))}}.map_err(js_error)?;
         self.cancel_cycle_command().map_err(js_error)?;
         let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
@@ -1028,8 +1052,13 @@ impl WebGame {
             source.plan(&self.game,self.last_camera.map(|c|[c.eye[0],-c.eye[2]]),&mut gpu.renderer)?;
             source.upload(&mut gpu.renderer)?;
         }
+        if self.source.as_ref().is_some_and(|s|s.arrival.is_some()){
+            if let Err(error)=self.poll_traffic_arrival()&&let Some(source)=self.source.as_mut(){source.arrival_error=Some(format!("{error:#}"));}
+            self.accumulator=0.;return Ok(());
+        }
         if let Some(traffic_assets)=self.traffic_assets.as_ref(){
             let source=self.source.as_mut().context("actual traffic Source owner")?;
+            if let Some(field)=source.density.as_ref(){self.audio.bind_source_density(&field.density)?;}
             let camera=match self.last_camera{Some(c)=>c,None=>self.game.camera(&crate::source::View::new(Some(source),&self.mvp),0.)};
             let size=self.gpu.as_ref().context("actual traffic renderer")?;
             let radius=self.overhead_zoom.offscreen_radius(camera.fov,size.config.width.max(1)as f64/size.config.height.max(1)as f64)?;

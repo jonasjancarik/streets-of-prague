@@ -19,7 +19,7 @@ function setView(v){if(xr.active||xr.busy||sizing||recovering||sourceDraining||c
 // The Source world's data (create_source* below) also holds the footfall
 // density the city ambience reads; the legacy world has no Source ambience.
 const DATA='/data/ujezd_now';
-const audio=new BrowserAudio(document.querySelector('#sound'),{data:sourceWorld?DATA:null});
+const audio=new BrowserAudio(document.querySelector('#sound'),{data:sourceWorld?DATA:null,sourceDensity:sourceTraffic});
 // Source Sound.start: any trusted key press, click or tap starts sound, also
 // inside Settings or on a toolbar button (gamepad buttons cannot).
 for(const type of ['keydown','pointerdown'])addEventListener(type,e=>{if(!e.repeat)void audio.activate(e);},{capture:true});
@@ -38,7 +38,17 @@ function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visi
 // Sent from the frame path only, never while an async Rust borrow is held.
 const reduceMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');let deviceSent='';
 function syncDevice(){const r=reduceMotion&&reduceMotion.media!=='not all'?reduceMotion.matches:undefined,d=Math.min(devicePixelRatio||1,2),key=r+':'+d;if(key===deviceSent)return;game.set_pixel_ratio(d);game.settings_reduced_motion(r);deviceSent=key;if(settingsShown)renderSettings(game.settings_state());}
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));audio.service(game);void serviceWorld();}
+let arrivalShown=false,arrivalPaint=0;
+let arrivalCanceled=false;
+function showArrival(){
+ if(!sourceTraffic||stopped||recovering||contextLost)return;
+ if(!game.arriving()){if(arrivalShown){arrivalShown=false;message.hidden=true;}return;}
+ const now=performance.now();if(now-arrivalPaint<250)return;arrivalPaint=now;arrivalShown=true;
+ const s=JSON.parse(game.arrival_state()),p=s.city?.people;
+ message.classList.remove('toast');message.hidden=false;
+ message.textContent=s.error?'Arrival could not finish: '+s.error:!s.footfall?'Arriving · Reading the neighbourhood…':p?.constructed<p?.constructor_room*1200?`Arriving · Preparing people ${p.constructed}/${p.constructor_room*1200}…`:p?.scatter_pending?'Arriving · Placing people in the neighbourhood…':'Arriving · Preparing the streets…';
+}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);showArrival();haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));audio.service(game);void serviceWorld();}
 // The owned Rust job holds its prepaid loan across IO; this host never borrows
 // WebGame across that await. Publish only outside existing GPU/XR mutable awaits.
 async function serviceWorld(){
@@ -63,18 +73,20 @@ document.querySelector('#sound').addEventListener('click',toggleSound);
 async function importSource(raw){
  if(!sourceWorld){game.import_source(raw);return;}
  if(recovering||sourceDraining||xrPreparing||contextLost||sourceRestoring||sizing)throw Error('A browser restore is already active');
- game.source_restore_request(raw);
+ game.source_restore_request(raw);arrivalCanceled=false;
  const wasPaused=game.paused(),pausedIntent=paused;sourceRestoring=true;game.pause(true);keys.clear();touch.clear();haptics.stop();audioGate();
  try{
   const until=performance.now()+90000;
   while(!game.source_restore_ready()){
+   if(arrivalCanceled)throw Error('Arrival canceled');
    if(performance.now()>until)throw Error('Source save awaits indexed world support');
    if(recovering||sourceDraining||xrPreparing||contextLost)throw Error('Graphics changed during Source save preparation');
-   game.frame(0,0,0,false,false,false);void serviceWorld();
+   game.frame(0,0,0,false,false,false);showArrival();void serviceWorld();
    const status=JSON.parse(game.status()).streaming;
    if(status.counts.failed)throw Error('Source save world preparation failed');
    await new Promise(r=>setTimeout(r,16));
   }
+  if(arrivalCanceled)throw Error('Arrival canceled');
   sourceDraining=true;try{await acknowledgeSourceJob();game.import_source(raw);}finally{sourceDraining=false;}
  }finally{
   // Existing graphics/XR preparation owns a mutable Rust borrow until it returns.
@@ -229,7 +241,7 @@ function settingsTab(step,end){if(!settingsShown)return;const tabs=JSON.parse(ga
 function settingsPick(index){let s=JSON.parse(game.settings_state());const at=()=>s.items.rows.findIndex(r=>r.selected);
  if(at()===index)return settingsKey('activate');for(let n=0;n<s.items.rows.length&&at()!==index;n++)s=settingsKey('down');return s;}
 // Source main.ts: Escape pauses by opening Settings and closes them again.
-function escape(){if(settingsShown)settingsBack();else if(paused)pause(false);else openSettings();}
+function escape(){if(sourceRestoring){arrivalCanceled=true;return;}if(settingsShown)settingsBack();else if(paused)pause(false);else openSettings();}
 
 function controls(){return [Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown')),Number(keys.has('KeyA')||keys.has('ArrowLeft'))-Number(keys.has('KeyD')||keys.has('ArrowRight')),keys.has('Space'),keys.has('ShiftLeft')||keys.has('ShiftRight'),keys.has('AltLeft')||keys.has('AltRight')];}
 function pollPad(dt){
@@ -329,7 +341,7 @@ try{
  // Source tab list keys: Left/Right (and Home/End) move between the tabs.
  document.querySelector('#settings-tabs').addEventListener('keydown',guard(e=>{const move={ArrowRight:[1],End:[0,1],ArrowLeft:[-1],Home:[0,-1]}[e.key];if(!move||!settingsShown)return;e.preventDefault();e.stopPropagation();const to=settingsTab(...move);if(to)document.querySelector('#settings-tab-'+to)?.focus();}));
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
- globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
+ globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),arrival:()=>JSON.parse(game.arrival_state()),randomDraws:()=>Number(game.source_random_draws()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
   settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,escape,state:()=>JSON.parse(game.settings_state()),shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
