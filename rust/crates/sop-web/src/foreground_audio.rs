@@ -3,9 +3,11 @@
 //! Source tyre material, `sop_world::sound_surface::TyreLatch`, as native
 //! does) and Source crash control,
 //! recipe and retained DSP (`audio/crash/{control,names,recipe,dsp,shaper}.rs`,
-//! `audio/wave.rs`), compiled here unchanged through #[path]. Rust renders
-//! fixed planar PCM blocks; WebAudio only plays them through the Source bus
-//! graph (bus volumes, ANC shelf, master and compressor nodes).
+//! `audio/wave.rs`) and Source WeatherSound (`audio/weather.rs`, rain hiss and
+//! patter, snow wind, thunder, on the engine graph's shared Source noise),
+//! compiled here unchanged through #[path]. Rust renders fixed planar PCM
+//! blocks; WebAudio only plays them through the Source bus graph (bus
+//! volumes, ANC shelf, duck, master and compressor nodes).
 //!
 //! Clock: the rendered-frame counter is the only audio clock. A block is
 //! rendered only while the host's context is running and play is not held, so
@@ -34,6 +36,18 @@ mod engine;
 mod wave;
 #[path = "foreground_audio/crash.rs"]
 pub mod crash;
+#[allow(
+    dead_code,
+    reason = "shared native module; the browser host reads its Submit and stats"
+)]
+#[path = "../../sop-native/src/audio/weather.rs"]
+mod weather;
+/// The native command slots weather.rs pushes to (`audio/mixer/queue.rs`).
+#[path = "foreground_audio/mixer.rs"]
+mod mixer;
+/// weather.rs's context rate (native `audio::CONTEXT_SAMPLE_RATE`).
+const CONTEXT_SAMPLE_RATE: u32 = 44_100;
+pub use weather::{Frame as WeatherFrame, Submit as WeatherSubmit};
 
 pub use engine::{Frame, Submission, Surface};
 /// Test-only hook: the native engine tests compiled through #[path] audit
@@ -49,9 +63,10 @@ mod oneshot {
 pub const RATE: f64 = 44_100.0;
 /// Frames per rendered block (23.2 ms at 44.1 kHz).
 pub const BLOCK: usize = 1024;
-/// Planar block channels: engine bus, tyre bus, crash left, crash right, and
-/// the shared Source duck as an offset (duck - 1) for the ducked bus gain.
-pub const CHANNELS: usize = 5;
+/// Planar block channels: engine bus, tyre bus, crash left, crash right, the
+/// shared Source duck as an offset (duck - 1) for the ducked bus gain, and
+/// the weather bus (Source WeatherSound is mono into its bus).
+pub const CHANNELS: usize = 6;
 /// Source shared-duck time constants and recovery delay (Sound.duck).
 const DUCK_DIP_TAU: f64 = 0.03;
 const DUCK_RECOVER_TAU: f64 = 0.4;
@@ -137,6 +152,12 @@ pub struct Synth {
     deferred: u64,
     unrendered: u32,
     blocks: u64,
+    weather: weather::Control,
+    weather_dsp: weather::Dsp,
+    weather_last: Option<WeatherSubmit>,
+    weather_submissions: u64,
+    weather_deferred: u64,
+    weather_unrendered: u32,
 }
 impl Synth {
     /// Everything a Synth retains, from the actual included types (no
@@ -147,11 +168,16 @@ impl Synth {
             .and_then(|n| n.checked_add(ENGINE_QUEUE))
             .and_then(|n| n.checked_add(CHANNELS * BLOCK * 4))
             .and_then(|n| n.checked_add(crash::Browser::retained_bytes_bound()))
+            .and_then(|n| n.checked_add(weather::Control::retained_bytes_bound()))
             .context("browser foreground synth invoice overflow")
     }
-    /// Builds the shared Source tables once (independent audio seed).
-    pub fn new(seed: u64) -> Result<Self> {
+    /// Builds the shared Source tables once: the engine graph from an
+    /// independent audio seed, then (Source Sound.start order: noise, then
+    /// WeatherSound) the weather patter loop from the audio random stream.
+    pub fn new(seed: u64, random: impl FnMut() -> f64) -> Result<Self> {
         let (control, mixer) = engine::Foreground::new(seed);
+        let (weather, weather_dsp) = weather::Control::new(control.noise(), random)
+            .map_err(|e| anyhow::anyhow!("Source weather preparation: {e:?}"))?;
         let crashes = crash::Browser::new(control.noise())
             .map_err(|e| anyhow::anyhow!("Source crash DSP preparation: {e:?}"))?;
         let mut out = Vec::new();
@@ -172,6 +198,12 @@ impl Synth {
             deferred: 0,
             unrendered: 0,
             blocks: 0,
+            weather,
+            weather_dsp,
+            weather_last: None,
+            weather_submissions: 0,
+            weather_deferred: 0,
+            weather_unrendered: 0,
         };
         synth.set_state(synth.gate, true);
         Ok(synth)
@@ -185,12 +217,15 @@ impl Synth {
         self.control.set_state(gate, false);
         self.control.set_paused(held);
         self.crashes.set_state(gate);
+        self.weather.set_state(gate);
     }
     /// A Source save load or new scene: forget the old car and its graph.
     /// Crash cooldown/voice state belongs to actual lifetimes (native).
     pub fn begin_epoch(&mut self, epoch: u64) {
         self.control.begin_epoch(epoch);
         self.crashes.begin_epoch(epoch);
+        // Source load: forget the strike count and retire rolling thunder.
+        self.weather.begin_epoch(epoch);
     }
     /// Exactly one Source Sound.update per render frame.
     pub fn foreground(&mut self, frame: Frame) -> Submission {
@@ -207,6 +242,25 @@ impl Synth {
         self.submissions += 1;
         self.actor = frame.actor;
         self.last = Some(s);
+        s
+    }
+    /// Source WeatherSound.update/thunder once per render frame (native
+    /// update_audio_frame order, after the foreground update), on the audio
+    /// clock. Bursts of updates with no rendered audio are deferred like the
+    /// foreground, so the 64 command slots never overflow.
+    pub fn weather(&mut self, frame: WeatherFrame, random: impl FnMut() -> f64) -> WeatherSubmit {
+        let s = if self.weather_unrendered >= UNRENDERED {
+            self.weather_deferred += 1;
+            WeatherSubmit::Held
+        } else {
+            let s = self.weather.submit(frame, self.frame, random);
+            if matches!(s, WeatherSubmit::Queued { .. }) {
+                self.weather_unrendered += 1;
+            }
+            s
+        };
+        self.weather_submissions += 1;
+        self.weather_last = Some(s);
         s
     }
     /// Source Sound.crash at the actual event, against the audio clock.
@@ -237,15 +291,18 @@ impl Synth {
             let [engine, tyres] = self.mixer.buses();
             let crash = self.crashes.frame(self.frame);
             let duck = self.duck.sample(self.frame);
+            let weather = self.weather_dsp.sample();
             self.out[i] = engine as f32;
             self.out[BLOCK + i] = tyres as f32;
             self.out[2 * BLOCK + i] = crash[0];
             self.out[3 * BLOCK + i] = crash[1];
             self.out[4 * BLOCK + i] = (duck - 1.0) as f32;
+            self.out[5 * BLOCK + i] = weather;
             self.frame += 1;
         }
         self.blocks += 1;
         self.unrendered = 0;
+        self.weather_unrendered = 0;
         Ok(&self.out)
     }
     pub fn retained_bytes(&self) -> usize {
@@ -255,6 +312,13 @@ impl Synth {
             + ENGINE_QUEUE
             + self.out.len() * 4
             + self.crashes.retained_bytes()
+            + self.weather.retained_bytes()
+    }
+    fn weather_status(&self) -> serde_json::Value {
+        let w = self.weather.stats();
+        serde_json::json!({"submissions":self.weather_submissions,"deferred":self.weather_deferred,"unrendered":self.weather_unrendered,
+            "last":self.weather_last.map(|v|format!("{v:?}")),"dsp_frames":self.weather_dsp.frames,"retained_bytes":self.weather.retained_bytes(),
+            "stats":{"queue_full":w.queue_full,"thunder_full":w.thunder_full,"invalid":w.invalid,"retired":w.retired}})
     }
     pub fn status(&self) -> serde_json::Value {
         let s = self.control.stats();
@@ -265,6 +329,7 @@ impl Synth {
                 "mixer_frames":self.mixer.frames,"drive":{"gear":self.control.drive().gear,"rpm":self.control.drive().rpm,"load":self.control.drive().load}},
             "crash":self.crashes.status(),
             "duck":{"value":self.duck.value,"ducked":self.duck.ducked,"guard":self.duck.guarded,"recover_frame":self.duck.recover},
+            "weather":(self.weather_status()),
             "retained_bytes":self.retained_bytes()})
     }
 }

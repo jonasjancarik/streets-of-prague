@@ -187,8 +187,8 @@ Still open:
 
 - Covered-passage roofs and snow exposure need the shared roof provider. They
   report `Missing`, as native does.
-- Traffic, tram and world audio, the full audio settings UI, radio, hardware
-  loudness and performance.
+- Traffic and tram audio, radio, hardware loudness and performance (world and
+  weather audio and Settings > Sound followed; see the next section).
 
 `--audio` in `scripts/rust-browser-smoke.mjs` now also checks:
 
@@ -220,6 +220,100 @@ report, not device evidence. Normal canvas surfaces do not establish XR
 compositor support. The exact pinned public wgpu/HAL APIs and real headset
 capabilities must be checked before choosing an XR binding or bounded adapter;
 the existing TypeScript game is not counted as Rust XR completion.
+
+## Browser world and weather audio, Settings > Sound, 5 December
+
+The browser now has the Source city Ambience and the Source WeatherSound, plus
+Settings > Sound, with one shared implementation of every rule.
+
+- **Weather.** `foreground_audio.rs` compiles the native `audio/weather.rs`
+  unchanged (rain hiss and patter, snow wind, thunder) on the engine graph's
+  shared Source noise, and the native command slots it uses
+  (`audio/mixer/queue.rs`, moved verbatim out of `mixer.rs`). Rust renders it
+  as a sixth block channel into the Source `weather` bus. Each render frame,
+  after the foreground update and only on the Source world, the browser
+  sends the owned Weather conditions with the shelter latch through
+  `WeatherFrame::from_conditions`. This is native `weather_frame`, moved into
+  `weather.rs`; native now calls it. Thunder follows the Weather's own strike
+  counter. The browser Weather is Source's fixed Clear and nothing advances
+  it yet, so the weather bus is silent. That is the live answer, not a gate.
+  Bursts with no rendered audio defer like the foreground update.
+- **City ambience.** `world_audio.rs` compiles the native ambience targets
+  (`audio/ambience/targets.rs`: ambienceGains, ambienceMuffle, shelter, aloft,
+  moved verbatim out of `ambience.rs`) and runs the native ambience input
+  chain over the resident Source tiles:
+  1. density, the Source `footfall.json`/`footfall.png`;
+  2. the player's own tile and Source `around(150)`;
+  3. every named tile's admitted street receipt, for `roadNoise` via
+     `sop_world::ambience_spatial::road_noise_streets`, which matches the graph
+     query in every load order;
+  4. footfall `busy_150`;
+  5. the shelter latch, the Source clock hour, the season and the Weather.
+
+  busyT is 0.5 s on the render clock and stands still while paused. Source
+  `footfall.beyond` reads `world.builtUp`, which only countryside tiles fill,
+  so on a map without a countryside the area beyond the raster is a checked 0.
+  A map with a countryside reports `BuiltUp`. Ujezd has no
+  motorway/trunk/primary/secondary street, so its Source roadNoise is 0. The
+  browser has no aircraft, so `aloft` is 0.
+- **Recordings.** The page decodes the seven actual `amb-*.m4a` recordings one
+  at a time, within the native caps (4 MiB each, 16 MiB encoded, 90 s, 128 MiB
+  PCM). Rust admits them only at their qualified Source frame counts
+  (111,308,400 B in total) and draws their Source start offsets
+  (`Math.random() * duration`) from the audio stream, once per context. The
+  page plays each one, as Source's Ambience class does, through a 20 kHz
+  lowpass and a gain into the city bus. It moves them to the targets Rust
+  queued: gains over 2 s and muffles over 1 s. As in Source, that PCM lives in
+  the page's AudioBuffers, not in Wasm memory.
+- **Footfall density.** The page fetches the Source world's footfall files and
+  decodes the PNG unscaled and without colour conversion. Rust checks the
+  encoded PNG against the native loader profile
+  (`ambience_spatial::qualified_gray8_png`) and reads the red channel of
+  opaque gray pixels. It reserves the map's exact bound from the Source cache
+  before allocating: 18,820 B for ujezd.
+- **Output graph.** All nine Source buses are built. The noisy buses (engine,
+  tyres, traffic, trams, city, weather) get the ANC shelf, and the ducked
+  buses (the noisy ones plus radio) get the crash duck. A volume change moves
+  that bus over 0.05 s. ANC moves the noisy buses and shelves over 0.4 s. The
+  Sound toggle moves the master.
+- **Context lifecycle.** The first trusted key press, click or tap anywhere
+  creates the context, inside Settings too and with sound off (master 0).
+  Gamepad buttons cannot start browser audio. Hold (pause, hidden page,
+  graphics or restore) suspends the context, as Source `sound.hold` does, so
+  the loops, weather and engine freeze with the Rust clock. Mute keeps it
+  running. A closed context is replaced at the next gesture; its loops are
+  detached and re-attached with new offsets.
+- **Settings > Sound.** `sop_app::sound_settings` is the Source Sound tab:
+  Sound, Car radio, Noise cancelling, and a Mixer of nine 0–200 % sliders in
+  steps of 5, in EN/CS. It is a sibling page of the main rows behind a tab
+  list. Left/Right/Home/End work on the tabs, and LB/RB on a controller.
+  Up/Down/Left/Right/Enter move the rows; pointer and touch use the chips and
+  sliders. Every edit is the Source key write: `sound`, `mix`, `anc` and
+  `settingsTab`. Car radio is read-only, keeping its stored value, until a
+  browser radio exists. Mixer groups with no browser producer (traffic, horns,
+  trams, radio) keep working sliders, with a note saying so. A status line
+  shows whether output is off, waiting for a key or tap, loading, ready or
+  failed.
+- **Resources.** The one permanent audio loan now also pays for WeatherSound
+  and the 150 m ambience scratch. On x86-64 it is 6,889,004 B:
+  `Synth::retained_bytes_bound` of 6,888,428 B (WeatherSound 710,648 B, and a
+  sixth block channel) plus two 288 B `NearbyTiles`. The wasm32 value is
+  `synth.invoice`. The density is a second, separate loan.
+  `status().audio.ledger` gives both and their total.
+
+`--audio` with `--source-world` now also runs `observeWorld`:
+
+- the seven loops at their qualified lengths and the density admitted;
+- Ambience `Queued` on real frames with the Source clock, the Weather and
+  `road` 0, and the page applying the latest targets;
+- WeatherSound `Queued` on the live Weather, with the bus silent while it is
+  Clear;
+- the ledger;
+- Settings > Sound tabs, keyboard mixer steps, ANC chips and the Sound row
+  writing the Source keys;
+- pause suspending the context, with its time frozen, then resuming.
+
+CPU evidence is in `.codex-attachments/world-audio` (`run.cjs web|clippy|test`).
 
 ## Bounded browser asset transport, 4 December
 
