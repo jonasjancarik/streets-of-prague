@@ -295,6 +295,9 @@ export async function observeDrivingPost(page,out,record){
   assert.equal(s.motion_blur,wanted);assert.equal(await page.evaluate(()=>localStorage.getItem('motionBlur')),wanted?'on':'off');
   // Existing real frame path continues paused. Source derives its shutter from
   // the held genuine velocity, never from simulation dt or camera orbit.
+  // The preceding fixed-step picture cancels RAF; resume rendering while the
+  // ordinary pause continues to hold gameplay and its clock.
+  await page.evaluate(()=>__rust.resume());
   await page.waitForFunction(on=>{const s=__rust.status();return s.post.ready&&s.source_materials.draws.post_motion_blur===Number(on);},wanted,{timeout:15000});
   st=record('source-driving-blur-'+(wanted?'on':'off'),await page.evaluate(()=>__rust.status()));
   assert.deepEqual(st.game,held);assert.equal(st.progress.clock,clock);
