@@ -49,11 +49,29 @@ async function main(){const args=process.argv.slice(2);assert(args.every(a=>a===
  }
  async function osmRecover(){
   const before=await ready('3_0'),row=shellStatus(before,'3_0'),held={clock:before.progress.clock,money:before.progress.money,walker:before.game.walker,digest:row.source_shell_digest,source:row.source_osm,ticket:row.ticket};
+  // Match the actually accepted fine subset, including its Source wall/target,
+  // rather than allowing a coarse tile-ready image to count as fine recovery.
+  const expected=before.close_facades.rows.filter(r=>r.ticket.tile.join('_')==='3_0'&&r.current_owner&&r.wanted&&r.visible&&r.complete&&!r.error).map(r=>({ticket:r.ticket,wall:r.wall,look:r.complete.look,style:r.complete.style,target:r.complete.target}));
+  assert(expected.length>0,'actual pre-recovery accepted OSM close walls');
+  const flights=[before.close_facades.authoritative_flights,before.close_facades.scene_flights];
+  const target=pictures.find(p=>p.label==='3_0-eye')?.target;assert(target?.length===3,'actual pre-recovery Eye target');
   await call({op:'pause',value:true});await call({op:'gpu_destroy'});let s,found=false;const end=Date.now()+90000;
   while(Date.now()<end){s=await call({op:'status'});if(s.graphics.ready&&!s.graphics.initializing&&s.graphics.generation>before.graphics.generation&&s.ground_ready&&s.facades?.tiles?.some(t=>t.ticket.tile.join('_')==='3_0'&&t.source_shell)){found=true;break;}await sleep(30);}
-  assert(found&&s.game.paused,'actual paused OSM GPU recovery');const current=shellStatus(s,'3_0');assert.deepEqual({clock:s.progress.clock,money:s.progress.money,walker:s.game.walker,digest:current.source_shell_digest,source:current.source_osm,ticket:current.ticket},held,'GPU recovery changed the actual OSM CPU/Source owner');
+  assert(found&&s.game.paused,'actual paused OSM GPU recovery');
+  // Ordinary camera commands only. Remain paused while the existing renderer,
+  // contact-shade uploads and one Source worker finish real fine publication.
+  await call({op:'view',view:'eye'});s=await call({op:'status'});const p=s.game.walker;
+  await call({op:'orbit',yaw:wrap(Math.atan2(-target[2]-p.y,target[0]-p.x)-p.h),pitch:Math.atan2(target[1]-s.camera.eye[1],Math.hypot(target[0]-s.camera.eye[0],target[2]-s.camera.eye[2]))});
+  found=false;
+  while(Date.now()<end){s=await call({op:'status'});const current=shellStatus(s,'3_0');assert(s.game.paused);assert.deepEqual({clock:s.progress.clock,money:s.progress.money,walker:s.game.walker,digest:current.source_shell_digest,source:current.source_osm,ticket:current.ticket},held,'GPU recovery changed the actual OSM CPU/Source owner');
+   const close=s.close_facades;
+   if(s.graphics.ready&&s.ground_ready&&expected.every(e=>close.rows.some(r=>r.current_owner&&r.wanted&&r.visible&&!r.error&&r.wall===e.wall&&r.ticket.generation===e.ticket.generation&&r.ticket.tile.join('_')===e.ticket.tile.join('_')&&r.complete?.look===e.look&&r.complete?.style===e.style&&JSON.stringify(r.complete?.target)===JSON.stringify(e.target)))&&close.authoritative_flights>=flights[0]&&close.scene_flights>=flights[1]){found=true;break;}await sleep(30);
+  }
+  assert(found,'bounded same-owner OSM close-facade GPU/physics publication');
+  mark('actual-osm-fine-subset-recovered-paused',s);
   await call({op:'pause',value:false});await step({},1);mark('actual-osm-same-owner-recovered');await picture('3_0','-recovered');
  }
+
  async function passagePicture(key){
   for(const view of ['third','eye','overhead']){await ready(key);await call({op:'view',view});await step({},12);const label='passage-'+key+'-'+view,path=join(out,label+'.png');valid(await call({op:'capture',path}));const raw=JSON.parse(read(join(out,label+'.json'))),row=passageStatus(raw,key);assert(raw.world_material_chunks.slice(10,20).some(n=>n>0),'actual textured passage pages absent');assert(read(path).length>1000);pictures.push({label,camera:raw.camera,passage:row,physics:raw.physics,draw:raw.capture_draw});}mark('pictured-passage-'+key,await call({op:'status'}));
  }
