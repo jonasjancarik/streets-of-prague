@@ -106,6 +106,7 @@ pub mod native_passages;
 pub mod native_landmarks;
 pub mod charles_arches;
 pub mod charles_statues;
+pub mod charles_stone;
 pub mod native_setts;
 pub mod standing_trees;
 pub mod land_use;
@@ -208,6 +209,7 @@ pub struct Renderer {
     native_landmarks:Option<native_landmarks::Ready>,
     charles_arches:Option<charles_arches::Ready>,
     charles_statues:Option<charles_statues::Ready>,
+    charles_stone:Option<charles_stone::Ready>,
     native_setts:Option<native_setts::Ready>,
     standing_trees:Option<standing_trees::Ready>,
     land_use:Option<land_use::Ready>,
@@ -506,6 +508,7 @@ impl Renderer {
             native_landmarks:None,
             charles_arches:None,
             charles_statues:None,
+            charles_stone:None,
             native_setts:None,
             standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,chimney_smoke:None,
             native_paint: None,
@@ -1328,7 +1331,7 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
-                            if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
+                            if matches!(chunk.material,sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
                                 let pipeline = if chunk.double_sided {
                                     self.double_sided_pipeline
                                         .as_ref()

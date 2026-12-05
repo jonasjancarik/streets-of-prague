@@ -214,6 +214,7 @@ mod native_player_air;
 mod native_player_air_main;
 mod native_charles_arches;
 mod native_charles_statues;
+mod native_charles_stone;
 mod native_police_routes;
 mod native_police_view;
 mod native_police_interact;
@@ -535,6 +536,7 @@ enum Event {
     PlayerAirAssetsReady(native_player_air_main::Completed),
     CharlesArchesReady(native_charles_arches::Completed),
     CharlesStatuesReady(native_charles_statues::Completed),
+    CharlesStoneReady(native_charles_stone::Completed),
     Loaded(Arc<Scene>),
     LoadedMvp(
         Arc<Mvp>,
@@ -788,6 +790,7 @@ struct App {
     player_air:native_player_air_main::State,
     charles_arches:native_charles_arches::State,
     charles_statues:native_charles_statues::State,
+    charles_stone:native_charles_stone::State,
     medical:native_medical_main::State,
     refuse:native_refuse_main::State,
     heavy_roads:native_heavy_road_main::State,
@@ -5917,6 +5920,7 @@ impl App {
             };
             let packet=self.charles_arches_packet(packet)?;
             let packet=self.charles_statues_packet(packet)?;
+            let packet=self.charles_stone_packet(packet)?;
             let packet=self.street_lamp_packet(packet)?;
             let packet=self.land_use_packet(packet)?;
             let packet=self.mapped_fence_packet(packet)?;
@@ -6130,6 +6134,7 @@ impl App {
         record["hatch_pose_ready"] = r.hatch_pose_ready().into();
         record["charles_arches"]=self.charles_arches_status();
         record["charles_statues"]=self.charles_statues_status();
+        record["charles_stone"]=self.charles_stone_status();
         record["source_hatch"] = serde_json::json!({"id":r.source_hatch_id(),"binding_ready":r.source_hatch_ready(),"extra_gpu_bytes":sop_render::hatch::HATCH_INSTANCE_GPU_BYTES,"extra_cpu_invoice":sop_render::hatch::hatch_instance_cpu_bytes(),"view_bytes":self.source_hatch.as_ref().map(|_|native_source_hatch::State::bytes())});
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["game_hud"] = self.game_hud_status();
@@ -7198,6 +7203,7 @@ impl App {
         if let Err(error)=self.refresh_navigation_map(){tracing::debug!(%error,"map picture is preparing");}
         if let Err(error)=self.prepare_charles_arches(){self.charles_arches.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_charles_statues(){self.charles_statues.error=Some(format!("{error:#}"));}
+        if let Err(error)=self.prepare_charles_stone(){self.charles_stone.error=Some(format!("{error:#}"));}
         self.prepare_source_footfall();self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();self.prepare_player_air();self.prepare_police_air();self.prepare_police_tracks();
         if let Err(error)=self.prepare_heavy_roads(){self.heavy_roads.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_medical(){self.medical.error=Some(format!("{error:#}"));}
@@ -9158,6 +9164,7 @@ impl ApplicationHandler<Event> for App {
             Event::PoliceAssetsReady(result)=>{self.police.complete(result);if let Some(window)=&self.window{window.request_redraw();}}
             Event::CharlesArchesReady(done)=>{self.complete_charles_arches(done);},
             Event::CharlesStatuesReady(done)=>{self.complete_charles_statues(done);},
+            Event::CharlesStoneReady(done)=>{self.complete_charles_stone(done);},
             Event::PlayerAirAssetsReady(done)=>{self.player_air.complete(done,self.streaming.as_ref());if let Some(window)=&self.window{window.request_redraw();}}
             Event::MissionSightsReady(result)=>{match result {Ok(sights)=>self.mission_sights=Some(sights),Err(error)=>self.mission_sights_error=Some(error)}}
             Event::SharedBikesPrepared(result)=>{
@@ -10129,7 +10136,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -10782,6 +10789,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         player_air:Default::default(),
         charles_arches:Default::default(),
         charles_statues:Default::default(),
+        charles_stone:Default::default(),
         medical:Default::default(),
         refuse:Default::default(),
         heavy_roads:Default::default(),

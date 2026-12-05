@@ -1805,7 +1805,7 @@ mod tests {
         let old_history = f.history[0].motion.unwrap().registration();
         let old_ranges = f.ranges.clone();
         let mut invalid = car;
-        invalid.lamps = 256;
+        invalid.lamps = crate::car_environment::frame::PACKED_LIMIT;
         assert!(f.prepare(camera(), view, &mounts(), &[invalid]).is_err());
         assert!(f.prepare(camera(), view, &mounts(), &[car, car]).is_err());
         let mut wrong = car;

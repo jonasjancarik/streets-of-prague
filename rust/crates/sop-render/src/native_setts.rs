@@ -40,7 +40,8 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     pipeline: [wgpu::RenderPipeline; 4],
-    bind: wgpu::BindGroup,
+    pub(crate) bind: wgpu::BindGroup,
+    pub(crate) layout:wgpu::BindGroupLayout,
     _texture: wgpu::Texture,
 }
 impl Ready {
@@ -312,6 +313,7 @@ impl crate::Renderer {
             samples,
             pipeline,
             bind,
+            layout,
             _texture: scan,
         });
         self.source_generation = generation;

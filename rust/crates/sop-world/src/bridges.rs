@@ -192,10 +192,25 @@ fn fitted(s: Option<&DeckSurface>, x: f64, y: f64) -> bool {
 // supplied normal so double-sided lighting agrees on both sides of a parapet.
 fn quad(
     mesh: &mut Mesh,
+    p: [[f64; 3]; 4],
+    n: [f64; 3],
+    color: [f32; 3],
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+) -> Result<()> {
+    ensure!(
+        mesh.vertices.len() < 6_291_456 && p.iter().flatten().chain(&n).all(|v| v.is_finite()),
+        "invalid or excessive bridge geometry"
+    );
+    let mut uv = [[0f32; 2]; 4];
+    quad_uv(mesh, p, n, color, emit, &mut uv)
+}
+fn quad_uv(
+    mesh: &mut Mesh,
     mut p: [[f64; 3]; 4],
     n: [f64; 3],
     color: [f32; 3],
     emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+    uv: &mut [[f32; 2]; 4],
 ) -> Result<()> {
     ensure!(
         mesh.vertices.len() < 6_291_456 && p.iter().flatten().chain(&n).all(|v| v.is_finite()),
@@ -205,6 +220,7 @@ fn quad(
     let v = glam::DVec3::from(p[2]) - glam::DVec3::from(p[0]);
     if u.cross(v).dot(glam::DVec3::from(n)) < 0. {
         p.swap(1, 3);
+        uv.swap(1, 3);
     }
     emit([p[0], p[1], p[2]])?;
     emit([p[0], p[2], p[3]])?;
@@ -213,7 +229,7 @@ fn quad(
             position: p[i].map(|x| x as f32),
             normal: n.map(|x| x as f32),
             color,
-            uv: [0.; 2],
+            uv: uv[i],
         });
     }
     Ok(())
@@ -454,7 +470,9 @@ pub fn slab(
     stone: bool,
     surveyed: Option<&DeckSurface>,
 ) -> Result<Mesh> {
-    slab_inner(polys, bounds, mask, height, terrain, stone, surveyed, None)
+    slab_inner(
+        polys, bounds, mask, height, terrain, stone, surveyed, None, None,
+    )
 }
 /// Genuine f64 source faces in map [east,north,height-relative] coordinates,
 /// observed before upload. The caller supplies readiness/coverage/byte limits
@@ -479,6 +497,23 @@ pub fn slab_with_source(
         stone,
         surveyed,
         Some(emit),
+        None,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn slab_finished(
+    polys: &[Polygon],
+    bounds: [f64; 4],
+    mask: &Mask,
+    height: impl Fn(f64, f64) -> f64,
+    terrain: impl Fn(f64, f64) -> f64,
+    stone: bool,
+    surveyed: Option<&DeckSurface>,
+    emit: Option<&mut Emit<'_>>,
+    finish: Option<&crate::bridge_stone::Recipe>,
+) -> Result<Mesh> {
+    slab_inner(
+        polys, bounds, mask, height, terrain, stone, surveyed, emit, finish,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -491,6 +526,7 @@ fn slab_inner(
     stone: bool,
     surveyed: Option<&DeckSurface>,
     mut emit: Option<&mut Emit<'_>>,
+    finish: Option<&crate::bridge_stone::Recipe>,
 ) -> Result<Mesh> {
     let color = [crate::linear(142), crate::linear(139), crate::linear(132)];
     let mut top = if let Some(source) = emit.as_deref_mut() {
@@ -509,6 +545,10 @@ fn slab_inner(
     };
     let mut walls = Mesh::default();
     let mut steel = Mesh::default();
+    let mut rails = Vec::new();
+    if finish.is_some() {
+        rails.try_reserve_exact(4096)?;
+    }
     let mut run = 0.;
     for side in open_sides(polys, bounds, mask, &height, &terrain, surveyed)? {
         let Side {
@@ -545,7 +585,17 @@ fn slab_inner(
             let cap = if rail { 0.16 } else { 1. };
             let ia = [a[0] - ox * 0.35, a[1] - oy * 0.35];
             let ib = [b[0] - ox * 0.35, b[1] - oy * 0.35];
-            quad(
+            let accepted = finish.and_then(|f| crate::bridge_stone::rail(&side, &f.bridge, bounds));
+            if let Some(r) = accepted {
+                ensure!(rails.len() < 4096, "Charles exact side receipt bound");
+                rails.push(r);
+            }
+            let mut uvs = if accepted.is_some() {
+                crate::bridge_stone::side_uv(&side, cap)
+            } else {
+                [[[0.; 2]; 4]; 3]
+            };
+            quad_uv(
                 &mut walls,
                 [
                     [a[0], ha - 1.2, -a[1]],
@@ -556,8 +606,9 @@ fn slab_inner(
                 out,
                 color,
                 &mut wall_emit,
+                &mut uvs[0],
             )?;
-            quad(
+            quad_uv(
                 &mut walls,
                 [
                     [ib[0], hb, -ib[1]],
@@ -568,8 +619,9 @@ fn slab_inner(
                 inn,
                 color,
                 &mut wall_emit,
+                &mut uvs[1],
             )?;
-            quad(
+            quad_uv(
                 &mut walls,
                 [
                     [a[0], ha + cap, -a[1]],
@@ -580,6 +632,7 @@ fn slab_inner(
                 [0., 1., 0.],
                 color,
                 &mut wall_emit,
+                &mut uvs[2],
             )?;
             if rail {
                 Rail::new(
@@ -591,6 +644,9 @@ fn slab_inner(
                 .steel()?;
             }
         }
+    }
+    if finish.is_some() {
+        crate::bridge_stone::finish(&mut top, &mut walls, &rails)?;
     }
     top.append(walls);
     top.append(steel);
