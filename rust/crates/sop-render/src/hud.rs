@@ -292,6 +292,10 @@ fn ascii_glyph(c: char) -> [u8; 7] {
         '.' => [0, 0, 0, 0, 0, 6, 6],
         ':' => [0, 6, 6, 0, 6, 6, 0],
         '>' => [16, 8, 4, 2, 4, 8, 16],
+        // Source Settings labels: "Full mirror (demanding)", "Auto (high)".
+        '(' => [2, 4, 8, 8, 8, 4, 2],
+        ')' => [8, 4, 2, 2, 2, 4, 8],
+        ',' => [0, 0, 0, 0, 6, 6, 4],
         _ => [0; 7],
     }
 }
@@ -303,14 +307,21 @@ mod tests {
 
     #[test]
     fn preexisting_glyphs_preserve_both_original_snapshots() {
-        // Captured before accents, retention, percent and the menu cursor.
-        // Keep their old blank cells in this frozen compatibility fixture.
+        // Captured before accents, retention, percent, the menu cursor, the
+        // star and the Settings parentheses/comma. Keep their old blank cells
+        // in this frozen compatibility fixture.
         assert_ne!(glyph('%').body, [0; 7]);
         let cases = [
             (
                 vec![
                     (0u8..=127)
-                        .map(|c| if matches!(c, b'%' | b'>') { ' ' } else { char::from(c) })
+                        .map(|c| {
+                            if matches!(c, b'%' | b'>' | b'*' | b'(' | b')' | b',') {
+                                ' '
+                            } else {
+                                char::from(c)
+                            }
+                        })
                         .collect::<String>(),
                 ],
                 5772,
@@ -337,6 +348,22 @@ mod tests {
             assert_eq!(state.vertices().len(), count);
             assert_eq!(sha256(bytemuck::cast_slice(state.vertices())), hash);
         }
+    }
+
+    #[test]
+    fn settings_punctuation_is_drawn_in_its_cell() {
+        for c in ['(', ')', ','] {
+            let g = glyph(c);
+            assert_ne!(g.body, [0; 7], "{c} is blank");
+            assert_eq!(g.above, [0; 2]);
+            assert!(g.body.iter().all(|b| *b < 32));
+        }
+        assert_eq!(
+            glyph('(').body.map(|b| b.reverse_bits() >> 3),
+            glyph(')').body,
+            "mirrored"
+        );
+        assert_ne!(glyph(',').body, glyph('.').body);
     }
 
     #[test]

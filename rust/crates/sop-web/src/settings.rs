@@ -2,15 +2,18 @@
 //! Source main.ts: Escape pauses the game by opening Settings. This host applies
 //! Camera view (persisted as Source `playerView`) and shows every other row the
 //! shared panel lists with its stored value and an explicit gate: the browser
-//! has no first-person controls panel, driving motion blur or minimap yet.
+//! has no first-person controls panel, driving motion blur, minimap, post
+//! chain (glow, AO) or wet-street reflections yet; its Graphics page shows the
+//! stored Source graphics keys read-only and never writes them.
 //! Preferences are never part of the opaque Source save data.
 use sop_app::persistence::{
     Storage,
+    graphics::AUTO_TIER,
     preferences::{
         LoadContext, PersistenceOutcome, PreferenceEdit, Preferences, SourceView, ViewFlags,
     },
 };
-use sop_app::settings::{Action, Edit, Items, Key, Panel, Save, Snapshot, Supports};
+use sop_app::settings::{Action, Edit, Graphics, Items, Key, Panel, Save, Snapshot, Supports};
 use sop_core::play::View;
 
 /// What the browser host can apply today.
@@ -18,6 +21,9 @@ pub const SUPPORTS: Supports = Supports {
     first_person: false,
     motion_blur: false,
     minimap: false,
+    glow: false,
+    ambient: false,
+    reflections: false,
 };
 
 pub struct Settings<S> {
@@ -88,6 +94,7 @@ impl<S: Storage> Settings<S> {
             motion_blur: self.prefs.motion_blur,
             minimap: self.prefs.minimap,
             crash_slow_mo: self.prefs.crash_slow_mo,
+            graphics: self.graphics(),
             supports: SUPPORTS,
             save: if !self.persistent {
                 Save::SessionOnly
@@ -111,10 +118,31 @@ impl<S: Storage> Settings<S> {
                 Some(native)
             }
             // SUPPORTS gates these rows, so the shared panel never emits them here.
-            Action::Edit(Edit::MotionBlur(_) | Edit::Minimap(_))
+            Action::Edit(
+                Edit::MotionBlur(_)
+                | Edit::Minimap(_)
+                | Edit::Glow(_)
+                | Edit::Ambient(_)
+                | Edit::Reflections(_),
+            )
             | Action::OpenFirstPerson
             | Action::Consumed
             | Action::Ignored => None,
+        }
+    }
+    /// The stored Source graphics keys as Source would read them. Nothing is
+    /// drawn from them here, so readiness is not claimed beyond the values.
+    fn graphics(&self) -> Graphics {
+        let g = &self.prefs.graphics;
+        let drawn = g.drawn();
+        Graphics {
+            choice: g.choice,
+            auto_tier: AUTO_TIER,
+            glow: drawn.glow,
+            ambient: drawn.ao,
+            reflections: g.reflections,
+            water: g.water(),
+            ..Graphics::default()
         }
     }
     /// Localized structured rows for the page's accessible listbox.
@@ -125,6 +153,8 @@ impl<S: Storage> Settings<S> {
         serde_json::json!({
             "open": self.panel.is_open(),
             "selected": self.panel.selected(),
+            "page": self.panel.page(),
+            "graphics": self.graphics(),
             "lang": self.prefs.lang.as_str(),
             "stored_view": self.prefs.view.as_str(),
             "motion_blur": self.prefs.motion_blur,

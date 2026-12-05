@@ -19,6 +19,7 @@ mod native_links;
 mod native_first_person_settings;
 mod native_reduced_motion;
 mod native_settings_post;
+mod native_graphics_settings;
 mod native_bin_assets;
 mod native_benches;
 #[cfg(feature="rapier-physics")]
@@ -855,6 +856,8 @@ struct App {
     /// Source motionBlurOn() as applied to the driving motion-blur owner; None
     /// while no such owner exists this run (the Settings row is then a gate).
     settings_motion_blur: Option<bool>,
+    /// Settings > Graphics: refusals and counts (owners keep the effect).
+    graphics_settings: native_graphics_settings::State,
     /// Platform reduce-motion request for Source "Use device setting".
     reduced_motion: Option<bool>,
     /// Walking-camera gate consumed by the latest on-foot Eye frame (observer).
@@ -2847,8 +2850,11 @@ impl App {
             "another panel is open over the settings"
         );
         let key = match action {
+            // Graphics page -> Settings; Settings -> the pause menu.
             SettingsAction::Back => {
-                self.settings_panel.close();
+                if !self.settings_panel.back() {
+                    self.graphics_settings.closed();
+                }
                 return Ok(());
             }
             SettingsAction::Up => Key::Up,
@@ -2857,14 +2863,15 @@ impl App {
             SettingsAction::Right => Key::Right,
             SettingsAction::Activate => Key::Activate,
         };
-        let snapshot = settings_snapshot(
-            self.game.view,
-            self.settings_view_available(),
-            self.settings_motion_blur,
-            &self.audio_preferences,
-            self.settings_receipt,
-        );
+        let snapshot = self.settings_snapshot();
         match self.settings_panel.input(key, snapshot) {
+            // Settings > Graphics: applied by the post/mirror owners first,
+            // written only once accepted (a refusal keeps everything as before).
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_))) => {
+                if let Some(receipt) = self.graphics_edit(edit) {
+                    self.settings_receipt = Some(receipt);
+                }
+            }
             Action::Edit(Edit::View(view)) => {
                 let native = view.native_view().context("settings offered an unsupported view")?;
                 // Same camera change as the native view keys, then Source's
@@ -2894,9 +2901,45 @@ impl App {
         !self.metro_trip.active() && !self.navigation_map.active()
             && !self.player_air.active() && !self.player_air.pending()
     }
+    /// Field-level Settings snapshot (also built for the HUD before its GPU borrow).
+    fn settings_snapshot(&self) -> sop_app::settings::Snapshot {
+        use native_audio_preferences::{Persistence, ProfileMode};
+        use sop_app::settings::{Save, Supports};
+        let prefs = &self.audio_preferences;
+        let atmosphere = self.options.source_atmosphere;
+        sop_app::settings::Snapshot {
+            view: sop_app::persistence::preferences::SourceView::from_native(self.game.view),
+            view_available: self.settings_view_available(),
+            // Gated: the stored value is shown unchanged until an owner applies it.
+            motion_blur: self.settings_motion_blur.unwrap_or(prefs.motion_blur()),
+            minimap: prefs.minimap(),
+            crash_slow_mo: prefs.crash_slow_mo(),
+            graphics: self.graphics_view(),
+            supports: Supports {
+                first_person: true,
+                motion_blur: self.settings_motion_blur.is_some(),
+                minimap: true,
+                // The post and mirror owners exist on the Source atmosphere profile.
+                glow: atmosphere,
+                ambient: atmosphere,
+                reflections: atmosphere,
+            },
+            save: match prefs.profile_mode() {
+                ProfileMode::Disabled => Save::SessionOnly,
+                ProfileMode::Unavailable => Save::Failed,
+                ProfileMode::Ready => match self.settings_receipt {
+                    Some(Persistence::Stored) => Save::Stored,
+                    Some(Persistence::Failed) => Save::Failed,
+                    _ => Save::Automatic,
+                },
+            },
+        }
+    }
     fn settings_status(&self) -> serde_json::Value {
         serde_json::json!({"open":self.settings_panel.is_open(),
             "selected":self.settings_panel.selected(),
+            "page":self.settings_panel.page(),
+            "graphics":self.graphics_status(),
             "view":sop_app::persistence::preferences::SourceView::from_native(self.game.view).as_str(),
             "view_available":self.settings_view_available(),
             "minimap":self.audio_preferences.minimap(),
@@ -7548,6 +7591,8 @@ impl App {
                 && self.cycle_contacts.as_ref().is_some_and(|contacts|contacts.bag_interaction_ready())
                 && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.ground_bags_ready())
         });
+        // Settings rows read the owners' readiness; built only while open.
+        let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -7746,10 +7791,7 @@ impl App {
                 last: self.audio_preference_receipt,
             });
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
-        } else if self.settings_panel.is_open() {
-            let view_available = !self.metro_trip.active() && !self.navigation_map.active()
-                && !self.player_air.active() && !self.player_air.pending();
-            let snapshot = settings_snapshot(g.view, view_available, self.settings_motion_blur, &self.audio_preferences, self.settings_receipt);
+        } else if let Some(snapshot) = settings_now {
             let rows = self.settings_panel.rows(snapshot);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.saved_games.is_open() {
@@ -10750,6 +10792,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         character_ready: None,
         settings_receipt: None,
         settings_motion_blur: None,
+        graphics_settings: Default::default(),
         reduced_motion: native_reduced_motion::read(),
         eye_motion: None,
         pause_menu: native_pause_menu::Menu::default(),
@@ -10928,8 +10971,10 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         app.game.view = view;
         app.game.camera.fresh = true;
     }
-    // Source post.ts reads motionBlur once at start; the owner gets it before play.
-    app.apply_motion_blur();
+    // Source graphics.ts/post.ts read graphics, graphicsCustom, reflections and
+    // motionBlur once at start; the owners get them before the device, so
+    // initialize() and every GPU recovery prepare what was chosen.
+    app.apply_graphics_preferences().context("Source graphics preferences")?;
     // Source savedCharacter() and this launch's `anyone` (never the game stream).
     app.character_launch();
     // Source Place: this launch's random-street draw (decided above, before the
@@ -10944,39 +10989,6 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             .context("mission startup")?;
     }
     Ok(Some((event_loop, Box::new(app))))
-}
-/// Field-level snapshot so the HUD draw can build it beside a live GPU borrow.
-fn settings_snapshot(
-    view: View,
-    view_available: bool,
-    motion_blur: Option<bool>,
-    prefs: &native_audio_preferences::Session,
-    last: Option<native_audio_preferences::Persistence>,
-) -> sop_app::settings::Snapshot {
-    use native_audio_preferences::{Persistence, ProfileMode};
-    use sop_app::settings::{Save, Supports};
-    sop_app::settings::Snapshot {
-        view: sop_app::persistence::preferences::SourceView::from_native(view),
-        view_available,
-        // Gated: the stored value is shown unchanged until an owner applies it.
-        motion_blur: motion_blur.unwrap_or(prefs.motion_blur()),
-        minimap: prefs.minimap(),
-        crash_slow_mo: prefs.crash_slow_mo(),
-        supports: Supports {
-            first_person: true,
-            motion_blur: motion_blur.is_some(),
-            minimap: true,
-        },
-        save: match prefs.profile_mode() {
-            ProfileMode::Disabled => Save::SessionOnly,
-            ProfileMode::Unavailable => Save::Failed,
-            ProfileMode::Ready => match last {
-                Some(Persistence::Stored) => Save::Stored,
-                Some(Persistence::Failed) => Save::Failed,
-                _ => Save::Automatic,
-            },
-        },
-    }
 }
 fn main() -> Result<()> {
     let Some((event_loop, mut app)) = prepare_app()? else { return Ok(()); };

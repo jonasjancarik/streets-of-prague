@@ -4,12 +4,18 @@ const NATIVE: Supports = Supports {
     first_person: true,
     motion_blur: true,
     minimap: true,
+    glow: true,
+    ambient: true,
+    reflections: true,
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
     first_person: false,
     motion_blur: false,
     minimap: false,
+    glow: false,
+    ambient: false,
+    reflections: false,
 };
 fn snap() -> Snapshot {
     Snapshot {
@@ -18,8 +24,15 @@ fn snap() -> Snapshot {
         motion_blur: true,
         minimap: true,
         crash_slow_mo: false,
+        graphics: Graphics::default(),
         supports: NATIVE,
         save: Save::Automatic,
+    }
+}
+fn with(g: Graphics) -> Snapshot {
+    Snapshot {
+        graphics: g,
+        ..snap()
     }
 }
 fn select(p: &mut Panel, row: Row) {
@@ -31,9 +44,21 @@ fn select(p: &mut Panel, row: Row) {
     }
     panic!("row {row:?} unreachable");
 }
+fn graphics_page(p: &mut Panel) {
+    p.open();
+    select(p, Row::Graphics);
+    assert_eq!(p.input(Key::Activate, snap()), Action::Consumed);
+    assert_eq!((p.page(), p.selected()), (Page::Graphics, Row::Quality));
+}
 fn line(selected: bool, label: &str, value: &str) -> String {
     format!(
         "{}{label:<LABEL$} {value}",
+        if selected { " - " } else { "   " }
+    )
+}
+fn graphics_line(selected: bool, label: &str, value: &str) -> String {
+    format!(
+        "{}{label:<GRAPHICS_LABEL$} {value}",
         if selected { " - " } else { "   " }
     )
 }
@@ -64,6 +89,46 @@ fn closed_panel_ignores_input_and_navigation_wraps() {
         Row::CameraView,
         "scene replacement resets focus"
     );
+}
+
+#[test]
+fn graphics_page_opens_from_its_row_and_back_returns_there() {
+    let mut p = Panel::default();
+    graphics_page(&mut p);
+    for row in GRAPHICS_ORDER {
+        assert_eq!(p.selected(), row, "Source Display order");
+        p.input(Key::Down, snap());
+    }
+    assert_eq!(p.selected(), Row::Quality, "wraps within the page");
+    assert!(p.back(), "Back from Graphics stays in Settings");
+    assert_eq!((p.page(), p.selected()), (Page::Main, Row::Graphics));
+    assert!(!p.back(), "Back from the main page closes");
+    assert!(!p.is_open());
+    // Closing from the Graphics page (browser Escape, F-key) reopens on its row.
+    graphics_page(&mut p);
+    assert!(p.close());
+    p.open();
+    assert_eq!((p.page(), p.selected()), (Page::Main, Row::Graphics));
+    graphics_page(&mut p);
+    p.dismiss();
+    p.open();
+    assert_eq!((p.page(), p.selected()), (Page::Main, Row::CameraView));
+    // Only Enter opens it; arrows on the row change nothing.
+    select(&mut p, Row::Graphics);
+    for key in [Key::Left, Key::Right] {
+        assert_eq!(p.input(key, snap()), Action::Consumed);
+        assert_eq!(p.page(), Page::Main);
+    }
+    // The browser opens it too: every row there is a gate with its stored value.
+    let browser = Snapshot {
+        supports: BROWSER,
+        ..snap()
+    };
+    assert_eq!(p.input(Key::Activate, browser), Action::Consumed);
+    assert_eq!(p.page(), Page::Graphics);
+    let items = p.items(browser);
+    assert_eq!(items.page, Page::Graphics);
+    assert!(items.rows.iter().all(|i| !i.editable));
 }
 
 #[test]
@@ -127,6 +192,10 @@ fn source_on_off_rows_edit_only_on_change() {
         p.input(Key::Activate, off),
         Action::Edit(Edit::Minimap(true))
     );
+    select(&mut p, Row::FirstPerson);
+    assert_eq!(p.input(Key::Activate, snap()), Action::OpenFirstPerson);
+    assert_eq!(p.input(Key::Right, snap()), Action::Consumed);
+    graphics_page(&mut p);
     select(&mut p, Row::MotionBlur);
     let still = Snapshot {
         motion_blur: false,
@@ -143,13 +212,284 @@ fn source_on_off_rows_edit_only_on_change() {
         Action::Edit(Edit::MotionBlur(true))
     );
     assert_eq!(
-        p.rows(still)[5],
-        line(true, "Motion blur when driving", "Off")
+        p.rows(still)[FIRST_ROW + 5],
+        graphics_line(true, "Motion blur when driving", "Off")
     );
     assert_eq!(p.rows(still)[MESSAGE_ROW], "SETTINGS SAVE AUTOMATICALLY");
-    select(&mut p, Row::FirstPerson);
-    assert_eq!(p.input(Key::Activate, snap()), Action::OpenFirstPerson);
-    assert_eq!(p.input(Key::Right, snap()), Action::Consumed);
+    select(&mut p, Row::Glow);
+    let custom = Graphics {
+        choice: Choice::Custom,
+        ..Graphics::default()
+    };
+    assert_eq!(
+        p.input(Key::Left, with(custom)),
+        Action::Consumed,
+        "glow already On"
+    );
+    assert_eq!(
+        p.input(Key::Right, with(custom)),
+        Action::Edit(Edit::Glow(false))
+    );
+    assert_eq!(
+        p.input(
+            Key::Activate,
+            with(Graphics {
+                glow: false,
+                ..custom
+            })
+        ),
+        Action::Edit(Edit::Glow(true))
+    );
+}
+
+#[test]
+fn ambient_and_wet_streets_are_source_chip_rows() {
+    let mut p = Panel::default();
+    graphics_page(&mut p);
+    select(&mut p, Row::Ambient);
+    let at = |ambient| {
+        with(Graphics {
+            ambient,
+            ..Graphics::default()
+        })
+    };
+    assert_eq!(
+        p.input(Key::Left, at(0)),
+        Action::Consumed,
+        "Off is the first chip"
+    );
+    assert_eq!(p.input(Key::Right, at(0)), Action::Edit(Edit::Ambient(1)));
+    assert_eq!(p.input(Key::Right, at(2)), Action::Edit(Edit::Ambient(3)));
+    assert_eq!(
+        p.input(Key::Right, at(3)),
+        Action::Consumed,
+        "Strong is the last"
+    );
+    assert_eq!(p.input(Key::Left, at(3)), Action::Edit(Edit::Ambient(2)));
+    assert_eq!(
+        p.input(Key::Activate, at(3)),
+        Action::Edit(Edit::Ambient(0)),
+        "Enter cycles"
+    );
+    for (n, value) in AMBIENT.iter().enumerate() {
+        assert_eq!(
+            p.rows(at(n as u8))[FIRST_ROW + 2],
+            graphics_line(true, "AO (shade in corners and under cars)", value)
+        );
+    }
+    select(&mut p, Row::WetStreets);
+    let at = |reflections| {
+        with(Graphics {
+            reflections,
+            ..Graphics::default()
+        })
+    };
+    assert_eq!(p.input(Key::Left, at(Reflections::None)), Action::Consumed);
+    assert_eq!(
+        p.input(Key::Right, at(Reflections::None)),
+        Action::Edit(Edit::Reflections(Reflections::Lights))
+    );
+    assert_eq!(
+        p.input(Key::Right, at(Reflections::Lights)),
+        Action::Edit(Edit::Reflections(Reflections::Mirror))
+    );
+    assert_eq!(
+        p.input(Key::Right, at(Reflections::Mirror)),
+        Action::Consumed
+    );
+    assert_eq!(
+        p.input(Key::Activate, at(Reflections::Mirror)),
+        Action::Edit(Edit::Reflections(Reflections::None))
+    );
+    assert_eq!(
+        p.rows(at(Reflections::Mirror))[FIRST_ROW + 3],
+        graphics_line(true, "Wet streets", "Full mirror (demanding)")
+    );
+}
+
+#[test]
+fn graphics_messages_say_what_the_host_actually_does() {
+    let mut p = Panel::default();
+    graphics_page(&mut p);
+    let note = |p: &mut Panel, g: Graphics| p.rows(with(g))[MESSAGE_ROW].clone();
+    let d = Graphics::default();
+    let custom = Graphics {
+        choice: Choice::Custom,
+        ..d
+    };
+    // Levels have no Rust owner: a gate, never a dead preset.
+    for key in [Key::Left, Key::Right, Key::Activate] {
+        assert_eq!(p.input(key, snap()), Action::Consumed);
+    }
+    assert_eq!(note(&mut p, d), "GRAPHICS LEVELS ARE NOT IN THIS GAME YET");
+    assert_eq!(
+        note(&mut p, custom),
+        "ONLY GLOW AND AO OF CUSTOM APPLY HERE YET"
+    );
+    assert_eq!(
+        p.rows(snap())[FIRST_ROW],
+        graphics_line(true, "Graphics", "Auto (high)")
+    );
+    select(&mut p, Row::Glow);
+    assert_eq!(note(&mut p, d), "CHANGING THIS CHOOSES CUSTOM GRAPHICS");
+    assert_eq!(note(&mut p, custom), "SETTINGS SAVE AUTOMATICALLY");
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                glow_fixed: true,
+                ..d
+            }
+        ),
+        "SET FOR THIS RUN BY A LAUNCH OPTION"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                post_ready: false,
+                ..custom
+            }
+        ),
+        "SHOWS ONCE THE GRAPHICS ARE READY"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                refused: Some(Row::Glow),
+                ..custom
+            }
+        ),
+        "COULD NOT CHANGE THIS - KEPT AS BEFORE"
+    );
+    select(&mut p, Row::Ambient);
+    assert_eq!(note(&mut p, d), "CHANGING THIS CHOOSES CUSTOM GRAPHICS");
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                ambient: 2,
+                ambient_ready: false,
+                ..custom
+            }
+        ),
+        "SHOWS ONCE THE GRAPHICS ARE READY"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                ambient: 0,
+                ambient_ready: false,
+                ..custom
+            }
+        ),
+        "SETTINGS SAVE AUTOMATICALLY"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                ambient_fixed: true,
+                ..custom
+            }
+        ),
+        "SET FOR THIS RUN BY A LAUNCH OPTION"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                refused: Some(Row::Ambient),
+                ..custom
+            }
+        ),
+        "AO COULD NOT BE PREPARED - KEPT AS BEFORE"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                refused: Some(Row::WetStreets),
+                ..custom
+            }
+        ),
+        "SETTINGS SAVE AUTOMATICALLY",
+        "another row's refusal is not this row's"
+    );
+    select(&mut p, Row::WetStreets);
+    assert_eq!(note(&mut p, d), "REFLECTIONS SHOW ON WET STREETS");
+    assert_eq!(
+        note(&mut p, Graphics { wet: true, ..d }),
+        "SETTINGS SAVE AUTOMATICALLY"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                reflections: Reflections::None,
+                ..d
+            }
+        ),
+        "SETTINGS SAVE AUTOMATICALLY"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                reflections: Reflections::Mirror,
+                reflections_ready: false,
+                wet: true,
+                ..d
+            }
+        ),
+        "SHOWS ONCE THE GRAPHICS ARE READY"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                refused: Some(Row::WetStreets),
+                ..d
+            }
+        ),
+        "REFLECTIONS COULD NOT BE PREPARED - KEPT AS BEFORE"
+    );
+    select(&mut p, Row::Water);
+    for key in [Key::Left, Key::Right, Key::Activate] {
+        assert_eq!(p.input(key, snap()), Action::Consumed);
+    }
+    assert_eq!(note(&mut p, d), "NOT AVAILABLE IN THIS GAME YET");
+    assert_eq!(
+        p.rows(snap())[FIRST_ROW + 4],
+        graphics_line(true, "Water", "Waves and reflections")
+    );
+    assert_eq!(
+        p.rows(with(Graphics { water: false, ..d }))[FIRST_ROW + 4],
+        graphics_line(true, "Water", "Plain")
+    );
+    select(&mut p, Row::MotionBlur);
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                post_on: false,
+                ..d
+            }
+        ),
+        "MOTION BLUR SHOWS WITH GLOW OR AO ON"
+    );
+    assert_eq!(
+        note(
+            &mut p,
+            Graphics {
+                post_ready: false,
+                ..d
+            }
+        ),
+        "SHOWS ONCE THE GRAPHICS ARE READY"
+    );
 }
 
 #[test]
@@ -161,11 +501,15 @@ fn unsupported_and_gated_rows_never_invent_edits() {
         motion_blur: false,
         minimap: false,
         crash_slow_mo: true,
+        graphics: Graphics {
+            reflections: Reflections::Mirror,
+            ambient: 2,
+            ..Graphics::default()
+        },
         ..snap()
     };
     for row in [
         Row::FirstPerson,
-        Row::MotionBlur,
         Row::Minimap,
         Row::CarHandling,
         Row::CrashSlowMo,
@@ -184,11 +528,6 @@ fn unsupported_and_gated_rows_never_invent_edits() {
     }
     let rows = p.rows(browser);
     assert_eq!(rows[4], line(false, "First-person controls", "-"));
-    assert_eq!(
-        rows[5],
-        line(false, "Motion blur when driving", "Off"),
-        "stored value shown"
-    );
     assert_eq!(rows[6], line(false, "Minimap", "Off"), "stored value shown");
     assert_eq!(
         rows[8],
@@ -201,6 +540,39 @@ fn unsupported_and_gated_rows_never_invent_edits() {
             assert_eq!(p.input(key, snap()), Action::Consumed, "native {row:?}");
         }
     }
+    select(&mut p, Row::Graphics);
+    p.input(Key::Activate, browser);
+    for row in GRAPHICS_ORDER {
+        for key in [Key::Left, Key::Right, Key::Activate] {
+            assert_eq!(
+                p.input(key, browser),
+                Action::Consumed,
+                "browser {row:?} {key:?}"
+            );
+        }
+        assert_eq!(
+            p.rows(browser)[MESSAGE_ROW],
+            match row {
+                Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
+                _ => "NOT AVAILABLE IN THIS GAME YET",
+            }
+        );
+        p.input(Key::Down, browser);
+    }
+    let rows = p.rows(browser);
+    assert_eq!(
+        rows[FIRST_ROW + 2],
+        graphics_line(false, "AO (shade in corners and under cars)", "Medium")
+    );
+    assert_eq!(
+        rows[FIRST_ROW + 3],
+        graphics_line(false, "Wet streets", "Full mirror (demanding)")
+    );
+    assert_eq!(
+        rows[FIRST_ROW + 5],
+        graphics_line(false, "Motion blur when driving", "Off"),
+        "stored value shown"
+    );
 }
 
 #[test]
@@ -210,7 +582,7 @@ fn source_labels_cache_and_widths_in_both_languages() {
     let rows = p.rows(snap()).to_vec();
     assert_eq!(rows[3], line(true, "Camera view", "Third person"));
     assert_eq!(rows[4], line(false, "First-person controls", "F11"));
-    assert_eq!(rows[5], line(false, "Motion blur when driving", "On"));
+    assert_eq!(rows[5], line(false, "Graphics", "Auto (high)"));
     assert_eq!(rows[6], line(false, "Minimap", "On"));
     assert_eq!(rows[7], line(false, "Car handling", "Physical"));
     assert_eq!(rows[8], line(false, "Crash slow motion", "Off"));
@@ -231,16 +603,84 @@ fn source_labels_cache_and_widths_in_both_languages() {
         "Car handling",
         "Physical",
         "Crash slow motion",
+        "Glow round bright lights",
+        "Wet streets",
+        "No reflections",
+        "Lights reflect",
+        "Full mirror (demanding)",
+        "Waves and reflections",
+        "Custom",
     ] {
         let cs = text(Lang::Cs, en);
         assert!(
             source.contains(&format!("'{en}': '{cs}'")),
             "{en} is not the Source Czech label {cs}"
         );
-        assert!(cs.chars().count() <= LABEL, "{cs} exceeds the label column");
+        assert!(
+            cs.chars().count() <= GRAPHICS_LABEL,
+            "{cs} exceeds the label column"
+        );
     }
-    assert!(source.contains(&format!("On: '{}'", text(Lang::Cs, "On"))));
-    assert!(source.contains(&format!("Off: '{}'", text(Lang::Cs, "Off"))));
+    for en in [
+        "On", "Off", "Graphics", "Water", "Plain", "Ultra", "High", "Medium", "Low", "Lowest",
+    ] {
+        let cs = text(Lang::Cs, en);
+        assert!(
+            source.contains(&format!("  {en}: '{cs}',")),
+            "{en} is not the Source Czech {cs}"
+        );
+    }
+    // 'Auto ({tier})' -> 'Auto ({tier})' with the level's Czech, lower case.
+    assert!(source.contains("'Auto ({tier})': 'Auto ({tier})'"));
+    for (tier, name) in [
+        ("ultra", "Ultra"),
+        ("high", "High"),
+        ("medium", "Medium"),
+        ("low", "Low"),
+        ("lowest", "Lowest"),
+    ] {
+        let en: &'static str = Box::leak(format!("Auto ({tier})").into_boxed_str());
+        assert_eq!(
+            text(Lang::Cs, en),
+            format!("Auto ({})", text(Lang::Cs, name).to_lowercase())
+        );
+    }
+    // cs.ts has none for these: Source shows them in English.
+    for en in ["AO (shade in corners and under cars)", "Light", "Strong"] {
+        assert!(!source.contains(&format!("'{en}':")) && !source.contains(&format!("  {en}:")));
+        assert_eq!(text(Lang::Cs, en), en);
+    }
+    let all = [NATIVE, BROWSER];
+    let looks = [
+        Graphics::default(),
+        Graphics {
+            choice: Choice::Custom,
+            ambient: 3,
+            reflections: Reflections::Mirror,
+            water: false,
+            ..Graphics::default()
+        },
+        Graphics {
+            refused: Some(Row::WetStreets),
+            reflections: Reflections::Mirror,
+            reflections_ready: false,
+            ..Graphics::default()
+        },
+        Graphics {
+            refused: Some(Row::Ambient),
+            ambient: 1,
+            ambient_ready: false,
+            post_on: false,
+            ..Graphics::default()
+        },
+        Graphics {
+            choice: Choice::Lowest,
+            auto_tier: Tier::Lowest,
+            glow_fixed: true,
+            ambient_fixed: true,
+            ..Graphics::default()
+        },
+    ];
     for save in [
         Save::Automatic,
         Save::Stored,
@@ -249,29 +689,51 @@ fn source_labels_cache_and_widths_in_both_languages() {
     ] {
         for lang in [Lang::En, Lang::Cs] {
             p.set_language(lang);
-            for supports in [NATIVE, BROWSER] {
-                for view in [
-                    SourceView::Overhead,
-                    SourceView::First,
-                    SourceView::Third,
-                    SourceView::Vr,
-                ] {
-                    for _ in 0..ITEMS {
-                        p.input(Key::Down, snap());
-                        let rows = p.rows(Snapshot {
-                            view,
-                            save,
-                            supports,
-                            view_available: false,
-                            ..snap()
-                        });
-                        assert!(rows.iter().all(|r| r.chars().count() <= WIDTH), "{rows:?}");
+            for supports in all {
+                for graphics in looks {
+                    for view in [
+                        SourceView::Overhead,
+                        SourceView::First,
+                        SourceView::Third,
+                        SourceView::Vr,
+                    ] {
+                        for page in [Page::Main, Page::Graphics] {
+                            if p.page() != page {
+                                if page == Page::Graphics {
+                                    select(&mut p, Row::Graphics);
+                                    p.input(Key::Activate, snap());
+                                } else {
+                                    p.back();
+                                }
+                            }
+                            let limit = if page == Page::Main {
+                                MAIN_WIDTH
+                            } else {
+                                WIDTH
+                            };
+                            for _ in 0..ITEMS {
+                                p.input(Key::Down, snap());
+                                let rows = p.rows(Snapshot {
+                                    view,
+                                    save,
+                                    supports,
+                                    graphics,
+                                    view_available: false,
+                                    ..snap()
+                                });
+                                assert!(
+                                    rows.iter().all(|r| r.chars().count() <= limit),
+                                    "{rows:?}"
+                                );
+                            }
+                        }
                     }
                 }
             }
         }
     }
     p.set_language(Lang::Cs);
+    p.back();
     let rows = p.rows(Snapshot {
         view: SourceView::First,
         ..snap()
@@ -279,6 +741,21 @@ fn source_labels_cache_and_widths_in_both_languages() {
     assert!(
         rows.iter()
             .any(|r| r.contains("Pohled kamery") && r.ends_with("Z první osoby"))
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("Grafika") && r.ends_with("Auto (vysoká)"))
+    );
+    select(&mut p, Row::Graphics);
+    p.input(Key::Activate, snap());
+    let rows = p.rows(with(Graphics {
+        reflections: Reflections::Mirror,
+        ..Graphics::default()
+    }));
+    assert_eq!(rows[1], "Obraz - grafika");
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("Mokré ulice") && r.ends_with("Plné zrcadlení (náročné)"))
     );
     assert!(
         rows.iter()
