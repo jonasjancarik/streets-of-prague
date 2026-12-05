@@ -7,6 +7,7 @@ use crate::stair_ground::{Limits, Mask, SOURCE_GROUND_WORK};
 mod render_parts;
 mod ground_render;
 pub(super) use ground_render::GroundPicture;
+pub(super) const fn ground_bounds_bytes()->usize{ground_render::Bounds::MAX_BYTES}
 pub(crate) use render_parts::{RenderParts,StageScope};
 pub(super) const TRIANGLES: usize = 131_072;
 /// Authenticated render-only span from the actual pristine IPR append. This
@@ -517,6 +518,7 @@ impl World {
     pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture)->Result<Ground>{
         let cancelled = || cancel.is_some_and(|f| f());
         let quality=matches!(picture,GroundPicture::Quality{..});
+        let cached=!matches!(picture,GroundPicture::Default);
         ensure!(!quality||c.is_none(),"render batch cannot emit physical triangles");
         let mut grade_cache=None;
         let mut work = 0u64;
@@ -571,7 +573,7 @@ impl World {
             ensure!(upper.len() < 4096, "R1 upper footprint limit");
             push(&mut upper, t)?;
         }
-        let cached_bounds=if quality{
+        let cached_bounds=if cached{
             let bytes=ground_render::Bounds::bytes(ordered.len(),upper.len())?;let _=picture.remaining(bytes)?;
             let cache=ground_render::Bounds::prepare(ordered.iter().map(|(_,p)|*p),&upper,SOURCE_GROUND_WORK-work,cancel)?;
             work=work.checked_add(cache.work).context("ground immutable bounds preparation work")?;Some(cache)

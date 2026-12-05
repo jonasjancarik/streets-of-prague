@@ -3,11 +3,11 @@
 use super::*;
 use crate::{ground_subdivision as g, ground_quality::Spacing, road_height::Side};
 #[derive(Clone, Copy)]
-pub(in super::super) enum GroundPicture { None, Default, Quality { spacing:Spacing, bytes:usize } }
+pub(in super::super) enum GroundPicture { None { bytes:usize }, Default, Quality { spacing:Spacing, bytes:usize } }
 impl GroundPicture {
-    pub(super) fn remaining(self,held:usize)->Result<Self>{match self{Self::Quality{spacing,bytes}=>Ok(Self::Quality{spacing,bytes:bytes.checked_sub(held).context("ground render actual phase overlap")?}),_=>Ok(self)}}
+    pub(super) fn remaining(self,held:usize)->Result<Self>{match self{Self::Quality{spacing,bytes}=>Ok(Self::Quality{spacing,bytes:bytes.checked_sub(held).context("ground render actual phase overlap")?}),Self::None{bytes}=>Ok(Self::None{bytes:bytes.checked_sub(held).context("ground physical actual phase overlap")?}),_=>Ok(self)}}
     pub(super) fn render(self,mesh:&mut Mesh,t:[[f64;3];3],color:[f32;3],up:bool)->Result<()>{
-        if matches!(self,Self::None){return Ok(());}
+        if matches!(self,Self::None{..}){return Ok(());}
         if let Self::Quality{bytes,..}=self {
             let cap=16*1024*1024/std::mem::size_of::<crate::Vertex>();
             let next=if mesh.vertices.capacity()<mesh.vertices.len()+3{(mesh.vertices.capacity().max(64)*2).min(cap).max(mesh.vertices.len()+3)}else{0};
@@ -121,6 +121,7 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
 /// triangulation, holes and contributor order remain in coverage_prepared.
 pub(super) struct Bounds{pub polys:Vec<[f64;4]>,pub extra:Vec<[f64;4]>,pub work:u64}
 impl Bounds{
+    pub const MAX_BYTES:usize=8192*32+std::mem::size_of::<Self>();
     pub fn bytes(polys:usize,extra:usize)->Result<usize>{ensure!(polys<=4096&&extra<=4096,"Source immutable bounds count");(polys+extra).checked_mul(32).and_then(|n|n.checked_add(std::mem::size_of::<Self>())).context("Source immutable bounds bytes")}
     pub fn retained_bytes(&self)->usize{std::mem::size_of::<Self>()+(self.polys.capacity()+self.extra.capacity())*32}
     pub fn prepare<'a>(polys:impl ExactSizeIterator<Item=&'a Polygon>,extra:&[[[f64;3];3]],budget:u64,cancel:Option<&dyn Fn()->bool>)->Result<Self>{

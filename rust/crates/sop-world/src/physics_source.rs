@@ -706,6 +706,8 @@ impl<'a> Collector<'a> {
         })();
         self.reject(result)
     }
+    /// Existing prepaid physical construction ceiling, including Vec growth.
+    pub(crate) fn construction_limit_bytes(&self)->usize { self.limits.bytes }
     /// Cold diagnostic only. This does not certify coverage or produce an
     /// installable receipt; `finish` still validates every required producer.
     pub fn observed_stats(&self) -> Stats {
