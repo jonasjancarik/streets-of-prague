@@ -461,6 +461,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Graphics => "Graphics",
                 sop_app::settings::Page::Shadows => "Shadows",
                 sop_app::settings::Page::Materials => "Materials",
+                sop_app::settings::Page::Roofs => "Roofs",
             } },
             "graphics": self.graphics(),
             "lang": self.prefs.lang.as_str(),
