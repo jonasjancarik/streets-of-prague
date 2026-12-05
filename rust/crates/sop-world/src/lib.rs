@@ -150,6 +150,7 @@ pub struct MapIndex {
     pub countryside:Option<std::sync::Arc<countryside::Extent>>,
     pub format: u32,
     pub area: String,
+    #[serde(default="source_unbuilt")]
     pub built: String,
     pub size: [f64; 2],
     pub origin: [f64; 2],
@@ -172,13 +173,15 @@ pub struct TinMetadata {
     pub format: u32,
     pub tiles: Vec<String>,
 }
+fn source_unbuilt()->String{"__source_anywhere_unbuilt".to_owned()}
 impl MapIndex {
+    pub fn is_source_anywhere(&self)->bool{self.area=="anywhere"&&self.cols==0&&self.rows==0&&self.tiles.is_empty()&&self.size==[0.,0.]&&self.origin==[0.,0.]&&self.tile==250.&&self.terrain.n==63&&(self.terrain.step-250./62.).abs()<1e-12&&self.ipr_ref==Some(180.)&&self.bbox_wgs84.is_some()}
     pub async fn fetch(source:&impl AssetSource)->Result<Self>{
         let raw=source.read("index.json").await?;let mut index=Self::decode(&raw)?;
         if let Some(country)=source.countryside(){country.check_index(&raw,&index)?;index.countryside=Some(country);}
         Ok(index)
     }
-    pub fn contains_tile(&self,id:streaming::TileId)->bool{self.tiles.iter().any(|t|i64::from(t[0])==i64::from(id.0)&&i64::from(t[1])==i64::from(id.1))||self.countryside.as_ref().is_some_and(|c|c.tile(id).is_some())}
+    pub fn contains_tile(&self,id:streaming::TileId)->bool{self.tiles.iter().any(|t|i64::from(t[0])==i64::from(id.0)&&i64::from(t[1])==i64::from(id.1))||self.countryside.as_ref().is_some_and(|c|c.contains_tile(id))}
     pub fn tile_ids(&self)->impl Iterator<Item=streaming::TileId>+'_ {
         self.tiles.iter().map(|t|streaming::TileId(t[0] as i32,t[1] as i32)).chain(self.countryside.iter().flat_map(|c|c.recipe().records.iter()).filter(|t|!t.partial).map(|t|streaming::TileId(t.tile[0],t.tile[1])))
     }
@@ -188,10 +191,11 @@ impl MapIndex {
     pub fn grid_limits(&self)->[[i32;2];2]{
         let mut lo=[0,0];let mut hi=[self.cols.saturating_sub(1)as i32,self.rows.saturating_sub(1)as i32];
         for t in self.countryside.iter().flat_map(|c|c.recipe().records.iter()){for a in 0..2{lo[a]=lo[a].min(t.tile[a]);hi[a]=hi[a].max(t.tile[a]);}}
+        if let Some(bounds)=self.countryside.as_ref().and_then(|c|c.grid_limits()){for a in 0..2{lo[a]=lo[a].min(bounds[0][a]);hi[a]=hi[a].max(bounds[1][a]);}}
         [lo,hi]
     }
     pub fn tile_bounds(&self,id:streaming::TileId)->Option<[f64;4]>{
-        if let Some(t)=self.countryside.as_ref().and_then(|c|c.tile(id)){return Some(t.r#box);}
+        if let Some(b)=self.countryside.as_ref().and_then(|c|c.tile_bounds(id)){return Some(b);}
         if id.0<0||id.1<0||i64::from(id.0)>=i64::from(self.cols)||i64::from(id.1)>=i64::from(self.rows){return None;}
         let x=f64::from(id.0)*self.tile-self.origin[0];let y=f64::from(id.1)*self.tile-self.origin[1];
         Some([x,y,(x+self.tile).min(self.size[0]-self.origin[0]),(y+self.tile).min(self.size[1]-self.origin[1])])
@@ -205,7 +209,7 @@ impl MapIndex {
             this.format
         );
         ensure!(
-            this.cols > 0 && this.rows > 0 && this.cols <= 10000 && this.rows <= 10000,
+            (this.cols > 0 && this.rows > 0 && this.cols <= 10000 && this.rows <= 10000)||this.is_source_anywhere(),
             "invalid map dimensions"
         );
         ensure!(
@@ -213,7 +217,7 @@ impl MapIndex {
             "invalid tile size"
         );
         ensure!(
-            this.size.iter().all(|v| v.is_finite() && *v > 0.0)
+            (this.size.iter().all(|v| v.is_finite() && *v > 0.0)||this.is_source_anywhere())
                 && this.origin.iter().all(|v| v.is_finite()),
             "invalid map coordinates"
         );
@@ -232,6 +236,7 @@ impl MapIndex {
             "invalid terrain height unit"
         );
         ensure!(this.reference().is_finite(), "invalid height reference");
+        ensure!(this.built!="__source_anywhere_unbuilt"||this.is_source_anywhere(),"map built identity absent");
         if let Some(bbox) = this.bbox_wgs84 {
             geo::LocalProjection::new(bbox)?;
         }
