@@ -107,6 +107,10 @@ impl State {
         }
         Ok(None)
     }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One atomic donor publication validates source, identity and prepaid cache ownership"
+    )]
     pub fn publish(
         &mut self,
         key: Key,

@@ -19,7 +19,7 @@ use sop_world::{
     sound_surface::{
         self as surface, Missing, PassageCache, PassageSample, TyreLatch, TyreSurface,
     },
-    streaming::{Cache, NearbyTiles, TemporaryCpu, TileId},
+    streaming::{Cache, NearbyTiles, TemporaryCpu},
     tile_job::PreparedTile,
 };
 
