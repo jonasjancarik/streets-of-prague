@@ -204,6 +204,7 @@ fn player_error(e: impl std::fmt::Debug) -> anyhow::Error {
     anyhow::anyhow!("saved Van linear owner: {e:?}")
 }
 impl Owner {
+    pub(crate) fn cpu_bytes(&self)->usize{self._retained.bytes()}
     pub fn traffic_startup(cache:&Cache<PreparedTile>,mvp:&Mvp,epoch:u64,graph:&GraphBudget,ids:&CityIds)->Result<Self>{
         ensure!(epoch!=0&&ids.capacity()==1024,"traffic player shared city identity");
         let limits=motion::Limits::default();

@@ -23,6 +23,14 @@ impl State {
     }
 }
 impl NativeCrowd {
+    /// Reacquire only readiness before the host's sole solve, including retry
+    /// after a genuine CPU support owner arrives. No constructor, pose clock,
+    /// choices, revision or RNG is advanced by this cache refresh.
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn prepare_source_support(&mut self,world:&impl Ground)->Result<(),NetworkError>{
+        if self.source_population.is_none(){return Err(NetworkError::Invalid("Source support owner absent"));}
+        self.prepared=false;self.prepare_frame(world)
+    }
     pub(crate) fn set_source_constructor_topology(&mut self, topology: Arc<crowd::PopulationTopology>) -> Result<(), NetworkError> {
         let state = self.source_population.as_mut().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;
         if state.constructed != 0 || state.choice.is_some() || state.topology.is_some() {

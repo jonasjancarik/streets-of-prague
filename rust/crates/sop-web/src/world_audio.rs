@@ -80,10 +80,12 @@ struct Cached {
 }
 /// The admitted footfall density and the one Source-cache loan that paid for
 /// it before it was allocated (dropped after it).
-struct Density {
-    map: FootfallMap,
-    charge: TemporaryCpu,
+pub(crate) struct Density {
+    pub(crate) map: FootfallMap,
+    pub(crate) charge: TemporaryCpu,
 }
+enum DensityOwner{Local(Density),Source(std::sync::Arc<Density>)}
+impl std::ops::Deref for DensityOwner{type Target=Density;fn deref(&self)->&Density{match self{Self::Local(d)=>d,Self::Source(d)=>d}}}
 /// The seven loops the page decoded in one audio context, with the Source
 /// start offsets (seconds) drawn for that context.
 #[derive(Clone, Copy, Debug)]
@@ -93,7 +95,8 @@ struct Attached {
 }
 
 pub struct World {
-    density: Option<Density>,
+    density: Option<DensityOwner>,
+    source_density:bool,
     density_error: Option<String>,
     cadence: RefreshCadence,
     cached: Option<Cached>,
@@ -113,6 +116,7 @@ impl Default for World {
     fn default() -> Self {
         Self {
             density: None,
+            source_density:false,
             density_error: None,
             cadence: RefreshCadence::new(),
             cached: None,
@@ -200,7 +204,7 @@ impl World {
         })();
         match result {
             Ok(d) => {
-                self.density = Some(d);
+                self.density = Some(DensityOwner::Local(d));
                 self.density_error = None;
                 Ok(())
             }
@@ -375,8 +379,13 @@ impl World {
             out[1 + LOOPS..].copy_from_slice(&t.cutoffs);
         }
     }
+    pub(crate) fn bind_source_density(&mut self,source:&std::sync::Arc<Density>)->Result<()>{
+        ensure!(self.density.as_ref().is_none_or(|d|matches!(d,DensityOwner::Source(d) if std::sync::Arc::ptr_eq(d,source))),"ambience already owns another density raster");
+        if self.density.is_none(){self.density=Some(DensityOwner::Source(source.clone()));self.source_density=true;self.density_error=None;}
+        Ok(())
+    }
     pub fn density_bytes(&self) -> usize {
-        self.density.as_ref().map_or(0, |d| d.charge.bytes())
+        if self.source_density{0}else{self.density.as_ref().map_or(0, |d| d.charge.bytes())}
     }
     pub fn status(&self) -> serde_json::Value {
         let f = self.last_frame;

@@ -73,6 +73,8 @@ impl AssetSource for Data {
     }
 }
 mod job;
+pub(crate) mod footfall;
+pub(crate) mod arrival;
 pub(crate) mod roofs;
 pub(crate) mod grounds;
 pub use job::{SourceJob,SourceResult};
@@ -284,6 +286,12 @@ pub(crate) struct State {
     pub(crate) roofs:roofs::State,
     pub(crate) grounds:Option<grounds::State>,
     pub(crate) traffic:Option<Box<crate::traffic::City>>,
+    pub(crate) density:Option<footfall::Prepared>,
+    density_error:Option<String>,
+    pub(crate) arrival_request:Option<arrival::Request>,
+    pub(crate) arrival:Option<Box<arrival::Candidate>>,
+    pub(crate) arrival_error:Option<String>,
+    pub(crate) arrival_credit:Option<TemporaryCpu>,
     weather_requested:bool,
 
 }
@@ -295,6 +303,7 @@ impl Drop for State {
     }
 }
 impl State {
+    pub(crate) fn density_error(&self)->Option<&String>{self.density_error.as_ref()}
     pub async fn load(
         base: String,
         assets: &impl AssetSource,
@@ -415,7 +424,7 @@ impl State {
                 restore_target: None,
                 restore_parked: None,
                 materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,material_gpu:None,material_shadow:None,target_candidate:None,relief_gpu,
-                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,traffic:None,weather_requested:false,
+                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,traffic:None,density:None,density_error:None,arrival_request:None,arrival:None,arrival_error:None,arrival_credit:None,weather_requested:false,
             },
             mvp,
         ))
@@ -650,17 +659,18 @@ impl State {
     pub fn traffic_boot(&mut self,mvp:&sop_app::mvp::Mvp,game:&Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,camera:sop_core::Camera,radius:f64,clock:f64,wardrobe:sop_core::crowd::Wardrobe,random:&mut sop_core::random::SessionRandom)->Result<bool>{
         let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
         let city=self.traffic.as_mut().context("actual city owner")?;
-        if city.runtime.initialized(){return Ok(true);}
+        let Some(field)=self.density.as_ref()else{city.wait=Some("actual_source_footfall");return Ok(false);};
         // Source cold constructors precede publication, even when the previous
         // scene was paused. This inert query copy has no City lease/authority.
         let _copy=city.graph.reserve_memory(std::mem::size_of::<Game>()+8192)?;
         let mut cold=game.clone();cold.paused=false;
-        city.boot(&cold,&ground,mvp,assets,roads,camera,radius,clock,wardrobe,random)
+        city.boot(&cold,&ground,mvp,assets,roads,camera,radius,clock,wardrobe,random,field.map(&self.index)?)
     }
     #[allow(clippy::too_many_arguments,reason="Actual same-Scene accepted step and sealed Source continuation")]
     pub fn traffic_step(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,scope:crate::traffic::Scope,random:&mut sop_core::random::SessionRandom,health:&mut sop_core::health::Health)->Result<bool>{
         let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
-        self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random,health)
+        let field=self.density.as_ref().context("actual Source Footfall before city step")?.map(&self.index)?;
+        self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random,health,field)
     }
     pub fn weather_interest(&mut self,active:bool){self.weather_requested=self.materials_requested&&active;}
     pub fn weather_reset(&mut self)->Result<()>{self.cancel();self.roofs.reset()?;self.weather.reset();Ok(())}
@@ -684,6 +694,10 @@ impl State {
             if let Some(owner)=self.physics.as_ref().and_then(|p|p.owner.as_ref()){
                 self.grounds.as_mut().context("actual traffic ground owner")?.plan(&self.index,&self.coverage,city.regions(&owner.motion))?;
             }
+        }
+        if let Some(a)=self.arrival.as_mut(){
+            let owner=a.owner.as_ref().or_else(||a.physics.as_ref().and_then(|p|p.owner.as_ref())).context("candidate actual body owner")?;
+            a.grounds.plan(&self.index,&self.coverage,a.city.regions(&owner.motion))?;
         }
         if let Some((Key::Roof(key),cancel))=&self.active&& !self.roofs.current(*key){cancel.stop();}
         let mut demand = Vec::with_capacity(32);
@@ -771,16 +785,22 @@ impl State {
     /// `hold_optional`: leave optional (view prefetch) tiles queued for this
     /// call so a waiting optional owner (the minimap's deferred rebuild) gets
     /// the next frame; required tiles are never held.
+    fn job_epoch(&self,key:Key)->Option<u64>{
+        match key{
+            Key::TrafficGround(k)|Key::TrafficMetadata(k) if self.arrival.as_ref().is_some_and(|a|a.epoch()==k.epoch)=>Some(k.epoch),
+            _=>self.physics.as_ref().map(|p|p.epoch),
+        }
+    }
     pub fn job(&mut self, hold_optional: bool) -> Result<Option<SourceJob>> {
         if let Some((ticket,c))=&self.active {
             // The single slot holds an optional (view) build while a required
             // tile is queued: cancel it once; its result is acknowledged and
             // requeued by `finish`, and the required tile is admitted first.
-            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()),Key::Roof(_)=>true,Key::TrafficGround(_)|Key::TrafficMetadata(_)=>true};
+            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()),Key::Roof(_)=>true,Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>true};
             let required_queued=self.cache.residents().any(|r|r.required()&&r.readiness==Readiness::Queued);
             if optional&&required_queued&&!c.flag.load(Ordering::Acquire)&&!matches!(ticket,Key::Page(t) if self.preempting==Some(*t)){
                 c.stop();
-                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::Roof(_)|Key::TrafficGround(_)|Key::TrafficMetadata(_)=>None};
+                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::Roof(_)|Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>None};
                 self.job_preemptions+=1;
             }
             return Ok(None);
@@ -822,11 +842,16 @@ impl State {
                 selected=Some((Key::Page(ticket),permit.context("Source admitted loan")?,Work::Build{physics:self.physics.is_some(),install,recipe:RECIPE}));
             }else if refused_required{self.cold_wait=true;return Ok(None);}
         }
-        if selected.is_none()&&let Some(city)=self.traffic.as_mut()&&let Some(key)=city.next_metadata(&self.coverage)?{
+        if selected.is_none()&&self.traffic.is_some()&&self.density.is_none()&&self.density_error.is_none(){
+            let epoch=self.physics.as_ref().context("Source Footfall actual scene")?.epoch;
+            if let Some(permit)=self.cache.reserve_temporary_cpu(footfall::COLD_BYTES){selected=Some((Key::Footfall(footfall::Key{epoch}),permit,Work::Footfall));}
+            else{self.cold_wait=true;return Ok(None);}
+        }
+        if selected.is_none()&&let Some(city)=self.arrival.as_mut().map(|a|&mut a.city).or(self.traffic.as_mut())&&let Some(key)=city.next_metadata(&self.coverage)?{
                 if let Some(permit)=self.cache.reserve_temporary_cpu(crate::traffic::roads::COLD_BYTES){selected=Some((Key::TrafficMetadata(key),permit,Work::TrafficMetadata));}
                 else{city.wait=Some("same_cache_traffic_metadata_credit");return Ok(None);}
         }
-        if selected.is_none()&&let Some(grounds)=self.grounds.as_mut()&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
+        if selected.is_none()&&let Some(grounds)=self.arrival.as_mut().map(|a|&mut a.grounds).or(self.grounds.as_mut())&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
                 if let Some(permit)=self.cache.reserve_temporary_cpu(JOB){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
                 else{grounds.wait=Some("same_cache_traffic_ground_cold_credit");return Ok(None);}
         }
@@ -845,7 +870,7 @@ impl State {
         self.active_loan=permit.bytes();
         Ok(Some(SourceJob{ticket,index:self.index.clone(),sources:self.sources.clone(),scene:Arc::downgrade(&self.scene),flag,
             data:Data{base:crate::browser::FetchAssets(self.base.clone()),signal:Some(signal)},
-            materials:self.materials_requested,epoch:self.physics.as_ref().map(|p|p.epoch),work,scope:self._retained.clone(),permit}))
+            materials:self.materials_requested,epoch:self.job_epoch(ticket),work,scope:self._retained.clone(),permit}))
     }
     pub fn finish(&mut self,r:SourceResult)->Result<()> {
         ensure!(r.scene.ptr_eq(&Arc::downgrade(&self.scene)),"foreign Source scene result");
@@ -854,11 +879,21 @@ impl State {
         // early `?` paths below, not only the ordinary successful publication.
         let epoch=r.epoch;let permit=r.permit;let scope=r.scope;let ticket=r.ticket;let build=r.build;let result=r.result;
         let cancelled=self.active.as_ref().is_some_and(|(_,c)|c.flag.load(Ordering::Acquire))
-            ||epoch!=self.physics.as_ref().map(|p|p.epoch);
+            ||epoch!=self.job_epoch(ticket);
         self.active=None;
         self.active_loan=0;
+        if let Key::Footfall(key)=ticket{
+            if cancelled||self.physics.as_ref().is_none_or(|p|p.epoch!=key.epoch)||self.traffic.is_none(){drop(result);drop(permit);drop(scope);return Ok(());}
+            ensure!(self.density.is_none(),"Source Footfall single publication");
+            match result{
+                Ok(Finished::Footfall(field))=>self.density=Some(field.publish(key,&self.index,permit,&self.cache)?),
+                Ok(other)=>{drop(other);drop(permit);anyhow::bail!("Source Footfall worker returned another purpose");}
+                Err(error)=>{drop(permit);self.density_error=Some(format!("{error:#}"));}
+            }
+            drop(scope);return Ok(());
+        }
         if let Key::TrafficMetadata(key)=ticket{
-            let city=self.traffic.as_mut().context("traffic metadata owner absent")?;
+            let city=if let Some(a)=self.arrival.as_mut().filter(|a|a.epoch()==key.epoch){Some(&mut a.city)}else{self.traffic.as_mut()}.context("traffic metadata owner absent")?;
             if cancelled||!city.metadata_current(key){drop(result);drop(permit);drop(scope);return Ok(());}
             match result{
                 Ok(Finished::TrafficMetadata(metadata))=>city.receive_metadata(&self.index,key,metadata,permit)?,
@@ -868,7 +903,7 @@ impl State {
             drop(scope);return Ok(());
         }
         if let Key::TrafficGround(key)=ticket{
-            let grounds=self.grounds.as_mut().context("traffic donor owner absent")?;
+            let grounds=if let Some(a)=self.arrival.as_mut().filter(|a|a.epoch()==key.epoch){Some(&mut a.grounds)}else{self.grounds.as_mut()}.context("traffic donor owner absent")?;
             if cancelled||!grounds.current(key){drop(result);drop(permit);drop(scope);return Ok(());}
             match result{
                 Ok(Finished::TrafficGround{world,input})=>grounds.publish(key,&self.index,&self.sources,world,input,permit,&self.cache)?,
@@ -897,6 +932,7 @@ impl State {
             drop(scope);return Ok(());
         }
         match result {
+            Ok(Finished::Footfall(field))=>{drop(field);drop(permit);anyhow::bail!("page worker returned map Footfall");}
             Ok(Finished::TrafficMetadata(metadata))=>{drop(metadata);drop(permit);anyhow::bail!("page worker returned traffic metadata");}
             Ok(Finished::TrafficGround{world,..})=>{drop(world);drop(permit);anyhow::bail!("page worker returned traffic ground");}
             Ok(Finished::Roof{roof,..})=>{drop(roof);drop(permit);anyhow::bail!("page worker returned roof projection");}
@@ -1137,6 +1173,8 @@ impl State {
                 })
     }
     pub fn restore_cancel(&mut self) {
+        if self.arrival.is_some()||self.arrival_request.is_some(){self.cancel();}
+        self.arrival=None;self.arrival_request=None;self.arrival_error=None;
         self.restore_target = None;
         self.restore_parked = None;
     }
@@ -1188,6 +1226,8 @@ impl State {
         }
         status["traffic_ground"]=serde_json::json!(self.grounds.as_ref().map(grounds::State::status));
         status["traffic"]=serde_json::json!(self.traffic.as_ref().map(|t|t.status()));
+        status["footfall"]=serde_json::json!({"ready":self.density.is_some(),"owner":self.density.as_ref().map(footfall::Prepared::status),"error":self.density_error,"cold_bytes":footfall::COLD_BYTES});
+        status["arrival_candidate"]=serde_json::json!({"pending":self.arrival_request.is_some()||self.arrival.is_some(),"candidate":self.arrival.as_ref().map(|a|a.status()),"error":self.arrival_error});
         status
     }
     /// The Source cache's CPU, owner by owner, read from the actual owners
@@ -1216,6 +1256,10 @@ impl State {
             ("roof_only_donors",self.roofs.bytes()),
             ("traffic_ground_donors",self.grounds.as_ref().map_or(0,grounds::State::bytes)),
             ("traffic_city",self.traffic.as_ref().map_or(0,|t|t.bytes())),
+            ("traffic_graph",self.traffic.as_ref().map_or(0,|t|t.graph_bytes())),
+            ("source_footfall",self.density.as_ref().map_or(0,footfall::Prepared::bytes)),
+            ("arrival_candidate",self.arrival.as_ref().map_or(0,|a|a.cpu_bytes())+self.arrival_request.as_ref().map_or(0,|r|r.loan.bytes())),
+            ("imported_scene_inputs",self.arrival_credit.as_ref().map_or(0,TemporaryCpu::bytes)),
         ];
         for (name, bytes) in own.iter().chain(host) {
             named += bytes;

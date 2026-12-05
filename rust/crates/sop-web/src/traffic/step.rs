@@ -40,6 +40,7 @@ impl City {
         scope: Scope,
         random: &mut SessionRandom,
         health: &mut sop_core::health::Health,
+        field:&sop_world::ambience_spatial::FootfallMap,
     ) -> Result<bool> {
         ensure!(
             scope.epoch == self.epoch && self.epoch == physics.epoch,
@@ -402,7 +403,7 @@ impl City {
                 &mut || random.draw(),
                 admission,
                 &mut ready,
-                |_, _, _| Ok(true),
+                |_,draw,_|people::scatter(&mut self.crowd,&self.roads,&self.coverage,field,self.at,world,scope.camera,scope.radius,scope.wardrobe,true,draw,&mut|p|assets.person(mvp,p)).map_err(|_|sop_core::network::NetworkError::Invalid("actual Source pedestrian life")),
                 None,
                 &mut |v| {
                     drop(v);
