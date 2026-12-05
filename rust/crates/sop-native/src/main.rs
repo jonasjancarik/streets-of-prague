@@ -2917,7 +2917,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -2967,6 +2967,7 @@ impl App {
             graphics: self.graphics_view(),
             supports: Supports {
                 roof_quality:self.roof_edit_available(),
+                canopy:self.canopy_edit_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5083,6 +5084,9 @@ impl App {
         let umbrella_capacity=self.options.crowd.then(||self.source_crowd_settings().capacity());
         let shadow_quality=self.effective_shadow_quality();
         let material_controls=self.graphics_settings.ground();
+        // Owned accepted descriptor: the Send task must not borrow the App.
+        // Keep roof/clutter/canopy from the same candidate snapshot.
+        let roof_quality={let q=self.graphics_settings.inputs();(q.roofs,q.clutter,q.canopy)};
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
@@ -5353,7 +5357,7 @@ impl App {
                     } else {
                         lighting::frame(&state)?
                     };
-                    let packet=packet.with_ground_materials(material_controls).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
+                    let packet=packet.with_ground_materials(material_controls).with_native_roof_quality(roof_quality.0,roof_quality.1);
                     let profile = if source_atmosphere {
                         if sky_source.is_none() {
                             sky_source = Some(Arc::new(

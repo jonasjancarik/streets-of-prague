@@ -507,6 +507,7 @@ impl Streaming {
     )->Result<Self> {
         Self::new_with_shadow_quality(seed,location,facade_cache,trace,physics,r2,Default::default())
     }
+    pub(super) fn standing_gpu_allowance_bytes(&self)->u64{if self.standing_request==sop_world::standing_trees::Request::Requested{sop_render::standing_trees::GPU_ALLOWANCE_BYTES}else{0}}
     pub fn new_with_shadow_quality(
         seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,r2:bool,quality:sop_render::shadow_quality::Quality,
     )->Result<Self> {
@@ -531,7 +532,7 @@ impl Streaming {
             cpu_bytes: cpu_budget(r2),
             // Prepaid independent post actor buffers; tile GPU budget remains
             // a tile cache envelope, not an all-renderer memory guarantee.
-            gpu_bytes: (512usize * 1024 * 1024).checked_sub(sop_render::land_use::SPORTS_GPU_ALLOWANCE_BYTES as usize + sop_render::mapped_water::QUALITY_GPU_ALLOWANCE_BYTES as usize + sop_render::charles_stone::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_statues::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize + sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize + sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize + sop_render::spray::GPU_ALLOWANCE_BYTES as usize + sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize + sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize + sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize + sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize + relief_gpu).context("Source shadow/current world GPU envelope")?,
+            gpu_bytes: (512usize * 1024 * 1024).checked_sub(sop_render::land_use::SPORTS_GPU_ALLOWANCE_BYTES as usize + sop_render::mapped_water::QUALITY_GPU_ALLOWANCE_BYTES as usize + sop_render::charles_stone::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_statues::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize + sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize + sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize + sop_render::spray::GPU_ALLOWANCE_BYTES as usize + sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize + sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize + sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize + sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize + relief_gpu + if standing_request==sop_world::standing_trees::Request::Requested{sop_render::standing_trees::GPU_ALLOWANCE_BYTES as usize}else{0}).context("Source shadow/current world GPU envelope")?,
         })?;
         let street_vegetation=if mapped_fences_request==sop_world::mapped_fences::Request::Requested{Some(crate::native_street_vegetation::State::new(&cache)?)}else{None};
         let shadow_gpu=cache.reserve_temporary_gpu(usize::try_from(quality.gpu_allowance_bytes()).context("Source shadow GPU invoice")?).context("Source current shadow GPU reservation")?;

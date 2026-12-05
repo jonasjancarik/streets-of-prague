@@ -1,7 +1,7 @@
 use super::*;
 
 const NATIVE: Supports = Supports {
-    roof_quality:false,
+    roof_quality:false,canopy:false,
     first_person: true,
     motion_blur: true,
     minimap: true,
@@ -12,7 +12,7 @@ const NATIVE: Supports = Supports {
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
-    roof_quality:false,
+    roof_quality:false,canopy:false,
     first_person: false,
     motion_blur: false,
     minimap: false,
@@ -843,9 +843,9 @@ fn ground_spacing_uses_source_chips_and_serializes_actual_pending_replacement(){
 
 #[test]
 fn roofs_use_real_source_rows_and_same_bounded_pointer_commands(){
- let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports.materials=true;s.supports.roof_quality=true;
+ let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports.materials=true;s.supports.roof_quality=true;s.supports.canopy=true;
  p.input(Key::Right,s);select(&mut p,Row::RoofControls);assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert_eq!(p.page(),Page::Roofs);
- let items=p.items(s);assert_eq!(items.row_count,3);assert_eq!(items.rows[0].row,Row::RoofDetail);assert_eq!(items.rows[1].row,Row::RoofClutter);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(false))));
- p.rows(s);assert_eq!(p.pointer_item(FIRST_ROW+3),None);p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(false))));
- s.supports.roof_quality=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert!(p.back());assert_eq!(p.page(),Page::Materials);
+ let items=p.items(s);assert_eq!(items.row_count,4);assert_eq!(items.rows[0].row,Row::RoofDetail);assert_eq!(items.rows[1].row,Row::RoofClutter);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(false))));
+ p.rows(s);assert_eq!(p.pointer_item(FIRST_ROW+4),None);p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(false))));
+ s.supports.roof_quality=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Canopy(false)));s.supports.canopy=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert!(p.back());assert_eq!(p.page(),Page::Materials);
 }
