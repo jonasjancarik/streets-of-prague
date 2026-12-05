@@ -1,16 +1,18 @@
 # Rust parallel implementation
 
-## Current critical path and owners, 5 December at 18:08 CET
+## Current critical path and owners, 5 December at 18:25 CET
 
-1. Integration owns the larger roof/fine1/canopy/M013/camera/Traffic candidate. R87 Native/default/Wasm strict passed before the new shared Traffic glue. R88 preserves its actual Native alias/reset errors for correction. Resume one common test graph and affected checks, one release/package; do not rebuild each helper. Existing f39 OSM shore views and browser Bus route+save+Rain are bounded working behavior, not full stage/recovery acceptance.
+1. Integration: one common combined parking/Traffic/roof/fine1/canopy/M013/camera candidate. Collect strict-target compatibility corrections once, then affected Core/Physics/World/App/Render/Native cases and one Native release/matching Wasm. Next observable behavior: actual accepted parking census and selected main/shadow/reflection union, ordinary parked entry/drive/save/reset; then affected recovery/settings/weather routes. Reuse unchanged evidence and preserve failures.
 
-2. Vehicles, sedan_recovery: return complete native parking after final genuine Bridge/picture/reset wiring and current metadata. Actual census/rendered union fit is Root device acceptance; keep logical actors and1024 physical-car cap. Same-ID stopped imports are once-only, old readbacks remain historical.
+2. Vehicles, sedan_recovery: whole parking c2ac integrateddd785837. Finish authentic natural pavement departures end to end using existing Source timing, Graph/lease/Traffic/RNG and sole solve; same full-ID caches/authentication, no new mover or capacity cuts. Retain chosen order on support/resource holds.
 
-3. World, bus_recovery: shared Traffic first slice dd677 is integrated; finish its Native nominal-type/test compatibility fixes, then the actual shared Native/browser occupied Bike/Moto take/driver/bag/mount/body/save path. Use existing SourceBirth/Graph/lease/cursor/sole solve; no invented vacancy or second boarding/mover. Wider pedestrians/responders/services/audio remain required.
+3. World, bus_recovery: shared Traffic is integrated. Finish occupied Native/browser Bike/Moto driver/bag/release/mount/body/save via existing SourceBirth/reservation/cursor; genuine no-vacancy/refund/cancel. Independent Native/browser aliases corrected before next combined gate.
 
-4. Presentation, lighting_recovery: roof/canopy returns integrated. Prioritize Snow donor cold-credit liveness (actual final receipt has coverage pending/no donors), preserving the same authenticated World/projection/Cache. LIGHT_FX WIP checkpointdd4da859 is not a runnable return: exact Source beam/glint geometry, Source light-grid eligibility, full accepted parked body/floor/below inputs and actual primary-only render order are being connected with existing caps.
+4. Presentation, lighting_recovery: Snow narrow reclaim259525b9 integrated, actual browser convergence pending. Complete Source LIGHT_FX using same accepted body/floor/below and existing exact caps. WIPdd4 is not runtime acceptance. Roof/canopy returns are already integrated.
 
-Claude Opus-high audio correction6737cd7a returned code0 and is integrated; no CLI currently active. Prepared country query439718fb stays queued, not browser-country acceptance. Usage84% weekly/ordinary allowed; no reset consumed or conditional schedule required. Actual Codex4 including Root, configured future8. No worker Cargo/GPU; metadata scratch bounded. Keep all existing qualified artifacts/failed receipts, source saves/data/money/order/collision/crash/ownership/resource checks, full stage scope and serialized GPU/device runs. Correctness acceleration does not establish performance.
+5. Claude Opus high: authorized private browser passing-traffic world audio, codex/rust-browser-passing-audio-r89 in rust-ui-accessibility-native; started17:21UTC process22512 (verify owner/result before assuming live). Borrow actual Source traffic agents, preserve worklet/context/mute/pause/resource bounds; provide complete adapter and Host insertion, no Cargo/GPU. Contact/event extraction stays World lane.
+
+Actual Codex capacity remains4 including Root; future configured8 does not increase this session. Batch compatible changes/checks; no per-helper freeze/full lifecycle. Native TPV/wgpu, Physical-only Rapier migration, full gameplay/visual/browser/platform scope and essential save/data/money/order/collision/crash/ownership/resource checks remain.
 
 ## Current owners, 5 December at 10:47 CET
 
