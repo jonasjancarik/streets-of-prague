@@ -213,7 +213,7 @@ impl<T> Cache<T> {
             "replacement old+candidate CPU budget"
         );
         ensure!(
-            gpu <= self.budget.gpu_bytes && gpu_bytes <= self.entries[&key.old.tile].gpu_bytes,
+            gpu <= self.gpu_limit() && gpu_bytes <= self.entries[&key.old.tile].gpu_bytes,
             "replacement staged GPU budget"
         );
         Ok(())
@@ -248,7 +248,7 @@ impl<T> Cache<T> {
             "replacement reserved CPU budget"
         );
         ensure!(
-            gpu <= self.budget.gpu_bytes && gpu_bytes <= old.gpu_bytes,
+            gpu <= self.gpu_limit() && gpu_bytes <= old.gpu_bytes,
             "replacement staged GPU budget"
         );
         Ok(())

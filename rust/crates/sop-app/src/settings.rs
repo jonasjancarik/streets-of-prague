@@ -6,9 +6,10 @@
 //! listed beside them. A Source row a host cannot apply stays visible with its
 //! stored value and an explicit gate, never an editable control without effect.
 //!
-//! Two pages: the main one (Source Controls rows, Minimap and the gates) and
+//! Pages: the main one (Source Controls rows, Minimap and the gates) and
 //! Graphics, Source's Display-tab graphics rows (Graphics, Custom's glow and
 //! AO, Wet streets, Water, Motion blur when driving), opened from its row.
+//! Its Graphics row opens admitted Source shadow chips; whole presets stay gated.
 use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier};
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
@@ -39,6 +40,7 @@ pub enum Key {
 pub enum Page {
     Main,
     Graphics,
+    Shadows,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
@@ -60,6 +62,7 @@ pub enum Row {
     WetStreets,
     Water,
     MotionBlur,
+    SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, ShadowBack,
 }
 pub const ORDER: [Row; ITEMS as usize] = [
     Row::CameraView,
@@ -77,6 +80,13 @@ pub const GRAPHICS_ORDER: [Row; ITEMS as usize] = [
     Row::Water,
     Row::MotionBlur,
 ];
+const SHADOW_ORDER:[Row;ITEMS as usize]=[Row::SunSize,Row::ShadowEdges,Row::SunUpdates,Row::LampLevel,Row::LampSize,Row::ShadowBack];
+const SUN_SIZES:[u32;5]=[512,1024,2048,4096,8192];
+const SUN_NAMES:[&str;5]=["Very coarse (512)","Coarse (1024)","Normal (2048)","Sharp (4096)","Sharpest (8192, demanding)"];
+const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
+impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
 /// Source chip order, without VR: no Rust host presents a headset view here.
 const VIEWS: [SourceView; 3] = [SourceView::Overhead, SourceView::First, SourceView::Third];
 /// settings.ts CUSTOM 'AO' options, ao 0..3.
@@ -94,6 +104,7 @@ pub enum Edit {
     /// Source setReflections.
     Reflections(Reflections),
     Water(bool),
+    Shadows(crate::persistence::graphics::ShadowEdit),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -129,12 +140,14 @@ pub struct Supports {
     pub reflections: bool,
     /// Genuine prepared Source water, with its current/recovery shader input.
     pub water:bool,
+    pub shadows:bool,
 }
 /// The graphics state the host reports for the Graphics page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Graphics {
     /// The stored Source choice.
     pub choice: Choice,
+    pub shadows:Shadows,
     /// Auto's level ("Auto (high)").
     pub auto_tier: Tier,
     /// What the choice draws: Custom's own glow/AO, else the level's.
@@ -163,6 +176,7 @@ impl Default for Graphics {
     fn default() -> Self {
         Self {
             choice: Choice::Auto,
+            shadows:Default::default(),
             auto_tier: Tier::High,
             glow: true,
             ambient: 0,
@@ -245,6 +259,7 @@ fn order(page: Page) -> &'static [Row; ITEMS as usize] {
     match page {
         Page::Main => &ORDER,
         Page::Graphics => &GRAPHICS_ORDER,
+        Page::Shadows => &SHADOW_ORDER,
     }
 }
 impl Panel {
@@ -297,6 +312,7 @@ impl Panel {
     /// Escape/B: the Graphics page goes back to the main page; the main page
     /// closes. Returns whether the panel is still open.
     pub fn back(&mut self) -> bool {
+        if self.open&&self.page==Page::Shadows{self.page=Page::Graphics;self.selected=0;self.cache=None;return true;}
         if self.open && self.page == Page::Graphics {
             self.leave_graphics();
             self.cache = None;
@@ -306,7 +322,7 @@ impl Panel {
         false
     }
     fn leave_graphics(&mut self) {
-        if self.page == Page::Graphics {
+        if self.page != Page::Main {
             self.page = Page::Main;
             self.selected = ORDER.iter().position(|r| *r == Row::Graphics).unwrap() as u8;
         }
@@ -361,6 +377,13 @@ impl Panel {
                 self.cache = None;
                 Action::Consumed
             }
+            Row::Quality if step==0=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
+            Row::ShadowBack if step==0=>{self.back();Action::Consumed},
+            Row::SunSize=>chip(SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).unwrap_or(2),SUN_SIZES.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::SunSize(SUN_SIZES[i])))),
+            Row::ShadowEdges=>chip(usize::from(g.shadows.edges.min(2)),3,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::Edges{blur:if i==0{1}else{2},soft:i==2}))),
+            Row::SunUpdates=>chip(usize::from(g.shadows.every_frame),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::EveryFrame(i!=0)))),
+            Row::LampSize=>chip(usize::from(g.shadows.lamp_size==2048),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::LampSize(if i==0{1024}else{2048})))),
+            Row::LampLevel=>chip(usize::from(g.shadows.lamp_level.min(3)),4,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::LampLevel(i as u8)))),
             Row::Glow => {
                 on_off(g.glow, step).map_or(Action::Consumed, |on| Action::Edit(Edit::Glow(on)))
             }
@@ -403,6 +426,7 @@ impl Panel {
         let (title, width) = match self.page {
             Page::Main => (TITLE[1], LABEL),
             Page::Graphics => (GRAPHICS_TITLE, GRAPHICS_LABEL),
+            Page::Shadows => ("DISPLAY - SHADOWS",28),
         };
         self.lines[0].push_str(t(TITLE[0]));
         self.lines[1].push_str(t(title));
@@ -435,6 +459,7 @@ impl Panel {
         let title = match self.page {
             Page::Main => TITLE[1],
             Page::Graphics => GRAPHICS_TITLE,
+            Page::Shadows => "DISPLAY - SHADOWS",
         };
         Items {
             page: self.page,
@@ -515,6 +540,12 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
             if s.supports.first_person { "F11" } else { "-" },
         ),
         Row::Graphics | Row::Quality => ("Graphics", choice_label(g)),
+        Row::SunSize=>("Sun shadows",SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).map_or("Custom",|i|SUN_NAMES[i])),
+        Row::ShadowEdges=>("Shadow edges",EDGES.get(usize::from(g.shadows.edges)).copied().unwrap_or("Custom")),
+        Row::SunUpdates=>("Sun shadow updates",if g.shadows.every_frame{"Every frame (demanding)"}else{"About 40 times a second"}),
+        Row::LampSize=>("Lamp shadow detail",if g.shadows.lamp_size==1024{"Normal (1024)"}else{"Sharp (2048)"}),
+        Row::LampLevel=>("Shadows in lamplight",["None","Soft under cars","Cars","Cars, people, trams and posts"][usize::from(g.shadows.lamp_level.min(3))]),
+        Row::ShadowBack=>("Back","Enter"),
         Row::Minimap => ("Minimap", on(s.minimap)),
         Row::CarHandling => ("Car handling", "Physical"),
         Row::CrashSlowMo => ("Crash slow motion", on(s.crash_slow_mo)),
@@ -554,7 +585,11 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::WetStreets => s.supports.reflections,
         Row::MotionBlur => s.supports.motion_blur,
         Row::Water=>s.supports.water,
-        Row::CarHandling | Row::CrashSlowMo | Row::Quality => false,
+        Row::Quality=>s.supports.shadows,
+        Row::LampLevel=>s.supports.shadows&&!s.graphics.shadows.lamp_fixed,
+        Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize=>s.supports.shadows,
+        Row::ShadowBack=>true,
+        Row::CarHandling | Row::CrashSlowMo => false,
     }
 }
 fn message(selected: Row, s: Snapshot) -> &'static str {
@@ -569,6 +604,10 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         }
         Row::Graphics => "ENTER OPENS GRAPHICS",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
+        Row::Quality if s.supports.shadows=>"ENTER OPENS SHADOW CONTROLS - PRESETS PENDING",
+        row if matches!(row,Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::LampLevel if g.shadows.lamp_fixed=>fixed,
+        Row::ShadowBack=>"ENTER RETURNS TO GRAPHICS",
         Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
         Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
         row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",
@@ -639,10 +678,35 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Water" => "Voda",
         "Waves and reflections" => "Vlny a odlesky",
         "Plain" => "Jednoduchá",
+        "Sun shadows" => "Stíny od slunce",
+        "Very coarse (512)" => "Velmi hrubé (512)",
+        "Coarse (1024)" => "Hrubé (1024)",
+        "Normal (2048)" => "Běžné (2048)",
+        "Sharp (4096)" => "Ostré (4096)",
+        "Sharpest (8192, demanding)" => "Nejostřejší (8192, náročné)",
+        "Shadow edges" => "Okraje stínů",
+        "Crisp" => "Ostré",
+        "Soft" => "Měkké",
+        "Softer further off" => "Měkčí v dálce",
+        "Sun shadow updates" => "Překreslování stínů od slunce",
+        "About 40 times a second" => "Asi 40krát za sekundu",
+        "Every frame (demanding)" => "Každý snímek (náročné)",
+        "Shadows in lamplight" => "Stíny ve světle lamp",
+        "None" => "Žádné",
+        "Soft under cars" => "Měkké pod auty",
+        "Cars" => "Auta",
+        "Cars, people, trams and posts" => "Auta, lidé, tramvaje a sloupy",
+        "Lamp shadow detail" => "Detail stínů od lamp",
+        "Normal (1024)" => "Běžný (1024)",
+        "Sharp (2048)" => "Ostrý (2048)",
         // Native panel status and keyboard hints.
         "SETTINGS - GAME PAUSED" => "Nastavení - hra pozastavena",
         "DISPLAY AND CONTROLS" => "Obraz a ovládání",
         "DISPLAY - GRAPHICS" => "Obraz - grafika",
+        "DISPLAY - SHADOWS"=>"Obraz - stíny",
+        "ENTER OPENS SHADOW CONTROLS - PRESETS PENDING"=>"ENTER otevře stíny - předvolby zatím nejsou úplné",
+        "ENTER RETURNS TO GRAPHICS"=>"ENTER se vrátí ke grafice",
+        "Back"=>"Zpět",
         "CAMERA CANNOT CHANGE RIGHT NOW" => "Kameru teď nelze změnit",
         "ENTER OPENS FIELD OF VIEW AND WALKING CAMERA" => {
             "ENTER otevře zorné pole a kameru při chůzi"

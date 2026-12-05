@@ -7,7 +7,7 @@ const NATIVE: Supports = Supports {
     glow: true,
     ambient: true,
     reflections: true,
-    water:false,
+    water:false,shadows:false,
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
@@ -17,7 +17,7 @@ const BROWSER: Supports = Supports {
     glow: false,
     ambient: false,
     reflections: false,
-    water:false,
+    water:false,shadows:false,
 };
 fn snap() -> Snapshot {
     Snapshot {
@@ -773,4 +773,23 @@ fn actual_water_capability_uses_same_chip_commands_and_late_hold(){
     assert_eq!(p.input(Key::Left,ready),Action::Edit(Edit::Water(false)));
     assert_eq!(p.input(Key::Right,Snapshot{graphics:Graphics{water:false,..ready.graphics},..ready}),Action::Edit(Edit::Water(true)));
     assert_eq!(p.input(Key::Activate,snap()),Action::Consumed);
+}
+
+#[test]
+fn shadow_controls_use_source_chips_actual_owner_and_localized_bounded_rows() {
+    let mut p=Panel::default();graphics_page(&mut p);
+    let ready=Snapshot{supports:Supports{shadows:true,..NATIVE},..snap()};
+    assert_eq!(p.input(Key::Right,ready),Action::Consumed);assert_eq!(p.page(),Page::Graphics);
+    assert_eq!(p.input(Key::Activate,ready),Action::Consumed);assert_eq!(p.page(),Page::Shadows);
+    assert_eq!(p.input(Key::Left,ready),Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::SunSize(1024))));
+    let busy=Snapshot{supports:Supports{shadows:false,..NATIVE},..ready};
+    assert_eq!(p.input(Key::Left,busy),Action::Consumed);
+    for lang in [Lang::Cs,Lang::En]{p.set_language(lang);for _ in 0..ITEMS{
+        assert!(p.rows(ready).iter().all(|r|r.chars().count()<=WIDTH));
+        p.input(Key::Down,ready);
+    }}
+    select(&mut p,Row::LampLevel);
+    let fixed=Snapshot{graphics:Graphics{shadows:Shadows{lamp_fixed:true,..Shadows::default()},..ready.graphics},..ready};
+    assert_eq!(p.input(Key::Activate,fixed),Action::Consumed);
+    assert!(p.back());assert_eq!(p.page(),Page::Graphics);
 }
