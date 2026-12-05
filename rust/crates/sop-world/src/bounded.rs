@@ -56,6 +56,7 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub ground_spacing:Option<crate::ground_quality::Spacing>,
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
     pub markings_requested:bool,
     pub landmarks:crate::landmarks::Outcome,
@@ -68,6 +69,7 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub render_spacing:Option<crate::ground_quality::Spacing>,
     pub utility:crate::utility_covers::Stats,
     pub sports:crate::sports_ground::Stats,
     pub road_markings:crate::road_markings::Stats,
@@ -390,6 +392,7 @@ impl World {
         let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let mut world = Self {
+            render_spacing:surfaces.ground_spacing.map(crate::ground_quality::Spacing::validate).transpose()?,
             utility:Default::default(),
             sports:Default::default(),
             road_markings:Default::default(),
@@ -500,7 +503,23 @@ impl World {
         };
         let mut captured_ground =
             if let Some(k) = source_kerbs.as_ref() {
-                Some(if let Some(c)=capture.as_deref_mut(){world.capture_ground(c,k,&stair_coverage,&mut cut_index)?}else{world.source_ground(None,k,&stair_coverage,&mut cut_index,source_cancel)?})
+                if let Some(spacing)=world.render_spacing {
+                    // The fixed default physical stream completes first. No
+                    // default picture Vec is constructed or retained here.
+                    let physical_work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None)?.work}else{0};
+                    // The separate shared render kernel has its own exact step
+                    // index. Drop the physical index before funding that child.
+                    cut_index=None;
+                    let budget=pavement_budget.as_ref().context("render spacing actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("render spacing worker: {e:?}"))?;
+                    let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
+                    let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
+                    let held=physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),bores:0,limit:budget.phase_limit}.held()?;
+                    let remaining=budget.phase_limit.checked_sub(held).context("render spacing actual remaining worker")?.min(crate::ground_subdivision::Limits::default().bytes);
+                    let mut ground=world.source_ground_mode(None,k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::Quality{spacing,bytes:remaining})?;
+                    ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
+                    ensure!(ground.work<=crate::stair_ground::SOURCE_GROUND_WORK,"ground physical/render combined work limit");
+                    Some(ground)
+                }else{Some(if let Some(c)=capture.as_deref_mut(){world.capture_ground(c,k,&stair_coverage,&mut cut_index)?}else{world.source_ground(None,k,&stair_coverage,&mut cut_index,source_cancel)?})}
             } else {
                 None
             };

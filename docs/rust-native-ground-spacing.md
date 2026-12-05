@@ -1,0 +1,15 @@
+# Prepared Source ground spacing
+
+## Cold producer boundary
+
+`TileBytes::with_ground_spacing(Spacing)` is an explicit validated render request; `World.render_spacing` is Some only when that request actually ran. Unrequested pages retain their accepted one-pass default producer. An explicit request (including stored2/8) preserves the existing ordered f64 physical producer, emitting it without a second temporary display mesh, then runs the shared Source ground_subdivision refinement/cut/conform kernel for the picture. The two streams share authenticated metadata, height/grade and kerb samplers and layer/mask ordering. Render triangles never enter Collector. `Prepared::same_geometry` compares every physical layer/kind/provenance/level/role, f64 position/origin bit and index in order without another allocation.
+
+Actual Source tileWorker ignores the fine option without a real TIN (lattice uses8m); only TIN reads fine. This is retained rather than pretending the Ujezd fine chip changes Source geometry. flat follows the real Source finish policy. Boundary conformity remains2m at every render spacing. Bridge/tunnel/slab/stair structural geometry and all cells/support samplers stay authoritative and independent of spacing.
+
+The render child uses the existing128MiB shared subdivision ceiling capped by the actual remaining prepaid worker. Existing StageScope counts World, old raw IPR/buildings/models, stairs/coverage, kerb recipe and current Collector. The physical clipping index is dropped before new render scratch. Each subphase additionally subtracts real earlier output, the existing8MiB mask and bounded two-buffer131072-triangle input growth before allocating shared subdivision scratch or mesh growth. Existing250M combined work,16MiB per ground mesh,384MiB worker and96MiB finished packet remain enforced. The physical and render passes' work is charged together before paved layers. Unknown, failed, cancelled or over-budget candidates refuse; they cannot replace a live page.
+
+## Status and remaining connection
+
+This cold boundary is a reviewable part of the complete ground-spacing feature. Native settings/persistence and actual per-page r1_upgrade request/publication/cancellation are still being connected on the follow-on branch; no spacing row or whole preset is unlocked by this commit alone. Root will own authoritative declarations and the existing actual2_2 whole-capture test (now compares identical physical geometry/floor/cells across a real render request). Private source parsing passed; cold fit/runtime/appearance is pending Root.
+
+The required live transaction must expose requested/current descriptor per page, publish only whole funded pages through the single existing lane, wait for required owners before persistence, and report real partial-publication cancellation/rollback. It must not claim a global49-page atomic operation or retention of already dropped old pages. Full presets/global look/base-kerb along-UV and remaining quality families stay required separately.
