@@ -72,6 +72,14 @@ fn body(w: &Walker, s: &Support, primitive: Primitive) -> Result<Body> {
         mass: 0.,
     })
 }
+// Source people.ts dry.at: unloaded/wet/nonfinite terrain never becomes a bank.
+// The SAME predicate qualifies search samples and its exhausted terminal result.
+fn dry_bank_cell(world:&impl Ground,x:f64,y:f64)->u8{
+    if !world.ready(x,y)||world.water_at(x,y)!=Some(false){return 255;}
+    let floor=world.terrain_height(x,y);
+    if !floor.is_finite(){return 255;}
+    world.cell_at(x,y,0,floor)
+}
 fn same_controls(a: Controls, b: Controls) -> bool {
     a.throttle == b.throttle
         && a.steer == b.steer
@@ -245,19 +253,11 @@ impl State {
                 bank
             } else {
                 let bank = sop_world::placement::nearest_helicopter_bank(
-                    |x, y| {
-                        Ok(
-                            if world.ready(x, y) && world.water_at(x, y) == Some(false) {
-                                world.base_cell(x, y)
-                            } else {
-                                255
-                            },
-                        )
-                    },
+                    |x,y| Ok(dry_bank_cell(world,x,y)),
                     splash.search[0],
                     splash.search[1],
                 )?;
-                let bank = if world.water_at(bank[0], bank[1]) == Some(false) {
+                let bank = if dry_bank_cell(world,bank[0],bank[1]) == 0 {
                     (bank, 0)
                 } else {
                     ([origin.from_x, origin.from_y], origin.deck)
@@ -336,5 +336,31 @@ impl State {
         game.walker_support = f.support;
         game.player_outcomes = f.outcomes;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod bank_fallback_tests{
+    use super::*;
+    struct Bank{ready:bool,water:Option<bool>,cell:u8,floor:f64}
+    impl Ground for Bank{
+        fn ready(&self,_:f64,_:f64)->bool{self.ready}
+        fn height(&self,_:f64,_:f64)->f64{self.floor}
+        fn solid(&self,_:f64,_:f64)->bool{false}
+        fn water_at(&self,_:f64,_:f64)->Option<bool>{self.water}
+        fn cell_at(&self,_:f64,_:f64,level:i32,z:f64)->u8{assert_eq!(level,0);assert_eq!(z,self.floor);self.cell}
+    }
+    #[test]
+    fn exhausted_aircraft_bank_search_requires_source_dry_cell_before_replacing_boarding_fallback(){
+        let clear=Bank{ready:true,water:Some(false),cell:0,floor:3.5};
+        assert_eq!(dry_bank_cell(&clear,1.,2.),0);
+        let blocked=Bank{cell:255,..clear};
+        assert_eq!(blocked.water_at(1.,2.),Some(false),"the former water-only terminal check accepted this solid point");
+        assert_ne!(dry_bank_cell(&blocked,1.,2.),0);
+        assert_ne!(dry_bank_cell(&Bank{cell:2,..clear},1.,2.),0);
+        assert_ne!(dry_bank_cell(&Bank{water:Some(true),..clear},1.,2.),0);
+        assert_ne!(dry_bank_cell(&Bank{water:None,..clear},1.,2.),0);
+        assert_ne!(dry_bank_cell(&Bank{ready:false,..clear},1.,2.),0);
+        assert_ne!(dry_bank_cell(&Bank{floor:f64::NAN,..clear},1.,2.),0);
     }
 }
