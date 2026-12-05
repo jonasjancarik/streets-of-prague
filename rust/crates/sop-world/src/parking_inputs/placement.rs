@@ -28,7 +28,7 @@ pub struct Parked {
     pub paint: &'static str,
     pub ground: f64,
     /// Actual Source onPavement edge/station, for the later natural driver.
-    pub pavement: Option<(usize, f64)>,
+    pub pavement: Option<(Arc<DriveEdge>, f64)>,
 }
 pub struct Prepared {
     pub cars: Vec<Parked>,
@@ -331,26 +331,14 @@ pub struct Frame<'a, E> {
     pub environment: &'a mut E,
     pub night: bool,
 }
-pub fn prepare(frame: Frame<'_, impl Environment>, available: usize) -> Result<Prepared> {
-    let Frame {
-        source,
-        index,
-        offers,
-        own_edges,
-        clearance_edges,
-        corridor,
-        demand,
-        environment: env,
-        night,
-    } = frame;
-    ensure!(
-        source.owns_index(index),
-        "parking actual constructor map owner"
-    );
-    let input = source.inputs();
-    let area = &index.area;
-    let tile = source.tile();
-    ensure!(env.current(), "parking actual environment changed");
+#[derive(Clone, Copy)]
+struct Invoice {
+    bytes: usize,
+    car_capacity: usize,
+    pavement_bytes: usize,
+    drive_count: usize,
+}
+fn invoice(input: &Inputs, offers: &Offers, own_edges: &[Arc<DriveEdge>]) -> Result<Invoice> {
     let sections = input.sections.as_deref().unwrap_or(&[]);
     let pavement_count = pavement::count(own_edges)?;
     let drive_count = input.drives.as_ref().map_or(0, Vec::len);
@@ -375,6 +363,49 @@ pub fn prepare(frame: Frame<'_, impl Environment>, available: usize) -> Result<P
             )
         })
         .context("parking actual placement bytes overflow")?;
+    Ok(Invoice {
+        bytes: bound,
+        car_capacity: max_cars,
+        pavement_bytes,
+        drive_count,
+    })
+}
+/// Exact same data-dependent complete constructor/index envelope used by
+/// prepare, before any private tile RNG or fresh Car allocation.
+pub fn credit_bytes(
+    input: &Inputs,
+    offers: &Offers,
+    own_edges: &[Arc<DriveEdge>],
+) -> Result<usize> {
+    Ok(invoice(input, offers, own_edges)?.bytes)
+}
+pub fn prepare(frame: Frame<'_, impl Environment>, available: usize) -> Result<Prepared> {
+    let Frame {
+        source,
+        index,
+        offers,
+        own_edges,
+        clearance_edges,
+        corridor,
+        demand,
+        environment: env,
+        night,
+    } = frame;
+    ensure!(
+        source.owns_index(index),
+        "parking actual constructor map owner"
+    );
+    let input = source.inputs();
+    let area = &index.area;
+    let tile = source.tile();
+    ensure!(env.current(), "parking actual environment changed");
+    let sections = input.sections.as_deref().unwrap_or(&[]);
+    let Invoice {
+        bytes: bound,
+        car_capacity: max_cars,
+        pavement_bytes,
+        drive_count,
+    } = invoice(input, offers, own_edges)?;
     ensure!(
         bound <= available,
         "parking actual whole constructor/index credit"
@@ -488,7 +519,7 @@ pub fn prepare(frame: Frame<'_, impl Environment>, available: usize) -> Result<P
         };
         let index = cars.values.len();
         if place(slot, Some(kind), &mut cars, &mut geometry, &mut draw)? {
-            cars.values[index].pavement = Some((p.edge, p.station));
+            cars.values[index].pavement = Some((own_edges[p.edge].clone(), p.station));
         }
     }
     shuffle(&mut drives, &mut draw)?;

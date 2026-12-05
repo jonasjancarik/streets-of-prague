@@ -1,0 +1,142 @@
+//! One current Native Source post snapshot for cold tile-car construction.
+//! Every point comes from its actual existing owner; no new mover/post/raster.
+use crate::{
+    native_departures, native_physics_main, native_signal_placement, native_street_lamps,
+    native_wire_poles,
+};
+use anyhow::{Context, Result, ensure};
+use sop_world::{
+    native_wire_poles::LiveSource,
+    parking_inputs::{context::Page, producer::Post},
+};
+use std::mem::size_of;
+pub struct Snapshot {
+    pub posts: Vec<Post>,
+    pub stamp: u64,
+}
+pub struct Sources<'a> {
+    pub epoch: u32,
+    pub page: Page<'a>,
+    pub lamps: &'a native_street_lamps::State,
+    pub lamp_source: &'a native_street_lamps::Loaded,
+    pub wires: &'a native_wire_poles::State,
+    pub physics: &'a native_physics_main::State,
+    pub wire_receipt: &'a std::sync::Arc<sop_world::native_wires::Receipt>,
+    pub signals: Option<&'a native_signal_placement::State>,
+    pub stops: Option<&'a native_departures::Prepared>,
+}
+fn hash(posts: &[Post]) -> u64 {
+    let mut value = 0xcbf29ce484222325u64;
+    for p in posts {
+        for n in p.point.into_iter().chain([p.radius]) {
+            for b in n.to_bits().to_le_bytes() {
+                value = (value ^ u64::from(b)).wrapping_mul(0x100000001b3);
+            }
+        }
+    }
+    value
+}
+impl Sources<'_> {
+    fn extra(&self, mut visit: impl FnMut(Post) -> Result<()>) -> Result<()> {
+        let page = self.page;
+        let w = page.world();
+        let bounds = page.receipt().bounds();
+        let b = [
+            bounds[0] - 10.,
+            bounds[1] - 10.,
+            bounds[2] + 10.,
+            bounds[3] + 10.,
+        ];
+        ensure!(
+            self.wire_receipt.owns_world(w)
+                && self.wire_receipt.tile == page.ticket().tile
+                && self.wire_receipt.source_digest == page.source_digest(),
+            "parking current wire-pole recipe"
+        );
+        for (ordinal, row) in self.wire_receipt.geometry.standing.iter().enumerate() {
+            if row.x < b[0] || row.x > b[2] || row.y < b[1] || row.y > b[3] {
+                continue;
+            }
+            #[cfg(feature = "rapier-physics")]
+            if self.wires.lamp_shadow_down(
+                u64::from(self.epoch),
+                self.physics,
+                LiveSource {
+                    ticket: page.ticket(),
+                    world: w,
+                    receipt: self.wire_receipt,
+                },
+                u32::try_from(ordinal)?,
+            )? {
+                continue;
+            }
+            #[cfg(not(feature = "rapier-physics"))]
+            let _ = ordinal;
+            visit(Post {
+                point: [row.x, row.y],
+                radius: sop_world::tram_wires::POLE_R,
+            })?;
+        }
+        if let Some(signals) = self.signals {
+            let mut result = Ok(());
+            signals.parking_posts(b, |point| {
+                if result.is_ok() {
+                    result = visit(Post { point, radius: 0.1 });
+                }
+            })?;
+            result?;
+        }
+        if let Some(stops) = self.stops {
+            for stop in &stops.stops.stops {
+                if stop.placed
+                    && stop.x >= b[0]
+                    && stop.x <= b[2]
+                    && stop.y >= b[1]
+                    && stop.y <= b[3]
+                {
+                    visit(Post {
+                        point: [stop.x, stop.y],
+                        radius: 0.25,
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn snapshot(&self, available: usize) -> Result<Snapshot> {
+        let mut posts =
+            self.lamps
+                .parking_posts(self.lamp_source, self.epoch, self.page.world(), available)?;
+        let mut count = 0usize;
+        self.extra(|_| {
+            count = count
+                .checked_add(1)
+                .context("parking actual post count overflow")?;
+            Ok(())
+        })?;
+        let total = posts
+            .len()
+            .checked_add(count)
+            .context("parking actual post snapshot count")?;
+        // Vec replacement/growth can overlap its previous buffer. The complete
+        // old + requested new allocation is charged before try_reserve_exact.
+        let bytes = (posts.capacity() + total)
+            .checked_mul(size_of::<Post>())
+            .and_then(|n| n.checked_add(size_of::<Snapshot>()))
+            .context("parking post snapshot overlap")?;
+        ensure!(bytes <= available, "parking prepaid full post snapshot");
+        posts.try_reserve_exact(count)?;
+        self.extra(|post| {
+            posts.push(post);
+            Ok(())
+        })?;
+        ensure!(
+            posts.len() == total && self.page.current(),
+            "parking actual Source post owner changed"
+        );
+        Ok(Snapshot {
+            stamp: hash(&posts),
+            posts,
+        })
+    }
+}

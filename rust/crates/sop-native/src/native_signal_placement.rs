@@ -319,6 +319,18 @@ impl State {
         }
         Ok(false)
     }
+    /// Actual current Source pole locations, before camera/instance selection.
+    /// A road-adjustment still awaiting its genuine World cannot be treated
+    /// as an absent post by cold parked-car placement.
+    pub(crate) fn parking_posts(&self,bounds:[f64;4],mut visit:impl FnMut([f64;2]))->Result<()>{
+        for (i,h) in self.heads.iter().enumerate(){
+            if h.point[0]<bounds[0]||h.point[0]>bounds[2]||h.point[1]<bounds[1]||h.point[1]>bounds[3]{continue;}
+            ensure!(!h.road,"parking actual signal pole pavement preparing");
+            let key=h.point.map(|v|(v/0.4+0.5).floor());
+            if self.heads[..i].iter().any(|old|!old.road&&old.point.map(|v|(v/0.4+0.5).floor())==key){continue;}
+            visit(h.point);
+        }Ok(())
+    }
     pub fn status(&self) -> Status {
         Status {
             edges: self.edges.len(),

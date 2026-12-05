@@ -23,6 +23,16 @@ fn cell(p: [f64; 2]) -> [i64; 2] {
     p.map(|v| (v / 50.).floor() as i64)
 }
 impl Zones {
+    /// Actual optional asset absence (Source main.ts fetch !ok -> lines[]),
+    /// supplied only after the current map's bounded source read returns None.
+    /// This is distinct from a missing provider or malformed/partial document.
+    pub fn absent(index: &Arc<MapIndex>) -> Self {
+        Self {
+            index: Arc::downgrade(index),
+            digest: [0; 32],
+            rows: Vec::new(),
+        }
+    }
     /// The caller reads this map's actual bounded buses.json under its cold
     /// CPU permit. Retained zones do not keep the parse or duplicate route bank.
     pub fn prepare(index: &Arc<MapIndex>, bytes: &[u8], available: usize) -> Result<Self> {

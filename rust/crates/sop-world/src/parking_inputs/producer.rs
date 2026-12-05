@@ -73,8 +73,20 @@ pub struct Counts {
     pub pavement: usize,
     pub draws: u64,
     pub prepared_bytes: usize,
-    pub topology_bytes: usize,
+    pub shared_graph_bytes: usize,
 }
+/// A real data-dependent refusal BEFORE constructor/RNG. The Native cold
+/// owner may acquire this credit and retry the unchanged unpublished inputs.
+#[derive(Debug)]
+pub struct NeedCredit {
+    pub bytes: usize,
+}
+impl std::fmt::Display for NeedCredit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "parking actual constructor credit: {}", self.bytes)
+    }
+}
+impl std::error::Error for NeedCredit {}
 pub struct Output {
     pub cars: placement::Prepared,
     pub counts: Counts,
@@ -159,6 +171,16 @@ pub fn prepare(frame: Frame<'_>, available: usize) -> Result<Output> {
         zones,
         index,
     };
+    let required = used
+        .checked_add(placement::credit_bytes(
+            page.receipt().inputs(),
+            &offers,
+            &own,
+        )?)
+        .context("parking full placement phase bytes")?;
+    if required > available {
+        return Err(NeedCredit { bytes: required }.into());
+    }
     let cars = placement::prepare(
         placement::Frame {
             source: page.receipt(),
@@ -205,7 +227,7 @@ pub fn prepare(frame: Frame<'_>, available: usize) -> Result<Output> {
         pavement: cars.cars.iter().filter(|p| p.pavement.is_some()).count(),
         draws: cars.draws,
         prepared_bytes: cars.retained_bytes(),
-        topology_bytes: graph_budget.usage().bytes,
+        shared_graph_bytes: graph_budget.usage().bytes,
     };
     Ok(Output { cars, counts })
 }

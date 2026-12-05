@@ -18,6 +18,16 @@ impl Metadata {
         bytes: &[u8],
         available: usize,
     ) -> Result<Self> {
+        Self::prepare_checked(index, tile, bytes, available, &|| false)
+    }
+    pub fn prepare_checked(
+        index: &Arc<MapIndex>,
+        tile: TileId,
+        bytes: &[u8],
+        available: usize,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<Self> {
+        ensure!(!cancel(), "parking adjacent source preparation cancelled");
         ensure!(
             bytes.len() <= 512 * 1024,
             "parking adjacent metadata read limit"
@@ -31,9 +41,13 @@ impl Metadata {
             index,
             tile,
             bytes,
-            &|| false,
+            cancel,
             available - receipt.retained_bytes(),
         )?;
+        ensure!(
+            !cancel(),
+            "parking completed adjacent preparation cancelled"
+        );
         let result = Self {
             receipt,
             navigation,
