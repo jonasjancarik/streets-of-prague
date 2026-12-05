@@ -464,6 +464,7 @@ pub struct Prepared {
     roofs: Vec<Roof>,
     pub work: u64,
 }
+#[derive(Clone,Copy)]
 struct Roof {
     row: u32,
     part: Part,
@@ -502,17 +503,9 @@ impl Prepared {
                 .map(StoneChunk::retained_bytes)
                 .sum::<usize>()
     }
-    pub fn roof_at(&self, x: f64, y: f64) -> f64 {
-        self.roofs
-            .iter()
-            .filter(|r| {
-                let p = r.part;
-                let (dx, dy) = (x - p.x, y - p.y);
-                (dx * p.c + dy * p.s).abs() <= p.a / 2. && (-dx * p.s + dy * p.c).abs() <= p.b / 2.
-            })
-            .map(|r| r.base + 2.72)
-            .fold(f64::NEG_INFINITY, f64::max)
-    }
+    pub fn roof_at(&self,x:f64,y:f64)->f64{roof_top(&self.roofs,x,y)}
+    pub(crate) fn roof_projection(&self)->Result<RoofProjection>{let mut roofs=Vec::new();roofs.try_reserve_exact(self.roofs.len())?;roofs.extend_from_slice(&self.roofs);Ok(RoofProjection{roofs})}
+    pub(crate) fn roof_projection_bound(&self)->usize{std::mem::size_of::<RoofProjection>()+2*self.roofs.len()*std::mem::size_of::<Roof>()}
     pub fn revision(&self) -> u64 {
         self.panes.first().map_or(0,|p|p.runtime.revision())
     }
@@ -789,3 +782,18 @@ fn emit(shape: Shape, base: f64, world: &World) -> Result<(Vec<Vertex>, Vec<[f32
     );
     Ok((vertices, attrs))
 }
+
+/// Immutable roof rectangles only: no panes, grid, draw or shared shatter owner.
+pub(crate) struct RoofProjection{roofs:Vec<Roof>}
+impl RoofProjection{pub(crate) fn at(&self,x:f64,y:f64)->f64{roof_top(&self.roofs,x,y)} pub(crate) fn retained_bytes(&self)->usize{std::mem::size_of::<Self>()+self.roofs.capacity()*std::mem::size_of::<Roof>()}}
+fn roof_top(roofs:&[Roof], x:f64,y:f64)->f64 {
+        roofs
+            .iter()
+            .filter(|r| {
+                let p = r.part;
+                let (dx, dy) = (x - p.x, y - p.y);
+                (dx * p.c + dy * p.s).abs() <= p.a / 2. && (-dx * p.s + dy * p.c).abs() <= p.b / 2.
+            })
+            .map(|r| r.base + 2.72)
+            .fold(f64::NEG_INFINITY, f64::max)
+    }

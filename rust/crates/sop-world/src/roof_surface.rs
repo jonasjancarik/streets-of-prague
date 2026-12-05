@@ -126,6 +126,15 @@ impl RoofSurface {
         }
         Ok(this)
     }
+    /// Lossless owning copy for a consuming ready roof projection. The caller
+    /// reserves the full overlap before this allocation; no geometry is rebuilt.
+    pub(crate) fn projection_copy_bound(&self)->Result<usize>{self.retained_bytes().checked_mul(2).and_then(|n|n.checked_add(1024)).context("roof projection copy bound")}
+    pub(crate) fn projection_copy(&self,available:usize)->Result<Self>{
+        ensure!(self.projection_copy_bound()?<=available,"roof projection copy overlap");
+        let mut triangles=Vec::new();triangles.try_reserve_exact(self.triangles.len())?;triangles.extend_from_slice(&self.triangles);
+        let mut bins=BTreeMap::new();for(k,v)in &self.bins{let mut rows=Vec::new();rows.try_reserve_exact(v.len())?;rows.extend_from_slice(v);bins.insert(*k,rows);}
+        let out=Self{triangles,bins};ensure!(out.retained_bytes()<=available,"roof projection actual copy bytes");Ok(out)
+    }
     pub fn at(&self, x: f64, y: f64) -> f64 {
         if !x.is_finite() || !y.is_finite() || x.abs() > 1e9 || y.abs() > 1e9 {
             return f64::NEG_INFINITY;

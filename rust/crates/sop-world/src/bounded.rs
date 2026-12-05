@@ -1,4 +1,5 @@
 //! Bounded Stage 2 CPU world: immutable terrain, source polygons and a 0.5m collision raster.
+pub mod roof_projection;
 use crate::{HeightGrid, MapIndex, Mesh, TileMetadata};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
