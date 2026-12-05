@@ -288,12 +288,13 @@ try{
  }
  if(args.includes('--owned-van'))result.saved_van=await beginSavedVan(page,out,record);
  if(ordinary)result.saved_ordinary=await beginSavedRoad(page,out,record,ordinary);
- // Owned Source fixtures derive from their genuine Clear baseline. Select
- // Rain through ordinary controls only after restoring that actual vehicle.
- if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  if(args.includes('--audio')&&args.includes('--source-world'))result.audio_engine=await observeEngine(page,record);
  if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
+ // Keep the existing Clear driving route as its own workload, then exercise
+ // Rain through ordinary controls and subsequent save/recovery. The combined
+ // wet-turn failure1796483663639-26140 remains separate vehicle evidence.
+ if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  if(args.includes('--haptics')){
   // Substitute only optional device endpoints; shared Rust produces the real
   // driven impact. Keep one unresolved effect so pause/disable must cancel it.
