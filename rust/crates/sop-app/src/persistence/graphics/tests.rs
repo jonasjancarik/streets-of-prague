@@ -408,6 +408,12 @@ fn ground_spacing_preview_and_commit_preserve_source_members_and_flat_policy(){
     saved.map.insert("graphicsCustom".into(),o.encode());prefs=GraphicsPrefs::load(&saved);
     assert_eq!(prefs.edit_ground_fine(2,&mut saved),PersistenceOutcome::Stored);
     assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);
+    assert_eq!(prefs.edit_ground_fine(1,&mut saved),PersistenceOutcome::Stored);
+    assert_eq!(member(prefs.custom().unwrap(),"ground"),"1");
+    assert_eq!(prefs.effective().unwrap().ground_flat,8.);
+    assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);
+    let loaded=GraphicsPrefs::load(&saved);assert_eq!(loaded.effective().unwrap().ground_fine,1.);
+    assert_eq!(GROUND_FINE_CHIPS,[4,2,1]);
     let before=prefs.clone();let writes=saved.log.len();
     assert_eq!(prefs.edit_ground_fine(3,&mut saved),PersistenceOutcome::Failed);
     assert_eq!(prefs,before);assert_eq!(saved.log.len(),writes);

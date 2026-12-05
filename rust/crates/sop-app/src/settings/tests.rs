@@ -825,8 +825,12 @@ fn ground_spacing_uses_source_chips_and_serializes_actual_pending_replacement(){
     let mut p=Panel::default();graphics_page(&mut p);
     let ready=Snapshot{supports:Supports{materials:true,street_detail:true,shadows:true,..NATIVE},..snap()};
     p.input(Key::Right,ready);select(&mut p,Row::GroundFine);
-    assert_eq!(p.input(Key::Right,ready),Action::Edit(Edit::GroundFine(4)));
-    assert_eq!(p.input(Key::Left,ready),Action::Consumed);
+    assert_eq!(p.input(Key::Right,ready),Action::Edit(Edit::GroundFine(1)));
+    assert_eq!(p.input(Key::Left,ready),Action::Edit(Edit::GroundFine(4)));
+    let fine=Snapshot{graphics:Graphics{materials:Materials{ground_fine:1,..ready.graphics.materials},..ready.graphics},..ready};
+    assert_eq!(p.input(Key::Right,fine),Action::Consumed);
+    assert_eq!(p.input(Key::Activate,fine),Action::Edit(Edit::GroundFine(4)));
+    for lang in [Lang::Cs,Lang::En]{p.set_language(lang);assert!(p.rows(fine).iter().all(|r|r.chars().count()<=WIDTH));}
     let busy=Snapshot{graphics:Graphics{ground_preparing:true,..ready.graphics},..ready};
     for row in [Row::GroundFine,Row::CloseRelief,Row::StreetDetail]{select(&mut p,row);assert_eq!(p.input(Key::Activate,busy),Action::Consumed);}
     for lang in [Lang::Cs,Lang::En]{p.set_language(lang);select(&mut p,Row::GroundFine);assert!(p.rows(busy).iter().all(|r|r.chars().count()<=WIDTH));}

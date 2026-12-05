@@ -242,7 +242,7 @@ impl App {
     fn graphics_ground_fine(&mut self,fine:u8)->Option<Persistence>{
         if self.graphics_settings.pending_ground.is_some(){return None;}
         let request=(||->Result<GroundEdit>{
-            anyhow::ensure!(matches!(fine,2|4)&&self.material_edit_available()&&self.game.paused&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading,"actual ground replacement owner is busy or unavailable");
+            anyhow::ensure!(sop_app::persistence::graphics::GROUND_FINE_CHIPS.contains(&fine)&&self.material_edit_available()&&self.game.paused&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading,"actual ground replacement owner is busy or unavailable");
             let stream=self.streaming.as_ref().context("actual streaming ground owner unavailable")?;
             let next=self.audio_preferences.graphics().with_ground_fine(fine).effective().map_err(anyhow::Error::msg)?;
             let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.ground_fine=old.ground_fine;
@@ -428,7 +428,7 @@ impl App {
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some(),
             look_ready:self.look_edit_available(),
-            materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:if c.ground_fine==2.{2}else if c.ground_fine==4.{4}else{0},ground_flat:if c.ground_flat==8.{8}else{0}}},
+            materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:sop_app::persistence::graphics::ground_fine_chip(c.ground_fine).unwrap_or(0),ground_flat:if c.ground_flat==8.{8}else{0}}},
             shadows: {
                 let q=renderer.map_or_else(||self.effective_shadow_quality(),|r|r.shadow_quality());
                 sop_app::settings::Shadows{sun_size:q.sun_size,edges:if q.soft&&q.sun_blur==2.{2}else if !q.soft&&q.sun_blur==1.{0}else if !q.soft&&q.sun_blur==2.{1}else{3},every_frame:q.sun_every_frame,lamp_size:q.lamp_size,lamp_level:q.lamp_level,lamp_fixed:self.options.lamp_shadows.is_some()}
