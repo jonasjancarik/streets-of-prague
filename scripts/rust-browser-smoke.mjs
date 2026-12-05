@@ -564,7 +564,7 @@ try{
 }catch(error){result.error=error.stack;
  // Preserve the actual host admission reason at a failure; the last drawn
  // state can predate an asynchronous resize or context-recovery transaction.
- try{result.failure_host=await browser?.contexts()[0]?.pages()[0]?.evaluate(()=>({context:globalThis.__rust?.contextStatus(),graphics:globalThis.__rust?.status()?.graphics,message:document.querySelector('#message')?.textContent}));}catch{/* Keep the original error if the page itself is gone. */}
+ try{result.failure_host=await browser?.contexts()[0]?.pages()[0]?.evaluate(()=>({context:globalThis.__rust?.contextStatus(),state:globalThis.__rust?.status(),graphics:globalThis.__rust?.status()?.graphics,message:document.querySelector('#message')?.textContent}));}catch{/* Keep the original error if the page itself is gone. */}
 }
 finally{await browser?.close();if(server){server.kill();await sleep(100);}slot?.out();writeFileSync(join(out,'result.json'),JSON.stringify(result,null,2));}
 console.log(JSON.stringify({passed:result.passed,backend,out,error:result.error,adapter:result.adapter}));if(!result.passed)process.exitCode=1;
