@@ -6,6 +6,8 @@ const ALL: Supports = Supports {
     weather: true,
     view: true,
     character: true,
+    // The earlier tests keep the gate on the host's own start (see place tests).
+    place: false,
 };
 const TODAY: f64 = 200.; // summer
 fn open(saved: Saved, supports: Supports) -> Screen {
@@ -128,6 +130,7 @@ fn new_game_choices_follow_source_rules() {
             weather: Kind::Mist,
             view: SourceView::First,
             sound: false,
+            place: Place::Default,
         }
     );
     // The card: place, then season · time · weather (HUD separators).
@@ -167,6 +170,7 @@ fn unsupported_rows_are_gates_and_never_edit() {
         weather: false,
         view: true,
         character: false,
+        place: false,
     };
     let mut s = open(Saved::Off, none);
     for item in [
@@ -442,4 +446,183 @@ fn character_gate_without_host_support_keeps_its_value_hidden() {
     assert!(!s.picker_open());
     assert_eq!(s.character(), Some(3), "a gate never rewrites the pick");
     assert!(shown(&mut s).iter().any(|r| r == " - Character     -"));
+}
+
+fn open_place(place: Place, lang: Lang) -> Screen {
+    let mut s = Screen::default();
+    s.open(
+        Open {
+            lang,
+            now: [9, 0],
+            today: TODAY,
+            place,
+            view: SourceView::Third,
+            sound: true,
+            character: None,
+            supports: Supports { place: true, ..ALL },
+        },
+        Saved::None,
+    );
+    s
+}
+
+#[test]
+fn place_offers_random_street_and_the_map_with_source_chip_semantics() {
+    let mut s = open_place(Place::Random, Lang::En);
+    assert_eq!(s.place(), Place::Random, "Source: random unless linked");
+    select(&mut s, Item::Place);
+    assert!(
+        shown(&mut s)
+            .iter()
+            .any(|r| r == " - Place         Random street")
+    );
+    assert!(shown(&mut s).iter().any(|r| r == "ENTER PICK ON THE MAP"));
+    // Left stops at Random (no link chip); Enter and Right open the map.
+    assert_eq!(s.input(Key::Left, TODAY), Action::Consumed);
+    assert_eq!(
+        s.input(Key::Activate, TODAY),
+        Action::Place(PlaceAction::OpenMap)
+    );
+    assert_eq!(
+        s.input(Key::Right, TODAY),
+        Action::Place(PlaceAction::OpenMap)
+    );
+    assert_eq!(s.place(), Place::Random, "opening the map changes nothing");
+    // The map resolved with a spot: it is the place, named on the chip.
+    s.set_spot("Karmelitská");
+    assert_eq!(s.place(), Place::Map);
+    assert!(
+        shown(&mut s)
+            .iter()
+            .any(|r| r == " - Place         Karmelitská")
+    );
+    let view = s.items(true).place;
+    assert_eq!(view.spot.as_deref(), Some("Karmelitská"));
+    assert_eq!(
+        view.chips
+            .iter()
+            .map(|c| (c.label.as_str(), c.pressed))
+            .collect::<Vec<_>>(),
+        [("Random street", false), ("Karmelitská", true)]
+    );
+    // The card after the press says the spot; the choice carries it.
+    select(&mut s, Item::Go);
+    let Action::Start(choice) = s.input(Key::Activate, TODAY) else {
+        panic!("start");
+    };
+    assert_eq!(choice.place, Place::Map);
+    assert_eq!(shown(&mut s)[1], "Karmelitská");
+    // Pressed: a late map result is ignored.
+    s.set_spot("Elsewhere");
+    assert_eq!(s.spot(), Some("Karmelitská"));
+}
+
+#[test]
+fn random_after_a_spot_forgets_it_and_the_link_chip_comes_first() {
+    let mut s = open_place(Place::Link, Lang::En);
+    assert_eq!(s.place(), Place::Link);
+    select(&mut s, Item::Place);
+    assert_eq!(
+        s.input(Key::Right, TODAY),
+        Action::Place(PlaceAction::Random)
+    );
+    assert_eq!(
+        s.input(Key::Right, TODAY),
+        Action::Place(PlaceAction::OpenMap)
+    );
+    s.set_spot("Anděl");
+    assert_eq!(
+        s.input(Key::Left, TODAY),
+        Action::Place(PlaceAction::Random)
+    );
+    assert_eq!(s.spot(), None, "Source: place = id; spot = null");
+    assert_eq!(s.input(Key::Left, TODAY), Action::Place(PlaceAction::Link));
+    assert!(
+        shown(&mut s)
+            .iter()
+            .any(|r| r == " - Place         Location from link")
+    );
+    assert_eq!(
+        s.input(Key::Left, TODAY),
+        Action::Consumed,
+        "stops at the end"
+    );
+}
+
+#[test]
+fn place_strings_are_source_cs_and_the_host_can_withdraw_it() {
+    let mut s = open_place(Place::Random, Lang::Cs);
+    select(&mut s, Item::Place);
+    assert!(
+        shown(&mut s)
+            .iter()
+            .any(|r| r == " - Místo         Náhodná ulice")
+    );
+    assert_eq!(
+        s.items(true).place.chips[1].label,
+        "Vybrat na mapě",
+        "cs.ts 'Pick on the map'"
+    );
+    for (en, cs) in [
+        ("Where do you want to start?", "Kde chcete začít?"),
+        ("Start here", "Začít tady"),
+        (
+            "Tap a street anywhere in Prague.",
+            "Ťukněte na kteroukoli ulici v Praze.",
+        ),
+        ("A spot in Prague", "Místo v Praze"),
+        ("Close the map", "Zavřít mapu"),
+        ("Loading the map…", "Načítání mapy…"),
+    ] {
+        assert_eq!(text(Lang::Cs, en), cs);
+    }
+    // A long Czech street name stays within the HUD width.
+    s.set_spot("Náměstí Jiřího z Poděbrad · Vinohrady a ještě mnohem delší jméno");
+    assert!(s.rows(true).iter().all(|l| l.chars().count() <= WIDTH));
+    s.withdraw_place();
+    assert_eq!(s.place(), Place::Default);
+    assert_eq!(
+        s.input(Key::Activate, TODAY),
+        Action::Consumed,
+        "a gate now"
+    );
+    assert!(
+        shown(&mut s)
+            .iter()
+            .any(|r| r == "Náhodná ulice ani mapa zatím nejsou k dispozici")
+    );
+}
+
+#[test]
+fn random_start_filters_to_the_map_and_draws_like_math_random() {
+    use place::{STARTS, random_start, unit};
+    assert_eq!(STARTS.len(), 10, "Source main.ts STARTS");
+    assert_eq!(STARTS[0], ("Újezd", 14.40455, 50.08105));
+    assert_eq!(STARTS[9], ("Náměstí Jiřího z Poděbrad", 14.4486, 50.0776));
+    let prague = [14.2, 49.9, 14.8, 50.2];
+    assert_eq!(unit(0), 0.);
+    assert!(unit(u64::MAX) < 1.);
+    assert_eq!(random_start(prague, 0).start, Some(0));
+    assert_eq!(random_start(prague, u64::MAX).start, Some(9));
+    let mut seen = [false; 10];
+    for k in 0..16u64 {
+        let r = random_start(prague, (k << 60) + (1 << 59));
+        seen[r.start.unwrap()] = true;
+        assert_eq!(
+            [r.lon, r.lat],
+            [STARTS[r.start.unwrap()].1, STARTS[r.start.unwrap()].2]
+        );
+    }
+    assert!(seen.iter().all(|s| *s), "sixteenths reach every start");
+    // Only the starts inside a small map (Malá Strana) are candidates.
+    let small = [14.400, 50.080, 14.405, 50.090];
+    for e in [0, u64::MAX / 2, u64::MAX] {
+        let r = random_start(small, e);
+        assert!(matches!(r.start, Some(0 | 1)), "{r:?}");
+        assert_eq!(r.name(), Some(STARTS[r.start.unwrap()].0));
+    }
+    // None inside: Source begins in the middle of the map.
+    let none = random_start([15., 49., 15.2, 49.2], 7);
+    assert_eq!(none.start, None);
+    assert_eq!([none.lon, none.lat], [15.1, 49.1]);
 }

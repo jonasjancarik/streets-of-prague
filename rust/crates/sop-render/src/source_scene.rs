@@ -116,6 +116,10 @@ pub struct SourceFramePacket {
     post:Option<crate::source_post::PostFrame>,
     /// Source wet-street mirror (mirror.ts renderMirror) for this camera/extent.
     mirror:Option<crate::source_mirror::MirrorFrame>,
+    charles_arches:bool,
+    charles_statues:(u64,bool),
+    /// Source river model mirror (mirror.ts renderRiverMirror) for this frame.
+    river_mirror:Option<crate::source_river_mirror::RiverRequest>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -141,6 +145,8 @@ pub(crate) struct AtmosphericFrame {
     pub view: AtmosphereView,
 }
 impl SourceFramePacket {
+    pub fn with_charles_statues(mut self,mask:u64,detail:bool)->Self{self.charles_statues=(mask,detail);self}
+    pub fn with_charles_arches(mut self,visible:bool)->Self{self.charles_arches=visible;self}
     pub fn with_native_asphalt(mut self, input: crate::native_asphalt::Input) -> Result<Self> {
         ensure!(self.atmosphere.is_some(), "asphalt requires coherent atmosphere packet");
         self.native_asphalt = Some(input);
@@ -189,6 +195,9 @@ impl SourceFramePacket {
             native_setts:false,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,sun_shadows:None,
             post:None,
             mirror:None,
+            charles_arches:false,
+            charles_statues:(0,false),
+            river_mirror:None,
         })
     }
     /// Source High/Ultra postprocessing for this exact camera/extent/grade.
@@ -238,6 +247,22 @@ impl SourceFramePacket {
     }
     pub fn mirror(&self) -> Option<&crate::source_mirror::MirrorFrame> {
         self.mirror.as_ref()
+    }
+    /// Source renderRiverMirror for this frame: the caller applied main.ts'
+    /// gate and renderRiverMirror's cadence. Only the water reads it, so it
+    /// needs this packet's water frame.
+    pub fn with_river_mirror(mut self, request: crate::source_river_mirror::RiverRequest) -> Result<Self> {
+        ensure!(self.atmosphere.is_some(), "river mirror requires the same Source atmosphere frame");
+        ensure!(self.mapped_water.is_some(), "river mirror requires this frame's water");
+        self.river_mirror = Some(request);
+        Ok(self)
+    }
+    pub fn river_mirror(&self) -> Option<&crate::source_river_mirror::RiverRequest> {
+        self.river_mirror.as_ref()
+    }
+    /// This packet draws the mapped water (whose shading reads the river mirror).
+    pub const fn mapped_water_drawn(&self) -> bool {
+        self.mapped_water.is_some()
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
         self.overlays = overlays;
@@ -537,6 +562,15 @@ impl ReadySourceScene {
     }
     pub const fn generation(&self) -> u64 {
         self.generation
+    }
+    /// The empty bind group for unused groups 1/2 (passes outside this module).
+    pub(crate) const fn empty_bind(&self) -> &wgpu::BindGroup {
+        &self.empty
+    }
+    /// The scene's own plain world pipeline (camera, empty, empty, shared
+    /// atmosphere), for passes outside this module drawing the same chunks.
+    pub(crate) const fn world_pipeline(&self, double: bool) -> &wgpu::RenderPipeline {
+        &self.world[double as usize]
     }
 }
 pub struct ReadySourceTarget {
@@ -1366,6 +1400,8 @@ impl Renderer {
         self.check_funicular_source()?;
         self.check_ferry_service_source()?;
         if let Some(air)=&self.police_air{air.check(self)?;}
+        if packet.charles_arches{self.charles_arches.as_ref().context("Charles frame requires ready asset")?.check(self)?;}
+        if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statue frame requires ready current owner")?.check(self)?;packet.native_windows.as_ref().context("statue actual furniture cut frame")?.check(&camera,&packet.lighting)?;}
         self.check_river_boats_source()?;
         self.check_stop_signs_source(&camera)?;
         self.check_metro_markers_source(&camera)?;
@@ -1581,6 +1617,22 @@ impl Renderer {
             }
             None => None,
         };
+        // Source renderRiverMirror: the owner, the same samples and the water
+        // that reads it. Redrawn when asked, or when the water's sink holds
+        // another picture than this request's (a capture drew in between, or a
+        // sink made fresh by recovery); else the last picture stands.
+        let river = match packet.river_mirror.as_ref() {
+            Some(request) => {
+                let r = self.source_river.as_ref().context("Source river mirror requested without its installed owner")?;
+                r.check(&self.lighting_owner)?;
+                ensure!(r.sample_count() == source.samples, "river mirror/scene sample count mismatch");
+                ensure!(source.atmosphere_token.is_some() && self.shared_atmosphere.is_some(), "river mirror requires the coherent atmosphere scene");
+                let kit = water.context("Source river mirror requested without the water that reads it")?;
+                let redraw = request.redraw || kit.river().serial() != request.serial;
+                Some((r, kit, request, redraw))
+            }
+            None => None,
+        };
         // The reflected StoneTransforms/signal View (families that project
         // through their own uniforms), built and bound before any write.
         let mirror_families = match mirror {
@@ -1604,11 +1656,18 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
+        if packet.charles_statues.0!=0{let f=packet.native_windows.as_ref().context("statue actual furniture cut frame")?;self.charles_statues.as_ref().unwrap().upload_cut(&self.queue,f.source_cut());stats.upload_bytes+=16;stats.upload_calls+=1;}
         if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
 
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=64;stats.upload_calls+=1;}
+        // The water's RIVER_MIRROR uniform (this request's retained frame, or
+        // "off" once), and the river camera only when it draws: its own buffer.
+        let mut river_upload=(0u64,0u64);
+        if let Some(kit)=water{let u=river.map(|(_,_,request,_)|request.frame.uniform());let bytes=kit.river().upload(&self.queue,u.as_ref());river_upload.0+=bytes;river_upload.1+=u64::from(bytes>0);}
+        if let Some((r,_,request,true))=river{river_upload.0+=r.upload(&self.queue,&request.frame);river_upload.1+=1;}
+        stats.upload_bytes+=river_upload.0;stats.upload_calls+=river_upload.1;
         if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
         let mut volume_upload=(0u64,0u64);
@@ -1670,6 +1729,15 @@ impl Renderer {
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
+        // main.ts: the river mirror, then the wet-street mirror, then the view.
+        match river {
+            Some((r, kit, request, true)) => {
+                self.encode_river_mirror(&mut encoder, source, r, kit.river(), &request.frame, packet.street_lamps.is_some(), packet.charles_arches, packet.charles_statues, &mut stats)?;
+                kit.river().set_serial(request.serial);
+            }
+            Some((_, _, _, false)) => stats.river_mirror_reused = 1,
+            None => {}
+        }
         if let (Some((m, mt, frame, _)), Some(families)) = (mirror, mirror_families.as_ref()) {
             self.encode_mirror(&mut encoder, source, m, mt, frame, families, packet, MirrorFacades { stone, display, windows, masonry, metals, finish, paint, shop_signs }, &mut stats)?;
         }
@@ -1936,6 +2004,8 @@ impl Renderer {
                         }
                         stats.triangles += u64::from(chunk.count) / 3;
                 }
+                if packet.charles_statues.0!=0{self.charles_statues.as_ref().unwrap().draw(&mut pass,crate::charles_statues::Pass{camera:&self.bind,atmosphere:&self.shared_atmosphere.as_ref().unwrap().bind,matrix:camera.view_projection,samples:source.samples,mask:packet.charles_statues.0,detail:packet.charles_statues.1},&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+                if packet.charles_arches{self.charles_arches.as_ref().unwrap().draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,camera.view_projection,source.samples,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,camera.view_projection,&mut stats);}
                 if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.ready).flat_map(|p|&p.landmarks),camera.view_projection,&mut stats);}
@@ -2182,6 +2252,9 @@ impl Renderer {
                 pass.set_bind_group(0,&self.bind,&[]);weather.draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
             }
         }
+        // RIVER_MIRROR.waterDrawn for the next frame's gate: the open or still
+        // water drew in this scene (surface.ts onBeforeRender of 'water').
+        if let Some(w)=&self.mapped_water{w.river().note_water(water.is_some()&&stats.mapped_water_open_draws+stats.mapped_water_quiet_draws>0);}
         // Source post reads the finished linear HDR scene (after weather/volumes)
         // and its stored depth; the GTAO (Custom ambient shading) reads that
         // final depth, then bloom reads the shaded colour, all before the
@@ -2197,6 +2270,7 @@ impl Renderer {
             stats.post_motion_blur = u64::from(frame.blurring);
         }
         let display_start = self.profiling.then(Instant::now);
+        let mut portraits_drawn = None;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("source grade one OETF then display HUD"),
@@ -2231,6 +2305,19 @@ impl Renderer {
             if packet.navigation_map && packet.overlays.hud() && let Some(map)=&self.navigation_map {
                 stats.navigation_map_draws+=map.draw(&mut pass,output.format.format());
             }
+            // Start-screen picker portraits (portraits_gpu): the same bank as
+            // the legacy HUD pass, through this UNORM output's own pipeline
+            // (shader OETF once), under the text panel.
+            if packet.overlays.hud()
+                && let Some(portraits) = &self.portraits
+            {
+                portraits_drawn = portraits.draw(
+                    &mut pass,
+                    output.format.format(),
+                    crate::portraits::Output::Source,
+                );
+                stats.hud_draws += u64::from(portraits_drawn.is_some());
+            }
             if packet.overlays.hud()
                 && let Some(hud) = &self.hud
             {
@@ -2250,6 +2337,9 @@ impl Renderer {
         stats.encode_ms = elapsed(start);
         let submit = self.profiling.then(Instant::now);
         self.queue.submit([encoder.finish()]);
+        if let (Some(portraits), Some(drawn)) = (&self.portraits, portraits_drawn) {
+            portraits.submitted(drawn);
+        }
         stats.submit_ms = elapsed(submit);
         if let Some(i) = slot {
             timer
@@ -2280,6 +2370,7 @@ impl Renderer {
                 + if post.is_some_and(|(_,_,f)|f.ambient.is_some()){crate::source_post::AMBIENT_FRAME_BYTES}else{0}
                 + if mirror.is_some(){crate::source_mirror::CAMERA_BYTES+crate::source_mirror::GROUND_UNIFORM_BYTES}else{0}
                 + mirror_family_upload.0
+                + river_upload.0
                 + if packet.atmospheric().is_some(){32}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
@@ -2295,6 +2386,7 @@ impl Renderer {
                 + u64::from(post.is_some_and(|(_,_,f)|f.ambient.is_some()))
                 + 2*u64::from(mirror.is_some())
                 + mirror_family_upload.1
+                + river_upload.1
                 + u64::from(packet.atmospheric().is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())
@@ -2446,6 +2538,8 @@ impl Renderer {
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});
   pass.set_bind_group(0,&maps.camera_bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&shared.shadow_bind,&[]);
   for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,&mut d);}
+  if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statues sun owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,packet.charles_statues.0,packet.charles_statues.1,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if packet.charles_arches{self.charles_arches.as_ref().context("Charles sun caster owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(trees)=&self.standing_trees{trees.draw_sun_shadow(&mut pass,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);

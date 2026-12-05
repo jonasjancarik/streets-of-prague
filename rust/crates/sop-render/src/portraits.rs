@@ -7,9 +7,13 @@
 //! bleed under fully clear texels (so filtering never pulls in a foreign
 //! colour at the cut-out's edge), and the host's screen-space quads packed for
 //! the GPU. GPU side (`portraits_gpu`): one single-level head atlas, one large
-//! slot and a bounded instance buffer drawn in the existing HUD pass. Small
-//! tiles are filtered by the shader's footprint taps, not a mip chain, so the
-//! GPU invoice stays the agreed 6,362,496 bytes.
+//! slot and a bounded instance buffer, shared by every output: the legacy HUD
+//! pass (the surface's own format) and the Source HDR display pass (a base
+//! UNORM view, window or capture). Each target format has its own pipeline
+//! over the same bank (`pipeline_formats`), and the shader applies the one
+//! OETF itself exactly when that target does not (`srgb_output`). Small tiles
+//! are filtered by the shader's footprint taps, not a mip chain, so the GPU
+//! invoice stays the agreed 6,362,496 bytes.
 use anyhow::{Result, bail, ensure};
 use image::{ColorType, ImageDecoder, codecs::webp::WebPDecoder};
 use std::io::Cursor;
@@ -299,6 +303,50 @@ pub fn pack(quads: &[Quad], width: u32, height: u32, out: &mut Vec<Instance>) ->
     Ok(())
 }
 
+/// The Source HDR display pass's outputs (source_scene::OutputFormat): the
+/// window's base UNORM view and the capture's Rgba8Unorm.
+pub const SOURCE_OUTPUT_FORMATS: [wgpu::TextureFormat; 2] = [
+    wgpu::TextureFormat::Bgra8Unorm,
+    wgpu::TextureFormat::Rgba8Unorm,
+];
+/// Every format the one portrait bank is drawn into: the renderer's own
+/// (legacy HUD pass) and the Source outputs, each once. Pipelines are made for
+/// exactly these when the bank is prepared, never per frame.
+pub fn pipeline_formats(renderer: wgpu::TextureFormat) -> Vec<wgpu::TextureFormat> {
+    let mut formats = vec![renderer];
+    for f in SOURCE_OUTPUT_FORMATS {
+        if !formats.contains(&f) {
+            formats.push(f);
+        }
+    }
+    formats
+}
+/// The shader's `srgb_output` override: 1 where the target encodes on write,
+/// 0 where the shader must apply the sRGB OETF itself. One encode either way.
+pub fn srgb_output_constant(format: wgpu::TextureFormat) -> f64 {
+    f64::from(u8::from(format.is_srgb()))
+}
+/// Where a frame's portraits were drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Output {
+    /// Renderer::draw_projected_frame's HUD pass.
+    Hud,
+    /// The Source HDR scene's display pass, after the one grade/OETF.
+    Source,
+}
+/// Status name of a target format (the formats this bank can draw into).
+pub fn format_name(format: wgpu::TextureFormat) -> &'static str {
+    match format {
+        wgpu::TextureFormat::Bgra8Unorm => "Bgra8Unorm",
+        wgpu::TextureFormat::Bgra8UnormSrgb => "Bgra8UnormSrgb",
+        wgpu::TextureFormat::Rgba8Unorm => "Rgba8Unorm",
+        wgpu::TextureFormat::Rgba8UnormSrgb => "Rgba8UnormSrgb",
+        wgpu::TextureFormat::Rgba16Float => "Rgba16Float",
+        wgpu::TextureFormat::Rgb10a2Unorm => "Rgb10a2Unorm",
+        _ => "other",
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
 pub struct Status {
     /// Heads resident in the atlas, bit n = AVATARS n.
@@ -313,6 +361,16 @@ pub struct Status {
     pub rebuilds: u64,
     pub texture_bytes: u64,
     pub buffer_bytes: u64,
+    /// Pipelines over the one bank (pipeline_formats), made at preparation.
+    pub pipelines: u32,
+    /// Frames whose portrait draw was SUBMITTED to the queue, by pass. An
+    /// upload alone never counts: these are what was actually put on screen.
+    pub drawn_hud: u64,
+    pub drawn_source: u64,
+    /// Draws skipped because no pipeline matched the attachment (must stay 0).
+    pub refused_format: u64,
+    /// Target format of the last submitted portrait draw.
+    pub last_format: Option<&'static str>,
 }
 
 #[cfg(test)]
@@ -379,6 +437,40 @@ mod tests {
         };
         bleed(&mut l).unwrap();
         assert_eq!(l.pixels, vec![200, 0, 0, 255, 10, 20, 30, 1]);
+    }
+    #[test]
+    fn one_bank_has_a_pipeline_for_every_output_with_one_oetf() {
+        use wgpu::TextureFormat as F;
+        // Native sRGB surface: its own pipeline (hardware encodes) plus both
+        // Source UNORM outputs (the shader encodes once).
+        let native = pipeline_formats(F::Bgra8UnormSrgb);
+        assert_eq!(native, [F::Bgra8UnormSrgb, F::Bgra8Unorm, F::Rgba8Unorm]);
+        assert_eq!(srgb_output_constant(F::Bgra8UnormSrgb), 1.);
+        for f in SOURCE_OUTPUT_FORMATS {
+            assert!(!f.is_srgb() && f.remove_srgb_suffix() == f);
+            assert_eq!(srgb_output_constant(f), 0., "{f:?} needs the shader's OETF");
+        }
+        // A UNORM renderer format is not duplicated.
+        assert_eq!(
+            pipeline_formats(F::Rgba8Unorm),
+            [F::Rgba8Unorm, F::Bgra8Unorm]
+        );
+        assert_eq!(
+            pipeline_formats(F::Bgra8Unorm),
+            [F::Bgra8Unorm, F::Rgba8Unorm]
+        );
+        // Every Source output is covered whatever the renderer's format.
+        for r in [
+            F::Bgra8UnormSrgb,
+            F::Rgba8UnormSrgb,
+            F::Bgra8Unorm,
+            F::Rgba16Float,
+        ] {
+            let formats = pipeline_formats(r);
+            assert!(SOURCE_OUTPUT_FORMATS.iter().all(|f| formats.contains(f)));
+            assert!(formats.len() <= 3);
+        }
+        assert_eq!(format_name(F::Bgra8Unorm), "Bgra8Unorm");
     }
     #[test]
     fn framing_is_checked_before_decode() {

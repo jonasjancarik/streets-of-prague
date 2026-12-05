@@ -1,4 +1,4 @@
-//! Explicit saved BASE Van profile. The canonical prepared catalogue, linear
+//! Explicit saved ordinary road profiles. The canonical prepared catalogue, linear
 //! city lease/return slot and shared Scene remain the sole model/body owners.
 use anyhow::{Context, Result, ensure};
 use sop_app::{
@@ -33,10 +33,28 @@ use std::{mem::size_of, sync::Arc};
 const ASSET_COLD: usize = 32 * 1024 * 1024;
 const FAR_PICTURE_CPU: usize = 256 * 1024;
 const GRAPH_BYTES: usize = 1024 * 1024;
+#[path="formed.rs"] mod formed;
+/// Requested browser capability, not a Source save schema or a model fallback.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Request { None, Van, Ordinary, Sedan, Coupe }
+impl Request {
+    pub fn admits(self,car:&Car)->bool{
+        let Some(p)=car.four_wheel()else{return false;};
+        match self {
+            Self::None=>false,
+            Self::Van=>p.class==FourWheelClass::Van&&p.variant.is_none(),
+            Self::Ordinary=>matches!(p.class,FourWheelClass::Hatch|FourWheelClass::Van|FourWheelClass::Suv|FourWheelClass::Estate|FourWheelClass::Pickup|FourWheelClass::Taxi),
+            Self::Sedan=>p.class==FourWheelClass::Sedan&&p.variant.is_some(),
+            Self::Coupe=>p.class==FourWheelClass::Coupe&&p.variant.is_some(),
+        }
+    }
+}
 pub struct Assets {
     pub near: Arc<PreparedNearTraffic>,
     pub far: Arc<PreparedTrafficBodies>,
     gpu: usize,
+    request:Request,
+    formed:Option<Box<formed::Family>>,
     _retained: TemporaryCpu,
 }
 impl Assets {
@@ -44,10 +62,12 @@ impl Assets {
         cache: &Cache<PreparedTile>,
         mvp: &Mvp,
         source: &impl AssetSource,
+        request:Request,
     ) -> Result<Self> {
+        ensure!(request!=Request::None,"actual ordinary road capability required");
         let cold = cache
             .reserve_temporary_cpu(ASSET_COLD)
-            .context("saved Van actual Source catalogue decode credit")?;
+            .context("saved road body actual Source catalogue decode credit")?;
         let raw = source.read("cars.glb").await?;
         let near = Arc::new(PreparedNearTraffic::from_portable(&raw)?);
         let far = mvp
@@ -72,7 +92,7 @@ impl Assets {
                     + include_bytes!("../../../assets/near-traffic-v1.bin.gz").len()
                     + size_of::<Self>()
                     + near_city_cars::BODY_PICTURE_CPU_BYTES
-                    + FAR_PICTURE_CPU,
+                    + FAR_PICTURE_CPU + formed::EMBEDDED,
             )
             .context("saved Van catalogue/current-picture retained CPU credit")?;
         // raw + expanded cache + decoded complete geometry/metadata all coexist
@@ -83,20 +103,24 @@ impl Assets {
         );
         drop(raw);
         drop(cold);
+        let formed=formed::Family::prepare(cache,source,request).await?.map(Box::new);
+        let gpu=gpu+formed.as_ref().map_or(0,|f|f.gpu_bytes());
         Ok(Self {
             near,
             far,
-            gpu,
+            gpu,request,formed,
             _retained: retained,
         })
     }
+    pub fn request(&self)->Request{self.request}
     pub fn gpu_bytes(&self) -> usize {
         self.gpu
     }
     pub async fn prepare_far(&self, r: &mut Renderer) -> Result<()> {
         r.prepare_city_cars(&self.far).await
     }
-    pub async fn prepare_near(&self, r: &mut Renderer) -> Result<()> {
+    pub async fn prepare_near(&self, r: &mut Renderer,cache:&Cache<PreparedTile>) -> Result<()> {
+        let cold=cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("near body GPU preparation cold credit")?;
         let ready = r.prepare_near_city_cars(&self.near).await?;
         ensure!(
             ready.buffer_bytes() as usize + r.retained_city_car_buffer_bytes() as usize <= self.gpu,
@@ -113,13 +137,15 @@ impl Assets {
             r.retained_near_city_car_texture_bytes() == 0,
             "saved Van unexpected duplicate atlas owner"
         );
+        drop(cold);
+        if let Some(formed)=&self.formed{formed.prepare_gpu(cache,r).await?;}
         Ok(())
     }
     pub fn ready(&self, r: &Renderer) -> bool {
-        r.city_cars_ready() && r.near_city_cars_owns(&self.near)
+        r.city_cars_ready() && r.near_city_cars_owns(&self.near)&&self.formed.as_ref().is_none_or(|f|f.ready(r))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true})
+        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"request":format!("{:?}",self.request),"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true,"formed":self.formed.as_ref().map(|f|f.status())})
     }
 }
 
@@ -129,6 +155,8 @@ pub struct Owner {
     pub id: CityActorId,
     pub epoch: u64,
     paint: String,
+    class:FourWheelClass,
+    variant:Option<String>,
     ids: CityIds,
     graph: GraphBudget,
     picture: ControlledMotion,
@@ -150,21 +178,17 @@ impl Owner {
         ground: &impl Ground,
         epoch: u64,
     ) -> Result<Self> {
-        ensure!(
-            epoch != 0
-                && restored
-                    .car
-                    .four_wheel()
-                    .is_some_and(|p| p.class == FourWheelClass::Van && p.variant.is_none()),
-            "actual BASE Van descriptor required"
-        );
+        ensure!(epoch!=0&&assets.request.admits(&restored.car),"actual requested ordinary Source descriptor required");
+        let profile=restored.car.four_wheel().context("actual ordinary road profile absent")?;
+        let class=profile.class;
+        let variant_bytes=profile.variant.as_ref().map_or(0,|v|v.name.len());
         let limits = motion::Limits::default();
         let credit = cache
             .reserve_temporary_cpu(
                 NativeMotion::preparation_bytes(limits).map_err(player_error)?
                     + GRAPH_BYTES
                     + size_of::<Self>()
-                    + 256,
+                    + 256 + variant_bytes + restored.paint.len(),
             )
             .context("saved Van canonical ownership allocation credit")?;
         let graph = GraphBudget::new(GraphLimits {
@@ -184,6 +208,7 @@ impl Owner {
         player
             .set_source_original_paint(&mvp.car_paint)
             .map_err(player_error)?;
+        let variant=restored.car.four_wheel().and_then(|p|p.variant.as_ref()).map(|v|v.name.clone());
         let paint = restored.paint;
         let vehicle = sop_core::traffic::CityVehicle::from_restored_four_wheel(
             &graph,
@@ -201,7 +226,7 @@ impl Owner {
             mvp.driver_seats
                 .as_ref()
                 .context("Van real SELF seat donor absent")?,
-            FourWheelClass::Van,
+            class,
             pose,
         )?;
         let transfer = motion
@@ -216,13 +241,13 @@ impl Owner {
                 sop_core::crowd::Look::SOURCE_SELF,
             )
             .map_err(|r| player_error(r.error))?;
-        let picture = ControlledMotion::new(&assets.near, id, FourWheelClass::Van)?;
+        let picture = ControlledMotion::new(&assets.near, id, class)?;
         ensure!(
             motion.scratch_bytes()
                 + size_of::<NativeMotion>()
                 + GRAPH_BYTES
                 + size_of::<Self>()
-                + paint.capacity()
+                + paint.capacity() + variant.as_ref().map_or(0,String::capacity)
                 <= credit.bytes(),
             "saved Van actual retained ownership invoice"
         );
@@ -231,7 +256,7 @@ impl Owner {
             motion,
             id,
             epoch,
-            paint,
+            paint,class,variant,
             ids,
             graph,
             picture,
@@ -288,7 +313,7 @@ impl Owner {
             dents: near_city_cars::dents::Dents::from_car(car),
             external: car.external_motion,
             id: self.id,
-            class: FourWheelClass::Van,
+            class: self.class,
             model: pose,
             paint: {
                 let p = HatchAppearance::from_hex(&self.paint, lamps)?.linear;
@@ -328,13 +353,14 @@ impl Owner {
         camera: sop_core::Camera,
         aspect: f32,
         r: &mut Renderer,
+        weather:sop_render::formed_sedan::Weather,
     ) -> Result<()> {
         ensure!(assets.ready(r), "saved Van real GPU banks unavailable");
-        r.update_city_cars_with_player(camera, aspect, self.view(game), &[], self.draw.as_ref())?;
+        r.update_city_cars_with_player_and_weather(camera, aspect, self.view(game), &[], self.draw.as_ref(),weather)?;
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"id":self.id,"epoch":self.epoch,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|v.vehicle().id()==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.ids.is_live(self.id),"registration":self.picture.registration(),"external_wheels":self.picture.external_history()})
+        serde_json::json!({"id":self.id,"epoch":self.epoch,"class":self.class,"variant":self.variant,"paint":self.paint,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|v.vehicle().id()==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.ids.is_live(self.id),"registration":self.picture.registration(),"external_wheels":self.picture.external_history()})
     }
 }
 
@@ -595,7 +621,7 @@ impl Owner {
                     v.id() == self.id
                         && v.car
                             .four_wheel()
-                            .is_some_and(|p| p.class == FourWheelClass::Van)
+                            .is_some_and(|p| p.class == self.class)
                 },
             )
         };
@@ -828,9 +854,9 @@ impl Owner {
 impl Owner {
     pub fn descriptor(&self) -> sop_app::persistence::live::QualifiedCarDescriptor<'_> {
         sop_app::persistence::live::QualifiedCarDescriptor {
-            type_key: "van",
+            type_key: self.class.body_key(),
             paint: &self.paint,
-            model: None,
+            model: self.variant.as_deref(),
         }
     }
 }

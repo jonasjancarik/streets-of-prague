@@ -9,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, mem::size_of, sync::Arc};
+pub const PORTABLE_BYTES:&[u8]=include_bytes!("../../../../assets/formed-coupe-v1.bin.gz");
 pub const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 const MAX_METADATA: usize = 256 * 1024;
@@ -157,6 +158,10 @@ fn materials(p: &Provenance) -> Result<()> {
     Ok(())
 }
 impl PreparedFormedCoupe {
+    pub fn from_portable(cars:&[u8],coupe:&[u8])->Result<Self>{
+        let raw=super::formed_sedan::portable_cache(PORTABLE_BYTES,2_326_882,"013a9c6316303f94e7029db0338832dc2c88b38d96084b9b5e8b5471daa5f9e6")?;
+        Self::decode(&raw,cars,coupe)
+    }
     /// Recheck the immutable source material contract before cold GPU preparation.
     pub fn check_materials(&self) -> Result<()> {
         materials(&self.provenance)

@@ -1,8 +1,10 @@
 //! App wiring for the Source Character (native_character, sop_app::character).
 //! The start screen's pick is stored as Source saveCharacter does and the
 //! actual Rocketbox body is prepared on a worker through the agreed shared
-//! helper `sop_app::mvp::prepare_character` (look None, outfit 0, the same
-//! clips/actions as the canonical foreground). It is installed while the start
+//! helper `sop_app::mvp::prepare_character` (dressed as Source dresses the
+//! player: Walker look `Look::SOURCE_SELF`, colourway avatarDyes.outfit(body,
+//! look); the same clips/actions as the canonical foreground; no appearance
+//! preference exists in Source). It is installed while the start
 //! screen holds the paused, unpublished scene, atomically: the renderer's GPU
 //! preparation first (failure keeps the current body), then the renderer
 //! install, the `Mvp.detailed_avatar` swap and the one SELF controller

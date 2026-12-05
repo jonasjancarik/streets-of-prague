@@ -10,6 +10,9 @@ pub enum Profile {
     /// Portable bindings with the authentic Source sky/material dimensions.
     /// Optional posed lamp maps use6144 only when the adapter supports it.
     PortableSource,
+    /// Explicit authentic road banks: same Source materials with their actual
+    /// fixed read-only pose/external/dent storage, on capable adapters only.
+    PortableSourceRoad,
 }
 
 #[cfg(test)]
@@ -28,10 +31,29 @@ mod tests {
         c.available_features = wgpu::Features::empty();
         assert!(c.enabled_features().is_empty());
         c.available_features = wgpu::Features::all();
-        for p in [Profile::Native, Profile::Portable, Profile::PortableSource] {
+        for p in [Profile::Native, Profile::Portable, Profile::PortableSource, Profile::PortableSourceRoad] {
             c.profile = p;
             assert!(c.enabled_features().is_empty());
         }
+    }
+    #[test]
+    fn source_road_requests_exact_existing_storage_without_changing_plain_source(){
+        let mut c=Capabilities{profile:Profile::PortableSource,backend:wgpu::Backend::Vulkan,available_features:wgpu::Features::all(),available_limits:wgpu::Limits::default()};
+        let plain=c.device_descriptor().required_limits;
+        assert_eq!(plain.max_storage_buffers_per_shader_stage,0);
+        assert_eq!(plain.max_storage_buffer_binding_size,0);
+        c.profile=Profile::PortableSourceRoad;
+        let road=c.device_descriptor().required_limits;
+        assert_eq!(road.max_storage_buffers_per_shader_stage,3);
+        assert_eq!(road.max_storage_buffer_binding_size,(crate::bus_service::MAX_INSTANCES*crate::bus_service::POSE_BYTES)as u64);
+        assert_eq!(road.max_texture_dimension_2d,plain.max_texture_dimension_2d);
+        assert!(road.check_limits(&c.available_limits));assert!(c.enabled_features().is_empty());
+        let unavailable=wgpu::Limits{max_storage_buffer_binding_size:road.max_storage_buffer_binding_size-1,..c.available_limits.clone()};
+        assert!(!road.check_limits(&unavailable));
+        let unavailable=wgpu::Limits{max_storage_buffers_per_shader_stage:2,..c.available_limits.clone()};
+        assert!(!road.check_limits(&unavailable));
+        let gl2=wgpu::Limits{max_texture_dimension_2d:c.available_limits.max_texture_dimension_2d,..wgpu::Limits::downlevel_webgl2_defaults()};
+        assert!(!road.check_limits(&gl2));assert!(plain.check_limits(&gl2));
     }
 }
 #[derive(Debug)]
@@ -57,9 +79,13 @@ impl Capabilities {
             required_limits: match self.profile {
                 Profile::Native | Profile::NativeTimed => wgpu::Limits::default(),
                 Profile::Portable => wgpu::Limits::downlevel_webgl2_defaults(),
-                Profile::PortableSource => {
+                Profile::PortableSource | Profile::PortableSourceRoad => {
                     let mut limits=wgpu::Limits::downlevel_webgl2_defaults();
                     limits.max_texture_dimension_2d=if self.available_limits.max_texture_dimension_2d>=6144 {6144}else{self.available_limits.max_texture_dimension_2d.clamp(crate::sky_textures::BANK_WIDTH,4096)};
+                    if self.profile==Profile::PortableSourceRoad{
+                        limits.max_storage_buffers_per_shader_stage=3;
+                        limits.max_storage_buffer_binding_size=(crate::bus_service::MAX_INSTANCES*crate::bus_service::POSE_BYTES)as u64;
+                    }
                     limits
                 },
             },

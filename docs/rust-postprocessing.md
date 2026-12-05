@@ -289,6 +289,118 @@ gate, readiness, the gather (`offered`, `drawn`, `unlit`, `far`, `low`,
 `pending`, `capped`), `stale` and bytes. Draw statistics are
 `capture_draw.streak_draws` and `capture_draw.streaks`.
 
+## River model mirror (every reflections setting but `none`)
+
+Source `src/mirror.ts` `renderRiverMirror` (and its `drawPlane`), the
+`riverLevel` gate in `src/main.ts`, `src/riverReflection.ts` (the bank
+stations), and the `model` term of `waterShine` in `src/webgpu/water.ts`.
+
+**What players see.** On the Vltava, seen from a quay, a bridge or a boat, the
+hulls of the sightseeing, pedal and swan boats, the ferries and their pontoons,
+and the gas lamps on the bridge parapets have reflections that meet them at the
+waterline. The reflections waver with the waves. Where they are solid, they
+cover the water's mirror of the sky and the photographed banks. Seen from
+above, the river shows its sky and banks as before.
+
+**Rules (as Source).**
+- Drawn with the reflections set to `lights` (the default) or `mirror`, never
+  `none`, and never on the Low tier (the native atmosphere profile is High).
+- It also needs all of these:
+  - the open or still water drew in the last scene (`waterDrawn`);
+  - the banks' strength is over 0.05, which needs a street view near the
+    river;
+  - the camera is at least 0.08 m above the plane.
+
+  The plane is `lerp(a.y, b.y, mix) - 0.35` of the selected bank stations,
+  i.e. the surveyed water level.
+- Only Source's `RIVER_MODEL_LAYER`:
+  - the bridges' slab layers (`ground.ts` `deckSlab`, `slab: true`, which
+    `surface.ts` enables on the layer): the deck, its fascia, the parapets or
+    stone balustrades and the lightwell steel. Natively these are exactly the
+    World's `bridges::slab` triangles. `add_bridges` (and the captured R1
+    branch, after its collision faces are emitted) tags them with the
+    render-only role `BridgeSlab`. The page chunks that carry it are drawn
+    first, in the scene's own DoubleSide world material, and culled by the
+    river camera's own frustum. Nothing is chosen by bounds or material, and
+    roads, deck surfaces and the ground are not included. Collision, support
+    and the main picture are unchanged;
+  - boat hulls (the far or street model with its glass), but not the cruise
+    boats' occupants and not the wakes;
+  - ferry bodies and their pontoon piers;
+  - the Charles Bridge arches (`charles-arches.glb`), with this camera's own
+    bounds;
+  - the lamp model used on bridge parapets (`models[ON_PARAPET]`), far and
+    close.
+
+  The camera is reflected in the plane, as for the wet-street mirror, with the
+  oblique near plane. The picture is cleared transparent and has no sky.
+- Cadence: never twice within 65 ms. The last picture is reused for up to
+  140 ms while the plane moved less than 0.15 m, the eye less than 1 m and the
+  view turned less than 0.08 rad. Otherwise it is drawn again.
+  - A Photo capture draws its own picture for its own camera.
+  - The live view then redraws its retained frame (the sink holds the
+    capture's picture).
+- The size is the longest side 320 px (`min(0.5, 320 / max(w, h))` of the
+  drawing buffer, `Math.round` per side). It is drawn into the top-left of the
+  water's one 320 × 320 sink.
+- The water reads it as Source does:
+  - It projects with `RIVER_MIRROR.matrix` and offsets by the slope
+    (`(s.x + .27 s.y, s.y) * (.20, .145)`). It reads only inside the picture,
+    clamped to the picture's own edge texels.
+  - Where `model.a >= 0.97` it skips the detailed sky and the banks.
+  - It then composes `seen * (1 - .85 a) + rgb * (.81, .84, .82)`. Still water
+    never reads it.
+
+**Not yet drawn (required, not done).** This family is on Source's layer but
+is not drawn natively, so the reflections lack it:
+- The Charles Bridge statues and Nepomuk (`statues.ts`). Their owner adds them
+  to this pass.
+
+Source re-skins Charles Bridge's plain parapet with its sandstone
+(`bridgeStone.ts`, `charlesStone`). Natively the parapet keeps the plain slab
+colour in the scene and in the reflection alike. That is a separate gap in the
+scene.
+
+Status says so in `shared_lighting.river_mirror.families` and
+`complete_family: false`.
+
+**Resources.**
+
+| Resource | Lifetime | Size |
+| --- | --- | --- |
+| Water sink: Rgba16Float 320 × 320, the water samples it | retained with the mapped water (startup, GPU recovery) | 819,200 B |
+| Water river uniform (matrix + active, rect, texel) | retained with the mapped water | 80 B |
+| River camera uniform (its own, never the scene's or the wet-street mirror's) | retained with the river owner | 80 B |
+| River owner 4× Rgba16Float + 4× Depth32Float, 320 × 320 | retained with the river owner (startup, recovery; released with `none`) | 4,915,200 B (409,600 B single-sampled) |
+| Per frame | | 80 B water uniform (only while active, once on turning off); 80 B camera on draw frames |
+
+There is no per-frame allocation and nothing per scene target, so resize and
+capture allocate nothing. The water's fragment stage binds one more uniform
+(7 → 8) and one more sampled texture (11 → 12). It binds no new sampler (it
+reuses the bank sampler, Source's LinearFilter clamp). Other stages are
+unchanged. The measured delta is in
+`.codex-attachments/post-metadata/river-water-limits.json`.
+
+Status reports `shared_lighting.river_mirror`:
+- readiness and `decided` (`off`, `inactive`, `draw` or `reuse`);
+- `level`, `bank`, `water_drawn`, the serials, extent and plane;
+- live `draws`/`reuses` and the family readiness.
+
+`mapped_water.scene_model_mirror_ready` and `river_sink_gpu_bytes` are on the
+water status. Draw statistics are `capture_draw.river_mirror_passes`,
+`river_mirror_reused`, `river_mirror_slab_draws`, `river_mirror_slab_culled`,
+`river_mirror_boat_draws`, `river_mirror_ferry_draws`,
+`river_mirror_arch_draws`, `river_mirror_lamp_draws` and
+`river_mirror_triangles`.
+
+The bridge slabs add no GPU resource and no upload. Their chunks are already
+on the GPU for the scene. The only cost is one more indexed draw per slab
+chunk inside the river frustum, on draw frames. On the CPU, each tile with a
+bridge holds one more 24 B role range. Its slab triangles no longer share a
+chunk with other double-sided plain-material triangles in the same 64 m cell,
+so a few more chunks may exist. The vertex bytes are the same, apart from
+fewer shared vertices at those splits.
+
 ## Checks
 
 - `node .codex-attachments/check-post.cjs all` (lane-local) runs rustc metadata
@@ -328,6 +440,18 @@ gate, readiness, the gather (`offered`, `drawn`, `unlit`, `far`, `low`,
   neither. Every picture also checks Lights reflect: under Source's gate the
   staged streaks are drawn for the captured camera, and every light offered is
   accounted for. Outside the gate, and always with Full mirror, none are drawn.
+- River model mirror:
+  - The carrier checks the gate and plane, the river extents and bytes, the
+    cadence (65 ms, 140/180 ms, 0.15 m, 1 m and 0.08 rad with three's
+    `angleTo`), and that a hull point reads, on the water, the sink texel where
+    the river camera drew it.
+  - It validates the verbatim water assembly with the model term and measures
+    the per-stage binding delta.
+  - `node scripts/rust-water-smoke.mjs` now requires a river picture in every
+    street picture of the Vltava (eye, third, rain, after GPU recreation) and
+    none from above.
+  - `node scripts/rust-boat-smoke.mjs` records each picture's river mirror and
+    requires a street picture on the river that reflects boat hulls.
 - The carrier also validates the assembled streak shader (records 48/16 B as in
   Rust). It checks the streak geometry against `streaks.ts` (mirror point,
   width, length, way, skips, cap, and the quad equal to three's instance matrix

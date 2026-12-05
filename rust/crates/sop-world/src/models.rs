@@ -40,6 +40,7 @@ pub mod ferry_service;
 pub mod traffic;
 pub mod headlights;
 pub mod landmarks;
+pub mod charles_arches;
 pub mod traffic_drivers;
 pub use hatch::{HatchDraw, HatchFittings, HatchSurface, HatchVertex, PreparedHatch};
 mod parachute;
@@ -629,3 +630,5 @@ pub mod lamp_banners;
 pub mod umbrellas;
 
 pub mod refuse_bins;
+
+pub mod charles_statues;

@@ -18,6 +18,47 @@ fn portrait_shader_validates_and_the_invoice_is_the_agreed_plan() {
     assert_eq!(std::mem::size_of::<Instance>(), 64);
 }
 
+/// Each target format's pipeline: the override resolved as portraits_gpu sets
+/// it (1 = sRGB surface encodes, 0 = Source UNORM output, shader OETF), and the
+/// specialised fragment stage still validates.
+#[test]
+fn every_output_format_specialises_with_one_oetf() {
+    use wgpu::naga::{self, back::pipeline_constants::process_overrides, valid};
+    let module =
+        naga::front::wgsl::parse_str(include_str!("../../../shaders/portraits.wgsl")).unwrap();
+    let info = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty())
+        .validate(&module)
+        .unwrap();
+    for format in pipeline_formats(wgpu::TextureFormat::Bgra8UnormSrgb) {
+        let value = srgb_output_constant(format);
+        assert_eq!(value == 1., format.is_srgb(), "{format:?}");
+        let mut constants = naga::back::PipelineConstants::default();
+        constants.insert("srgb_output".to_string(), value);
+        let (m, _) = process_overrides(
+            &module,
+            &info,
+            Some((naga::ShaderStage::Fragment, "fs_main")),
+            &constants,
+        )
+        .unwrap();
+        valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty())
+            .validate(&m)
+            .unwrap();
+        let resolved: Vec<_> = m
+            .overrides
+            .iter()
+            .map(|(_, o)| o.init.map(|h| m.global_expressions[h].clone()))
+            .collect();
+        assert_eq!(
+            resolved,
+            [Some(naga::Expression::Literal(naga::Literal::Bool(
+                value == 1.
+            )))],
+            "{format:?}"
+        );
+    }
+}
+
 #[test]
 fn every_actual_source_portrait_decodes_as_credited() {
     let root =

@@ -124,9 +124,47 @@ impl App {
     /// Choosing Full mirror prepares the owner and rebuilds the presented
     /// target once (Source allocates its mirror target on first use); leaving
     /// it releases both. On failure the previous owner/target are kept.
+    /// Also prepares the river mirror owner (any setting but 'none', as Source
+    /// draws renderRiverMirror with 'lights' and 'mirror') or releases it; a
+    /// failure of either puts both back.
     #[allow(dead_code, reason = "UI/settings owner entry point; see .codex-attachments/integration-notes.txt")]
     pub(super) fn set_reflections(&mut self, reflections: Reflections) -> Result<()> {
         let previous = self.reflections;
+        let old_river = match self.set_river_owner(reflections) {
+            Ok(old) => old,
+            Err(error) => {
+                self.reflections = previous;
+                return Err(error);
+            }
+        };
+        let result = self.set_mirror_owner(reflections, previous);
+        if result.is_err()
+            && let (Some(old), Some(gpu)) = (old_river, self.gpu.as_mut())
+        {
+            gpu.renderer.restore_source_river_mirror(old);
+        }
+        result
+    }
+    /// The river owner for `reflections`: Some(previous owner) when changed.
+    #[allow(dead_code, reason = "reached through the UI/settings entry point set_reflections")]
+    fn set_river_owner(&mut self, reflections: Reflections) -> Result<Option<Option<sop_render::source_river_mirror::ReadyRiver>>> {
+        if !self.options.source_atmosphere {
+            return Ok(None);
+        }
+        let Some(gpu) = self.gpu.as_mut() else { return Ok(None) };
+        let want = reflections != Reflections::None;
+        if want == gpu.renderer.source_river_mirror_installed() {
+            return Ok(None);
+        }
+        if !want {
+            return Ok(Some(gpu.renderer.deactivate_source_river_mirror()));
+        }
+        let samples = gpu.renderer.source_scene().context("river mirror needs the installed Source scene")?.sample_count();
+        let ready = self.runtime.block_on(gpu.renderer.prepare_source_river_mirror(samples)).context("Source river mirror owner")?;
+        Ok(Some(gpu.renderer.replace_source_river_mirror(ready)?))
+    }
+    #[allow(dead_code, reason = "reached through the UI/settings entry point set_reflections")]
+    fn set_mirror_owner(&mut self, reflections: Reflections, previous: ReflectionState) -> Result<()> {
         self.reflections.preference = reflections;
         self.reflections.asked = None;
         if !self.options.source_atmosphere {

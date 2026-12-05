@@ -828,7 +828,7 @@ impl World {
             }else{crate::tunnel_earth::split(std::mem::take(&mut world.mesh), &bores)?};
             drop(bores);
             if let Some(c) = capture.as_deref_mut() {
-                let mesh = world.bridge_mesh_with_source(&mut |level, part, triangle| {
+                let mut mesh = world.bridge_mesh_with_source(&mut |level, part, triangle| {
                     use crate::physics_source::{Kind, Provenance, Role};
                     let (kind, provenance) = match part {
                         crate::bridges::Part::Deck => (Kind::BridgeDeck, Provenance::BridgeDeck),
@@ -838,6 +838,8 @@ impl World {
                     Ok(())
                 })?;
                 world.structure_triangles = mesh.vertices.len() / 3;
+                // The faces above are already captured; the role is render-only.
+                crate::render_roles::mark(&mut mesh, crate::render_roles::Role::BridgeSlab)?;
                 physics::append(&mut world.mesh, mesh, true)?;
                 for kind in [
                     crate::physics_source::Kind::BridgeDeck,
@@ -1149,6 +1151,18 @@ impl World {
         }
         Ok(best.map(|(_,h)|h))
     }
+    /// Source Tiles.statueFixtures nearest declared positive deck, in source order.
+    /// A missing tile/grid is not a substitute floor for visual fixtures.
+    pub fn charles_statue_grids_ready(&self)->bool{self.tiles.len()==1&&self.levels.len()==self.tiles[0].metadata.structures.len()}
+    pub fn charles_statue_deck(&self, point:[f64;2])->Result<Option<f64>> {
+        ensure!(self.tiles.len()==1 && self.levels.len()==self.tiles[0].metadata.structures.len(),"Charles declared deck preparation pending");
+        let b=self.bounds;
+        for r in 0..=6 {for a in 0..if r==0{1}else{12} {
+            let angle=f64::from(a)*std::f64::consts::PI/6.;let x=point[0]+angle.cos()*f64::from(r);let y=point[1]+angle.sin()*f64::from(r);
+            if x<b[0]||y<b[1]||x>=b[2]||y>=b[3]{continue;}
+            for (l,s) in self.levels.iter().zip(&self.tiles[0].metadata.structures){if s.level<=0||!l.mask.at(x,y){continue;}let h=self.unmasked_level_height(l,s,x,y);if h.is_finite(){return Ok(Some(h));}}
+        }}Ok(None)
+    }
     pub fn ground(&self, x: f64, y: f64) -> f64 {
         self.ground_on(x, y, None)
     }
@@ -1391,8 +1405,9 @@ impl World {
         Some(self.unmasked_level_height(level, structure, x, y))
     }
     fn add_bridges(&mut self) -> Result<()> {
-        let mesh = self.bridge_mesh(None)?;
+        let mut mesh = self.bridge_mesh(None)?;
         self.structure_triangles = mesh.vertices.len() / 3;
+        crate::render_roles::mark(&mut mesh, crate::render_roles::Role::BridgeSlab)?;
         self.mesh.append(mesh);
         Ok(())
     }

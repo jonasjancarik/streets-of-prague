@@ -151,7 +151,7 @@ impl InstrumentTexture {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.rgba.capacity() + self.metadata_reservation
     }
-    pub fn embedded_bytes() -> usize {
+    pub const fn embedded_bytes() -> usize {
         EMBEDDED.len()
     }
     pub fn mip_extent(level: u32) -> Option<(u32, u32)> {

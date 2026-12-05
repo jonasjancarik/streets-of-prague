@@ -4,6 +4,7 @@ mod native_photo;
 mod native_photo_main;
 mod native_post_main;
 mod native_mirror_main;
+mod native_river_mirror_main;
 mod assets;
 mod audio;
 mod benchmark;
@@ -65,6 +66,8 @@ mod native_startup_stock;
 mod native_startup_stock_main;
 mod native_start_screen;
 mod native_start_screen_main;
+mod native_start_place;
+mod native_start_place_main;
 mod native_character;
 mod native_character_main;
 mod native_character_portraits;
@@ -206,6 +209,8 @@ mod native_medical_r2;
 mod native_police_assets;
 mod native_player_air;
 mod native_player_air_main;
+mod native_charles_arches;
+mod native_charles_statues;
 mod native_police_routes;
 mod native_police_view;
 mod native_police_interact;
@@ -525,6 +530,8 @@ enum Event {
     PoliceTracksReady(Box<native_police_main::TrackCompleted>),
     PoliceAssetsReady(Result<(Arc<native_police_assets::Assets>,sop_world::streaming::TemporaryCpu),String>),
     PlayerAirAssetsReady(native_player_air_main::Completed),
+    CharlesArchesReady(native_charles_arches::Completed),
+    CharlesStatuesReady(native_charles_statues::Completed),
     Loaded(Arc<Scene>),
     LoadedMvp(
         Arc<Mvp>,
@@ -773,6 +780,8 @@ impl native_mission_fetch::PlacementQueries for native_physics_main::State {
 struct App {
     police: native_police_main::State,
     player_air:native_player_air_main::State,
+    charles_arches:native_charles_arches::State,
+    charles_statues:native_charles_statues::State,
     medical:native_medical_main::State,
     refuse:native_refuse_main::State,
     heavy_roads:native_heavy_road_main::State,
@@ -998,6 +1007,8 @@ struct App {
     reflections: native_mirror_main::ReflectionState,
     /// Source camGround for the mirror plane (smoothed ground under the view).
     mirror_ground: native_mirror_main::MirrorGround,
+    /// Source renderRiverMirror's remembered picture and cadence.
+    river_mirror: native_river_mirror_main::RiverState,
     /// Source "Lights reflect" staging failure (status only; never stops a frame).
     streak_error: Option<String>,
     sky_state: Option<sop_render::atmosphere::SourceSkyFrame>,
@@ -4986,6 +4997,9 @@ impl App {
         // Source Full mirror (wet streets): its owner is prepared with the scene
         // when chosen; every target then carries its mirror (same order on recovery).
         let prepare_mirror=self.mirror_preparation(source_atmosphere);
+        // Source RIVER_MIRROR (river models, read by the open water): its owner
+        // is prepared with the scene unless the reflections are 'none'.
+        let prepare_river=self.river_preparation(source_atmosphere);
         let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
@@ -5328,6 +5342,14 @@ impl App {
                         match renderer.prepare_source_mirror(ready.sample_count()).await {
                             Ok(mirror) => renderer.install_source_mirror(mirror)?,
                             Err(error) => tracing::warn!(%error, "Source wet-street mirror unavailable; retaining the sky reflection"),
+                        }
+                    }
+                    // The river mirror owner (its camera and attachments; the water
+                    // owns the sink). Failure keeps the water's sky and banks.
+                    if prepare_river {
+                        match renderer.prepare_source_river_mirror(ready.sample_count()).await {
+                            Ok(river) => renderer.install_source_river_mirror(river)?,
+                            Err(error) => tracing::warn!(%error, "Source river mirror unavailable; retaining the water's sky and banks"),
                         }
                     }
                     let target = renderer
@@ -5810,6 +5832,8 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
+            let packet=self.charles_arches_packet(packet)?;
+            let packet=self.charles_statues_packet(packet)?;
             let packet=self.street_lamp_packet(packet)?;
             let packet=self.land_use_packet(packet)?;
             let packet=self.mapped_fence_packet(packet)?;
@@ -5819,6 +5843,8 @@ impl App {
             // The Source canvas capture is the post-processed picture.
             let packet=self.post_packet_for(packet,extent,Some(&target))?;
             let packet=self.mirror_packet_for(packet,extent,Some(&target))?;
+            // Its own river picture for exactly this camera and drawing buffer.
+            let packet=self.river_packet_for(packet,extent,true)?;
             let packet=packet.with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 &target,
@@ -6019,6 +6045,8 @@ impl App {
         record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
         record["hatch_active"] = r.hatch_active().into();
         record["hatch_pose_ready"] = r.hatch_pose_ready().into();
+        record["charles_arches"]=self.charles_arches_status();
+        record["charles_statues"]=self.charles_statues_status();
         record["source_hatch"] = serde_json::json!({"id":r.source_hatch_id(),"binding_ready":r.source_hatch_ready(),"extra_gpu_bytes":sop_render::hatch::HATCH_INSTANCE_GPU_BYTES,"extra_cpu_invoice":sop_render::hatch::hatch_instance_cpu_bytes(),"view_bytes":self.source_hatch.as_ref().map(|_|native_source_hatch::State::bytes())});
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["game_hud"] = self.game_hud_status();
@@ -6106,6 +6134,7 @@ impl App {
             "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":(!self.options.source_atmosphere).then_some([0.38,0.55,0.72])}))});
         // (Attached after: the object above is at json! macro recursion depth.)
         status["mirror"]=self.mirror_status();
+        status["river_mirror"]=self.river_status();
         status["streaks"]=self.streak_status();
         status
     }
@@ -6123,7 +6152,9 @@ impl App {
             // The actual prepared body (start-screen Character may replace 0).
             "choice": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.source.choice.index()),
             "body": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.source.choice.id()),
-            "outfit": 0,
+            // The colourway actually prepared (Source dresses the player with
+            // avatarDyes.outfit(body, Walker look); -1 = the original clothes).
+            "outfit": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.appearance.outfit),
         })
     }
     fn crowd_status(&self) -> serde_json::Value {
@@ -6510,7 +6541,10 @@ impl App {
         // Source start screen: the keyboard and controller panel keys reach it
         // first; nothing else (play, F1/F10/F11, pause) acts underneath.
         if self.start.screen.is_open() {
-            if state == ElementState::Pressed && !repeat {
+            // Source pickStart: the start map is modal over the screen.
+            if self.start_map_up() {
+                self.start_map_key(key, state, repeat, from_pad);
+            } else if state == ElementState::Pressed && !repeat {
                 use sop_app::mvp::StartScreenAction as A;
                 if key == KeyCode::Escape && self.start.screen.phase() == sop_app::start::Phase::Starting {
                     // As before the screen: Escape while the game prepares quits.
@@ -6852,6 +6886,8 @@ impl App {
     }
     fn overhead_wheel(&mut self, delta_y: f64) -> Result<bool, native_overhead_zoom::Error> {
         if !delta_y.is_finite() { return Err(native_overhead_zoom::Error::Input); }
+        // The start screen's map zooms with the wheel, as the satnav map does.
+        if self.start_map_up() {if delta_y!=0.{self.start_map_action(if delta_y<0.{native_navigation_map::Action::ZoomIn}else{native_navigation_map::Action::ZoomOut}).map_err(|_|native_overhead_zoom::Error::Input)?;}return Ok(true);}
         if !self.overhead_input_available() { return Ok(false); }
         if self.navigation_map.active(){if delta_y!=0.{self.map_action(if delta_y<0.{native_navigation_map::Action::ZoomIn}else{native_navigation_map::Action::ZoomOut}).map_err(|_|native_overhead_zoom::Error::Input)?;}return Ok(true);}
         self.pad.keyboard_used();
@@ -7076,6 +7112,8 @@ impl App {
         self.update_satnav(0.);
         self.refresh_navigation_line();
         if let Err(error)=self.refresh_navigation_map(){tracing::debug!(%error,"map picture is preparing");}
+        if let Err(error)=self.prepare_charles_arches(){self.charles_arches.error=Some(format!("{error:#}"));}
+        if let Err(error)=self.prepare_charles_statues(){self.charles_statues.error=Some(format!("{error:#}"));}
         self.prepare_source_footfall();self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();self.prepare_player_air();self.prepare_police_air();self.prepare_police_tracks();
         if let Err(error)=self.prepare_heavy_roads(){self.heavy_roads.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_medical(){self.medical.error=Some(format!("{error:#}"));}
@@ -7662,7 +7700,12 @@ impl App {
         if self.options.boats&&let Err(e)=self.boats.picture(&mut gpu.renderer,self.camera.unwrap(),render_detail){self.boats.gpu_error=Some(format!("{e:#}"));}
         if self.options.funiculars&&let Err(e)=self.funicular.picture(&mut gpu.renderer,&world,self.progress.clock.t,self.camera.unwrap(),render_detail){self.funicular.gpu_error=Some(format!("{e:#}"));}
         let c = &g.car;
-        if self.start.screen.is_open() {
+        if self.start.screen.is_open() && self.start.place.map_up() {
+            // Source startmap.ts over the screen: the map picture is drawn by
+            // the existing navigation-map pass; these are its words and keys.
+            let rows = native_start_place_main::map_rows(&mut self.start.place, &self.navigation_map, self.pause_menu.status().language, self.pad.using_pad());
+            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+        } else if self.start.screen.is_open() {
             let ready = self.mvp.is_some() && self.started.is_some();
             let rows = self.start.screen.rows(ready);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
@@ -8289,7 +8332,7 @@ impl App {
         }
         if let Command::Map{action}=command{let error=self.map_action(action).err().map(|e|format!("{e:#}"));let mut value=self.execute_command(Command::Status,event_loop);if let Some(error)=error{value["error"]=error.into();}return value;}
         if let Command::MapPointer{x,y}=command{let result=self.map_pointer(x,y);let mut value=self.execute_command(Command::Status,event_loop);match result{Ok(accepted)=>value["map_pointer_accepted"]=accepted.into(),Err(error)=>value["error"]=format!("{error:#}").into()}return value;}
-        if self.navigation_map.active()&&!matches!(command,Command::Status|Command::Metrics|Command::Surface{..}|Command::Capture{..}|Command::Wheel{..}|Command::GpuDestroy|Command::Step{..}|Command::Save{..}){return serde_json::json!({"error":"Close the map to resume gameplay"});}
+        if self.navigation_map.active()&&!matches!(command,Command::Status|Command::Metrics|Command::Surface{..}|Command::Capture{..}|Command::Wheel{..}|Command::GpuDestroy|Command::Step{..}|Command::Save{..}|Command::StartScreen{..}){return serde_json::json!({"error":"Close the map to resume gameplay"});}
         if let Command::Photo {action} = command {
             let error=self.photo_action(action).err().map(|e|format!("{e:#}"));
             self.photo_error=error.clone();
@@ -9025,6 +9068,8 @@ impl ApplicationHandler<Event> for App {
             Event::FirePrepared(done)=>{self.fire.complete(*done,self.scene_epoch);if let Some(window)=&self.window{window.request_redraw();}},
             Event::PoliceTracksReady(done)=>{self.police.complete_tracks(*done,self.streaming.as_ref());if let Some(window)=&self.window{window.request_redraw();}},
             Event::PoliceAssetsReady(result)=>{self.police.complete(result);if let Some(window)=&self.window{window.request_redraw();}}
+            Event::CharlesArchesReady(done)=>{self.complete_charles_arches(done);},
+            Event::CharlesStatuesReady(done)=>{self.complete_charles_statues(done);},
             Event::PlayerAirAssetsReady(done)=>{self.player_air.complete(done,self.streaming.as_ref());if let Some(window)=&self.window{window.request_redraw();}}
             Event::MissionSightsReady(result)=>{match result {Ok(sights)=>self.mission_sights=Some(sights),Err(error)=>self.mission_sights_error=Some(error)}}
             Event::SharedBikesPrepared(result)=>{
@@ -9162,6 +9207,14 @@ impl ApplicationHandler<Event> for App {
                         }
                     }
                     let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target));
+                    // Source randomStart: where the loader seeded this map (same pure draw).
+                    let at = match at {
+                        None if resume.is_none() => match self.start.place.resolve_random(mvp.world.index.bbox_wgs84) {
+                            Ok(random) => random,
+                            Err(error) => { self.start.place.error = Some(format!("{error:#}")); None }
+                        },
+                        at => at,
+                    };
                     if let Some(at) = at {
                         self.game.walker.x = at[0];
                         self.game.walker.y = at[1];
@@ -9975,7 +10028,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -10408,6 +10461,24 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let resume_input = options.resume.clone().zip(options.save_dir.clone());
     let standing_request=if streamed&&options.source_atmosphere{sop_world::standing_trees::Request::Requested}else{sop_world::standing_trees::Request::Unrequested};
     let start = startup_position(&options.at, None).unwrap_or([2.7, -184.]);
+    // Source start screen on ordinary interactive launches; harnesses keep
+    // their direct start unless they opt in with --start-screen on.
+    let start_screen_wanted = native_start_screen::wanted(&options.start_screen, native_start_screen::Launch {
+        scripted: options.scripted,
+        test_api: options.test_port.is_some(),
+        frames: options.frames > 0,
+        capture: options.capture.is_some(),
+        benchmark: options.benchmark.is_some(),
+        metrics: options.metrics_out.is_some(),
+        lifecycle: options.lifecycle_smoke,
+        foundation: options.foundation,
+        resume: options.resume.is_some(),
+    }).map_err(anyhow::Error::msg)?;
+    // Source main.ts randomStart: one draw per launch from process entropy
+    // (never a game stream), only where the start screen can offer places.
+    let place_entropy = (start_screen_wanted && streamed && !foundation).then(native_start_place::draw_entropy);
+    // Without a link the map loads round this launch's random street, as Source does.
+    let random_seed = place_entropy.filter(|_| options.at.is_empty());
     runtime.spawn(async move {
         let result: Result<Event> = async {
             if foundation {
@@ -10427,7 +10498,14 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                 } else {
                     None
                 };
-                let start = startup_position(&start, resume.as_ref().map(|r| r.target)).unwrap_or(start);
+                let start = match (&resume, random_seed) {
+                    // The same pure draw the App resolves at LoadedMvp.
+                    (None, Some(entropy)) => {
+                        let index = sop_world::MapIndex::decode(&assets.read("index.json").await?)?;
+                        native_start_place::random_local(index.bbox_wgs84, entropy)?.map_or(start, |(_, at)| at)
+                    }
+                    _ => startup_position(&start, resume.as_ref().map(|r| r.target)).unwrap_or(start),
+                };
                 let (mvp, seed) = if streamed {
                     let (mvp, seed) = native_physics_io::load_seed(
                         &assets,
@@ -10601,6 +10679,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let mut app = App {
         police:Default::default(),
         player_air:Default::default(),
+        charles_arches:Default::default(),
+        charles_statues:Default::default(),
         medical:Default::default(),
         refuse:Default::default(),
         heavy_roads:Default::default(),
@@ -10810,6 +10890,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         post: post_state,
         reflections: reflection_state,
         mirror_ground: Default::default(),
+        river_mirror: Default::default(),
         streak_error: None,
         sky_state: None,
         sky_encoded: None,
@@ -10849,22 +10930,13 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     }
     // Source post.ts reads motionBlur once at start; the owner gets it before play.
     app.apply_motion_blur();
-    // Source start screen on ordinary interactive launches; harnesses keep
-    // their direct start unless they opt in with --start-screen on.
-    let launch = native_start_screen::Launch {
-        scripted: app.options.scripted,
-        test_api: app.options.test_port.is_some(),
-        frames: app.options.frames > 0,
-        capture: app.options.capture.is_some(),
-        benchmark: app.options.benchmark.is_some(),
-        metrics: app.options.metrics_out.is_some(),
-        lifecycle: app.options.lifecycle_smoke,
-        foundation: app.options.foundation,
-        resume: app.options.resume.is_some(),
-    };
     // Source savedCharacter() and this launch's `anyone` (never the game stream).
     app.character_launch();
-    if native_start_screen::wanted(&app.options.start_screen, launch).map_err(anyhow::Error::msg)? {
+    // Source Place: this launch's random-street draw (decided above, before the
+    // loader) and the link (native --at, map metres).
+    let link = <[f64; 2]>::try_from(app.options.at.as_slice()).ok();
+    app.start.place.launch(place_entropy, link);
+    if start_screen_wanted {
         app.open_start_screen().context("start screen")?;
     }
     if app.options.stream && app.options.traffic && app.options.crowd {

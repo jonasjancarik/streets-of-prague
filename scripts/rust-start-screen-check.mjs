@@ -6,9 +6,13 @@
 // (src/characters.ts): the picker's Esc/pick/take, the stored exact AVATARS
 // name, the actual body prepared and installed on the player before play,
 // kept for the next launch, then Random (key removed). Picker pictures: the
-// fourteen authored heads and the focused one's large portrait on the native
-// HUD within the exact 6,362,496 B GPU invoice, latest preview wins, released
-// with the screen, never allocated when the picker stays closed.
+// fourteen authored heads and the focused one's large portrait within the
+// exact 6,362,496 B GPU invoice, actually submitted by the pass presenting the
+// window (Source HDR display or legacy HUD), latest preview wins, released
+// with the screen, never allocated when the picker stays closed. Place
+// (startscreen.ts/startmap.ts/main.ts STARTS): the launch loads at its random
+// street; the new game picks a spot on the map with the panel keys, the held
+// unpublished start moves there, and the game begins at that spot's kerb.
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -22,12 +26,35 @@ const LOOKS = {
   'male-adult-04': {en: 'Black jacket over a hoodie', cs: 'Černá bunda přes mikinu'},
   'female-adult-08': {en: 'Olive T-shirt and jeans', cs: 'Olivové tričko a džíny'},
 };
+// Source rocketbox.ts dresses the player with avatarDyes.outfit(body, Walker
+// look people.ts): actual src/avatarDyes.ts under node, in AVATARS order.
+const SELF_OUTFIT = Object.fromEntries([
+  'female-adult-01', 'female-adult-03', 'female-adult-05', 'female-adult-08', 'female-adult-11',
+  'female-adult-14', 'business-female-02', 'male-adult-01', 'male-adult-04', 'male-adult-07',
+  'male-adult-10', 'male-adult-13', 'male-adult-17', 'business-male-03',
+].map((id, i) => [id, [0, 1, 1, 4, 0, 1, 0, 2, 1, 0, 0, 0, 1, 0][i]]));
+// The player's prepared body wears Source's colourway for it (no look editor
+// or appearance key exists in Source; every view draws this one dye).
+const dressed = (s, label) => {
+  const body = s.detailed_avatar.body;
+  assert(body in SELF_OUTFIT, `${label}: unknown body ${body}`);
+  assert.equal(s.detailed_avatar.outfit, SELF_OUTFIT[body], `${label}: ${body} is not in its Source colourway`);
+  return {body, outfit: s.detailed_avatar.outfit};
+};
 const PICKER = {en: {title: 'Who do you want to be?', random: 'Random'}, cs: {title: 'Za koho chcete hrát?', random: 'Náhodná'}};
 const LABELS = {
   en: {go: 'Continue', fresh: 'New game', start: 'Start new game', saved: 'Saved game', night: 'Night', cloudy: 'Cloudy'},
   cs: {go: 'Pokračovat', fresh: 'Nová hra', start: 'Začít novou hru', saved: 'Uložená hra', night: 'Noc', cloudy: 'Oblačno'},
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Source main.ts STARTS names and the Place / startmap.ts strings (cs.ts).
+const STARTS = ['Újezd', 'Malostranské náměstí', 'Pařížská', 'Masarykovo nábřeží', 'Václavské náměstí',
+  'Karlovo náměstí', 'Náměstí Míru', 'Anděl', 'Letenské náměstí', 'Náměstí Jiřího z Poděbrad'];
+const PLACE = {
+  en: {random: 'Random street', title: 'Where do you want to start?'},
+  cs: {random: 'Náhodná ulice', title: 'Kde chcete začít?'},
+};
+const near = (a, b, m) => !!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1]) <= m;
 
 export async function checkStartScreen({call, start, stop, out, profile, exited}) {
   assert(existsSync(autoPath(profile)), 'the exit save wrote no Source auto slot');
@@ -93,10 +120,35 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
         assert.equal(p.invoice.gpu_bytes, 6362496);
         assert(p.tile >= 40, `${label}: heads ${p.tile}px are not readable`);
         assert(p.quads > 14 && p.quads <= 128 && p.renderer.quads === p.quads, `${label}: quads ${p.quads}`);
-        return {s, shown};
+        return {s: await onScreen(label), shown};
       }
       assert(Date.now() < until, `${label}: portraits timeout ${JSON.stringify(p)}`);
       await sleep(50);
+    }
+  }
+  // Uploaded is not visible: the pass that presents this window (the Source
+  // HDR display pass, or the legacy HUD pass) must keep SUBMITTING the poster,
+  // through a pipeline for its own attachment format, never refused.
+  async function onScreen(label) {
+    let s = await call({op: 'status'});
+    const first = s.start_screen.portraits;
+    assert(first.output === 'source' || first.output === 'hud', `${label}: output ${first.output}`);
+    const key = first.output === 'source' ? 'drawn_source' : 'drawn_hud';
+    const until = Date.now() + 15000;
+    for (;;) {
+      const p = s.start_screen.portraits, r = p.renderer;
+      assert(s.start_screen.screen.picker, `${label}: picker closed`);
+      assert.equal(r.refused_format, 0, `${label}: portraits refused by an output format`);
+      assert(r.pipelines >= 2 && r.pipelines <= 3, `${label}: portrait pipelines ${r.pipelines}`);
+      if (r[key] >= first.renderer[key] + 3) {
+        if (p.output === 'source') {
+          assert(['Bgra8Unorm', 'Rgba8Unorm'].includes(r.last_format), `${label}: Source output ${r.last_format}`);
+        }
+        return s;
+      }
+      assert(Date.now() < until, `${label}: portraits uploaded but not drawn on the ${p.output} pass ${JSON.stringify(r)}`);
+      await sleep(50);
+      s = await call({op: 'status'});
     }
   }
 
@@ -133,10 +185,20 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   s = await act('activate');
   assert(!s.start_screen.resuming);
   assert.equal(s.start_screen.screen.items[0].value, L.start);
-  for (const item of ['season', 'time', 'weather', 'view', 'character'])
+  for (const item of ['place', 'season', 'time', 'weather', 'view', 'character'])
     assert(s.start_screen.screen.items.some(i => i.item === item && i.editable), `${item} is not live`);
-  for (const item of ['place', 'graphics'])
+  for (const item of ['graphics'])
     assert(s.start_screen.screen.items.some(i => i.item === item && !i.editable), `${item} gate missing`);
+  // Source randomStart: this launch's one draw from STARTS, and the held,
+  // unpublished startup was loaded there (Continue moves it to the save).
+  {
+    const p = s.start_screen.place;
+    assert(p.offered && p.random, `no random street was drawn: ${JSON.stringify(p)}`);
+    assert(STARTS.includes(p.random.name), `random street ${p.random.name} is not a Source start`);
+    assert.equal(s.start_screen.screen.items.find(i => i.item === 'place').value, PLACE[lang].random);
+    assert(near(p.held, p.random.at, 1e-6), `the held start is not the random street: ${JSON.stringify(p)}`);
+    receipt.random_street = {name: p.random.name, at: p.random.at};
+  }
   s = await act('back');
   assert(s.start_screen.resuming && s.start_screen.selected === 'go');
   // Character: the Source picker over the start screen.
@@ -175,6 +237,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   assert(p.renderer.uploads - uploadsBefore <= 16, `re-uploaded heads: ${p.renderer.uploads - uploadsBefore}`);
   receipt.portraits = {tile: p.tile, quads: p.quads, gpu_bytes: p.invoice.gpu_bytes,
     uploads: p.renderer.uploads, upload_bytes: p.renderer.upload_bytes,
+    output: p.output, pipelines: p.renderer.pipelines, drawn_hud: p.renderer.drawn_hud,
+    drawn_source: p.renderer.drawn_source, last_format: p.renderer.last_format,
     max_frame_upload_bytes: p.invoice.max_frame_upload_bytes,
     capture_samples: (await shot('start-screen-picker')).capture_samples ?? null};
   s = await act('activate');
@@ -197,7 +261,11 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   assert.deepEqual({clock: s.progress.clock, elapsed: s.game.elapsed}, frozen, 'dressing advanced the clock');
   assert.equal(s.detailed_avatar.body, target);
   assert(s.detailed_avatar.gpu_ready, 'the new body is not on the renderer');
-  receipt.character = {target, cpu_bytes: s.detailed_avatar.cpu_bytes, texture_gpu_bytes: s.detailed_avatar.texture_gpu_bytes, swaps: s.start_screen.character.swaps};
+  // Dressed in the colourway Source gives the player for this body (non-zero
+  // for both bodies used here, so the old outfit-0 preparation fails).
+  dressed(s, 'picker install');
+  receipt.character = {target, cpu_bytes: s.detailed_avatar.cpu_bytes, texture_gpu_bytes: s.detailed_avatar.texture_gpu_bytes, swaps: s.start_screen.character.swaps,
+    outfit: s.detailed_avatar.outfit, source_outfit: SELF_OUTFIT[target]};
   s = await select(s, 'go');
   receipt.continue_capture = (await shot('start-screen-continue')).capture_samples ?? null;
   assert.equal(readFileSync(autoPath(profile), 'utf8'), autoBefore, 'the held start screen wrote the auto slot');
@@ -211,6 +279,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   for (const field of ['clock', 'money', 'health', 'season'])
     assert.equal(s.progress[field], exited.progress[field], `Continue ${field}`);
   assert.equal(s.detailed_avatar.body, target, 'the continued game is not in the chosen body');
+  dressed(s, 'continue');
   // The screen closed: its pictures were released (GPU set dropped, nothing
   // held for upload); any late worker's credit returns when its result drops.
   {
@@ -255,6 +324,72 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   s = await act('down');
   s = await act('activate');
   assert(!s.start_screen.resuming);
+  // Place (startscreen.ts / startmap.ts pickStart): the map over the held
+  // screen; Esc changes nothing; then a spot picked with the same keys a
+  // keyboard or controller sends, named from the real map, and the held,
+  // unpublished startup re-aimed there before the press.
+  const random = s.start_screen.place.random;
+  assert(random && STARTS.includes(random.name), 'no random street was drawn');
+  assert(near(s.start_screen.place.held, random.at, 1e-6), 'the new game is not held at the random street');
+  async function map(state, label) {
+    const until = Date.now() + 30000;
+    for (;;) {
+      const s = await call({op: 'status'});
+      const p = s.start_screen.place;
+      assert(s.start_screen.holds && s.game.paused, `${label}: the start screen lost the pause`);
+      assert.equal(p.error, null, `${label}: ${p.error}`);
+      if (p.map === state && (state !== 'open' || s.navigation_map.active)) return s;
+      assert(Date.now() < until, `${label}: map ${JSON.stringify(p)}`);
+      await sleep(50);
+    }
+  }
+  s = await select(s, 'place');
+  s = await act('activate');
+  s = await map('open', 'map-open');
+  assert(s.navigation_map.render?.visible !== false, 'the start map picture is not drawn');
+  assert.equal(s.satnav.goal ?? null, null, 'the start map set a satnav goal');
+  s = await act('back');
+  s = await map('closed', 'map-esc');
+  assert(!s.navigation_map.active, 'Esc left the map open');
+  assert.equal(s.start_screen.place.place, 'random', 'Esc changed the place');
+  assert.equal(s.start_screen.place.retargets, 0, 'Esc moved the held start');
+  s = await act('activate');
+  s = await map('open', 'map-reopen');
+  for (let i = 0; i < 3; i++) {
+    s = await call({op: 'map', action: 'zoom_in'});
+    assert(!s.error, s.error);
+  }
+  // Three steps north stay on the route's small map from either of its starts;
+  // the pick follows the middle of the map (Enter would pick it too).
+  for (let i = 0; i < 3; i++) s = await act('up');
+  {
+    const until = Date.now() + 45000;
+    while (!s.start_screen.place.map_view?.selected || s.start_screen.place.map_view.pending) {
+      assert(Date.now() < until, `pick name readiness ${JSON.stringify(s.start_screen.place)}`);
+      assert.notEqual(s.start_screen.place.map_view?.note, 'outside', 'the pick fell outside Prague');
+      await sleep(50);
+      s = await call({op: 'status'});
+    }
+  }
+  const picked = s.start_screen.place.map_view.selected;
+  assert(!near(picked.point, random.at, 450), 'the pick did not leave the random street');
+  receipt.map_capture = (await shot('start-screen-map')).capture_samples ?? null;
+  s = await act('activate'); // Source "Start here"
+  s = await map('closed', 'map-start-here');
+  assert(!s.navigation_map.active && (s.satnav.goal ?? null) === null, 'Start here used the satnav');
+  assert.equal(s.start_screen.place.place, 'map');
+  assert.equal(s.start_screen.place.spot.name, picked.name);
+  assert.equal(s.start_screen.screen.items.find(i => i.item === 'place').value, picked.name);
+  {
+    const until = Date.now() + 10000;
+    while (!near(s.start_screen.place.held, picked.point, 1e-6)) {
+      assert(Date.now() < until, `the held start did not move: ${JSON.stringify(s.start_screen.place)}`);
+      await sleep(50);
+      s = await call({op: 'status'});
+    }
+  }
+  assert(s.start_screen.place.settled && s.start_screen.place.retargets === 1);
+  assert(s.restoring && s.start_screen.holds, 'the re-aimed start published under the screen');
   s = await select(s, 'time');
   for (let i = 0; i < 4; i++) s = await act('right');
   assert.equal(s.start_screen.screen.items.find(i => i.item === 'time').value, L.night);
@@ -281,6 +416,17 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   assert.equal(readFileSync(viewPath(profile), 'utf8'), 'overhead', 'the start View was not kept for next time');
   assert.equal(s.detailed_avatar.body, s.start_screen.character.wanted, 'someone new: this launch\'s body');
   assert(s.start_screen.character.settled);
+  receipt.new_game_dressed = dressed(s, 'new game (Random)');
+  // The game began at the picked spot (Source standAtStart: the nearest
+  // street's kerb, on actual loaded ground), not at the random street.
+  {
+    const at = [s.game.walker.x, s.game.walker.y];
+    assert(near(at, picked.point, 200), `walker ${at} is not at the picked spot ${picked.point}`);
+    assert(!near(at, random.at, 250), 'the new game began at the random street');
+    assert(s.ground_ready, 'no actual ground under the start');
+    receipt.place = {random: random.name, spot: picked.name, spot_point: picked.point, walker: at,
+      from_spot: Math.hypot(at[0] - picked.point[0], at[1] - picked.point[1])};
+  }
   receipt.new_game = {seconds, weather: s.progress.weather.kind, view: s.game.view,
     capture_samples: (await shot('start-screen-new-game-overhead')).capture_samples ?? null};
   await stop();
