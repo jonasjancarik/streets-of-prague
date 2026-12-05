@@ -303,6 +303,7 @@ impl Drop for State {
     }
 }
 impl State {
+    pub fn asset_base(&self)->&str{&self.base}
     pub(crate) fn density_error(&self)->Option<&String>{self.density_error.as_ref()}
     pub async fn load(
         base: String,

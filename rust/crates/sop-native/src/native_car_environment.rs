@@ -20,6 +20,13 @@ pub const ORIGINAL_HATCH: u64 = u64::MAX;
 /// Source reads at most this much of districts.json (the close-facade
 /// caption reader uses the same cap).
 pub const DISTRICT_BYTES: usize = 1024 * 1024;
+pub const SOURCE_COLD_BYTES:usize=32*1024*1024;
+const STAGE_ERROR_BYTES:usize=4096;
+// Bounded raw current/growth +16x JSON +final districts/cache and the
+// actual owner/channel/transport metadata allowance, before allocation.
+pub const SOURCE_COLD_FIXED:usize=18*DISTRICT_BYTES+env::MAX_DISTRICT_BYTES
+    +AreaCache::capacity_bytes(env::AREA_CAPACITY)+2*size_of::<CarAreas>()+64*1024;
+const _:()=assert!(SOURCE_COLD_FIXED<SOURCE_COLD_BYTES);
 
 pub struct CarAreas {
     cache: AreaCache,
@@ -27,12 +34,14 @@ pub struct CarAreas {
     centre: [f64; 2],
     centred: bool,
     pending: Option<mpsc::Receiver<Result<Option<Districts>>>>,
+    pending_result:Option<Result<Option<Districts>>>,
     /// None: not asked yet; Some(false): the area has no districts.json.
     present: Option<bool>,
     error: Option<String>,
     /// The last per-picture staging failure (the picture keeps the previous frame).
     stage_error: Option<String>,
     parking_memory:Option<sop_world::streaming::TemporaryCpu>,
+    source_memory:Option<sop_world::streaming::TemporaryCpu>,funding_wait:bool,stage_error_refused:bool,
 }
 #[derive(serde::Deserialize)]
 struct Row {
@@ -62,18 +71,34 @@ pub fn decode(raw: &[u8]) -> Result<Districts> {
     )
 }
 impl CarAreas {
-    pub fn new() -> Result<Self> {
-        Ok(Self {
-            cache: AreaCache::new()?,
+    pub fn deferred()->Self{
+        Self {
+            cache: AreaCache::deferred(),
             districts: Districts::default(),
             centre: [0., 0.],
             centred: false,
-            pending: None,
+            pending: None,pending_result:None,
             present: None,
             error: None,
             stage_error: None,
-            parking_memory:None,
-        })
+            parking_memory:None,source_memory:None,funding_wait:false,stage_error_refused:false,
+        }
+    }
+    pub fn new()->Result<Self>{let mut state=Self::deferred();state.cache=AreaCache::new()?;Ok(state)}
+    /// Called only with this Source scene's actual Cache, before allocating
+    /// its initial cache or cloning/reading the district request. Refusal leaves
+    /// the deferred owner untouched and the caller retries the same load path.
+    pub fn prepare_source<T>(&mut self,cache:&sop_world::streaming::Cache<T>,url_bytes:usize)->Result<bool>{
+        if let Some(memory)=&self.source_memory{anyhow::ensure!(cache.owns_temporary_cpu(memory),"foreign Source car areas Cache");return Ok(true);}
+        anyhow::ensure!(url_bytes.checked_mul(4).and_then(|n|n.checked_add(SOURCE_COLD_FIXED)).is_some_and(|n|n<=SOURCE_COLD_BYTES),"Source district cold input invoice");
+        let Some(memory)=cache.reserve_temporary_cpu(SOURCE_COLD_BYTES)else{self.funding_wait=true;return Ok(false);};
+        self.cache.reserve_capacity(env::AREA_CAPACITY)?;self.source_memory=Some(memory);self.funding_wait=false;Ok(true)
+    }
+    fn settle_source_memory(&mut self){
+        if self.pending.is_some()||self.present.is_none(){return;}
+        let cache=if self.parking_memory.is_some(){self.cache.retained_bytes()}else{0};
+        let bytes=self.retained_bytes()-cache+2*STAGE_ERROR_BYTES-self.stage_error.as_ref().map_or(0,String::capacity);
+        if let Some(memory)=self.source_memory.as_mut()&&memory.shrink_to(bytes).is_err(){self.stage_error_refused=true;}
     }
     /// main.ts `setCentre`: the Old Town Square in this map's projection.
     pub fn set_centre(&mut self, index: &sop_world::MapIndex) -> Result<()> {
@@ -85,47 +110,68 @@ impl CarAreas {
     /// One actual loader request; the App supplies its existing async transport.
     /// A second request is refused while the same result is pending or installed.
     pub fn begin_load(&mut self) -> Option<mpsc::Sender<Result<Option<Districts>>>> {
-        if self.present.is_some() || self.pending.is_some() { return None; }
+        if self.present.is_some() || self.pending.is_some() || self.pending_result.is_some() { return None; }
         let (send, receive)=mpsc::channel();
         self.pending=Some(receive);
         Some(send)
     }
-    pub fn set_stage_error(&mut self, error:Option<String>) { self.stage_error=error; }
-    fn poll(&mut self) {
-        let Some(r) = &self.pending else { return };
-        match r.try_recv() {
-            Ok(Ok(Some(d))) => {
-                self.districts = d;
-                self.present = Some(true);
-                self.pending = None;
-            }
-            Ok(Ok(None)) => {
-                self.present = Some(false);
-                self.pending = None;
-            }
-            Ok(Err(e)) => {
-                // Source: a failed fetch leaves the list empty (no titles,
-                // no districts); the cars mirror country/river.
-                self.error = Some(format!("{e:#}"));
-                self.present = Some(false);
-                self.pending = None;
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.error = Some("district reader stopped".into());
-                self.present = Some(false);
-                self.pending = None;
+    pub fn record_stage(&mut self,result:Result<()>){
+        let Err(error)=result else{self.stage_error=None;self.stage_error_refused=false;return;};
+        if self.source_memory.is_none(){self.stage_error=Some(format!("{error:#}"));return;}
+        // Both prior and new bounded buffers were prepaid before this format.
+        let mut next=String::new();
+        if next.try_reserve_exact(STAGE_ERROR_BYTES).is_err(){self.stage_error_refused=true;return;}
+        let mut writer=StageWriter{value:&mut next};
+        if std::fmt::write(&mut writer,format_args!("{error:#}")).is_err(){self.stage_error_refused=true;return;}
+        self.stage_error=Some(next);self.stage_error_refused=false;
+    }
+    /// Same Source load result without a thread channel when an existing
+    /// owned async constructor already awaits the transport itself.
+    #[cfg(target_arch="wasm32")]
+    pub fn install_loaded(&mut self,result:Result<Option<Districts>>)->Result<()>{
+        anyhow::ensure!(self.present.is_none()&&self.pending.is_none()&&self.pending_result.is_none(),"one Source district publication");
+        self.accept_loaded(result);Ok(())
+    }
+    fn accept_loaded(&mut self,result:Result<Option<Districts>>){
+        match result{
+            Ok(Some(d))=>{self.districts=d;self.present=Some(true);}
+            Ok(None)=>self.present=Some(false),
+            Err(e)=>{
+                // Source failed fetch leaves no district titles; the exact
+                // error stays visible and cars classify country/river.
+                self.error=Some(format!("{e:#}"));self.present=Some(false);
             }
         }
+        self.pending=None;self.settle_source_memory();
     }
+    fn poll(&mut self) {
+        let Some(r)=&self.pending else{return;};
+        if self.pending_result.is_none(){
+            match r.try_recv(){
+                Ok(result)=>self.pending_result=Some(result),
+                Err(mpsc::TryRecvError::Empty)=>return,
+                Err(mpsc::TryRecvError::Disconnected)=>{self.accept_loaded(Err(anyhow::anyhow!("district reader stopped")));return;}
+            }
+        }
+        // A result does not itself prove the worker dropped its String/channel
+        // owners. Wait for sender disconnection, then retire the receiver before
+        // shrinking the SAME cold loan to the installed table and metadata.
+        match r.try_recv(){
+            Err(mpsc::TryRecvError::Disconnected)=>{let result=self.pending_result.take().expect("district result checked");self.accept_loaded(result);}
+            Err(mpsc::TryRecvError::Empty)=>{},
+            Ok(_)=>self.pending_result=Some(Err(anyhow::anyhow!("district reader published more than once"))),
+        }
+    }
+    /// Drain the owned load even while world/camera preparation is held.
+    pub fn poll_loaded(&mut self){self.poll();}
     /// Start of one picture's lookups.
     pub fn prepare_parked<T>(&mut self,cache:&sop_world::streaming::Cache<T>,cars:usize)->Result<bool>{
         let count=cars.checked_add(env::AREA_CAPACITY).context("actual car area census overflow")?;
         if count<=self.cache.capacity(){return Ok(true);}
         let Some(memory)=cache.reserve_temporary_cpu(AreaCache::capacity_bytes(count)+64)else{return Ok(false);};
-        self.cache.reserve_capacity(count)?;self.parking_memory=Some(memory);Ok(true)
+        self.cache.reserve_capacity(count)?;self.parking_memory=Some(memory);self.settle_source_memory();Ok(true)
     }
-    pub fn reset_scene(&mut self){self.cache.reset_scene();self.stage_error=None;}
+    pub fn reset_scene(&mut self){self.cache.reset_scene();self.stage_error=None;self.stage_error_refused=false;}
     pub fn begin(&mut self) {
         self.poll();
         self.cache.begin();
@@ -149,6 +195,7 @@ impl CarAreas {
         size_of::<Self>() - size_of::<AreaCache>() - size_of::<Districts>()
             + self.cache.retained_bytes()
             + self.districts.retained_bytes()
+            +self.error.as_ref().map_or(0,String::capacity)+self.stage_error.as_ref().map_or(0,String::capacity)
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({
@@ -159,8 +206,37 @@ impl CarAreas {
             "stage_error": self.stage_error,
             "areas": self.cache.stats(),
             "original_hatch": self.cache.kind_of(ORIGINAL_HATCH).map(|k| env::KINDS[k as usize]),
-            "cpu_bytes": self.retained_bytes(),
+            "cpu_bytes": self.retained_bytes(),"source_cpu_credit":self.source_memory.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes),"funding_wait":self.funding_wait,"stage_error_refused":self.stage_error_refused,
         })
     }
 }
 
+
+struct StageWriter<'a>{value:&'a mut String}
+impl std::fmt::Write for StageWriter<'_>{fn write_str(&mut self,text:&str)->std::fmt::Result{if self.value.len().saturating_add(text.len())>STAGE_ERROR_BYTES{return Err(std::fmt::Error);}self.value.push_str(text);Ok(())}}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn source_car_areas_credit_retry_and_result_ownership(){
+        use sop_world::streaming::{Budget,Cache};
+        let cache=Cache::<()>::new(Budget{cpu_bytes:SOURCE_COLD_BYTES,..Default::default()});
+        let blocker=cache.reserve_temporary_cpu(1).unwrap();
+        let mut areas=CarAreas::deferred();
+        assert!(!areas.prepare_source(&cache,32).unwrap());
+        assert_eq!(areas.cache.capacity(),0);assert!(areas.pending.is_none()&&areas.present.is_none());
+        drop(blocker);assert!(areas.prepare_source(&cache,32).unwrap());
+        assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES);
+        let foreign=Cache::<()>::new(Default::default());assert!(areas.prepare_source(&foreign,32).is_err());
+        let send=areas.begin_load().unwrap();assert!(send.send(Err(anyhow::anyhow!("actual district read failed"))).is_ok());
+        areas.begin();assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES,"result alone cannot release a still-owned worker");drop(send);
+        areas.begin();assert!(areas.pending.is_none());assert_eq!(areas.present,Some(false));
+        let paid=areas.source_memory.as_ref().unwrap().bytes();assert_eq!(paid,areas.retained_bytes()+2*STAGE_ERROR_BYTES);
+        areas.record_stage(Err(anyhow::anyhow!("same renderer refused")));assert_eq!(areas.stage_error.as_deref(),Some("same renderer refused"));
+        areas.record_stage(Err(anyhow::anyhow!("{}","x".repeat(STAGE_ERROR_BYTES+1))));
+        assert!(areas.stage_error_refused);assert_eq!(areas.stage_error.as_deref(),Some("same renderer refused"));
+        assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),paid);areas.reset_scene();assert!(areas.source_memory.is_some());
+        drop(areas);assert_eq!(cache.cpu_headroom(),SOURCE_COLD_BYTES);
+    }
+}

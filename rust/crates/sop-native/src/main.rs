@@ -7350,6 +7350,7 @@ impl App {
         // before refreshing all retained draw packets. Keep the last presented
         // surface until this complete extraction reaches its publication point.
         self.presentation_frame_ready = false;
+        match self.prepare_car_areas(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{tracing::warn!(%error,"car area Source preparation held");return;}}
         // A CPU view survives recovery; its prior-device base packet does not.
         // Only the final successful static update may republish this input.
         self.street_lamps.input = None;
@@ -9600,7 +9601,7 @@ impl ApplicationHandler<Event> for App {
                 {
                     tracing::warn!(%error, "car environment centre unavailable");
                 }
-                self.car_areas.load(&self.runtime, &self.options.data);
+                if let Err(error)=self.prepare_car_areas(){tracing::warn!(%error,"car area Source preparation refused");}
                 // Initial progress was seeded before async loading. Bind only
                 // the real paid catalogue now, without replaying that seed.
                 if let Some(runtime)=self.missions.as_mut()&&let Some(done)=runtime.ambulance_done(){
@@ -11023,6 +11024,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let rapier_r2 = options.rapier_r2;
     let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;
     let lamp_shadows=native_lamp_shadows::State::new(options.stream&&options.source_atmosphere)?;
+    let car_areas=if options.stream{native_car_environment_main::CarAreas::deferred()}else{native_car_environment_main::CarAreas::new()?};
     let mut app = App {
         police:Default::default(),
         player_air:Default::default(),
@@ -11150,7 +11152,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         controlled_view: Default::default(),
         source_hatch:None,
         foreground_bodies: None,
-        car_areas: native_car_environment_main::CarAreas::new()?,
+        car_areas,
         original_hatch_pose: None,
         city_ids: None,
         near_traffic_source: None,

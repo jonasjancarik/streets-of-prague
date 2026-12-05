@@ -5,8 +5,10 @@ pub use crate::native_car_environment::CarAreas;
 use crate::native_car_environment::{decode,DISTRICT_BYTES,ORIGINAL_HATCH};
 impl CarAreas {
     /// Asks once for the area's districts.json (off the frame thread).
-    pub fn load(&mut self, runtime: &tokio::runtime::Runtime, data: &str) {
-        let Some(send)=self.begin_load() else { return; };
+    pub fn load(&mut self, runtime: &tokio::runtime::Runtime, data: &str, cache:Option<&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>)->Result<bool> {
+        self.poll_loaded();
+        if let Some(cache)=cache&&!self.prepare_source(cache,data.len())?{return Ok(false);}
+        let Some(send)=self.begin_load() else { return Ok(true); };
         let data = data.to_owned();
         runtime.spawn(async move {
             let result = async {
@@ -29,8 +31,11 @@ impl CarAreas {
                 }
             }
             .await;
+            drop(data);
             let _ = send.send(result);
+            drop(send);
         });
+        Ok(true)
     }
 }
 
@@ -54,6 +59,10 @@ pub fn pack_bodies(
 }
 
 impl crate::App {
+    pub(crate) fn prepare_car_areas(&mut self)->Result<bool>{
+        if self.mvp.is_none(){return Ok(false);}
+        self.car_areas.load(&self.runtime,&self.options.data,self.streaming.as_ref().map(|s|&s.cache))
+    }
     /// What the car materials hear this picture (live and photo alike). It
     /// never fails the picture: an error is kept for status.
     pub(crate) fn refresh_car_environment(&mut self) {
@@ -62,7 +71,7 @@ impl crate::App {
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
-        let stage_error = gpu
+        let stage_result = gpu
             .renderer
             .stage_car_environment(sop_render::car_environment::EnvironmentFrame {
                 // graphics.ts wantStrips(look), from the same accepted input.
@@ -71,10 +80,8 @@ impl crate::App {
                 street_view,
                 wet: weather.wet.clamp(0., 1.) as f32,
                 snow: weather.cover.clamp(0., 1.) as f32,
-            })
-            .err()
-            .map(|e| format!("{e:#}"));
-        self.car_areas.set_stage_error(stage_error);
+            });
+        self.car_areas.record_stage(stage_result);
     }
     pub(crate) fn car_environment_status(&self) -> serde_json::Value {
         serde_json::json!({
