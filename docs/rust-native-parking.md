@@ -149,3 +149,13 @@ read/decoded limit. The nine-JSON plus bus staging quote alone is253MiB plus
 startup before the first parking read or accepted census. No budget or content
 limit is increased, and no invoice component is removed. Actual retained inputs
 and completed recipes are still checked against their same paid Cache loans.
+
+Departure source checks: the isolated coherent feature metadata chain passed
+before the latest Root reconciliation. Reconciled Core, World, App and Physics
+production declarations and Core unit declarations pass; the Render step then
+reported the unrelated SourceGlow uniform-size cast, fixed upstream by109576ee.
+The remaining combined Native/default/external declarations and actual tests are
+Root batch work. Existing runner parser/self-test passes; no departure device,
+census or performance result is claimed here. The bounded metadata set is
+128,798,579 bytes, using captured unchanged third-party dependencies and own
+coherent Source metadata only.

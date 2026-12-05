@@ -216,11 +216,8 @@ mod tests {
             p.ang,
         )
         .unwrap();
-        let support = Support {
-            height: Some(0.),
-            level: Some(0),
-            ..Default::default()
-        };
+        let mut support = Support::default();
+        assert!(support.restore_surface(car.x,car.y,0,0.));
         let parked = ParkedCar::from_prepared(&pool, &mut count, car, support, paint).unwrap();
         let id = parked.id();
         assert!(id.slot() >= 3440);
