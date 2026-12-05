@@ -365,6 +365,7 @@ mod tests {
             ("RainSnowStorage",crate::precipitation::seed_shader(false).unwrap()),
             ("RainSnowVertex",crate::precipitation::seed_shader(true).unwrap()),
         ] {
+            if family=="LandUse"{assert!(source.contains("@location(6) lay:f32"));assert!(source.contains("@location(4) wear_local:vec3<f32>"));assert!(source.contains("@location(5) wear_original:vec3<f32>"));}
             if family=="Asphalt"{assert!(source.contains("fn fs_kerb_stone("));assert!(source.contains("fn surface_kerb_height("));}
             if family=="Masonry"{assert!(source.contains("if(frame.parameters.z<1.5){wall=mix(wall,grime"));assert!(source.contains("(sample.gb-vec2(.5))*(frame.parameters.y*.41)"));}
             if matches!(family,"NearCars"|"Coupe"|"Sedan"|"Bus"|"Heavy"|"Medical"|"Fire"){assert_eq!(source.matches("fn source_car_wear(").count(),1);assert!(source.contains("wear_local"));assert!(source.contains("light.sun.w>.5"));}
