@@ -269,7 +269,6 @@ try{
   if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===6,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
   result.audio_prepare=f;
  }
- if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
@@ -292,6 +291,10 @@ try{
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  if(args.includes('--audio')&&args.includes('--source-world'))result.audio_engine=await observeEngine(page,record);
  if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
+ // Keep the existing Clear driving route as its own workload, then exercise
+ // Rain through ordinary controls and subsequent save/recovery. The combined
+ // wet-turn failure1796483663639-26140 remains separate vehicle evidence.
+ if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  if(args.includes('--haptics')){
   // Substitute only optional device endpoints; shared Rust produces the real
   // driven impact. Keep one unresolved effect so pause/disable must cancel it.

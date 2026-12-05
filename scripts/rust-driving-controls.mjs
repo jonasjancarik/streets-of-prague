@@ -1,12 +1,19 @@
 // Existing playable-route Physical feedback, shared with read-only mission directions.
 // It returns ordinary input only; it has no runtime, movement, clock or I/O owner.
 const clamp=n=>Math.max(-1,Math.min(1,n));
-export function pursuit(s,segment,start,points,{wheelbase=2.42,radius=5.28,cruise=3.5,turnSpeed=2,arrival=3,earlyCornerBrake=false,reverse=false}={}){
+export function pursuit(s,segment,start,points,{wheelbase=2.42,radius=5.28,cruise=3.5,turnSpeed=2,arrival=3,lookahead=6,earlyCornerBrake=false,reverse=false}={}){
   const actual=s.game.car,c=reverse?{...actual,h:actual.h+Math.PI}:actual,a=segment?points[segment-1]:start,b=points[segment];
   const dx=b[0]-a[0],dy=b[1]-a[1],len2=dx*dx+dy*dy;
   const t=Math.max(0,Math.min(1,((c.x-a[0])*dx+(c.y-a[1])*dy)/len2));
   if(t>.98&&Math.hypot(c.x-b[0],c.y-b[1])<(segment===points.length-1?arrival:7))return {reached:true};
-  let left=6,at=[a[0]+dx*t,a[1]+dy*t];
+  if(lookahead>6&&segment+1<points.length){
+    // A long vehicle rounds the junction before reaching its sharp polyline
+    // node. Advance when it has genuinely joined the outgoing segment.
+    const n=points[segment+1],nx=n[0]-b[0],ny=n[1]-b[1],nn=nx*nx+ny*ny;
+    const u=((c.x-b[0])*nx+(c.y-b[1])*ny)/nn;
+    if(u>0&&u<=1&&Math.hypot(c.x-b[0],c.y-b[1])<=lookahead&&Math.hypot(c.x-b[0]-nx*u,c.y-b[1]-ny*u)<Math.hypot(c.x-a[0]-dx*t,c.y-a[1]-dy*t))return {reached:true};
+  }
+  let left=lookahead,at=[a[0]+dx*t,a[1]+dy*t];
   for(let k=segment;k<points.length;k++){
     const end=points[k],d=Math.hypot(end[0]-at[0],end[1]-at[1]);
     if(d>=left){at=[at[0]+(end[0]-at[0])*left/d,at[1]+(end[1]-at[1])*left/d];break;}

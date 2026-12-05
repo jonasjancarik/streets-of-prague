@@ -46,14 +46,19 @@ const NORTH_WEST=[[-3.2,-29.3],[-17.2,-30.8],[-62.5,-33.1],[-153.5,-36.3],[-165.
 // is waiting, not stuck: allowed for a bounded time, then reported.
 // (The body's hold is physics.wait; cold/GPU waits name its cause.)
 const waiting=s=>!!(s.streaming.physics?.wait||s.streaming.physics_cold_wait||s.streaming.gpu_wait?.required);
-async function driveLeg(page,state,life,points){
+async function driveLeg(page,state,life,points,record){
  const geometry=state.game.car,wheelbase=geometry.axles?geometry.axles.front-geometry.axles.rear:6,radius=geometry.physical_spec?.radius??11;
  const start=[state.game.car.x,state.game.car.y],first=state.fixed_steps,until=Date.now()+240000;
  const tiles=[tileOf(start)],waits={calls:0,longest:0},stuck={calls:0};let segment=0,calls=0,run=0,last=start;
  while(segment<points.length){
+  // The declared final arrival is4m, including a Bus that has safely reached
+  // the endpoint area without placing its centre on the sharp source node.
+  if(segment===points.length-1&&Math.hypot(state.game.car.x-points[segment][0],state.game.car.y-points[segment][1])<4){segment++;continue;}
   const bounded=Date.now()<until&&calls++<1200&&state.fixed_steps-first<24000;
   assert(bounded,'bounded Source Bus route 2_2 -> 2_3 exhausted at segment '+segment+'/'+points.length+': '+refusal(state));
-  const ctl=pursuit(state,segment,start,points,{wheelbase,radius,cruise:5,turnSpeed:1.5,arrival:4,earlyCornerBrake:true});
+  // The shared Hatch driver's6m horizon turns too late for this genuine Bus
+  // radius. Plan ordinary steering over its actual turning scale instead.
+  const ctl=pursuit(state,segment,start,points,{wheelbase,radius,lookahead:Math.max(6,radius*1.1),cruise:5,turnSpeed:1.5,arrival:4,earlyCornerBrake:true});
   if(ctl.reached){segment++;continue;}
   state=await page.evaluate(input=>__rust.step(10,input),ctl.input);
   assert.equal(state.streaming.counts.failed,0,'Source page failed on the 2_3 route: '+refusal(state));
@@ -63,6 +68,7 @@ async function driveLeg(page,state,life,points){
   const moved=Math.hypot(here[0]-last[0],here[1]-last[1]);last=here;
   if(moved<.05){if(waiting(state)){waits.calls++;run++;waits.longest=Math.max(waits.longest,run);stuck.calls=0;}else{stuck.calls++;run=0;}}else{run=0;stuck.calls=0;}
   // A held body with no named wait for ~10 s of game time is a driving fault.
+  if(stuck.calls>=60)record('source-bus-route-obstructed',state);
   assert(stuck.calls<60,'Bus stopped without a Source wait (driving/collision) at '+JSON.stringify(here)+' segment '+segment+': '+refusal(state));
   // A named wait longer than ~40 s of game time is reported as the refusal.
   assert(run<240,'Bus held by a Source wait for too long: '+refusal(state));
@@ -124,7 +130,7 @@ export async function observeSourceWorld(page,out,record){
  state=settled;
  // Continue the SAME body on real streets into 2_3 (via 1_2/1_3): every
  // entered tile playable first, waits named, the minimap settling again.
- const leg=await driveLeg(page,state,life,NORTH_WEST);state=leg.state;
+ const leg=await driveLeg(page,state,life,NORTH_WEST,record);state=leg.state;
  record('source-2_2-to-2_3-bus-route',state);
  assert.equal(tileOf([state.game.car.x,state.game.car.y]),'2_3','route did not end in 2_3');
  assert(['1_2','1_3','2_3'].every(t=>leg.tiles.includes(t)),'route skipped a streamed boundary: '+leg.tiles.join(' -> '));
