@@ -49,6 +49,14 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
             },
         )
         .replace(
+            "COUPE_SUN",
+            if s.contains("fn source_sun_visibility(") {
+                "source_sun_visibility(i.world,n)"
+            } else {
+                "1."
+            },
+        )
+        .replace(
             "CAR_LAMP",
             if s.contains("fn source_lamp_light(") {
                 "source_lamp_light(i.world,n,false)"
