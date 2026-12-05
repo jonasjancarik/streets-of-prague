@@ -35,7 +35,7 @@ mod engine;
     reason = "shared native module; crash tones use its oscillator phase advance"
 )]
 #[path = "../../sop-native/src/audio/wave.rs"]
-mod wave;
+pub(crate) mod wave;
 #[path = "foreground_audio/crash.rs"]
 pub mod crash;
 #[allow(
@@ -46,7 +46,7 @@ pub mod crash;
 mod weather;
 /// The native command slots weather.rs pushes to (`audio/mixer/queue.rs`).
 #[path = "foreground_audio/mixer.rs"]
-mod mixer;
+pub(crate) mod mixer;
 /// weather.rs's context rate (native `audio::CONTEXT_SAMPLE_RATE`).
 const CONTEXT_SAMPLE_RATE: u32 = 44_100;
 pub use weather::{Frame as WeatherFrame, Submit as WeatherSubmit};

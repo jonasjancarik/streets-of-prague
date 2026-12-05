@@ -48,27 +48,16 @@ use std::sync::Arc;
 )]
 #[path = "../../sop-native/src/audio/passing.rs"]
 mod passing;
-#[allow(
-    dead_code,
-    reason = "shared native module; passing.rs uses its oscillator phase advance"
-)]
-#[path = "../../sop-native/src/audio/wave.rs"]
-mod wave;
-#[allow(
-    dead_code,
-    reason = "shared native command slots; the browser pushes through push_with"
-)]
-#[path = "../../sop-native/src/audio/mixer/queue.rs"]
-mod queue;
+use crate::foreground_audio::{wave, mixer::Queue as RawQueue};
 /// The native command slots under the name passing.rs imports. The shared
 /// queue compiles its `push` only off wasm32 (the browser weather pushes
 /// through `push_with`), so this forwards `push` to `push_with` with the same
 /// words: the same slot, ordering and refusal as native.
 mod mixer {
-    pub(super) struct Queue(super::queue::Queue);
+    pub(super) struct Queue(super::RawQueue);
     impl Queue {
         pub(super) fn new() -> Self {
-            Self(super::queue::Queue::new())
+            Self(super::RawQueue::new())
         }
         pub(super) fn push(&self, words: [u64; 12]) -> bool {
             self.0.push_with(|| words)
