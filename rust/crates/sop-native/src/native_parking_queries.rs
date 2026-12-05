@@ -3,7 +3,7 @@ use super::{BodyKey,Circle,Snapshot};
 use sop_core::{city_identity::{CityActorId,CityIds},driving::Car,network::NetworkError,person_contact::Capsule,support::Support,traffic::{CarKey,CarMode,ExternalCar}};
 use sop_world::{MapIndex,streaming::{Cache,TemporaryCpu}};
 use std::{mem::size_of,sync::{Arc,Weak,atomic::{AtomicU64,Ordering}}};
-struct Row{id:CityActorId,#[cfg(feature="rapier-physics")]source_row:usize,capsule:Capsule,car:ExternalCar}
+struct Row{id:CityActorId,source_row:usize,capsule:Capsule,car:ExternalCar}
 pub(crate) struct Builder{rows:Vec<Row>,lookup:Vec<(u64,usize)>,retired:Vec<AtomicU64>,snapshot:Snapshot,count:usize,_memory:TemporaryCpu}
 pub(crate) struct Bank{epoch:u32,map:Weak<MapIndex>,ids:CityIds,rows:Vec<Row>,lookup:Vec<(u64,usize)>,retired:Vec<AtomicU64>,snapshot:Snapshot,revision:AtomicU64,_memory:TemporaryCpu}
 #[derive(Clone)]
@@ -23,13 +23,12 @@ impl Builder{
     #[cfg(feature="rapier-physics")]
     pub fn push_stopped_at(&mut self,source_row:usize,id:CityActorId,car:&Car,support:&Support)->Result<(),NetworkError>{self.push_policy(source_row,id,car,support,true)}
     fn push_policy(&mut self,source_row:usize,id:CityActorId,car:&Car,support:&Support,stopped:bool)->Result<(),NetworkError>{
-        #[cfg(not(feature="rapier-physics"))]let _=source_row;
         if self.rows.len()==self.count{return Err(NetworkError::Limit("parked query actual census"));}
         let capsule=Capsule::from_car(car,support.height)?;
         if capsule.speed!=0.&&!stopped{return Err(NetworkError::Invalid("parked initial stationary DTO"));}
         self.snapshot.car(car,BodyKey::City(id),support.height,false,true)?;
         self.lookup.push((id.encoded(),self.rows.len()));self.retired.push(AtomicU64::new(0));
-        self.rows.push(Row{id,#[cfg(feature="rapier-physics")]source_row,capsule,car:ExternalCar{key:CarKey(id.encoded()),mode:CarMode::Other,h:car.h,length:car.dimensions().length,working:car.working,bin_round:car.bin_round}});Ok(())
+        self.rows.push(Row{id,source_row,capsule,car:ExternalCar{key:CarKey(id.encoded()),mode:CarMode::Other,h:car.h,length:car.dimensions().length,working:car.working,bin_round:car.bin_round}});Ok(())
     }
     pub fn finish(mut self,index:&Arc<MapIndex>,epoch:u32,ids:&CityIds)->Result<Arc<Bank>,NetworkError>{
         if epoch==0||self.rows.len()!=self.count||self.rows.iter().any(|r|!ids.is_live(r.id)||!ids.contains(r.id)){return Err(NetworkError::Invalid("parked query actual namespace/epoch"));}
@@ -50,6 +49,8 @@ impl Bank{
         if let Some(error)=failure{return Err(error);}Ok(())
     }
     pub fn count(&self)->usize{self.rows.len()}
+    /// Current logical row, authenticated against the SAME full-ID live mask.
+    pub fn logical_row(self:&Arc<Self>,id:CityActorId)->Result<Option<usize>,NetworkError>{Ok(self.frame().row(id)?.map(|r|r.source_row))}
     pub fn owns(&self,index:&Arc<MapIndex>,epoch:u32,ids:&CityIds)->bool{self.epoch==epoch&&self.map.ptr_eq(&Arc::downgrade(index))&&self.ids.same_namespace(ids)}
     pub fn frame(self:&Arc<Self>)->Frame{Frame{bank:self.clone(),revision:self.revision.load(Ordering::Acquire)}}
     pub fn invalidate(&self,id:CityActorId)->Result<(),NetworkError>{

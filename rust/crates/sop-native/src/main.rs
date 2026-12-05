@@ -4315,6 +4315,9 @@ impl App {
             )?;
         }
         if !fires_resume&&!population_resume&&initialized {
+            let parked=self.parking.live.as_deref();
+            anyhow::ensure!(parked.is_none_or(|r|r.owns(stream.index(),self.scene_epoch)),"contact parked actual map/epoch");
+            let parked=parked.map(|r|r as &dyn native_motion::RestingBodies);
             let contact_physics=std::cell::RefCell::new(&mut self.physics);
             #[cfg(feature="rapier-physics")]
             let tram_rigid_contacts=native_r2_host::TramContactsCell(&contact_physics);
@@ -4416,6 +4419,7 @@ impl App {
                             let frame=if self.options.rapier_r2{frame.with_rigid(&tram_rigid_contacts)}else{frame};
                             frame
                         }),
+                        parked,
                     )
                     ;
                 if matches!(collision,Err(native_motion_bridge::Error::Held)){
@@ -4440,7 +4444,7 @@ impl App {
                 #[cfg(feature="rapier-physics")]
                 if self.options.player_helicopters {native_player_air_main::contacts(&mut self.player_air,&mut contact_physics.borrow_mut(),&mut bodies,traffic,motion,&world,(self.scene_epoch,at))?;}
                 bridge
-                    .collide_owned_without_cycles(motion, traffic, &mut bodies, &world)
+                    .collide_owned_without_cycles_with_parked(motion, traffic, &mut bodies, &world, parked)
                     .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
             }
             #[cfg(feature="rapier-physics")]
@@ -4457,7 +4461,7 @@ impl App {
                 #[cfg(not(feature="rapier-physics"))]
                 let solved=std::iter::empty();
 
-                let hit=motion.collide_funicular(&mut bodies,&mut native_motion_bridge::Access(traffic),&world,frame,sequence,solved).map_err(|e|anyhow::anyhow!("actual funicular car contacts: {e:?}"))?;
+                let hit=motion.collide_funicular(&mut bodies,&mut native_motion_bridge::Access(traffic,parked),&world,frame,sequence,solved).map_err(|e|anyhow::anyhow!("actual funicular car contacts: {e:?}"))?;
                 if hit.controlled_hit>6.{self.camera_shake=(self.camera_shake+hit.controlled_hit*0.04).min(1.2);self.haptics.crash(hit.controlled_hit,self.audio_preferences.haptics(),&mut self.pad_device);}
             }
             if receipt.updated{for hit in motion.tram_events(){

@@ -93,6 +93,8 @@ pub enum Error {
     Unready,
     Limit,
     Provider,
+    /// A real touching parked body escaped the pre-solve activation closure.
+    DormantContact,
     Sequence,
     MissingBody,
     MissingCycleEffects,
@@ -196,7 +198,13 @@ pub trait FireTrafficAccess {
     fn fire_vehicle(&self, id: CityActorId) -> Option<&CityVehicle>;
     fn release_source_fire(&mut self, id: CityActorId) -> Option<CityVehicle>;
 }
+/// Read-only canonical dormant owners. This never grants a mutable body or a
+/// live physics receipt; actual touching cars must be activated before solve.
+pub trait RestingBodies {
+    fn resting_body(&self,id:CityActorId)->Result<Option<Body<'_>>,Error>;
+}
 pub trait TrafficAccess {
+    fn resting_body(&self,_id:CityActorId)->Result<Option<Body<'_>>,Error>{Ok(None)}
     fn retired_before_contacts(&self,_id:CityActorId)->bool{false}
     fn candidates(&self, center: [f64; 2], radius: f64, out: &mut Candidates) -> Result<(), Error>;
     fn vehicle(&self, id: CityActorId) -> Option<&CityVehicle>;
@@ -1087,6 +1095,8 @@ impl NativeMotion {
                         self.loose[i].vehicle.support.height
                     } else if traffic.vehicle(id).is_some() {
                         continue;
+                    } else if let Some(body)=traffic.resting_body(id)? {
+                        body.support.height
                     } else {
                         return Err(Error::Provider);
                     }
@@ -1102,6 +1112,9 @@ impl NativeMotion {
                 else {
                     continue;
                 };
+                if self.dormant_body(game,traffic,circle.body)? {
+                    return Err(Error::DormantContact);
+                }
                 let mut existing = None;
                 for hi in 0..self.standing_hits.len() {
                     self.standing_work()?;
@@ -1321,7 +1334,8 @@ impl NativeMotion {
         let bbody = self.actual_body(game, traffic, b)?;
         let (ac, asupport) = (abody.car, abody.support);
         let (bc, bsupport) = (bbody.car, bbody.support);
-        if external.is_none()&&(ac.external_motion.is_some()||bc.external_motion.is_some()){return Ok(());}
+        let dormant=self.dormant_body(game,traffic,a)?||self.dormant_body(game,traffic,b)?;
+        if !dormant&&external.is_none()&&(ac.external_motion.is_some()||bc.external_motion.is_some()){return Ok(());}
         let is_traffic = game.body(b).is_none() && bi.is_none();
         // Source main's near is an axis-aligned strict box, not a circle.
         let dx = ac.x - bc.x;
@@ -1334,6 +1348,7 @@ impl NativeMotion {
         if external.is_none()&&!body_contact::touching(ca, &cb) {
             return Ok(());
         }
+        if dormant { return Err(Error::DormantContact); }
         let ar_ready = native_car::ready(ac, ground, 0.05);
         let br_ready = native_car::ready(bc, ground, 0.05);
         let kinematic_a = abody.held;
@@ -1525,7 +1540,7 @@ impl NativeMotion {
                 transform: v.transform,
             })
         } else {
-            let v = traffic.vehicle(id).ok_or(Error::Provider)?;
+            let Some(v)=traffic.vehicle(id) else {return traffic.resting_body(id)?.ok_or(Error::Provider);};
             Ok(Body {
                 car: &v.car,
                 support: &v.support,
@@ -1533,6 +1548,11 @@ impl NativeMotion {
                 transform: None,
             })
         }
+    }
+    fn dormant_body(&self,host:&impl HostBodies,traffic:&impl TrafficAccess,key:Key)->Result<bool,Error>{
+        let Key::City(id)=key else{return Ok(false);};
+        if host.body(key).is_some()||self.index(id).is_some()||traffic.vehicle(id).is_some(){return Ok(false);}
+        Ok(traffic.resting_body(id)?.is_some())
     }
     fn mutable_pair<'a>(
         &'a mut self,

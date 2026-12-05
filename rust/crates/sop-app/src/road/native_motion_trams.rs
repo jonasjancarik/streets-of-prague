@@ -26,6 +26,8 @@ impl TramKey {
         epoch == self.epoch && Arc::ptr_eq(scope, &self.scope)
     }
 }
+/// Genuine Source tram circle radius (src/main.ts tram contact phase).
+pub const BODY_RADIUS:f64=1.25;
 #[derive(Clone)]
 pub struct TramBody {
     pub key: TramKey,
@@ -331,8 +333,11 @@ impl NativeMotion {
         }
         let circles = car.collision_circles().map_err(Error::Contact)?;
         let touching = t.circles.iter().any(|a| {
-            circles.points().iter().any(|b| (a[0]-b[0]).hypot(a[1]-b[1])<1.25+circles.radius)
+            circles.points().iter().any(|b| (a[0]-b[0]).hypot(a[1]-b[1])<BODY_RADIUS+circles.radius)
         });
+        if self.dormant_body(host,traffic,key)? {
+            return if touching{Err(Error::DormantContact)}else{Ok(())};
+        }
         let rigid_contact = if let Some(motion) = car.external_motion {
             let rigid = frame.rigid.ok_or(Error::Provider)?;
             let stamp=rigid.stamp()?;
