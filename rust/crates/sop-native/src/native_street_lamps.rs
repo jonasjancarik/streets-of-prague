@@ -82,90 +82,7 @@ impl Loaded {
     }
     pub fn retained_bytes(&self)->usize{size_of::<Self>()+32+self.placement.retained_bytes()+self.models.retained_bytes()+self.banners.retained_bytes()}
 }
-#[derive(Clone, Copy, Debug)]
-pub struct Actor {
-    pub point: [f64; 2],
-    pub velocity: [f64; 2],
-    pub height: f64,
-    pub lead: f64,
-}
-#[derive(Clone, Copy, Debug, serde::Serialize)]
-pub struct View {
-    pub point: [f64; 2],
-    pub height: f64,
-    pub radius: f64,
-    pub box_xy: Option<[f64; 2]>,
-}
-#[derive(Default)]
-pub struct ViewOrigin {
-    epoch: Option<u32>,
-    point: [f64; 2],
-    height: f64,
-}
-impl ViewOrigin {
-    /// Existing accepted camera dt (zero while held), not Clock/Game elapsed.
-    /// Source's initial height100, actor look lead, dt4 follow, independent
-    /// overview-height spring, and genuine Photo target are explicit inputs.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Actual Source camera/Photo/timing inputs remain explicit"
-    )]
-    pub fn update(
-        &mut self,
-        epoch: u32,
-        actor: Actor,
-        zoom: f64,
-        photo: Option<[f64; 2]>,
-        street: bool,
-        fov: f64,
-        aspect: f64,
-        dt: f64,
-    ) -> Result<View> {
-        ensure!(
-            actor
-                .point
-                .into_iter()
-                .chain(actor.velocity)
-                .chain([actor.height, actor.lead, zoom, fov, aspect, dt])
-                .all(f64::is_finite)
-                && actor.height > 0.
-                && zoom > 0.
-                && aspect > 0.
-                && (1. ..179.).contains(&fov)
-                && (0. ..=1.).contains(&dt),
-            "lamp actual view inputs"
-        );
-        if self.epoch != Some(epoch) {
-            self.epoch = Some(epoch);
-            self.point = actor.point;
-            self.height = 100.;
-        }
-        let wanted = actor.height * zoom;
-        self.height +=
-            (wanted - self.height) * (dt * if wanted > self.height { 1.6 } else { 0.9 }).min(1.);
-        let target =
-            std::array::from_fn::<_, 2, _>(|i| actor.point[i] + actor.velocity[i] * actor.lead);
-        for (i, t) in target.into_iter().enumerate() {
-            self.point[i] += (t - self.point[i]) * (dt * 4.).min(1.);
-        }
-        if let Some(p) = photo {
-            ensure!(p.into_iter().all(f64::is_finite), "lamp Photo target");
-            self.point = p;
-        }
-        let half = self.height * (fov.to_radians() * 0.5).tan();
-        let radius = half * 1_f64.hypot(aspect) + 25.;
-        ensure!(
-            radius.is_finite() && radius > 0. && radius <= 2400.,
-            "lamp Source view radius bound"
-        );
-        Ok(View {
-            point: self.point,
-            height: self.height,
-            radius,
-            box_xy: (!street && photo.is_none()).then_some([half * aspect + 6., half + 6.]),
-        })
-    }
-}
+pub use sop_render::source_viewpoint::{Actor,View,ViewOrigin};
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct Sample {
     pub id: u32,
@@ -479,7 +396,7 @@ impl State {
         self.sync_owners(Some(worlds))?;
         self.generated.sync(&source.survey,source.lit.as_ref(),&self.owners,env)?;Ok(true)
     }
-    pub(crate) fn parking_live_epoch(&mut self,epoch:u32){self.origin.epoch=Some(epoch);}
+    pub(crate) fn parking_live_epoch(&mut self,epoch:u32){self.origin.rebind_epoch(epoch);}
     pub(crate) fn parking_recipe_count_bound(&self,source:&Placement)->usize{source.survey.rows().len()+self.generated.parking_recipe_count_bound()}
     pub(crate) fn parking_recipe_ready(&self,source:&Placement,world:&Arc<sop_world::bounded::World>)->bool{
         source.survey.owns(&world.index)&&source.lit_error.is_none()&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world)))
@@ -491,7 +408,7 @@ impl State {
         for &row in source.survey.rows(){add(row);}self.generated.parking_posts(bounds,add);Ok(())
     }
     pub(crate) fn visit_parking_posts(&self,source:&Placement,epoch:u32,world:&Arc<sop_world::bounded::World>,mut visit:impl FnMut(sop_world::parking_inputs::producer::Post))->Result<()> {
-        ensure!(self.origin.epoch==Some(epoch)&&source.survey.owns(&world.index)&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world))),"parking actual lamp map/epoch/World owner");
+        ensure!(self.origin.epoch()==Some(epoch)&&source.survey.owns(&world.index)&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world))),"parking actual lamp map/epoch/World owner");
         ensure!(source.lit_error.is_none(),"parking actual generated lamp source unavailable");
         let b=world.bounds;let bounds=[b[0]-10.,b[1]-10.,b[2]+10.,b[3]+10.];
         let mut add=|r:Row|{if ![0,2,3].contains(&r.kind)||r.point[0]<bounds[0]||r.point[0]>bounds[2]||r.point[1]<bounds[1]||r.point[1]>bounds[3]{return;}
@@ -571,7 +488,7 @@ impl State {
         aspect: f64,
         dt: f64,
     ) -> Result<View> {
-        if self.origin.epoch != Some(epoch) {
+        if self.origin.epoch() != Some(epoch) {
             self.last = None;
             self.input = None;
             self.positions.clear();

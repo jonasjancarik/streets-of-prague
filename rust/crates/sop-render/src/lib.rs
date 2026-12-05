@@ -44,6 +44,7 @@ pub mod sky_composition;
 pub mod sky_textures;
 pub mod source_scene;
 pub mod source_host;
+pub mod source_viewpoint;
 pub mod source_material_assets;
 mod gpu_ready;
 mod road_pose;

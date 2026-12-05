@@ -80,6 +80,10 @@ fn actual_source_weather_and_shelter_control_particle_counts() -> Result<()> {
             cover: [-36., -36., 72., ready],
         };
         let actual=view(true,1.);let base=Input::from_source(actual,w,&sky)?;
+        let source_origin=([37.,4.25,-91.],123.);
+        assert_eq!(base.with_mist_origin(Some(source_origin))?.mist_sheets(),base.mist_sheets());
+        assert!(base.with_mist_origin(Some(([f64::NAN,0.,0.],123.))).is_err());
+        assert!(base.with_mist_origin(Some((source_origin.0,0.))).is_err());
         let volume=base.with_local_mist(&actual,w.mist,&sky,7,Some((1,49)))?;
         assert_eq!(volume.mist_sheets(),0);assert_eq!(volume.local_mist_banks(),Some(49));
         let mut stale=actual;stale.camera.eye[0]+=1.;assert!(base.with_local_mist(&stale,w.mist,&sky,7,Some((1,49))).is_err());

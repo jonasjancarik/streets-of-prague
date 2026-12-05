@@ -54,6 +54,12 @@ fn actual_view_origin_pause_photo_and_scene_reset() {
     assert_eq!(a.point, actor.point);
     assert_eq!(a.height, 100.);
     assert!(a.box_xy.is_none());
+    // The browser stages this SAME canonical follow before accepting its full
+    // picture; a discarded candidate cannot advance Native/accepted camPos.
+    let mut candidate=s;
+    candidate.update(1,actor,1.,None,true,55.,1.5,0.1).unwrap();
+    assert_eq!(s.update(1,actor,1.,None,true,55.,1.5,0.).unwrap().point,a.point);
+    assert_eq!(s.epoch(),Some(1));candidate.rebind_epoch(9);assert_eq!(candidate.epoch(),Some(9));
     let b = s.update(1, actor, 1., None, true, 55., 1.5, 0.1).unwrap();
     assert!((b.point[0] - 3.06).abs() < 1e-12);
     let held = s.update(1, actor, 1., None, true, 55., 1.5, 0.).unwrap();
