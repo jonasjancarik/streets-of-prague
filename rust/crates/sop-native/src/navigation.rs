@@ -19,6 +19,7 @@ mod metadata;
 )]
 pub use metadata::{MetadataCompletion, MetadataFinished, MetadataKey, MetadataWork};
 struct TileReceipt {
+    built_up:Option<sop_world::built_up::Receipt>,
     batches: (DriveBatch, WalkBatch),
     fingerprint: [u8; 32],
     index: Arc<sop_world::MapIndex>,
@@ -26,6 +27,7 @@ struct TileReceipt {
     metadata: bool,
 }
 const CITY_WORLD_RECEIPTS: usize = 49;
+pub(crate) const BUILT_UP_RECEIPTS:usize=metadata::MAX_TILES+CITY_WORLD_RECEIPTS+1; // One existing metadata worker/completion.
 struct CityHold {
     stamp: Option<(u64,u64)>,
     retired: Vec<TileId>,
@@ -82,6 +84,9 @@ impl Default for Navigation {
 impl Navigation {
     /// Crowd.add's initial walk graph contains loaded Worlds, not distant
     /// routing-only metadata. Keep the actual graph insertion order, once/edge.
+    pub(crate) fn built_up_receipts(&self)->impl Iterator<Item=(&Arc<sop_world::MapIndex>,&sop_world::built_up::Receipt)>{
+        self.tiles.values().filter_map(|t|t.built_up.as_ref().map(|r|(&t.index,r)))
+    }
     pub(crate) fn world_walk_edges(&self) -> impl Iterator<Item=&Arc<sop_core::network::WalkEdge>> {
         self.walk.edges().iter().filter(|edge| self.tiles.values().any(|receipt|
             receipt.worlds > 0 && receipt.batches.1.edges().iter().any(|e| Arc::ptr_eq(e, edge))))
@@ -346,6 +351,7 @@ impl Navigation {
                         "foreign metadata map owner"
                     );
                 }
+                anyhow::ensure!(r.built_up==tile.world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),"World/metadata built-up source mismatch");
                 r.worlds = r
                     .worlds
                     .checked_add(1)
@@ -359,6 +365,7 @@ impl Navigation {
                 self.tiles.insert(
                     ticket.tile,
                     TileReceipt {
+                        built_up:tile.world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),
                         batches,
                         fingerprint,
                         index: tile.world.index.clone(),
@@ -608,12 +615,12 @@ pub(crate) mod tests {
         let expected=metadata::fingerprint(&input).unwrap();
         assert!(Input::prepare_metadata_bounded(&index,id,&raw,&||false,1).is_err());
         let mut nav=Navigation::default();let batches=nav.add_input(input).unwrap();
-        nav.tiles.insert(id,TileReceipt{batches,fingerprint:expected,index:index.clone(),worlds:0,metadata:true});
+        nav.tiles.insert(id,TileReceipt{built_up:None,batches,fingerprint:expected,index:index.clone(),worlds:0,metadata:true});
         let raw_edge=nav.drive.edges().iter().find(|e|e.path().length()>10.).unwrap();
         let a=raw_edge.path().at(2.);let b=raw_edge.path().at(8.);let from=sop_core::routing::Driver{x:a.x,y:a.y,h:a.ang};let goal=[b.x,b.y];
         let coverage=Coverage::new(&index);
         let mut around=NearbyTiles::new(16).unwrap();coverage.around([from.x,from.y],200.,&mut around).unwrap();
-        for &(_,tile) in around.entries(){if nav.tiles.contains_key(&tile){continue}let bytes=std::fs::read(root.join(format!("tiles/{}_{}.json",tile.0,tile.1))).unwrap();let input=Input::prepare_metadata_bounded(&index,tile,&bytes,&||false,metadata::WORKER_BYTES).unwrap();let fingerprint=metadata::fingerprint(&input).unwrap();let batches=nav.add_input(input).unwrap();nav.tiles.insert(tile,TileReceipt{batches,fingerprint,index:index.clone(),worlds:0,metadata:true});}
+        for &(_,tile) in around.entries(){if nav.tiles.contains_key(&tile){continue}let bytes=std::fs::read(root.join(format!("tiles/{}_{}.json",tile.0,tile.1))).unwrap();let input=Input::prepare_metadata_bounded(&index,tile,&bytes,&||false,metadata::WORKER_BYTES).unwrap();let fingerprint=metadata::fingerprint(&input).unwrap();let batches=nav.add_input(input).unwrap();nav.tiles.insert(tile,TileReceipt{built_up:None,batches,fingerprint,index:index.clone(),worlds:0,metadata:true});}
         // Existing real retained consumers plus ONE actual metadata worker.
         let other=index.tiles.iter().map(|t|TileId(i32::try_from(t[0]).unwrap(),i32::try_from(t[1]).unwrap())).find(|t|!nav.tiles.contains_key(t)).unwrap();nav.reconcile_metadata(index,1,&[id,other]).unwrap();
         let work=nav.next_metadata_work().unwrap().unwrap();

@@ -24,6 +24,7 @@ pub const SUPPORTS: Supports = Supports {
     glow: false,
     ambient: false,
     reflections: false,
+    water:false,
 };
 
 pub struct Settings<S> {
@@ -123,7 +124,7 @@ impl<S: Storage> Settings<S> {
                 | Edit::Minimap(_)
                 | Edit::Glow(_)
                 | Edit::Ambient(_)
-                | Edit::Reflections(_),
+                | Edit::Reflections(_)|Edit::Water(_),
             )
             | Action::OpenFirstPerson
             | Action::Consumed
