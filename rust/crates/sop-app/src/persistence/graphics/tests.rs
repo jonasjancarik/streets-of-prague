@@ -343,3 +343,17 @@ fn reflections_write_source_ids() {
         assert_eq!(GraphicsPrefs::load(&s).reflections, r);
     }
 }
+
+#[test]
+fn exact_source_tier_inputs_and_water_write_keep_independent_opaque_custom(){
+    for (tier,size,cars,lamp,ground,look) in [(Tier::Lowest,512,0,1024,4.,false),(Tier::Low,1024,1,1024,4.,true),(Tier::Medium,2048,1,1024,2.,true),(Tier::High,2048,2,2048,2.,true),(Tier::Ultra,4096,3,2048,2.,true)]{
+        let e=tier.settings();assert_eq!((e.shadow_size,e.cars,e.lamp_map,e.ground_fine,e.look),(size,cars,lamp,ground,look));
+        assert_eq!(e.ground_flat,8.);assert_eq!(e.soft_shadows,tier==Tier::Ultra);
+    }
+    let mut s=store(&[("graphics","custom"),("graphicsCustom",r#"{"look":false,"privateFuture":{"x":7},"post":true}"#)]);
+    let before=s.map["graphicsCustom"].clone();let mut p=GraphicsPrefs::load(&s);
+    assert!(!p.look());assert!(!p.water_effective());
+    assert_eq!(p.set_water(true,&mut s),PersistenceOutcome::Stored);
+    assert!(p.water());assert!(!p.water_effective());assert_eq!(s.map["water"],"on");assert_eq!(s.map["graphicsCustom"],before);
+    s.fail=true;assert_eq!(p.set_water(false,&mut s),PersistenceOutcome::Failed);assert!(!p.water());assert_eq!(s.map["water"],"on");
+}

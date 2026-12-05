@@ -63,11 +63,11 @@ impl App {
     /// native atmosphere profile renders the High tier (never Low).
     fn river_level(&self) -> Option<f64> {
         let r = &self.gpu.as_ref()?.renderer;
-        if !(self.options.source_atmosphere && r.source_river_mirror_ready()) {
+        if !(self.options.source_atmosphere && self.audio_preferences.graphics().water_effective() && r.source_river_mirror_ready()) {
             return None;
         }
         let [a, b, mix, strength] = self.water_banks.borrow().river_bank()?;
-        river::level(r.river_water_drawn(), strength, false, self.reflections.reflections() == Reflections::None, a, b, mix)
+        river::level(r.river_water_drawn(), strength, self.audio_preferences.graphics().tier()==sop_app::persistence::graphics::Tier::Low, self.reflections.reflections() == Reflections::None, a, b, mix)
     }
     /// Live frame: renderRiverMirror with its cadence.
     pub(super) fn river_packet(&self, packet: SourceFramePacket, extent: SourceExtent) -> Result<SourceFramePacket> {

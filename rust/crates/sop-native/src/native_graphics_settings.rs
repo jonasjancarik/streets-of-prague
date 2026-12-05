@@ -93,6 +93,11 @@ impl App {
                 },
             ),
             Edit::Reflections(r) => self.graphics_reflections(r),
+            Edit::Water(on)=>{
+                let ready=self.options.source_atmosphere&&self.gpu.as_ref().is_some_and(|g|g.water_error.is_none()&&g.renderer.mapped_water_ready());
+                if !ready{self.graphics_settings.refuse(Row::Water,&anyhow::anyhow!("actual Source water owner is not ready"));return None;}
+                self.graphics_settings.accepted();Some(self.audio_preferences.set_water(on))
+            }
             Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) => None,
         }
     }

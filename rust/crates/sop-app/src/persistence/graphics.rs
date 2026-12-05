@@ -46,6 +46,74 @@ impl Tier {
     pub fn glow(self) -> bool {
         matches!(self, Self::High | Self::Ultra)
     }
+    /// The actual immutable graphics.ts preset. Evaluated at admission/change,
+    /// never decoded by a renderer's per-frame path.
+    pub fn settings(self) -> Effective {
+        let level=LEVELS.iter().find(|l|l.tier==self).expect("every Source tier");
+        Effective::decode(&level.values, self).expect("literal Source tier values")
+    }
+}
+
+/// Exact streetQuality.ts budget/reach row, independent of host render banks.
+#[derive(Clone,Copy,Debug,PartialEq,serde::Serialize)]
+pub struct Street {
+    pub avatars:u8,pub avatar_reach:f64,pub car_reach:f64,pub walls:u8,pub wall_reach:f64,
+    pub castings:f64,pub few_reach:f64,pub tree_wood:f64,pub vr_scale:f64,
+}
+impl Street{
+    pub fn from_source(key:&str)->Option<Self>{
+        let (avatars,avatar_reach,car_reach,walls,wall_reach,castings,few_reach,tree_wood,vr_scale)=match key{
+            "lowest"=>(2,8.,12.,0,0.,0.,1.,0.5,0.45),
+            "low"=>(6,14.,16.,8,20.,9.,1.,0.5,0.55),
+            "medium"=>(12,22.,20.,12,27.,15.,1.,0.75,0.65),
+            "high"=>(24,36.,30.,24,42.,24.,1.25,1.,0.75),
+            "ultra"=>(32,45.,40.,36,56.,32.,1.6,1.,0.75),
+            "max"=>(48,65.,60.,54,84.,48.,2.4,1.,0.9),_=>return None,
+        };
+        Some(Self{avatars,avatar_reach,car_reach,walls,wall_reach,castings,few_reach,tree_wood,vr_scale})
+    }
+}
+/// Source graphics.ts Settings + extras, not a second renderer configuration.
+/// A host must prove every required consumer before committing this request.
+#[derive(Clone,Copy,Debug,PartialEq,serde::Serialize)]
+pub struct Effective {
+    pub tier:Tier,
+    pub street:Street,
+    pub look:bool,
+    pub max_ratio:f64,
+    pub samples:u32,
+    pub shadow_size:u32,
+    pub shadow_blur:f64,
+    pub sun_every_frame:bool,
+    pub roofs:bool,
+    pub clutter:bool,
+    pub crowd:f64,
+    pub traffic:f64,
+    pub cars:u8,
+    pub lights:bool,
+    pub lamp_map:u32,
+    pub people_simple:bool,
+    pub view:f64,
+    pub aniso:f64,
+    pub half_textures:bool,
+    pub post:bool,
+    pub ao:u8,
+    pub probe:bool,
+    pub canopy:bool,
+    pub street_detail:bool,
+    pub close_relief:bool,
+    pub soft_shadows:bool,
+    pub ground_fine:f64,
+    pub ground_flat:f64,
+}
+impl Effective {
+    fn decode(v:&[&str;17],tier:Tier)->Result<Self,&'static str>{
+        let boolean=|i:usize|match v[i]{"true"=>Ok(true),"false"=>Ok(false),_=>Err("Source boolean")};
+        let number=|i:usize|v[i].parse::<f64>().map_err(|_|"Source number");
+        let integer=|i:usize|v[i].parse::<u32>().map_err(|_|"Source integer");
+        let top=tier==Tier::Ultra;let high=top||tier==Tier::High;
+        Ok(Self{tier,street:Street::from_source(tier.as_str()).ok_or("Source street tier")?,look:boolean(0)?,max_ratio:number(1)?,samples:integer(2)?,shadow_size:integer(3)?,shadow_blur:number(4)?,sun_every_frame:boolean(5)?,roofs:boolean(6)?,clutter:boolean(7)?,crowd:number(8)?,traffic:number(9)?,cars:u8::try_from(integer(10)?).map_err(|_|"Source lamp level")?,lights:boolean(11)?,lamp_map:integer(12)?,people_simple:match v[13]{"\"full\""=>false,"\"simple\""=>true,_=>return Err("Source people shadow")},view:number(14)?,aniso:number(15)?,half_textures:match v[16]{"\"full\""=>false,"\"half\""=>true,_=>return Err("Source texture size")},post:high,ao:0,probe:top,canopy:high,street_detail:high||tier==Tier::Medium,close_relief:high,soft_shadows:top,ground_fine:if matches!(tier,Tier::Low|Tier::Lowest){4.}else{2.},ground_flat:8.})
+    }
 }
 
 const LIMITS: DecodeLimits = DecodeLimits {
@@ -86,6 +154,7 @@ pub struct GraphicsPrefs {
     /// settings()'s post switches for `choice`/`custom`, kept with them so a
     /// per-frame reader never parses Custom again.
     drawn: Drawn,
+    look:bool,
 }
 impl Default for GraphicsPrefs {
     fn default() -> Self {
@@ -94,6 +163,7 @@ impl Default for GraphicsPrefs {
             custom: None,
             reflections: Reflections::Lights,
             water: None,
+            look:true,
             drawn: Drawn {
                 glow: AUTO_TIER.glow(),
                 ao: 0,
@@ -287,6 +357,10 @@ impl GraphicsPrefs {
         prefs
     }
     fn refresh(&mut self) {
+        self.look=match (self.choice,self.custom.as_deref()){
+            (Choice::Custom,Some(custom))=>object(custom).is_some_and(|o|truthy(o.get("look"))),
+            _=>self.tier()!=Tier::Lowest,
+        };
         self.drawn = match (self.choice, self.custom.as_deref()) {
             (Choice::Custom, Some(custom)) => custom_drawn(custom),
             _ => Drawn {
@@ -309,6 +383,22 @@ impl GraphicsPrefs {
         self.drawn
     }
     /// Source `water`: the player's choice, else waves on every level but Lowest.
+    /// Admission/change only. Invalid or unsupported stored Custom values are
+    /// explicit refusals; opaque Source preferences are never rewritten here.
+    pub fn effective(&self)->Result<Effective,&'static str>{
+        if self.choice!=Choice::Custom{return Ok(self.tier().settings());}
+        let o=object(self.custom.as_deref().ok_or("Source Custom is absent")?).ok_or("Source Custom is not an object")?;
+        let mut values=["";17];for (i,key) in SETTINGS_KEYS.iter().enumerate(){values[i]=o.get(key).ok_or("Source Custom field absent")?.get();}
+        let mut e=Effective::decode(&values,Tier::Ultra)?;
+        e.post=truthy(o.get("post"));e.ao=ao_level(o.get("ao"));e.probe=truthy(o.get("probe"));e.canopy=truthy(o.get("canopy"));e.street_detail=truthy(o.get("streetDetail"));e.close_relief=truthy(o.get("closeRelief"));e.soft_shadows=truthy(o.get("softShadows"));
+        e.street=Street::from_source(&json::string(o.get("street").ok_or("Source street tier absent")?.get()).ok_or("Source street tier type")?).ok_or("Source street tier unsupported")?;
+        e.ground_fine=number(o.get("ground"));
+        if !e.ground_fine.is_finite()||e.ground_fine<=0.{return Err("Source Custom ground spacing unsupported");}
+        if [e.max_ratio,e.shadow_blur,e.crowd,e.traffic,e.view,e.aniso,e.ground_fine,e.ground_flat].into_iter().any(|v|!v.is_finite()){return Err("Source Custom nonfinite control");}
+        Ok(e)
+    }
+    pub const fn look(&self)->bool{self.look}
+    pub fn water_effective(&self)->bool{self.look&&self.water()}
     pub fn water(&self) -> bool {
         self.water.unwrap_or(self.tier() != Tier::Lowest)
     }
@@ -377,6 +467,12 @@ impl GraphicsPrefs {
         } else {
             PersistenceOutcome::Failed
         }
+    }
+    /// Source Graphics.setWater: memory first, then its caught on/off write.
+    /// Hosts call this only after the actual prepared-water owner accepted it.
+    pub fn set_water(&mut self,on:bool,store:&mut impl Storage)->PersistenceOutcome{
+        self.water=Some(on);
+        if store.set_item("water",if on{"on"}else{"off"}).is_ok(){PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }
 }
 
