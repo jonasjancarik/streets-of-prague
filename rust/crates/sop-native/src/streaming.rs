@@ -662,7 +662,7 @@ impl Streaming {
         if self.map_scope.is_some() {
             self.worker_pool.restore_with_budget(
                 &self.cache,
-                !self.physics_jobs.is_empty() || self.upgrades.active(),
+                !self.physics_jobs.is_empty() || self.upgrades.worker_running(),
                 self.r1_worker_budget(),
             );
         }
@@ -771,7 +771,7 @@ impl Streaming {
         let landmark_walker=(!game.driving&&game.boarding.play.is_none()&&game.walker_support.level.unwrap_or(0)==0&&game.walker.flight.is_none()&&!options.external_walker_motion&&self.rider_support.is_none()).then_some([game.walker.x,game.walker.y]);
         if let Some(p)=physics.as_deref_mut(){self.refresh_landmark_physics(p,landmark_walker)?;}
         let cpu_needed = physics.as_deref().is_some_and(|p| p.needs_cpu_preparation(&self.cache));
-        let busy = !self.physics_jobs.is_empty() || self.upgrades.active()
+        let busy = !self.physics_jobs.is_empty() || self.upgrades.worker_running()
             || physics.as_deref().is_some_and(|p| p.pending_jobs() != 0);
         let bootstrap = !cpu_needed && (load_target.is_some()
             || physics.as_deref().is_some_and(|p| p.awaiting_configuration()));
@@ -787,7 +787,7 @@ impl Streaming {
         // A completed final source/cook changes CPU priority at this SAME
         // boundary. Physics mode or a renderer hold cannot retain idle credit.
         let cpu_needed=physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache));
-        let busy=!self.physics_jobs.is_empty()||self.upgrades.active()||physics.as_deref().is_some_and(|p|p.pending_jobs()!=0);
+        let busy=!self.physics_jobs.is_empty()||self.upgrades.worker_running()||physics.as_deref().is_some_and(|p|p.pending_jobs()!=0);
         let bootstrap=!cpu_needed&&(load_target.is_some()||physics.as_deref().is_some_and(|p|p.awaiting_configuration()));
         if self.worker_pool.set_phase(cpu_needed,bootstrap,busy){self.last_demand=None;}
         self.restore_r1_worker();

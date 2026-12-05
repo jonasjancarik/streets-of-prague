@@ -74,3 +74,49 @@ retirement preserves the authenticated candidate-support tickets. Native product
 unit declarations and strict Clippy pass in the isolated coherent graph; actual
 execution/device acceptance remains the Root combined batch. The historical R97
 failure is preserved. No GPU or performance claim is made by this lane.
+
+
+## Live tile parking and a joined World worker
+
+Frozen82c96a89/sourcea773 reached the real249-car initial census and accepted
+startup ownership, but receipt1796505067496-27500 stopped before the first fixed
+step at actual_source_tile_parking. The same-binary failure-current capture in
+1796506023762-31044 identifies the current outer wait as "actual parking cold
+worker credit". Its cold cohort's older "actual required World worker before
+parking" label is historical; missing ground is not inferred from that label.
+The accepted/live omission counts differ legitimately from the original census.
+
+The existing tile54_60 replacement g41→g46 had completed its CPU task and retained
+its actual385,875,968B Generated worker loan, but GPU publication waited at
+primary_gpu_admission. Streaming treated every retained replacement as a running
+CPU task. The shared parking slot consequently refused indefinitely. CPU occupancy
+now tests pending-without-candidate; candidate can become present only after the
+blocking Source preparation has joined. Replacement exclusivity still uses the
+original active predicate. The candidate, its old World/ticket and its entire loan
+remain unchanged and charged. A running/cancelled-unacknowledged task still blocks
+the CPU lane. There is no cancellation, extra cooker, readiness waiver or GPU claim.
+
+The captured Cache had191,245,600B headroom. The previous parking entry quote
+reserved nine maximal decoded metadata cohorts and the maximal bus decode before
+reading any files. The read phase now prepays the same bounded raw buffers, home
+pin, posts and existing32MiB generator/staging allowance. Before the first typed
+allocation, the SAME Work quotes its actual encoded JSON/bus lengths using the
+unchanged32× DTO bound,32MiB staging and actual bus preparation formula. If needed,
+the existing MoreCredit barrier retains those exact inputs and requests the missing
+bytes. Constructor credit remains its existing separate barrier; no Source RNG,
+identity, car or publication occurs before funding. Dynamic full-DTO generation
+still requires its genuine qualified full worker loan. The384MiB worker cap,
+individual decoded tile guard and all parse/constructor guards remain unchanged.
+
+Affected existing filters for the common batch:
+
+- Native unit: streaming::r1_upgrade::enabled::tests::actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale_drop
+- Native unit: native_parking_job::worker_invoice_tests::complete_parking_worker_quote_keeps_the_single_tile_guard_and_real_loan
+
+The first existing actual-World case now checks running→joined lane ownership,
+unchanged retained loan/replacement and paid parking overlap, then exact release.
+The invoice case checks read/typed separation, maximal genuine bounds, overfull
+input/overflow refusal and the same qualified loan limit. Rust parser and diff
+checks pass in the isolated fix tree. CPU execution, complete declarations and the
+next genuine first-step device check belong to the combined Root batch; unchanged
+failed receipts remain failures.
