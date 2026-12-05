@@ -386,9 +386,7 @@ impl crate::Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source mapped water/waves/banks"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             });

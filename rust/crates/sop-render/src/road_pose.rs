@@ -383,18 +383,21 @@ mod tests {
             .unwrap(),
             sedan(crate::formed_sedan::shader(profile), Mode::UintTexture).unwrap(),
             bus(crate::bus_service::shader().unwrap(), Mode::UintTexture).unwrap(),
+            crate::mist_sheets::WGSL.to_owned(),
         ];
-        for source in sources {
+        for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets"].into_iter().zip(sources) {
+            let source = crate::portable_depth::posed(source.into()).into_owned();
             assert!(!source.contains("var<storage"));
-            assert!(source.contains("bitcast<vec4<f32>>(textureLoad("));
+            if family != "mist sheets" { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }
+            assert!(!source.contains("textureLoad(lamp_close"),"{family}: posed depth load must lower");
             let module = naga::front::wgsl::parse_str(&source)
-                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+                .unwrap_or_else(|e| panic!("{family}: {}", e.emit_to_string(&source)));
             let info = naga::valid::Validator::new(
                 naga::valid::ValidationFlags::all(),
                 naga::valid::Capabilities::empty(),
             )
             .validate(&module)
-            .unwrap();
+            .unwrap_or_else(|e| panic!("{family} WGSL validation: {e:?}"));
             let options = glsl::Options {
                 version: glsl::Version::Embedded {
                     version: 300,
@@ -410,30 +413,37 @@ mod tests {
                     entry_point: entry.name.clone(),
                     multiview: None,
                 };
+                // Match the pinned wgpu GLES backend: select/compact the actual
+                // entry before reflecting the combined image/sampler union.
+                let (active, active_info) = naga::back::pipeline_constants::process_overrides(
+                    &module, &info, Some((entry.stage, &entry.name)), &Default::default(),
+                ).unwrap_or_else(|e| panic!("{family} {:?}/{} overrides: {e:?}", entry.stage, entry.name));
+                let unchecked = naga::proc::BoundsCheckPolicy::Unchecked;
                 let reflection = glsl::Writer::new(
-                    &mut output,
-                    &module,
-                    &info,
-                    &options,
-                    &pipeline,
-                    Default::default(),
+                    &mut output, &active, &active_info, &options, &pipeline,
+                    naga::proc::BoundsCheckPolicies {index:unchecked,buffer:unchecked,image_load:unchecked,binding_array:unchecked},
                 )
-                .unwrap()
+                .unwrap_or_else(|e| panic!("{family} {:?}/{} GLES setup: {e:?}", entry.stage, entry.name))
                 .write()
-                .unwrap();
+                .unwrap_or_else(|e| panic!("{family} {:?}/{} GLES write: {e:?}", entry.stage, entry.name));
                 assert!(output.starts_with("#version 300 es"));
                 assert!(reflection.texture_mapping.len() <= 16);
                 for mapping in reflection.texture_mapping.values() {
-                    mappings.insert((mapping.texture.index(), mapping.sampler.map(|s| s.index())));
+                    let binding = |handle| {
+                        let b = active.global_variables[handle].binding.as_ref().expect("bound shader image/sampler");
+                        (b.group,b.binding)
+                    };
+                    mappings.insert((binding(mapping.texture), mapping.sampler.map(binding)));
                 }
-                if entry.stage == naga::ShaderStage::Vertex {
+                if entry.stage == naga::ShaderStage::Vertex && family != "mist sheets" {
                     assert!(output.contains("texelFetch"));
                     assert!(output.contains("uintBitsToFloat"));
                 }
             }
+            eprintln!("{family}: actual GLES combined image/sampler bindings {}",mappings.len());
             assert!(
                 mappings.len() <= 16,
-                "combined GLES image/sampler slot envelope: {}",
+                "{family} combined GLES image/sampler slot envelope: {}",
                 mappings.len()
             );
         }

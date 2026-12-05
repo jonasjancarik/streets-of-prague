@@ -46,6 +46,7 @@ pub mod source_host;
 pub mod source_material_assets;
 mod gpu_ready;
 mod road_pose;
+mod portable_depth;
 pub mod source_post;
 pub mod source_mirror;
 pub mod source_river_mirror;
@@ -290,7 +291,7 @@ fn world_pipeline(
         bind_group_layouts: &[Some(layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let shader = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
         label: Some("mesh.wgsl"),
         source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/mesh.wgsl").into()),
     });
@@ -825,9 +826,7 @@ impl Renderer {
                 bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
                 immediate_size: 0,
             });
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("actor.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
                     include_str!("../../../shaders/actor.wgsl").into(),
@@ -876,9 +875,7 @@ impl Renderer {
         ];
         self.actor_layout = Some(layout);
         self.source_generation = generation;
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("HUD"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
             });

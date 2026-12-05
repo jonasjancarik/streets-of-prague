@@ -413,15 +413,11 @@ impl crate::Renderer {
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         )?;
         let mut pipelines = Vec::new();pipelines.try_reserve_exact(16)?;
-        let a = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let a = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source tram rail/kerb/weather"),
                 source: wgpu::ShaderSource::Wgsl(a_code.into()),
             });
-        let b = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let b = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source tram deck mosaic"),
                 source: wgpu::ShaderSource::Wgsl(b_code.into()),
             });

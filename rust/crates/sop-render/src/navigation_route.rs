@@ -115,7 +115,7 @@ impl Gpu {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source Satnav ribbon"),
             source: wgpu::ShaderSource::Wgsl(
                 include_str!("../../../shaders/navigation_route.wgsl").into(),

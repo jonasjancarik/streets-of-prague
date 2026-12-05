@@ -115,9 +115,7 @@ impl Renderer {
                 bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
                 immediate_size: 0,
             });
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("canopy.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
                     include_str!("../../../shaders/canopy.wgsl").into(),

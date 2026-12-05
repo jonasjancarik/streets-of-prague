@@ -295,9 +295,7 @@ impl crate::Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("authored static landmark Lambert atlas"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             });

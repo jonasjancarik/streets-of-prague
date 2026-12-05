@@ -1,3 +1,5 @@
+#[path = "../src/portable_depth.rs"]
+mod portable_depth;
 #[allow(dead_code)] // Same cold acknowledgement used by the included mip producer.
 #[path = "../src/gpu_ready.rs"]
 mod gpu_ready;

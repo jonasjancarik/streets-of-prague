@@ -185,7 +185,7 @@ impl ReadyNativeMasonry {
             ],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
             label: Some("source masonry Lambert grain relief"),
             source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
@@ -340,7 +340,7 @@ pub(crate) fn prepare_image(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let shader = device.create_shader_module( wgpu::ShaderModuleDescriptor {
         label: Some("literal Three187 mip shader"),
         source: wgpu::ShaderSource::Wgsl(crate::building_plaster_mips::WGSL.into()),
     });

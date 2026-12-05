@@ -882,8 +882,7 @@ impl Renderer {
         let modules: Vec<_> = modules
             .into_iter()
             .map(|source| {
-                self.device
-                    .create_shader_module(wgpu::ShaderModuleDescriptor {
+                crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                         label: Some(if atmosphere.is_some() {
                             "BaseLightingAtmosphereNoPost source family"
                         } else {
@@ -952,7 +951,7 @@ impl Renderer {
         // Native forward adaptation for zero-lift, disjoint authored ground
         // layers: preserve base depth for later genuine contact shade/actors.
         let area_world=[false,true].map(|double|pipeline(&self.device,&modules[0],&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:if double{"fs_double_sided"}else{"fs_main"},buffers:&[Some(mesh_buffer())],format:SCENE_FORMAT,topology:triangles,cull:if double{None}else{Some(wgpu::Face::Back)},depth:Some((false,le)),bias:wgpu::DepthBiasState{constant:-8,slope_scale:-2.,clamp:0.},blend:None}));
-        let chip_module=self.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source lit alpha chips"),source:wgpu::ShaderSource::Wgsl(chip_shader.into())});
+        let chip_module=crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor{label:Some("Source lit alpha chips"),source:wgpu::ShaderSource::Wgsl(chip_shader.into())});
         let chip_pipeline=pipeline(&self.device,&chip_module,&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:"fs_double_sided",buffers:&[Some(wgpu::VertexBufferLayout{array_stride:40,step_mode:wgpu::VertexStepMode::Vertex,attributes:&CHIP_ATTR})],format:SCENE_FORMAT,topology:triangles,cull:None,depth:Some((true,wgpu::CompareFunction::Less)),bias:Default::default(),blend:Some(wgpu::BlendState::ALPHA_BLENDING)});
         let chip_vertices=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source900 cosmetic chip vertices"),size:crate::shelter_chips::BUFFER_BYTES,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let actor = build(

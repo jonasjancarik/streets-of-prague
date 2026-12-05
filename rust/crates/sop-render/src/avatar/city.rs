@@ -499,9 +499,7 @@ fn pipelines(
             bind_group_layouts: &layouts,
             immediate_size: 0,
         });
-    let module = renderer
-        .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::portable_depth::create(&renderer.device, wgpu::ShaderModuleDescriptor {
             label: Some("retained instanced civilian source variant"),
             source: wgpu::ShaderSource::Wgsl(code.into()),
         });
@@ -954,7 +952,8 @@ impl Renderer {
             textures:self.medical_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
             cpu:self.medical_people.iter().flatten().map(ReadyCityAvatars::retained_cpu_bytes).sum(),
         })
-    }    pub async fn prepare_refuse_people(&self,source:&PreparedAvatar,city_capacity:usize)->Result<ReadyCityAvatars>{
+    }
+    pub async fn prepare_refuse_people(&self,source:&PreparedAvatar,city_capacity:usize)->Result<ReadyCityAvatars>{
         ensure!(self.source_scene.is_some(),"refuse role requires actual Source scene");
         self.prepare_role_avatars(source,city_capacity).await
     }
@@ -982,7 +981,8 @@ impl Renderer {
             textures:self.refuse_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
             cpu:self.refuse_people.iter().flatten().map(ReadyCityAvatars::retained_cpu_bytes).sum(),
         })
-    }    pub async fn prepare_fire_people(&self,source:&PreparedAvatar,city_capacity:usize)->Result<ReadyCityAvatars>{
+    }
+    pub async fn prepare_fire_people(&self,source:&PreparedAvatar,city_capacity:usize)->Result<ReadyCityAvatars>{
         ensure!(self.source_scene.is_some(),"fire role requires actual Source scene");
         self.prepare_role_avatars(source,city_capacity).await
     }

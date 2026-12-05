@@ -843,7 +843,7 @@ fn pipelines(
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-    let shader = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let shader = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
         label: Some("source near traffic instanced hatch material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
