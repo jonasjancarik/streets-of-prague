@@ -489,7 +489,7 @@ impl Renderer {
             .as_mut()
             .unwrap()
             .effects
-            .update(&self.queue, traces, spot)
+            .update(&self.queue, traces, if self.light_fx.is_some(){None}else{spot})
     }
     pub fn police_air_status(&self) -> Option<Status<'_>> {
         self.police_air.as_ref().map(Ready::status)

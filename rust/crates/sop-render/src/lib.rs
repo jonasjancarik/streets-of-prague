@@ -52,6 +52,7 @@ pub mod source_post;
 pub mod source_mirror;
 pub mod source_river_mirror;
 pub mod source_streaks;
+pub mod light_fx;
 /// Source car environment atlas (reflections.ts strips, car paint/glass gloss).
 pub mod car_environment;
 mod shelter_chips;
@@ -205,6 +206,7 @@ pub struct Renderer {
     source_river: Option<source_river_mirror::ReadyRiver>,
     /// Source "Lights reflect" streak bank (streaks.ts, the default).
     source_streaks: Option<source_streaks::Ready>,
+    light_fx:Option<light_fx::Ready>,
     /// Source car environment (strips + 16 B frame) shared by every car family.
     car_environment: Option<car_environment::CarEnvironment>,
     shelter_chips:Option<shelter_chips::Ready>,
@@ -510,6 +512,7 @@ impl Renderer {
             source_mirror: None,
             source_river: None,
             source_streaks: None,
+            light_fx:None,
             car_environment: Some(car_environment),
             shelter_chips:None,
             native_stone: None,
@@ -1160,6 +1163,7 @@ impl Renderer {
             + self.retained_source_mirror_buffer_bytes()
             + self.retained_source_river_buffer_bytes()
             + self.retained_source_streak_buffer_bytes()
+            + self.retained_light_fx_buffer_bytes()
             + self.retained_car_environment_buffer_bytes()
             + self.retained_car_shade_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()

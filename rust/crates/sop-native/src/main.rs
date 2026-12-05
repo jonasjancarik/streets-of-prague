@@ -160,6 +160,7 @@ mod native_pause_menu;
 mod native_weather;
 mod native_umbrellas;
 mod native_spray;
+mod native_light_fx;
 mod native_streaks_main;
 mod native_weather_main;
 mod native_live_weather;
@@ -2899,7 +2900,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -2950,6 +2951,7 @@ impl App {
             supports: Supports {
                 roof_quality:self.roof_edit_available(),
                 canopy:self.canopy_edit_available(),
+                light_fx:self.light_fx_edit_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5507,7 +5509,7 @@ impl App {
                     renderer.install_source_scene(ready)?;
                     // Spray authenticates the actual installed Source scene.
                     // This same preparation order is reused for GPU recovery.
-                    if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?;renderer.prepare_chimney_smoke(4).await.context("required Source chimney vapour bank")?; }
+                    if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?;renderer.prepare_chimney_smoke(4).await.context("required Source chimney vapour bank")?;renderer.prepare_light_fx(4).await.context("required Source LIGHT_FX bank")?; }
                     // Source Streaks are made at startup whatever the setting
                     // (streaks.ts); a failure keeps the ground's own lamp mirror.
                     if prepare_asphalt && let Some(samples)=renderer.source_scene().map(|s|s.sample_count())

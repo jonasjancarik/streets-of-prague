@@ -897,6 +897,7 @@ impl Renderer {
     /// call during candidate preparation/cancellation or same-scene recovery.
     pub fn reset_city_car_scene(&mut self) {
         self.clear_car_shade();
+        self.clear_light_fx_scene();
         if let Some(near) = &mut self.near_city_cars {
             near.frame.reset_scene();
         }

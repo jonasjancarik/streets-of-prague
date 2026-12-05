@@ -379,6 +379,7 @@ mod tests {
             ("Passages",crate::native_passages::shader()),
             ("ShelterChips",crate::shelter_chips::shader(true)),
             ("ShelterChipsBase",crate::shelter_chips::shader(false)),
+            ("LightFx",Ok(crate::light_fx::shader())),
         ] {
             let source=match source{Ok(source)=>source,Err(error)=>{errors.push(format!("Source Ultra {family}: {error:#}"));continue;}};
             if matches!(family,"LandUse"|"StaticTram"|"TramPavement"|"Pavement"|"Setts"|"CharlesStone"|"CharlesSetts"|"MappedWater"|"Landmarks"|"Passages"|"ShelterChips"|"ShelterChipsBase"){

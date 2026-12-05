@@ -941,6 +941,10 @@ impl State{
   ensure!(self.pool_placed(source).count()==self.pools.len(),"Source placed/pool exact order and complete count");
   Ok(self.pool_placed(source).zip(&self.pools).map(|(p,pool)|(p.row,p.high,pool)))
  }
+ pub(crate) fn light_fx_lamps<'a>(&'a self,source:&'a Prepared)->Result<impl Iterator<Item=sop_render::light_fx::Lamp>+'a>{
+  ensure!(self.pool_placed(source).count()==self.pools.len(),"Source LightFx placed/pool exact order");
+  Ok(self.pool_placed(source).zip(&self.pools).filter_map(move |(p,pool)|{let k=source.metadata().kinds[p.row.kind as usize];(k.head>=3.).then_some(sop_render::light_fx::Lamp{at:[p.row.point[0],p.row.point[1],p.z],head:k.head,colour:pool.colour[..3].try_into().unwrap(),row:p.row.id})}))
+ }
  pub(crate) fn close_candidates<'a>(&'a self,source:&'a Prepared)->Result<impl Iterator<Item=sop_render::lamp_shadows::close::Candidate>+'a>{
   Ok(self.pool_sources(source)?.enumerate().filter_map(move |(ordinal,(row,high,pool))|{
    let k=source.metadata().kinds[row.kind as usize];
