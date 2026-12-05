@@ -105,3 +105,12 @@ outputs total 127,584,435 bytes. JS parser and existing observer self-test pass.
 These are source/type checks; the accepted Native census, rendered cohort fit,
 parking Moto interaction and ordinary reset/menu/fresh device flow remain the
 combined candidate acceptance work.
+
+The parking worker invoice uses its own qualified 384MiB aggregate bound and
+actual retained loan, while each individual JSON/World keeps the existing
+read/decoded limit. The nine-JSON plus bus staging quote alone is253MiB plus
+393,216B of stop rows; adding a genuine pristine Home necessarily exceeds the
+256MiB single-tile guard. Applying that tile guard to the aggregate prevented
+startup before the first parking read or accepted census. No budget or content
+limit is increased, and no invoice component is removed. Actual retained inputs
+and completed recipes are still checked against their same paid Cache loans.
