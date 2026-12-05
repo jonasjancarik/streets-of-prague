@@ -10,7 +10,7 @@
 //! Graphics, Source's Display-tab graphics rows (Graphics, Custom's glow and
 //! AO, Wet streets, Water, Motion blur when driving), opened from its row.
 //! Its Graphics row opens admitted Source shadow chips; whole presets stay gated.
-use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier};
+use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUND_FINE_CHIPS};
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
 
@@ -401,7 +401,7 @@ impl Panel {
             Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
             Row::MaterialLook=>on_off(g.materials.look,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Look(on))),
             Row::StreetDetail=>on_off(g.materials.street_detail,step).map_or(Action::Consumed,|on|Action::Edit(Edit::StreetDetail(on))),
-            Row::GroundFine=>chip(if g.materials.ground_fine==4{1}else{0},2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::GroundFine(if i==0{2}else{4}))),
+            Row::GroundFine=>chip(GROUND_FINE_CHIPS.iter().position(|v|*v==g.materials.ground_fine).unwrap_or(1),GROUND_FINE_CHIPS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::GroundFine(GROUND_FINE_CHIPS[i]))),
             Row::CloseRelief=>on_off(g.materials.close_relief,step).map_or(Action::Consumed,|on|Action::Edit(Edit::CloseRelief(on))),
             Row::MaterialBack if step==0=>{self.back();Action::Consumed},
             Row::ShadowBack if step==0=>{self.back();Action::Consumed},
@@ -571,7 +571,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::MaterialLook=>("Grime, leaves and weathering",on(g.materials.look)),
         Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
         Row::StreetDetail=>("Hedges and grass up close",on(g.materials.street_detail)),
-        Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{2=>"2 m",4=>"4 m",_=>"Custom"}),
+        Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{1=>"Fine (1 m, demanding)",2=>"Normal (2 m)",4=>"Coarse (4 m)",_=>"Custom"}),
         Row::GroundFlat=>("Flat ground spacing",if g.materials.ground_flat==8{"8 m"}else{"Custom"}),
         Row::MaterialBack=>("Back","ENTER"),
         Row::SunSize=>("Sun shadows",SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).map_or("Custom",|i|SUN_NAMES[i])),
@@ -753,6 +753,9 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "PREPARING GROUND - ESC TO GO BACK"=>"Příprava terénu - ESC pro návrat",
         "SOURCE TIER SPACING - ALWAYS 8 M"=>"Rozestup na rovině - vždy 8 m",
         "Ground spacing"=>"Rozestup bodů terénu",
+        "Coarse (4 m)"=>"Hrubá (4 m)",
+        "Normal (2 m)"=>"Běžná (2 m)",
+        "Fine (1 m, demanding)"=>"Jemná (1 m, náročné)",
         "Flat ground spacing"=>"Rozestup na rovině",
         "Grime, leaves and weathering"=>"Špína, listí a zvětrání",
         "Hedges and grass up close"=>"Živé ploty a tráva zblízka",

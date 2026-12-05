@@ -46,6 +46,6 @@ impl Streaming {
             .spacing_error(&self.cache, self.ground_spacing)
     }
     pub(crate) fn ground_spacing_status(&self) -> serde_json::Value {
-        serde_json::json!({"target":self.ground_spacing,"required_ready":self.ground_spacing_ready(),"error":self.ground_spacing_failed(),"page_atomic":true,"global_atomic":false,"edge_conform_m":2,"pages":self.cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"required":r.required(),"current":p.world.render_spacing,"tin":p.world.relief_has_tin(),"mesh_vertices":p.world.mesh.vertices.len(),"physical":p.physics.as_ref().ok().and_then(Option::as_ref).map(|p|p.stats()),"target_ready":p.world.render_spacing==self.ground_spacing}))).collect::<Vec<_>>()})
+        serde_json::json!({"target":self.ground_spacing,"required_ready":self.ground_spacing_ready(),"error":self.ground_spacing_failed(),"page_atomic":true,"global_atomic":false,"edge_conform_m":2,"pages":self.cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"required":r.required(),"current":p.world.render_spacing,"tin":p.world.relief_has_tin(),"render_fine_m":p.world.render_spacing.unwrap_or_default().fine_for_tin(p.world.relief_has_tin()),"mesh_vertices":p.world.mesh.vertices.len(),"physical":p.physics.as_ref().ok().and_then(Option::as_ref).map(|p|p.stats()),"target_ready":p.world.render_spacing==self.ground_spacing}))).collect::<Vec<_>>()})
     }
 }

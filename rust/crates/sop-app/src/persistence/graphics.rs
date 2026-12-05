@@ -21,6 +21,10 @@ source_key!(Choice { Auto => "auto", Ultra => "ultra", High => "high", Medium =>
 source_key!(Tier { Lowest => "lowest", Low => "low", Medium => "medium", High => "high", Ultra => "ultra" });
 source_key!(Reflections { None => "none", Lights => "lights", Mirror => "mirror" });
 
+/// Source settings.ts ground chips, in authored order. Flat spacing is not a
+/// separate preference: every STREET_TIERS entry keeps it at8m.
+pub const GROUND_FINE_CHIPS:[u8;3]=[4,2,1];
+pub fn ground_fine_chip(value:f64)->Option<u8>{GROUND_FINE_CHIPS.into_iter().find(|n|f64::from(*n)==value)}
 /// graphics.ts REFLECTIONS order (the Settings chips).
 pub const REFLECTIONS: [Reflections; 3] =
     [Reflections::None, Reflections::Lights, Reflections::Mirror];
@@ -465,7 +469,7 @@ impl GraphicsPrefs {
         o.set("ground",raw(&fine.to_string())).expect("Source ground key");self.custom=Some(o.encode());self.refresh();switched
     }
     pub fn edit_ground_fine(&mut self,fine:u8,store:&mut impl Storage)->PersistenceOutcome{
-        if !matches!(fine,2|4){return PersistenceOutcome::Failed;}
+        if !GROUND_FINE_CHIPS.contains(&fine){return PersistenceOutcome::Failed;}
         let switched=self.ground_memory(fine);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
         let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
         if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}

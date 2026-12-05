@@ -61,7 +61,7 @@ fn actual_praha_tin_capture_is_complete_and_keeps_real_bridge_levels() {
     assert!(tile.cpu_budget_bytes <= RETAINED_BYTES);
     // Same authentic TIN/map/full family, with render spacing requested. The
     // f64 physical recipe, bridge levels and base support never depend on it.
-    for fine in [2.,4.] {
+    for fine in [1.,2.,4.] {
     let next=ready(TileBytes::fetch(&files,&index,TileId(52,61))).unwrap()
         .with_ground_spacing(crate::ground_quality::Spacing{fine,flat:8.}).unwrap()
         .build_r1(index.clone(),Some(sources.clone()),None,||false).unwrap();
@@ -77,7 +77,7 @@ fn actual_praha_tin_capture_is_complete_and_keeps_real_bridge_levels() {
     let neighbor=ready(TileBytes::fetch(&files,&index,TileId(53,61))).unwrap()
         .build_r1(index.clone(),Some(sources.clone()),None,||false).unwrap();
     let original=neighbor.physics.as_ref().unwrap().as_ref().unwrap();
-    for fine in [2.,4.]{
+    for fine in [1.,2.,4.]{
         let next=ready(TileBytes::fetch(&files,&index,TileId(53,61))).unwrap()
             .with_ground_spacing(crate::ground_quality::Spacing{fine,flat:8.}).unwrap()
             .build_r1(index.clone(),Some(sources.clone()),None,||false).unwrap();

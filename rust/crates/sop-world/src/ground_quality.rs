@@ -47,6 +47,9 @@ impl Controls {
 pub struct Spacing { pub fine:f64, pub flat:f64 }
 impl Default for Spacing { fn default()->Self { Self{fine:2.,flat:8.} } }
 impl Spacing {
+    /// tileWorker.ts sends fine only with a real TIN; lattice height keeps the
+    /// ground generator's8m default, independently of the Custom fine chip.
+    pub const fn fine_for_tin(self,has_tin:bool)->f64{if has_tin{self.fine}else{8.}}
     pub fn validate(self)->Result<Self> { Controls{ground_fine:self.fine,ground_flat:self.flat,..Default::default()}.validate()?; Ok(self) }
 }
 impl Controls { pub const fn spacing(self)->Spacing { Spacing{fine:self.ground_fine,flat:self.ground_flat} } }
