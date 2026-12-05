@@ -409,19 +409,25 @@ impl Streaming {
             let tram=candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready());renderer.expect_tile_static_tram(next,tram)?;
             renderer.expect_tile_landmarks(next,&candidate.tile.world)?;
             let smoke=candidate.tile.chimney_smoke.as_ref().filter(|_|renderer.chimney_smoke_ready());renderer.expect_tile_chimney_smoke(next,smoke)?;
+            let relief=candidate.tile.ground_relief.as_ref().ok().and_then(Option::as_ref).filter(|_|renderer.ground_relief_ready());renderer.expect_tile_ground_relief(next,relief)?;
             let land_end=normal+typed+land.map_or(0,|p|p.parts.len());
             let fence_end=land_end+fences.map_or(0,|p|p.upload_parts());
             let tram_end=fence_end+tram.map_or(0,|p|p.upload_parts());
-            let smoke_end=tram_end+smoke.map_or(0,|p|p.upload_parts());
+            let relief_end=tram_end+usize::from(relief.is_some());
+            let smoke_end=relief_end+smoke.map_or(0,|p|p.upload_parts());
             while pending.uploaded < smoke_end+candidate.tile.world.landmarks.replacements.len() {
                 let at = pending.uploaded;
                 if at>=smoke_end {
                     if !renderer.upload_landmark_model_bounded(next,&candidate.tile.world,at-smoke_end,bytes_left)?{self.upgrades.wait=Some("primary_landmark_upload");return Ok(true);}
                     pending.uploaded+=1;continue;
                 }
+                if at>=relief_end {
+                    let source=smoke.unwrap();let bytes=std::mem::size_of_val(source.part(at-relief_end)?);
+                    if bytes>*bytes_left{return Ok(true);}renderer.upload_chimney_smoke_part(next,source,at-relief_end)?;*bytes_left-=bytes;pending.uploaded+=1;continue;
+                }
                 if at>=tram_end {
-                    let source=smoke.unwrap();let bytes=std::mem::size_of_val(source.part(at-tram_end)?);
-                    if bytes>*bytes_left{return Ok(true);}renderer.upload_chimney_smoke_part(next,source,at-tram_end)?;*bytes_left-=bytes;pending.uploaded+=1;continue;
+                    let source=relief.unwrap();let bytes=source.upload_bytes();
+                    if bytes>*bytes_left{return Ok(true);}renderer.upload_ground_relief(next,source)?;*bytes_left-=bytes;pending.uploaded+=1;continue;
                 }
                 let bytes = if at < normal {
                     candidate.tile.chunks[at].bytes()
@@ -698,7 +704,7 @@ impl Streaming {
         let index = self.index.clone();
         let sources = self.sources.clone();
         let catalogue = self.bin_catalogue.clone();
-        let facades = self.facades.clone();let shell_request=self.shell_request;
+        let facades = self.facades.clone();let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;
         let landmark_assets=self.landmark_assets.clone().filter(|_|renderer.native_landmarks_ready());
         let proxy = proxy.clone();
         runtime.spawn(async move {
@@ -706,6 +712,9 @@ impl Streaming {
                 let country=if source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),old.tile,work.cancel.clone(),crate::assets::dynamic_country::Credit::Worker(&work.permit))?)}else{None};
                 let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,old.tile).await?}else{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,old.tile).await?};
                 if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}
+                // The replacement page keeps the Source relief/sky view of the page it replaces.
+                bytes=bytes.with_ground_relief_request(ground_relief_request);
+                if let Some(scope)=&country{bytes.fetch_ground_relief(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index).await;}else{bytes.fetch_ground_relief(&crate::native_physics_io::Capped(&source),&index).await;}
                 if let (Some(assets),Some(context))=(&landmark_assets,&sources){
                     // Retain only the authenticated immutable models through
                     // IO, never the whole birth World/geometry page. The same

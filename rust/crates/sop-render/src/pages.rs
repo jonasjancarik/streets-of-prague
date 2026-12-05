@@ -254,6 +254,7 @@ impl Renderer {
         self.vertices.clear();
         self.vertex_count = 0;
         self.pages.clear();
+        self.clear_ground_relief();
         self.clear_frontage_boards();
         if let Some(kit)=&mut self.static_tram{kit.overlays.clear();}
         self.clear_formed_sedan_draws();
@@ -269,6 +270,7 @@ impl Renderer {
     }
     pub fn retire_tile(&mut self, ticket: Ticket) {
         self.pages.remove(&ticket);
+        self.retire_ground_relief(ticket);
         if let Some(benches)=&mut self.furniture_benches{benches.retire(ticket);}
         if let Some(kit)=&mut self.static_tram{kit.overlays.retain(|p|p.ticket!=ticket);}
         if let Some(bins) = &mut self.furniture_bins {
@@ -321,7 +323,9 @@ impl Renderer {
                 page.stone.is_empty(),
                 "stone pages require count-checked atomic commit"
             );
+            assert!(self.ground_relief.as_ref().is_none_or(|a| a.ready_for(ticket).is_ok()), "requested ground relief requires its upload before commit");
             page.ready = true;
+            self.publish_ground_relief(ticket);
         }
     }
     /// Same ticket/page and visibility transaction as normal primary chunks.
@@ -455,11 +459,15 @@ impl Renderer {
                 ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
             });
         }
+        // A requested Source relief/sky view is part of the same page.
+        self.ground_relief_commit_gate(ticket)?;
         let page = self
             .pages
             .get_mut(&ticket)
             .ok_or_else(|| anyhow::anyhow!("missing tile upload page"))?;
-        page.commit(normal_chunks, stone_chunks)
+        page.commit(normal_chunks, stone_chunks)?;
+        self.publish_ground_relief(ticket);
+        Ok(())
     }
     pub fn commit_tile_with_facades(
         &mut self,

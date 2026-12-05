@@ -31,14 +31,103 @@ pub struct Shape {
     pub minh: f64,
     #[serde(default)]
     pub part: bool,
+    /// Source map/stationStairwells.ts isStationStairwell: the four glazed
+    /// main-station stairwells are drawn as glazing, never sky-view shadowers.
+    #[serde(default, rename = "id", deserialize_with = "station_stairwell")]
+    pub stairwell: bool,
     #[serde(skip)]
     bounds: [f64; 4],
+}
+fn station_stairwell<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+    struct Id;
+    impl serde::de::Visitor<'_> for Id {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a building id")
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<bool, E> {
+            Ok(matches!(v, "way/839316634" | "way/839316635" | "way/839316636" | "way/839316637"))
+        }
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> std::result::Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> std::result::Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<bool, E> {
+            Ok(false)
+        }
+    }
+    d.deserialize_any(Id)
+}
+/// Source tiles.ts shadowersFor: the grounded (minh < RAISED), non-stairwell
+/// building outlines of a tile and its eight neighbours, read from the same
+/// bounded tile JSONs. Returns the shapes and their source hashes.
+pub(crate) async fn fetch_shapes(
+    source: &impl AssetSource,
+    index: &Arc<MapIndex>,
+    id: crate::streaming::TileId,
+) -> Result<(Vec<Shape>, Vec<u8>)> {
+    let mut shapes = Vec::new();
+    let mut hashes = Vec::new();
+    for tile in index.local_tile_ids(id) {
+        let (i, j) = (tile.0, tile.1);
+        if (i as i64 - id.0 as i64).abs() > 1 || (j as i64 - id.1 as i64).abs() > 1 {
+            continue;
+        }
+        let raw = source.read(&format!("tiles/{i}_{j}.json")).await?;
+        ensure!(
+            raw.len() <= 512 * 1024,
+            "shell actual neighbor encoded bound"
+        );
+        ensure!(
+            !raw.starts_with(&[0x1f, 0x8b, 8]),
+            "shell actual neighbor plain JSON required"
+        );
+        let decoded = &raw;
+        // Header/box validation uses the real map identity before the
+        // lean height/footprint DTO is retained. The temporary drops here.
+        drop(crate::TileMetadata::decode(decoded, index, i, j)?);
+        hashes.extend(crate::asset_hash::sha256(&raw));
+        let envelope: Shapes = serde_json::from_slice(decoded)?;
+        for mut s in envelope.buildings {
+            s.bounds = [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ];
+            for p in s.rings.first().into_iter().flatten() {
+                s.bounds[0] = s.bounds[0].min(p[0]);
+                s.bounds[1] = s.bounds[1].min(p[1]);
+                s.bounds[2] = s.bounds[2].max(p[0]);
+                s.bounds[3] = s.bounds[3].max(p[1]);
+            }
+            ensure!(
+                s.h.is_finite()
+                    && s.minh.is_finite()
+                    && s.rings.iter().flatten().flatten().all(|v| v.is_finite()),
+                "shell actual footprint/height"
+            );
+            if s.minh < 3. && !s.stairwell {
+                shapes.push(s);
+            }
+        }
+        // Same48MiB worker input category: at most8MiB retained context
+        // plus one bounded JSON (<=2MiB, conservative16x serde scratch).
+        // Refuse growth before reading/decoding another source object.
+        ensure!(
+            shape_bytes(&shapes) <= 8 * 1024 * 1024,
+            "shell growing neighbor context bound"
+        );
+    }
+    Ok((shapes, hashes))
 }
 #[derive(serde::Deserialize)]
 struct Shapes {
     buildings: Vec<Shape>,
 }
-fn shape_bytes(shapes: &Vec<Shape>) -> usize {
+pub(crate) fn shape_bytes(shapes: &Vec<Shape>) -> usize {
     shapes.capacity() * size_of::<Shape>()
         + shapes
             .iter()
@@ -55,72 +144,23 @@ pub struct Inputs {
     rays: Vec<[f64; 7]>,
     pub bytes: usize,
     pub digest: [u8; 32],
+    /// The neighbour tile JSONs alone (ground_relief's shadower identity).
+    pub(crate) shapes_digest: [u8; 32],
 }
 impl Inputs {
     /// Same Source plain sky field for original generated shelter parts. This
     /// adds no clock, source copy, per-frame rays or IPR-parent relation.
     pub(crate) fn detail_sky(&self,world:&World,vertices:&[Vertex],attrs:&[[f32;4]],work:&mut u64)->Result<Vec<f32>>{
         ensure!(self.owner.ptr_eq(&Arc::downgrade(&world.index))&&self.tile==crate::streaming::TileId(world.tiles[0].metadata.i,world.tiles[0].metadata.j),"shelter sky current Source context");
-        sky::prepare(world,self,vertices,attrs,work)
+        sky::prepare(world,self,vertices,attrs,work,None)
     }
     pub async fn fetch(
         source: &impl AssetSource,
         index: &Arc<MapIndex>,
         id: crate::streaming::TileId,
     ) -> Result<Self> {
-        let mut shapes = Vec::new();
-        let mut hashes = Vec::new();
-        for tile in index.local_tile_ids(id) {
-            let (i, j) = (tile.0, tile.1);
-            if (i as i64 - id.0 as i64).abs() > 1 || (j as i64 - id.1 as i64).abs() > 1 {
-                continue;
-            }
-            let raw = source.read(&format!("tiles/{i}_{j}.json")).await?;
-            ensure!(
-                raw.len() <= 512 * 1024,
-                "shell actual neighbor encoded bound"
-            );
-            ensure!(
-                !raw.starts_with(&[0x1f, 0x8b, 8]),
-                "shell actual neighbor plain JSON required"
-            );
-            let decoded = &raw;
-            // Header/box validation uses the real map identity before the
-            // lean height/footprint DTO is retained. The temporary drops here.
-            drop(crate::TileMetadata::decode(decoded, index, i, j)?);
-            hashes.extend(crate::asset_hash::sha256(&raw));
-            let envelope: Shapes = serde_json::from_slice(decoded)?;
-            for mut s in envelope.buildings {
-                s.bounds = [
-                    f64::INFINITY,
-                    f64::INFINITY,
-                    f64::NEG_INFINITY,
-                    f64::NEG_INFINITY,
-                ];
-                for p in s.rings.first().into_iter().flatten() {
-                    s.bounds[0] = s.bounds[0].min(p[0]);
-                    s.bounds[1] = s.bounds[1].min(p[1]);
-                    s.bounds[2] = s.bounds[2].max(p[0]);
-                    s.bounds[3] = s.bounds[3].max(p[1]);
-                }
-                ensure!(
-                    s.h.is_finite()
-                        && s.minh.is_finite()
-                        && s.rings.iter().flatten().flatten().all(|v| v.is_finite()),
-                    "shell actual footprint/height"
-                );
-                if s.minh < 3. {
-                    shapes.push(s);
-                }
-            }
-            // Same48MiB worker input category: at most8MiB retained context
-            // plus one bounded JSON (<=2MiB, conservative16x serde scratch).
-            // Refuse growth before reading/decoding another source object.
-            ensure!(
-                shape_bytes(&shapes) <= 8 * 1024 * 1024,
-                "shell growing neighbor context bound"
-            );
-        }
+        let (shapes, mut hashes) = fetch_shapes(source, index, id).await?;
+        let shapes_digest = crate::asset_hash::sha256(&hashes);
         #[derive(serde::Deserialize)]
         struct Shops {
             trades:Vec<String>,
@@ -176,6 +216,7 @@ impl Inputs {
             rays,
             bytes,
             digest: crate::asset_hash::sha256(&hashes),
+            shapes_digest,
         })
     }
 }
@@ -324,6 +365,18 @@ pub(crate) fn prepare_limited(
     excluded: &[u32],
     available: usize,
 ) -> Result<Prepared> {
+    prepare_limited_with_sky(world, input, raw, excluded, available, None)
+}
+/// As prepare_limited; `sky` is this tile's already prepared sky-view field
+/// (ground_relief, same World and the same shapes), so the rays run once.
+pub(crate) fn prepare_limited_with_sky(
+    world: &World,
+    input: &Inputs,
+    raw: &[u8],
+    excluded: &[u32],
+    available: usize,
+    sky: Option<&crate::sky_view::Field>,
+) -> Result<Prepared> {
     ensure!(
         input.owner.ptr_eq(&Arc::downgrade(&world.index)),
         "shell actual map owner"
@@ -351,7 +404,7 @@ pub(crate) fn prepare_limited(
         placement::place(world, input, raw, mesh.vertices, &mut stats)?;
     stats.roof_clutter=roof_stats;
     stats.work=stats.work.checked_add(roof_stats.work).context("roof clutter shell work")?;
-    let sky = sky::prepare(world, input, &faces, &attrs, &mut stats.work)?;
+    let sky = sky::prepare(world, input, &faces, &attrs, &mut stats.work, sky)?;
     let mut digest=Vec::from(crate::asset_hash::sha256(raw));digest.extend(input.digest);digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&faces)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&attrs)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&sky)));digest.extend(crate::asset_hash::sha256(include_bytes!("../../../assets/close-facade-data-v1.json")));let digest=crate::asset_hash::sha256(&digest);
     let (mut close,close_owners)=match crate::building_close::gather(&world.index,input.tile,digest,specs,&faces,&attrs,&parents,&sky,excluded,&input.rays){Ok((s,o))=>(Ok(s),o),Err(e)=>(Err(format!("{e:#}")),BTreeMap::new())};
     if let Ok(source)=&close{charge(&mut stats.work,source.context_work as u64)?;}

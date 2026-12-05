@@ -103,8 +103,9 @@ pub struct Status {
 pub const OWNER_BUFFER_BYTES: u64 = CAMERA_BYTES + FACADE_TRANSFORM_BYTES + SIGNAL_VIEW_BYTES;
 
 fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let [relief_uniform, relief_maps, relief_sampler] = crate::ground_relief::layout_entries();
     d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Source ground wet mirror (group 2)"),
+        label: Some("Source ground wet mirror + relief/sky view (group 2)"),
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -132,10 +133,14 @@ fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
+            relief_uniform,
+            relief_maps,
+            relief_sampler,
         ],
     })
 }
-fn ground_bind(d: &wgpu::Device, g: &GroundMirror, uniform: &wgpu::Buffer, view: &wgpu::TextureView, label: &str) -> wgpu::BindGroup {
+fn ground_bind(d: &wgpu::Device, g: &GroundMirror, relief: &crate::ground_relief::Atlas, uniform: &wgpu::Buffer, view: &wgpu::TextureView, label: &str) -> wgpu::BindGroup {
+    let [a, b, c] = relief.entries();
     d.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(label),
         layout: &g.layout,
@@ -143,6 +148,9 @@ fn ground_bind(d: &wgpu::Device, g: &GroundMirror, uniform: &wgpu::Buffer, view:
             wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&g.sampler) },
+            a,
+            b,
+            c,
         ],
     })
 }
@@ -252,6 +260,9 @@ impl Renderer {
         if self.ground_mirror.is_some() {
             return Ok(());
         }
+        // Relief/sky view share group 2: the host's atlas, or a stand-in.
+        self.ensure_ground_relief_layout()?;
+        let relief = self.ground_relief_atlas()?;
         let d = &self.device;
         let oom = d.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = d.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -288,6 +299,7 @@ impl Renderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             &[0; OFF_TEXTURE_BYTES as usize],
         );
+        let [ra, rb, rc] = relief.entries();
         let off = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Source ground mirror off"),
             layout: &layout,
@@ -298,6 +310,9 @@ impl Renderer {
                     resource: wgpu::BindingResource::TextureView(&off_texture.create_view(&Default::default())),
                 },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
+                ra,
+                rb,
+                rc,
             ],
         });
         let validation = validation.pop();
@@ -430,7 +445,7 @@ impl Renderer {
         let depth = make("Source mirror depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT, samples);
         let resolved_view = resolved.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
-        let ground = ground_bind(&self.device, g, &g.uniform, &resolved_view, "Source ground mirror (this target)");
+        let ground = ground_bind(&self.device, g, self.ground_relief_atlas()?, &g.uniform, &resolved_view, "Source ground mirror (this target)");
         let mut textures = vec![resolved, depth];
         let (color, resolve) = if samples > 1 {
             let ms = make("Source mirror multisampled HDR", HDR, wgpu::TextureUsages::RENDER_ATTACHMENT, samples);

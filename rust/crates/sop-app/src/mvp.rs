@@ -155,6 +155,12 @@ pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:Asset
     };
     let mut bytes = sop_world::tile_job::TileBytes::fetch(data, &index, id).await?.with_standing_request(standing).with_static_tram_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::static_tram::Request::Requested}else{Default::default()}).with_mapped_fences_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::mapped_fences::Request::Requested}else{Default::default()}).with_land_use_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::land_use::Request::Requested}else{sop_world::land_use::Request::Unrequested});
     bytes.fetch_shell(data,&index,shell).await;
+    // Source ground relief/sky view with the same Source-world profile; after
+    // the shell, whose neighbour shapes it reuses. Streaming inherits it.
+    if standing==sop_world::standing_trees::Request::Requested{
+        bytes=bytes.with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+        bytes.fetch_ground_relief(data,&index).await;
+    }
     if let Some(cache) = facades {
         bytes.fetch_facades(cache, data).await;
     }

@@ -58,11 +58,14 @@ pub fn shader() -> Result<String> {
     let at = s.find("@fragment").context("asphalt World vertex seam")?;
     // The ground mirror hook (plain: the sky only) precedes the ground code;
     // materials whose group 2 is the ground mirror swap it (source_mirror).
-    // Then the ground's own lighting with Source's LAMP_MIRROR term.
+    // Then the relief/sky-view hook every Source ground group 2 carries
+    // (ground_relief: bindings 20..22), and the ground's own lighting with
+    // Source's LAMP_MIRROR term and the sky view's ambient factor.
     Ok(format!(
-        "{}\n{}{}{}",
+        "{}\n{}{}{}{}",
         &s[..at],
         crate::source_mirror::GROUND_PLAIN,
+        crate::ground_relief::WGSL,
         crate::source_mirror::ground_light(&s[..at])?,
         include_str!("../../../shaders/native_asphalt.wgsl")
     ))
