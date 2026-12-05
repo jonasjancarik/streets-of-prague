@@ -458,6 +458,9 @@ mod tests {
     }
     #[test]
     fn area_packing_and_the_25_m_reuse_follow_car_ts() {
+        let mut deferred=AreaCache::deferred();
+        assert_eq!(deferred.retained_bytes(),size_of::<AreaCache>());
+        assert!(deferred.area(7,0.,0.,|_,_|COUNTRY).is_err(),"unfunded cache cannot allocate on lookup");
         assert_eq!(pack_area(16 + 32 + 3, 4).unwrap(), 51 + 4 * 256);
         assert_eq!(unpack_area(51 + 4 * 256), (51, 4));
         assert!(pack_area(256, 0).is_err() && pack_area(0, 7).is_err());

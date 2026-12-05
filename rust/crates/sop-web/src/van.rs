@@ -393,7 +393,7 @@ impl Owner {
         let (car, support) = self.body(game)?;
         let transform = sop_core::presentation::car_transform(car, support, ground).map_err(player_error)?;
         if let Some(bus)=&assets.bus{
-            let picture=bus.picture(id,car,transform,self.player.city_id()==Some(id),camera,game.view!=View::Overhead,night,self.view(game).cockpit)?;
+            let picture=bus.picture(id,car,transform,self.player.city_id()==Some(id),camera,game.view!=View::Overhead,night,self.view(game).cockpit,area)?;
             self.bus_draw=Some(picture);self.draw=None;return Ok(());
         }
         let pose=transform.render_matrix_f64();
@@ -495,7 +495,7 @@ impl Owner {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"id":self.id,"epoch":self.epoch,"kind":self.descriptor().type_key,"class":self.class(),"variant":self.variant,"paint":self.paint,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|Some(v.vehicle().id())==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.id.is_some_and(|id|self.ids.is_live(id)),"registration":self.picture.as_ref().and_then(|p|p.registration()),"external_wheels":self.picture.as_ref().is_some_and(|p|p.external_history()),"source_bus_picture":self.bus_draw.is_some()})
+        serde_json::json!({"id":self.id,"epoch":self.epoch,"kind":self.descriptor().type_key,"class":self.class(),"variant":self.variant,"paint":self.paint,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|Some(v.vehicle().id())==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.id.is_some_and(|id|self.ids.is_live(id)),"registration":self.picture.as_ref().and_then(|p|p.registration()),"external_wheels":self.picture.as_ref().is_some_and(|p|p.external_history()),"source_bus_picture":self.bus_draw.is_some(),"source_area":self.bus_draw.as_ref().and_then(bus::Picture::packed_lamps).or_else(||self.draw.as_ref().map(DrivenInstance::packed_lamps)).map(sop_render::car_environment::frame::unpack_area)})
     }
     pub fn avatar_seat(&self,assets:&Assets,seats:&sop_world::models::avatar::AvatarDriverSeats)->Result<Option<sop_world::models::avatar::AvatarSeat>>{
         if let Some(bus)=&assets.bus{return bus.seat(self.bus_draw.as_ref().context("actual same-frame Bus picture absent")?,seats);}

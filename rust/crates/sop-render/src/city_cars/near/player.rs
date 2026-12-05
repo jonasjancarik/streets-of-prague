@@ -214,6 +214,8 @@ impl DrivenInstance {
     pub fn pose(&self) -> Option<HatchPose> {
         self.pose
     }
+    /// Exact accepted Source lamp+area word, without a new picture/query.
+    pub fn packed_lamps(&self)->u32{self.instance.lamps}
     pub fn external_wheels(&self)->Option<crate::hatch::ExternalWheels>{self.input.external.map(|_|self.external)}
     pub fn id(&self) -> CityActorId {
         self.instance.id
