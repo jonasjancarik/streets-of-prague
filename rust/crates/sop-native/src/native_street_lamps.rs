@@ -469,6 +469,18 @@ impl State {
     /// Standing Source poles, including the actual generated ownership cohort;
     /// never the camera-near or capped rendered models. No draw/physics owner
     /// is created here, and existing full-origin knockdown masks remain valid.
+    /// Immutable original placement recipes, not live post/down ownership.
+    /// A typed parking candidate supplies its own epoch and authentic World.
+    pub(crate) fn parking_recipe_count_bound(&self,source:&Loaded)->usize{source.survey.rows().len()+self.generated.parking_recipe_count_bound()}
+    pub(crate) fn parking_recipe_ready(&self,source:&Loaded,world:&Arc<sop_world::bounded::World>)->bool{
+        source.survey.owns(&world.index)&&source.lit_error.is_none()&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world)))
+    }
+    pub(crate) fn visit_pristine_parking_posts(&self,source:&Loaded,world:&Arc<sop_world::bounded::World>,mut visit:impl FnMut(sop_world::parking_inputs::producer::Post))->Result<()>{
+        ensure!(self.parking_recipe_ready(source,world),"parking immutable lamp placement recipe preparing");
+        let b=world.bounds;let bounds=[b[0]-10.,b[1]-10.,b[2]+10.,b[3]+10.];
+        let mut add=|r:Row|{if [0,2,3].contains(&r.kind)&&r.point[0]>=bounds[0]&&r.point[0]<=bounds[2]&&r.point[1]>=bounds[1]&&r.point[1]<=bounds[3]{visit(sop_world::parking_inputs::producer::Post{point:r.point,radius:0.15});}};
+        for &row in source.survey.rows(){add(row);}self.generated.parking_posts(bounds,add);Ok(())
+    }
     pub(crate) fn visit_parking_posts(&self,source:&Loaded,epoch:u32,world:&Arc<sop_world::bounded::World>,mut visit:impl FnMut(sop_world::parking_inputs::producer::Post))->Result<()> {
         ensure!(self.origin.epoch==Some(epoch)&&source.survey.owns(&world.index)&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world))),"parking actual lamp map/epoch/World owner");
         ensure!(source.lit_error.is_none(),"parking actual generated lamp source unavailable");

@@ -325,6 +325,8 @@ mod contact_release;
 mod player_factory;
 #[path = "traffic/source_loose.rs"]
 mod source_loose;
+mod parked;
+pub use parked::{ParkedCar,ParkedActivation,ParkedRejection};
 pub use source_loose::SourceLooseReservation;
 #[path = "traffic/shared_bike_factory.rs"]
 mod shared_bike_factory;
@@ -381,6 +383,8 @@ impl CityVehicleOwner {
     }
 }
 impl CityVehicle {
+    /// Genuine same-issuer tile-car lease; survives take/return without manufacturing another owner.
+    pub fn source_parked_origin(&self)->bool{self.identity.parked_origin()}
     pub fn has_city_owner(&self,ids:&CityIds)->bool{ids.owns(&self.identity)}
     pub fn police_body_key(&self) -> Option<crate::police::BodyKey> {
         Self::police_body_key_for(&self.car,self.paint())

@@ -322,6 +322,8 @@ impl State {
     /// Actual current Source pole locations, before camera/instance selection.
     /// A road-adjustment still awaiting its genuine World cannot be treated
     /// as an absent post by cold parked-car placement.
+    pub(crate) fn parking_recipe_count_bound(&self)->usize{self.heads.len()}
+    pub(crate) fn parking_recipe_owns(&self,index:&Arc<MapIndex>)->bool{self.source.owns(index)}
     pub(crate) fn parking_posts(&self,bounds:[f64;4],mut visit:impl FnMut([f64;2]))->Result<()>{
         for (i,h) in self.heads.iter().enumerate(){
             if h.point[0]<bounds[0]||h.point[0]>bounds[2]||h.point[1]<bounds[1]||h.point[1]>bounds[3]{continue;}

@@ -104,6 +104,8 @@ pub enum SignalProvider<'a> {
 type Near<'a> = dyn FnMut(Point, f64, &mut ObstacleBuffer) -> Result<(), NetworkError> + 'a;
 pub struct ControllerInputs<'a> {
     pub near: &'a mut Near<'a>,
+    /// Immutable Source parked-car metadata; no controller/body or full scratch copy.
+    pub parked_cars: Option<&'a dyn Fn(CarKey)->Option<ExternalCar>>,
     pub external_cars: &'a [ExternalCar],
     pub emergencies: &'a [Emergency],
     pub signals: SignalProvider<'a>,
@@ -406,6 +408,7 @@ impl Traffic {
                         at: i,
                         index: &index,
                         external: &external,
+                        parked:inputs.parked_cars,
                     };
                     let migrated=work.migrated[i];
                     step(a, g, &others, &mut work, dt, inputs, r,migrated)?;
@@ -448,6 +451,7 @@ struct Others<'a> {
     at: usize,
     index: &'a HashMap<CarKey, usize>,
     external: &'a HashMap<CarKey, ExternalCar>,
+    parked:Option<&'a dyn Fn(CarKey)->Option<ExternalCar>>,
 }
 impl Others<'_> {
     fn agent(&self, key: CarKey) -> Option<&Agent> {
@@ -471,6 +475,7 @@ impl Others<'_> {
                 bin_round: a.vehicle.car.bin_round,
             })
             .or_else(|| self.external.get(&key).copied())
+            .or_else(||self.parked.and_then(|get|get(key)))
     }
 }
 fn current_id(a: &Agent) -> Option<&str> {

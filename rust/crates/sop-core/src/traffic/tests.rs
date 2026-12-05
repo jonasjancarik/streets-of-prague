@@ -83,7 +83,7 @@ fn reference_free_flow(t: &mut Traffic, g: &DriveGraph, dt: f64, r: &mut dyn FnM
     let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
     let mut inputs = ControllerInputs {
         near: &mut near,
-        external_cars: &[],
+        parked_cars:None, external_cars: &[],
         emergencies: &[],
         signals: SignalProvider::Absent,
     };

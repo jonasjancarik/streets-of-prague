@@ -2247,7 +2247,7 @@ mod arrival_retirement_tests {
         // kept live, never changed into fake Traffic actors or moved bodies.
         let preceding: Vec<_> = (0..41).map(|_| ids.allocate().unwrap()).collect();
         let traffic = NativeTraffic::new(&nav.drive, ids.clone(), Default::default()).unwrap();
-        let motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
         let mut state = State::new(&nav, &traffic, &motion, assets, 1.).unwrap();
         let edge = nav
             .drive
@@ -2348,7 +2348,7 @@ mod arrival_retirement_tests {
         let nav = Navigation::default();
         let ids = CityIds::new(nav.drive.budget(), 1024).unwrap();
         let mut traffic = NativeTraffic::new(&nav.drive, ids.clone(), Default::default()).unwrap();
-        let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let mut motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
         let mut state = State::new(&nav, &traffic, &motion, assets, 9.).unwrap();
         for y in [0., 3.] {
             let constructor = sop_core::traffic::PoliceConstructor::at_roadblock(

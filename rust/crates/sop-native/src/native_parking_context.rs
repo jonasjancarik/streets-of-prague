@@ -1,16 +1,15 @@
 //! One current Native Source post snapshot for cold tile-car construction.
 //! Every point comes from its actual existing owner; no new mover/post/raster.
-use crate::{
-    native_departures, native_physics_main, native_signal_placement, native_street_lamps,
-    native_wire_poles,
-};
-use anyhow::{Context, Result, ensure};
-use sop_world::{
-    native_wire_poles::LiveSource,
-    parking_inputs::{context::Page, producer::Post},
-};
+use crate::{native_departures,native_signal_placement,native_street_lamps};
+#[cfg(feature="rapier-physics")]
+use crate::{native_physics_main,native_wire_poles};
+use anyhow::{Context,Result,ensure};
+#[cfg(feature="rapier-physics")]
+use sop_world::native_wire_poles::LiveSource;
+use sop_world::parking_inputs::{context::Page,producer::Post};
 use std::mem::size_of;
 pub struct Snapshot {
+    pub candidate_epoch:Option<u32>,
     pub posts: Vec<Post>,
     pub stamp: u64,
 }
@@ -19,7 +18,9 @@ pub struct Sources<'a> {
     pub page: Page<'a>,
     pub lamps: &'a native_street_lamps::State,
     pub lamp_source: &'a native_street_lamps::Loaded,
+    #[cfg(feature="rapier-physics")]
     pub wires: &'a native_wire_poles::State,
+    #[cfg(feature="rapier-physics")]
     pub physics: &'a native_physics_main::State,
     pub wire_receipt: &'a std::sync::Arc<sop_world::native_wires::Receipt>,
     pub signals: Option<&'a native_signal_placement::State>,
@@ -58,7 +59,7 @@ impl Sources<'_> {
                 continue;
             }
             #[cfg(feature = "rapier-physics")]
-            if self.wires.lamp_shadow_down(
+            if self.page.candidate_epoch().is_none()&&self.wires.lamp_shadow_down(
                 u64::from(self.epoch),
                 self.physics,
                 LiveSource {
@@ -78,6 +79,7 @@ impl Sources<'_> {
             })?;
         }
         if let Some(signals) = self.signals {
+            ensure!(signals.parking_recipe_owns(&w.index),"parking actual signal source map");
             let mut result = Ok(());
             signals.parking_posts(b, |point| {
                 if result.is_ok() {
@@ -86,7 +88,9 @@ impl Sources<'_> {
             })?;
             result?;
         }
-        if let Some(stops) = self.stops {
+        // Initial Source World/parkCars completes before BusStops is created
+        // (main.ts 546/555 then852). Only later live births see placed stop posts.
+        if self.page.candidate_epoch().is_none()&&let Some(stops) = self.stops {
             for stop in &stops.stops.stops {
                 if stop.placed
                     && stop.x >= b[0]
@@ -105,16 +109,18 @@ impl Sources<'_> {
     }
     fn visit(&self, mut visit: impl FnMut(Post) -> Result<()>) -> Result<()> {
         let mut result = Ok(());
+        let mut add=|post| {if result.is_ok(){result=visit(post);}};
+        if let Some(epoch)=self.page.candidate_epoch(){
+            ensure!(epoch==self.epoch,"parking same actual pristine candidate epoch");
+            self.lamps.visit_pristine_parking_posts(self.lamp_source,self.page.world(),&mut add)?;
+        }else{
         self.lamps.visit_parking_posts(
             self.lamp_source,
             self.epoch,
             self.page.world(),
-            |post| {
-                if result.is_ok() {
-                    result = visit(post);
-                }
-            },
+            &mut add,
         )?;
+        }
         result?;
         self.extra(visit)
     }
@@ -165,6 +171,7 @@ impl Sources<'_> {
             "parking current Source post owner changed"
         );
         Ok(Snapshot {
+            candidate_epoch:self.page.candidate_epoch(),
             stamp: hash(&posts),
             posts,
         })

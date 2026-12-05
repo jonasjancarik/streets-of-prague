@@ -102,7 +102,7 @@ impl NativeMotion {
     }
     fn reserve_slot(&self, id: CityActorId, replacing: bool) -> Result<ReturnReservation, Error> {
         self.return_phase()?;
-        if id.slot() as usize >= self.indices.len() {
+        if self.indices.len()>=self.limits.slots && !self.indices.contains_key(&id) {
             return Err(Error::Limit);
         }
         let occupied = self
@@ -136,8 +136,7 @@ impl NativeMotion {
         let result = (|| {
             if self
                 .indices
-                .get(id.slot() as usize)
-                .is_some_and(Option::is_some)
+                .contains_key(&id)
             {
                 return Err(Error::Provider);
             }
@@ -148,6 +147,20 @@ impl NativeMotion {
             Ok(reservation) => Ok(reservation.attach(vehicle)),
             Err(error) => Err(RejectedVehicle { error, vehicle }),
         }
+    }
+    pub fn available_source_slots(&self)->usize{self.limits.loose.saturating_sub(self.loose.len()+self.reserved_returns())}
+    pub fn source_parked_ready(&self,parked:&sop_core::traffic::ParkedCar,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),Error>{
+        self.return_phase()?;self.source_loose_room()?;
+        if !parked.has_city_owner(ids)||self.indices.contains_key(&parked.id()){return Err(Error::Provider);}
+        body_contact::validate(parked.car()).map_err(Error::Contact)?;
+        if !native_car::ready(parked.car(),world,0.05){return Err(Error::Unready);}
+        presentation::car_transform(parked.car(),parked.support(),world).map_err(|_|Error::Unready)?;Ok(())
+    }
+    #[allow(clippy::result_large_err,reason="Refusal retains actual unpublished parked owner")]
+    pub fn insert_source_parked(&mut self,vehicle:CityVehicle,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),RejectedVehicle>{
+        if let Err(error)=self.return_phase(){return Err(RejectedVehicle{error,vehicle});}
+        if !vehicle.source_parked_origin()||native_coast::moving(&vehicle.car)||vehicle.car.external_motion.is_some()||vehicle.car.physical.is_some(){return Err(RejectedVehicle{error:Error::Provider,vehicle});}
+        let id=vehicle.id();self.insert_source_loose(vehicle,ids,world)?;let i=self.index(id).expect("published same parked ID");self.loose[i].settled=true;self.loose[i].active=false;Ok(())
     }
     pub fn source_loose_room(&self)->Result<(),Error>{
         if let Some(e)=self.fatal{return Err(e);}
@@ -162,14 +175,14 @@ impl NativeMotion {
         let id=vehicle.id();
         let checked=(||{
             self.source_loose_room()?;
-            if !vehicle.has_city_owner(ids)||self.indices.get(id.slot()as usize).is_none_or(Option::is_some){return Err(Error::Provider);}
+            if !vehicle.has_city_owner(ids)||self.indices.contains_key(&id){return Err(Error::Provider);}
             if self.loose.len()+self.reserved_returns()>=self.limits.loose {return Err(Error::Limit);}
             body_contact::validate(&vehicle.car).map_err(Error::Contact)?;
             if !native_car::ready(&vehicle.car,world,0.05){return Err(Error::Unready);}
             presentation::car_transform(&vehicle.car,&vehicle.support,world).map_err(|_|Error::Unready)
         })();
         let transform=match checked{Ok(t)=>t,Err(error)=>return Err(RejectedVehicle{error,vehicle})};
-        self.indices[id.slot()as usize]=Some(self.loose.len());
+        self.indices.insert(id,self.loose.len());
         self.loose.push(LooseVehicle{vehicle,settled:false,held:false,transform:Some(transform),active:self.advanced,already_advanced:self.advanced});
         if self.advanced {self.active.push(id);}
         Ok(())
@@ -180,9 +193,8 @@ impl NativeMotion {
         self.return_phase()?;
         let i = self
             .indices
-            .get(id.slot() as usize)
+            .get(&id)
             .copied()
-            .flatten()
             .ok_or(Error::MissingBody)?;
         let v = self.loose.get(i).ok_or(Error::MissingBody)?;
         if v.vehicle.id() != id {
@@ -190,9 +202,9 @@ impl NativeMotion {
         }
         let reservation = self.reserve_slot(id, true)?;
         let v = self.loose.remove(i);
-        self.indices[id.slot() as usize] = None;
+        self.indices.remove(&id);
         for (index, v) in self.loose.iter().enumerate().skip(i) {
-            self.indices[v.vehicle.id().slot() as usize] = Some(index);
+            self.indices.insert(v.vehicle.id(),index);
         }
         Ok(reservation.attach_with_state(
             v.vehicle,
@@ -219,13 +231,8 @@ impl NativeMotion {
         if self.loose.len() >= self.limits.loose {
             return Err(Error::Limit);
         }
-        let slot = self
-            .indices
-            .get(reservation.id.slot() as usize)
-            .ok_or(Error::Limit)?;
-        if slot.is_some() {
-            return Err(Error::Provider);
-        }
+        if self.indices.contains_key(&reservation.id){return Err(Error::Provider);}
+        if self.indices.len()>=self.limits.slots{return Err(Error::Limit);}
         Ok(())
     }
     #[allow(
@@ -303,7 +310,7 @@ impl NativeMotion {
             },
         );
         for (index, v) in self.loose.iter().enumerate().skip(i) {
-            self.indices[v.vehicle.id().slot() as usize] = Some(index)
+            self.indices.insert(v.vehicle.id(),index);
         }
         drop(reservation);
     }

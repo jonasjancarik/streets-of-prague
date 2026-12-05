@@ -87,7 +87,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         let out = self
@@ -154,7 +154,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         self.core

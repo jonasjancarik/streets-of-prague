@@ -21,7 +21,7 @@ use crate::native_physics::driver::{ContactCandidate as Candidate,AdmissionSuppo
 fn support_error(v:&CityVehicle,support:&mut Option<AdmissionSupport>)->&'static str{*support=AdmissionSupport::new(v).ok();"actual_ridden_vehicle_support"}
 fn sources<'a>(traffic:Option<&'a NativeTraffic>,motion:Option<&'a NativeMotion>,police:Option<&'a crate::native_police::State>,medical:Option<&'a crate::native_medical::State>,fire:Option<&'a crate::native_fire::State>)->impl Iterator<Item=Candidate<'a>>{
     traffic.into_iter().flat_map(|t|t.agents().iter().map(|a|Candidate{vehicle:a.vehicle(),intent:Some(Intent::Traffic(a.motion_intent())),loose:false}))
-        .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|v|Candidate{vehicle:v.vehicle(),intent:None,loose:true})))
+        .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|v|Candidate{vehicle:v.vehicle(),intent:if v.vehicle().source_parked_origin(){Some(Intent::Parked)}else{None},loose:true})))
         .chain(police.into_iter().flat_map(|p|p.cars().iter().map(|c|Candidate{vehicle:&c.vehicle,intent:Some(Intent::Police(c.r2_controls)),loose:false})))
         .chain(medical.into_iter().flat_map(|m|m.rigs().iter().map(|r|Candidate{vehicle:&r.vehicle,intent:Some(Intent::Medical(r.controls)),loose:false})))
         .chain(fire.into_iter().flat_map(|f|f.rigs().iter().map(|r|Candidate{vehicle:&r.vehicle,intent:Some(Intent::Fire(r.controls)),loose:false})))
@@ -35,7 +35,7 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     let road=car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(car);
     let cop=crate::native_physics::ridden::police_profile(car);let medic=crate::native_medical::source_body(id,car);let firefighter=crate::native_fire::source_body(id,car);
     let bare=car.two_wheel().is_some()&&car.cycle_rider().is_none();
-    if !kept&&bare&&!(contact&&candidate.loose){return Ok(());}
+    if !kept&&bare&&!matches!(candidate.intent,Some(Intent::Parked))&&!(contact&&candidate.loose){return Ok(());}
     if !(car.two_wheel().is_some()||road){return if contact{Ok(())}else{Err("actual_ridden_profile_physics_unavailable")};}
     if !crate::native_physics::ridden::admitted(car){return Err("actual_ridden_profile_physics_unavailable");}
     if (cop||medic||firefighter)&&!kept&&car.physical.as_ref().is_some_and(|p|p.handoff(car).is_err()){return Ok(());}
@@ -45,7 +45,7 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     if cop{counts[1]+=1;}else if medic{counts[2]+=1;}else if firefighter{counts[3]+=1;}else{counts[0]+=1;}
     if counts[0]>crate::native_physics::actors::contact_capacity::ROAD_PEERS||counts[1]>crate::native_physics::actors::contact_capacity::POLICE_CARS||counts[2]>crate::native_physics::actors::contact_capacity::MEDICAL_CARS||counts[3]>crate::native_physics::actors::contact_capacity::FIRE_CARS{return Err("actual_local_road_police_capacity");}
     let i=out.len();if i==CAPACITY{return Err("actual_ridden_physics_capacity");}
-    out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept{Some(Intent::SourceLoose)}else{candidate.intent}});Ok(())
+    out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept&&!matches!(candidate.intent,Some(Intent::Parked)){Some(Intent::SourceLoose)}else{candidate.intent}});Ok(())
 }
 impl Plan {
     #[allow(clippy::too_many_arguments)] // The existing bounded owners remain separately borrowed.
@@ -77,7 +77,7 @@ impl Plan {
             if Some(id)==owned{continue;}
             let near=centres.clone().into_iter().any(|at|(v.car.x-at[0]).abs()<=16.+v.car.speed()/60.&&(v.car.y-at[1]).abs()<=16.+v.car.speed()/60.);
             let kept=old.contains(&Some(id));
-            let initial=near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
+            let initial=near&&(matches!(candidate.intent,Some(Intent::Parked))||v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
             if kept||initial{select(&mut out,&mut counts,candidate,kept,false,world,support)?;}
         }
         // Primary bodies and every already-selected finite body seed the SAME

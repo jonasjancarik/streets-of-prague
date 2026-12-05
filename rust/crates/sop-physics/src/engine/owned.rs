@@ -26,6 +26,12 @@ impl Controller {
     pub fn sync_source_mass(&mut self,b:&mut Backend,c:&Car,epoch:u64,id:sop_core::city_identity::CityActorId)->Result<(),Error>{match self{Self::FourWheel(h)=>h.sync_source_mass(b,c,epoch,id),Self::Bike(_)=>if c.source_roadblock_owner().is_none(){Ok(())}else{Err(Error::ForeignSource)}}}
     pub fn source_reference(&self,b:&Backend)->rapier3d_f64::math::Vector{match self{Self::FourWheel(h)=>h.source_reference(b),Self::Bike(v)=>b.world.bodies[v.body()].position().translation}}
     pub fn refresh_source_effect(&mut self,b:&Backend,epoch:u64,c:&mut Car)->Result<(),Error>{match self{Self::FourWheel(v)=>v.refresh_source_effect(b,epoch,c),Self::Bike(v)=>v.refresh_source_effect(b,epoch,c)}}
+    pub fn insert_source_parked(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        let controller=if c.two_wheel().is_some(){Self::insert_source_loose(b,c,m,sequence)?}else{Self::insert_near(b,c,m,sequence)?};
+        // Source tile cars start settled. A genuine contact wakes this same body.
+        b.world.bodies[controller.body()].sleep();
+        Ok(controller)
+    }
     pub fn insert_source_loose(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
         Ok(Self::Bike(Bike::insert_source_loose(b,c,m,sequence)?))
     }

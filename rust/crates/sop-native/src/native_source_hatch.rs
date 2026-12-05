@@ -180,6 +180,7 @@ pub fn prepare(
     ids: &CityIds,
     mut player: NativePlayerVehicle,
     epoch: u32,
+    memory: crate::native_motion::MotionStorage,
 ) -> Result<Candidate> {
     ensure!(
         resume.owned_four_wheel_class() == Some(FourWheelClass::Hatch),
@@ -227,7 +228,7 @@ pub fn prepare(
         poses.avatar_packet(mvp)?.is_some(),
         "Source SELF packet absent"
     );
-    let motion = NativeMotion::new(Default::default())
+    let motion = NativeMotion::with_storage(Default::default(), memory)
         .map_err(|e| anyhow::anyhow!("Hatch Motion: {e:?}"))?;
     let bridge = NativeMotionBridge::new(graph.budget()).map_err(|e| anyhow::anyhow!("Hatch Bridge: {e:?}"))?;
     let traffic = NativeTraffic::new(graph, ids.clone(), Default::default())?;

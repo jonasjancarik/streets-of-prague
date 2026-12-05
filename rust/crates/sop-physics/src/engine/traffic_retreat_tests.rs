@@ -178,7 +178,7 @@ fn actual_elisky_source_rear_clearance_reverse_stop_forward_keeps_same_body() {
         };
         let mut source = ControllerInputs {
             near: &mut near,
-            external_cars: &[],
+            parked_cars:None, external_cars: &[],
             emergencies: &[],
             signals: SignalProvider::Query(&mut signal),
         };

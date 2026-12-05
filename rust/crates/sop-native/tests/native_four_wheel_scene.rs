@@ -523,7 +523,7 @@ fn actual_praha_startup_stock_requires_real_metadata_and_ready_source_footprint(
         let mut support=sop_core::support::Support::default();support.place(&world,p[0],p[1],0);
         let bike=sop_core::traffic::StartupBike::prepare(nav.drive.budget(),&ids,car,support,foot.starter_kept()).unwrap().construct(&ids,&mut||rng.draw()).unwrap().unwrap();
         let id=bike.id();assert_eq!(rng.draws(),3);assert!(bike.is_source_startup_bike());
-        let mut motion=native_motion::NativeMotion::new(Default::default()).unwrap();motion.insert_startup_bike(bike,&world).unwrap();
+        let mut motion=native_motion::NativeMotion::with_graph(Default::default(), graph.budget()).unwrap();motion.insert_startup_bike(bike,&world).unwrap();
         let mut traffic=native_traffic::NativeTraffic::new(&nav.drive,ids.clone(),Default::default()).unwrap();
         let mut crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids,0,8).unwrap();
         let wardrobe=sop_core::crowd::Wardrobe{cold:0.,warm:0.};
@@ -587,8 +587,7 @@ fn startup_omission_restores_actual_van_without_retired_pose_or_original_queries
     let candidate = native_four_wheel_scene::prepare_with_original(
         resumed, game, progress(), foot,
         Inputs { mvp: &a.mvp, near: &a.near, ground: &a.mvp.world, original_ground: &Absent, ready: Ready::cpu_only(&a.near) },
-        &graph, &ids, owner,
-    ).unwrap();
+        &graph, &ids, owner, native_motion::MotionStorage::graph(&sop_core::network::GraphBudget::new(Default::default()),Default::default()).unwrap()).unwrap();
     assert!(candidate.player.original_omitted());
     assert!(candidate.original_transform.is_none());
     assert!(candidate.player.body(&candidate.prepared.game, native_motion::Key::Foreground).is_none());

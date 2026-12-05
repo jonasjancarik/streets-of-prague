@@ -352,7 +352,7 @@ mod tests {
             let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
             let mut input = ControllerInputs {
                 near: &mut near,
-                external_cars: &[],
+                parked_cars:None, external_cars: &[],
                 emergencies: &[],
                 signals: SignalProvider::Absent,
             };

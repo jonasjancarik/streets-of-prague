@@ -72,6 +72,7 @@ impl CityIds {
         state.crowd = Arc::downgrade(&scope);
         Some(Self(scope))
     }
+    pub fn is_parked_pool(&self)->bool{self.0.pool==2}
     pub fn parked_pool(&self)->Option<Self>{
         let mut state=self.0.state.lock().expect("city identity lock");
         if state.pools[2].capacity==0{return None;}
@@ -119,6 +120,8 @@ impl CityIds {
     }
     /// Actual host population storage, including currently leased slots. This
     /// is not a local visibility/physics envelope and allocates no identity.
+    /// End of THIS pool address interval; unrelated later pools do not enlarge actor buffers.
+    pub fn address_end(&self)->usize{let state=self.0.state.lock().expect("city identity lock");let pool=&state.pools[self.0.pool];pool.start+pool.capacity}
     pub fn capacity(&self) -> usize {
         self.0.state.lock().expect("city identity lock").pools[self.0.pool].capacity
     }
@@ -227,6 +230,7 @@ pub struct ActorLease {
     owner: CityIds,
 }
 impl ActorLease {
+    pub(crate) fn parked_origin(&self)->bool{self.owner.is_parked_pool()}
     pub fn id(&self) -> CityActorId {
         self.id
     }

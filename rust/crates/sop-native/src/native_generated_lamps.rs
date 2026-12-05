@@ -95,6 +95,7 @@ impl State {
     }
     /// Cold parking reads every actual standing generated pole in its tile,
     /// independently of the visible-light/close-model draw cohort.
+    pub(crate) fn parking_recipe_count_bound(&self)->usize{self.lamps.len()}
     pub(crate) fn parking_posts(&self,bounds:[f64;4],mut visit:impl FnMut(Row)) {
         for lamp in &self.lamps {let row=lamp.row;
             if lamp.owners!=0&&[0,2,3].contains(&row.kind)&&row.point[0]>=bounds[0]&&row.point[0]<=bounds[2]&&row.point[1]>=bounds[1]&&row.point[1]<=bounds[3] {visit(row);}

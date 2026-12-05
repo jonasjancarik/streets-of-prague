@@ -29,6 +29,7 @@ pub(crate) fn prepare(
     ids: &CityIds,
     mut player: native_player_vehicle::NativePlayerVehicle,
     bank: &sop_world::models::heavy_road::PreparedHeavyRoad,
+    memory: crate::native_motion::MotionStorage,
 ) -> Result<Candidate> {
     ensure!(
         resume
@@ -78,7 +79,7 @@ pub(crate) fn prepare(
         poses.avatar_packet(mvp)?.is_some(),
         "actual heavy road SELF rig"
     );
-    let motion = native_motion::NativeMotion::new(Default::default())
+    let motion = native_motion::NativeMotion::with_storage(Default::default(), memory)
         .map_err(|e| anyhow::anyhow!("heavy road Motion: {e:?}"))?;
     let bridge = native_motion_bridge::NativeMotionBridge::new(graph.budget())
         .map_err(|e| anyhow::anyhow!("heavy road Bridge: {e:?}"))?;

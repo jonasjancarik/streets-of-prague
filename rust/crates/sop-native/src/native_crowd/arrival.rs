@@ -60,7 +60,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         let mut out = Receipt {

@@ -156,7 +156,7 @@ pub struct NativeMotionBridge {
     traffic_cycles: usize,
     next_cycles: Vec<CyclePose>,
     colors: Vec<Option<(CityActorId, [f32; 4])>>,
-    seen: Vec<Option<CityActorId>>,
+    seen: std::collections::HashSet<CityActorId>,
     pending: Option<(u64, Receipt, f64)>,
     fault: Option<Error>,
     skipped: Option<Held>,
@@ -177,7 +177,7 @@ impl NativeMotionBridge {
         std::mem::size_of::<Self>() + 1024*(std::mem::size_of::<ExternalBody>()
             +2*std::mem::size_of::<Pose>()+2*std::mem::size_of::<CyclePose>()
             +std::mem::size_of::<Option<(CityActorId,[f32;4])>>()
-            +std::mem::size_of::<Option<CityActorId>>())
+             ) + 2048*(std::mem::size_of::<CityActorId>()+1)+32
     }
     pub fn new(budget: &sop_core::network::GraphBudget) -> Result<Self, Error> {
         let memory=budget.reserve_memory(Self::capacity_bytes()).map_err(Error::Traffic)?;
@@ -188,8 +188,9 @@ impl NativeMotionBridge {
         }
         let mut colors = reserve(1024)?;
         colors.resize(1024, None);
-        let mut seen = reserve(1024)?;
-        seen.resize(1024, None);
+        let mut seen=std::collections::HashSet::new();
+        seen.try_reserve(1024).map_err(|_|Error::Limit)?;
+        if seen.capacity()>2048{return Err(Error::Limit);}
         Ok(Self {
             _memory:memory,
             contact_phase:None,
@@ -1070,7 +1071,7 @@ impl NativeMotionBridge {
                 return Err(Error::Motion(e));
             }
             let mut ready = traffic.presentation_ready(world).map_err(Error::Traffic)?;
-            self.seen.fill(None);
+            self.seen.clear();
             for v in traffic
                 .agents()
                 .iter()
@@ -1078,11 +1079,8 @@ impl NativeMotionBridge {
                 .chain(motion.loose().iter().map(|v| v.vehicle()))
             {
                 let id = v.id();
-                let slot = self.seen.get_mut(id.slot() as usize).ok_or(Error::Limit)?;
-                if slot.is_some() {
-                    return Err(Error::Ownership);
-                }
-                *slot = Some(id);
+                if self.seen.len()==1024{return Err(Error::Limit);}
+                if !self.seen.insert(id){return Err(Error::Ownership);}
             }
             for v in motion.loose() {
                 let vehicle = v.vehicle();
@@ -1125,40 +1123,25 @@ impl NativeMotionBridge {
             traffic.refresh_poses(world).map_err(Error::Traffic)?;
             self.next.clear();
             self.next_cycles.clear();
-            self.seen.fill(None);
+            self.seen.clear();
             for pose in traffic.poses() {
-                let slot = self
-                    .seen
-                    .get_mut(pose.id.slot() as usize)
-                    .ok_or(Error::Limit)?;
-                if slot.is_some() {
-                    return Err(Error::Ownership);
-                }
-                *slot = Some(pose.id);
+                if self.seen.len()==1024{return Err(Error::Limit);}
+                if !self.seen.insert(pose.id){return Err(Error::Ownership);}
             }
             traffic.append_cycle_poses(&mut self.next_cycles).map_err(Error::Traffic)?;
             let traffic_cycles=self.next_cycles.len();
             for pose in &self.next_cycles {
-                let slot = self
-                    .seen
-                    .get_mut(pose.id.slot() as usize)
-                    .ok_or(Error::Limit)?;
-                if slot.is_some() {
-                    return Err(Error::Ownership);
-                }
-                *slot = Some(pose.id);
+                if self.seen.len()==1024{return Err(Error::Limit);}
+                if !self.seen.insert(pose.id){return Err(Error::Ownership);}
             }
-            for v in motion.loose() {
+            for (loose_index,v) in motion.loose().iter().enumerate() {
                 if self.next.len() + self.next_cycles.len() == 1024 {
                     return Err(Error::Limit);
                 }
                 let vehicle = v.vehicle();
                 let id = vehicle.id();
-                let slot = self.seen.get_mut(id.slot() as usize).ok_or(Error::Limit)?;
-                if slot.is_some() {
-                    return Err(Error::Ownership);
-                }
-                *slot = Some(id);
+                if self.seen.len()==1024{return Err(Error::Limit);}
+                if !self.seen.insert(id){return Err(Error::Ownership);}
                 let c = &vehicle.car;
                 let transform = if v.held() {
                     v.retained_transform().ok_or(Error::Pose)?
@@ -1173,7 +1156,7 @@ impl NativeMotionBridge {
                     .ok_or(Error::Pose)?;
                 let cached = self
                     .colors
-                    .get_mut(id.slot() as usize)
+                    .get_mut(loose_index)
                     .ok_or(Error::Limit)?;
                 let color = if let Some((old, color)) = *cached
                     && old == id
@@ -1399,12 +1382,12 @@ impl NativeMotionBridge {
             + (self.cycle_poses.capacity() + self.next_cycles.capacity())
                 * std::mem::size_of::<CyclePose>()
             + self.colors.capacity() * std::mem::size_of::<Option<(CityActorId, [f32; 4])>>()
-            + self.seen.capacity() * std::mem::size_of::<Option<CityActorId>>()
+            + (self.seen.capacity()*8).div_ceil(7).next_power_of_two() * (std::mem::size_of::<CityActorId>()+1)+32
     }
     pub fn status(&self, motion: &NativeMotion) -> serde_json::Value {
         let c = motion.counters();
         serde_json::json!({"profile":"native_known_actors","fault":self.fault.map(|e|format!("{e:?}")).or_else(||motion.fatal().map(|e|format!("{e:?}"))),
-            "loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":self.poses,"cycles":self.loose_cycle_poses(),"cycle_poses":self.loose_cycle_poses(),"skipped_contacts":self.skipped,
+            "motion_cpu_credit":motion.retained_credit_bytes(),"loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":self.poses,"cycles":self.loose_cycle_poses(),"cycle_poses":self.loose_cycle_poses(),"skipped_contacts":self.skipped,
             "events":motion.events().iter().map(|e|serde_json::json!({"a":format!("{:?}",e.a),"b":format!("{:?}",e.b),"detached":e.detached,"detached_source":e.detached_source,"hit":e.contact.hit,"crash":e.crash,"mass":e.mass,"point":e.contact.point,"normal":e.contact.normal,"kinematic_a":e.kinematic_a,"kinematic_b":e.kinematic_b})).collect::<Vec<_>>(),
             "counters":{"queries":c.queries,"candidates":c.candidates,"pairs":c.pairs,"moved":c.moved,"held":c.held,"resumed":c.resumed,
                 "standing_queries":c.standing_queries,"standing_circles":c.standing_circles,"standing_hits":c.standing_hits,"standing_resolved":c.standing_resolved,"standing_work":c.standing_work},

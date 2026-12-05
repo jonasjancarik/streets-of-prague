@@ -247,6 +247,7 @@ mod native_signal_placement;
 mod native_parking_context;
 mod native_parking_job;
 mod native_parking_cohort;
+mod native_parking_registry;
 mod native_signal_view;
 mod native_signals_io;
 mod native_stop_placement;
@@ -2002,7 +2003,7 @@ impl App {
             anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.buses_ready(&bank.models)),"saved Bus GPU preparing");
             let graph=&self.streaming.as_ref().context("saved Bus actual map")?.navigation.drive;
             let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
-            let mut c=native_bus_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&bank.models)?;
+            let mut c=native_bus_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&bank.models, native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
             c.traffic.prepare_buses(graph)?;
             let mut owner=Box::new(native_buses::State::new(bank.clone(),epoch,graph)?);owner.restored=c.player.city_id();bus_candidate=Some(owner);
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
@@ -2010,7 +2011,7 @@ impl App {
             anyhow::ensure!(self.options.rapier_r2&&self.options.near_traffic_cache.is_some(),"heavy road saves require actual kit and Rapier R2");
             let bank=self.heavy_roads.source.as_ref().context("saved heavy kit preparing")?;anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.heavy_roads_ready(bank)),"saved heavy GPU preparing");
             let graph=&self.streaming.as_ref().context("saved heavy actual map")?.navigation.drive;let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
-            let c=native_heavy_road_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,bank)?;
+            let c=native_heavy_road_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,bank, native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
         }else if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Police){
             anyhow::ensure!(self.options.police&&self.options.rapier_r2,"Police saves require actual Police assets and Rapier R2");
@@ -2018,7 +2019,7 @@ impl App {
             anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.police_cars_ready(&assets.bodies)),"saved Police GPU preparing");
             let graph=&self.streaming.as_ref().context("saved Police actual map")?.navigation.drive;
             let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
-            let c=native_police_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&assets.bodies)?;
+            let c=native_police_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&assets.bodies, native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
         }else if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Fire){
             anyhow::ensure!(self.options.fire_brigade&&self.options.rapier_r2,"fire saves require actual fire assets and Rapier R2");
@@ -2026,7 +2027,7 @@ impl App {
             anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.fire_engines_ready(&assets.body)),"saved fire GPU preparing");
             let graph=&self.streaming.as_ref().context("saved fire actual map")?.navigation.drive;
             let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
-            let c=native_fire_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&assets.body)?;
+            let c=native_fire_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&assets.body, native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
         }else if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Ambulance){
             anyhow::ensure!(self.options.ambulances&&self.options.rapier_r2,"ambulance saves require actual medical bank and Rapier R2");
@@ -2034,14 +2035,14 @@ impl App {
             anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.ambulances_ready(&assets.body)),"saved ambulance GPU preparing");
             let graph=&self.streaming.as_ref().context("saved ambulance actual map")?.navigation.drive;
             let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
-            let c=native_medical_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&assets.body)?;
+            let c=native_medical_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&assets.body, native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
         }else if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Hatch) {
             anyhow::ensure!(self.options.stream&&!self.options.foundation,"Source Hatch saves require the streamed actual Hatch model");
             anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready()&&g.renderer.detailed_avatar_active()),"saved Source Hatch binding preparing");
             let graph=&self.streaming.as_ref().context("saved Hatch actual graph")?.navigation.drive;
             let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
-            let c=native_source_hatch::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,epoch)?;
+            let c=native_source_hatch::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,epoch, native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
             let key=c.view.id().encoded();source_hatch=Some(c.view);
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(key),None,Some(c.traffic))
         }else if resume.is_owned_four_wheel() {
@@ -2079,8 +2080,7 @@ impl App {
                 },
                 graph,
                 &ids,
-                startup_player,
-            )?;
+                startup_player, native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
             anyhow::ensure!(
                 Arc::ptr_eq(&candidate.near_source, near),
                 "prepared Sedan near source replaced"
@@ -2126,8 +2126,7 @@ impl App {
                 },
                 budget,
                 &ids,
-                startup_player,
-            )?;
+                startup_player, native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
             let key = candidate.car_key();
             (
                 candidate.prepared,
@@ -2168,7 +2167,7 @@ impl App {
                 None,
             )
         };
-        if source_startup{native_startup_stock_main::attach_starter(&mut motion,starter,&world,self.streaming.as_ref().context("startup bridge graph absent")?.navigation.drive.budget())?;}
+        if source_startup{native_startup_stock_main::attach_starter(&mut motion,starter,&world,self.streaming.as_ref().context("startup bridge graph absent")?.navigation.drive.budget(), native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;}
         let mut controlled_view = native_controlled_view::State::default();
         if let Some(motion) = controlled_motion {
             controlled_view.adopt(epoch, motion)?;
@@ -3574,7 +3573,7 @@ impl App {
             if self.city_motion.is_none() {
                 if self.contact_record.is_none(){self.contact_record=Some(graph.budget().reserve_memory(native_city_continuation::contact_record_bytes())?);}
                 self.city_motion = Some((
-                    native_motion::NativeMotion::new(Default::default())
+                    native_motion::NativeMotion::with_storage(Default::default(), native_motion::MotionStorage::cache(&stream.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)
                         .map_err(|e| anyhow::anyhow!("native motion owner: {e:?}"))?,
                     native_motion_bridge::NativeMotionBridge::new(graph.budget())
                         .map_err(|e| anyhow::anyhow!("native motion bridge: {e:?}"))?,

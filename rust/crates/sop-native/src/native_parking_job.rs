@@ -128,7 +128,9 @@ impl Work {
             permit,
         } = start;
         ensure!(
-            epoch > 0 && serial > 0 && home.current() && home.page().receipt().owns_index(&index),
+            epoch > 0 && serial > 0 && home.current() && home.page().receipt().owns_index(&index)
+                && snapshot.candidate_epoch==home.page().candidate_epoch()
+                && snapshot.candidate_epoch.is_none_or(|e|e==epoch),
             "parking actual cold source scope"
         );
         let posts_bytes = snapshot.posts.capacity() * size_of::<Post>()
@@ -161,6 +163,7 @@ impl Work {
             buses: None,
         })
     }
+    pub fn join_credit(&self)->Arc<TemporaryCpu>{self.permit.clone()}
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         self.cancel.clone()
     }
@@ -487,5 +490,11 @@ impl Completed {
     }
     pub fn key(&self) -> &Key {
         &self.key
+    }
+}
+
+impl Failure {
+    pub fn worker_join(key:Key,credit:Arc<TemporaryCpu>)->Self{
+        Self{key,error:"actual Source parking CPU worker join failed".into(),retired:false,_permit:credit,_extra:[None,None]}
     }
 }

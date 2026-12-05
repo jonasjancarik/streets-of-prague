@@ -236,6 +236,7 @@ pub struct Inputs {
     people: usize,
     air: usize,
     primary: usize,
+    parked: usize,
     namespace: Option<sop_core::city_identity::CityIds>,
 }
 impl Default for Inputs {
@@ -247,13 +248,14 @@ impl Default for Inputs {
             people: 0,
             air: 0,
             primary: 0,
+            parked: 0,
             namespace: None,
         }
     }
 }
 impl Inputs {
     pub const fn heap_capacity_bytes()->usize{PROXY_CAPACITY*std::mem::size_of::<Option<Snapshot>>()}
-    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;self.primary=0;self.namespace=None;}
+    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;self.primary=0;self.parked=0;self.namespace=None;}
     /// The actual Scene's primary allocation pool: cars and service people
     /// compete for these same leases. Secondary civilians stay independently
     /// bounded. Providers still authenticate actual body/person ownership;
@@ -299,17 +301,24 @@ impl Inputs {
         let cars = self.cars + usize::from(matches!(s.key, Key::Car(_)));
         let people = self.people + usize::from(matches!(s.key, Key::Person(_)|Key::ExternalPerson(_)));
         let air = self.air + usize::from(matches!(s.key,Key::PlayerAir(_)));
+        let mut parked = self.parked;
         let primary = if let Some(ids) = &self.namespace {
             let is_primary = if let Some(id) = s.key.city_id() {
                 if !ids.is_live(id) { return Err(Error::ForeignSource); }
                 let primary = ids.contains(id);
-                if matches!(s.key, Key::Car(_)) && !primary { return Err(Error::ForeignSource); }
+                if matches!(s.key, Key::Car(_)) && !primary {
+                    // Only the explicit Parked pool of this SAME issuer may
+                    // supply a non-primary car. Crowd and foreign keys refuse.
+                    if ids.parked_pool().is_none_or(|pool| !pool.contains(id)) { return Err(Error::ForeignSource); }
+                    parked += 1;
+                }
                 primary
             } else { false };
             let primary = self.primary + usize::from(is_primary);
-            // Every Car snapshot has Some(actual CityID); Car(None) is rejected
-            // by validate(). Thus the remainder is precisely secondary people.
-            let secondary = cars + people - primary;
+            // Parked cars share the fixed car-body union, not Crowd slots.
+            // Car(None) is rejected by validate(); all remaining secondary
+            // identities are people from the actual secondary pool.
+            let secondary = cars + people - primary - parked;
             if primary > contact_capacity::CITY_CAR_BODIES || secondary > contact_capacity::CROWD_PEOPLE {
                 return Err(Error::Limit);
             }
@@ -328,6 +337,7 @@ impl Inputs {
         self.people = people;
         self.air = air;
         self.primary = primary;
+        self.parked = parked;
         Ok(())
     }
     pub fn iter(&self) -> impl Iterator<Item = &Snapshot> {

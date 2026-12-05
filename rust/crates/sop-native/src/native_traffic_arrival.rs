@@ -32,7 +32,7 @@ impl NativeTraffic {
             || self.batch.as_ref().is_some_and(|b| b.remaining == 0)
             || self.agents().iter().any(|a| {
                 let id = a.vehicle().id();
-                id.slot() as usize >= self.retired_mask.len() || !self.ids.is_live(id)
+                !self.ids.contains(id) || !self.ids.is_live(id)
             })
         {
             return Err(NetworkError::Invalid("arrival population ownership"));
@@ -51,7 +51,7 @@ impl NativeTraffic {
         self.bus_refill_pending=false;
         drop(self.pending.take()); // Releases its exact graph allocation/reference.
         self.events.clear();
-        self.retired_mask.fill(None);
+        self.retired_mask.clear();
         let n = self.agents().len();
         while let Some(id) = self.traffic.agents().first().map(|a| a.vehicle().id()) {
             drop(
@@ -59,13 +59,13 @@ impl NativeTraffic {
                     .detach(id)
                     .expect("preflighted private arrival agent identity"),
             );
-            self.retired_mask[id.slot() as usize] = Some(id);
+            self.retired_mask.insert(id);
             self.events.push(Event::ArrivalReleased { actor: id });
             self.paint_cache[id.slot() as usize] = None;
         }
         // Retain genuine non-agent circles (original Hatch, loose bodies, people,
         // props), removing only identities from the actual release loop above.
-        self.snapshot.circles.retain(|c|!matches!(c.body,Some(BodyKey::City(id)) if self.retired_mask.get(id.slot()as usize).copied().flatten()==Some(id)));
+        self.snapshot.circles.retain(|c|!matches!(c.body,Some(BodyKey::City(id)) if self.retired_mask.contains(&id)));
         self.poses.clear();
         self.next_poses.clear();
         self.honk_origins.clear();

@@ -30,6 +30,7 @@ pub(crate) fn prepare(
     ids: &CityIds,
     mut player: native_player_vehicle::NativePlayerVehicle,
     bank: &sop_world::models::police::PreparedPolice,
+    memory: crate::native_motion::MotionStorage,
 ) -> Result<Candidate> {
     ensure!(
         resume.owned_four_wheel_class() == Some(sop_core::vehicle::FourWheelClass::Police),
@@ -60,7 +61,7 @@ pub(crate) fn prepare(
         poses.avatar_packet(mvp)?.is_some(),
         "actual police SELF rig"
     );
-    let motion = native_motion::NativeMotion::new(Default::default())
+    let motion = native_motion::NativeMotion::with_storage(Default::default(), memory)
         .map_err(|e| anyhow::anyhow!("police Motion: {e:?}"))?;
     let bridge = native_motion_bridge::NativeMotionBridge::new(graph.budget())
         .map_err(|e| anyhow::anyhow!("police Bridge: {e:?}"))?;

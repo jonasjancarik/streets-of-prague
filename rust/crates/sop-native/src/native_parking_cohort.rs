@@ -26,6 +26,14 @@ enum Wait {
     Graph { work: Work, observed: usize },
     Publish(Completed),
 }
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct Census {
+    pub accepted: usize,
+    pub four_wheel: usize,
+    pub moto: usize,
+    pub pavement: usize,
+    pub recipe_bytes: usize,
+}
 pub(crate) struct Cohort {
     epoch: u32,
     map: Weak<MapIndex>,
@@ -366,6 +374,52 @@ impl Cohort {
         }
         Ok(())
     }
+    /// Actual completed recipes, not offers, a historical district estimate,
+    /// or a count inferred from the old primary/finite actor ceiling.
+    pub fn census(&self, index: &Arc<MapIndex>, cache: &Cache<PreparedTile>) -> Result<Census> {
+        ensure!(
+            self.ready() && self.map.ptr_eq(&Arc::downgrade(index)),
+            "parking actual completed census scope"
+        );
+        let mut census = Census {
+            accepted: 0,
+            four_wheel: 0,
+            moto: 0,
+            pavement: 0,
+            recipe_bytes: 0,
+        };
+        for (ticket, recipe) in self.homes.iter().zip(&self.recipes) {
+            let recipe = recipe
+                .as_ref()
+                .context("parking incomplete accepted census")?;
+            let prepared = cache
+                .resident(ticket.tile)
+                .filter(|r| r.ticket == *ticket)
+                .and_then(|r| r.payload.as_ref())
+                .context("parking accepted census World retired")?;
+            ensure!(
+                recipe.key.owns(self.epoch, index)
+                    && recipe.stamp.matches(index, *ticket, prepared)
+                    && recipe.output.counts.accepted == recipe.output.cars.cars.len(),
+                "parking current accepted census witness"
+            );
+            census.accepted = census
+                .accepted
+                .checked_add(recipe.output.counts.accepted)
+                .context("parking census overflow")?;
+            census.four_wheel += recipe.output.counts.four_wheel;
+            census.moto += recipe.output.counts.moto;
+            census.pavement += recipe.output.counts.pavement;
+            census.recipe_bytes += recipe.output.cars.retained_bytes();
+        }
+        ensure!(
+            census.four_wheel + census.moto == census.accepted,
+            "parking accepted census family union"
+        );
+        Ok(census)
+    }
+    pub fn recipes(&self)->impl Iterator<Item=&Recipe>{self.recipes.iter().flatten()}
+    pub fn take_recipe(&mut self,slot:usize)->Option<Recipe>{self.recipes.get_mut(slot).and_then(Option::take)}
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"epoch":self.epoch,"ready":self.ready(),"homes":self.homes.len(),"prepared":self.recipes.iter().flatten().count(),"wait":self.wait,"error":self.error,"pending":self.pending.as_ref().map(|p|p.key.tile),"accepted":self.recipes.iter().flatten().map(|r|r.output.counts.accepted).sum::<usize>(),"four_wheel":self.recipes.iter().flatten().map(|r|r.output.counts.four_wheel).sum::<usize>(),"moto":self.recipes.iter().flatten().map(|r|r.output.counts.moto).sum::<usize>(),"recipes":self.recipes.iter().flatten().map(|r|serde_json::json!({"ticket":r.stamp.ticket(),"counts":r.output.counts})).collect::<Vec<_>>()})
     }

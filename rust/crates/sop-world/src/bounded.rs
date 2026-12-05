@@ -1459,6 +1459,7 @@ impl World {
     /// lattice used by the actual f64 ground producer. This does not certify
     /// playable support outside a current tile/collider footprint.
     pub(crate) fn parking_source_height(&self,x:f64,y:f64)->f64{self.capture_height(x,y)}
+    pub fn parking_pristine_base_blocked(&self,x:f64,y:f64)->bool{self.base_blocked(x,y)}
     pub(crate) fn parking_base_blocked(&self, x: f64, y: f64) -> bool {
         self.base_blocked(x, y)
     }

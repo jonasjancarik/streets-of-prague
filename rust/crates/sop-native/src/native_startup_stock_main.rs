@@ -37,10 +37,11 @@ pub(super) fn attach_starter(
     starter: Option<sop_core::traffic::CityVehicle>,
     world: &impl sop_core::play::Ground,
     budget: &sop_core::network::GraphBudget,
+    memory: native_motion::MotionStorage,
 ) -> Result<()> {
     if motion.is_none() {
         *motion = Some((
-            native_motion::NativeMotion::new(Default::default())
+            native_motion::NativeMotion::with_storage(Default::default(), memory)
                 .map_err(|e| anyhow::anyhow!("startup Motion: {e:?}"))?,
             native_motion_bridge::NativeMotionBridge::new(budget)
                 .map_err(|e| anyhow::anyhow!("startup Bridge: {e:?}"))?,
@@ -107,7 +108,7 @@ impl App {
         let mut player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch),target),&mut game,&world,&mut random)?;
         let starter = prepare_starter(stock, &stream.navigation, &ids, &world, &mut random)?;
         let mut motion = None;
-        attach_starter(&mut motion, starter, &world, stream.navigation.drive.budget())?;
+        attach_starter(&mut motion, starter, &world, stream.navigation.drive.budget(), native_motion::MotionStorage::cache(&stream.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
         let mut traffic = native_traffic::NativeTraffic::new(
             &stream.navigation.drive,
             ids.clone(),

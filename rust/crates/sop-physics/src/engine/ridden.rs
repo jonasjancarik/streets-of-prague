@@ -89,6 +89,7 @@ impl Riders {
         for (i, p) in input.iter().enumerate() {
             if let Some(p) = p {
                 let id = p.vehicle.id();
+                if matches!(p.intent,Some(Intent::Parked))&&!p.vehicle.source_parked_origin(){return Err(Error::ForeignSource);}
                 RigidPose::from_matrix(p.matrix)?;
                 super::hatch::police_mass::validate_source_mass(&p.vehicle.car,epoch,id)?;
                 if !admitted_for(&p.vehicle.car,epoch,id)
@@ -111,7 +112,7 @@ impl Riders {
                         return Err(Error::ForeignSource);
                     }
                 } else if p.vehicle.car.external_motion.is_some()
-                    || (p.vehicle.car.two_wheel().is_some() && p.vehicle.car.cycle_rider().is_none()&&!matches!(p.intent,Some(Intent::SourceLoose)))
+                    || (p.vehicle.car.two_wheel().is_some() && p.vehicle.car.cycle_rider().is_none()&&!matches!(p.intent,Some(Intent::SourceLoose|Intent::Parked)))
                 {
                     return Err(Error::ForeignSource);
                 }
@@ -145,7 +146,7 @@ impl Riders {
                 .iter()
                 .position(Option::is_none)
                 .ok_or(Error::Limit)?;
-            let mut bike = if matches!(p.intent,Some(Intent::SourceLoose)){Controller::insert_source_loose(backend,&p.vehicle.car,p.matrix,sequence)?}else{Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?};
+            let mut bike = if matches!(p.intent,Some(Intent::Parked)){Controller::insert_source_parked(backend,&p.vehicle.car,p.matrix,sequence)?}else if matches!(p.intent,Some(Intent::SourceLoose)){Controller::insert_source_loose(backend,&p.vehicle.car,p.matrix,sequence)?}else{Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?};
             let body = Body {
                 body: bike.body(),
                 collider: bike.collider(),
@@ -214,7 +215,7 @@ impl Riders {
 /// forces through the existing controller; it never replaces solver velocity.
 pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Controls>, Error> {
     if car.burnt==Some(true)&&!live_burn_profile(car){return Err(Error::ForeignSource);}
-    let i = match intent {None=>return Ok(None),Some(Intent::SourceLoose)=>{
+    let i = match intent {None|Some(Intent::Parked)=>return Ok(None),Some(Intent::SourceLoose)=>{
         if car.two_wheel().is_none()||car.cycle_rider().is_some(){return Err(Error::ForeignSource);}
         return Ok(None);
     },Some(Intent::Police(controls))=>{

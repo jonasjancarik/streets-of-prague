@@ -173,7 +173,7 @@ fn actual_staged_garbage_keeps_constructor_rng_car_scope_and_cancel_credit() {
     let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
     let mut inputs = ControllerInputs {
         near: &mut near,
-        external_cars: &[],
+        parked_cars:None, external_cars: &[],
         emergencies: &[],
         signals: SignalProvider::Absent,
     };

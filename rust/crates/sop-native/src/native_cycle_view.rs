@@ -190,6 +190,8 @@ pub struct CycleView {
     _memory:Option<sop_core::network::GraphMemory>,
     pub assets: Arc<CycleAssets>,
     slots: Vec<Option<Slot>>,
+    slot_indices:std::collections::HashMap<CityActorId,usize>,
+    free_slots:Vec<usize>,
     people_slots: Vec<Option<Slot>>,
     crowd_ids: Vec<u64>,
     cohort_limit: usize,
@@ -238,13 +240,13 @@ impl CycleView {
         let controller=self.detailed.prepared.civilian_controller(2,0)?;let packet=self.detailed.prepared.pose(&controller)?;
         self.detailed.controller=controller;self.detailed.packet=packet;
         self.mounted.iter_mut().for_each(|p|*p=None);self.mounted_packets.clear();self.gameplay_elapsed=None;
-        self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();Ok(())
+        self.slot_indices.clear();self.free_slots.clear();self.free_slots.extend((0..MAX_CYCLES).rev());self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();Ok(())
     }
     /// Actual funded combined people/rider cohort of this owner.
     pub fn people_capacity(&self)->usize { self.cohort_limit }
     pub const fn capacity_bytes()->usize { Self::population_bytes(MAX_COHORT) }
     pub const fn population_bytes(cohort: usize)->usize {
-        size_of::<Self>()
+        size_of::<Self>() + MAX_CYCLES*size_of::<usize>() + 2048*(size_of::<(CityActorId,usize)>()+1)+32
             +MAX_CYCLES*(size_of::<Option<Slot>>()+size_of::<CyclePose>()+size_of::<Selected>()+size_of::<u64>()+size_of::<CycleInstance>())
             +(cohort-SIMPLE_RIDERS)*(size_of::<PersonPose>()+size_of::<Option<Slot>>()+8)+MAX_MOUNTED*size_of::<Pending>()
             +(cohort+2)*size_of::<simple_people::Instance>()+128*size_of::<ground_bags::Instance>()
@@ -287,12 +289,14 @@ impl CycleView {
         );
         let controller = prepared.civilian_controller(2, 0)?;
         let packet = prepared.pose(&controller)?;
+        let mut slot_indices=std::collections::HashMap::new();slot_indices.try_reserve(MAX_CYCLES)?;
+        ensure!(slot_indices.capacity()<=2048,"cycle full-ID index invoice");
         let mut slots = Vec::with_capacity(MAX_CYCLES);
         slots.resize(MAX_CYCLES, None);
         Ok(Self {
             _memory:None,
             assets,
-            slots, people_slots: vec![None; cohort-SIMPLE_RIDERS], crowd_ids: Vec::with_capacity(cohort-SIMPLE_RIDERS),
+            slots, slot_indices, free_slots:(0..MAX_CYCLES).rev().collect(), people_slots: vec![None; cohort-SIMPLE_RIDERS], crowd_ids: Vec::with_capacity(cohort-SIMPLE_RIDERS),
             cohort_limit: cohort, include_ambient,
             poses: Vec::with_capacity(MAX_CYCLES),
             people: Vec::with_capacity(cohort-SIMPLE_RIDERS),
@@ -331,8 +335,11 @@ impl CycleView {
         })
     }
     fn select(&mut self, p: CyclePose, input: Input) -> Result<Selected> {
-        let index = p.id.slot() as usize;
-        ensure!(index < self.slots.len(), "native cycle ID slot capacity");
+        let index=if let Some(&i)=self.slot_indices.get(&p.id){i}else{
+            let i=self.free_slots.pop().context("native cycle full-ID capacity")?;
+            ensure!(self.slot_indices.len()<MAX_CYCLES,"native cycle active memberships");
+            self.slot_indices.insert(p.id,i);i
+        };
         let entry = self.slots[index].get_or_insert(Slot {
             id: p.id,
             close: false,
@@ -403,6 +410,7 @@ impl CycleView {
             self.poses.push(p);
         }
         self.ids.sort_unstable();
+        self.slot_indices.retain(|id,index|{let keep=self.ids.binary_search(&id.encoded()).is_ok();if !keep{self.slots[*index]=None;self.mounted[*index]=None;self.free_slots.push(*index);}keep});
         ensure!(
             self.ids.windows(2).all(|p| p[0] != p[1]),
             "duplicate native cycle owner"
@@ -654,13 +662,14 @@ impl CycleView {
                 .ride
                 .context("native mounted rider lacks actual Core clock")?;
             ensure!(ride.kind == p.kind, "native rider/body kind mismatch");
-            let slot = self.slots[p.id.slot() as usize]
+            let slot_index=*self.slot_indices.get(&p.id).context("native mounted full-ID index")?;
+            let slot = self.slots[slot_index]
                 .as_mut()
                 .context("native rider slot missing")?;
             let look = source_look(&mut slot.look, rider.look)?;
             let qualified=detailed_ids.contains(&Some(p.id));
             if qualified {
-                let state=&mut self.mounted[p.id.slot() as usize];
+                let state=&mut self.mounted[slot_index];
                 if state.as_ref().is_none_or(|m|m.id!=p.id||m.kind!=p.kind||Some(m.seed)!=rider.seed){
                     *state=Some(Mounted{id:p.id,seed:rider.seed.unwrap(),kind:p.kind,weights:Default::default()});
                 }
@@ -952,6 +961,8 @@ impl CycleView {
     /// owners. This is only this coordinator's bounded storage/controller.
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
+            + self.free_slots.capacity()*size_of::<usize>()
+            + (self.slot_indices.capacity()*8).div_ceil(7).next_power_of_two()*(size_of::<(CityActorId,usize)>()+1)+32
             + self.slots.capacity() * size_of::<Option<Slot>>()
             + self.people_slots.capacity() * size_of::<Option<Slot>>()
             + self.crowd_ids.capacity() * 8

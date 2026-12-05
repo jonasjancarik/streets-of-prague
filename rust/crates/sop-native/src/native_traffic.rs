@@ -421,6 +421,7 @@ struct Snapshot {
     query_cap: usize,
 }
 impl Snapshot {
+    fn car_circle_count(length:f64,width:f64)->Result<usize,NetworkError>{let radius=width/2.+0.02;if !length.is_finite()||length<=0.||!radius.is_finite()||radius<=0.{return Err(NetworkError::Invalid("native car query dimensions"));}let pieces=((length-2.*radius)/(2.*radius)).ceil();if !pieces.is_finite()||pieces>31.{return Err(NetworkError::Invalid("native car query dimensions"));}Ok(3_usize.max(pieces.max(0.) as usize+1))}
     fn new(limits: Limits) -> Self {
         Self {
             circles: Vec::with_capacity(limits.circles),
@@ -488,7 +489,7 @@ impl Snapshot {
         resting: bool,
     ) -> Result<(), NetworkError> {
         let radius = width / 2. + 0.02;
-        let n = 3_usize.max(((length - 2. * radius) / (2. * radius)).ceil() as usize + 1);
+        let n = Self::car_circle_count(length,width)?;
         if ![x, y, h, vx, vy, radius].into_iter().all(f64::is_finite)
             || radius <= 0.
             || n > 32
@@ -538,6 +539,9 @@ impl Snapshot {
         radius: f64,
         visit: &mut impl FnMut(&Circle) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
+        self.visit_combined(&[],p,radius,visit)
+    }
+    fn visit_combined(&self,parked:&[parked_queries::Frame],p:[f64;2],radius:f64,visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         if !radius.is_finite() || radius < 0. {
             return Err(NetworkError::Invalid("native traffic radius"));
         }
@@ -553,6 +557,7 @@ impl Snapshot {
             for i in lo[0]..=hi[0] {
                 for j in lo[1]..=hi[1] {
                     let key = [i, j];
+                    if resting{for frame in parked{frame.visit_cell(key,visit)?;}}
                     let at = self
                         .circles
                         .partition_point(|c| (c.resting, c.cell) < (resting, key));
@@ -645,7 +650,12 @@ impl R2Movers {
     }
 }
 
+#[path="native_parking_queries.rs"]
+pub(crate) mod parked_queries;
 pub struct NativeTraffic {
+    parking_sources:Vec<std::sync::Arc<parked_queries::Bank>>,
+    parking_frozen:Vec<parked_queries::Frame>,
+    _parking_frame_memory:sop_core::network::GraphMemory,
     refuse_birth: Option<refuse::Birth>,
     r2_movers:R2Movers,
     bus_navigation:Option<bus::Guard>,
@@ -673,8 +683,10 @@ pub struct NativeTraffic {
     _people_memory: sop_core::network::GraphMemory,
     external: Vec<ExternalCar>,
     emergencies: Vec<Emergency>,
-    external_mask: Vec<Option<CityActorId>>,
-    retired_mask: Vec<Option<CityActorId>>,
+    external_mask: std::collections::HashSet<CityActorId>,
+    _external_memory:sop_core::network::GraphMemory,
+    retired_mask: std::collections::HashSet<CityActorId>,
+    retired_limit:usize,
     query: RefCell<QueryMarks>,
     retire: Vec<(CityActorId, Recycle)>,
     held_actors: Vec<CityActorId>,
@@ -700,7 +712,9 @@ pub struct NativeTraffic {
 struct QueryMarks {
     stamp: u64,
     foreground: u64,
-    slots: Vec<(Option<CityActorId>, u64)>,
+    slots:std::collections::HashSet<CityActorId>,
+    max:usize,
+    _memory:parked_queries::QueryCredit,
 }
 impl NativeTraffic {
     pub fn new(graph: &DriveGraph, ids: CityIds, limits: Limits) -> Result<Self, NetworkError> {
@@ -716,8 +730,21 @@ impl NativeTraffic {
             return Err(NetworkError::Limit("native traffic limits"));
         }
         let r2_movers=R2Movers::new(graph)?;
+        let query=QueryMarks::new(graph.budget())?;
+        let parking_frame_memory=graph.budget().reserve_memory(49*(std::mem::size_of::<std::sync::Arc<parked_queries::Bank>>()+std::mem::size_of::<parked_queries::Frame>())+2*std::mem::size_of::<usize>()+2*std::mem::size_of::<Vec<usize>>())?;
+        let mut parking_sources=Vec::new();parking_sources.try_reserve_exact(49).map_err(|_|NetworkError::Limit("parked source references"))?;
+        let mut parking_frozen=Vec::new();parking_frozen.try_reserve_exact(49).map_err(|_|NetworkError::Limit("parked frozen references"))?;
+        // Source frame events plus the same bounded loose-car union. Full-ID
+        // retirement witnesses survive generation reuse until the frame drains.
+        let retired_limit=limits.events+1024;
+        let retired_buckets=(retired_limit*8).div_ceil(7).next_power_of_two();
+        let external_memory=graph.budget().reserve_memory((2048+retired_buckets)*(std::mem::size_of::<CityActorId>()+1)+64+2*std::mem::size_of::<std::collections::HashSet<CityActorId>>())?;
+        let mut retired_mask=std::collections::HashSet::new();retired_mask.try_reserve(retired_limit).map_err(|_|NetworkError::Limit("retired full-ID reserve"))?;
+        if retired_mask.capacity()>retired_buckets{return Err(NetworkError::Limit("retired full-ID allocation bound"));}
+        let mut external_mask=std::collections::HashSet::new();external_mask.try_reserve(1024).map_err(|_|NetworkError::Limit("external full-ID reserve"))?;
+        if external_mask.capacity()>2048{return Err(NetworkError::Limit("external full-ID allocation bound"));}
         // Full CPU people are independent of the primary car-slot tables.
-        let people_capacity = ids.namespace_capacity();
+        let people_capacity = ids.capacity()+ids.crowd_pool().map_or(0,|p|p.capacity());
         let people_memory = graph.budget().reserve_memory(
             people_capacity * std::mem::size_of::<PersonObstacle>() + 64 + std::mem::size_of::<Option<Box<Selection>>>(),
         )?;
@@ -740,6 +767,7 @@ impl NativeTraffic {
             },
         )?;
         Ok(Self {
+            parking_sources,parking_frozen,_parking_frame_memory:parking_frame_memory,
             refuse_birth: None,
             r2_movers,
             bus_navigation:None,
@@ -769,13 +797,10 @@ impl NativeTraffic {
             _people_memory: people_memory,
             external: Vec::with_capacity(1025),
             emergencies: Vec::with_capacity(1024),
-            external_mask: vec![None; 1024],
-            retired_mask: vec![None; 1024],
-            query: RefCell::new(QueryMarks {
-                stamp: 0,
-                foreground: 0,
-                slots: vec![(None, 0); 1024],
-            }),
+            external_mask,
+            _external_memory:external_memory,
+            retired_mask,retired_limit,
+            query: RefCell::new(query),
             retire: Vec::with_capacity(limits.agents),
             held_actors: Vec::with_capacity(limits.agents),
             held_mask: vec![None; 1024],
@@ -880,19 +905,17 @@ impl NativeTraffic {
     }
     #[cfg(feature="rapier-physics")]
     pub(crate) fn actor_held(&self,id:CityActorId)->bool{held(&self.held_mask,id)}
-    pub(crate) fn retired_before_contacts(&self,id:CityActorId)->bool{held(&self.retired_mask,id)}
+    pub(crate) fn retired_before_contacts(&self,id:CityActorId)->bool{self.retired_mask.contains(&id)}
     pub(crate) fn source_loose_retirement_ready(&self,vehicle:&CityVehicle)->Result<(),NetworkError>{
-        let id=vehicle.id();if !vehicle.has_city_owner(&self.ids)||self.vehicle(id).is_some()||self.retired_mask.get(id.slot() as usize).is_none(){return Err(NetworkError::Invalid("actual loose retirement identity/namespace"));}
+        let id=vehicle.id();let owned=vehicle.has_city_owner(&self.ids)||self.ids.parked_pool().is_some_and(|p|vehicle.has_city_owner(&p));
+        if !owned||self.vehicle(id).is_some(){return Err(NetworkError::Invalid("actual loose retirement identity/namespace"));}
+        if !self.retired_mask.contains(&id)&&self.retired_mask.len()==self.retired_limit{return Err(NetworkError::Limit("actual retired full-ID witnesses"));}
         let _query=self.query.try_borrow_mut().map_err(|_|NetworkError::Invalid("retirement during frozen query"))?;Ok(())
     }
     pub(crate) fn mark_source_loose_retired(&mut self,vehicle:&CityVehicle)->Result<(),NetworkError>{
         self.source_loose_retirement_ready(vehicle)?;let id=vehicle.id();
-        if let Some(old)=self.retired_mask[id.slot() as usize]&&old!=id{
-            // Consume only an already-authenticated old retirement witness:
-            // remove its remaining query rows before reusing this paid slot.
-            self.snapshot.circles.retain(|c|c.body!=Some(BodyKey::City(old)));
-        }
-        self.retired_mask[id.slot() as usize]=Some(id);Ok(())
+        self.snapshot.circles.retain(|c|!matches!(c.body,Some(BodyKey::City(old)) if old.slot()==id.slot()&&old!=id&&self.retired_mask.contains(&old)));
+        self.retired_mask.insert(id);Ok(())
     }
     pub fn poses(&self) -> &[Pose] {
         &self.poses
@@ -1035,8 +1058,8 @@ impl NativeTraffic {
     /// hash. IDs actually retired by this NativeKnownActors step are excluded;
     /// a same-lease shunt is not a retirement and remains queryable.
     pub fn frozen_obstacles(&self,p:[f64;2],radius:f64,visit:&mut dyn FnMut(Obstacle)->Result<(),NetworkError>)->Result<(),NetworkError>{
-        self.snapshot.visit(p,radius,&mut|c|{
-            if matches!(c.body,Some(BodyKey::City(id)) if held(&self.retired_mask,id)){return Ok(())}
+        self.snapshot.visit_combined(&self.parking_frozen,p,radius,&mut|c|{
+            if matches!(c.body,Some(BodyKey::City(id)) if self.retired_mask.contains(&id)){return Ok(())}
             visit(c.value)
         })
     }
@@ -1051,12 +1074,13 @@ impl NativeTraffic {
             .try_borrow_mut()
             .map_err(|_| NetworkError::Invalid("reentrant native body query"))?;
         query.stamp = query.stamp.checked_add(1).unwrap_or_else(|| {
-            query.slots.fill((None, 0));
+            query.slots.clear();
             query.foreground = 0;
             1
         });
+        query.slots.clear();
         let stamp = query.stamp;
-        self.snapshot.visit(p, radius, &mut |c| {
+        self.snapshot.visit_combined(&self.parking_frozen,p, radius, &mut |c| {
             let Some(key) = c.body else {
                 return Ok(());
             };
@@ -1068,17 +1092,11 @@ impl NativeTraffic {
                     query.foreground = stamp;
                 }
                 BodyKey::City(id) => {
-                    if held(&self.retired_mask, id) {
+                    if self.retired_mask.contains(& id) {
                         return Ok(());
                     }
-                    let slot = query
-                        .slots
-                        .get_mut(id.slot() as usize)
-                        .ok_or(NetworkError::Limit("native body query slots"))?;
-                    if *slot == (Some(id), stamp) {
-                        return Ok(());
-                    }
-                    *slot = (Some(id), stamp);
+                    if query.slots.len()==query.max{return Err(NetworkError::Limit("actual Source car query membership"));}
+                    if !query.slots.insert(id){return Ok(());}
                 }
             }
             visit(key)
@@ -1090,7 +1108,7 @@ impl NativeTraffic {
         radius: f64,
         visit: &mut impl FnMut(BodyKey, [f64; 2], f64) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
-        self.snapshot.visit(p, radius, &mut |circle| {
+        self.snapshot.visit_combined(&self.parking_frozen,p, radius, &mut |circle| {
             if circle.resting
                 && let Some(key) = circle.body
             {
@@ -1107,12 +1125,12 @@ impl NativeTraffic {
         radius: f64,
         visit: &mut dyn FnMut(BodyKey, Obstacle) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
-        self.snapshot.visit(p, radius, &mut |circle| {
+        self.snapshot.visit_combined(&self.parking_frozen,p, radius, &mut |circle| {
             let Some(key) = circle.body else {
                 return Ok(());
             };
             if let BodyKey::City(id) = key
-                && held(&self.retired_mask, id)
+                && self.retired_mask.contains(& id)
             {
                 return Ok(());
             }
@@ -1187,8 +1205,8 @@ impl NativeTraffic {
         self.honk_origins.clear();
         self.cycle_honk_origins.clear();
         self.external_bodies.clear();
-        self.external_mask.fill(None);
-        self.retired_mask.fill(None);
+        self.external_mask.clear();
+        self.retired_mask.clear();
         self.check(frame)?;
         if self.initialized {
             return Err(NetworkError::Invalid("native traffic already initialized"));
@@ -1408,8 +1426,8 @@ impl NativeTraffic {
         self.external_bodies.clear();
         self.emergencies.clear();
         self.people.clear();
-        self.external_mask.fill(None);
-        self.retired_mask.fill(None);
+        self.external_mask.clear();
+        self.retired_mask.clear();
         self.check(frame)?;
         self.events.clear();
         if !self.signals.check(graph, frame.clock)? {
@@ -1465,14 +1483,8 @@ impl NativeTraffic {
                 return Err(NetworkError::Limit("native external loose bodies"));
             }
             if let BodyKey::City(id) = body.key {
-                let slot = self
-                    .external_mask
-                    .get_mut(id.slot() as usize)
-                    .ok_or(NetworkError::Limit("native external identity slots"))?;
-                if slot.is_some() {
-                    return Err(NetworkError::Invalid("duplicate external loose identity"));
-                }
-                *slot = Some(id);
+                if self.external_mask.len()==1024{return Err(NetworkError::Limit("native external car memberships"));}
+                if !self.external_mask.insert(id){return Err(NetworkError::Invalid("duplicate external loose identity"));}
             } else if self
                 .external_bodies
                 .iter()
@@ -1501,12 +1513,12 @@ impl NativeTraffic {
             .traffic
             .agents()
             .iter()
-            .any(|a| held(&self.external_mask, a.vehicle().id()))
+            .any(|a| self.external_mask.contains(&a.vehicle().id()))
         {
             return Err(NetworkError::Invalid("duplicate traffic/loose ownership"));
         }
         if self.people.iter().any(|p| {
-            held(&self.external_mask, p.id)
+            self.external_mask.contains(&p.id)
                 || self
                     .traffic
                     .agents()
@@ -1594,6 +1606,7 @@ impl NativeTraffic {
         self.traffic.hold_unready(&mut admitted);
         self.traffic.track_support_guarded(world, &mut admitted)?;
         self.snapshot.circles.clear();
+        self.parking_frozen.clear();self.parking_frozen.extend(self.parking_sources.iter().map(|b|b.frame()));
         for a in self.traffic.agents() {
             self.snapshot.car(
                 &a.vehicle().car,
@@ -1682,7 +1695,9 @@ impl NativeTraffic {
             });
         }
         let snapshot = &self.snapshot;
-        let mut near = |p, r, out: &mut ObstacleBuffer| snapshot.near(p, r, out);
+        let parked=&self.parking_frozen;
+        let mut near = |p, r, out: &mut ObstacleBuffer| snapshot.visit_combined(parked,p,r,&mut |c|out.push(c.value));
+        let parked_car=|key|parked.iter().find_map(|f|f.car(key));
         let signal_time = self.signals.take_time();
         let mut signal_queries = signals::Queries::default();
         let mut signal_query = |route: &sop_core::routing::Route, front, speed| {
@@ -1702,7 +1717,7 @@ impl NativeTraffic {
         };
         let mut inputs = ControllerInputs {
             near: &mut near,
-            external_cars: &self.external,
+            parked_cars:Some(&parked_car), external_cars: &self.external,
             emergencies: &self.emergencies,
             signals: if self.signals.source.is_some() {
                 SignalProvider::Query(&mut signal_query)
@@ -1744,10 +1759,8 @@ impl NativeTraffic {
         {
             self.events.push(Event::Controller(*event));
             if let TrafficEvent::Retired { actor } = *event {
-                *self
-                    .retired_mask
-                    .get_mut(actor.slot() as usize)
-                    .ok_or(NetworkError::Limit("native retired slots"))? = Some(actor);
+                if !self.retired_mask.contains(&actor)&&self.retired_mask.len()==self.retired_limit{return Err(NetworkError::Limit("native retired full-ID witnesses"));}
+                self.retired_mask.insert(actor);
             }
         }
         self.signals.queries = signal_queries;
@@ -1791,10 +1804,8 @@ impl NativeTraffic {
         }
         self.events.push(event);
         if let Event::Recycled { actor, .. } = event {
-            *self
-                .retired_mask
-                .get_mut(actor.slot() as usize)
-                .ok_or(NetworkError::Limit("native retired slots"))? = Some(actor);
+            if !self.retired_mask.contains(&actor)&&self.retired_mask.len()==self.retired_limit{return Err(NetworkError::Limit("native retired full-ID witnesses"));}
+            self.retired_mask.insert(actor);
         }
         Ok(())
     }
@@ -2023,18 +2034,18 @@ impl NativeTraffic {
             + self.paint_cache.capacity()
                 * std::mem::size_of::<Option<(CityActorId, [f32; 4], Transform)>>()
             + self.held_actors.capacity() * std::mem::size_of::<CityActorId>()
-            + (self.held_mask.capacity()
-                + self.external_mask.capacity()
-                + self.retired_mask.capacity())
-                * std::mem::size_of::<Option<CityActorId>>()
+            + self.held_mask.capacity()*std::mem::size_of::<Option<CityActorId>>()
+            + (self.retired_mask.capacity()*8).div_ceil(7).next_power_of_two()*(std::mem::size_of::<CityActorId>()+1)+32
             + self.honk_origins.capacity() * std::mem::size_of::<HonkOrigin>()
             + self.cycle_honk_origins.capacity() * std::mem::size_of::<CycleHonkOrigin>()
+            + (self.external_mask.capacity()*8).div_ceil(7).next_power_of_two()*(std::mem::size_of::<CityActorId>()+1)+32
             + self.external_bodies.capacity() * std::mem::size_of::<ExternalBody>()
             + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
             + self.emergencies.capacity()*std::mem::size_of::<Emergency>()
             + self.external.capacity() * std::mem::size_of::<ExternalCar>()
-            + self.query.borrow().slots.capacity()
-                * std::mem::size_of::<(Option<CityActorId>, u64)>()
+            + self.query.borrow().retained_bytes()
+            + self.parking_sources.capacity()*std::mem::size_of::<std::sync::Arc<parked_queries::Bank>>()
+            + self.parking_frozen.capacity()*std::mem::size_of::<parked_queries::Frame>()
     }
     pub fn status(&self) -> serde_json::Value {
         // Explicit status/capture only, bounded by the existing 1024-agent cap.

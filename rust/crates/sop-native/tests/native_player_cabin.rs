@@ -55,7 +55,7 @@ fn cold_sedan_adoption_keeps_actual_body_identity_original_hatch_and_self_role()
     let original = serde_json::to_value(&game.car).unwrap();
     let mut player = NativePlayerVehicle::default();
     player.prepare_original(&mut game, &Flat).unwrap();
-    let motion = NativeMotion::new(Default::default()).unwrap();
+    let motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let transfer = motion.reserve_control_return(vehicle).unwrap();
     player
         .adopt_restored_four_wheel(&mut game, transfer, &motion, &Flat, Look::SOURCE_SELF)
@@ -103,7 +103,7 @@ fn cold_cabin_refusal_keeps_full_transfer_and_does_not_replace_original() {
     let mut game = Game::default();
     let original = serde_json::to_value(&game.car).unwrap();
     let mut player = NativePlayerVehicle::default();
-    let motion = NativeMotion::new(Default::default()).unwrap();
+    let motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let transfer = motion.reserve_control_return(vehicle).unwrap();
     let refused = player
         .adopt_restored_four_wheel(&mut game, transfer, &motion, &Flat, Look::SOURCE_SELF)
@@ -132,7 +132,7 @@ fn owned_cabin(car: Car) -> (NativePlayerVehicle, Game, NativeMotion, CityIds) {
     let mut game = Game::default();
     let mut player = NativePlayerVehicle::default();
     player.prepare_original(&mut game, &Flat).unwrap();
-    let motion = NativeMotion::new(Default::default()).unwrap();
+    let motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let transfer = motion.reserve_control_return(vehicle).unwrap();
     player
         .adopt_restored_four_wheel(&mut game, transfer, &motion, &Flat, Look::SOURCE_SELF)
@@ -171,7 +171,7 @@ fn occupied_traffic_cancel_releases_one_actual_driver_and_remounts_same_lease() 
     let mut player=NativePlayerVehicle::default();player.prepare_original(&mut game,&Flat).unwrap();
     player.preflight_ordinary_entry(&game,vehicle,&Flat,Look::SOURCE_SELF).unwrap();
     let original=serde_json::to_value(&game.car).unwrap();let before=ids.available();
-    let mut motion=NativeMotion::new(Default::default()).unwrap();
+    let mut motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     assert_eq!(player.interaction_choice(&game,&motion,traffic.agents(),&Flat,&[],&Default::default()).unwrap(),native_player_vehicle::InteractionChoice::Vehicle(Some(Key::City(id))));
     let reservation=motion.reserve_city_control_slot(id).unwrap();
     let (vehicle,driver)=traffic.detach_ordinary_driver(id).unwrap();
@@ -373,7 +373,7 @@ fn cancelled_middle_entry_restores_real_loose_order_without_a_new_lease() {
     use native_player_vehicle::{CabinAction, CabinProgress};
     let graph = sop_core::network::DriveGraph::default();
     let ids = CityIds::new(graph.budget(), 8).unwrap();
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut order = Vec::new();
     for x in [50., 0., 100.] {
         let mut car = sedan();
@@ -463,7 +463,7 @@ fn entering_hosted_body_keeps_actual_active_pass_order() {
     }
     let graph = sop_core::network::DriveGraph::default();
     let ids = CityIds::new(graph.budget(), 8).unwrap();
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut order = Vec::new();
     for x in [50., 0., 100.] {
         let mut car = sedan();
@@ -614,7 +614,7 @@ fn actual_left_joins_loose_during_rise_before_later_same_lease_shunts() {
         .add_batch(serde_json::from_value(f["raws"].clone()).unwrap())
         .unwrap();
     let ids = CityIds::new(graph.budget(), 8).unwrap();
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut before = Vec::new();
     for x in [50., 100.] {
         let mut c = sedan();
