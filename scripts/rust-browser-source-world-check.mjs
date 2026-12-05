@@ -142,12 +142,15 @@ export async function observeSourceWorld(page,out,record){
  await page.screenshot({path:join(out,'source-2_3-hellichova-third.png')});
  // Full Source adapters keep authoritative pose/clock fields through an actual
  // asynchronous indexed-support preparation. No new save schema is introduced.
- const raw=await page.evaluate(()=>__rust.exportSource(1700000000008));
+ // The picture above steps once. Compare to the actual synchronous export
+ // boundary, not the earlier route status of a still-moving Bus.
+ const captured=await page.evaluate(()=>({state:__rust.status(),raw:__rust.exportSource(1700000000008)}));
+ const raw=captured.raw,savedState=captured.state;
  await page.evaluate(async raw=>{await __rust.importSource(raw);},raw);
  const restored=await page.evaluate(()=>__rust.status());
  assert(restored.game.driving);
- if(state.streaming.physics?.requested){assert.equal(restored.streaming.physics.epoch,state.streaming.physics.epoch+1,'Source reload did not publish new candidate Scene');assert.equal(restored.streaming.physics.scene.steps,0,'reload advanced candidate before ordinary input');assert(restored.streaming.physics.owned?restored.streaming.physics.r2.owned_four_wheel:restored.streaming.physics.r2.original_present);}
- assert(Math.hypot(restored.game.car.x-state.game.car.x,restored.game.car.y-state.game.car.y)<.003,'Source geographic save roundtrip exceeded the existing 3mm placement allowance');
+ if(savedState.streaming.physics?.requested){assert.equal(restored.streaming.physics.epoch,savedState.streaming.physics.epoch+1,'Source reload did not publish new candidate Scene');assert.equal(restored.streaming.physics.scene.steps,0,'reload advanced candidate before ordinary input');assert(restored.streaming.physics.owned?restored.streaming.physics.r2.owned_four_wheel:restored.streaming.physics.r2.original_present);}
+ assert(Math.hypot(restored.game.car.x-savedState.game.car.x,restored.game.car.y-savedState.game.car.y)<.003,'Source geographic save roundtrip exceeded the existing 3mm placement allowance');
  const after=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000008))),before=JSON.parse(raw);
  for(const field of ['at','area','v','clock','money','health','heat','car','jobs','rep','weather','street'])assert.deepEqual(after[field],before[field],'Source streamed save changed '+field);
  await page.evaluate(()=>__rust.view('third'));await page.evaluate(()=>__rust.step(1));
