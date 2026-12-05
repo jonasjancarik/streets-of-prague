@@ -6,6 +6,7 @@ import {BrowserHaptics} from './haptic-feedback.mjs';
 const canvas=document.querySelector('#game'),message=document.querySelector('#message');
 const query=new URLSearchParams(location.search),keys=new Set();
 const sourceFormed=['sedan','coupe'].includes(query.get('owned'))?query.get('owned'):null;
+const sourceTraffic=query.get('traffic')==='source';
 const sourceBus=['bus','minibus'].includes(query.get('owned'))?query.get('owned'):null;
 const sourceWorld=query.get('world')==='source',sourceMaterials=sourceWorld&&query.get('materials')==='source',sourceDetailed=sourceMaterials&&query.get('actors')==='detailed',sourceRapier=sourceWorld&&query.get('physics')==='rapier',sourceVan=query.get('owned')==='van',sourceOrdinary=query.get('owned')==='ordinary';let worldBusy=false,sourceDraining=false,sourceRestoring=false,sizing=false,pendingSize=null,sizingSnapshot=null;
 let game,previous,raf,paused=false,drag=null,views=['third','eye','overhead'],viewIndex=0,stopped=false,recovering=false;
@@ -305,10 +306,11 @@ canvas.addEventListener('pointermove',e=>{
  game.look(-(e.clientX-drag.x)*scale,(e.clientY-drag.y)*scale);drag.x=e.clientX;drag.y=e.clientY;
 });
 try{
+ if(sourceTraffic&&(!sourceRapier||!sourceDetailed||query.has('owned')))throw Error('traffic=source requires world=source&materials=source&actors=detailed&physics=rapier');
  if(query.has('owned')&&(!(sourceVan||sourceOrdinary||sourceFormed||sourceBus)||!sourceRapier||!sourceDetailed))throw Error('owned=van/ordinary/sedan/coupe/bus/minibus requires world=source&materials=source&actors=detailed&physics=rapier');
  if(query.has('physics')&&(!sourceWorld||query.get('physics')!=='rapier'))throw Error('physics=rapier requires world=source');
  if(query.get('actors')==='detailed'&&!sourceMaterials)throw Error('Detailed actors require world=source&materials=source');
- resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus)):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed)):sourceOrdinary?WebGame.create_source_ordinary:sourceVan?WebGame.create_source_van:sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed)):sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,DATA,'/',query.get('backend')||'webgpu',...civil());
+ resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceTraffic?WebGame.create_source_traffic:sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus)):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed)):sourceOrdinary?WebGame.create_source_ordinary:sourceVan?WebGame.create_source_van:sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed)):sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,DATA,'/',query.get('backend')||'webgpu',...civil());
  // Source preferences (language, stored camera choice) before the first frame.
  renderSettings(game.settings_start(query.get('lang'),navigator.language||'en',query.has('vr'),query.has('tps'),query.has('fps')));
  // Stored Source sound/mix/anc become the output graph's initial values.

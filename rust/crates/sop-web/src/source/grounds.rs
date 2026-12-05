@@ -20,19 +20,19 @@ impl State{
     }
     /// Replace the COMPLETE actual actor/current chosen-cursor support union.
     /// It is bounded by the authenticated map, never by a nearest-N policy.
-    pub fn plan(&mut self,index:&Arc<MapIndex>,coverage:&Coverage,regions:impl IntoIterator<Item=[[f64;2];2]>)->Result<()>{
+    pub fn plan(&mut self,index:&Arc<MapIndex>,coverage:&Coverage,regions:impl IntoIterator<Item=Result<[[f64;2];2]>>)->Result<()>{
         ensure!(self.map.ptr_eq(&Arc::downgrade(index)),"traffic ground same map");
         self.wanted.clear();
         for b in regions{
+            let b=b?;
             ensure!(b.iter().flatten().all(|v|v.is_finite())&&(0..2).all(|a|b[0][a]<=b[1][a]),"actual traffic support region");
-            // Source candidates outside the authored map have no generated
-            // substitute. Existing Source actor/readiness rules decide them.
-            let (Some(a),Some(z))=(coverage.at(b[0]),coverage.at(b[1]))else{continue;};
-            ensure!((i64::from(z.0)-i64::from(a.0)+1)*(i64::from(z.1)-i64::from(a.1)+1)<=self.maximum as i64,"traffic footprint map work");
-            for i in a.0..=z.0{for j in a.1..=z.1{
-                let tile=TileId(i,j);if !index.contains_tile(tile)||self.wanted.contains(&tile){continue;}
+            // Test the real bounded map's half-open tile bounds. At the Source
+            // perimeter, an absent corner does not discard an indexed centre.
+            for tile in index.tile_ids(){
+                let a=index.tile_bounds(tile).context("actual traffic tile bounds")?;
+                if b[1][0]<a[0]||b[1][1]<a[1]||b[0][0]>=a[2]||b[0][1]>=a[3]||!coverage.contains_tile(tile)||self.wanted.contains(&tile){continue;}
                 ensure!(self.wanted.len()<self.maximum,"complete traffic donor union");self.wanted.push(tile);
-            }}
+            }
         }
         self.current.retain(|d|self.wanted.contains(&d.key.tile));
         Ok(())
@@ -46,6 +46,7 @@ impl State{
             return Ok(Some(Key{tile,epoch:self.epoch,serial:self.serial}));
         }Ok(None)
     }
+    #[allow(clippy::too_many_arguments,reason="Complete source/map/epoch/input and same-Cache donor publication proof")]
     pub fn publish(&mut self,key:Key,index:&Arc<MapIndex>,sources:&Arc<TileSources>,world:Arc<World>,input:[u8;32],mut loan:TemporaryCpu,cache:&Cache<PreparedTile>)->Result<()>{
         ensure!(self.current(key)&&self.map.ptr_eq(&Arc::downgrade(index))&&Arc::ptr_eq(&world.index,index)&&world.tiles.len()==1&&world.tiles[0].metadata.i==key.tile.0&&world.tiles[0].metadata.j==key.tile.1,"traffic donor actual World identity");
         ensure!(world.source_roof_readiness().is_ready(),"traffic donor canonical roofs incomplete");

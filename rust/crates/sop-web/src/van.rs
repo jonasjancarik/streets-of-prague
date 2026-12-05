@@ -216,6 +216,7 @@ impl Owner {
     ) -> Result<Self> {
         Self::restore_in_city(cache,assets,mvp,game,restored,ground,epoch,None)
     }
+    #[allow(clippy::too_many_arguments,reason="Same Source body and Scene restore with optional authenticated city issuer")]
     pub fn restore_in_city(
         cache: &Cache<PreparedTile>,
         assets: &Assets,
@@ -342,6 +343,19 @@ impl Owner {
         aspect: f32,
         night: bool,
     ) -> Result<()> {
+        self.picture_with_areas(assets,game,ground,camera,aspect,night,&mut|_,_,lamps|Ok(lamps))
+    }
+    #[allow(clippy::too_many_arguments,reason="Same retained picture with the existing Source per-body area classifier")]
+    pub fn picture_with_areas(
+        &mut self,
+        assets: &Assets,
+        game: &Game,
+        ground: &impl Ground,
+        camera: sop_core::Camera,
+        aspect: f32,
+        night: bool,
+        area:&mut impl FnMut(u64,[f64;2],u32)->Result<u32>,
+    ) -> Result<()> {
         let Some(id)=self.id else{self.draw=None;self.bus_draw=None;return Ok(());};
         let (car, support) = self.body(game)?;
         let transform = sop_core::presentation::car_transform(car, support, ground).map_err(player_error)?;
@@ -363,10 +377,11 @@ impl Owner {
             } else {
                 0
             };
+        let lamps=area(id.encoded(),[car.x,car.y],lamps)?;
         let input = DrivenInput {
             dents: near_city_cars::dents::Dents::from_car(car),
             external: car.external_motion,
-            id: id,
+            id,
             class: self.class,
             model: pose,
             paint: {
@@ -464,12 +479,13 @@ impl Owner {
         Ok(())
     }
     pub fn ready(
-        &mut self,
+        &self,
         scene: &mut sop_physics::Scene,
         game: &Game,
         ground: &impl Ground,
         input: &sop_physics::actors::Inputs,
     ) -> Result<bool> {
+        scene.set_r2_walker_support((!game.driving && !game.boarding.active()).then_some(([game.walker.x,game.walker.y],[game.walker.vx,game.walker.vy]))).map_err(player_error)?;
         if self.id.is_none(){
             if !game.step_ready_with_options(ground,1./60.,self.player.play_options(Default::default())){return Ok(false);}
             let original=self.player.body(game,Key::Foreground).map(|(c,s)|sop_core::presentation::car_transform(c,s,ground).map(|m|(c,m.render_matrix_f64().to_cols_array_2d()))).transpose().map_err(player_error)?;
@@ -639,13 +655,17 @@ impl Owner {
 /// The one physical step shared by saved-only and live traffic profiles.
 /// Borrowed peers are actual leases; support/readback never constructs bodies.
 #[allow(clippy::too_many_arguments,reason="Existing sole Scene step borrows the actual player, return-owned car and finite peer leases")]
-pub(super) fn solve(scene:&mut sop_physics::Scene,game:&mut Game,ground:&impl Ground,player:&mut NativePlayerVehicle,mut loose_owned:Option<&mut sop_core::traffic::CityVehicle>,input:&sop_physics::actors::Inputs,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,epoch:u64,riders:&mut sop_physics::ridden::Inputs<'_>)->Result<bool>{
+pub(super) fn solve(scene:&mut sop_physics::Scene,game:&mut Game,ground:&impl Ground,player:&mut NativePlayerVehicle,loose_owned:Option<&mut sop_core::traffic::CityVehicle>,input:&sop_physics::actors::Inputs,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,epoch:u64,riders:&mut sop_physics::ridden::Inputs<'_>)->Result<bool>{
+    solve_with_boarding(scene,game,ground,player,loose_owned,input,controls,road,epoch,riders,|_|false)
+}
+#[allow(clippy::too_many_arguments,reason="Same sole Scene step with the existing Source driver-release callback")]
+pub(super) fn solve_with_boarding(scene:&mut sop_physics::Scene,game:&mut Game,ground:&impl Ground,player:&mut NativePlayerVehicle,mut loose_owned:Option<&mut sop_core::traffic::CityVehicle>,input:&sop_physics::actors::Inputs,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,epoch:u64,riders:&mut sop_physics::ridden::Inputs<'_>,evict:impl FnMut(bool)->bool)->Result<bool>{
     let mut options=player.play_options(sop_core::play::PlayOptions{road_conditions:road,..Default::default()});options.external_person_contacts=true;
     let controlled=player.city_id();let original=player.original_present();let before=scene.steps();
     if !original&&controlled.is_none(){
         scene.run_r2_without_original(epoch,loose_owned.as_deref_mut().map(|v|(v.id(),&mut v.car,None)),input,road,riders).map_err(player_error)?;
     }
-    let ran=game.tick_with_car_step(ground,controls,1./60.,options,|car,support,request,_|->Result<sop_core::play::native_car::Step>{
+    let ran=game.tick_with_car_step_and_boarding(ground,controls,1./60.,options,|car,support,request,_|->Result<sop_core::play::native_car::Step>{
         ensure!(!request.held,"actual Source vehicle support after physical preflight");
         let result=if let Some(id)=controlled{
             if original{scene.run_r2_pair_ridden(epoch,&mut player.parked_mut().context("same parked Original")?.car,None,Some((id,car,request.controls)),input,road,riders).map_err(player_error)?.1.context("controlled actual city step")?}
@@ -654,7 +674,7 @@ pub(super) fn solve(scene:&mut sop_physics::Scene,game:&mut Game,ground:&impl Gr
             scene.run_r2_pair_ridden(epoch,car,request.controls,loose_owned.as_deref_mut().map(|v|(v.id(),&mut v.car,None)),input,road,riders).map_err(player_error)?.0
         };
         support.track(ground,car.x,car.y);Ok(result)
-    })?;
+    },evict)?;
     ensure!(ran&&scene.steps()==before+1,"exactly one actual Scene step");
     if controlled.is_some(){if let Some(p)=player.parked_mut(){p.support.track(ground,p.car.x,p.car.y);}}
     else if let Some(v)=loose_owned{v.support.track(ground,v.car.x,v.car.y);}
@@ -867,6 +887,15 @@ impl Owner {
 }
 
 impl Owner {
+    pub fn adopt_picture(&mut self,game:&Game,near:&PreparedNearTraffic,picture:Option<ControlledMotion>)->Result<()> {
+        let id=self.player.city_id().context("same adopted full-ID")?;
+        let profile=game.car.four_wheel().context("actual adopted road profile")?;
+        let paint=self.player.city_paint().context("actual adopted Source paint")?;
+        let variant=profile.variant.as_ref().map(|v|v.name.as_str());
+        ensure!(paint.len()+variant.map_or(0,str::len)<=256,"prepaid actual owned appearance text");
+        let picture=match picture{Some(p)=>p,None=>ControlledMotion::new(near,id,profile.class)?};
+        self.paint=paint.to_owned();self.variant=variant.map(str::to_owned);self.class=profile.class;self.id=Some(id);self.picture=Some(picture);self.bus_draw=None;self.draw=None;Ok(())
+    }
     pub fn descriptor(&self) -> sop_app::persistence::live::QualifiedCarDescriptor<'_> {
         sop_app::persistence::live::QualifiedCarDescriptor {
             type_key: self.class.body_key(),

@@ -117,6 +117,8 @@ impl CarAreas {
         }
     }
     /// Start of one picture's lookups.
+    /// New semantic city namespace; immutable district data stays owned.
+    pub fn reset_scene(&mut self){self.cache.reset_scene();self.stage_error=None;}
     pub fn begin(&mut self) {
         self.poll();
         self.cache.begin();

@@ -639,51 +639,9 @@ pub fn person_contacts(
     game: &mut Game,
     random: &mut dyn FnMut() -> f64,
 ) -> Result<f64> {
-    let mut crowd = crowd;
-    let mut hurt: f64 = 0.;
-    for (index,c) in physics.r2_contacts().enumerate() {
-        if physics.r2_contacts().any(|other|other.key==c.key&&other.closing_speed>c.closing_speed)
-            ||physics.r2_contacts().take(index).any(|other|other.key==c.key&&other.closing_speed==c.closing_speed){continue;}
-        match c.key {
-            ActorKey::Person(id) => {
-                let crowd = crowd
-                    .as_deref_mut()
-                    .context("R2 required person owner disappeared")?;
-                let state = crowd
-                    .contact_people()
-                    .find(|p| p.0 == id)
-                    .map(|p| p.1.state);
-                let stamp = physics.r2_contacts_stamp()?;
-                let revision=crowd.contact_revision(id);
-                match crowd.rigid_contacts.consume_with_revision(stamp, id, revision)? {
-                    crate::native_crowd::rigid_contacts::Outcome::Live => {
-                        let state = state.context("R2 witnessed live person absent")?;
-                        if c.closing_speed > 3. && state != sop_core::crowd::State::Down {
-                            crowd.leap_contact(id, [c.normal[0], -c.normal[2]], random)?;
-                        }
-                    }
-                    crate::native_crowd::rigid_contacts::Outcome::RetiredBeforeEffects|crate::native_crowd::rigid_contacts::Outcome::ReusedBeforeEffects => {}
-                }
-            }
-            ActorKey::Walker
-                if c.closing_speed > 4.
-                    && !game.driving
-                    && !game.boarding.active()
-                    && game.walker.down <= 0.
-                    && !game.walker.airborne() =>
-            {
-                game.walker.knock(
-                    c.hatch_velocity[0] + c.normal[0] * 2.,
-                    -c.hatch_velocity[2] - c.normal[2] * 2.,
-                );
-                hurt = hurt.max(c.closing_speed * 2.5);
-            }
-            _ => {}
-        }
-    }
-    Ok(hurt)
+    if physics.r2_contacts().next().is_none() { return Ok(0.); }
+    crate::native_rigid_person_effects::apply(physics.r2_contacts_stamp()?,||physics.r2_contacts(),crowd,game,random)
 }
-
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     physics: &mut State,

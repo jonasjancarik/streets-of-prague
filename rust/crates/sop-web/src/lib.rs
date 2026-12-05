@@ -28,6 +28,18 @@ mod traffic;
 #[cfg(target_arch="wasm32")]
 mod native_motion{pub(crate) use sop_app::road_motion::*;}
 #[cfg(target_arch="wasm32")]
+mod native_physics{pub(crate) use sop_physics::*;}
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_rigid_person_effects.rs"]
+mod native_rigid_person_effects;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_traffic_take.rs"]
+mod native_traffic_take;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_police_support.rs"]
+#[allow(dead_code,reason="Native Police corridor certification is retained beside the shared exact witness ray query")]
+mod native_police_support;
+#[cfg(target_arch="wasm32")]
 mod native_traffic{pub(crate) use crate::traffic::shared::*;}
 #[cfg(target_arch="wasm32")]
 #[path="../../sop-native/src/native_crowd.rs"]
@@ -48,6 +60,10 @@ mod native_cycle_view;
 #[cfg(target_arch="wasm32")]
 #[path="../../sop-native/src/native_bag_placement.rs"]
 mod native_bag_placement;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_car_environment.rs"]
+#[allow(dead_code,reason="Native Original/staging diagnostics remain alongside the shared authentic area classifier")]
+mod native_car_environment;
 #[cfg(target_arch="wasm32")]
 #[path="../../sop-native/src/native_funicular_passenger.rs"]
 #[allow(dead_code,reason="Shared contact credential keeps unrelated transport constructors private")]

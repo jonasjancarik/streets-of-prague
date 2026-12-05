@@ -1,69 +1,298 @@
 //! Same-map Source street receipts over the existing shared drive/walk graphs.
 //! No terrain, vehicle, ID allocation, movement or replacement graph is made here.
-use anyhow::{Context,Result,ensure};
-use sop_core::network::{DriveBatch,DriveGraph,GraphBudget,GraphMemory,WalkBatch,WalkGraph,DriveEdge};
-use sop_world::{AssetSource,MapIndex,navigation::Input,streaming::{Coverage,NearbyTiles,TileId}};
-use std::{collections::BTreeMap,mem::size_of,sync::{Arc,Weak}};
-pub const COLD_BYTES:usize=32*1024*1024;
-pub struct Metadata{map:Weak<MapIndex>,pub tile:TileId,pub digest:[u8;32],pub input:Input,pub built_up:Option<sop_world::built_up::Receipt>}
-impl Metadata{
-    pub async fn prepare(source:&impl AssetSource,index:&Arc<MapIndex>,tile:TileId,available:usize,cancel:&impl Fn()->bool)->Result<Self>{
-        ensure!(available<=COLD_BYTES&&available>=2*512*1024,"actual paid traffic metadata recipe");
-        ensure!(!cancel()&&index.contains_tile(tile),"traffic metadata current source");
-        let raw=source.read(&format!("tiles/{}_{}.json",tile.0,tile.1)).await?;
-        ensure!(raw.len()<=512*1024&&!cancel(),"traffic metadata bounded original JSON");
-        let available=available.checked_sub(raw.capacity()+size_of::<Self>()).context("traffic metadata remaining cold credit")?;
-        let input=Input::prepare_metadata_bounded(index,tile,&raw,cancel,available)?;
-        let built_up=sop_world::built_up::Receipt::decode_metadata(index,tile,&raw,available.checked_sub(input.retained_bytes()).context("traffic scalar same cold phase")?)?;
-        ensure!(!cancel(),"traffic metadata cancelled");
-        Ok(Self{map:Arc::downgrade(index),tile,digest:sop_world::asset_hash::sha256(&raw),input,built_up})
+use anyhow::{Context, Result, ensure};
+use sop_core::network::{
+    DriveBatch, DriveEdge, DriveGraph, GraphBudget, GraphMemory, WalkBatch, WalkGraph,
+};
+use sop_world::{
+    AssetSource, MapIndex,
+    navigation::Input,
+    streaming::{Coverage, NearbyTiles, TileId},
+};
+use std::{
+    collections::BTreeMap,
+    mem::size_of,
+    sync::{Arc, Weak},
+};
+pub const COLD_BYTES: usize = 32 * 1024 * 1024;
+pub struct Metadata {
+    map: Weak<MapIndex>,
+    pub tile: TileId,
+    pub digest: [u8; 32],
+    pub input: Input,
+    pub built_up: Option<sop_world::built_up::Receipt>,
+}
+impl Metadata {
+    pub async fn prepare(
+        source: &impl AssetSource,
+        index: &Arc<MapIndex>,
+        tile: TileId,
+        available: usize,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<Self> {
+        ensure!(
+            (2 * 512 * 1024..=COLD_BYTES).contains(&available),
+            "actual paid traffic metadata recipe"
+        );
+        ensure!(
+            !cancel() && index.contains_tile(tile),
+            "traffic metadata current source"
+        );
+        let raw = source
+            .read(&format!("tiles/{}_{}.json", tile.0, tile.1))
+            .await?;
+        ensure!(
+            raw.len() <= 512 * 1024 && !cancel(),
+            "traffic metadata bounded original JSON"
+        );
+        let available = available
+            .checked_sub(raw.capacity() + size_of::<Self>())
+            .context("traffic metadata remaining cold credit")?;
+        let input = Input::prepare_metadata_bounded(index, tile, &raw, cancel, available)?;
+        let built_up = sop_world::built_up::Receipt::decode_metadata(
+            index,
+            tile,
+            &raw,
+            available
+                .checked_sub(input.retained_bytes())
+                .context("traffic scalar same cold phase")?,
+        )?;
+        ensure!(!cancel(), "traffic metadata cancelled");
+        Ok(Self {
+            map: Arc::downgrade(index),
+            tile,
+            digest: sop_world::asset_hash::sha256(&raw),
+            input,
+            built_up,
+        })
     }
-    pub fn belongs(&self,index:&Arc<MapIndex>)->bool{self.map.ptr_eq(&Arc::downgrade(index))&&index.contains_tile(self.tile)}
-    pub fn bytes(&self)->usize{size_of::<Self>()+self.input.retained_bytes()}
+    pub fn belongs(&self, index: &Arc<MapIndex>) -> bool {
+        self.map.ptr_eq(&Arc::downgrade(index)) && index.contains_tile(self.tile)
+    }
+    pub fn bytes(&self) -> usize {
+        size_of::<Self>() + self.input.retained_bytes()
+    }
 }
-struct Row{digest:[u8;32],drive:DriveBatch,walk:WalkBatch,built_up:Option<sop_world::built_up::Receipt>}
-pub struct Edges{pub values:Vec<Arc<DriveEdge>>,_memory:GraphMemory}
-pub struct Roads{
-    pub drive:DriveGraph,pub walk:WalkGraph,
-    map:Weak<MapIndex>,rows:BTreeMap<TileId,Row>,nearby:NearbyTiles,
-    maximum:usize,_tables:GraphMemory,
+struct Row {
+    digest: [u8; 32],
+    drive: DriveBatch,
+    walk: WalkBatch,
+    built_up: Option<sop_world::built_up::Receipt>,
 }
-impl Roads{
+pub struct Edges {
+    pub values: Vec<Arc<DriveEdge>>,
+    _memory: GraphMemory,
+}
+pub struct Roads {
+    pub drive: DriveGraph,
+    pub walk: WalkGraph,
+    map: Weak<MapIndex>,
+    rows: BTreeMap<TileId, Row>,
+    nearby: NearbyTiles,
+    maximum: usize,
+    _tables: GraphMemory,
+}
+impl Roads {
     /// Header/node capacity comes from this real already-bounded Source map;
     /// Worlds and actors are still loaded only for the actual required union.
-    pub fn new(index:&Arc<MapIndex>,budget:&GraphBudget)->Result<Self>{
-        ensure!(index.area=="ujezd"&&index.tiles.len()==25,"current authenticated browser Source domain");
-        let maximum=index.tiles.len();
-        let tables=budget.reserve_memory(size_of::<Self>()+maximum*(size_of::<Row>()+160)+NearbyTiles::retained_bytes_bound(maximum)?)?;
-        Ok(Self{drive:DriveGraph::with_budget(budget.clone()),walk:WalkGraph::with_budget(budget.clone()),map:Arc::downgrade(index),rows:BTreeMap::new(),nearby:NearbyTiles::new(maximum)?,maximum,_tables:tables})
+    pub fn new(index: &Arc<MapIndex>, budget: &GraphBudget) -> Result<Self> {
+        ensure!(
+            index.area == "ujezd" && index.tiles.len() == 25,
+            "current authenticated browser Source domain"
+        );
+        let maximum = index.tiles.len();
+        let tables = budget.reserve_memory(
+            size_of::<Self>()
+                + maximum * (size_of::<Row>() + 160)
+                + NearbyTiles::retained_bytes_bound(maximum)?,
+        )?;
+        Ok(Self {
+            drive: DriveGraph::with_budget(budget.clone()),
+            walk: WalkGraph::with_budget(budget.clone()),
+            map: Arc::downgrade(index),
+            rows: BTreeMap::new(),
+            nearby: NearbyTiles::new(maximum)?,
+            maximum,
+            _tables: tables,
+        })
     }
-    pub fn has(&self,tile:TileId)->bool{self.rows.contains_key(&tile)}
-    pub fn install(&mut self,index:&Arc<MapIndex>,metadata:Metadata)->Result<bool>{
-        ensure!(self.map.ptr_eq(&Arc::downgrade(index))&&metadata.belongs(index),"traffic graph actual source owner");
-        if let Some(old)=self.rows.get(&metadata.tile){ensure!(old.digest==metadata.digest,"traffic graph source changed within scene");return Ok(false);}
-        ensure!(self.rows.len()<self.maximum,"traffic graph admitted map rows");
-        let Metadata{tile,digest,input,built_up,..}=metadata;
-        let drive=self.drive.add_batch(input.drive)?;
-        let walk=match self.walk.add_batch(input.walk){Ok(w)=>w,Err(error)=>{self.drive.release(drive).expect("owning graph rollback");return Err(error.into());}};
-        self.rows.insert(tile,Row{digest,drive,walk,built_up});Ok(true)
+    pub fn install(&mut self, index: &Arc<MapIndex>, metadata: Metadata) -> Result<bool> {
+        ensure!(
+            self.map.ptr_eq(&Arc::downgrade(index)) && metadata.belongs(index),
+            "traffic graph actual source owner"
+        );
+        if let Some(old) = self.rows.get(&metadata.tile) {
+            ensure!(
+                old.digest == metadata.digest,
+                "traffic graph source changed within scene"
+            );
+            return Ok(false);
+        }
+        ensure!(
+            self.rows.len() < self.maximum,
+            "traffic graph admitted map rows"
+        );
+        let Metadata {
+            tile,
+            digest,
+            input,
+            built_up,
+            ..
+        } = metadata;
+        let drive = self.drive.add_batch(input.drive)?;
+        let walk = match self.walk.add_batch(input.walk) {
+            Ok(w) => w,
+            Err(error) => {
+                self.drive.release(drive).expect("owning graph rollback");
+                return Err(error.into());
+            }
+        };
+        self.rows.insert(
+            tile,
+            Row {
+                digest,
+                drive,
+                walk,
+                built_up,
+            },
+        );
+        Ok(true)
     }
-    pub fn missing(&mut self,coverage:&Coverage,at:[f64;2])->Result<Option<TileId>>{
-        coverage.around(at,330.,&mut self.nearby)?;
-        Ok(self.nearby.entries().iter().map(|(_,tile)|*tile).find(|tile|!self.rows.contains_key(tile)))
+    pub fn missing(&mut self, coverage: &Coverage, at: [f64; 2]) -> Result<Option<TileId>> {
+        coverage.around(at, 330., &mut self.nearby)?;
+        Ok(self
+            .nearby
+            .entries()
+            .iter()
+            .map(|(_, tile)| *tile)
+            .find(|tile| !self.rows.contains_key(tile)))
     }
     /// Same Native traffic_edges order and duplicates, independent of graph
     /// insertion or asynchronous completion order. This scratch is paid first.
-    pub fn candidates(&mut self,coverage:&Coverage,at:[f64;2])->Result<Edges>{
-        coverage.around(at,330.,&mut self.nearby)?;
-        let mut count=0usize;
-        for(_,tile)in self.nearby.entries(){count=count.checked_add(self.rows.get(tile).context("traffic graph receipt unavailable")?.drive.edges().len()).context("traffic candidates overflow")?;}
-        ensure!(count<=self.drive.budget().limits().candidates,"Source traffic candidate references");
-        let memory=self.drive.budget().reserve_memory(size_of::<Edges>()+count*size_of::<Arc<DriveEdge>>())?;
-        let mut values=Vec::new();values.try_reserve_exact(count)?;
-        for(_,tile)in self.nearby.entries(){values.extend(self.rows[tile].drive.edges().iter().cloned());}
-        Ok(Edges{values,_memory:memory})
+    pub fn candidates(&mut self, coverage: &Coverage, at: [f64; 2]) -> Result<Edges> {
+        coverage.around(at, 330., &mut self.nearby)?;
+        let mut count = 0usize;
+        for (_, tile) in self.nearby.entries() {
+            count = count
+                .checked_add(
+                    self.rows
+                        .get(tile)
+                        .context("traffic graph receipt unavailable")?
+                        .drive
+                        .edges()
+                        .len(),
+                )
+                .context("traffic candidates overflow")?;
+        }
+        ensure!(
+            count <= self.drive.budget().limits().candidates,
+            "Source traffic candidate references"
+        );
+        let memory = self
+            .drive
+            .budget()
+            .reserve_memory(size_of::<Edges>() + count * size_of::<Arc<DriveEdge>>())?;
+        let mut values = Vec::new();
+        values.try_reserve_exact(count)?;
+        for (_, tile) in self.nearby.entries() {
+            values.extend(self.rows[tile].drive.edges().iter().cloned());
+        }
+        Ok(Edges {
+            values,
+            _memory: memory,
+        })
     }
-    pub fn ready_tiles(&self)->usize{self.rows.len()}
-    pub fn built_up(&self,tile:TileId)->Option<sop_world::built_up::Receipt>{self.rows.get(&tile).and_then(|r|r.built_up)}
-    pub fn walk_receipts(&self)->impl Iterator<Item=&WalkBatch>{self.rows.values().map(|r|&r.walk)}
+    pub fn seed_candidate(&self, index: &Arc<MapIndex>, target: &mut Roads) -> Result<()> {
+        ensure!(
+            self.map.ptr_eq(&Arc::downgrade(index)) && target.map.ptr_eq(&self.map),
+            "candidate graph same authenticated map"
+        );
+        for (&tile, row) in &self.rows {
+            let cost = |e: &sop_core::network::RawStreetEdge| -> Result<usize> {
+                let mut n = size_of::<sop_core::network::RawStreetEdge>();
+                for x in [&e.id, &e.u, &e.v, &e.hw]
+                    .into_iter()
+                    .chain(e.name.iter())
+                    .chain(e.surface.iter())
+                {
+                    n = n
+                        .checked_add(x.len())
+                        .context("candidate graph text overflow")?;
+                }
+                n = n
+                    .checked_add(
+                        e.pts.len() * size_of::<[f64; 2]>()
+                            + e.levels
+                                .as_ref()
+                                .map_or(0, |v| v.len() * size_of::<(f64, i32)>())
+                            + e.deck
+                                .as_ref()
+                                .map_or(0, |v| v.len() * size_of::<[f64; 4]>()),
+                    )
+                    .context("candidate graph payload overflow")?;
+                Ok(n)
+            };
+            let bytes = row
+                .drive
+                .edges()
+                .iter()
+                .map(|e| cost(e.raw()))
+                .chain(row.walk.edges().iter().map(|e| cost(e.raw())))
+                .try_fold(size_of::<Input>(), |n, b| {
+                    n.checked_add(b?).context("candidate graph input overflow")
+                })?;
+            let _copy = target.drive.budget().reserve_memory(bytes)?;
+            let mut drive = Vec::new();
+            drive.try_reserve_exact(row.drive.edges().len())?;
+            for e in row.drive.edges() {
+                drive.push(e.raw().clone());
+            }
+            let mut walk = Vec::new();
+            walk.try_reserve_exact(row.walk.edges().len())?;
+            for e in row.walk.edges() {
+                walk.push(e.raw().clone());
+            }
+            target.install(
+                index,
+                Metadata {
+                    map: self.map.clone(),
+                    tile,
+                    digest: row.digest,
+                    input: Input { drive, walk },
+                    built_up: row.built_up,
+                },
+            )?;
+        }
+        Ok(())
+    }
+    pub fn speed_limit(&mut self, coverage: &Coverage, at: [f64; 2]) -> Result<f64> {
+        coverage.around(at, 40., &mut self.nearby)?;
+        let mut best = None;
+        let mut distance = 40.;
+        let mut work = 0usize;
+        for (_, tile) in self.nearby.entries() {
+            for edge in self
+                .rows
+                .get(tile)
+                .context("actual speed-limit street receipt")?
+                .drive
+                .edges()
+            {
+                work = work
+                    .checked_add(edge.path().pts().len())
+                    .context("actual speed-limit work overflow")?;
+                ensure!(work <= 100_000, "actual speed-limit query work");
+                let p =
+                    sop_core::network::project(edge.path(), at[0], at[1], 0., edge.path().length());
+                if p.d < distance {
+                    distance = p.d;
+                    best = Some(edge.raw());
+                }
+            }
+        }
+        Ok(sop_core::lane_assist::speed_limit(best))
+    }
+    pub fn ready_tiles(&self) -> usize {
+        self.rows.len()
+    }
 }

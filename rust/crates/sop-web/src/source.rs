@@ -602,12 +602,36 @@ impl State {
         self.target_candidate=Some(reserve_gpu(&self.cache,new_bytes,"Source HDR target old/current overlap")?);Ok(())
     }
     pub fn target_failed(&mut self){self.target_candidate=None;}
-    pub fn enable_traffic(&mut self,at:[f64;2])->Result<()>{
+    pub async fn enable_traffic(&mut self,mvp:&sop_app::mvp::Mvp,game:&Game,assets:&crate::traffic::assets::Assets)->Result<()>{
         ensure!(self.traffic.is_none()&&self.grounds.is_none(),"traffic city already prepared");
-        let epoch=self.physics.as_ref().context("traffic requires the actual Physical Scene")?.epoch;
-        let mut city=crate::traffic::City::new(&self.cache,&self.index,&self.coverage,epoch)?;city.at=at;
+        let physics=self.physics.as_mut().context("traffic requires the actual Physical Scene")?;
+        let epoch=physics.epoch;
+        let mut city=crate::traffic::City::new(&self.cache,&self.index,&self.coverage,epoch)?;
+        city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
+        city.view=Some(Box::new(assets.view(mvp,&city.graph)?));
+        let source=crate::browser::FetchAssets(self.base.clone());
+        let signals=Arc::new(sop_world::signals::Source::decode(self.index.clone(),&assets.signals,&city.graph)?);
+        city.runtime.traffic.install_signals(signals,&self.index)?;
+        city.pictures=Some(crate::traffic::picture::Pictures::prepare(&self.cache,&self.index,&source).await?);
+        physics.owner=Some(Box::new(crate::van::Owner::traffic_startup(&self.cache,mvp,epoch,&city.graph,&city.ids)?));
         let grounds=grounds::State::new(&self.cache,&self.index,epoch)?;
         self.traffic=Some(city);self.grounds=Some(grounds);Ok(())
+    }
+    #[allow(clippy::too_many_arguments,reason="Actual retained city, camera policy and one session constructor cursor")]
+    pub fn traffic_boot(&mut self,mvp:&sop_app::mvp::Mvp,game:&Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,camera:sop_core::Camera,radius:f64,clock:f64,wardrobe:sop_core::crowd::Wardrobe,random:&mut sop_core::random::SessionRandom)->Result<bool>{
+        let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
+        let city=self.traffic.as_mut().context("actual city owner")?;
+        if city.runtime.initialized(){return Ok(true);}
+        // Source cold constructors precede publication, even when the previous
+        // scene was paused. This inert query copy has no City lease/authority.
+        let _copy=city.graph.reserve_memory(std::mem::size_of::<Game>()+8192)?;
+        let mut cold=game.clone();cold.paused=false;
+        city.boot(&cold,&ground,mvp,assets,roads,camera,radius,clock,wardrobe,random)
+    }
+    #[allow(clippy::too_many_arguments,reason="Actual same-Scene accepted step and sealed Source continuation")]
+    pub fn traffic_step(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,scope:crate::traffic::Scope,random:&mut sop_core::random::SessionRandom)->Result<bool>{
+        let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
+        self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random)
     }
     pub fn weather_interest(&mut self,active:bool){self.weather_requested=self.materials_requested&&active;}
     pub fn weather_reset(&mut self)->Result<()>{self.cancel();self.roofs.reset()?;self.weather.reset();Ok(())}
@@ -626,6 +650,12 @@ impl State {
     ) -> Result<()> {
         let p=eye.unwrap_or(if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]});
         self.roofs.plan(&self.index,&self.coverage,p,self.weather_requested)?;
+        if let Some(city)=self.traffic.as_mut(){
+            if !city.held{city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};}
+            if let Some(owner)=self.physics.as_ref().and_then(|p|p.owner.as_ref()){
+                self.grounds.as_mut().context("actual traffic ground owner")?.plan(&self.index,&self.coverage,city.regions(&owner.motion))?;
+            }
+        }
         if let Some((Key::Roof(key),cancel))=&self.active&& !self.roofs.current(*key){cancel.stop();}
         let mut demand = Vec::with_capacity(32);
         for (i,(x, y, vx, vy)) in [
@@ -763,17 +793,13 @@ impl State {
                 selected=Some((Key::Page(ticket),permit.context("Source admitted loan")?,Work::Build{physics:self.physics.is_some(),install,recipe:RECIPE}));
             }else if refused_required{self.cold_wait=true;return Ok(None);}
         }
-        if selected.is_none(){
-            if let Some(city)=self.traffic.as_mut()&&let Some(key)=city.next_metadata(&self.coverage)?{
+        if selected.is_none()&&let Some(city)=self.traffic.as_mut()&&let Some(key)=city.next_metadata(&self.coverage)?{
                 if let Some(permit)=self.cache.reserve_temporary_cpu(crate::traffic::roads::COLD_BYTES){selected=Some((Key::TrafficMetadata(key),permit,Work::TrafficMetadata));}
                 else{city.wait=Some("same_cache_traffic_metadata_credit");return Ok(None);}
-            }
         }
-        if selected.is_none(){
-            if let Some(grounds)=self.grounds.as_mut()&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
+        if selected.is_none()&&let Some(grounds)=self.grounds.as_mut()&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
                 if let Some(permit)=self.cache.reserve_temporary_cpu(JOB){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
                 else{grounds.wait=Some("same_cache_traffic_ground_cold_credit");return Ok(None);}
-            }
         }
         if selected.is_none()&&self.weather_requested&&!hold_optional
             &&let Some(key)=self.roofs.next(&self.index,&self.sources,&self.cache)?{
