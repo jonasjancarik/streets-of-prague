@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use sop_core::play::{Game, Ground};
 use sop_world::{
     AssetSource, MapIndex,
-    streaming::{Budget, Cache, Coverage, Demand, Readiness, TemporaryCpu, Ticket, TileId},
+    streaming::{Budget, Cache, Coverage, Demand, Readiness, TemporaryCpu, TemporaryGpu, Ticket, TileId},
     tile_job::{PreparedTile, TileBytes, physics_budget::WorkerBudget},
     tile_sources::TileSources,
 };
@@ -102,11 +102,128 @@ fn page_relief(materials:bool,p:&PreparedTile,renderer:&sop_render::Renderer)->R
     let relief=p.ground_relief.as_ref().map_err(|e|anyhow::anyhow!("Source page ground relief: {e}"))?.as_ref().context("Source page ground relief absent")?;
     Ok(Some(relief.clone()))
 }
+/// Decoded material pixels exist only while a renderer is being prepared from
+/// them (initial preparation, device recovery). Field order: the pixels drop
+/// before the loan that paid for them.
 struct MaterialHold {pub pixels:Arc<sop_render::source_material_assets::Prepared>,_permit:TemporaryCpu}
+/// Most Queue copies one page upload leaves unacknowledged (raised to the
+/// page's single largest write, exact from its payload). Each batch is
+/// submitted with a completion marker; the next write waits for the marker
+/// once the window is full, so a page needs its resident bytes + this window
+/// rather than twice its bytes.
+pub(crate) const QUEUE_WINDOW: usize = 1024 * 1024;
+const _: () = assert!(QUEUE_WINDOW <= FRAME);
 struct Upload {
     ticket: Ticket,
+    required: bool,
     normal: usize,
     facades: usize,
+    /// The page's resident GPU bytes (its chunk buffers).
+    resident: usize,
+    /// Unacknowledged Queue copies this page may hold (>= every single write).
+    window: usize,
+    /// Copies written since the newest acknowledged marker.
+    unacked: usize,
+    /// Newest submission marker covering every write so far.
+    done: Option<Arc<AtomicBool>>,
+}
+impl Upload {
+    fn settle(&mut self) {
+        if self.done.as_ref().is_some_and(|d| d.load(Ordering::Acquire)) {
+            self.unacked = 0;
+            self.done = None;
+        }
+    }
+    /// Submit the writes so far with a completion marker (the newest marker
+    /// acknowledges every earlier submission).
+    fn mark(&mut self, renderer: &sop_render::Renderer) {
+        let done = Arc::new(AtomicBool::new(false));
+        let signal = done.clone();
+        renderer.queue.submit([]);
+        renderer.queue.on_submitted_work_done(move || signal.store(true, Ordering::Release));
+        self.done = Some(done);
+    }
+    fn status(&self) -> serde_json::Value {
+        serde_json::json!({"ticket":self.ticket,"required":self.required,"normal":self.normal,"facades":self.facades,"resident":self.resident,"window":self.window,"unacked":self.unacked})
+    }
+}
+/// A page's resident GPU bytes and its single largest write (the smallest
+/// window it can be uploaded through).
+fn page_upload(p: &PreparedTile, relief: Option<&sop_world::ground_relief::Prepared>) -> Result<(usize, usize)> {
+    let mut resident = 0usize;
+    let mut largest = relief.map_or(0, |r| r.upload_bytes());
+    for b in p.chunks.iter().map(|c| c.bytes()).chain(p.facade_chunks.iter().map(|c| c.bytes())) {
+        ensure!(b <= FRAME, "Source chunk exceeds frame debit");
+        resident = resident.checked_add(b).context("Source page GPU invoice overflow")?;
+        largest = largest.max(b);
+    }
+    ensure!(largest <= FRAME, "Source relief exceeds frame debit");
+    Ok((resident, largest))
+}
+/// The page's Queue window: QUEUE_WINDOW (or its largest write) when room
+/// allows, otherwise whatever room is left above its resident bytes, never
+/// below its largest write. None: not even that fits.
+fn page_window(resident: usize, largest: usize, available: usize) -> Option<usize> {
+    let room = available.checked_sub(resident)?;
+    let window = QUEUE_WINDOW.max(largest).min(room);
+    (window >= largest).then_some(window)
+}
+/// Queue copies of committed pages: a same-cache GPU loan moved from the
+/// page's reservation at commit (no gap) and held until the device
+/// acknowledges the work that consumed them (`Queue::submit` flushes the
+/// pending writes, then `on_submitted_work_done`); never released at commit,
+/// never kept after it. Later commits fold in without a gap: the newest
+/// acknowledgment covers all earlier submissions. Device loss drops it with
+/// the device.
+struct QueueHold {
+    loan: TemporaryGpu,
+    done: Arc<AtomicBool>,
+}
+/// Fixed Source material GPU for the renderer's ACTUAL shadow request: the
+/// static `gpu_bound` assumes `AtmosphereBytes::SOURCE` maps; the atmosphere
+/// part is replaced by the requested sun/lamp map sizes, exactly as
+/// `ReadyAtmosphere::bytes()` counts them once prepared.
+fn material_bound(shadow: sop_render::shadow_quality::Quality) -> Result<usize> {
+    use sop_render::shared_atmosphere::AtmosphereBytes;
+    shadow.validate()?;
+    let source = AtmosphereBytes::SOURCE;
+    let actual = AtmosphereBytes { lamps: shadow.lamp_texture_bytes(), sun_shadows: shadow.sun_texture_bytes() + 4, ..source };
+    let bound = sop_render::source_material_assets::Prepared::gpu_bound()
+        .checked_sub(source.total())
+        .and_then(|n| n.checked_add(actual.total()))
+        .context("Source material GPU bound overflow")?;
+    Ok(usize::try_from(bound)?)
+}
+/// Resize a held same-cache GPU loan with no release/reserve gap: growth is
+/// paid by a fresh candidate first (refusal leaves the loan unchanged),
+/// shrinking returns only the difference.
+fn resize_gpu(cache: &Cache<PreparedTile>, loan: &mut TemporaryGpu, bytes: usize, what: &str) -> Result<()> {
+    let extra = bytes.saturating_sub(loan.bytes());
+    let mut candidate = cache.reserve_temporary_gpu(extra).with_context(|| {
+        let c = cache.counts();
+        format!("{what} GPU admission (+{extra} B; pages {} + loans {} of {})", c.gpu_bytes, c.external_gpu_bytes, cache.gpu_capacity())
+    })?;
+    loan.prepare_transfer(&mut candidate, bytes)?.publish();
+    Ok(())
+}
+fn reserve_gpu(cache: &Cache<PreparedTile>, bytes: usize, what: &str) -> Result<TemporaryGpu> {
+    let loan = cache.reserve_temporary_gpu(bytes).with_context(|| {
+        let c = cache.counts();
+        format!("{what} GPU admission ({bytes} B; pages {} + loans {} of {})", c.gpu_bytes, c.external_gpu_bytes, cache.gpu_capacity())
+    })?;
+    ensure!(cache.owns_temporary_gpu(&loan), "{what} GPU loan owner");
+    Ok(loan)
+}
+/// A showable page whose GPU reservation did not fit: explicit, re-asked
+/// every frame, cleared when it is admitted (never a silent wait).
+#[derive(Clone, Copy, serde::Serialize)]
+struct GpuWait {
+    ticket: Ticket,
+    /// A required page waiting sheds optional pages (and their GPU) at the
+    /// next plan, exactly like a refused required job (`cold_wait`).
+    required: bool,
+    needed: usize,
+    available: usize,
 }
 pub(crate) struct State {
     pub cache: Cache<PreparedTile>,
@@ -116,19 +233,51 @@ pub(crate) struct State {
     scene: Arc<()>,
     base: String,
     active: Option<(Ticket, Cancel)>,
+    /// The same-cache loan the active job holds (moved into the job; named
+    /// here for the CPU ledger only).
+    active_loan: usize,
     upload: Option<Upload>,
+    queue_hold: Option<QueueHold>,
+    gpu_wait: Option<GpuWait>,
     _retained: Arc<TemporaryCpu>,
     pub physics:Option<crate::rapier::State>,
     cold_wait:bool,
-    pub actor_gpu: usize,
+    /// Actual actor family resources (recipe bytes); their loan is x2.
+    actor_gpu: usize,
+    /// Part of `actor_gpu` no browser Queue copy ever reaches (the bus
+    /// caption arrays: created empty, no browser writer). Its x2 half is not
+    /// owed; `upload` refuses to continue if a caption slot is ever filled.
+    actor_queue_free: usize,
+    /// Same-cache GPU loans (World TemporaryGpu), each reserved before the
+    /// resources it pays for exist. Actor families: resources + their
+    /// standing Queue allowance (x2; the families' recurring writes have no
+    /// narrower declared bound yet).
+    actor_loan: Option<TemporaryGpu>,
     pub holds: u64,
     restore_target: Option<[f64; 2]>,
     restore_parked: Option<[f64; 2]>,
     materials_requested:bool,
+    /// Decoded pixels: only between decode and the renderer's acknowledged
+    /// preparation (`release_material_pixels`); re-decoded for recovery.
     material:Option<MaterialHold>,
-    pub material_gpu_charge:usize,
+    /// The canonical asset base those pixels are decoded from (recovery).
+    material_assets:Option<String>,
+    material_decodes:u32,
+    /// Optional work yielded to required work (diagnostics).
+    job_preemptions:u64,
+    upload_preemptions:u64,
+    preempting:Option<Ticket>,
+    /// Material fixed resources for the actual shadow request, HDR target and
+    /// relief atlas (+ the atlas upload overlap while preparing).
+    material_gpu:Option<TemporaryGpu>,
+    material_shadow:Option<sop_render::shadow_quality::Quality>,
+    /// The new HDR target while old and new coexist during a resize.
+    target_candidate:Option<TemporaryGpu>,
     /// The Source material profile's relief/sky-view atlas (renderer-owned).
     relief_gpu:usize,
+    /// Renderer-retained presentation families (the minimap): exact resident
+    /// bytes plus their own bounded Queue staging, charged once (not x2).
+    presentation_gpu:Option<TemporaryGpu>,
 }
 impl Drop for State {
     fn drop(&mut self) {
@@ -191,6 +340,7 @@ impl State {
         // Actual actor buffers/textures plus their initial Queue copies, prepaid
         // separately from pages inside this same World-tile GPU admission.
         ensure!(actor_gpu * 2 < GPU, "Source actor GPU allowance");
+        let actor_loan = reserve_gpu(&cache, actor_gpu * 2, "Source actor resources + Queue")?;
         let retained = index.retained_bytes()?
             + coverage.retained_bytes_bound()
             + sources.retained_bytes()
@@ -241,24 +391,62 @@ impl State {
                 scene: Arc::new(()),
                 base,
                 active: None,
+                active_loan: 0,
                 upload: None,
+                queue_hold: None,
+                gpu_wait: None,
                 _retained: Arc::new(shared),
                 physics,cold_wait:false,
                 actor_gpu,
+                actor_queue_free: 0,
+                actor_loan: Some(actor_loan),
                 holds: 0,
                 restore_target: None,
                 restore_parked: None,
-                materials_requested:materials,material:None,material_gpu_charge:0,relief_gpu,
+                materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,material_gpu:None,material_shadow:None,target_candidate:None,relief_gpu,
+                presentation_gpu:None,
             },
             mvp,
         ))
     }
-    pub async fn load_materials(&mut self,assets:&impl AssetSource,tunnels:&[Vec<u8>;2])->Result<()> {
+    /// Decode the canonical material pixels for the renderer about to be
+    /// prepared. They are released again by `release_material_pixels` once
+    /// that preparation is acknowledged; device recovery decodes them anew
+    /// (`reload_materials`), so no copy is retained beside the GPU textures.
+    pub async fn load_materials(&mut self,assets:&crate::browser::FetchAssets,tunnels:&[Vec<u8>;2])->Result<()> {
         ensure!(self.materials_requested&&self.material.is_none(),"Source materials request/owner");
+        ensure!(assets.0.len()<=2048,"Source asset URL exceeds bounded host metadata");
+        let cold=self.cache.reserve_temporary_cpu(COLD).with_context(||self.refusal("Source material decode cold credit",COLD))?;
+        self.material_assets=Some(assets.0.clone());
+        self.decode_materials(assets,tunnels,cold).await
+    }
+    /// Device recovery: the host has drained the job (its loan is returned)
+    /// and the lost renderer's pages are gone. Decode the same canonical
+    /// pixels again under the same cold envelope. If optional (view) pages
+    /// stand in the way they are retired first — they are re-requested by the
+    /// next plan; required pages are never dropped (refusal is an error).
+    pub async fn reload_materials(&mut self,tunnels:&[Vec<u8>;2])->Result<()> {
+        // A previous recovery attempt that failed after decoding still owns
+        // its pixels and their loan: prepare from those.
+        if self.material.is_some(){return Ok(());}
+        ensure!(self.materials_requested&&self.active.is_none(),"Source material recovery owner/job (drain the job before recovery)");
+        let assets=crate::browser::FetchAssets(self.material_assets.clone().context("Source material asset base absent")?);
+        let cold=match self.cache.reserve_temporary_cpu(COLD){
+            Some(c)=>c,
+            None=>{self.shed_optional()?;self.cache.reserve_temporary_cpu(COLD).with_context(||self.refusal("Source material recovery decode (optional pages retired)",COLD))?}
+        };
+        self.decode_materials(&assets,tunnels,cold).await
+    }
+    fn refusal(&self,what:&str,bytes:usize)->String{
+        let c=self.cache.counts();
+        let resident:usize=self.cache.residents().map(|r|r.cpu_bytes).sum();
+        format!("{what}: {bytes} B refused (cache used {} of {}, residents {resident} B)",c.cpu_bytes,self.cache.cpu_limit())
+    }
+    async fn decode_materials(&mut self,assets:&crate::browser::FetchAssets,tunnels:&[Vec<u8>;2],mut cold:TemporaryCpu)->Result<()> {
         ensure!(sop_render::source_material_assets::Prepared::cold_bound()<COLD,"Source material cold child envelope");
         sop_render::source_material_assets::Prepared::validate_tunnels(tunnels)?;
-        let mut cold=self.cache.reserve_temporary_cpu(COLD).context("Source material decode cold credit")?;
         let pixels=Arc::new(sop_render::source_material_assets::Prepared::fetch(assets,4096).await?);
+        self.material_decodes=self.material_decodes.saturating_add(1);
         // fetch has returned only the completed pixels; all encoded inputs,
         // decoder scratch and earlier scan futures have dropped. Those pixels
         // are already owned by this SAME cold credit, so transfer it rather
@@ -269,37 +457,139 @@ impl State {
         self.material=Some(MaterialHold{pixels,_permit:cold});Ok(())
     }
     pub fn materials(&self)->Option<Arc<sop_render::source_material_assets::Prepared>>{self.material.as_ref().map(|m|m.pixels.clone())}
+    /// The renderer's material preparation has returned after
+    /// `wait_source_preparation()` (every pixel write is in its own Queue
+    /// staging and consumed) and the atmosphere matches its paid request:
+    /// free the decoded pixels, then return their loan. Nothing else reads
+    /// them until the next renderer, which decodes again.
+    pub fn release_material_pixels(&mut self)->Result<()>{
+        let hold=self.material.take().context("Source material pixels absent")?;
+        let MaterialHold{pixels,_permit}=hold;
+        match Arc::try_unwrap(pixels){
+            Ok(pixels)=>{drop(pixels);drop(_permit);Ok(())}
+            Err(pixels)=>{self.material=Some(MaterialHold{pixels,_permit});anyhow::bail!("Source material pixels still shared; loan kept")}
+        }
+    }
+    /// Retire every optional (view) resident: required pages and the Scene's
+    /// support stay. Used when a required owner is refused room.
+    fn shed_optional(&mut self)->Result<Vec<Ticket>>{
+        // Recovery only: the lost renderer's upload/Queue copies went with it.
+        ensure!(self.upload.is_none()&&self.queue_hold.is_none(),"Source optional retirement during an upload");
+        let mut demand:Vec<Demand>=self.cache.residents().filter(|r|r.required()).map(|r|Demand{tile:r.ticket.tile,priority:r.priority(),required:true}).collect();
+        if let Some(physics)=self.physics.as_mut(){
+            demand.extend(physics.demands());
+            let retiring=self.cache.residents().filter(|r|!physics.demands().any(|d|d.tile==r.ticket.tile)).map(|r|r.ticket).collect::<Vec<_>>();
+            for ticket in retiring {physics.retire(ticket)?;}
+        }
+        let retired=self.cache.reconcile(demand)?;
+        for t in &retired{
+            if let Some((ticket,c))=&self.active&&ticket==t{c.stop();}
+        }
+        Ok(retired)
+    }
     pub fn actor_preparation_credit(&self)->Result<TemporaryCpu>{
         self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES)
             .context("Source detailed GPU preparation CPU credit")
     }
-    pub fn begin_material_gpu(&mut self,target_bytes:usize)->Result<TemporaryCpu>{
-        self.begin_material_gpu_deferred(target_bytes,0)
+    pub fn begin_material_gpu(&mut self,target_bytes:usize,shadow:sop_render::shadow_quality::Quality)->Result<TemporaryCpu>{
+        self.begin_material_gpu_deferred(target_bytes,0,shadow)
     }
-    pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize)->Result<TemporaryCpu>{
+    /// Material preparation for the renderer's actual shadow request. The
+    /// previous device's material loan was returned at `reset_render`. The
+    /// deferred road bodies are not allocated before `admit_actor_gpu`, so
+    /// their x2 is returned meanwhile (re-paid there; refusal is an error).
+    pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize,shadow:sop_render::shadow_quality::Quality)->Result<TemporaryCpu>{
         let current=self.actor_gpu.checked_sub(deferred).context("deferred road GPU exceeds actual actor recipe")?;
-        let charge=usize::try_from(sop_render::source_material_assets::Prepared::gpu_bound()+sop_render::source_material_assets::Prepared::upload_overlap_bound())?.checked_add(target_bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
-        ensure!(self.cache.counts().gpu_bytes+current*2+charge<=GPU,"Source whole current material/target GPU cold admission");
-        let permit=self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("Source GPU preparation CPU credit")?;
-        self.material_gpu_charge=charge;Ok(permit)
+        let charge=material_bound(shadow)?.checked_add(usize::try_from(sop_render::source_material_assets::Prepared::upload_overlap_bound())?).and_then(|n|n.checked_add(target_bytes)).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
+        self.target_candidate=None;
+        self.material_gpu=None;
+        // The queue-free caption arrays belong to the deferred bus family; with
+        // nothing deferred they are already resident and owe no copy.
+        let owed=current*2-if deferred==0{self.actor_queue_free}else{0};
+        let actor=self.actor_loan.as_mut().context("Source actor GPU loan absent")?;
+        resize_gpu(&self.cache,actor,owed,"Source current actor")?;
+        self.material_gpu=Some(reserve_gpu(&self.cache,charge,"Source whole current material/target cold")?);
+        self.material_shadow=Some(shadow);
+        self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("Source GPU preparation CPU credit")
     }
-    /// Prepay a renderer-retained presentation family in the SAME actor GPU
-    /// allowance (resource plus its Queue copy, hence x2) before the renderer
-    /// creating it exists. Additive; scheduling and cold credits are unchanged.
-    pub fn charge_actor_gpu(&mut self,bytes:usize,what:&str)->Result<()>{
+    /// Prepay a renderer-retained presentation family before the renderer
+    /// creating it exists: its exact resident GPU bytes plus the most its
+    /// recurring Queue staging can hold (the minimap: GPU_BYTES + QUEUE_BYTES;
+    /// its R8 masks are render targets, never Queue copies). One same-cache
+    /// loan, not part of the actor x2 recipe.
+    pub fn charge_presentation_gpu(&mut self,resident:usize,queue:usize,what:&str)->Result<()>{
+        let add=resident.checked_add(queue).with_context(||format!("{what} presentation GPU invoice overflow"))?;
+        match self.presentation_gpu.as_mut(){
+            Some(loan)=>{let total=loan.bytes().checked_add(add).context("presentation GPU overflow")?;resize_gpu(&self.cache,loan,total,what)?;}
+            None=>self.presentation_gpu=Some(reserve_gpu(&self.cache,add,what)?),
+        }
+        Ok(())
+    }
+    /// A saved road/bus family's actual GPU, added to the actor recipe (x2)
+    /// before the renderer creating it exists. `queue_free` of those bytes are
+    /// resident only (never a browser Queue copy): their x2 half is not owed.
+    pub fn add_actor_gpu(&mut self,bytes:usize,queue_free:usize,what:&str)->Result<()>{
+        ensure!(queue_free<=bytes,"{what} queue-free GPU exceeds its family");
         let total=self.actor_gpu.checked_add(bytes).with_context(||format!("{what} actor GPU invoice overflow"))?;
-        ensure!(total.checked_mul(2).is_some_and(|n|n<GPU),"{what} actor GPU admission ({bytes} B)");
-        self.actor_gpu=total;Ok(())
+        let free=self.actor_queue_free+queue_free;
+        ensure!(total*2<GPU,"{what} actor cold GPU admission");
+        let loan=self.actor_loan.as_mut().context("Source actor GPU loan absent")?;
+        resize_gpu(&self.cache,loan,total*2-free,what)?;
+        (self.actor_gpu,self.actor_queue_free)=(total,free);Ok(())
     }
-    pub fn admit_actor_gpu(&self)->Result<()>{
-        ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+self.material_gpu_charge<=GPU,"Source complete actor/current-material/page GPU admission");Ok(())
+    /// Actor resources + the Queue copies they can still owe.
+    fn actor_owed(&self)->usize{self.actor_gpu*2-self.actor_queue_free}
+    /// The queue-free exemption holds only while no browser writer has filled
+    /// a bus caption slot (the renderer counts every filled slot).
+    fn check_queue_free(&self,renderer:&sop_render::Renderer)->Result<()>{
+        if self.actor_queue_free>0&&let Some(s)=renderer.buses_status(){
+            ensure!(s.resident_caption_sets==0,"bus caption written through the Queue without its paid copy ({} slots)",s.resident_caption_sets);
+        }
+        Ok(())
     }
-    pub fn material_ready(&mut self,target_bytes:usize){self.material_gpu_charge=sop_render::source_material_assets::Prepared::gpu_bound()as usize+target_bytes+self.relief_gpu;}
-    pub fn begin_target(&mut self,new_bytes:usize)->Result<usize>{
-        ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+self.material_gpu_charge+new_bytes<=GPU,"Source HDR target old/current overlap budget");
-        let prior=self.material_gpu_charge;self.material_gpu_charge+=new_bytes;Ok(prior)
+    /// Unacknowledged page Queue copies (0 once the device has consumed them).
+    fn queue_held(&self)->usize{self.queue_hold.as_ref().map_or(0,|h|h.loan.bytes())}
+    /// Release committed pages' Queue copies the device has acknowledged.
+    fn settle_queue(&mut self){
+        if self.queue_hold.as_ref().is_some_and(|h|h.done.load(Ordering::Acquire)){self.queue_hold=None;}
     }
-    pub fn target_failed(&mut self,prior:usize){self.material_gpu_charge=prior;}
+    /// Everything but the pages' own resident bytes, all same-cache loans:
+    /// actor resources + Queue allowance, presentation families, the current
+    /// material charge (incl. relief atlas), a resize's new target and
+    /// unacknowledged page Queue copies.
+    fn standing_gpu(&self)->usize{self.cache.counts().external_gpu_bytes}
+    /// Re-pay the deferred road bodies' x2 before they are prepared.
+    pub fn admit_actor_gpu(&mut self)->Result<()>{
+        let owed=self.actor_owed();
+        let loan=self.actor_loan.as_mut().context("Source actor GPU loan absent")?;
+        resize_gpu(&self.cache,loan,owed,"Source complete actor/current-material/page")
+    }
+    /// The material preparation finished (overlap returned) or a resize's new
+    /// target replaced the old one (moved from its candidate, no gap).
+    pub fn material_ready(&mut self,target_bytes:usize)->Result<()>{
+        let shadow=self.material_shadow.context("Source material shadow request absent")?;
+        let retained=material_bound(shadow)?.checked_add(target_bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
+        let loan=self.material_gpu.as_mut().context("Source material GPU loan absent")?;
+        match self.target_candidate.take(){
+            Some(mut candidate)=>loan.prepare_transfer(&mut candidate,retained)?.publish(),
+            None=>resize_gpu(&self.cache,loan,retained,"Source retained material")?,
+        }
+        Ok(())
+    }
+    /// The prepared atmosphere is exactly what the material loan assumed for
+    /// the requested shadow maps (sizes read from the actual renderer).
+    pub fn check_atmosphere(&self,renderer:&sop_render::Renderer)->Result<()>{
+        let shadow=self.material_shadow.context("Source material shadow request absent")?;
+        let [sun,lamp]=renderer.shadow_map_sizes().context("Source atmosphere not prepared")?;
+        ensure!((sun,lamp)==(shadow.sun_size,shadow.lamp_size),"Source atmosphere maps {sun}/{lamp} differ from the paid request {}/{}",shadow.sun_size,shadow.lamp_size);
+        Ok(())
+    }
+    /// Pay the new HDR target while the old one still exists.
+    pub fn begin_target(&mut self,new_bytes:usize)->Result<()>{
+        ensure!(self.material_gpu.is_some(),"Source HDR target resize before materials");
+        self.target_candidate=Some(reserve_gpu(&self.cache,new_bytes,"Source HDR target old/current overlap")?);Ok(())
+    }
+    pub fn target_failed(&mut self){self.target_candidate=None;}
     pub fn ground(&self) -> sop_world::cache_ground::CacheGround<'_> {
         sop_world::cache_ground::CacheGround {
             cache: &self.cache,
@@ -366,18 +656,26 @@ impl State {
         if let Some(physics)=self.physics.as_mut(){
             physics.plan(&self.coverage,game)?;
             demand.extend(physics.demands());
-            if self.cold_wait{demand.retain(|d|d.required);}
             // Physics retains only actual body/swept/support Source, independent of
             // optional camera pages that Cache may truncate. Withdraw Scene
             // World Arcs before reconcile can release their resident charge.
             let retiring=self.cache.residents().filter(|r|!physics.demands().any(|d|d.tile==r.ticket.tile)).map(|r|r.ticket).collect::<Vec<_>>();
             for ticket in retiring {physics.retire(ticket)?;}
         }
+        // A required job refused CPU (`cold_wait`) or a required page refused
+        // GPU: optional view pages yield their room until it is admitted.
+        if self.cold_wait||self.gpu_wait.is_some_and(|w|w.required){demand.retain(|d|d.required);}
         let retired = self.cache.reconcile(demand)?;
         for t in retired {
             renderer.retire_tile(t);
             if self.upload.as_ref().is_some_and(|u| u.ticket == t) {
-                self.upload = None;
+                // Its reservation left with the entry; copies still in flight
+                // are re-held at once until the device acknowledges them.
+                let u = self.upload.take().context("Source retired upload")?;
+                self.hold_copies(u.unacked, renderer)?;
+            }
+            if self.gpu_wait.is_some_and(|w| w.ticket == t) {
+                self.gpu_wait = None;
             }
             if let Some((ticket, c)) = &self.active
                 && *ticket == t
@@ -387,8 +685,24 @@ impl State {
         }
         Ok(())
     }
-    pub fn job(&mut self) -> Result<Option<SourceJob>> {
-        if self.active.is_some() {return Ok(None);}
+    /// `hold_optional`: leave optional (view prefetch) tiles queued for this
+    /// call so a waiting optional owner (the minimap's deferred rebuild) gets
+    /// the next frame; required tiles are never held.
+    pub fn job(&mut self, hold_optional: bool) -> Result<Option<SourceJob>> {
+        if let Some((ticket,c))=&self.active {
+            // The single slot holds an optional (view) build while a required
+            // tile is queued: cancel it once; its result is acknowledged and
+            // requeued by `finish`, and the required tile is admitted first.
+            let optional=self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&!r.required());
+            let required_queued=self.cache.residents().any(|r|r.required()&&r.readiness==Readiness::Queued);
+            if optional&&required_queued&&self.preempting!=Some(*ticket){
+                c.stop();
+                self.preempting=Some(*ticket);
+                self.job_preemptions+=1;
+            }
+            return Ok(None);
+        }
+        self.preempting=None;
         let window=web_sys::window().context("Source browser window")?;
         let constructor=js_sys::Reflect::get(&window,&JsValue::from_str("AbortController")).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
         let controller=js_sys::Reflect::construct(&constructor.unchecked_into::<js_sys::Function>(),&js_sys::Array::new()).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
@@ -413,8 +727,10 @@ impl State {
             // The loan is the exact recipe the worker builds with (Work::Build
             // carries it); the job re-checks the pairing before any phase.
             let tickets=self.cache.requests_admitted(0,|cache,ticket|{
+                let required=cache.resident(ticket.tile).is_some_and(|r|r.required());
+                if hold_optional&&!required{return false;}
                 permit=cache.reserve_temporary_cpu(JOB);
-                refused_required|=permit.is_none()&&cache.resident(ticket.tile).is_some_and(|r|r.required());
+                refused_required|=permit.is_none()&&required;
                 permit.is_some()
             });
             let Some(ticket)=tickets.first().copied() else{self.cold_wait=refused_required;return Ok(None);};
@@ -424,6 +740,7 @@ impl State {
         let (ticket,permit,work)=selected.context("Source selected job")?;
         let flag=Arc::new(AtomicBool::new(false));
         self.active=Some((ticket,Cancel{flag:flag.clone(),controller}));
+        self.active_loan=permit.bytes();
         Ok(Some(SourceJob{ticket,index:self.index.clone(),sources:self.sources.clone(),scene:Arc::downgrade(&self.scene),flag,
             data:Data{base:crate::browser::FetchAssets(self.base.clone()),signal:Some(signal)},
             materials:self.materials_requested,epoch:self.physics.as_ref().map(|p|p.epoch),work,scope:self._retained.clone(),permit}))
@@ -437,6 +754,7 @@ impl State {
         let cancelled=self.active.as_ref().is_some_and(|(_,c)|c.flag.load(Ordering::Acquire))
             ||epoch!=self.physics.as_ref().map(|p|p.epoch);
         self.active=None;
+        self.active_loan=0;
         // The result and any prepared token always die before its actual cold
         // loan. A cancelled/current build is acknowledged then requeued once.
         let current=self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket);
@@ -481,91 +799,178 @@ impl State {
     fn showable(&self, ticket: Ticket, p: &PreparedTile) -> bool {
         self.physics.as_ref().is_none_or(|s| !s.needs(ticket, p))
     }
-    fn showable_pending(&self) -> usize {
+    /// Showable Collision pages; `required_only` for the blocking recovery /
+    /// initial publication (optional view pages continue in the frame loop).
+    fn showable_pending(&self, required_only: bool) -> usize {
+        self.cache
+            .residents()
+            .filter(|r| r.readiness == Readiness::Collision && (!required_only || r.required()) && r.payload.as_ref().is_some_and(|p| self.showable(r.ticket, p)))
+            .count()
+    }
+    /// The next page to publish: required before optional, then priority
+    /// (the same order the Cache admits jobs in).
+    fn next_showable(&self) -> Option<Ticket> {
         self.cache
             .residents()
             .filter(|r| r.readiness == Readiness::Collision && r.payload.as_ref().is_some_and(|p| self.showable(r.ticket, p)))
-            .count()
+            .min_by_key(|r| (!r.required(), r.priority(), r.ticket.tile))
+            .map(|r| r.ticket)
+    }
+    /// Re-hold Queue copies whose page reservation has just left (commit,
+    /// retirement, preemption) in the same call, until a fresh marker covering
+    /// every submission so far is acknowledged. Later holds fold in, no gap.
+    fn hold_copies(&mut self, bytes: usize, renderer: &sop_render::Renderer) -> Result<()> {
+        if bytes == 0 {
+            return Ok(());
+        }
+        let mut copies = reserve_gpu(&self.cache, bytes, "Source page Queue copies")?;
+        let done = Arc::new(AtomicBool::new(false));
+        let signal = done.clone();
+        renderer.queue.submit([]);
+        renderer
+            .queue
+            .on_submitted_work_done(move || signal.store(true, Ordering::Release));
+        let loan = match self.queue_hold.take() {
+            Some(mut prior) => {
+                let total = prior.loan.bytes() + copies.bytes();
+                prior.loan.prepare_transfer(&mut copies, total)?.publish();
+                prior.loan
+            }
+            None => copies,
+        };
+        self.queue_hold = Some(QueueHold { loan, done });
+        Ok(())
+    }
+    /// An optional page's upload yields to a required page: its partial
+    /// buffers and relief slot are dropped, its reservation returned and its
+    /// in-flight copies re-held; the page stays Collision and is re-uploaded
+    /// from its first chunk later.
+    fn preempt_upload(&mut self, renderer: &mut sop_render::Renderer) -> Result<()> {
+        let u = self.upload.take().context("Source preempted upload")?;
+        renderer.retire_tile(u.ticket);
+        ensure!(self.cache.reserve_upload(u.ticket, 0), "Source preempted page reservation");
+        self.upload_preemptions += 1;
+        self.hold_copies(u.unacked, renderer)
     }
     pub fn upload(&mut self, renderer: &mut sop_render::Renderer) -> Result<()> {
+        self.check_queue_free(renderer)?;
+        self.settle_queue();
+        if let Some(u) = self.upload.as_ref()
+            && !u.required
+            && self.next_showable().is_some_and(|t| self.cache.resident(t.tile).is_some_and(|r| r.required()))
+        {
+            self.preempt_upload(renderer)?;
+        }
         if self.upload.is_none() {
-            let Some(r) = self.cache.residents().find(|r| {
-                r.readiness == Readiness::Collision
-                    && r.payload.as_ref().is_some_and(|p| self.showable(r.ticket, p))
-            }) else {
+            let Some(ticket) = self.next_showable() else {
+                self.gpu_wait = None;
                 return Ok(());
             };
-            let ticket = r.ticket;
+            let r = self.cache.resident(ticket.tile).context("Source collision resident")?;
+            let required = r.required();
             let p = r.payload.as_ref().context("Source collision payload")?;
-            let bytes = p.chunks.iter().map(|c| c.bytes()).sum::<usize>()
-                + p.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>();
             // The page's relief/sky view goes up with it, before commit: its
-            // atlas slot is prepaid in the material charge, its Queue copy here.
+            // atlas slot is prepaid in the material charge, its Queue copy is
+            // one write inside the page's window.
             let relief = page_relief(self.materials_requested, p, renderer)?;
-            let queue = bytes
-                .checked_mul(2)
-                .and_then(|n| n.checked_add(relief.as_ref().map_or(0, |r| r.upload_bytes())))
-                .context("Source page Queue invoice overflow")?;
+            let (resident, largest) = page_upload(p, relief.as_deref())?;
             let used = self.cache.counts().gpu_bytes;
-            if queue > GPU.saturating_sub(used + self.actor_gpu * 2 + self.material_gpu_charge)
-                || !self.cache.reserve_upload(ticket, queue)
-            {
+            // Page headroom after every same-cache loan (World gpu_limit).
+            let available = self.cache.gpu_limit().saturating_sub(used);
+            let window = page_window(resident, largest, available).unwrap_or(largest);
+            let queue = resident
+                .checked_add(window)
+                .context("Source page Queue invoice overflow")?;
+            if queue > available || !self.cache.reserve_upload(ticket, queue) {
+                // Re-asked next frame; an acknowledged Queue copy or a retired
+                // page frees room. A required page also sheds optional pages
+                // at the next plan. Named in status while it waits.
+                self.gpu_wait = Some(GpuWait { ticket, required, needed: queue, available });
                 return Ok(());
             }
+            self.gpu_wait = None;
             renderer.expect_tile_ground_relief(ticket, relief.as_ref())?;
             self.upload = Some(Upload {
                 ticket,
+                required,
                 normal: 0,
                 facades: 0,
+                resident,
+                window,
+                unacked: 0,
+                done: None,
             });
         }
-        let u = self.upload.as_mut().unwrap();
+        let u = self.upload.as_mut().context("Source upload owner")?;
+        u.settle();
+        if u.unacked > 0 {
+            // GL fires completion callbacks only when the device is polled.
+            renderer.poll_device_loss()?;
+            u.settle();
+        }
         let p = self
             .cache
             .resident(u.ticket.tile)
             .filter(|r| r.ticket == u.ticket)
             .and_then(|r| r.payload.as_ref())
             .context("Source current upload owner")?;
+        let relief = page_relief(self.materials_requested, p, renderer)?;
         let mut debit = 0;
-        while let Some(c) = p.chunks.get(u.normal) {
-            ensure!(c.bytes() <= FRAME, "Source chunk exceeds frame debit");
-            if debit + c.bytes() > FRAME {
-                return Ok(());
+        let mut wrote = false;
+        // One write fits this call iff it fits the frame debit and the page's
+        // unacknowledged window (every single write <= window <= FRAME).
+        let complete = 'batch: {
+            while let Some(c) = p.chunks.get(u.normal) {
+                let b = c.bytes();
+                ensure!(b <= u.window, "Source chunk exceeds its page window");
+                if debit + b > FRAME || u.unacked + b > u.window {
+                    break 'batch false;
+                }
+                renderer.upload_chunk(u.ticket, c)?;
+                (debit, u.unacked, wrote) = (debit + b, u.unacked + b, true);
+                u.normal += 1;
             }
-            renderer.upload_chunk(u.ticket, c)?;
-            debit += c.bytes();
-            u.normal += 1;
-        }
-        while let Some(c) = p.facade_chunks.get(u.facades) {
-            ensure!(
-                c.bytes() <= FRAME,
-                "Source facade chunk exceeds frame debit"
-            );
-            if debit + c.bytes() > FRAME {
-                return Ok(());
+            while let Some(c) = p.facade_chunks.get(u.facades) {
+                let b = c.bytes();
+                ensure!(b <= u.window, "Source facade chunk exceeds its page window");
+                if debit + b > FRAME || u.unacked + b > u.window {
+                    break 'batch false;
+                }
+                renderer.upload_facade_chunk(u.ticket, c)?;
+                (debit, u.unacked, wrote) = (debit + b, u.unacked + b, true);
+                u.facades += 1;
             }
-            renderer.upload_facade_chunk(u.ticket, c)?;
-            debit += c.bytes();
-            u.facades += 1;
-        }
-        if let Some(relief) = page_relief(self.materials_requested, p, renderer)?
-            .filter(|_| !renderer.ground_relief_uploaded(u.ticket))
-        {
-            ensure!(relief.upload_bytes() <= FRAME, "Source relief exceeds frame debit");
-            if debit + relief.upload_bytes() > FRAME {
-                return Ok(());
+            if let Some(relief) = relief.filter(|_| !renderer.ground_relief_uploaded(u.ticket)) {
+                let b = relief.upload_bytes();
+                ensure!(b <= u.window, "Source relief exceeds its page window");
+                if debit + b > FRAME || u.unacked + b > u.window {
+                    break 'batch false;
+                }
+                renderer.upload_ground_relief(u.ticket, &relief)?;
+                (u.unacked, wrote) = (u.unacked + b, true);
             }
-            renderer.upload_ground_relief(u.ticket, &relief)?;
+            true
+        };
+        if !complete {
+            if wrote {
+                u.mark(renderer);
+            }
+            return Ok(());
         }
         renderer.commit_tile_with_facades(u.ticket, u.normal, u.facades)?;
-        let bytes = p.chunks.iter().map(|c| c.bytes()).sum::<usize>()
-            + p.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>();
+        let (ticket, resident, unacked) = (u.ticket, u.resident, u.unacked);
         ensure!(
-            self.cache.coarse_ready(u.ticket, bytes),
+            unacked <= u.window,
+            "Source page copies exceed their window"
+        );
+        ensure!(
+            self.cache.coarse_ready(ticket, resident),
             "Source atomic page publication"
         );
         self.upload = None;
-        Ok(())
+        // The page keeps only its resident bytes; the copies still in flight
+        // (<= its window) are re-held in the same call until acknowledged.
+        self.hold_copies(unacked, renderer)
     }
     pub fn restore_request(&mut self, raw: &str, owned:bool) -> Result<()> {
         let data = match sop_app::persistence::check(raw, &self.index.area) {
@@ -602,25 +1007,76 @@ impl State {
     }
     pub fn reset_render(&mut self) {
         self.upload = None;
+        // The lost device's staging and material resources went with it (the
+        // actor and presentation loans pay for their recreation).
+        self.queue_hold = None;
+        self.target_candidate = None;
+        self.material_gpu = None;
+        self.gpu_wait = None;
         self.cache.reset_render();
     }
     pub async fn restore_pages(&mut self, renderer: &mut sop_render::Renderer) -> Result<()> {
         // collision_ready includes Coarse/Fine payloads too. Only the exact
         // Collision stage whose mandatory parts exist is publication work; a
         // physics-demanded page still awaiting its cook is shown after it.
-        while self.showable_pending() > 0 {
-            let before = self.showable_pending();
+        // Required pages only: optional view pages continue in the frame loop
+        // and never hold initial publication or recovery.
+        while self.showable_pending(true) > 0 {
+            let before = self.showable_pending(true);
             self.upload(renderer)?;
-            ensure!(
-                self.upload.is_some() || self.showable_pending() < before,
-                "Source GPU admission refused during recovery"
-            );
+            if self.upload.is_none() && self.showable_pending(true) >= before {
+                // Only unacknowledged Queue copies may stand in the way here:
+                // the existing all-writes acknowledgment proves they are
+                // consumed (device loss and its deadline stay errors).
+                ensure!(
+                    self.queue_hold.is_some(),
+                    "Source GPU admission refused during recovery"
+                );
+                renderer.wait_source_preparation().await?;
+                self.queue_hold = None;
+                continue;
+            }
             yield_browser().await?;
         }
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_ground_streaming","physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu_charge,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"page_upload_pending":self.upload.is_some(),"source_job_pending":self.active.is_some(),"holds":self.holds,"resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
+        serde_json::json!({"profile":"source_ground_streaming","physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"target_candidate_gpu":self.target_candidate.as_ref().map_or(0,TemporaryGpu::bytes),"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"},"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
+            "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
+            "resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
+    }
+    /// The Source cache's CPU, owner by owner, read from the actual owners
+    /// (never derived from differences): each resident's own invoice (its
+    /// PreparedTile `cpu_budget_bytes` + the renderer page metadata it was
+    /// admitted with), this State's named loans, the job/cook loan, and the
+    /// host's named owners passed in. `unattributed` = cache temporary CPU
+    /// minus every named loan: 0 when the ledger is closed; anything else is
+    /// reported, not hidden (e.g. a transient preparation credit).
+    pub fn cpu_ledger(&self, host: &[(&'static str, usize)]) -> serde_json::Value {
+        let counts = self.cache.counts();
+        let mut resident = 0usize;
+        let residents = self.cache.residents().map(|r| {
+            resident += r.cpu_bytes;
+            let payload = r.payload.as_ref().map(|p| p.cpu_budget_bytes);
+            serde_json::json!({"tile":r.ticket.tile,"generation":r.ticket.generation,"readiness":r.readiness,"required":r.required(),
+                "cpu_bytes":r.cpu_bytes,"payload_cpu":payload,"page_cpu":payload.map(|p|r.cpu_bytes.saturating_sub(p)),"gpu_bytes":r.gpu_bytes})
+        }).collect::<Vec<_>>();
+        let mut owners = serde_json::Map::new();
+        let mut named = 0usize;
+        let own = [
+            ("shared", self._retained.bytes()),
+            ("materials", self.material.as_ref().map_or(0, |m| m._permit.bytes())),
+            ("physics_scene", self.physics.as_ref().map_or(0, |p| p.cpu_reservation())),
+            ("job_loan", self.active_loan),
+        ];
+        for (name, bytes) in own.iter().chain(host) {
+            named += bytes;
+            owners.insert((*name).into(), (*bytes).into());
+        }
+        let temporary = counts.cpu_bytes.saturating_sub(resident);
+        serde_json::json!({"limit":self.cache.cpu_limit(),"used":counts.cpu_bytes,"headroom":self.cache.cpu_limit().saturating_sub(counts.cpu_bytes),
+            "residents":residents,"resident_cpu":resident,"temporary_cpu":temporary,"owners":owners,"named_cpu":named,
+            "unattributed_cpu":temporary as i64 - named as i64,"job_recipe_bytes":JOB,"job_active":self.active.as_ref().map(|(t,_)|*t)})
     }
 }
 

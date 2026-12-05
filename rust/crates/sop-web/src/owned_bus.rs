@@ -20,10 +20,15 @@ impl Family{
         drop(drivers);drop(cold);Ok(Some(Self{models,_retained:retained}))
     }
     pub fn gpu_bytes(&self)->usize{bus_service::source_gpu_bytes(&self.models)as usize}
+    /// Resident bytes of this family that no browser Queue copy ever reaches:
+    /// the caption arrays are created empty and the browser has no caption
+    /// writer (`resident_caption_sets` stays 0; Source State checks it).
+    pub fn queue_free_gpu_bytes(&self)->usize{bus_service::caption_gpu_bytes()as usize}
     pub async fn prepare_gpu(&self,cache:&Cache<PreparedTile>,r:&mut Renderer)->Result<()>{
         let _cold=cache.reserve_temporary_cpu(sop_world::models::bus_service::PREPARATION_PEAK_BYTES).context("bus geometry/Queue construction cold credit")?;
         let ready=r.prepare_buses(&self.models).await?;r.install_buses(ready,&self.models)?;r.wait_source_preparation().await?;
         ensure!(r.retained_bus_buffer_bytes()+r.retained_bus_texture_bytes()==self.gpu_bytes()as u64,"actual full bus GPU invoice");
+        ensure!(r.retained_bus_texture_bytes()-r.retained_bus_pose_texture_bytes()==self.queue_free_gpu_bytes()as u64&&r.buses_status().is_some_and(|s|s.resident_caption_sets==0),"actual bus caption arrays: created empty, no Queue copy");
         ensure!(r.retained_bus_cpu_bytes()<=bus_service::PICTURE_CPU_BYTES,"actual full bus picture CPU invoice");
         ensure!(self.ready(r),"actual complete bus source owner not ready");Ok(())
     }

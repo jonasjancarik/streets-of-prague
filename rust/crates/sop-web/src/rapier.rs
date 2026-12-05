@@ -234,6 +234,10 @@ impl State {
         );
         Ok(candidate)
     }
+    /// This Scene's same-cache CPU loan (for the browser CPU ledger).
+    pub fn cpu_reservation(&self) -> usize {
+        self._charge.bytes()
+    }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"cpu_reservation":self._charge.bytes(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
     }

@@ -52,8 +52,12 @@ pub fn restored_picture(i:RestoredInput<'_>)->Result<[Option<Instance>;3]>{
 /// Exact immutable existing full-family allocation recipe, before GPU work.
 pub fn source_gpu_bytes(source:&PreparedBuses)->u64{
     let geometry=source.pages.iter().chain(std::iter::once(&source.driver)).map(|m|m.vertices.len()*52+m.indices.len()*4).sum::<usize>()+4*52+6*4;
-    (geometry+MAX_INSTANCES*POSE_BYTES+size_of::<Fittings>())as u64+texture_bytes(512,64,RESIDENT_SETS*2)+texture_bytes(256,128,RESIDENT_SETS)
+    (geometry+MAX_INSTANCES*POSE_BYTES+size_of::<Fittings>())as u64+caption_gpu_bytes()
 }
+/// The retained caption arrays (labels + roofs, full mips) inside that
+/// recipe. They are created without contents; `upload_bus_caption` is their
+/// only writer and counts every filled slot in `Status::resident_caption_sets`.
+pub fn caption_gpu_bytes()->u64{texture_bytes(512,64,RESIDENT_SETS*2)+texture_bytes(256,128,RESIDENT_SETS)}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Packed {
