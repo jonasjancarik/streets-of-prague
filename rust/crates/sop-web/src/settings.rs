@@ -267,6 +267,7 @@ impl<S: Storage> Settings<S> {
             "page": if self.first_person.is_open() { "FirstPerson" } else { match self.panel.page() {
                 sop_app::settings::Page::Main => "Main",
                 sop_app::settings::Page::Graphics => "Graphics",
+                sop_app::settings::Page::Shadows => "Shadows",
             } },
             "graphics": self.graphics(),
             "lang": self.prefs.lang.as_str(),

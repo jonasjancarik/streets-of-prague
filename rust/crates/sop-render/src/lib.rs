@@ -1368,6 +1368,7 @@ impl Renderer {
                         pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
+                        if chunk.role==sop_world::render_roles::Role::GroundUtility{stats.utility_draws+=1;stats.utility_triangles+=u64::from(chunk.count)/3;}
                         stats.triangles += chunk.count as u64 / 3;
                     }
                 }

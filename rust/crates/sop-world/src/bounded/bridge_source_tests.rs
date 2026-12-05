@@ -231,3 +231,20 @@ fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
         assert!(((ordinary.world.ground(x, y) - full.world.ground(x, y)) - drop).abs() < 1e-12);
     }
 }
+
+#[test]
+#[ignore="requires genuine local Ujezd inputs; Root batches the actual World consumer"]
+fn actual_2_1_surveyed_utility_covers_use_same_ground_and_render_only_role()->Result<()>{
+ let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+ let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+ let p=ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(2,1)))?.build_r1(index,None,None,||false)?;
+ let stats=p.world.utility;assert!(stats.requested);assert_eq!((stats.rows,stats.manholes,stats.drains,stats.hydrant_covers,stats.ignored),(79,33,40,6,0));assert_eq!(stats.triangles,1228);assert_eq!(stats.vertices,3684);assert!(stats.phase_bytes<=384*1024*1024);assert!(stats.work<=20_000_000);
+ let chunks:Vec<_>=p.chunks.iter().filter(|c|c.role==crate::render_roles::Role::GroundUtility).collect();assert!(!chunks.is_empty());
+ let mut triangles=0;for c in chunks{assert_eq!(c.material,crate::MaterialFamily::AreaFlatLit);triangles+=c.indices.len()/3;for v in &c.vertices{let h=p.world.capture_height(f64::from(v.position[0]),-f64::from(v.position[2]));assert!((f64::from(v.position[1])-h).abs()<0.0001);assert_eq!(v.normal,[0.,1.,0.]);}}
+ let utility_gpu=p.chunks.iter().filter(|c|c.role==crate::render_roles::Role::GroundUtility).map(crate::chunks::Chunk::bytes).sum::<usize>();let largest_upload=p.chunks.iter().filter(|c|c.role==crate::render_roles::Role::GroundUtility).map(crate::chunks::Chunk::bytes).max().unwrap_or(0);
+ eprintln!("actual utility Source2_1 stats={stats:?} indexed_gpu={utility_gpu} current_plus_candidate_plus_largest_upload={} unchanged physical producer",2*utility_gpu+largest_upload);
+ assert_eq!(triangles,1228);assert!(p.world.source_ground);assert!(p.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.is_some());
+ // The genuine drain stays on the existing walkable street, not a standing
+ // hydrant/box or extra collision obstacle.
+ assert_eq!(p.world.cell_at(7.1,-206.8,0,p.world.capture_height(7.1,-206.8)),0);Ok(())
+}

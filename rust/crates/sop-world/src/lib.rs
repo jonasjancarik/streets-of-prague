@@ -3,6 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{future::Future, io::Read};
 pub mod built_up;
+pub mod utility_covers;
 pub mod ambience_spatial;
 pub mod asset_hash;
 pub mod bounded;
@@ -327,6 +328,8 @@ pub struct TileMetadata {
     pub areas: std::collections::BTreeMap<String, Vec<bounded::Polygon>>,
     #[serde(default)]
     pub buildings: Vec<bounded::Building>,
+    #[serde(default)]
+    pub utility:Vec<utility_covers::Mark>,
     #[serde(default)]
     pub solid: Vec<bounded::Polygon>,
     #[serde(default)]
