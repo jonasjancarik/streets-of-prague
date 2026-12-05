@@ -734,6 +734,8 @@ struct Gpu {
     signal_head_error: Option<String>,
     metro_error: Option<String>,
     traffic_driver_error: Option<String>,
+    // Drop order is intentional: Renderer above retires before these permits.
+    city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
 }
 impl Gpu {
     fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -5069,6 +5071,22 @@ impl App {
         let material_assets = self.options.assets.clone();
         let prepare_city = self.options.traffic || (self.options.cycles || self.options.stream && !self.options.foundation);
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
+        // A single M013 bank holds the Source-selected civilian/inspector and
+        // ejected/mounted riders. Reservations are subtracted before selection:
+        // combined <= tier.avatars (or at most three reserved tiny-tier roles).
+        let source_people_bank = civilian_source.is_some() && self.streaming.is_some();
+        let city_people_credit = if source_people_bank {
+            let prepared = civilian_source.as_ref().expect("checked M013 source");
+            let reservation = (|| -> Result<_> {
+                let cpu = sop_render::city_avatars::source_people_cpu_capacity_bytes(prepared, 48)?;
+                let gpu = sop_render::city_avatars::source_people_gpu_bytes(prepared, &wgpu::Limits::default(), 48)?;
+                native_gpu_retirement::CityPeopleCredit::reserve(&self.streaming.as_ref().expect("checked Cache").cache, cpu, usize::try_from(gpu.total())?, 48 * sop_render::city_avatars::PACKED_POSE_BYTES)
+            })();
+            match reservation {
+                Ok(credit) => Some(credit),
+                Err(error) => { let _ = proxy.send_event(Event::Failed(Some(generation), format!("Source M013 picture admission: {error:#}"))); return; }
+            }
+        } else { None };
         let inspector_requested=self.options.police;
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let external_bike=self.options.rapier_r2;
@@ -5181,6 +5199,8 @@ impl App {
         };
         self.runtime.spawn(async move {
             let result: Result<Gpu> = async {
+                // Declared before Renderer: failed candidates drop resources first.
+                let mut city_people_credit = city_people_credit;
                 let mesh = if let Some(mvp) = &mvp {
                     &mvp.world.mesh
                 } else {
@@ -5536,7 +5556,12 @@ impl App {
                     renderer.install_stop_signs(ready, &source)?;
                 }
                 if let Some(source) = civilian_source {
-                    let ready = renderer.prepare_city_avatars(&source, if cycle_source.is_some() {if inspector_requested{3}else{2}} else {1}).await?;
+                    let ready = if source_people_bank {
+                        renderer.prepare_source_civilian_people(&source, 48).await?
+                    } else {
+                        renderer.prepare_city_avatars(&source, if cycle_source.is_some() {if inspector_requested{3}else{2}} else {1}).await?
+                    };
+                    if let Some(credit) = city_people_credit.as_mut() { credit.prepared(ready.retained_cpu_bytes(), usize::try_from(ready.retained_bytes())?)?; }
                     renderer.install_city_avatars(ready, &source.source)?;
                 }
                 if let Some(source) = cycle_source {
@@ -5688,6 +5713,7 @@ impl App {
                     signal_head_error,
                     metro_error,
                     traffic_driver_error,
+                    city_people_credit,
                 })
             }
             .await;
@@ -6548,6 +6574,7 @@ impl App {
                 "gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_bytes()),
                 "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_cpu_bytes())},
             "host_staging_bytes":self.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>(),
+            "city_people_picture_reserved":self.gpu.as_ref().and_then(|g|g.city_people_credit.as_ref()).map(|p|p.bytes()),
             "hatch_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
             "ordinary_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
             "ordinary_picture_payload_bytes":sop_render::near_city_cars::BODY_PICTURE_PAYLOAD_BYTES,
@@ -8257,7 +8284,7 @@ impl App {
             // cohort; the coarse inspector is suppressed only for that same ID.
             {let roles=civilian.instance().into_iter().chain(detailed).chain(view.instances());
             let mut roles=roles.peekable();
-            if let Some(first)=roles.peek().copied(){let mut cohort=[first;50];let mut count=0;for role in roles{anyhow::ensure!(count<cohort.len(),"actual shared avatar packet capacity");cohort[count]=role;count+=1;}gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}else{gpu.renderer.clear_city_avatars();}}
+            if let Some(first)=roles.peek().copied(){let mut cohort=[first;50];let mut count=0;for role in roles{anyhow::ensure!(count<cohort.len(),"actual shared avatar packet capacity");cohort[count]=role;count+=1;}anyhow::ensure!(count<=48,"Source tier shared M013 reservation bound");gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}else{gpu.renderer.clear_city_avatars();}}
             let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten().filter(|p|detailed.is_none_or(|d|d.id!=p.id));
             view.render_with_player_and_inspector(&mut gpu.renderer,&mvp.avatar,cycle_packet,simple_packet,inspector)
         } else {

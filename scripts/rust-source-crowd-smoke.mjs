@@ -19,6 +19,9 @@ export function population(s,{ready=false}={}){
  const ids=c.state.poses.map(p=>key(p.id));assert.equal(new Set(ids).size,ids.length);
  assert(c.state.poses.every(p=>p.id.slot>=1024),'Source civilians consumed car/service slots');
  assert(s.cycles?.simple_people?.capacity>=2425,'actual Source figure stream still has the old1024 bound');
+ assert.equal(c.render?.capacity,48,'actual shared M013 Source tier bank was not funded');
+ assert(c.render.visible<=48,'Source reserved civilian/inspector/ejected/mounted role union exceeded its tier');
+ assert(s.near_traffic?.city_people_picture_reserved?.every(n=>Number.isSafeInteger(n)&&n>0),'actual M013 CPU/GPU owner credit missing');
  assert(s.navigation.budget.bytes<=s.navigation.byte_limit);
  return c;
 }
