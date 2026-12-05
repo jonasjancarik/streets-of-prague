@@ -42,7 +42,7 @@ impl Bank{
     #[cfg(feature="rapier-physics")]
     pub fn visit_near(&self,point:[f64;2],radius:f64,visit:&mut impl FnMut(usize)->anyhow::Result<()>)->anyhow::Result<()>{
         let mut failure=None;
-        self.snapshot.visit(point,radius,&mut |circle|{
+        self.snapshot.visit_combined(&[],point,radius,&mut |circle|{
             let Some(BodyKey::City(id))=circle.body else{return Err(NetworkError::Invalid("parked indexed car ID"));};
             let at=self.lookup.binary_search_by_key(&id.encoded(),|r|r.0).map_err(|_|NetworkError::Invalid("parked indexed row absent"))?;
             if failure.is_none()&&let Err(error)=visit(self.rows[self.lookup[at].1].source_row){failure=Some(error);}Ok(())

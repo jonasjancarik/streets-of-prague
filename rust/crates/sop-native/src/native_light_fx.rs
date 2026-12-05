@@ -203,7 +203,7 @@ impl App {
             e.reach = shadows.bank.beam_reach(e.at, e.direction, e.length, None)?;
             state.next.emitter(e, false)?;
         }
-        for lamp in self.street_lamps.light_fx_lamps(source)? {
+        for lamp in self.street_lamps.light_fx_lamps(&source.models)? {
             state.next.lamp(lamp)?;
         }
         if let (Some(spot), Some(view)) = (self.police.air_spot, self.street_lamps.view) {
@@ -249,7 +249,7 @@ impl App {
             .sky_state
             .as_ref()
             .context("Source LightFx actual sky")?;
-        gpu.renderer.stage_light_fx(&map,self.scene_epoch,&state.next,light_fx::Input{camera,extent:[gpu.config.width,gpu.config.height],on:sky.lighting.dark,murk:sky.atmosphere.murk,enabled:enabled})?;
+        gpu.renderer.stage_light_fx(&map,self.scene_epoch,&state.next,light_fx::Input{camera,extent:[gpu.config.width,gpu.config.height],on:sky.lighting.dark,murk:sky.atmosphere.murk,enabled})?;
         std::mem::swap(&mut state.current, &mut state.next);
         state.accepted = true;
         state.pending = false;
