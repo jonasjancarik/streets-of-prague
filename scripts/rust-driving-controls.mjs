@@ -6,6 +6,13 @@ export function pursuit(s,segment,start,points,{wheelbase=2.42,radius=5.28,cruis
   const dx=b[0]-a[0],dy=b[1]-a[1],len2=dx*dx+dy*dy;
   const t=Math.max(0,Math.min(1,((c.x-a[0])*dx+(c.y-a[1])*dy)/len2));
   if(t>.98&&Math.hypot(c.x-b[0],c.y-b[1])<(segment===points.length-1?arrival:7))return {reached:true};
+  if(lookahead>6&&segment+1<points.length){
+    // A long vehicle rounds the junction before reaching its sharp polyline
+    // node. Advance when it has genuinely joined the outgoing segment.
+    const n=points[segment+1],nx=n[0]-b[0],ny=n[1]-b[1],nn=nx*nx+ny*ny;
+    const u=((c.x-b[0])*nx+(c.y-b[1])*ny)/nn;
+    if(u>0&&u<=1&&Math.hypot(c.x-b[0],c.y-b[1])<=lookahead&&Math.hypot(c.x-b[0]-nx*u,c.y-b[1]-ny*u)<Math.hypot(c.x-a[0]-dx*t,c.y-a[1]-dy*t))return {reached:true};
+  }
   let left=lookahead,at=[a[0]+dx*t,a[1]+dy*t];
   for(let k=segment;k<points.length;k++){
     const end=points[k],d=Math.hypot(end[0]-at[0],end[1]-at[1]);
