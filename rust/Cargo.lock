@@ -3300,6 +3300,7 @@ dependencies = [
  "sop-physics",
  "sop-render",
  "sop-world",
+ "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
