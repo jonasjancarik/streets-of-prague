@@ -530,6 +530,10 @@ impl Renderer {
     pub async fn prepare_source_glow(&self,samples:u32)->Result<ReadyPost>{
         self.prepare_source_post_dependencies(samples,false,false).await
     }
+    /// Source glow + driving motion only. No GTAO, denoise or AO resources.
+    pub async fn prepare_source_motion(&self,samples:u32)->Result<ReadyPost>{
+        self.prepare_source_post_dependencies(samples,false,true).await
+    }
     async fn prepare_source_post_dependencies(&self,samples:u32,ambient:bool,motion_blur:bool)->Result<ReadyPost>{
         let limits=self.device.limits();
         ensure!(limits.max_sampled_textures_per_shader_stage>=5&&limits.max_samplers_per_shader_stage>=1
