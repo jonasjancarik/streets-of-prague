@@ -17,7 +17,8 @@ pub struct Descriptor<'a> {
     pub class: FourWheelClass,
     pub paint: &'a str,
 }
-pub use sop_app::persistence::four_wheel::{Restored,profile,qualify};
+pub use sop_app::persistence::four_wheel::{Restored,qualify};
+#[cfg(test)] pub use sop_app::persistence::four_wheel::profile;
 pub(super) use sop_app::persistence::four_wheel::{source_optionals,read_with_hatch_paint};
 #[cfg(test)] use sop_core::driving::Car;
 #[cfg(test)] use sop_core::vehicle::{self, BodyStyle};
