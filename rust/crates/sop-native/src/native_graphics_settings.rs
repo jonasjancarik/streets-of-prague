@@ -14,20 +14,53 @@
 //! body changes: the game stays paused under the menu throughout.
 use crate::{App, native_audio_preferences::Persistence, native_post_main::PostState};
 use anyhow::Result;
-use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Reflections};
+use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Effective, Reflections};
 use sop_app::settings::{Edit, Graphics, Row};
 use sop_render::source_scene::ReadySourceTarget;
 
 /// What became of the page's last graphics changes (status and the row note).
-#[derive(Debug, Default)]
+/// One retained request plus its admission-time candidate; no per-frame JSON.
+pub const INPUT_CPU_BYTES: usize =
+    2 * std::mem::size_of::<Effective>() + std::mem::size_of::<Option<&'static str>>();
+#[derive(Debug)]
 pub struct State {
+    inputs: Effective,
+    input_error: Option<&'static str>,
     /// The row whose last change an owner refused (kept as before).
     refused: Option<Row>,
     last_error: Option<String>,
     applied: u32,
     refusals: u32,
 }
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            inputs: AUTO_TIER.settings(),
+            input_error: None,
+            refused: None,
+            last_error: None,
+            applied: 0,
+            refusals: 0,
+        }
+    }
+}
 impl State {
+    /// Immutable Source controls for the connected consumers. Unsupported
+    /// opaque Custom requests keep the previously admitted controls.
+    pub(super) const fn inputs(&self) -> &Effective {
+        &self.inputs
+    }
+    fn read_inputs(&mut self, request: Result<Effective, &'static str>) {
+        match request {
+            Ok(inputs) => {
+                self.inputs = inputs;
+                self.input_error = None;
+            }
+            Err(error) => {
+                self.input_error = Some(error);
+            }
+        }
+    }
     fn accepted(&mut self) {
         self.refused = None;
         self.last_error = None;
@@ -62,6 +95,8 @@ impl App {
         let prefs = self.audio_preferences.graphics();
         let drawn = prefs.drawn();
         let stored = render_reflections(prefs.reflections);
+        let inputs = prefs.effective();
+        self.graphics_settings.read_inputs(inputs);
         self.set_post_state(PostState {
             tier_glow: drawn.glow,
             ao_level: drawn.ao,
@@ -93,10 +128,20 @@ impl App {
                 },
             ),
             Edit::Reflections(r) => self.graphics_reflections(r),
-            Edit::Water(on)=>{
-                let ready=self.options.source_atmosphere&&self.gpu.as_ref().is_some_and(|g|g.water_error.is_none()&&g.renderer.mapped_water_ready());
-                if !ready{self.graphics_settings.refuse(Row::Water,&anyhow::anyhow!("actual Source water owner is not ready"));return None;}
-                self.graphics_settings.accepted();Some(self.audio_preferences.set_water(on))
+            Edit::Water(on) => {
+                let ready = self.options.source_atmosphere
+                    && self.gpu.as_ref().is_some_and(|g| {
+                        g.water_error.is_none() && g.renderer.mapped_water_ready()
+                    });
+                if !ready {
+                    self.graphics_settings.refuse(
+                        Row::Water,
+                        &anyhow::anyhow!("actual Source water owner is not ready"),
+                    );
+                    return None;
+                }
+                self.graphics_settings.accepted();
+                Some(self.audio_preferences.set_water(on))
             }
             Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) => None,
         }
@@ -125,6 +170,8 @@ impl App {
         }
         self.graphics_settings.accepted();
         let receipt = self.audio_preferences.set_graphics_custom(change);
+        self.graphics_settings
+            .read_inputs(self.audio_preferences.graphics().effective());
         self.apply_motion_blur();
         Some(receipt)
     }
@@ -189,6 +236,11 @@ impl App {
                 "reflections": prefs.reflections,
                 "water": prefs.water,
             },
+            "source_inputs": s.inputs,
+            "source_input_error": s.input_error,
+            "whole_preset_ready": false,
+            "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],
+            "input_cpu_bytes": INPUT_CPU_BYTES,
             "applied": s.applied,
             "refusals": s.refusals,
             "last_error": s.last_error,

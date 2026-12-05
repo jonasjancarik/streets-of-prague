@@ -60,14 +60,14 @@ impl RiverState {
 impl App {
     /// main.ts riverLevel: `waterDrawn && riverBanks.strength > .05 && tier !==
     /// 'low' && reflections !== 'none'` gives `lerp(a.y, b.y, mix) - .35`. The
-    /// native atmosphere profile renders the High tier (never Low).
+    /// immutable Source request supplies the actual tier (Custom is Ultra).
     fn river_level(&self) -> Option<f64> {
         let r = &self.gpu.as_ref()?.renderer;
         if !(self.options.source_atmosphere && self.audio_preferences.graphics().water_effective() && r.source_river_mirror_ready()) {
             return None;
         }
         let [a, b, mix, strength] = self.water_banks.borrow().river_bank()?;
-        river::level(r.river_water_drawn(), strength, self.audio_preferences.graphics().tier()==sop_app::persistence::graphics::Tier::Low, self.reflections.reflections() == Reflections::None, a, b, mix)
+        river::level(r.river_water_drawn(), strength, self.graphics_settings.inputs().tier==sop_app::persistence::graphics::Tier::Low, self.reflections.reflections() == Reflections::None, a, b, mix)
     }
     /// Live frame: renderRiverMirror with its cadence.
     pub(super) fn river_packet(&self, packet: SourceFramePacket, extent: SourceExtent) -> Result<SourceFramePacket> {
@@ -103,19 +103,20 @@ impl App {
         let plane = level.context("river plane")?;
         let view = ViewInput { eye: camera.eye, target: camera.target, up: camera.up, fov: camera.fov, near: camera.near };
         let drawing = [extent.width(), extent.height()];
+        let medium = self.graphics_settings.inputs().tier == sop_app::persistence::graphics::Tier::Medium;
         if capture {
-            let frame = RiverFrame::new(view, drawing, plane, false)?;
+            let frame = RiverFrame::new(view, drawing, plane, medium)?;
             return packet.with_river_mirror(RiverRequest::new(frame, state.next_serial(), true)?);
         }
         let aim = river::aim(&view)?;
         let now = state.now_ms();
-        let last = state.last.get();
-        if let Some(l) = last.filter(|l| river::reuse(Some(l), now, plane, camera.eye, aim, false)) {
+        let last = state.last.get().filter(|l| l.frame.extent == river::river_extent(drawing, medium));
+        if let Some(l) = last.filter(|l| river::reuse(Some(l), now, plane, camera.eye, aim, medium)) {
             decide(Decision::Reuse);
             state.reuses.set(state.reuses.get() + 1);
             return packet.with_river_mirror(RiverRequest::new(l.frame, l.serial, false)?);
         }
-        let frame = RiverFrame::new(view, drawing, plane, false)?;
+        let frame = RiverFrame::new(view, drawing, plane, medium)?;
         let serial = state.next_serial();
         state.last.set(Some(Drawn { at_ms: now, plane, eye: camera.eye, aim, frame, serial }));
         decide(Decision::Draw);
@@ -148,7 +149,7 @@ impl App {
             "sink_serial": r.and_then(|r| r.river_sink_serial()),
             "extent": last.map(|l| l.frame.extent),
             "plane": last.map(|l| l.plane),
-            "cadence_ms": {"min": river::MIN_MS, "reuse": river::REUSE_HIGH_MS},
+            "cadence_ms": {"min": river::MIN_MS, "reuse": if self.graphics_settings.inputs().tier == sop_app::persistence::graphics::Tier::Medium {river::REUSE_MEDIUM_MS} else {river::REUSE_HIGH_MS}},
             "families": {
                 "boats": if r.is_some_and(|r| r.river_boats_status().is_some()) { "ready: hulls (far/street, glass), no occupants or wakes" } else { "absent: boats not prepared" },
                 "ferries": if r.is_some_and(|r| r.ferry_service_status().is_some()) { "ready: bodies and pontoon piers, no wakes" } else { "absent: ferries not prepared" },

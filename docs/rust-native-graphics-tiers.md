@@ -76,3 +76,31 @@ view/anisotropy/full-vs-half texture policy; the separate Ground/sky relief
 family. Auto adaptation and full Custom remain required too. Native currently
 uses the High shadow/material baseline; this descriptor and Water completion
 are not a claim that those remaining switches already apply.
+
+
+The next connected tier consumers retain one admitted `Effective` in the Native
+settings owner. Startup and successful Custom changes decode it once. Unsupported
+opaque Custom fields retain the previous admitted controls with an explicit
+`source_input_error`; they are not rewritten. Rendering reads an immutable
+reference. `whole_preset_ready` stays false while the families listed above remain.
+
+Every Native near-car path (ordinary, capture, controlled owner and return) now
+receives that row's actual car reach, as does cycle selection. The same cycle
+owner receives the actual avatar reach. Existing Source hysteresis, driven minimum
+reach, full identities, far pictures, rigid bodies and admission capacities remain
+with their existing owners. This does not claim that all detailed-person budgets
+or population factors are connected.
+
+The river owner also uses the actual Source tier: Medium uses the existing 256px
+extent and 180ms reuse ceiling, versus High's 320px and 140ms. It never reuses a
+picture whose extent disagrees with the current drawing buffer/tier. Capture and
+recovery read the same request; the existing maximum-size sink and textures are
+unchanged. No additional GPU resource, upload, texture, sampler or clock is added.
+
+CPU admission explicitly includes two `size_of::<Effective>()` records (retained
+request plus the admission-time candidate) and one static error reference. Those
+bytes are carved from the existing CPU envelope, not a new limit. The ordinary
+`--settings-check` extension verifies the cached request remains unchanged while
+Water changes and through its existing paused GPU recovery. Rust parsing, script
+syntax and source wiring checks are focused lane evidence; declarations, actual
+execution, visibility and performance remain the coherent Root gates.

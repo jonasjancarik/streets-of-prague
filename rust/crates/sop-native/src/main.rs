@@ -670,6 +670,7 @@ struct CityView<'a> {
     width: u32,
     height: u32,
     street: bool,
+    car_reach: f32,
     lamps_on: bool,
     weather: sop_core::weather::Conditions,
     cockpit: Option<CockpitBody>,
@@ -1548,7 +1549,7 @@ impl App {
                 view: sop_render::near_city_cars::NearView {
                     cockpit: None,
                     street: self.game.view != View::Overhead,
-                    reach: 30.,
+                    reach: self.graphics_settings.inputs().street.car_reach as f32,
                 },
             })
     }
@@ -5775,7 +5776,7 @@ impl App {
                 aspect,
                 sop_render::near_city_cars::NearView {
                     street: view.street,
-                    reach: 30.,
+                    reach: view.car_reach,
                     cockpit: match view.cockpit {
                         Some(CockpitBody::City(id)) if source_id!=Some(id) => Some(id),
                         _ => None,
@@ -5863,6 +5864,7 @@ impl App {
                 width: dimensions.0,
                 height: dimensions.1,
                 street: render_detail,
+                car_reach: self.graphics_settings.inputs().street.car_reach as f32,
                 lamps_on: self
                     .lighting_state
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
@@ -7610,7 +7612,7 @@ impl App {
                                 _ => None,
                             },
                             street: self.photo.picture().map_or(self.game.view != View::Overhead,|p|p.detail()),
-                            reach: 30.,
+                            reach: self.graphics_settings.inputs().street.car_reach as f32,
                         },
                     })
             })();
@@ -8090,8 +8092,8 @@ impl App {
                 street: detail,
                 bag_life_size: self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
                     && gpu.renderer.detailed_avatar_active(),
-                car_reach: 30.,
-                avatar_reach: 36.,
+                car_reach: self.graphics_settings.inputs().street.car_reach,
+                avatar_reach: self.graphics_settings.inputs().street.avatar_reach,
                 night: self
                     .lighting_state
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
@@ -10118,6 +10120,7 @@ impl ApplicationHandler<Event> for App {
                         width: dimensions.0,
                         height: dimensions.1,
                         street: photo_detail,
+                        car_reach: self.graphics_settings.inputs().street.car_reach as f32,
                         lamps_on: self
                             .lighting_state
                             .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
