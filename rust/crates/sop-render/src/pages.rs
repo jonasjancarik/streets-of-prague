@@ -54,7 +54,7 @@ impl Page {
     pub(crate) fn empty()->Self{Self::default()}
     pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
  if !self.ready{return;}
- for c in &self.chunks {if matches!(c.role,sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay)||!c.visible(matrix){continue;}p.set_pipeline(kit.world(c.double_sided));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_world_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
+ for c in &self.chunks {if matches!(c.role,sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay|sop_world::render_roles::Role::GroundUtility)||!c.visible(matrix){continue;}p.set_pipeline(kit.world(c.double_sided));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_world_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
  for c in self.stone.iter().chain(self.close.iter().flat_map(|p|&p.parts)){if !c.visible(matrix){continue;}p.set_pipeline(kit.stone(false));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_close_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
  for model in &self.landmarks{model.draw_sun_shadow(p,kit,matrix,stats);}
  }

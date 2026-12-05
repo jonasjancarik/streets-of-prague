@@ -64,6 +64,7 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub utility:crate::utility_covers::Stats,
     pub built_up:Vec<crate::built_up::Receipt>,
     pub landmarks:crate::landmarks::Outcome,
     pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
@@ -381,6 +382,7 @@ impl World {
         let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let mut world = Self {
+            utility:Default::default(),
             built_up,
             landmarks:surfaces.landmarks,
             shelters:None,
@@ -825,6 +827,29 @@ impl World {
                 physics::append(&mut world.mesh, g.kerb, captured)?;
             }
         }
+        // Source utility covers are decoration on actual street height. They
+        // do not enter collision capture, walking cells or support classification.
+        let utility_physics_before=capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)});
+        if !perimeter && pavement_budget.is_some(){
+            for i in 0..world.tiles.len(){
+                let planned=crate::utility_covers::plan(&world.tiles[i].metadata.utility)?;
+                if planned.vertices==0{world.utility.accumulate(planned);continue;}
+                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);
+                let held=scope.held()?;let available=scope.limit.checked_sub(held).context("utility remaining actual worker credit")?;
+                let (utility,mut stats)=crate::utility_covers::prepare(&world.tiles[i].metadata,available,20_000_000u64.saturating_sub(world.utility.work),|x,y|{
+                    let h=if source_ground{world.capture_height(x,y)}else{world.ground(x,y)};
+                    ensure!(h.is_finite(),"utility actual ground unavailable");Ok(h)
+                },&||source_cancel.is_some_and(|f|f()))?;
+                stats.phase_bytes=stats.phase_bytes.checked_add(held).context("utility complete worker phase")?;
+                world.utility.accumulate(stats);
+                world.surface_triangles+=stats.triangles;
+                if let Some(parts)=render_parts.as_deref_mut(){
+                    let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);
+                    parts.stage_visible(utility,captured_bores.as_ref(),scope)?;
+                }else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,utility,available)?;world.utility.phase_bytes=world.utility.phase_bytes.max(held.checked_add(peak).context("utility append whole phase")?);}
+            }
+        }
+        ensure!(utility_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"utility decoration changed physical source receipt");
         if !perimeter {
             world.add_steps(capture.as_deref_mut())?;
             let bores = if let Some(index)=captured_bores.take(){index}else{world.tunnel_index()?};
