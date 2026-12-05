@@ -558,6 +558,11 @@ browser, as in Source (`Traffic.onHonk` -> `Sound.toot`).
   `EventStamp { epoch: city.epoch, sequence: step_sequence() }`, as native
   uses the scene epoch. The listener is the accepted pose with the cached ear
   right; the occupied identity is the same `city_id` or hatch key.
+  - Native's once-only phase (`receipt.updated`): the host reads the City's
+    `(epoch, step_sequence())` before `traffic_step` and calls the consumer
+    only if the same City's sequence advanced. An accepted call that ran no
+    controller step still holds the previous step's events; it is not
+    offered and counts no step or duplicate.
   - A held or retried step returns earlier and never reaches the consumer.
   - A repeated or older stamp is a duplicate: no toot, no clock read, no draw.
   - A Source load starts a new City epoch, so its steps are never duplicates.
@@ -568,7 +573,8 @@ browser, as in Source (`Traffic.onHonk` -> `Sound.toot`).
   its own notes. Any other class (police, truck, …) is counted `unsupported`,
   with no horn invented. A honk whose origin is missing is `missing_origin`.
   A step with more than 1,024 origins, more than 2,048 events or a doubled
-  slot is refused whole.
+  slot is refused whole. Origins are keyed by full `CityActorId`, so an
+  adopted parked car's Parked-pool id (slot past 1,024) is accepted.
 - **Randomness and clock.** A horn's two pitch draws come from the audio
   random stream (`Audio::random`). They are drawn only after toot.rs has
   reserved its tail and queue slot. A bell draws nothing. The toot clock is
@@ -590,7 +596,8 @@ browser, as in Source (`Traffic.onHonk` -> `Sound.toot`).
     `retained_bytes()` by a native test;
   - two more block channels (8,192 B);
   - the inline control and 16 tails, inside the boxed `Synth`'s `size_of`;
-  - the 1,024-slot honk origin index (`Index::bytes_bound()`).
+  - the 1,024-row honk origin index (`Index::bytes_bound()`,
+    `1,024 * size_of::<Origin>()`).
 
   The existing `retained <= charge` guard still applies. No noise is added.
 - **Settings > Sound.** "Horns and sirens" stays unfed as a group

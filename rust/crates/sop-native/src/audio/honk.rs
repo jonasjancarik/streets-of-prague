@@ -14,13 +14,33 @@
 //! only: a repeated or older stamp is a duplicate with no toot, no clock read
 //! and no pitch draw. Missing device, held/muted (Inactive), out-of-range,
 //! full and invalid outcomes are consumed once and never played later.
-//! Origins are bounded by the 1,024-slot generation-checked City identity
-//! index, a step by 2,048 events; beyond either, or a doubled slot, the whole
-//! step is refused, never truncated. Per-event toot admission is independent.
+//! A step names at most 1,024 origins and 2,048 events; beyond either, or a
+//! doubled identity slot, the whole step is refused, never truncated.
+//! Per-event toot admission is independent.
+//!
+//! Identity: origins are keyed by their FULL `CityActorId` (slot and
+//! generation), never by the raw slot as an array position. Primary, Crowd
+//! and Parked pools share one issuer, so a natural parked departure adopted
+//! into Traffic keeps its Parked-pool id, whose slot lies past the primary
+//! 1,024 (`city_identity::new_with_parked_pool`). The index is the step's own
+//! origin rows, sorted in place by (slot, generation); a lookup finds the one
+//! row with the event's slot and accepts it only on whole-id equality, so a
+//! stale generation is a missing origin. Two rows sharing a slot (a repeated
+//! id, or a stale generation beside its successor) can never both be live
+//! in one issuer and refuse the step, as the old slot table did. `encoded()`
+//! plays no part (no packed-bit comparison). The id carries no issuer: equal
+//! bits from another `CityIds` are indistinguishable here, and none is
+//! authenticated here. The host passes the events and origins of ONE
+//! `NativeTraffic` step, whose agents' leases its City issuer owns
+//! (`CityIds::owns` at admission/adoption); that is the authentication.
+//! Sorting only answers lookups: toots follow `events` order, origin order
+//! is never observed, and no RNG or callback depends on row order.
 //!
 //! Pure: no clock, RNG, context or assets; the only heap is `Index` (paid by
-//! the host, allocated once). A host without its device yet may consume
-//! without an index: the caps still apply and every honk is NoDevice.
+//! the host, allocated once; rebuilding pushes within its capacity and sorts
+//! in place, so an accepted step allocates nothing). A host without its
+//! device yet may consume without an index: the caps still apply and every
+//! honk is NoDevice.
 use super::{
     horn::Kind,
     toot::{Input, Submit},
@@ -32,7 +52,8 @@ use sop_core::{
     two_wheel::Kind as Cycle, vehicle::FourWheelClass,
 };
 
-/// Origins one step may name (the City's primary identity capacity).
+/// Origins one step may name (the default `TrafficLimits::agents`). A row
+/// count, not a slot bound: adopted Parked-pool ids keep slots past it.
 pub const SOURCES: usize = 1024;
 /// Events one step may carry.
 pub const EVENTS: usize = 2048;
@@ -67,9 +88,11 @@ pub struct Ear {
     pub right: Option<EarRight>,
 }
 
-/// The 1,024-slot origin index, rebuilt in place each step (no allocation
-/// after `new`).
-pub struct Index(Vec<Option<Origin>>);
+/// The step's origin rows (at most 1,024), keyed by full `CityActorId` and
+/// sorted by (slot, generation); rebuilt in place each step (no allocation
+/// after `new`: pushes stay within the 1,024-row capacity, the sort is the
+/// in-place unstable one).
+pub struct Index(Vec<Origin>);
 impl Default for Index {
     fn default() -> Self {
         Self::new()
@@ -77,7 +100,7 @@ impl Default for Index {
 }
 impl Index {
     pub fn new() -> Self {
-        Self(vec![None; SOURCES])
+        Self(Vec::with_capacity(SOURCES))
     }
     /// What `new` allocates, for hosts that prepay before construction.
     #[allow(
@@ -85,10 +108,33 @@ impl Index {
         reason = "The browser prepays it; native allocates its index once at State::new"
     )]
     pub fn bytes_bound() -> usize {
-        SOURCES * std::mem::size_of::<Option<Origin>>()
+        SOURCES * std::mem::size_of::<Origin>()
     }
     pub fn bytes(&self) -> usize {
-        self.0.capacity() * std::mem::size_of::<Option<Origin>>()
+        self.0.capacity() * std::mem::size_of::<Origin>()
+    }
+    /// Refill from one step's origins (already within `SOURCES`). False is a
+    /// refused step: a row past the paid capacity (never grown) or two rows
+    /// sharing a slot (repeated id, or stale generation beside its successor).
+    fn rebuild(&mut self, origins: impl Iterator<Item = Origin>) -> bool {
+        self.0.clear();
+        for origin in origins {
+            if self.0.len() == self.0.capacity() {
+                return false;
+            }
+            self.0.push(origin);
+        }
+        self.0.sort_unstable_by_key(|o| (o.id.slot(), o.id.generation()));
+        self.0.windows(2).all(|p| p[0].id.slot() != p[1].id.slot())
+    }
+    /// The step's origin with exactly this full id (slots are unique after a
+    /// successful rebuild; a stale generation finds no origin).
+    fn get(&self, actor: CityActorId) -> Option<Origin> {
+        self.0
+            .binary_search_by_key(&actor.slot(), |o| o.id.slot())
+            .ok()
+            .map(|i| self.0[i])
+            .filter(|o| o.id == actor)
     }
 }
 
@@ -175,7 +221,7 @@ impl Honks {
         let mut refused =
             origins.len().saturating_add(cycles.len()) > SOURCES || events.len() > EVENTS;
         if let Some(index) = index.as_deref_mut() {
-            index.0.fill(None);
+            index.0.clear();
             if !refused {
                 let four = origins.iter().map(|o| Origin {
                     id: o.id,
@@ -189,17 +235,7 @@ impl Honks {
                     y: o.y,
                     kind: Some(cycle(o.kind)),
                 });
-                for origin in four.chain(two) {
-                    let Some(slot) = index.0.get_mut(origin.id.slot() as usize) else {
-                        refused = true;
-                        break;
-                    };
-                    if slot.is_some() {
-                        refused = true;
-                        break;
-                    }
-                    *slot = Some(origin);
-                }
+                refused = !index.rebuild(four.chain(two));
             }
         }
         if refused {
@@ -219,13 +255,7 @@ impl Honks {
                 receipt.no_device += 1;
                 continue;
             };
-            let origin = index
-                .0
-                .get(actor.slot() as usize)
-                .copied()
-                .flatten()
-                .filter(|o| o.id == *actor);
-            let Some(origin) = origin else {
+            let Some(origin) = index.get(*actor) else {
                 receipt.missing_origin += 1;
                 continue;
             };

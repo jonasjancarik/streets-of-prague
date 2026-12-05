@@ -64,8 +64,16 @@ origins and ordered events, actual `PassingListener`, and an `EventStamp` made
 from scene epoch and `NativeTraffic::step_sequence()`. The stamp is native
 transport deduplication, separate from source Sound behavior. No-device, held,
 full and invalid events are consumed once, never played later. The child retains
-a1024-slot generation-checked origin index, accepts at most2048 events per step,
-and reports refusals/missing origins/unsupported classes separately. Per-event
+a 1,024-row origin index keyed by full `CityActorId` (slot and generation), not
+by raw slot: Primary and Parked pools share one issuer, and a natural parked
+departure adopted into Traffic keeps its Parked-pool id, whose slot is past
+1,024. Rows are sorted in place by (slot, generation) each step and found by
+slot, then accepted only on whole-id equality, so a stale generation is a
+missing origin; two rows sharing a slot refuse the step. Packed `encoded()`
+bits are never compared, and the id carries no issuer: the origins and events
+come from one `NativeTraffic` step, whose leases its City issuer owns. Row order
+never reaches the callback; toots follow event order. It accepts at most 2,048
+events per step and reports refusals/missing origins/unsupported classes separately. Per-event
 toot admission is independent; no batch atomicity is claimed. Existing tails
 survive epoch changes. Rendering a post-step pose is not an event origin.
 This transport policy (kinds, origin index, caps, stamp dedupe and receipts)

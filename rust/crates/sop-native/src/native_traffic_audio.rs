@@ -291,7 +291,10 @@ mod tests {
         let batch = graph
             .add_batch(serde_json::from_value(fixture["raws"].clone()).unwrap())
             .unwrap();
-        let ids = CityIds::new(graph.budget(), 1024).unwrap();
+        // Primary 1,024 as before, plus one Parked place on the SAME issuer
+        // (its slot, 1,024, is past the primary range, as a natural parked
+        // departure's adopted id is).
+        let ids = CityIds::new_with_parked_pool(graph.budget(), 1024, 0, 1).unwrap();
         let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
         let sampler = SpawnSampler::new(
             &graph,
@@ -656,7 +659,7 @@ mod tests {
     }
     #[test]
     fn missing_unsupported_and_duplicate_origins_never_invent_a_horn_or_pitch_draw() {
-        let (_g, _b, _ids, t) = traffic("hatch");
+        let (_g, _b, ids, t) = traffic("hatch");
         let o = origin(&t);
         let l = listener(&t);
         let e = [honk(o, true)];
@@ -684,8 +687,80 @@ mod tests {
                 .consume_honks(stamp(3), &e, &[o, o], l, Some(&mut sound))
                 .refused
         );
+        // A natural parked departure keeps its Parked-pool full id from the
+        // SAME issuer; its slot is past the primary 1,024. A stale generation
+        // of that slot is a missing origin; sharing the slot is refused.
+        let pool = ids.parked_pool().unwrap();
+        assert!(pool.is_parked_pool() && pool.same_namespace(&ids));
+        let stale = pool.allocate().unwrap().id();
+        let lease = pool.allocate().unwrap();
+        let parked = HonkOrigin {
+            id: lease.id(),
+            x: o.x + 3.,
+            ..o
+        };
+        assert!(parked.id.slot() as usize >= honk::SOURCES);
+        assert!(parked.id.slot() == stale.slot() && parked.id != stale);
+        assert!(ids.is_live(parked.id) && !ids.is_live(stale));
+        let old = [Event::Controller(TrafficEvent::Honk {
+            actor: stale,
+            long: true,
+        })];
+        let r = state.consume_honks(stamp(4), &old, &[o, parked], l, Some(&mut sound));
+        assert_eq!((r.observed, r.missing_origin, r.refused), (1, 1, false));
+        let doubled = HonkOrigin { id: stale, ..parked };
+        for (step, rows) in [(5, [o, parked, doubled]), (6, [parked, o, parked])] {
+            let r = state.consume_honks(stamp(step), &e, &rows, l, Some(&mut sound));
+            assert!(r.refused && r.observed == 0);
+        }
         assert_eq!(audio::traffic_test_support::random(&sound), rng);
         assert_eq!(sound.toot_stats().admitted, 0);
+        // Accepted: both kept, toots in EVENT order (parked first), not in the
+        // index's (slot, generation) row order or the origin order, with no
+        // heap work and the paid rows unchanged.
+        let mixed = [honk(parked, true), honk(o, false)];
+        let mut policy = honk::Honks::default();
+        let mut rows = honk::Index::new();
+        assert_eq!(rows.bytes(), honk::Index::bytes_bound());
+        let ear = honk::Ear {
+            x: l.x,
+            y: l.y,
+            right: l.right,
+        };
+        let mut heard = [None; 2];
+        let mut n = 0;
+        audio::traffic_test_support::audit_allocations(|| {
+            let r = policy.consume(
+                stamp(1),
+                &mixed,
+                &[o, parked],
+                &[],
+                ear,
+                Some(&mut rows),
+                Some(|input: audio::TootInput| {
+                    heard[n] = Some((input.long, input.east));
+                    n += 1;
+                    audio::TootSubmission::Queued
+                }),
+            );
+            assert_eq!((r.observed, r.queued, r.refused), (2, 2, false));
+        });
+        assert_eq!(heard, [Some((true, parked.x - l.x)), Some((false, o.x - l.x))]);
+        assert_eq!(rows.bytes(), honk::Index::bytes_bound());
+        audio::traffic_test_support::audit_allocations(|| {
+            let r = state.consume_honks(stamp(7), &mixed, &[parked, o], l, Some(&mut sound));
+            assert_eq!((r.observed, r.queued, r.missing_origin), (2, 2, 0));
+        });
+        assert_eq!(sound.toot_stats().admitted, 2);
+        let drawn = audio::traffic_test_support::random(&sound);
+        assert_ne!(drawn, rng);
+        assert!(
+            state
+                .consume_honks(stamp(7), &mixed, &[parked, o], l, Some(&mut sound))
+                .duplicate
+        );
+        assert_eq!(audio::traffic_test_support::random(&sound), drawn);
+        drop(lease);
     }
     #[test]
     fn held_full_and_invalid_honk_outcomes_are_once_only_and_transport_has_no_heap_work() {

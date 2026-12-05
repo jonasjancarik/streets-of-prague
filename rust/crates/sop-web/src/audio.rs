@@ -100,8 +100,8 @@ struct Paid {
     tyre_tiles: NearbyTiles,
     world_tiles: NearbyTiles,
     traffic_inputs: Vec<crate::traffic_audio::Input>,
-    /// The native 1,024-slot honk origin index (`fg::horns`), rebuilt in
-    /// place each accepted step.
+    /// The native 1,024-row honk origin index (`fg::horns`), keyed by full
+    /// City id, rebuilt in place each accepted step.
     honk_index: fg::horns::Index,
     charge: TemporaryCpu,
 }
@@ -110,7 +110,7 @@ impl Paid {
     /// weather, passing traffic and toot graphs, all ten block channels) plus
     /// the fixed `around` scratch of the Source tyre (20 m) and ambience
     /// (150 m) queries, the passing traffic input scratch (one entry per
-    /// possible agent) and the honk origin index (one slot per City id).
+    /// possible agent) and the honk origin index (one row per possible origin).
     fn invoice() -> Result<usize> {
         Synth::retained_bytes_bound()?
             .checked_add(NearbyTiles::retained_bytes_bound(TYRE_TILES)?)

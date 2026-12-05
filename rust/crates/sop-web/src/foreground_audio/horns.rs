@@ -17,9 +17,12 @@
 //! Input: once per ACCEPTED fixed step, right after the shared Traffic step
 //! returns accepted and before the next step replaces them, the host borrows
 //! `NativeTraffic::{events, honk_origins, cycle_honk_origins}` and stamps the
-//! step with the City's scene epoch and `step_sequence()`, as native does. A
-//! held/retried step never reaches here; a repeated stamp is a duplicate (no
-//! toot, no draw). The listener is the accepted game pose and cached ear right.
+//! step with the City's scene epoch and `step_sequence()`, as native does.
+//! Only an accepted call that advanced that City's `step_sequence` reaches
+//! here (native's `receipt.updated` phase); a held/retried step or one that
+//! ran no controller step never does. A repeated stamp is still a duplicate
+//! (no toot, no draw). The listener is the accepted game pose and cached ear
+//! right.
 //!
 //! Randomness: the two pitch draws of a horn come from the browser's audio
 //! random stream (`Audio::random`, never gameplay), drawn only after the
