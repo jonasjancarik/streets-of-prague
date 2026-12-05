@@ -277,7 +277,7 @@ impl Renderer {
             camera_bytes: CAMERA_BYTES,
             texture_bytes: r.bytes,
             sink: SINK,
-            layer: "Source RIVER_MODEL_LAYER: bridge slabs (deck, fascia, parapets/balustrades, steel: BridgeSlab chunks), boat hulls (not occupants or wakes), ferry bodies and pontoon piers, Charles arches, ON_PARAPET lamp models (far and close); statues pending their native producer",
+            layer: "Source RIVER_MODEL_LAYER: bridge slabs (deck, fascia, parapets/balustrades, steel: BridgeSlab chunks), boat hulls (not occupants or wakes), ferry bodies and pontoon piers, Charles arches, ON_PARAPET lamp models (far and close), current-deck Charles statues/cutwaters and ready Nepomuk detail",
         })
     }
     /// The water's sink (Source RIVER_MIRROR.target + uniform), retained with
@@ -312,6 +312,8 @@ impl Renderer {
         sink: &RiverSink,
         frame: &RiverFrame,
         lamps: bool,
+        arches: bool,
+        statues:(u64,bool),
         stats: &mut crate::diagnostics::DrawStats,
     ) -> Result<()> {
         let shared = self.shared_atmosphere.as_ref().map(|a| &a.bind).context("river mirror shared atmosphere owner absent")?;
@@ -371,8 +373,14 @@ impl Renderer {
                     pass.set_bind_group(1, empty, &[]);
                     pass.set_bind_group(2, empty, &[]);
                 }
+                // The actual current Source fixture subset, independently culled by this camera.
+                if !glass && statues.0!=0 && let Some(a)=&self.charles_statues{
+                    a.check(self)?;
+                    a.draw(&mut pass,crate::charles_statues::Pass{camera:river.camera_bind(),atmosphere:shared,matrix:frame.mirror.view_projection,samples:river.samples,mask:statues.0,detail:statues.1},&mut d);
+                    pass.set_bind_group(1,empty,&[]);pass.set_bind_group(2,empty,&[]);
+                }
                 // Authentic vaults use this pass's camera and independent visibility.
-                if !glass && let Some(a) = &self.charles_arches {
+                if !glass && arches && let Some(a) = &self.charles_arches {
                     a.check(self)?;
                     a.draw(&mut pass, river.camera_bind(), shared,
                         frame.mirror.view_projection, river.samples, &mut d);
@@ -393,6 +401,7 @@ impl Renderer {
         stats.river_mirror_boat_draws = d.boat_draws;
         stats.river_mirror_ferry_draws = d.ferry_draws;
         stats.river_mirror_arch_draws = d.charles_arch_draws;
+        stats.river_mirror_statue_draws=d.charles_statue_draws;
         stats.river_mirror_lamp_draws = d.street_lamp_draws;
         stats.river_mirror_triangles = d.triangles;
         Ok(())

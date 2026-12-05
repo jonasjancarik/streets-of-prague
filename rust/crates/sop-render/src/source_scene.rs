@@ -117,6 +117,7 @@ pub struct SourceFramePacket {
     /// Source wet-street mirror (mirror.ts renderMirror) for this camera/extent.
     mirror:Option<crate::source_mirror::MirrorFrame>,
     charles_arches:bool,
+    charles_statues:(u64,bool),
     /// Source river model mirror (mirror.ts renderRiverMirror) for this frame.
     river_mirror:Option<crate::source_river_mirror::RiverRequest>,
 }
@@ -144,6 +145,7 @@ pub(crate) struct AtmosphericFrame {
     pub view: AtmosphereView,
 }
 impl SourceFramePacket {
+    pub fn with_charles_statues(mut self,mask:u64,detail:bool)->Self{self.charles_statues=(mask,detail);self}
     pub fn with_charles_arches(mut self,visible:bool)->Self{self.charles_arches=visible;self}
     pub fn with_native_asphalt(mut self, input: crate::native_asphalt::Input) -> Result<Self> {
         ensure!(self.atmosphere.is_some(), "asphalt requires coherent atmosphere packet");
@@ -194,6 +196,7 @@ impl SourceFramePacket {
             post:None,
             mirror:None,
             charles_arches:false,
+            charles_statues:(0,false),
             river_mirror:None,
         })
     }
@@ -1398,6 +1401,7 @@ impl Renderer {
         self.check_ferry_service_source()?;
         if let Some(air)=&self.police_air{air.check(self)?;}
         if packet.charles_arches{self.charles_arches.as_ref().context("Charles frame requires ready asset")?.check(self)?;}
+        if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statue frame requires ready current owner")?.check(self)?;packet.native_windows.as_ref().context("statue actual furniture cut frame")?.check(&camera,&packet.lighting)?;}
         self.check_river_boats_source()?;
         self.check_stop_signs_source(&camera)?;
         self.check_metro_markers_source(&camera)?;
@@ -1652,6 +1656,7 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
+        if packet.charles_statues.0!=0{let f=packet.native_windows.as_ref().context("statue actual furniture cut frame")?;self.charles_statues.as_ref().unwrap().upload_cut(&self.queue,f.source_cut());stats.upload_bytes+=16;stats.upload_calls+=1;}
         if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
 
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
@@ -1727,7 +1732,7 @@ impl Renderer {
         // main.ts: the river mirror, then the wet-street mirror, then the view.
         match river {
             Some((r, kit, request, true)) => {
-                self.encode_river_mirror(&mut encoder, source, r, kit.river(), &request.frame, packet.street_lamps.is_some(), &mut stats)?;
+                self.encode_river_mirror(&mut encoder, source, r, kit.river(), &request.frame, packet.street_lamps.is_some(), packet.charles_arches, packet.charles_statues, &mut stats)?;
                 kit.river().set_serial(request.serial);
             }
             Some((_, _, _, false)) => stats.river_mirror_reused = 1,
@@ -1999,6 +2004,7 @@ impl Renderer {
                         }
                         stats.triangles += u64::from(chunk.count) / 3;
                 }
+                if packet.charles_statues.0!=0{self.charles_statues.as_ref().unwrap().draw(&mut pass,crate::charles_statues::Pass{camera:&self.bind,atmosphere:&self.shared_atmosphere.as_ref().unwrap().bind,matrix:camera.view_projection,samples:source.samples,mask:packet.charles_statues.0,detail:packet.charles_statues.1},&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.charles_arches{self.charles_arches.as_ref().unwrap().draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,camera.view_projection,source.samples,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,camera.view_projection,&mut stats);}
@@ -2532,6 +2538,7 @@ impl Renderer {
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});
   pass.set_bind_group(0,&maps.camera_bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&shared.shadow_bind,&[]);
   for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,&mut d);}
+  if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statues sun owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,packet.charles_statues.0,packet.charles_statues.1,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if packet.charles_arches{self.charles_arches.as_ref().context("Charles sun caster owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(trees)=&self.standing_trees{trees.draw_sun_shadow(&mut pass,&mut d);}

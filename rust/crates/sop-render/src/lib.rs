@@ -102,6 +102,7 @@ pub mod native_pavement;
 pub mod native_passages;
 pub mod native_landmarks;
 pub mod charles_arches;
+pub mod charles_statues;
 pub mod native_setts;
 pub mod standing_trees;
 pub mod land_use;
@@ -201,6 +202,7 @@ pub struct Renderer {
     native_passages:Option<native_passages::Ready>,
     native_landmarks:Option<native_landmarks::Ready>,
     charles_arches:Option<charles_arches::Ready>,
+    charles_statues:Option<charles_statues::Ready>,
     native_setts:Option<native_setts::Ready>,
     standing_trees:Option<standing_trees::Ready>,
     land_use:Option<land_use::Ready>,
@@ -486,6 +488,7 @@ impl Renderer {
             native_passages:None,
             native_landmarks:None,
             charles_arches:None,
+            charles_statues:None,
             native_setts:None,
             standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,chimney_smoke:None,
             native_paint: None,
