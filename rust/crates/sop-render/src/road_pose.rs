@@ -58,7 +58,7 @@ pub(crate) fn validate_adapter(adapter: &wgpu::Adapter) -> Result<()> {
             && l.max_sampled_textures_per_shader_stage >= 16
             && f.allowed_usages
                 .contains(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST),
-        "Source road Uint vertex-texture transport unavailable"
+        "Source road Uint vertex-texture transport unavailable: dimension={} sampled={} usages={:?}",l.max_texture_dimension_2d,l.max_sampled_textures_per_shader_stage,f.allowed_usages
     );
     Ok(())
 }

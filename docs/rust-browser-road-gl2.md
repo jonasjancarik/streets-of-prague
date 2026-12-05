@@ -22,6 +22,9 @@ nonzero first-instance ranges. Pinned Naga emits integer `texelFetch` plus
 filtering, float texture extension, pixel normalization or new sampler is used.
 Existing Source dent math reads the exact requested row directly; it does not
 rebuild all sixteen blow rows inside every dent-loop iteration.
+The adapters run after the integrated car-environment assembly, including its
+group2 strip texture/sampler and area metadata. The complete packed lamp/area
+word is transported unchanged; it is never masked to the old low eight bits.
 
 Each texture is256 texels wide, one mip, single sample and16 bytes per texel:
 
@@ -57,7 +60,8 @@ the same CPU-owned current pose bank without advancing Game or replacing Scene.
 GLES has a16-slot combined image/sampler map. Focused actual complete-shader
 checks validate WGSL, emit WebGL ES300 vertex/fragment entries and check the
 union of reflected image/sampler associations. This includes the existing
-atmosphere/material bindings, not only the new vertex textures. Native storage
+atmosphere/material and new environment bindings, not only the vertex textures.
+No slot-fit claim is inferred from counting binding declarations. Native storage
 shader constructors remain the original public variants.
 
 The existing ordinary route now requires `road_transport="rgba32uint"` on GL2
