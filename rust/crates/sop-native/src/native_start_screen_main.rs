@@ -100,6 +100,7 @@ impl App {
         &mut self,
         action: sop_app::mvp::StartScreenAction,
     ) -> Result<()> {
+        self.pointer.invalidate();
         use sop_app::mvp::StartScreenAction as A;
         anyhow::ensure!(self.start.screen.is_open(), "start screen is not open");
         // Source pickStart is modal over the screen.

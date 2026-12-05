@@ -31,6 +31,7 @@ import {auditFootShade,checkFootShade,checkFootShadeCapture,waitForFootShade} fr
 import {checkRadio} from './rust-smoke-radio.mjs';
 import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mjs';
 import {checkStartScreen} from './rust-start-screen-check.mjs';
+import {checkPointerSettings} from './rust-ui-pointer-check.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {pursuit as drivePursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {observePhoto,selfTest as selfTestPhoto} from './rust-photo-check.mjs';
@@ -128,6 +129,7 @@ const masonryEvidence=()=>masonryCheck?{source:masonrySource,observer_sha256:mas
 const firstPersonCheck = process.argv.includes('--first-person-check');
 // Opt-in Source start screen after the final exit save: Continue, then a new game.
 const startScreenCheck = process.argv.includes('--start-screen-check');
+const pointerCheck=process.argv.includes('--pointer-ui');let pointerReceipt;
 let startScreenReceipt;
 let firstPersonReceipt;
 const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
@@ -996,6 +998,7 @@ try {
   const foot = [...actor(s)];
   s = await saved('hand:1'); record('manual-hand1', s);
   if(menuLang)await menuPreview();
+  if(pointerCheck){pointerReceipt=await checkPointerSettings({call,shot:capture});s=await call({op:'status'});}
   let progress = s.progress;
   const savePath = join(profile, `kv-${Buffer.from('save:hand:1').toString('hex')}.json`);
   const savedData = JSON.parse(readFileSync(savePath, 'utf8'));
@@ -1055,7 +1058,7 @@ try {
   const resumedThird=await capture('resumed-third', 'third');if(staticTramCheck)staticTramCapture(resumedThird,{draw:false});if(fencesCheck)fenceCapture(resumedThird,{draw:false});if(footShadeCheck)checkFootShadeCapture(resumedThird,'third');if(asphaltCheck)checkAsphaltCapture(resumedThird);if(pavementCheck)checkPavementCapture(resumedThird);if(pavedGroundCheck)checkPavedGroundCapture(resumedThird);if(standingCheck)standingCapture(resumedThird,'third');if(landUseCheck)landUseCapture(resumedThird);record('resumed-foot-and-settings',s);
   const exited=startScreenCheck?await call({op:'status'}):null;
   await stop();
-  if(startScreenCheck)startScreenReceipt=await checkStartScreen({call,start,stop,out,profile,exited});
+  if(startScreenCheck)startScreenReceipt=await checkStartScreen({call,start,stop,out,profile,exited,pointerInput:pointerCheck});
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
@@ -1063,6 +1066,7 @@ try {
     photo_check:photoCheck?{...photoReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-photo-check.mjs',import.meta.url))).digest('hex')}:undefined,
     first_person_check:firstPersonReceipt,
     start_screen_check:startScreenReceipt,
+    pointer_ui_check:pointerCheck?{...pointerReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-ui-pointer-check.mjs',import.meta.url))).digest('hex'),sources:Object.fromEntries(['sop-native/src/native_pointer.rs','sop-native/src/main.rs','sop-native/src/native_pause_menu.rs','sop-native/src/native_audio_settings.rs','sop-native/src/native_first_person_settings.rs','sop-native/src/native_saved_games.rs','sop-native/src/native_save_transfer.rs','sop-native/src/native_controls_help.rs','sop-native/src/native_character_portraits.rs','sop-render/src/hud.rs','sop-render/src/lib.rs','sop-app/src/character.rs','sop-app/src/start.rs','sop-app/src/settings.rs'].map(p=>[p,createHash('sha256').update(readFileSync(join(root,'rust/crates',p))).digest('hex')]))}:undefined,
     gamepad_check:gamepadCheck?{...gamepadReceipt,fixed_steps:padFixed.stats,zoom_observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-overhead-zoom-check.mjs',import.meta.url))).digest('hex'),observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-gamepad-check.mjs',import.meta.url))).digest('hex')}:undefined,
     bins_check:binsCheck?{source:binReference,captures:binCaptures,inspected:binsInspected,visual_review_required:true}:undefined,
     tiles: [...tiles], peak_speed: peakSpeed,

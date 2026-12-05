@@ -24,6 +24,34 @@ pub struct HudStatus {
     pub rejections: u64,
     pub last_rejection: Option<HudRejection>,
 }
+/// Text cells actually accepted for this physical viewport. No hit surface is
+/// published for rejected text, a missing HUD or a different window extent.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct HudLayout {
+    pub width: u32,
+    pub height: u32,
+    pub revision: u64,
+    pub rows: u8,
+    pub columns: [u8; MAX_ROWS],
+}
+impl HudLayout {
+    pub fn row_rect(&self, row: usize) -> Option<[f64;4]> {
+        if row >= usize::from(self.rows) || self.columns[row] == 0 {return None;}
+        let rect=[16.,12.+row as f64*20.,(16.+f64::from(self.columns[row])*12.).min(f64::from(self.width)),(32.+row as f64*20.).min(f64::from(self.height))];
+        (rect[2]>rect[0]&&rect[3]>rect[1]).then_some(rect)
+    }
+    pub fn span_rect(&self,row:usize,start:usize,end:usize)->Option<[f64;4]>{
+        let [left,top,right,bottom]=self.row_rect(row)?;
+        let a=left+start as f64*12.;let b=(left+end as f64*12.).min(right);
+        (end>start&&b>a).then_some([a,top,b,bottom])
+    }
+    pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
+        if !x.is_finite()||!y.is_finite()||y<12. {return None;}
+        let row=((y-12.)/20.).floor() as usize;
+        let [left,top,right,bottom]=self.row_rect(row)?;
+        (x>=left&&x<right&&y>=top&&y<bottom).then(||(row,((x-left)/12.).floor() as usize))
+    }
+}
 impl HudStatus {
     /// Hit the actually published panel in the same physical pixel coordinates
     /// as native pointer events. Empty/unpublished HUDs have no input surface.
@@ -139,6 +167,10 @@ impl State {
     }
     pub fn status(&self) -> HudStatus {
         self.status
+    }
+    pub fn lines(&self)->Option<&[String]>{self.valid.then_some(&self.lines[..self.count])}
+    pub fn layout(&self) -> Option<HudLayout> {
+        self.valid.then(||HudLayout{width:self.extent.0,height:self.extent.1,revision:self.status.rebuilds,rows:self.count as u8,columns:std::array::from_fn(|i|if i<self.count{self.lines[i].chars().count() as u8}else{0})})
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
@@ -457,4 +489,20 @@ mod tests {
         assert_eq!(state.retained_bytes(), cpu);
         assert_eq!(state.status().rebuilds, 64);
     }
+    #[test]
+    fn published_cells_match_glyphs_clipping_and_rejected_updates(){
+        let mut state=State::new();let lines=vec!["ČEŠTINA".into(),"".into(),"ENTER".into()];
+        state.update(&lines,100,60).unwrap();let layout=state.layout().unwrap();
+        assert_eq!(layout.cell_at(16.,12.),Some((0,0)));
+        assert_eq!(layout.cell_at(16.+6.*12.,12.),Some((0,6)));
+        assert_eq!(layout.cell_at(100.,12.),None);
+        assert_eq!(layout.cell_at(16.,32.),None);
+        assert_eq!(layout.cell_at(16.,52.),Some((2,0)));
+        assert_eq!(layout.cell_at(16.,60.),None);
+        assert_eq!(layout.cell_at(f64::NAN,12.),None);
+        assert!(state.update(&["x".repeat(129)],100,60).is_err());
+        assert_eq!(state.layout().unwrap().revision,layout.revision);
+        state.invalidate();assert!(state.layout().is_none());
+    }
+
 }

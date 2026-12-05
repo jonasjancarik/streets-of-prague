@@ -130,6 +130,13 @@ impl Picker {
     pub fn focused(&self) -> Option<Character> {
         (self.focus != CHOOSE).then(|| tile_character(self.focus))
     }
+    /// The actual poster/text tile order. Hover previews; it never chooses.
+    pub fn pointer_focus(&mut self,tile:usize)->bool{
+        if !self.open||tile>usize::from(CHOOSE)||usize::from(self.focus)==tile{return false;}
+        self.focus=tile as u8;
+        if self.focus!=CHOOSE{self.shown=tile_character(self.focus);}
+        true
+    }
     pub fn input(&mut self, key: Key) -> Outcome {
         if !self.open {
             return Outcome::Consumed;

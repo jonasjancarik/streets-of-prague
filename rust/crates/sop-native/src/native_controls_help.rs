@@ -240,6 +240,9 @@ impl Panel {
     pub fn dismiss(&mut self) {
         self.open = false;
     }
+    pub fn pointer_footer(&self,row:usize)->Option<&str>{
+        (self.open&&if self.credits{matches!(row,11|12|14)}else{matches!(row,1|14)}).then(||self.lines[row].as_str())
+    }
     pub fn rows(&self) -> &[String] {
         &self.lines
     }
@@ -253,6 +256,7 @@ impl crate::App {
         &mut self,
         action: sop_app::mvp::ControlsHelpAction,
     ) -> anyhow::Result<()> {
+        self.pointer.invalidate();
         use sop_app::mvp::ControlsHelpAction;
         match action {
             ControlsHelpAction::Credits => {

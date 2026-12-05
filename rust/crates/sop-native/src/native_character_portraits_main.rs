@@ -161,6 +161,7 @@ pub(super) fn present(
     height: u32,
 ) {
     if renderer.portraits_status().is_none() {
+        flow.portraits.pointer_presented(false);
         return;
     }
     let picker = flow.screen.picker();
@@ -181,7 +182,7 @@ pub(super) fn present(
         }
         None => flow.portrait_quads.clear(),
     }
-    if let Err(error) = renderer.portrait_quads(&flow.portrait_quads, width, height) {
-        flow.portraits.note(format!("{error:#}"));
-    }
+    let result=renderer.portrait_quads(&flow.portrait_quads,width,height);
+    flow.portraits.pointer_presented(result.is_ok()&&picker.is_some());
+    if let Err(error)=result {flow.portraits.note(format!("{error:#}"));}
 }

@@ -159,6 +159,19 @@ impl Panel {
         self.selected = 0;
         self.cache = None;
     }
+    /// Shortcuts are hit only on the exact footer written by this panel.
+    pub fn pointer_footer(&self,row:usize)->Option<&str>{
+        (self.open&&self.cache.is_some()&&(row==13)).then(||self.lines[row].as_str())
+    }
+    pub fn pointer_item(&self,row:usize)->Option<usize>{
+        let local=row.checked_sub(3)?;
+        let item=usize::from(self.selected).saturating_sub(7)+local;
+        (self.open&&self.cache.is_some()&&local<8&&item<usize::from(self.control_count())).then_some(item)
+    }
+    pub fn pointer_focus(&mut self,item:usize)->bool{
+        if !self.open||item>=usize::from(self.control_count())||usize::from(self.selected)==item{return false;}
+        self.selected=item as u8; self.cache=None; true
+    }
     pub fn input(&mut self, key: Key, prefs: &AudioPrefs) -> Action {
         if !self.open {
             return Action::Ignored;
@@ -346,6 +359,7 @@ impl Panel {
                 9 => write!(line, "{:3} %", key.radio_volume).unwrap(),
                 i => write!(line, "{:3} %", key.volumes[i - 1]).unwrap(),
             };
+            line.push_str(" [<] [>]");
         }
         self.lines[11].push_str(t(match key.save {
             Save::Automatic => "SETTINGS SAVE AUTOMATICALLY",

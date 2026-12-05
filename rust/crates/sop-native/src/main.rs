@@ -18,6 +18,7 @@ mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
 mod native_controls_help;
+mod native_pointer;
 mod native_links;
 mod native_first_person_settings;
 mod native_reduced_motion;
@@ -818,6 +819,7 @@ struct App {
     photo_error: Option<String>,
     overhead_zoom: native_overhead_zoom::State,
     overhead_zoom_error: Option<native_overhead_zoom::Error>,
+    pointer:native_pointer::State,
     pad_hints: native_gamepad::Hints,
     pad_device: native_gamepad::Device,
     keyboard_keys: std::collections::HashSet<KeyCode>,
@@ -1672,6 +1674,7 @@ impl App {
         action: PauseMenuAction,
         event_loop: &ActiveEventLoop,
     ) -> Result<()> {
+        self.pointer.invalidate();
         use native_pause_menu::{Action, Key, Notice, Transition};
         if self.controls_help.is_open() {return match action {PauseMenuAction::Toggle|PauseMenuAction::Close=>self.controls_help_action(sop_app::mvp::ControlsHelpAction::Close),_=>Ok(())};}
         if self.weather.borrow().open {return self.weather_action(match action {PauseMenuAction::Toggle|PauseMenuAction::Close=>native_weather::Action::Close,PauseMenuAction::Up=>native_weather::Action::Up,PauseMenuAction::Down=>native_weather::Action::Down,PauseMenuAction::Activate=>native_weather::Action::Activate,_=>return Ok(())});}
@@ -1813,6 +1816,7 @@ impl App {
         Ok(())
     }
     fn saved_action(&mut self, action: SavedGamesAction) -> Result<()> {
+        self.pointer.invalidate();
         use native_saved_games::{Action, Key, Operation};
         if self.transfer.is_open() {
             return match action {
@@ -2729,6 +2733,7 @@ impl App {
             "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
     }
     fn settings_action(&mut self, action: AudioSettingsAction) -> Result<()> {
+        self.pointer.invalidate();
         anyhow::ensure!(!self.controls_help.is_open(),"controls help is open");
         anyhow::ensure!(!self.weather.borrow().open,"weather selector is open");
         anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
@@ -2790,6 +2795,7 @@ impl App {
         Ok(())
     }
     fn first_person_settings_action(&mut self, action: FirstPersonSettingsAction) -> Result<()> {
+        self.pointer.invalidate();
         anyhow::ensure!(!self.controls_help.is_open(),"controls help is open");
         anyhow::ensure!(!self.weather.borrow().open,"weather selector is open");
         use native_first_person_settings::{Action, Key, Transition};
@@ -2852,6 +2858,7 @@ impl App {
     }
     /// Pause-menu Settings: Back returns to the menu, which keeps the pause.
     fn settings_panel_action(&mut self, action: SettingsAction) -> Result<()> {
+        self.pointer.invalidate();
         use sop_app::settings::{Action, Edit, Key};
         anyhow::ensure!(self.settings_panel.is_open() && self.pause_menu.is_open(), "settings are not open");
         anyhow::ensure!(
@@ -6144,6 +6151,7 @@ impl App {
         record["buses"] = self.bus_status();
         record["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();
         record["controls_help"] = self.controls_help.status();
+        record["pointer_ui"]=self.pointer_status();
         record["source_links"]=self.source_links.status();
         record["shared_bikes"]=self.shared_bikes_status();
         record["cockpit"] = self.cockpit_status();
@@ -6596,6 +6604,7 @@ impl App {
         repeat: bool,
         from_pad: bool,
     ) {
+        self.pointer.invalidate();
         // Source L3 is radio only. Native keyboard R also has an interim reset
         // action, which must not accidentally become a controller action.
         if from_pad
@@ -7648,6 +7657,8 @@ impl App {
         });
         // Settings rows read the owners' readiness; built only while open.
         let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
+        let pointer_panel=self.pointer_panel();
+        let mut pointer_layout=None;
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -7804,21 +7815,21 @@ impl App {
             // Source startmap.ts over the screen: the map picture is drawn by
             // the existing navigation-map pass; these are its words and keys.
             let rows = native_start_place_main::map_rows(&mut self.start.place, &self.navigation_map, self.pause_menu.status().language, self.pad.using_pad());
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.start.screen.is_open() {
             let ready = self.mvp.is_some() && self.started.is_some();
             let rows = self.start.screen.rows(ready);
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
             native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
         } else if self.controls_help.is_open() {
-            gpu.renderer.hud(self.controls_help.rows(),gpu.config.width,gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.controls_help.rows(),gpu.config.width,gpu.config.height);
         } else if self.navigation_map.active() {
-            let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+            let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving);pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.photo.active() {
             let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.photo_error.as_deref());
-            gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.transfer.is_open() {
-            gpu.renderer.hud(self.pad_hints.rows(self.transfer.rows(),self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(self.transfer.rows(),self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.first_person_settings.is_open() {
             let rows = self.first_person_settings.rows(native_first_person_settings::Snapshot {
                 prefs: self.audio_preferences.first_person(),
@@ -7826,7 +7837,7 @@ impl App {
                 last: self.first_person_receipt,
                 reduced_motion: self.reduced_motion,
             });
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.audio_settings.is_open() {
             use native_audio_settings::{Output, Snapshot};
             let output = if self.audio_error.is_some() {
@@ -7845,20 +7856,20 @@ impl App {
                 profile: self.audio_preferences.profile_mode(),
                 last: self.audio_preference_receipt,
             });
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if let Some(snapshot) = settings_now {
             let rows = self.settings_panel.rows(snapshot);
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.saved_games.is_open() {
             let rows = self
                 .saved_games
                 .rows(saved_snapshot, self.launched.elapsed());
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.weather.borrow().open {
-            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.metro_trip.active() {
             match self.metro_trip.rows(self.pause_menu.status().language) {
                 Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
@@ -7975,6 +7986,7 @@ impl App {
             let rows=self.pad_hints.rows(rows,self.pad.using_pad());let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language,self.progress.weather.conditions());let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         }
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_detail();
+        self.pointer.publish(pointer_panel,pointer_layout);
         if let Err(error)=native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),self.camera,0.,inspector_life_size,inspector_detail){self.cycle_error=Some(format!("inspector presentation: {error:#}"));}
         if let Some(view)=&mut self.crowd_visuals && let Err(error)=view.picture_scale(if self.photo.active(){1.35}else{1.}) {
             self.cycle_error=Some(format!("civilian picture scale: {error:#}"));
@@ -8211,6 +8223,7 @@ impl App {
             value["settings"] = self.settings_status();
             value["start_screen"] = self.start_screen_status();
             value["controls_help"] = self.controls_help.status();
+            value["pointer_ui"]=self.pointer_status();
             value["source_links"]=self.source_links.status();
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
@@ -8390,6 +8403,13 @@ impl App {
         command: Command,
         event_loop: &ActiveEventLoop,
     ) -> serde_json::Value {
+        if let Command::Pointer{input}=command{
+            if !self.options.scripted{return serde_json::json!({"error":"pointer harness requires scripted mode"});}
+            let result=self.pointer_input(input,event_loop);
+            let mut value=self.execute_command(Command::Status,event_loop);
+            match result{Ok(consumed)=>value["pointer_consumed"]=consumed.into(),Err(error)=>value["error"]=format!("{error:#}").into()}
+            return value;
+        }
         if self.controls_help.is_open()&&!matches!(command,Command::Status|Command::Metrics|Command::Step{..}|Command::Capture{..}|Command::GpuDestroy|Command::ControlsHelp{..}|Command::PauseMenu{..}|Command::PadStep{..}|Command::Shutdown) {
             return serde_json::json!({"error":"Close controls help first"});
         }
@@ -8753,7 +8773,7 @@ impl App {
             Command::Tram {..}|Command::Bus {..}|Command::Funicular{..}|Command::Ferry{..}|Command::Boat{..}=>unreachable!("handled before ordinary commands"),
             Command::Metro {..} => unreachable!("handled before ordinary commands"),
             Command::Photo {..} |Command::Map{..}|Command::MapPointer{..} => unreachable!("handled before ordinary commands"),
-            Command::PadStep {..} => unreachable!("handled before ordinary commands"),
+            Command::PadStep {..}|Command::Pointer{..} => unreachable!("handled before ordinary commands"),
             Command::Wheel { delta_y } => {
                 if !self.options.scripted { error = Some("wheel harness requires scripted mode".into()); }
                 else if let Err(e) = self.overhead_wheel(delta_y) { error = Some(e.to_string()); }
@@ -9609,6 +9629,7 @@ impl ApplicationHandler<Event> for App {
         }
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.pointer_window(&event,event_loop){return;}
         if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
         match &event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -10825,6 +10846,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         photo_error: None,
         overhead_zoom: Default::default(),
         overhead_zoom_error: None,
+        pointer:Default::default(),
         pad_hints: Default::default(),
         pad_device,
         keyboard_keys: Default::default(),

@@ -29,7 +29,7 @@ mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{HudRejection, HudStatus};
+pub use hud::{HudLayout, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
@@ -932,12 +932,15 @@ impl Renderer {
         self.avatar_visible = visible;
     }
     pub fn hud(&mut self, lines: &[String], width: u32, height: u32) {
-        let Some(hud) = &mut self.hud else {
-            return;
-        };
-        if !matches!(hud.state.update(lines, width, height), Ok(true)) {
-            return;
-        }
+        let _ = self.update_hud(lines,width,height);
+    }
+    pub fn hud_with_layout(&mut self, lines: &[String], width:u32,height:u32)->Option<HudLayout> {
+        self.update_hud(lines,width,height)?;
+        self.hud.as_ref()?.state.layout()
+    }
+    fn update_hud(&mut self,lines:&[String],width:u32,height:u32)->Option<()> {
+        let hud = self.hud.as_mut()?;
+        if !hud.state.update(lines,width,height).ok()? {return Some(());}
         let vertices = hud.state.vertices();
         self.queue
             .write_buffer(&hud.vertices, 0, bytemuck::cast_slice(vertices));
@@ -947,6 +950,7 @@ impl Renderer {
             u.1 += 1;
         }
         hud.count = vertices.len() as u32;
+        Some(())
     }
     /// Logical retained CPU staging/cache/handle bytes, not allocator or driver RSS.
     pub fn retained_hud_cpu_bytes(&self) -> usize {
@@ -955,6 +959,8 @@ impl Renderer {
                 + h.state.retained_bytes()
         })
     }
+    pub fn hud_lines(&self)->Option<&[String]>{self.hud.as_ref().and_then(|h|h.state.lines())}
+    pub fn hud_layout(&self)->Option<HudLayout>{self.hud.as_ref().and_then(|h|h.state.layout())}
     pub fn hud_status(&self) -> Option<HudStatus> {
         self.hud.as_ref().map(|h| h.state.status())
     }

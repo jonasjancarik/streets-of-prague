@@ -359,6 +359,27 @@ impl Screen {
     pub fn notice(&self) -> Notice {
         self.notice
     }
+    /// Shortcuts are hit only on the exact footer written by this panel.
+    pub fn pointer_footer(&self,row:usize)->Option<&str>{
+        (self.open&&self.phase==Phase::Choosing&&self.cache.is_some()&&(row==ROWS-2||row==ROWS-1)).then(||self.lines[row].as_str())
+    }
+    pub fn pointer_identity(&self,item:usize)->Option<u64>{
+        if self.picker.is_open(){return (item<=character::COUNT+1).then_some(64+item as u64);}
+        let (items,n)=self.items_visible();(item<n).then(||items[item] as u64)
+    }
+    pub fn pointer_item(&self,row:usize)->Option<usize>{
+        if !self.open||self.phase!=Phase::Choosing||self.cache.is_none(){return None;}
+        if self.picker.is_open(){return row.checked_sub(3).filter(|i|*i<=character::COUNT+1);}
+        row.checked_sub(ITEM_ROW).filter(|i|*i<self.items_visible().1)
+    }
+    pub fn pointer_focus(&mut self,item:usize)->bool{
+        if !self.open||self.phase!=Phase::Choosing{return false;}
+        if self.picker.is_open(){
+            let changed=self.picker.pointer_focus(item);if changed{self.touch();}return changed;
+        }
+        if item>=self.items_visible().1||usize::from(self.selected)==item{return false;}
+        self.selected=item as u8;self.touch();true
+    }
     pub fn revision(&self) -> u64 {
         self.revision
     }

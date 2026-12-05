@@ -122,6 +122,17 @@ impl Panel {
         self.selected = 0;
         self.cache = None;
     }
+    /// Shortcuts are hit only on the exact footer written by this panel.
+    pub fn pointer_footer(&self,row:usize)->Option<&str>{
+        (self.open&&self.cache.is_some()&&(row==9)).then(||self.lines[row].as_str())
+    }
+    pub fn pointer_item(&self,row:usize)->Option<usize>{
+        (self.open&&self.cache.is_some()).then_some(row.checked_sub(3)?).filter(|i|*i<usize::from(ITEMS))
+    }
+    pub fn pointer_focus(&mut self,item:usize)->bool{
+        if !self.open||item>=usize::from(ITEMS)||usize::from(self.selected)==item{return false;}
+        self.selected=item as u8; self.cache=None; true
+    }
     pub fn input(&mut self, key: Key, prefs: &FirstPersonPrefs) -> Action {
         if !self.open {
             return Action::Ignored;
@@ -244,6 +255,7 @@ impl Panel {
                 value
             )
             .unwrap();
+            self.lines[i+3].push_str(" [<] [>]");
         }
         // Source select labels (settings.ts) and their cs.ts translations.
         write!(

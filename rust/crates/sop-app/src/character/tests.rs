@@ -333,3 +333,13 @@ mod stored_preference {
         assert_eq!(store.map["character"], "{\"look\":7}");
     }
 }
+
+    #[test]
+    fn pointer_preview_preserves_source_armed_choice_and_cancel(){
+        let mut p=Picker::default();p.open(None);
+        assert!(p.pointer_focus(4));assert_eq!(p.picked(),None);assert_eq!(p.shown(),Some(3));
+        assert_eq!(p.input(Key::Activate),Outcome::Consumed);assert_eq!(p.picked(),Some(3));
+        assert_eq!(p.input(Key::Activate),Outcome::Chose(Some(3)));
+        p.open(Some(3));p.pointer_focus(2);assert_eq!(p.input(Key::Back),Outcome::Closed);
+        assert_eq!(p.picked(),Some(3));assert!(!p.pointer_focus(99));
+    }
