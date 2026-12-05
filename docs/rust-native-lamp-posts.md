@@ -118,3 +118,31 @@ owned Source-save clock-only22:00 input and validates that all other fields
 are unchanged before an ordinary resume; it never injects a runtime pose.
 Main owns its serialized Native run and appearance review;
 this lane has made no new device, audio-output or performance acceptance claim.
+
+
+B378 savedFoot failed the complete8MiB lamp-family gate before physics could
+advance: runtime7,978,680B, whole current/candidate/cold8,402,776B versus8,388,608B.
+The failed receipt1796453419014-31252 remains failed. New World inline fields
+legitimately increase the weak-allocation charge, so none of those bytes or
+actual descriptor/model/map/Scene construction owners are removed from billing.
+
+The actual gather retained duplicate64B matrices in its eleven per-part arrays
+and in the final28,080-matrix bank. Per-part entries now retain only the same-gather
+placed ordinal(u16) and the original f64 model/deck ground (16B total). The pool's
+placed height may differ from the model's, so the real ground is explicitly kept.
+Once the Source gather is complete, the unchanged final matrix bank is generated
+in exactly the same part and placed order, with the same f64 trigonometry and f32
+casts. Source capacities20/4000, all rows/models, banner matrix offsets, lights,
+RNG, down predicates and independent dynamic bodies stay unchanged. Old parts
+and placed rows clear together; ordinals are checked before use and MAX_NEAR5600
+fits u16. No extra production allocation or per-frame queue work is introduced.
+
+Exact capacity saving is28,080*(64-16)=1,347,840B. Applied to the captured layout,
+runtime is6,630,840B and whole family7,054,936B; this is a derived representation
+invoice, not a new device/performance qualification. The existing actual Home
+lamp preparation now compares every final matrix byte/count/order to the old
+materialized recipe under cfg(test), including unchanged source/banner bounds.
+A focused whole-family case uses the actual current World/descriptor/Scene
+layout and complete cold construction formula, preserving every8MiB guard.
+Lane Rust parsing/whitespace passes; Root executes those cases and the affected
+ordinary savedFoot startup. No cap, content or support readiness waiver is made.

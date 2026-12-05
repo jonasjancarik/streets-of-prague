@@ -196,6 +196,11 @@ struct Placed {
     known: bool,
     high: bool,
 }
+/// Same-gather identity; pool/light height deliberately stays separate from
+/// Source's model/deck ground. Matrices are materialized only in the final bank.
+#[derive(Clone,Copy)]
+struct PartRow{placed:u16,ground:f64}
+const _:()=assert!(size_of::<PartRow>()==16&&MAX_NEAR<=u16::MAX as usize);
 pub trait Environment {
     #[cfg(feature="rapier-physics")]
     fn post_owner(&self,_p:[f64;2])->Result<(sop_world::streaming::Ticket,Arc<sop_world::bounded::World>,[u8;32])>{anyhow::bail!("lamp post actual terrain World owner pending")}
@@ -243,7 +248,7 @@ pub struct State {
     position_serial: u64,
     positions_initialized: bool,
     placed: Vec<Placed>,
-    parts: [Vec<Model>; 11],
+    parts: [Vec<PartRow>; 11],
     pub models: Vec<Model>,
     pub pools: Vec<Pool>,
     pub glows: Vec<Glow>,
@@ -365,7 +370,7 @@ impl State {
         })
     }
     pub fn new() -> Result<Self> {
-        let mut parts: [Vec<Model>; 11] = std::array::from_fn(|_| Vec::new());
+        let mut parts: [Vec<PartRow>; 11] = std::array::from_fn(|_| Vec::new());
         for (i, p) in parts.iter_mut().enumerate() {
             *p = reserve(if sop_world::models::street_lamps::CLOSE_PARTS[i] {
                 20
@@ -420,7 +425,8 @@ impl State {
             + s.positions.capacity() * size_of::<Position>()
             + s.rail_heights.capacity() * size_of::<(u32, Option<Option<f64>>)>()
             + s.placed.capacity() * size_of::<Placed>()
-            + (s.models.capacity() + s.parts.iter().map(Vec::capacity).sum::<usize>()) * 64
+            + s.models.capacity() * size_of::<Model>()
+            + s.parts.iter().map(Vec::capacity).sum::<usize>() * size_of::<PartRow>()
             + s.pools.capacity() * 48
             + s.glows.capacity() * 32;
         ensure!(
@@ -665,6 +671,9 @@ impl State {
             )?;
             self.generated
                 .merge_near(&mut self.near, view.point, view.radius * 1.25 + 40.);
+            // Existing actual Source tests compare the old materialized bank
+            // bit-for-bit. Production retains only the compact ordinal recipe.
+            #[cfg(test)] let mut reference:[Vec<Model>;11]=std::array::from_fn(|_|Vec::new());
             let mut work = 0;
             let mut pending = 0;
             let mut close = 0;
@@ -779,7 +788,8 @@ impl State {
                         "lamp Source model cap"
                     );
                     let local=self.parts[part].len()as u32;
-                    self.parts[part].push(matrix(placed));
+                    #[cfg(test)] reference[part].push(matrix(placed));
+                    self.parts[part].push(PartRow{placed:u16::try_from(self.placed.len()-1).context("lamp same-gather placed ordinal")?,ground:placed.z});
                     if m==0&&let Some(design)=sop_world::models::lamp_banners::at(row.point[0],row.point[1]){ensure!(self.banners.len()<sop_world::models::lamp_banners::CAPACITY,"complete Source banner capacity");self.banners.push(sop_world::models::lamp_banners::Banner{matrix:local,design,part:part as u8});}
                     close += usize::from(detailed);
                     let c = colour(&source.models, *row);
@@ -807,7 +817,18 @@ impl State {
             let mut offsets=[0u32;11];let mut first=0;for(i,part)in self.parts.iter().enumerate(){offsets[i]=first;first+=part.len()as u32;}for row in &mut self.banners{row.matrix+=offsets[row.part as usize];}
             for (p, n) in self.parts.iter().zip(&mut self.counts) {
                 *n = p.len() as u32;
-                self.models.extend_from_slice(p);
+                for row in p{
+                    let placed=*self.placed.get(usize::from(row.placed)).context("lamp part current placed ordinal")?;
+                    self.models.push(matrix(Placed{z:row.ground,..placed}));
+                }
+            }
+            #[cfg(test)] {
+                let expected:Vec<_>=reference.iter().flatten().copied().collect();
+                assert_eq!(bytemuck::cast_slice::<Model,u8>(&self.models),bytemuck::cast_slice::<Model,u8>(&expected),"complete Source part/pose/order changed");
+                let mut offset=0usize;
+                for(i,part)in reference.iter().enumerate(){assert_eq!(self.counts[i]as usize,part.len());offset+=part.len();}
+                assert_eq!(offset,self.models.len());
+                assert!(self.banners.iter().all(|b|b.matrix<self.models.len()as u32));
             }
             self.status.parapet_rows = source.survey.relocated;
             self.status.parapet_ready = self
