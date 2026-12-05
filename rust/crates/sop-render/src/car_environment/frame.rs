@@ -198,6 +198,8 @@ pub struct AreaStats {
     pub kinds: [usize; 7],
 }
 impl AreaCache {
+    /// No allocation before a host can fund the real Source cache.
+    pub fn deferred()->Self{Self{entries:Vec::new(),limit:0,frame:0,looked_up:0,reused:0}}
     pub fn new() -> Result<Self> {
         let mut entries = Vec::new();
         entries.try_reserve_exact(AREA_CAPACITY)?;
@@ -251,6 +253,7 @@ impl AreaCache {
     /// `areaOf(c)`: the kept kind while the body is within 25 m (Manhattan)
     /// of where it was looked up, else `look(x, y)` and keep that.
     pub fn area(&mut self, key: u64, x: f64, y: f64, look: impl FnOnce(f64, f64) -> u8) -> Result<u8> {
+        ensure!(self.limit>0&&self.entries.capacity()>=self.limit,"Source car area cache not funded");
         ensure!(x.is_finite() && y.is_finite(), "car area position");
         let frame = self.frame;
         match self.entries.binary_search_by_key(&key, |e| e.key) {

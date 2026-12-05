@@ -3,6 +3,22 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {pursuit} from './rust-driving-controls.mjs';
+// Actual shared Source atlas and accepted area word, no new world lookup.
+export function carEnvironment(state){
+ if(!state.source_materials?.requested||state.source_materials.actor_contract!=='detailed')return null;
+ const e=state.car_environment,r=e?.renderer;assert(r?.strips_loaded&&r.shared_with_displays&&r.staged,'actual shared car strips/frame absent');
+ assert.equal(r.texture_bytes,4893340);assert.equal(r.buffer_bytes,16);assert.equal(r.control[0],1);
+ assert.equal(r.control[1],String(state.game.view).toLowerCase()==='overhead'?0:1);
+ const conditions=state.progress.weather.conditions;
+ assert(Math.abs(r.control[2]-conditions.wet)<1e-6&&Math.abs(r.control[3]-conditions.cover)<1e-6,'car environment did not hear actual weather');
+ const areas=e.foreground?.areas??e.traffic;assert(areas&&areas.centre&&areas.districts_file!=='loading','actual map area reader not acknowledged');
+ const owned=state.streaming.physics?.owned;
+ const word=owned?.id?owned.source_area:state.source_materials.detailed.source_area;
+ assert(Array.isArray(word)&&word.length===2&&Number.isInteger(word[0])&&word[0]>=0&&word[0]<256&&Number.isInteger(word[1])&&word[1]>=0&&word[1]<7,'accepted body area word absent');
+ if(areas.districts_file==='absent'&&!areas.error)assert([4,6].includes(word[1]),'authentic absent districts require river/country, not strip0');
+ assert(areas.areas.kinds[word[1]]>0,'accepted pose area missing from the same picture classifier');
+ return {word,original:areas.original_hatch,control:r.control,texture_bytes:r.texture_bytes,foreground_cpu:e.foreground?.cpu_bytes??0};
+}
 // Minimap + Source CPU ledger on every observed frame of the actual route:
 // storage within its paid loans, the ledger closed by named owners, the
 // accepted map shown, and each resource deferral attributed to a job loan.
@@ -108,6 +124,7 @@ export async function observeSourceWorld(page,out,record){
 
  if(state.source_materials.requested){
   assert(state.source_materials.ready,'Source HDR target not current');
+  carEnvironment(state);
   assert(state.source_materials.draws.world_draws>0,'actual Source world not drawn through HDR');
   if(state.source_materials.actor_contract==='detailed'){assert(state.source_materials.detailed_gpu_ready&&state.source_materials.detailed.pose_ready,'actual detailed Source actor bank not ready');assert(state.source_materials.detailed.registration>=100000&&state.source_materials.detailed.registration<=999999,'formed Source registration lost');}
   assert(state.streaming.material_gpu_charge>0,'Source material owner missing its prepaid GPU invoice');
@@ -155,6 +172,18 @@ export async function observeSourceWorld(page,out,record){
  for(const field of ['at','area','v','clock','money','health','heat','car','jobs','rep','weather','street'])assert.deepEqual(after[field],before[field],'Source streamed save changed '+field);
  await page.evaluate(()=>__rust.view('third'));await page.evaluate(()=>__rust.step(1));
  await page.screenshot({path:join(out,'source-north-boundary-third.png')});
+ if(state.source_materials.actor_contract==='detailed'){
+  const before=await page.evaluate(()=>__rust.status()),wasPaused=before.game.paused;
+  await page.evaluate(()=>__rust.pause(true));
+  for(const view of ['eye','third','overhead']){
+   const picture=record('source-car-environment-'+view,await page.evaluate(v=>{__rust.view(v);return __rust.step(1);},view));carEnvironment(picture);
+   assert.equal(picture.progress.clock,before.progress.clock,'car environment view advanced clock');
+   assert.equal(picture.game.car.x,before.game.car.x);assert.equal(picture.game.car.y,before.game.car.y);
+   await page.screenshot({path:join(out,'source-car-environment-'+view+'.png')});
+  }
+  await page.evaluate(p=>{__rust.view('third');__rust.pause(p);},wasPaused);
+ }
+
  const {audit,...minimap_lifecycle}=life;
  return {source_ground_route:true,ordinary_boundary:'2_1 -> 2_2',bus_route_2_3:{tiles:leg.tiles,waits:leg.waits,fixed_steps:leg.fixed_steps,job_preemptions:state.streaming.job_preemptions,upload_preemptions:state.streaming.upload_preemptions,page_queue_window:state.streaming.page_queue_window},fixed_steps:state.fixed_steps-first.fixed_steps,retained:state.streaming,cpu_ledger:state.cpu_ledger,minimap_lifecycle,minimap:state.minimap?.picture?.state,full_native_parity:false,device_appearance_review_required:true};
 }

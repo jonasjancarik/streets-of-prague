@@ -20,12 +20,16 @@ use sop_world::{
 use std::mem::size_of;
 pub(crate) struct Pictures {
     pub areas: crate::native_car_environment::CarAreas,
+    area_map:std::sync::Weak<sop_world::MapIndex>,
     near: Vec<near_city_cars::Instance>,
     drivers: Vec<DriverInstance>,
     pub doors: Vec<sop_app::road_motion::DoorShut>,
     _credit: TemporaryCpu,
 }
 impl Pictures {
+    pub fn areas_for(&mut self,index:&std::sync::Arc<sop_world::MapIndex>)->Result<&mut crate::native_car_environment::CarAreas>{
+        ensure!(std::sync::Weak::ptr_eq(&self.area_map,&std::sync::Arc::downgrade(index)),"actual Traffic car areas map owner changed");Ok(&mut self.areas)
+    }
     pub fn reset_scene(&mut self) {
         self.areas.reset_scene();
         self.near.clear();
@@ -64,6 +68,7 @@ impl Pictures {
         publish
             .send(result)
             .map_err(|_| anyhow::anyhow!("actual district ownership publication"))?;
+        drop(publish);
         areas.begin();
         let bytes = size_of::<Self>()
             + areas.retained_bytes()
@@ -81,7 +86,7 @@ impl Pictures {
         let mut doors = Vec::new();
         doors.try_reserve_exact(1025)?;
         Ok(Self {
-            areas,
+            areas,area_map:std::sync::Arc::downgrade(index),
             near,
             drivers,
             doors,

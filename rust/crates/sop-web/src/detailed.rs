@@ -84,6 +84,10 @@ impl State {
     }
     #[allow(clippy::too_many_arguments,reason="Actual same-frame source foreground and owned seat inputs")]
     pub fn update_with_owner(&mut self,mvp:&Mvp,game:&Game,ground:&impl Ground,camera:Camera,dt:f64,night:bool,owned:Option<(&crate::van::Owner,&crate::van::Assets)>)->Result<()> {
+        self.update_with_areas(mvp,game,ground,camera,dt,night,owned,&mut|_,_,lamps|Ok(lamps))
+    }
+    #[allow(clippy::too_many_arguments,reason="Same Source pose/controller and accepted per-body area classifier")]
+    pub fn update_with_areas(&mut self,mvp:&Mvp,game:&Game,ground:&impl Ground,camera:Camera,dt:f64,night:bool,owned:Option<(&crate::van::Owner,&crate::van::Assets)>,area:&mut impl FnMut(u64,[f64;2],u32)->Result<u32>)->Result<()> {
         let bodies=owned.map(|(owner,_)|owner.body_frame(game,ground,night)).transpose()?;
         let frame=bodies.as_ref().map_or_else(||sop_core::presentation::try_extract(game,ground).map_err(|e|anyhow::anyhow!("detailed foreground support: {e:?}")),|b|Ok(b.frame))?;
         let mounted=bodies.as_ref().and_then(|b|b.cycle);
@@ -107,6 +111,7 @@ impl State {
         }else{self.motion.update([car.x,car.y],car.h,car.steer,car.travel)?};
         self.external=car.external_motion.map(|e|sop_render::hatch::ExternalWheels::from_readback(
             e.wheel_rotation.map(|r|r-self.motion.external_offset().unwrap_or(0.)),car.travel,e.wheel_steering)).transpose()?;
+        let lamps=area(crate::native_car_environment::ORIGINAL_HATCH,[car.x,car.y],lamps)?;
         self.pose = Some(HatchPose::new(
             frame.actors[1].transform.render_matrix(),
             HatchAppearance::from_hex(owned.and_then(|(o,_)|o.player.original_paint()).unwrap_or(&mvp.car_paint), lamps)?,
@@ -223,6 +228,6 @@ impl State {
     }
     pub fn status(&self) -> serde_json::Value {
         let s = self.controller.state();
-        serde_json::json!({"character":self.character,"registration":self.motion.registration(),"phase":s.phase,"phone":s.phone_visible,"pose_ready":self.pose.is_some(),"idle_draws":self.idle.draws()})
+        serde_json::json!({"character":self.character,"registration":self.motion.registration(),"phase":s.phase,"phone":s.phone_visible,"pose_ready":self.pose.is_some(),"source_area":self.pose.map(|p|sop_render::car_environment::frame::unpack_area(p.paint[3]as u32)),"idle_draws":self.idle.draws()})
     }
 }

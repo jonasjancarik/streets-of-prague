@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {bloomBytes,blurShare} from './rust-post-check.mjs';
+import {carEnvironment} from './rust-browser-source-world-check.mjs';
 const STORED=['playerView','motionBlur','minimap','crashSlowMo','firstPersonOptions','graphics','graphicsCustom','reflections','water'];
 const LEVEL={auto:'Auto (high)',ultra:'Ultra',high:'High',medium:'Medium',low:'Low',lowest:'Lowest',custom:'Custom'};
 const WET={none:'No reflections',lights:'Lights reflect',mirror:'Full mirror (demanding)'};
@@ -269,6 +270,7 @@ async function reloadAndRecover(page,out,record,minimap,values){
  if(minimap){st=await page.evaluate(()=>__rust.step(30));assert(st.minimap.enabled&&st.minimap.picture.render.visible,'stored minimap not drawn after reload');}
  const post=st.post?.ready?{glow:st.post.glow,target:st.post.target_texture_bytes,custom:await page.evaluate(()=>localStorage.getItem('graphicsCustom')),ambient:st.post.ambient_ready,level:st.post.ambient_level,motion:st.post.motion_blur_supported,stored_motion:await page.evaluate(()=>localStorage.getItem('motionBlur'))}:null;
  if(post){assert.equal(post.target,bloomBytes(st.width,st.height)+(post.ambient?Math.max(1,Math.round(st.width*.5))*Math.max(1,Math.round(st.height*.5)):0));assert.equal(st.post.renderer.motion_blur,!!st.post.motion_blur_supported);if(post.ambient)assert(st.post.renderer.ambient);else assert.equal(st.post.renderer.ambient,null);}
+ const environment=carEnvironment(st);
  const backend=st.backend,generation=st.graphics.generation;
  await page.evaluate(()=>__rust.pause(true));
  await page.evaluate(()=>__rust.destroyDevice());
@@ -276,6 +278,7 @@ async function reloadAndRecover(page,out,record,minimap,values){
  await page.evaluate(async()=>await __rust.recoverGraphics());
  st=record('settings-recovered',await page.evaluate(()=>__rust.step(1)));
  assert(st.graphics.ready&&st.graphics.generation===generation+1);
+ if(environment){const next=carEnvironment(st);assert.deepEqual(next.word,environment.word,'accepted car area lost on GPU recovery');assert.deepEqual(next.control,environment.control);assert.equal(next.foreground_cpu,environment.foreground_cpu);}
  assert.equal(st.camera.fov,values.fov,'Field of view lost on device recovery');
  if(post){assert(st.post.ready);assert.equal(st.post.ambient_ready,post.ambient);assert.equal(st.post.ambient_level,post.level);assert.equal(st.source_materials.draws.post_ambient,Number(post.level>0));assert.equal(st.post.motion_blur_supported,post.motion);assert.equal(await page.evaluate(()=>localStorage.getItem('motionBlur')),post.stored_motion);assert.equal(st.post.glow,post.glow);assert.equal(st.post.target_texture_bytes,post.target);
   assert.equal(st.source_materials.draws.post_output,Number(post.glow||post.level>0));assert.equal(st.source_materials.draws.post_passes,(post.glow?12:0)+(post.level>0?1:0));

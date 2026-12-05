@@ -8,6 +8,7 @@ use sop_world::{AssetSource,models::{avatar::{AvatarDriverSeats,AvatarSeat},bus_
 use std::{mem::size_of,sync::Arc};
 pub(super) struct Family{models:Arc<PreparedBuses>,_retained:TemporaryCpu}
 pub(super) struct Picture{rows:[Option<Instance>;3],kind:usize,model:glam::DMat4,dents:Dents,cockpit:Option<CityActorId>}
+impl Picture{pub(super) fn packed_lamps(&self)->Option<u32>{self.rows[0].map(|r|r.lamps)}}
 impl Family{
     pub async fn prepare(cache:&Cache<PreparedTile>,source:&impl AssetSource,request:Request)->Result<Option<Self>>{
         if !matches!(request,Request::Bus|Request::Minibus){return Ok(None);}
@@ -48,10 +49,13 @@ impl Family{
     /// `cockpit`: the host's in-cab eye is this frame's camera for this body
     /// (shared restored picture then omits its own glass; no donor is drawn).
     #[allow(clippy::too_many_arguments,reason="Actual saved source body/full-ID/role and existing camera/detail sample")]
-    pub fn picture(&self,id:CityActorId,car:&Car,pose:Transform,controlled:bool,camera:Camera,street:bool,night:bool,cockpit:Option<CityActorId>)->Result<Picture>{
+    pub fn picture(&self,id:CityActorId,car:&Car,pose:Transform,controlled:bool,camera:Camera,street:bool,night:bool,cockpit:Option<CityActorId>,area:&mut impl FnMut(u64,[f64;2],u32)->Result<u32>)->Result<Picture>{
         let class=car.four_wheel().context("actual bus chassis")?.class;
         ensure!(cockpit.is_none_or(|c|c==id&&controlled),"bus cockpit requires the controlled same body");
-        let rows=bus_service::restored_picture(bus_service::RestoredInput{id,car,pose,controlled,driver:false,camera,detail:street,reach:30.,night,cockpit})?;
+        let mut rows=bus_service::restored_picture(bus_service::RestoredInput{id,car,pose,controlled,driver:false,camera,detail:street,reach:30.,night,cockpit})?;
+        let body=rows[0].context("actual bus Source area body")?;
+        let lamps=area(id.encoded(),[car.x,car.y],body.lamps)?;
+        for row in rows.iter_mut().flatten(){row.lamps=lamps;}
         Ok(Picture{rows,kind:self.kind(class)?,model:pose.render_matrix_f64(),dents:Dents::from_car(car),cockpit})
     }
     pub fn publish(&self,r:&mut Renderer,p:&Picture)->Result<()>{
