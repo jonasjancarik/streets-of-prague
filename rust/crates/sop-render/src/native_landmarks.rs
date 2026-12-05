@@ -579,6 +579,7 @@ impl crate::Renderer {
             .as_ref()
             .context("landmark pipeline absent")?;
         kit.check(self)?;
+        let windows = self.native_windows.as_ref().context("landmark Source roof weather owner absent")?;
         let model = &source.model;
         ensure!(
             source.tile == ticket.tile && model.owns(&world.index) && model.atlases_ready(),
@@ -662,6 +663,10 @@ impl crate::Renderer {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: style.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: windows.roof_weather.as_entire_binding(),
                     },
                 ],
             });
