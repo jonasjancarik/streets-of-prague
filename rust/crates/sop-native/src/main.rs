@@ -44,6 +44,8 @@ mod native_physics_main;
 mod native_physics_host;
 #[cfg(feature="rapier-physics")]
 mod native_r2_host;
+#[cfg(feature="rapier-physics")]
+mod native_rigid_person_effects;
 mod native_sealed_placement;
 #[cfg(feature="rapier-physics")]
 mod native_r2_police;
@@ -267,6 +269,7 @@ mod native_ferry_camera;
 mod native_funicular_passenger;
 mod native_stream_wires;
 mod native_traffic;
+mod native_traffic_take;
 mod native_traffic_take_main;
 mod native_traffic_audio;
 mod native_tram;

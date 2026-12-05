@@ -125,7 +125,7 @@ impl CarAreas {
         let Some(memory)=cache.reserve_temporary_cpu(AreaCache::capacity_bytes(count)+64)else{return Ok(false);};
         self.cache.reserve_capacity(count)?;self.parking_memory=Some(memory);Ok(true)
     }
-    pub fn reset_scene(&mut self){self.cache.reset_scene();}
+    pub fn reset_scene(&mut self){self.cache.reset_scene();self.stage_error=None;}
     pub fn begin(&mut self) {
         self.poll();
         self.cache.begin();

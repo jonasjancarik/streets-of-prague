@@ -240,6 +240,10 @@ pub struct ReadyGroundBags {
     empty: wgpu::BindGroup,
     frame: Frame,
 }
+pub const CPU_CAPACITY_BYTES:usize=size_of::<ReadyGroundBags>()+MAX_INSTANCES*(8+size_of::<Tagged>()+size_of::<[[f32;4];4]>());
+pub fn source_gpu_bytes(source:&PreparedParts)->usize{
+    (0..8).map(|slot|{let mesh=source.bag_picture(COLOURS[slot%4],if slot<4{BagPose::Ground}else{BagPose::Foot});mesh.vertices().len()*40+mesh.indices().len()*4}).sum::<usize>()+(MAX_INSTANCES+1)*64
+}
 impl ReadyGroundBags {
     pub fn owns(&self, s: &PreparedParts) -> bool {
         std::ptr::eq(

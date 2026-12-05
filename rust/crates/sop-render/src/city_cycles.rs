@@ -507,6 +507,12 @@ pub struct ReadyCityCycles {
     _empty_layout: wgpu::BindGroupLayout,
     frame: Frame,
 }
+/// Exact retained typed vector/handle ceiling for the existing ridden bank.
+/// Source Arcs are charged once by the prepared-asset owner.
+pub const RIDDEN_CPU_CAPACITY_BYTES:usize=size_of::<ReadyCityCycles>()+MAX_INSTANCES*8+(MAX_INSTANCES+2*RIDDEN_CAPACITY)*(size_of::<Tagged>()+size_of::<Packed>())+MAX_INSTANCES*4*size_of::<Packed>()+DRAW_KEYS*size_of::<Mesh>();
+pub fn ridden_gpu_bytes(source:&PreparedCycles,parts:&PreparedParts)->usize{
+    source.meshes().iter().chain(source.parcel_meshes()).map(|m|4*m.vertices().len()*40+2*m.indices().len()*4).sum::<usize>()+parts.crank_vertices().len()*40+parts.crank_indices().len()*4+(MAX_INSTANCES*5+2*RIDDEN_CAPACITY)*POSE_BYTES
+}
 impl ReadyCityCycles {
     pub fn owns(&self, s: &PreparedCycles) -> bool {
         std::ptr::eq(self.source.meshes(), s.meshes())
