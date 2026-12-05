@@ -358,6 +358,7 @@ mod tests {
             ("NearCars",crate::near_city_cars::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)).unwrap()),
             ("Coupe",crate::formed_coupe::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost).unwrap()),
         ] {
+            if family=="Asphalt"{assert!(source.contains("fn fs_kerb_stone("));assert!(source.contains("fn surface_kerb_height("));}
             let installed=crate::shadow_quality::adapt(source.into(),true).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:#}"));
             let module=wgpu::naga::front::wgsl::parse_str(&installed).unwrap_or_else(|e|panic!("Source Ultra {family}: {}",e.emit_to_string(&installed)));
             wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:?}"));
