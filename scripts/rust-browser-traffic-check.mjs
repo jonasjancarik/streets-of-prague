@@ -10,7 +10,7 @@ import {pathToFileURL} from 'node:url';
 const city=s=>s.streaming?.traffic;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-184],constructorAt=at){
+export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-184],constructorAt=at,driveFrom=null){
  assert(at.length===2&&constructorAt.length===2&&[...at,...constructorAt].every(Number.isFinite));
  const begun=performance.now(),read=(p,cap)=>{const file=process.env.SOP_TEST_UJEZD_DATA&&p.startsWith('public/data/ujezd_now/')?join(process.env.SOP_TEST_UJEZD_DATA,p.slice('public/data/ujezd_now/'.length)):join(root,p);assert(statSync(file).size<=cap);return readFileSync(file);},hash=b=>createHash('sha256').update(b).digest('hex');
  const indexRaw=read('public/data/ujezd_now/index.json',1024*1024),metaRaw=read('public/data/ujezd_now/footfall.json',16384),pngRaw=read('public/data/ujezd_now/footfall.png',8*1024*1024),index=JSON.parse(indexRaw),meta=JSON.parse(metaRaw);
@@ -20,7 +20,7 @@ export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-
  const {PNG}=require(join(dirname(require.resolve('playwright-core/package.json')),'lib/utilsBundle.js')),png=PNG.sync.read(pngRaw);
  assert.deepEqual([png.width,png.height],meta.size);const share=new Float32Array(png.width*png.height);for(let i=0;i<share.length;i++){assert(png.data[4*i]===png.data[4*i+1]&&png.data[4*i+1]===png.data[4*i+2]&&png.data[4*i+3]===255);share[i]=(png.data[4*i]/255)**2;}
  const cache=new Map();function load(p){p=resolve(p);if(cache.has(p))return cache.get(p);const exports={};cache.set(p,exports);const js=ts.transpileModule(readFileSync(p,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(js,{exports,require:n=>n==='./data.ts'?{dataUrl:()=>assert.fail('preflight does not fetch')}:n.startsWith('.')?load(resolve(dirname(p),n)):require(n),Float32Array,Float64Array,Uint32Array,Uint8Array,Math,performance,console},{filename:p});return exports;}
- const {Footfall}=load(join(root,'src/footfall.ts')),{WalkGraph,DriveGraph}=load(join(root,'src/network.ts')),field=new Footfall(share,png.width,png.height,meta.box,meta.cell);field.beyond=()=>0;
+ const {Footfall}=load(join(root,'src/footfall.ts')),{WalkGraph,DriveGraph,Route}=load(join(root,'src/network.ts')),field=new Footfall(share,png.width,png.height,meta.box,meta.cell);field.beyond=()=>0;
  const source=readFileSync(join(root,'src/tiles.ts'),'utf8'),method=source.slice(source.indexOf('  around(x: number'),source.indexOf('  // Shared by rendering and the parking halo.'));
  assert(method.startsWith('  around('));const js=ts.transpileModule('export class Around {'+method+'}',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,exports={};vm.runInNewContext(js,{exports,Math});
  const around=new exports.Around();Object.assign(around,{T:index.tile,ox:index.origin[0],oy:index.origin[1],has:(i,j)=>index.tiles.some(t=>t[0]===i&&t[1]===j)});
@@ -30,9 +30,22 @@ export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-
  const main=readFileSync(join(root,'src/main.ts'),'utf8'),stockAt=main.indexOf('  const streetNear ='),stockEnd=main.indexOf('\n  };',stockAt);assert(stockAt>=0&&stockEnd>stockAt);
  const stockJs=ts.transpileModule(main.slice(stockAt,stockEnd+5)+';exports.streetNear=streetNear;',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,stockExports={};vm.runInNewContext(stockJs,{drive,Math,exports:stockExports});
  const selected=stockExports.streetNear(...constructorAt),q=selected.q,side=(selected.edge.kerb?.[0]??selected.edge.width/2)+1.2;
+ let driveRoute=null;
+ if(driveFrom){
+  // One bounded actual-map approach query; Source Route makes every junction.
+  // The target is the already-qualified westbound Vitezna continuation below.
+  const pick=(at,h)=>{let best=null;for(const e of drive.edges){if(e.width<3.5)continue;for(let station=0;station<=e.path.length;station+=3){const q=e.path.at(station),angle=Math.abs(Math.atan2(Math.sin(q.ang-h),Math.cos(q.ang-h)));if(angle>.7)continue;const d=Math.hypot(q.x-at[0],q.y-at[1]);if(!best||d<best.distance)best={edge:e,station,distance:d};}}assert(best&&best.distance<15,'actual Source route endpoint has no matching lane');return best;};
+  const first=pick(driveFrom,driveFrom[2]),goal=pick([-17.2,-30.8],Math.PI),queue=[first.edge],previous=new Map([[first.edge,null]]);
+  for(let i=0;i<queue.length&&!previous.has(goal.edge);i++){assert(i<drive.edges.length);const e=queue[i];for(const next of drive.out.get(e.v)||[]){if(next===e.twin||next.width<3.5||previous.has(next))continue;previous.set(next,e);queue.push(next);}}
+  assert(previous.has(goal.edge),'real accepted Source graph cannot connect current stock lane to Vitezna');
+  const plan=[];for(let e=goal.edge;e;e=previous.get(e))plan.push(e);plan.reverse();assert.equal(plan[0],first.edge);
+  const route=new Route(drive,first.edge,first.station,()=>.5);route.follow(plan.slice(1));const points=[];let metres=0,done=false;
+  for(let i=0;i<4000;i++){if(route.leg.edge===goal.edge&&route.s>=goal.station){const p=route.leg.path.at(route.s);points.push([p.x,p.y]);done=true;break;}const to=route.to(goal.edge,goal.station),step=Number.isFinite(to)?Math.min(3,Math.max(0,to)):3;assert(step>0);const p=route.advance(step);points.push([p.x,p.y]);metres+=step;assert(!route.ended,'Source route ended before its genuine endpoint');}
+  assert(done&&points.length>1&&metres>90);driveRoute={source:'actual_Source_DriveGraph_Route',from:driveFrom,edges:plan.map(e=>({id:e.id,name:e.name,oneway:e.oneway,width:e.width})),points,metres,work:previous.size};
+ }
  const graph=new WalkGraph(),edges=rows.flatMap(r=>graph.add(r.tile.walk)),draw=edges.reduce((sum,e)=>{const p=e.pts[e.pts.length>>1];if(Math.hypot(p[0]-at[0],p[1]-at[1])>=330)return sum;return sum+e.path.length*field.pull(e);},0),wanted=Math.round(Math.min(1200,40+draw));
  assert(Number.isFinite(draw)&&wanted>=40&&wanted<=1200&&keys.length<=25);assert.equal(new Footfall(null).at(...at),.036);
- return{profile:'actual_ujezd_Source_people_input',at,constructed_room:2400,maximum_usual:1200,wanted,draw,walk_occurrences:edges.length,constructor_edges:constructorGraph.edges.length,constructor_at:constructorAt,constructor_rows:constructorRows.map(r=>({key:r.key,sha256:r.sha256})),startup_street:{edge:selected.edge.id,pose:[q.x+Math.sin(q.ang)*(side-2.3),q.y-Math.cos(q.ang)*(side-2.3),q.ang],foot_target:[q.x+Math.sin(q.ang)*side,q.y-Math.cos(q.ang)*side]},metadata_rows:rows.map(({key,sha256,tile})=>({key,sha256,walk:tile.walk.length})),footfall:{meta_sha256:hash(metaRaw),png_sha256:hash(pngRaw),size:meta.size,pixels:share.length},source_sha256:Object.fromEntries(['src/footfall.ts','src/tiles.ts','src/network.ts','src/main.ts'].map(p=>[p,hash(readFileSync(join(root,p),'utf8').replaceAll('\r\n','\n'))])),cpu_ms:performance.now()-begun};
+ return{drive_route:driveRoute,profile:'actual_ujezd_Source_people_input',at,constructed_room:2400,maximum_usual:1200,wanted,draw,walk_occurrences:edges.length,constructor_edges:constructorGraph.edges.length,constructor_at:constructorAt,constructor_rows:constructorRows.map(r=>({key:r.key,sha256:r.sha256})),startup_street:{edge:selected.edge.id,pose:[q.x+Math.sin(q.ang)*(side-2.3),q.y-Math.cos(q.ang)*(side-2.3),q.ang],foot_target:[q.x+Math.sin(q.ang)*side,q.y-Math.cos(q.ang)*side]},metadata_rows:rows.map(({key,sha256,tile})=>({key,sha256,walk:tile.walk.length})),footfall:{meta_sha256:hash(metaRaw),png_sha256:hash(pngRaw),size:meta.size,pixels:share.length},source_sha256:Object.fromEntries(['src/footfall.ts','src/tiles.ts','src/network.ts','src/main.ts'].map(p=>[p,hash(readFileSync(join(root,p),'utf8').replaceAll('\r\n','\n'))])),cpu_ms:performance.now()-begun};
 }
 async function advance(page,n,input={}){const s=await page.evaluate(({n,input})=>__rust.step(n,input),{n,input});await wait(12);return s;}
 // Return along the ordinary just-traversed start approach; the endpoint is
