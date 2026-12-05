@@ -6,6 +6,7 @@ pub mod built_up;
 pub mod utility_covers;
 pub mod sports_ground;
 pub mod sheds;
+pub mod traffic_signs;
 pub mod road_markings;
 pub mod ambience_spatial;
 pub mod asset_hash;

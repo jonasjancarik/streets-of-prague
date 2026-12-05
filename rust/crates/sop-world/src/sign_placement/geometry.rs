@@ -215,6 +215,35 @@ impl Packet {
         &self.inputs
     }
 }
+/// Consuming handoff from the genuine committed factory only. Manual recorded
+/// packets have no conversion. Global source/graph snapshots drop here after
+/// the host has made its authenticated immutable receipt and UV mapping.
+pub(crate) struct LiveParts {
+    pub worker: PreparedWorker,
+    pub traffic: Option<MeshArrays>,
+    pub directions: Option<MeshArrays>,
+}
+impl LiveParts {
+    pub fn retained_bytes(&self)->usize {
+        std::mem::size_of::<Self>()-std::mem::size_of::<PreparedWorker>()+self.worker.retained_bytes()
+            +[self.traffic.as_ref(),self.directions.as_ref()].into_iter().flatten().map(MeshArrays::retained_bytes).sum::<usize>()
+    }
+    pub fn remap_traffic_uv(&mut self,art:&crate::models::road_signs::Map,mapping:&[u32])->anyhow::Result<()> {
+        if let Some(mesh)=&mut self.traffic {for uv in &mut mesh.uv {*uv=art.remap_uv(*uv,mapping)?;}}
+        Ok(())
+    }
+}
+impl MeshArrays {
+    pub fn retained_bytes(&self)->usize {
+        std::mem::size_of::<Self>()+self.position.capacity()*12+self.normal.capacity()*12+self.uv.capacity()*8+self.color.capacity()*12+self.posts.capacity()*16+self.post_parts.capacity()*4+self.ranges.capacity()*8+self.mounts.capacity()*24
+    }
+}
+impl Packet {
+    pub(crate) fn into_live_parts(self)->LiveParts {
+        let PacketData{worker,traffic,directions,..}=self.data;
+        LiveParts{worker,traffic,directions}
+    }
+}
 pub struct RecordedPacket {
     data: PacketData,
 }

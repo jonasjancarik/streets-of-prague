@@ -4,6 +4,17 @@ use crate::{MapIndex, TileMetadata, asset_hash, bounded::Polygon, streaming::Til
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::sync::{Arc, Weak};
+pub mod context;
+pub mod clearance;
+pub mod demand;
+pub mod offers;
+pub mod pavement;
+pub mod placement;
+pub mod random;
+pub mod stops;
+pub mod neighbors;
+pub mod obstacles;
+pub mod producer;
 
 #[derive(Debug, Deserialize)]
 pub struct Lot {
@@ -40,6 +51,30 @@ pub struct Passage {
     pub w: f64,
     pub pts: Vec<[f64; 2]>,
 }
+/// Only the Source fallback consumed by parking; unrelated area families stay
+/// with their existing World owner.
+#[derive(Debug, Default, Deserialize)]
+pub struct Areas {
+    pub parking: Option<Vec<Polygon>>,
+}
+/// Original demand inputs, before landmark masks replace collision buildings.
+#[derive(Debug, Deserialize)]
+pub struct Building {
+    pub id: Option<String>,
+    pub rings: Polygon,
+    pub kind: String,
+    pub h: f64,
+    #[serde(default)]
+    pub minh: f64,
+}
+/// Borrowed Source lot, including the legacy areas.parking fallback. No copy,
+/// synthetic orientation, or allocation is needed to choose the effective list.
+#[derive(Clone, Copy, Debug)]
+pub struct LotRecipe<'a> {
+    pub orientation: Option<&'a str>,
+    pub rings: &'a Polygon,
+    pub inner: Option<f64>,
+}
 #[derive(Debug, Deserialize)]
 pub struct Inputs {
     i: i32,
@@ -47,11 +82,45 @@ pub struct Inputs {
     r#box: [f64; 4],
     /// None means source fallback to areas.parking; Some(empty) disables it.
     pub lots: Option<Vec<Lot>>,
+    #[serde(default)]
+    pub areas: Areas,
+    #[serde(default)]
+    pub buildings: Vec<Building>,
     pub sections: Option<Vec<Section>>,
     pub drives: Option<Vec<Drive>>,
     /// Source parkCarsSteps requires rails, even if the actual array is empty.
     pub rails: Vec<Rail>,
     pub passages: Option<Vec<Passage>>,
+}
+impl Inputs {
+    /// Source parking.ts: lots ?? areas.parking.map(rings => ({rings, o:null})).
+    /// An explicitly empty lots array therefore disables the fallback.
+    pub fn effective_lots(&self) -> impl Iterator<Item = LotRecipe<'_>> {
+        self.lots
+            .iter()
+            .flatten()
+            .map(|lot| LotRecipe {
+                orientation: lot.o.as_deref(),
+                rings: &lot.rings,
+                inner: lot.i,
+            })
+            .chain(
+                self.areas
+                    .parking
+                    .iter()
+                    .flatten()
+                    .filter(|_| self.lots.is_none())
+                    .map(|rings| LotRecipe {
+                        orientation: None,
+                        rings,
+                        inner: None,
+                    }),
+            )
+    }
+    /// Source TileWorld.parkingBuildings excludes only structures raised >=3m.
+    pub fn demand_buildings(&self) -> impl Iterator<Item = &Building> + Clone {
+        self.buildings.iter().filter(|b| b.minh < 3.)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
@@ -235,6 +304,24 @@ fn validate(inputs: &Inputs) -> Result<usize> {
             c.poly(&l.rings)?;
         }
     }
+    if let Some(parking) = &inputs.areas.parking {
+        c.records(parking)?;
+        for rings in parking {
+            c.poly(rings)?;
+        }
+    }
+    c.records(&inputs.buildings)?;
+    for building in &inputs.buildings {
+        if let Some(id) = &building.id {
+            c.text(id)?;
+        }
+        c.text(&building.kind)?;
+        ensure!(
+            [building.h, building.minh].into_iter().all(f64::is_finite),
+            "invalid parking demand building height"
+        );
+        c.poly(&building.rings)?;
+    }
     if let Some(sections) = &inputs.sections {
         c.records(sections)?;
         for s in sections {
@@ -281,37 +368,27 @@ fn validate(inputs: &Inputs) -> Result<usize> {
     }
     Ok(c.bytes)
 }
+impl Receipt {
+    /// Source parkingEdges/parkingBuildings load the ordered adjacent JSON,
+    /// not its geometry or terrain. This authenticated immutable input owner
+    /// is independent of whether that neighbor has a playable World yet.
+    pub fn prepare_metadata(index: Arc<MapIndex>, tile: TileId, decoded_json: &[u8]) -> Result<Self> {
+        preflight(decoded_json)?;
+        let inputs: Inputs = serde_json::from_slice(decoded_json)?;
+        ensure!(TileId(inputs.i, inputs.j)==tile && index.contains_tile(tile), "parking metadata canonical tile");
+        let bounds=index.tile_bounds(tile).ok_or_else(||anyhow::anyhow!("parking authenticated tile bounds"))?;
+        ensure!(inputs.r#box.iter().zip(bounds).all(|(a,b)|a.is_finite()&&(*a-b).abs()<0.02), "parking map revision/bounds mismatch");
+        let retained_bytes=validate(&inputs)?;
+        crate::streaming::checked_bytes([decoded_json.len()*16,retained_bytes])?;
+        Ok(Self(Arc::new(Snapshot{index,inputs,json_sha256:asset_hash::sha256(decoded_json),retained_bytes})))
+    }
+}
 impl TileMetadata {
     /// Decode from this cold job's original validated JSON. Geometry APIs and
     /// legacy tiles remain unchanged; callers record a separate parking error.
-    pub fn prepare_parking_inputs(
-        &self,
-        index: Arc<MapIndex>,
-        decoded_json: &[u8],
-    ) -> Result<Receipt> {
-        preflight(decoded_json)?;
-        let inputs: Inputs = serde_json::from_slice(decoded_json)?;
-        ensure!(
-            inputs.i == self.i && inputs.j == self.j && inputs.r#box == self.r#box,
-            "parking tile identity mismatch"
-        );
-        ensure!(
-            index.contains_tile(TileId(self.i,self.j)),
-            "parking tile absent from map"
-        );
-        ensure!(
-            inputs.r#box.iter().zip(index.tile_bounds(TileId(self.i,self.j)).ok_or_else(||anyhow::anyhow!("parking authenticated tile bounds"))?)
-                .all(|(a, b)| a.is_finite() && (*a - b).abs() < 0.02),
-            "parking map revision/bounds mismatch"
-        );
-        let retained_bytes = validate(&inputs)?;
-        // Include actual retained arrays alongside conservative parse staging.
-        crate::streaming::checked_bytes([decoded_json.len() * 16, retained_bytes])?;
-        Ok(Receipt(Arc::new(Snapshot {
-            index,
-            inputs,
-            json_sha256: asset_hash::sha256(decoded_json),
-            retained_bytes,
-        })))
+    pub fn prepare_parking_inputs(&self,index:Arc<MapIndex>,decoded_json:&[u8])->Result<Receipt>{
+        let receipt=Receipt::prepare_metadata(index,TileId(self.i,self.j),decoded_json)?;
+        ensure!(receipt.bounds()==self.r#box,"parking tile identity mismatch");
+        Ok(receipt)
     }
 }

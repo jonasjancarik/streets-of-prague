@@ -473,6 +473,9 @@ impl Events {
         if let Some(sound)=sound{let _=sound.pole_crash(audio::crash::PoleInput{key,speed,x:point[0],y:-point[2]},ears);}Ok(())
     }
     #[cfg(feature="rapier-physics")]
+    pub fn sign_post_knock(&mut self,input:audio::crash::SignInput,listener:audio::PassingListener,sound:Option<&mut audio::Sound>)->Result<(),&'static str>{if u64::from(input.key.epoch)!=self.epoch()||input.key.mesh>1||input.key.digest==[0;32]||!input.speed.is_finite()||input.speed<0.||!input.mass.is_finite()||input.mass<=0.{return Err("actual Source sign audio owner");}
+        if !audio::crash::source_emits(input.speed,true){return Ok(());}let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right};if let Some(sound)=sound{let _=sound.sign_crash(input,ears);}Ok(())}
+    #[cfg(feature="rapier-physics")]
     pub fn tree_knock(
         &mut self,
         key: audio::crash::TreeKey,

@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## Integrated ground, kerb and browser startup repair, 5 December at 12:35 CET
+
+Actual Ujezd2_2 and Praha52_61 pass both fine2/4 ground preparations, exact authoritative physical geometry and bridge levels (R80, repeated R81). Authentic KerbStone29/source along-distance is integrated. R81 Native feature/default and Wasm strict gates, actual kerb data and exact cached-mask output/order pass. An optional recorded white-edge ray reports no hit and fails its diagnostic assertion; that receipt stays failed and the visible edge remains under investigation. R83 calibrated diagnostic, coherent shaders, changed worker stale/cancel ownership and normal Native release PASS. Immutable Nativebb7765c1/source866a9c3f is frozen; ordinary Police/theft now runs, followed by affected ground/settings/surface routes. Unchanged accepted lifecycles are reused.
+
+Street detail has reviewed Eye/TPV/top pictures, genuine1122-leaf service station, ordinary preference off/on and paused GPU recovery in the bounded accepted-phase receipt. Its parent1796466164510-22728 remains FAILED on the later ordinary return walk; it is not a full lifecycle pass.
+
+Browser city/weather audio, Sound/Game controls and real weather progression are integrated. R78 linked successfully but actual WebGPU Bus startup1796467540713-31468 fails with Wasm stack exhaustion. The returned prepaid Box<Synth> repair8d08f17f is now integrated, reducing the inline audio owner by52KB without changing DSP, loans or stack flags. Matching R82 Wasm strict/link passes. Actual1796470894299-15056 now starts, restores/boards/drives the Bus and delivers engine PCM with Source street tyres. Whole route fails later at actual Ujezd3_0: requested Source Shell producer absent for three non-IPR buildings. World owns genuine shared extrusion walls/roofs next; do not disable the required check. Wider audio/weather/save/recovery and GL2 remain pending. R83 coherent shaders, worker ownership and normal Native release pass; actual device acceptance remains separate.
+
+Critical owners remain Vehicles: actual parked cohort and same-body interactions; World: standing signs then missing no-IPR buildings; Presentation: complete Global Look consumers. Four actual Codex slots include integration, despite future configured8. Claude audio worker returned code0; distinct private browser-traffic sharing approval remains pending. Every remaining stage and required secondary browser/platform/performance/release gate stays open.
+
 ## Ground producer correction required, 5 December at 10:54 CET
 
 R74b/c2528828 Native feature/default and unchanged browser gates pass; ground

@@ -134,6 +134,95 @@ fn optional_source_fallback_and_fractional_scalars_are_not_rewritten() {
     assert_eq!(receipt.inputs().drives.as_ref().unwrap()[0].g, Some(1.));
 }
 #[test]
+fn actual_areas_fallback_and_original_demand_records_keep_source_selection() {
+    let (index, _) = tiny(minimal());
+    let ring = serde_json::json!([[2., 2.], [18., 2.], [18., 18.], [2., 18.], [2., 2.]]);
+    let mut value = minimal();
+    value["areas"] = serde_json::json!({"parking":[[ring.clone()]]});
+    value["buildings"] = serde_json::json!([
+        {"id":"way/1","kind":"apartments","h":15.,"rings":[ring.clone()]},
+        {"id":"way/2","kind":"office","h":20.,"minh":3.,"rings":[ring.clone()]}
+    ]);
+    let json = serde_json::to_vec(&value).unwrap();
+    let tile = TileMetadata::decode(&json, &index, 0, 0).unwrap();
+    let receipt = tile.prepare_parking_inputs(index.clone(), &json).unwrap();
+    let lots = receipt.inputs().effective_lots().collect::<Vec<_>>();
+    assert_eq!(lots.len(), 1);
+    assert_eq!((lots[0].orientation, lots[0].inner), (None, None));
+    assert!(std::ptr::eq(
+        lots[0].rings,
+        &receipt.inputs().areas.parking.as_ref().unwrap()[0]
+    ));
+    let buildings = receipt.inputs().demand_buildings().collect::<Vec<_>>();
+    assert_eq!(buildings.len(), 1);
+    assert_eq!(
+        (
+            buildings[0].id.as_deref(),
+            buildings[0].kind.as_str(),
+            buildings[0].h
+        ),
+        (Some("way/1"), "apartments", 15.)
+    );
+    let fallback_bytes = receipt.retained_bytes();
+    // JS [] is truthy: explicitly empty lots disables the genuine fallback.
+    value["lots"] = serde_json::json!([]);
+    let json = serde_json::to_vec(&value).unwrap();
+    let empty = tile.prepare_parking_inputs(index.clone(), &json).unwrap();
+    assert_eq!(empty.inputs().effective_lots().count(), 0);
+    assert_eq!(empty.inputs().areas.parking.as_ref().unwrap().len(), 1);
+    assert!(empty.retained_bytes() >= fallback_bytes);
+    // Explicit mapped lots keep their authored order/orientation/inner marker.
+    value["lots"] = serde_json::json!([{"o":"diagonal","rings":[ring],"i":1}]);
+    let json = serde_json::to_vec(&value).unwrap();
+    let mapped = tile.prepare_parking_inputs(index, &json).unwrap();
+    let selected = mapped.inputs().effective_lots().next().unwrap();
+    assert_eq!(
+        (selected.orientation, selected.inner),
+        (Some("diagonal"), Some(1.))
+    );
+}
+#[test]
+fn actual_source_ujezd_offers_preserve_lot_kerb_order_and_prepaid_output() {
+    let (index, json) = actual();
+    let tile = TileMetadata::decode(&json, &index, 2, 2).unwrap();
+    let receipt = tile.prepare_parking_inputs(index, &json).unwrap();
+    let input = sop_world::navigation::Input::prepare(&tile).unwrap();
+    let mut graph = sop_core::network::DriveGraph::default();
+    let batch = graph.add_batch(input.drive).unwrap();
+    let offers = sop_world::parking_inputs::offers::prepare(
+        receipt.inputs(),
+        batch.edges(),
+        4 * 1024 * 1024,
+    )
+    .unwrap();
+    // Original Source slots() on this SAME existing full captured tile/graph:
+    // 230 mapped-lot offers followed by72 kerb offers,284 inside its own box.
+    // These are pre-constructor offers, not accepted cars or an ID ceiling.
+    assert_eq!((offers.lot_count, offers.slots.len()), (230, 302));
+    let b = receipt.bounds();
+    assert_eq!(
+        offers
+            .slots
+            .iter()
+            .filter(|s| s.point[0] >= b[0]
+                && s.point[0] < b[2]
+                && s.point[1] >= b[1]
+                && s.point[1] < b[3])
+            .count(),
+        284
+    );
+    assert!(offers.slots[..offers.lot_count].iter().all(|s| s.lot));
+    assert!(offers.slots[offers.lot_count..].iter().all(|s| !s.lot));
+    let first = offers.slots[0];
+    assert_eq!(first.point[0], -64.23);
+    assert!((first.point[1] - 190.78264150943397).abs() < 1e-10);
+    assert_eq!(first.heading, std::f64::consts::FRAC_PI_2);
+    assert!(
+        sop_world::parking_inputs::offers::prepare(receipt.inputs(), batch.edges(), 0).is_err()
+    );
+    assert!(offers.retained_bytes() < 64 * 1024);
+}
+#[test]
 fn schema_identity_and_limits_refuse_whole_receipt() {
     let (index, json) = actual();
     let tile = TileMetadata::decode(&json, &index, 2, 2).unwrap();
@@ -214,4 +303,45 @@ fn actual_cold_job_accounts_receipt_and_cache_retirement_drops_it() {
         .unwrap();
     assert!(prepared.parking.is_err());
     assert!(!prepared.world.tiles.is_empty());
+}
+#[test]
+fn accepted_recipe_witness_does_not_keep_retired_world_or_retarget_replacement() {
+    use sop_world::parking_inputs::context::Home;
+    fn page(index: &Arc<MapIndex>, source: &Memory) -> sop_world::tile_job::PreparedTile {
+        immediate(TileBytes::fetch(source, index, TileId(0, 0)))
+            .unwrap()
+            .with_source_ground()
+            .with_standing_request(sop_world::standing_trees::Request::Requested)
+            .build(index.clone())
+            .unwrap()
+    }
+    let (index, source) = tiny(minimal());
+    let prepared = page(&index, &source);
+    let mut cache = Cache::new(Budget::default()).unwrap();
+    let demand = Demand { tile: TileId(0, 0), priority: 0, required: true };
+    cache.reconcile([demand]).unwrap();
+    let ticket = cache.requests()[0];
+    let bytes = prepared.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((prepared, bytes))));
+    let prepared = cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
+    let loan = cache.reserve_temporary_cpu(Home::pin_bytes(prepared).unwrap()).unwrap();
+    let home = Home::pin(&index, ticket, prepared, loan.bytes()).unwrap();
+    let world = Arc::downgrade(&prepared.world);
+    let stamp = home.stamp().unwrap();
+    assert!(stamp.matches(&index, ticket, prepared));
+    assert!(!stamp.matches(&Arc::new((*index).clone()), ticket, prepared));
+    cache.reconcile([]).unwrap();
+    assert!(world.upgrade().is_some()); // only the genuine worker pin remains
+    drop(home);
+    drop(loan);
+    assert!(world.upgrade().is_none()); // completed witness is weak, not a World pin
+    cache.reconcile([demand]).unwrap();
+    let replacement = cache.requests()[0];
+    assert_ne!(replacement, ticket);
+    let prepared = page(&index, &source);
+    let bytes = prepared.cpu_budget_bytes;
+    assert!(cache.finish(replacement, Ok((prepared, bytes))));
+    let prepared = cache.resident(replacement.tile).unwrap().payload.as_ref().unwrap();
+    assert!(!stamp.owns_payload(&index, replacement, prepared));
+    assert!(!stamp.matches(&index, ticket, prepared));
 }

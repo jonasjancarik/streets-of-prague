@@ -1,5 +1,15 @@
 # Rust parallel implementation
 
+## Current critical path and owners, 5 December at 12:35 CET
+
+1. Integration: finish one combined Native ground/kerb/shed/sheen/spray candidate using R81 passed production/geometry checks; run remaining coherent shader and worker ownership checks, build once, then affected ordinary recovery/settings/surface routes. R82 matching browser Wasm includes the returned startup stack repair; actual Bus/audio/save/recovery on WebGPU then GL2 is required. No mixed package/host evidence.
+2. Vehicles, codex/rust-ambient-parking: finish real accepted parking census and paid tile registry with actual constructors, same-body Motion/E and Source-save publication. Cold reconstruction uses genuine immutable source receipts and a fresh funded candidate overlay, never relabels mutable accepted Worlds.
+3. World, codex/rust-standing-traffic-signs: finish actual sign atlas/draw/knock/application return. Next required family is authentic OSM/no-IPR extrusion walls and roofs.
+4. Presentation, codex/rust-native-global-look-20261205: complete genuine Look consumers and canonical prebody ground placement for car shades, coordinated with Vehicles. Ground2/4 CPU integrity and base Kerb29 are returned/integrated. Investigate the bounded recorded white-edge diagnostic without expanding a corpus.
+5. Claude Opus high audio startup worker returned code0 and8d08f17f is integrated. Browser traffic owner is prepared, no process, pending task-specific sharing approval. Actual Codex limit4, configured future8; no usage-reset schedule is warranted.
+
+Owners deliver runnable end-to-end slices including application wiring. Batch compatible integration and affected checks; reuse unchanged evidence, preserve failures and serialize device/performance. Source f64/order work serves observable behavior, not incidental helper identity.
+
 ## Current owners, 5 December at 10:47 CET
 
 - Integration: R74b/c2528828 checks the larger complete ground/audio/world batch,
@@ -23,7 +33,7 @@
   prepared, no process. Automatic review requires separate payload-specific
   source-to-Anthropic approval; user question pending. Do not bypass the review.
 
-The Source64/Source ordering/capacity work must serve real playable behavior;
+The Source f64/Source ordering/capacity work must serve real playable behavior;
 do not expand private-implementation corpora or add locale/observer frameworks.
 Essential save/data/money/order/collision/crash/ownership checks remain. Keep
 compatible slices batched and device/performance runs serialized. Actual Codex

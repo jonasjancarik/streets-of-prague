@@ -354,6 +354,7 @@ mod tests {
             ("StaticTram",crate::static_tram::shader(false).unwrap()),
             ("TramPavement",crate::static_tram::shader(true).unwrap()),
             ("CharlesArches",crate::charles_arches::shader().unwrap()),
+            ("RoadSigns",crate::road_signs::shader().unwrap()),
             ("CharlesStatues",crate::charles_statues::shader().unwrap()),
             ("NearCars",crate::near_city_cars::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)).unwrap()),
             ("Coupe",crate::formed_coupe::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost).unwrap()),
