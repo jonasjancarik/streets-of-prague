@@ -102,6 +102,7 @@ pub(crate) struct Ready {
 /// opaque backend memory, not represented by these literal handle sizes.
 pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<wgpu::RenderPipeline>());
+pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<wgpu::RenderPipeline>();
 pub const SPORTS_GPU_BYTES:u64=10*32;
 /// Current plus full candidate plus all ten queued uniform uploads.
 pub const SPORTS_GPU_ALLOWANCE_BYTES:u64=3*SPORTS_GPU_BYTES;
