@@ -48,10 +48,15 @@ export async function observeRoadReturn(page,out,record,kind){
  const parked=await page.evaluate(()=>__rust.status()),p=physics(parked),o=owner(parked,kind);
  assert(!parked.game.driving&&!parked.game.boarding.play&&o.parked&&!o.controlled&&!o.return_reserved,'normal saved road exit did not return the same linear lease');
  const id=o.id,handle=body(parked),epoch=p.epoch;
+ // A door-side re-entry can start directly in its uninterruptible open phase.
+ // Ordinary left strafe creates a genuine walking approach before cancel.
+ const apart=record('saved-'+kind+'-walked-away-for-approach',await page.evaluate(()=>{__rust.view('third');__rust.step(45,{steer:1,strafe:true});return __rust.step(20);}));
+ assert(!apart.game.driving&&!apart.game.boarding.play);
+ assert(Math.hypot(apart.game.walker.x-parked.game.walker.x,apart.game.walker.y-parked.game.walker.y)>1,'ordinary strafe did not leave the real door');
  // A real E approach cancellation returns the exact same parked body/lease.
  assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select same parked road body');
- const entering=record('saved-'+kind+'-reentry-approach',await page.evaluate(()=>__rust.step(1)));owner(entering,kind);
- assert(!entering.game.driving&&entering.game.boarding.play,'real road get-in approach missing');
+ const entering=record('saved-'+kind+'-reentry-approach',await page.evaluate(()=>__rust.status()));owner(entering,kind);
+ assert(!entering.game.driving&&entering.game.boarding.play?.phase==='walk','real cancellable road walking approach missing');
  assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not cancel actual road approach');
  const canceled=record('saved-'+kind+'-canceled-approach',await page.evaluate(()=>__rust.step(2)));
  assert(!canceled.game.driving&&!canceled.game.boarding.play&&owner(canceled,kind).parked);
