@@ -96,6 +96,7 @@ pub struct Streaming {
     source: Arc<TrackedAssets>,
     country_charge:Option<Arc<sop_world::streaming::TemporaryCpu>>,
     country_places:crate::native_country_places::State,
+    built_up:crate::native_built_up::State,
     shell_request:sop_world::building_shell::Request,
     standing_request:sop_world::standing_trees::Request,
     land_use_request:sop_world::land_use::Request,
@@ -161,10 +162,26 @@ impl Streaming {
         self.source=Arc::new(TrackedAssets{inner:source,trace:self.source.trace.clone(),kind:"country-dynamic"});self.country_charge=Some(credit);
         Ok(self)
     }
+    pub fn built_up_status(&self,point:[f64;2])->serde_json::Value{
+        use sop_world::ambience_spatial::Beyond;
+        let mut value=self.built_up.status();value["ready"]=self.built_up_ready().into();
+        value["sample"]=match self.built_up_at(point[0],point[1]){
+            Beyond::BuiltUp(f)=>serde_json::json!({"point":point,"kind":"owned_building_area","fraction":f,"beyond":f*0.01}),
+            Beyond::CheckedSourceAbsent=>serde_json::json!({"point":point,"kind":"source_map_key_absent","fraction":0.,"beyond":0.}),
+            Beyond::Missing=>serde_json::json!({"point":point,"kind":"foreign_or_invalid"})
+        };value
+    }
+    pub fn built_up_ready(&self)->bool{self.built_up.ready(self.navigation.revision())}
+    pub fn built_up_at(&self,x:f64,y:f64)->sop_world::ambience_spatial::Beyond{self.built_up.at(&self.index,x,y)}
+    pub fn built_up_busy(&self,x:f64,y:f64)->Result<f64,sop_core::network::NetworkError>{
+        use sop_world::ambience_spatial::Beyond;
+        if !self.built_up.ready(self.navigation.revision()){return Err(sop_core::network::NetworkError::Limit("built-up publication readiness"));}
+        match self.built_up_at(x,y){Beyond::BuiltUp(v)=>Ok(v*0.01),Beyond::CheckedSourceAbsent=>Ok(0.),Beyond::Missing=>Err(sop_core::network::NetworkError::Limit("built-up publication readiness"))}
+    }
     pub fn country_place(&self,p:[f64;2])->Option<&str>{self.country_places.at(p)}
     pub fn complete_country_places(&mut self,done:crate::native_country_places::Finished){self.country_places.complete(done,&self.index);}
     pub fn countryside_status(&self)->serde_json::Value{
-        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size(),"dynamic":c.dynamic_source().is_some(),"generation_phase_bytes":sop_world::countryside::memory::WORKING_BYTES,"places":self.country_places.status()}))
+        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size(),"dynamic":c.dynamic_source().is_some(),"generation_phase_bytes":sop_world::countryside::memory::WORKING_BYTES,"places":self.country_places.status(),"built_up":self.built_up.status()}))
     }
     fn poles_cpu_wait(&self)->bool{
         #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()||self.lamp_posts.preparation_cpu_bytes().is_some()||self.lamp_posts.waiting_source()}
@@ -288,6 +305,7 @@ impl Streaming {
         self.joined
     }
     pub fn geometry_changed(&mut self) {
+        self.built_up.changed();
         self.joined = self
             .joined
             .checked_add(1)
@@ -498,6 +516,8 @@ impl Streaming {
         let water_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_water_jobs::COORDINATOR_BYTES).ok_or_else(||anyhow::anyhow!("water coordinator CPU budget"))?)}else{None};
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
         let shelter_effects=crate::native_shelter_effects::State::new(&cache,&index)?;
+        let mut built_up=crate::native_built_up::State::new(&index,&cache)?;
+        built_up.refresh(&index,&cache,navigation.revision(),navigation.built_up_receipts())?;
         Ok(Self {
             umbrellas:None,spray:None,
             shadow_interest:std::sync::Mutex::new(None),
@@ -521,6 +541,7 @@ impl Streaming {
             index,
             country_charge:None,
             country_places:Default::default(),
+            built_up,
             source: Arc::new(TrackedAssets {
                 inner: Assets::new(location)?,
                 trace: trace.clone(),
@@ -670,6 +691,7 @@ impl Streaming {
         proxy: &EventLoopProxy<Event>,
         mut physics: Option<&mut crate::native_physics_main::State>,
     ) -> Result<()> {
+        if !self.built_up.refresh(&self.index,&self.cache,self.navigation.revision(),self.navigation.built_up_receipts())?{return Ok(());}
         let StreamView {
             eye,
             photo_target,
@@ -1022,7 +1044,7 @@ impl Streaming {
         g: &sop_core::play::Game,
         options: sop_core::play::PlayOptions,
     ) -> bool {
-        actors_playable(&self.coverage, &self.cache, g, options)
+        self.built_up.ready(self.navigation.revision()) && actors_playable(&self.coverage, &self.cache, g, options)
     }
     pub fn retry(&mut self) {
         self.navigation.retry();

@@ -19,6 +19,7 @@ mod metadata;
 )]
 pub use metadata::{MetadataCompletion, MetadataFinished, MetadataKey, MetadataWork};
 struct TileReceipt {
+    built_up:Option<sop_world::built_up::Receipt>,
     batches: (DriveBatch, WalkBatch),
     fingerprint: [u8; 32],
     index: Arc<sop_world::MapIndex>,
@@ -82,6 +83,9 @@ impl Default for Navigation {
 impl Navigation {
     /// Crowd.add's initial walk graph contains loaded Worlds, not distant
     /// routing-only metadata. Keep the actual graph insertion order, once/edge.
+    pub(crate) fn built_up_receipts(&self)->impl Iterator<Item=(&Arc<sop_world::MapIndex>,&sop_world::built_up::Receipt)>{
+        self.tiles.values().filter_map(|t|t.built_up.as_ref().map(|r|(&t.index,r)))
+    }
     pub(crate) fn world_walk_edges(&self) -> impl Iterator<Item=&Arc<sop_core::network::WalkEdge>> {
         self.walk.edges().iter().filter(|edge| self.tiles.values().any(|receipt|
             receipt.worlds > 0 && receipt.batches.1.edges().iter().any(|e| Arc::ptr_eq(e, edge))))
@@ -346,6 +350,7 @@ impl Navigation {
                         "foreign metadata map owner"
                     );
                 }
+                anyhow::ensure!(r.built_up==tile.world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),"World/metadata built-up source mismatch");
                 r.worlds = r
                     .worlds
                     .checked_add(1)
@@ -359,6 +364,7 @@ impl Navigation {
                 self.tiles.insert(
                     ticket.tile,
                     TileReceipt {
+                        built_up:tile.world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),
                         batches,
                         fingerprint,
                         index: tile.world.index.clone(),

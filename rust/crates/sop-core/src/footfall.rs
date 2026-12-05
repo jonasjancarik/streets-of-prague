@@ -109,6 +109,19 @@ impl Footfall {
         Ok((c(i, j) * (1. - tx) + c(i + 1., j) * tx) * (1. - ty)
             + (c(i, j + 1.) * (1. - tx) + c(i + 1., j + 1.) * tx) * ty)
     }
+    /// Source main.ts installs beyond on the real raster. Equality at the
+    /// boundary still samples the clamped raster; Footfall(null) stays QUIET.
+    pub fn at_with_beyond(&self,x:f64,y:f64,mut beyond:impl FnMut(f64,f64)->Result<f64,Error>)->Result<f64,Error>{
+        if ![x,y].into_iter().all(|n|n.is_finite()&&n.abs()<=1e7){return Err(Error::Invalid("footfall sample"));}
+        if !self.share.is_empty()&&(x<self.x0||y>self.y1||x>self.x0+self.width as f64*self.cell||y<self.y1-self.height as f64*self.cell){
+            let value=beyond(x,y)?;
+            if !value.is_finite()||value<0.{return Err(Error::Invalid("footfall beyond"));}return Ok(value);
+        }
+        self.at(x,y)
+    }
+    pub fn pull_with_beyond(&self,edge:&WalkEdge,beyond:impl FnMut(f64,f64)->Result<f64,Error>)->Result<f64,Error>{
+        let p=edge.path().at(edge.path().length()/2.);Ok((0.02+self.at_with_beyond(p.x,p.y,beyond)?).powf(1.5))
+    }
     pub fn around(&self, x: f64, y: f64, radius: f64) -> Result<f64, Error> {
         if !radius.is_finite() || !(0. ..=10000.).contains(&radius) {
             return Err(Error::Invalid("footfall radius"));
@@ -255,6 +268,18 @@ mod tests {
     }
     fn edge(id: &str, length: f64) -> RawStreetEdge {
         serde_json::from_value(serde_json::json!({"id":id,"u":format!("{id}a"),"v":format!("{id}b"),"hw":"footway","width":2.,"pts":[[0.,0.],[length,0.]]})).unwrap()
+    }
+    #[test]
+    fn source_beyond_preserves_exact_border_null_and_unclamped_fraction(){
+        let budget=GraphBudget::new(GraphLimits::default());let f=raster(&budget);
+        assert_eq!(f.at_with_beyond(2.,0.,|_,_|panic!("Source border remains raster")).unwrap(),f.at(2.,0.).unwrap());
+        let mut calls=0;
+        assert_eq!(f.at_with_beyond(2.001,0.,|x,y|{calls+=1;assert_eq!([x,y],[2.001,0.]);Ok(2.*0.01)}).unwrap(),0.02);
+        assert_eq!(calls,1);
+        assert_eq!(f.at_with_beyond(-1.,0.,|_,_|Ok(0.)).unwrap(),0.);
+        let null=Footfall::without_map(&budget).unwrap();
+        assert_eq!(null.at_with_beyond(-100.,100.,|_,_|panic!("Source null is QUIET")).unwrap(),0.036);
+        assert!(f.at_with_beyond(3.,0.,|_,_|Ok(f64::NAN)).is_err());
     }
     #[test]
     fn float32_source_cells_bilinear_and_retirement_share_the_real_budget() {

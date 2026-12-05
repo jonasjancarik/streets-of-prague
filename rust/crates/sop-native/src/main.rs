@@ -15,6 +15,7 @@ mod benchmark;
 mod civil_time;
 mod lighting;
 mod native_ambience;
+mod native_built_up;
 mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
@@ -8240,6 +8241,8 @@ impl App {
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
             value["restoring"] = (self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())).into();
             value["countryside"] = self.streaming.as_ref().map(Streaming::countryside_status).into();
+            let density_point=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
+            value["country_density"]=self.streaming.as_ref().map(|s|s.built_up_status(density_point)).into();
             value["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
             value["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
             value["vehicle_damage"] = self.vehicle_damage_status();
@@ -10606,7 +10609,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         runtime.spawn_blocking(move || {
             let begin = Instant::now();
             let result = handle
-                .block_on(native_ambience::prepare(&data, &samples))
+                .block_on(native_ambience::prepare(&data, &samples, source_anywhere))
                 .map(Box::new);
             audio_trace.span("ambience_optional_prepare", begin, None);
             let _ = proxy.send_event(Event::AmbienceReady(result));
