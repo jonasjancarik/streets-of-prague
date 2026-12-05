@@ -126,8 +126,21 @@ try{
     noonSeed=await seedNoonSave({out,profile,call,stop:stopOwned});
     logName='native.log';s=await launch(['--resume','hand:1']);assertNoonResume(s,noonSeed);
   }
-  assert(Math.hypot(s.game.walker.x+.5,s.game.walker.y-34)<.01,'cold stair start was changed');
-  assert.equal(s.game.walker.h,Math.PI/2,'stair walk must face north');mark('cold-start',s);
+  // Source chooses a supported foot spawn near --at; it is not an exact pose
+  // setter. Walk the short actual approach and turn with ordinary controls.
+  assert(Math.hypot(s.game.walker.x+.5,s.game.walker.y-34)<4,'cold stair spawn is outside the actual approach');
+  const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+  for(let n=0;n<480;n++){
+    const w=s.game.walker,d=Math.hypot(w.x+.5,w.y-34);
+    if(d<.12)break;
+    await call({op:'view',view:'eye'});
+    await call({op:'orbit',yaw:wrap(Math.atan2(34-w.y,-.5-w.x)-w.h),pitch:0});
+    s=await step({throttle:d<.5?.25:.55});
+    assert(n<479,'ordinary stair approach is obstructed');
+  }
+  await call({op:'orbit',yaw:wrap(Math.PI/2-s.game.walker.h),pitch:0});
+  for(let n=0;n<30;n++)s=await step({});
+  assert(Math.abs(wrap(s.game.walker.h-Math.PI/2))<.01,'ordinary stair turn did not face north');mark('cold-start',s);
   for(const view of ['third','eye','overhead'])await shot(`before-${view}`,view);
   await shot('before-eye-down','eye',-.6);
   if(surfaceSheen){
