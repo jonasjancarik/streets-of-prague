@@ -6,12 +6,14 @@ use anyhow::{Context,Result,ensure};
 /// lease or floor query. Future admitted logical parking calls this same seam.
 pub(crate) fn accepted_ground(state:&mut State,key:Key,car:&sop_core::driving::Car,ground:sop_core::presentation::Transform,body_height:f64)->Result<()>{
  ensure!(car.four_wheel().is_some()&&body_height.is_finite(),"actual Source under-car four-wheel picture");
+ if !state.shade_eligible(key,[car.x,car.y],ground.origin[2]){return Ok(());}
  let d=car.dimensions();let picture=sop_render::car_shade::Instance::from_ground(ground,d.length,d.width)?;
  state.push_shade(key,picture,car.x*1.37+car.y*0.73+car.h*11.+body_height*3.1)
 }
 fn accepted_body(state:&mut State,key:Key,car:&sop_core::driving::Car,support:&sop_core::support::Support,body:sop_core::presentation::Transform,world:&impl sop_core::play::Ground)->Result<()>{
- if car.four_wheel().is_none(){return Ok(());}
+ if car.four_wheel().is_none()||!state.shade_in_view(key,[car.x,car.y]){return Ok(());}
  if support.level.is_none()||!support.height.is_some_and(f64::is_finite){state.pending_shade();return Ok(());}
+ if !state.shade_eligible(key,[car.x,car.y],support.height.unwrap()){return Ok(());}
  let ground=if car.physical.is_some()||car.external_motion.is_some(){
   match sop_core::presentation::car_ground_transform(car,support,world){Ok(p)=>p,Err(sop_core::presentation::ExtractError::Unready)=>{state.pending_shade();return Ok(());},Err(e)=>anyhow::bail!("actual under-car ground pose: {e:?}")}
  }else{body};
@@ -32,18 +34,18 @@ impl App{
  pub(super) fn gather_car_shades(&mut self)->Result<()>{
   let (Some(mvp),Some(gpu))=(self.mvp.as_ref(),self.gpu.as_ref())else{return Ok(());};
   let ground=crate::GroundView::new(&mvp.world,self.streaming.as_ref());let r=&gpu.renderer;
-  let lamp_view=self.street_lamps.view;
-  let owned=self.player_vehicle.city_id();let out=&mut self.street_lamps.vehicles;out.begin_shades(self.scene_epoch);
+  let lamp_view=self.street_lamps.view;let shade_view=lamp_view.context("actual Source shade view")?;let cut=self.standing_tree_cut()?;
+  let owned=self.player_vehicle.city_id();let out=&mut self.street_lamps.vehicles;out.begin_shades(self.scene_epoch);out.source_shade_view(shade_view,cut,self.game.driving.then_some(owned.map_or(Key::Original,Key::City)));
+  if let Some(id)=owned&&pictured(r,id,&self.game.car)?{
+   let body=if let Some(b)=self.foreground_bodies.as_ref().and_then(|b|b.city_four_wheel).filter(|b|b.id==id){b.transform}
+    else{match sop_core::presentation::car_transform(&self.game.car,&self.game.car_support,&ground){Ok(p)=>p,Err(sop_core::presentation::ExtractError::Unready)=>{out.pending_shade();return out.finish_shades();},Err(e)=>anyhow::bail!("actual controlled shade picture: {e:?}")}};
+   accepted_body(out,Key::City(id),&self.game.car,&self.game.car_support,body,&ground)?;
+  }
   if self.player_vehicle.original_present()
    &&let (Some(b),Some(model))=(self.foreground_bodies.as_ref(),mvp.formed_hatch.as_ref())
    &&b.frame.actors[1].visible&&r.original_hatch_light_mount(model)?.is_some(){
     let (car,support)=self.player_vehicle.body(&self.game,crate::native_motion::Key::Foreground).context("actual Original shade owner")?;
     accepted_body(out,Key::Original,car,support,b.frame.actors[1].transform,&ground)?;
-  }
-  if let Some(id)=owned&&pictured(r,id,&self.game.car)?{
-   let body=if let Some(b)=self.foreground_bodies.as_ref().and_then(|b|b.city_four_wheel).filter(|b|b.id==id){b.transform}
-    else{match sop_core::presentation::car_transform(&self.game.car,&self.game.car_support,&ground){Ok(p)=>p,Err(sop_core::presentation::ExtractError::Unready)=>{out.pending_shade();return out.finish_shades();},Err(e)=>anyhow::bail!("actual controlled shade picture: {e:?}")}};
-   accepted_body(out,Key::City(id),&self.game.car,&self.game.car_support,body,&ground)?;
   }
   if let(Some(traffic),Some((motion,bridge)))=(&self.city_traffic,&self.city_motion){
    for p in bridge.merged_poses(traffic){
@@ -108,5 +110,5 @@ impl App{
   ensure!(rows.len()<=sop_render::car_shade::MAX,"Source under-car whole picture cap");
   gpu.renderer.stage_car_shade(map,self.scene_epoch,self.street_lamps.vehicles.shade_sequence(),rows.iter().map(|r|r.picture))
  }
- pub(super) fn car_shade_status(&self)->serde_json::Value{serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ground_pending":self.street_lamps.vehicles.shade_pending(),"accepted_rows":self.street_lamps.vehicles.shade_picture().len(),"accepted_keys":self.street_lamps.vehicles.shade_picture().iter().take(8).map(|r|r.key).collect::<Vec<_>>(),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.car_shade_status()),"credit":self.streaming.as_ref().and_then(|s|s.car_shade_gpu.as_ref()).map(|p|p.bytes()),"source_mover":false})}
+ pub(super) fn car_shade_status(&self)->serde_json::Value{serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ground_pending":self.street_lamps.vehicles.shade_pending(),"accepted_rows":self.street_lamps.vehicles.shade_picture().len(),"selected_candidates":self.street_lamps.vehicles.shade_candidates(),"source_limited":self.street_lamps.vehicles.shade_candidates().saturating_sub(sop_render::car_shade::MAX),"logical_input_credit":self.street_lamps.vehicles.logical_credit(),"accepted_keys":self.street_lamps.vehicles.shade_picture().iter().take(8).map(|r|r.key).collect::<Vec<_>>(),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.car_shade_status()),"credit":self.streaming.as_ref().and_then(|s|s.car_shade_gpu.as_ref()).map(|p|p.bytes()),"source_mover":false})}
 }

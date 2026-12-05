@@ -12,7 +12,7 @@ use sop_render::street_lamps::{Glow, Pool};
 use sop_world::models::headlights::Mount;
 use std::mem::size_of;
 pub const MAX_BODIES: usize = 2048;
-const _:()=assert!(MAX_BODIES<=u16::MAX as usize&&sop_render::car_shade::MAX<=MAX_BODIES);
+const _:()=assert!(sop_render::city_cars::MAX_CANDIDATES<=u16::MAX as usize&&sop_render::car_shade::MAX<=MAX_BODIES);
 const MAX_POOLS: usize = 6000;
 const MAX_GLOWS: usize = 8000;
 #[derive(Clone, Copy, Debug)]
@@ -153,6 +153,8 @@ pub struct State {
     pool_owners:Vec<u16>,
     shade_current:Vec<Shade>,shade_next:Vec<Shade>,shade_pending:bool,shade_sum:f64,shade_next_sum:f64,shade_sequence:u64,shade_scope:Option<u32>,
     pub status: Status,
+    shade_view:Option<(sop_render::source_viewpoint::View,Option<[f32;4]>,Option<Key>)>,
+    logical_memory:Option<sop_world::streaming::TemporaryCpu>,
 }
 fn reserve<T>(n: usize) -> Result<Vec<T>> {
     let mut v = Vec::new();
@@ -173,7 +175,7 @@ impl State {
             glows: reserve(MAX_GLOWS)?,
             pool_owners:reserve(MAX_POOLS)?,
             shade_current:reserve(sop_render::car_shade::MAX)?,shade_next:reserve(sop_render::car_shade::MAX)?,shade_pending:false,shade_sum:f64::NAN,shade_next_sum:0.,shade_sequence:0,shade_scope:None,
-            status: Status::default(),
+            status: Status::default(),shade_view:None,logical_memory:None,
         };
         s.status.cpu_bytes = size_of::<Self>()
             + s.bodies.capacity() * size_of::<Body>()
@@ -186,6 +188,28 @@ impl State {
         );
         Ok(s)
     }
+    /// Full logical input storage is census funded; Source output caps stay fixed.
+    pub fn prepare_logical<T>(&mut self,cache:&sop_world::streaming::Cache<T>,count:usize)->Result<bool>{
+        let count=count.max(MAX_BODIES);
+        if count>sop_render::city_cars::MAX_CANDIDATES{return Ok(false);}
+        if [self.bodies.capacity(),self.ids.capacity(),self.shade_current.capacity(),self.shade_next.capacity()].into_iter().all(|n|n>=count){return Ok(true);}
+        let bytes=count*(size_of::<Body>()+size_of::<u16>()+2*size_of::<Shade>())+size_of::<([usize;12],Option<sop_world::streaming::TemporaryCpu>)>();
+        let Some(memory)=cache.reserve_temporary_cpu(bytes)else{return Ok(false);};
+        let mut bodies=reserve(count)?;let mut ids=reserve(count)?;let mut current=reserve(count)?;let mut next=reserve(count)?;
+        bodies.extend_from_slice(&self.bodies);ids.extend_from_slice(&self.ids);current.extend_from_slice(&self.shade_current);next.extend_from_slice(&self.shade_next);
+        self.bodies=bodies;self.ids=ids;self.shade_current=current;self.shade_next=next;self.logical_memory=Some(memory);
+        self.status.cpu_bytes=size_of::<Self>()+self.bodies.capacity()*size_of::<Body>()+self.ids.capacity()*size_of::<u16>()+self.pools.capacity()*48+self.glows.capacity()*32+self.pool_owners.capacity()*size_of::<u16>()+(self.shade_current.capacity()+self.shade_next.capacity())*size_of::<Shade>();Ok(true)
+    }
+    pub fn source_shade_view(&mut self,view:sop_render::source_viewpoint::View,cut:Option<[f32;4]>,controlled:Option<Key>){self.shade_view=Some((view,cut,controlled));}
+    pub fn shade_in_view(&self,key:Key,point:[f64;2])->bool{
+        self.shade_view.is_none_or(|(view,_,controlled)|controlled==Some(key)||(point[0]-view.point[0]).abs()<view.radius+2.&&(point[1]-view.point[1]).abs()<view.radius+2.)
+    }
+    pub fn shade_eligible(&self,key:Key,point:[f64;2],height:f64)->bool{
+        let Some((_,cut,controlled))=self.shade_view else{return true;};
+        controlled==Some(key)||self.shade_in_view(key,point)&&!cut.is_some_and(|c|c[3]>0.&&(point[0]-f64::from(c[0])).hypot(point[1]+f64::from(c[2]))<f64::from(c[3])&&height>f64::from(c[1]))
+    }
+    pub fn shade_candidates(&self)->usize{self.shade_current.len()}
+    pub fn logical_credit(&self)->usize{self.logical_memory.as_ref().map_or(0,|m|m.bytes())}
     pub fn can_rebind_accepted_shades(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.shade_scope.is_none_or(|epoch|epoch==old)}
     /// Picture namespace only: retain accepted world-space rows and sequence.
     /// This does not turn a Car readback into current physical authority.
@@ -212,7 +236,7 @@ impl State {
     }
     pub fn push(&mut self, b: Body) -> Result<()> {
         ensure!(
-            self.bodies.len() < MAX_BODIES && self.bodies.len() < self.bodies.capacity(),
+            self.bodies.len() < self.bodies.capacity(),
             "vehicle light body cap"
         );
         self.bodies.push(b);
@@ -238,9 +262,9 @@ impl State {
     }
     pub fn pending_shade(&mut self){self.shade_pending=true;}
     pub fn shade_pending(&self)->bool{self.shade_pending}
-    pub fn push_shade(&mut self,key:Key,picture:sop_render::car_shade::Instance,sum:f64)->Result<()>{ensure!(self.shade_next.len()<sop_render::car_shade::MAX&&self.shade_next.len()<self.shade_next.capacity(),"complete Source under-car picture exceeds funded capacity");ensure!(sum.is_finite(),"Source under-car update sum");self.shade_next_sum+=sum;self.shade_next.push(Shade{key,picture});Ok(())}
+    pub fn push_shade(&mut self,key:Key,picture:sop_render::car_shade::Instance,sum:f64)->Result<()>{ensure!(self.shade_next.len()<self.shade_next.capacity(),"complete Source under-car picture exceeds funded capacity");ensure!(sum.is_finite(),"Source under-car update sum");if self.shade_next.len()<sop_render::car_shade::MAX{self.shade_next_sum+=sum;}self.shade_next.push(Shade{key,picture});Ok(())}
     pub fn shade_sequence(&self)->u64{self.shade_sequence}
-    pub fn shade_picture(&self)->&[Shade]{&self.shade_current}
+    pub fn shade_picture(&self)->&[Shade]{&self.shade_current[..self.shade_current.len().min(sop_render::car_shade::MAX)]}
     pub fn pool_owner(&self,index:usize)->Result<Key>{ensure!(self.status.frame>0&&self.pool_owners.len()==self.pools.len(),"Source pool owner current finished frame");let ordinal=*self.pool_owners.get(index).context("Source pool ordinal absent")?;Ok(self.bodies.get(usize::from(ordinal)).context("Source pool actual body absent")?.key)}
     /// Exact accepted Body order; encoded includes the real generation. No
     /// current actor/terrain lookup is permitted on this retained picture.
@@ -429,6 +453,45 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actual_census_inputs_keep_source_shade_pool_limits_and_paid_ownership() {
+        let count=2049;
+        let cache=sop_world::streaming::Cache::<()>::new(Default::default()).unwrap();
+        let tiny=sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget{cpu_bytes:1,..Default::default()}).unwrap();
+        let (c,m)=source();let mut state=State::new(true).unwrap();
+        assert!(!state.prepare_logical(&tiny,count).unwrap());
+        assert_eq!(state.logical_credit(),0);
+        assert!(state.prepare_logical(&cache,count).unwrap());
+        let credit=state.logical_credit();assert!(credit>0);
+        let ids=sop_core::city_identity::CityIds::new_with_parked_pool(&sop_core::network::GraphBudget::new(Default::default()),1024,0,count).unwrap();
+        let pool=ids.parked_pool().unwrap();let leases:Vec<_>=(0..count).map(|_|pool.allocate().unwrap()).collect();
+        state.begin_source(1);state.begin_shades(1);
+        let view=sop_render::source_viewpoint::View{point:[10.,20.],height:20.,radius:20.,box_xy:None};
+        let controlled=Key::City(leases[0].id());state.source_shade_view(view,Some([10.,11.,-20.,3.]),Some(controlled));
+        assert!(state.shade_eligible(controlled,[1e5,1e5],100.));
+        assert!(!state.shade_eligible(Key::Original,[32.,20.],10.));
+        assert!(!state.shade_eligible(Key::Original,[10.,20.],12.));
+        assert!(state.shade_eligible(Key::Original,[10.,20.],10.));
+        let d=c.dimensions();let picture=sop_render::car_shade::Instance::from_ground(Transform{origin:[10.,20.,12.],axes:c.axes},d.length,d.width).unwrap();
+        for lease in &leases {let key=Key::City(lease.id());let mut b=body(&c,m,Mode::Driven,false);b.key=key;state.push(b).unwrap();state.push_shade(key,picture,41.).unwrap();}
+        state.finish_shades().unwrap();state.finish(1.,false,0,0).unwrap();
+        assert_eq!(state.status.bodies,count);
+        assert_eq!(state.shade_candidates(),count);
+        assert_eq!(state.shade_picture().len(),sop_render::car_shade::MAX);
+        assert_eq!(state.pools.len(),MAX_POOLS);
+        assert!(state.status.clipped_pools>0);
+        assert_eq!(state.shade_picture()[0].key,controlled);
+        for i in 0..state.pools.len(){state.pool_owner(i).unwrap();}
+        let sequence=state.shade_sequence();let kept=state.shade_picture()[0].picture.model;
+        assert!(state.prepare_logical(&cache,count+1024).unwrap());
+        assert_eq!(state.shade_sequence(),sequence);assert_eq!(state.shade_picture()[0].picture.model,kept);
+        state.begin_shades(1);state.push_shade(controlled,picture,1.).unwrap();state.pending_shade();state.finish_shades().unwrap();
+        assert_eq!(state.shade_candidates(),count);
+        assert!(state.logical_credit()>credit);
+        drop(state);assert_eq!(cache.counts().cpu_bytes,0);
+    }
+
     fn source() -> (Car, Option<Mount>) {
         let raw = std::fs::read(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/cars.glb"),

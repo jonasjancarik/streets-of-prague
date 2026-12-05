@@ -108,6 +108,11 @@ impl App {
         if census.moto>0{let Some(view)=&mut self.cycle_visuals else{self.parking.wait=Some("actual parked Moto picture assets");return Ok(false);};
             if !view.prepare_parked(&stream.cache,census.moto)?{self.parking.wait=Some("actual parked Moto picture CPU credit");return Ok(false);}
         }
+        if self.options.source_atmosphere{
+            let stream=self.streaming.as_mut().unwrap();
+            if !self.street_lamps.vehicles.prepare_logical(&stream.cache,count)?{self.parking.wait=Some("actual complete car light/shade input credit");return Ok(false);}
+            if !crate::native_spray::State::prepare_logical(&mut stream.spray,&stream.cache,count)?{self.parking.wait=Some("actual retained spray car credit");return Ok(false);}
+        }
         if !self.prepare_parking_render_capacity(count)?{return Ok(false);}
         self.parking.wait=None;Ok(true)
     }
