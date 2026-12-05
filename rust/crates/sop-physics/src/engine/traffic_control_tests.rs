@@ -96,7 +96,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
                 .prepare_candidate(&graph, &sampler, &mut random, &mut |_, _, _| true)
                 .unwrap()
                 .unwrap();
-            let actor = match traffic
+            match traffic
                 .admit_vehicle(
                     &graph,
                     candidate,
@@ -108,8 +108,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
             {
                 SpawnOutcome::Spawned(id) => id,
                 other => panic!("actual road constructor: {other:?}"),
-            };
-            actor
+            }
         };
         traffic.track_support(tile.world.as_ref()).unwrap();
         let assets = Arc::new(
