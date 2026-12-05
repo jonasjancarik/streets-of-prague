@@ -54,6 +54,7 @@ impl State {
             sequence: 0,
         })
     }
+    #[cfg(feature = "rapier-physics")]
     pub(super) fn paid_by<T>(&self,cache:&Cache<T>)->bool {cache.owns_temporary_cpu(&self.memory)}
     pub(super) fn can_rebind(&self,map:&Arc<MapIndex>,old:u32,next:u32)->bool {
         old.checked_add(1)==Some(next)&&(!self.accepted
