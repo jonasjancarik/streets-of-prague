@@ -12,7 +12,7 @@ pub fn shader() -> Result<String> {
         + source[at..]
             .find("};")
             .context("landmark Source output end")?;
-    source.insert_str(end, "@location(4) landmark_uv:vec2<f32>,");
+    source.insert_str(end, "@location(6) landmark_uv:vec2<f32>,");
     ensure!(
         source.matches("@location(2) color: vec3<f32>)").count() == 1
             && source

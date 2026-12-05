@@ -30,18 +30,10 @@ pub fn shader() -> Result<String> {
         .find("fn road_surface")
         .context("Charles shared Source weather seam")?;
     let mut s = s[..at].to_owned();
-    let camera = "struct Camera { view_projection: mat4x4<f32> };";
-    ensure!(
-        s.matches(camera).count() == 1,
-        "Charles actual per-pass camera layout"
-    );
-    s = s.replace(
-        camera,
-        "struct Camera { view_projection: mat4x4<f32>,eye:vec4<f32> };",
-    );
+    ensure!(s.matches("struct Camera {view_projection:mat4x4<f32>,eye:vec4<f32>};").count()==1,"Charles actual shared World camera/eye layout");
     let o = s.find("struct Output").context("Charles world output")?;
     let end = o + s[o..].find("};").context("Charles world output end")?;
-    s.insert_str(end, "@location(4) stone_uv:vec2<f32>,");
+    s.insert_str(end, "@location(6) stone_uv:vec2<f32>,");
     ensure!(
         s.matches("@location(2) color: vec3<f32>)").count() == 1,
         "Charles actual world vertex layout"
@@ -129,6 +121,7 @@ impl Renderer {
         })
     }
     pub async fn prepare_charles_stone(&self, source: &Arc<Skin>) -> Result<Ready> {
+        crate::source_shaders::require_world_extension(&self.device)?;
         let scene = self
             .source_scene
             .as_ref()

@@ -14,7 +14,7 @@ pub fn shader() -> Result<String> {
         .find("struct Output")
         .context("pavement vertexOutput seam")?;
     let end = start + s[start..].find("};").context("pavement vertexOutput end")?;
-    s.insert_str(end, "@location(4) lay:f32,");
+    s.insert_str(end, "@location(6) lay:f32,");
     ensure!(
         s.matches("@location(2) color: vec3<f32>)").count() == 1,
         "pavement vertexinput seam"
@@ -67,6 +67,7 @@ impl crate::Renderer {
         source: &assets::Prepared,
         samples: u32,
     ) -> Result<()> {
+        crate::source_shaders::require_world_extension(&self.device)?;
         let generation = self.next_source_generation()?;
         ensure!(self.native_pavement.is_none(), "pavement already prepared");
         self.ensure_ground_mirror().await?;
