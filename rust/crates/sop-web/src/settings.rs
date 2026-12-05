@@ -124,6 +124,7 @@ pub struct Settings<S> {
     reduced_motion: Option<bool>,
     /// Cached only from the actual current renderer+target, never a stored claim.
     glow_ready: bool,
+    motion_ready:bool,blur_asked_off:bool,
     post_asked:Option<bool>,
     last: Option<PersistenceOutcome>,
     /// The last passing-traffic update the host ran (None before the first):
@@ -186,15 +187,17 @@ impl<S: Storage> Settings<S> {
             sound,
             game: false,
             reduced_motion: None,
-            glow_ready:false,post_asked:None,
+            glow_ready:false,post_asked:None,motion_ready:false,blur_asked_off:false,
             last: None,
             traffic: None,
             horns: None,
         }
     }
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
+    pub fn set_motion_ready(&mut self,ready:bool,asked_off:bool){self.motion_ready=ready;self.blur_asked_off=asked_off;}
+    pub fn motion_blur(&self)->bool{self.prefs.motion_blur&&!self.blur_asked_off}
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
-    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s}
+    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s}
     /// The host's passing-traffic outcome of this render frame. Display
     /// support only: never stored, never an edit.
     pub fn set_traffic(&mut self, outcome: crate::traffic_audio::Outcome) {
@@ -366,7 +369,7 @@ impl<S: Storage> Settings<S> {
         Snapshot {
             view: SourceView::from_native(view),
             view_available,
-            motion_blur: self.prefs.motion_blur,
+            motion_blur: self.motion_blur(),
             minimap: self.prefs.minimap,
             crash_slow_mo: self.prefs.crash_slow_mo,
             graphics: self.graphics(),
@@ -427,9 +430,10 @@ impl<S: Storage> Settings<S> {
                 if self.glow_ready { self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:Some(on),ao:None})); }
                 Applied::default()
             }
+            Action::Edit(Edit::MotionBlur(on))=>{if self.motion_ready{self.edit(PreferenceEdit::MotionBlur(on));}Applied::default()}
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::MotionBlur(_) | Edit::Ambient(_)
+                Edit::Ambient(_)
                 | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_),
             )
             | Action::Consumed
@@ -464,7 +468,7 @@ impl<S: Storage> Settings<S> {
             auto_tier: AUTO_TIER,
             glow: self.glow(),
             glow_fixed:self.post_asked.is_some(),
-            post_ready:self.glow_ready,
+            post_ready:self.glow_ready,post_on:self.glow(),
             ambient: drawn.ao,
             reflections: g.reflections,
             water: g.water(),

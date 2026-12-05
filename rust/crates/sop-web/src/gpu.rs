@@ -113,7 +113,7 @@ impl BrowserGpu {
         let scene=self.renderer.prepare_source_scene_with_actors(SourceProfile::BaseLightingAtmosphereNoPost,&packet,1,if mvp.detailed_avatar.is_some(){SourceActors::NativeDetailed}else{SourceActors::PortableCanonical}).await?;
         // Same Source post owner/math as Native, with only requested glow dependencies.
         const _:()=assert!(sop_render::source_post::GLOW_CPU_COLD_BYTES<=sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES);
-        let post=self.renderer.prepare_source_glow(1).await?;
+        let post=if self.renderer.device.as_webgpu().is_some(){self.renderer.prepare_source_motion(1).await?}else{self.renderer.prepare_source_glow(1).await?};
         self.renderer.install_source_post(post)?;
         let target=self.renderer.prepare_source_target(&scene,extent).await?;
         self.renderer.wait_source_preparation().await?;
@@ -137,18 +137,17 @@ impl BrowserGpu {
         self.surface.configure(&self.renderer.device,&self.config);
         self.target=Some(target);Ok(())
     }
-    #[allow(clippy::too_many_arguments, reason="One final frame adapter borrows the actual camera, world, weather and post inputs without another owner")]
-    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings)->Result<sop_render::diagnostics::DrawStats>{
+    #[allow(clippy::too_many_arguments,reason="One actual accepted camera/weather/body packet, shared across Source post and scene")]
+    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings,post_scene:&sop_render::source_post::PostScene,sky:&sop_render::atmosphere::SourceSkyFrame)->Result<sop_render::diagnostics::DrawStats>{
         let target=self.target.as_ref().context("Source HDR target absent")?;
-        let sky=input.sky(camera)?;
-        let precipitation=ground.map(|ground|sop_render::precipitation::Input::from_source(sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather,&sky)?.rain_snow_only()).transpose()?;
+        let precipitation=ground.map(|ground|sop_render::precipitation::Input::from_source(sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather,sky)?.rain_snow_only()).transpose()?;
         self.renderer.precipitation_cover(&weather.pixels,weather.published)?;
-        let mut packet=sop_render::source_host::facade_frame(&sky,camera,target.extent(),input.weather.wet as f32)?
+        let mut packet=sop_render::source_host::facade_frame(sky,camera,target.extent(),input.weather.wet as f32)?
             .with_native_roof_snow(input.weather.snow)?
             .with_native_asphalt(sop_render::native_asphalt::Input::from_source(input.weather.wet,input.weather.cover,input.weather.cleared,input.weather.rain,input.clock,input.street)?.with_visual_time(input.phase)?)?
             .with_native_pavement()?.with_native_setts()?;
         if let Some(precipitation)=precipitation{packet=packet.with_precipitation(precipitation)?;}
-        packet=packet.with_post(post,&sop_render::source_post::PostScene::still(sky.lighting.dark,input.weather.wet),camera,target.extent())?;
+        packet=packet.with_post(post,post_scene,camera,target.extent())?;
         let format=match self.config.format.remove_srgb_suffix(){wgpu::TextureFormat::Rgba8Unorm=>sop_render::source_scene::OutputFormat::Rgba8Unorm,wgpu::TextureFormat::Bgra8Unorm=>sop_render::source_scene::OutputFormat::Bgra8Unorm,_=>bail!("Source output format")};
         self.renderer.draw_source_frame(target,sop_render::source_scene::OutputAttachment{view,extent:target.extent(),format},camera,&packet)
     }
