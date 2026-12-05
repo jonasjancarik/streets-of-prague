@@ -90,6 +90,7 @@ mod native_passages_main;
 mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
+mod native_street_vegetation;
 mod native_street_lamps;
 mod native_lamp_shadows;
 mod native_lamp_shadows_main;
@@ -258,6 +259,7 @@ mod native_ferry_camera;
 mod native_funicular_passenger;
 mod native_stream_wires;
 mod native_traffic;
+mod native_traffic_take_main;
 mod native_traffic_audio;
 mod native_tram;
 #[allow(dead_code,reason="Real service consumer is assembled before its explicit admission flag") ]
@@ -701,6 +703,7 @@ struct Gpu {
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
     water_source:Option<Arc<sop_render::mapped_water::assets::Prepared>>,
     mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
+    street_vegetation_source:Option<Arc<sop_render::street_vegetation::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     passage_source:Option<Arc<sop_render::native_passages::assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
@@ -862,6 +865,7 @@ struct App {
     tram_audio: native_tram::State,
     tram_service:native_tram_main::State,
     bus_service:native_bus_main::State,
+    traffic_take:native_traffic_take_main::State,
     scene_epoch: u32,
     audio_clock: sop_app::sound::SourceContextClock,
     audio_preferences: native_audio_preferences::Session,
@@ -1049,6 +1053,7 @@ struct App {
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
     water_source:Option<Arc<sop_render::mapped_water::assets::Prepared>>,
     mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
+    street_vegetation_source:Option<Arc<sop_render::street_vegetation::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     passage_source:Option<Arc<sop_render::native_passages::assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
@@ -1269,7 +1274,9 @@ impl App {
         let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
         if self.metro_trip.active() { return self.metro_action(native_metro_trip::Key::Confirm,false); }
-        if (self.bus_service.driver.is_some()||self.refuse.driver.is_some()) && self.game.boarding.walking(){self.bus_cancel_entry()?;return Ok(true);}
+        if self.traffic_take.active()&&self.game.paused{return Ok(true);}
+        if self.traffic_take.preparing()&&!self.traffic_take.cancelling(){return Ok(true);}
+        if (self.bus_service.driver.is_some()||self.refuse.driver.is_some()||self.traffic_take.active()) && self.game.boarding.walking(){self.bus_cancel_entry()?;return Ok(true);}
         if self.player_air_interact()?{return Ok(true)}
         if self.bus_interact()?{return Ok(true)}
         if self.boat_interact()?{return Ok(true)}
@@ -1319,6 +1326,25 @@ impl App {
             self.exit_controlled(native_player_vehicle::ExitCause::Exit)?;
             return Ok(true);
         }
+        let selected=if ((self.options.cycles||self.options.stream&&!self.options.foundation)||self.options.traffic&&self.near_traffic_source.is_some())&&!self.game.driving&&!self.game.boarding.active(){
+            #[cfg(feature="rapier-physics")]
+            if self.r2_prefix.is_some(){return Ok(true)}
+            let mvp=self.mvp.as_ref().context("world is preparing")?;let world=GroundView::new(&mvp.world,self.streaming.as_ref());
+            let ((motion,_),traffic)=self.city_motion.as_ref().zip(self.city_traffic.as_ref()).context("actual car interaction owners preparing")?;
+            if self.options.cycles||self.options.stream&&!self.options.foundation||self.cycle_contacts.is_some()||self.carried_bag.back().is_some(){anyhow::ensure!(self.cycle_contacts.is_some(),"actual bag owner preparing");}
+            let bags=if self.carried_bag.carried().is_some(){&[][..]}else{self.cycle_contacts.as_ref().map_or(&[][..],|c|c.bags())};
+            self.player_vehicle.interaction_choice(&self.game,motion,traffic,&world,bags,&self.carried_bag).map_err(|e|anyhow::anyhow!("ordinary Source selection: {e:?}"))?
+        }else{native_player_vehicle::InteractionChoice::Vehicle(None)};
+        let selected=match selected{
+            native_player_vehicle::InteractionChoice::Bag(action)=>{
+                anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.ground_bags_ready()),"Bag pictures are preparing");
+                let mvp=self.mvp.as_ref().context("bag World preparing")?;let world=GroundView::new(&mvp.world,self.streaming.as_ref());
+                let contacts=self.cycle_contacts.as_mut().context("actual bag owner preparing")?;
+                match action{native_player_vehicle::BagAction::Take(id)=>contacts.take_bag(id,&mut self.carried_bag)?,native_player_vehicle::BagAction::PutDown=>{let w=&self.game.walker;contacts.put_down_bag(&mut self.carried_bag,[w.x+w.h.cos()*0.7,w.y+w.h.sin()*0.7],w.h,&world)?;}}
+                return Ok(true);
+            },native_player_vehicle::InteractionChoice::Vehicle(key)=>key,
+        };
+        if self.ordinary_traffic_interact(selected)?{return Ok(true);}
         let mvp = self.mvp.as_ref().context("world is preparing")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         if ((self.options.cycles || self.options.stream && !self.options.foundation) || self.options.traffic && self.near_traffic_source.is_some())
@@ -1327,32 +1353,6 @@ impl App {
         {
             #[cfg(feature="rapier-physics")]
             if self.r2_prefix.is_some(){return Ok(true)}
-            // A traffic-only profile has no Bags producer. Keep ordinary car
-            // interaction available there, while an enabled or actual carried
-            // bag must still prove its real owner before selection/mutation.
-            if (self.options.cycles || self.options.stream && !self.options.foundation) || self.cycle_contacts.is_some() || self.carried_bag.back().is_some() {
-                let ((motion, _), traffic) = self.city_motion.as_ref().zip(self.city_traffic.as_ref())
-                    .context("bag interaction body owners are preparing")?;
-                let contacts = self.cycle_contacts.as_ref().context("bag owner is preparing")?;
-                let action = self.player_vehicle.bag_action(
-                    &self.game, motion, traffic, &world, contacts.bags(), &self.carried_bag,
-                ).map_err(|error| anyhow::anyhow!("bag selection: {error:?}"))?;
-                if let Some(action) = action {
-                    anyhow::ensure!(self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.ground_bags_ready()),
-                        "carried and ground bag presentation is preparing");
-                    let contacts = self.cycle_contacts.as_mut().context("bag owner is preparing")?;
-                    match action {
-                        native_player_vehicle::BagAction::Take(id) => contacts.take_bag(id, &mut self.carried_bag)?,
-                        native_player_vehicle::BagAction::PutDown => {
-                            let walker = &self.game.walker;
-                            contacts.put_down_bag(&mut self.carried_bag,
-                                [walker.x + walker.h.cos() * 0.7, walker.y + walker.h.sin() * 0.7],
-                                walker.h, &world)?;
-                        }
-                    }
-                    return Ok(true);
-                }
-            }
             let gpu = self.gpu.as_ref().context("cycle renderer is preparing")?;
             let ready = native_cycle_view::Ready::from_renderer(&gpu.renderer);
             anyhow::ensure!(
@@ -1361,7 +1361,7 @@ impl App {
                     && gpu.renderer.hatch_active(),
                 "cycle SELF presentation is preparing"
             );
-            if let Some(((motion, _), traffic)) =
+            if let Some(((motion, _), _traffic)) =
                 self.city_motion.as_mut().zip(self.city_traffic.as_ref())
             {
                 if self
@@ -1440,22 +1440,20 @@ impl App {
                         }
                     }
                 };
-                let bags=if self.carried_bag.carried().is_some(){&[][..]}else{self.cycle_contacts.as_ref().map_or(&[][..],|c|c.bags())};
                 let action = if let Some(book)=self.shared_bikes.as_mut(){
                     let mut rent=book.mount_hook(self.progress.clock.t,&mut self.progress.wallet);
-                    let result=self.player_vehicle.try_interact_loose_with_rental(&mut self.game,motion,traffic,&world,bags,sop_core::crowd::Look::SOURCE_SELF,&mut cabin_ready,&mut rent);
+                    let result=self.player_vehicle.interact_selected_with_rental(&mut self.game,motion,&world,selected,sop_core::crowd::Look::SOURCE_SELF,&mut cabin_ready,&mut rent);
                     let error=rent.error();let price=rent.first_cost();
                     if matches!(result,Err(native_player_vehicle::Error::RentalRefused))&&error==Some(native_shared_bikes::Error::Unaffordable){
                         self.shared_bikes_ui.unaffordable(price.context("actual bike price absent")?,self.game.elapsed).map_err(|e|anyhow::anyhow!("bike notice: {e:?}"))?;
                         return Ok(true);
                     }
                     result
-                }else{self.player_vehicle.try_interact_loose_with_cabins(
+                }else{self.player_vehicle.interact_selected_cabin(
                         &mut self.game,
                         motion,
-                        traffic,
                         &world,
-                        bags,
+                        selected,
                         sop_core::crowd::Look::SOURCE_SELF,
                         &mut cabin_ready,
                     )}
@@ -2377,7 +2375,7 @@ impl App {
         if let Some(owner)=buses{self.bus_service.owner=Some(*owner);}
         self.tram_service.publish_candidate(trams);
         self.scene_epoch = epoch;
-        self.heavy_roads.replace_scene(epoch);self.medical.replace_scene(epoch);self.refuse.replace_scene(epoch);self.fire.replace_scene(epoch);self.service_packets=None;self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
+        self.heavy_roads.replace_scene(epoch);self.medical.replace_scene(epoch);self.refuse.replace_scene(epoch);self.fire.replace_scene(epoch);self.service_packets=None;self.traffic_take=Default::default();self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
@@ -2898,7 +2896,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -2956,6 +2954,8 @@ impl App {
                 reflections: atmosphere,
                 water:atmosphere&&self.gpu.as_ref().is_some_and(|g|g.renderer.mapped_water_ready()),
                 shadows:self.shadow_edit_available(),
+                materials:self.material_edit_available(),
+                street_detail:self.street_detail_available(),
             },
             save: match prefs.profile_mode() {
                 ProfileMode::Disabled => Save::SessionOnly,
@@ -3198,7 +3198,7 @@ impl App {
                 anyhow::bail!("native motion bridge is faulted: {error:?}");
             }
         }
-        if (self.bus_service.driver.is_some()||self.refuse.driver.is_some()) && self.police.scripted(){self.bus_cancel_entry()?;}
+        if self.traffic_take.cancelling()||(self.bus_service.driver.is_some()||self.refuse.driver.is_some()||self.traffic_take.active())&&self.police.scripted(){self.bus_cancel_entry()?;if self.traffic_take.active(){return Ok(false);}}
         if !self.prepare_bus_eviction(dt,false)?{return Ok(false);}
         let Some(mvp) = self.mvp.clone() else {
             return Ok(false);
@@ -3265,8 +3265,8 @@ impl App {
             #[cfg(feature="rapier-physics")]
             if !native_r2_host::tick(&mut self.physics,&mut self.player_vehicle,self.city_motion.as_mut().map(|m|&mut m.0),self.city_traffic.as_mut(),self.police.owner.as_mut(),self.medical.owner.as_deref_mut(),self.fire.owner.as_deref_mut(),&self.r2_ridden_plan,&mut self.game,&world,ctl,dt,play_options,self.r2_input.as_ref().context("R2 admitted actor input absent")?,u64::from(self.scene_epoch), |_|{
                 let result=(||{
-                    let driver=native_refuse_main::driver(&mut self.bus_service,&mut self.refuse).context("actual Source cab eviction authority")?;
-                    self.city_crowd.as_mut().context("actual bus eviction Crowd")?.publish_bus_driver(driver,&world,&mut ||self.random.draw()).map_err(anyhow::Error::from)
+                    if self.traffic_take.active(){let driver=self.traffic_take.driver().context("actual ordinary eviction owner")?;self.city_crowd.as_mut().context("actual ordinary eviction Crowd")?.publish_ordinary_driver(driver,&world,&mut||self.random.draw()).map_err(anyhow::Error::from)}
+                    else{let driver=native_refuse_main::driver(&mut self.bus_service,&mut self.refuse).context("actual Source cab eviction authority")?;self.city_crowd.as_mut().context("actual bus eviction Crowd")?.publish_bus_driver(driver,&world,&mut||self.random.draw()).map_err(anyhow::Error::from)}
                 })();
                 let shared=result.as_ref().is_ok_and(|p|p.1);bus_evicted=Some(result);shared
             })?{self.physics.discard_wall_debt();return Ok(false);}
@@ -3281,7 +3281,7 @@ impl App {
         }
         #[cfg(feature="rapier-physics")]
         if self.options.player_helicopters {let stamp=self.physics.r2_contacts_stamp()?;self.player_air.commit_flight(&mut self.game,&self.physics,self.scene_epoch,stamp.1)?;}
-        if let Some(result)=bus_evicted{let(id,_)=result?;if self.refuse.driver.is_some(){self.refuse.last_driver=Some(id);}else{self.bus_service.last_driver=Some(id);}self.finish_bus_eviction()?;}
+        if let Some(result)=bus_evicted{let(id,_)=result?;if self.traffic_take.active(){self.traffic_take.last_driver=Some(id);}else if self.refuse.driver.is_some(){self.refuse.last_driver=Some(id);}else{self.bus_service.last_driver=Some(id);}self.finish_bus_eviction()?;}
         let world=GroundView::new(&mvp.world,self.streaming.as_ref());
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
@@ -3475,6 +3475,24 @@ impl App {
         // The first complete real fixed credit has installed the normal Scene
         // support/query owners. Paused/IO-held/partial tails keep bootstrap pins.
         if dt > 0. && !self.game.paused { self.source_crowd.complete_support(self.scene_epoch); }
+        Ok(true)
+    }
+    /// Population can retire/create genuine owners before its Source life
+    /// callback finishes. All published car/light pictures still belong to the
+    /// preceding complete tail; never resolve their IDs against that partial
+    /// roster. The opaque population and sole-step receipt authenticate this
+    /// presentation-only hold, including an already acknowledged R2 step.
+    fn population_picture_held(&self) -> Result<bool> {
+        let Some(credit)=self.city_continuation.filter(|c|c.phase==native_city_continuation::Phase::Population) else{return Ok(false);};
+        let prefix=self.contact_prefix.as_ref().context("held population picture prefix absent")?;
+        anyhow::ensure!(credit.epoch==self.scene_epoch&&prefix.frame.epoch==credit.epoch&&prefix.frame.dt==credit.dt&&prefix.frame.scope.0==u64::from(credit.epoch)&&prefix.frame.scope.1>0&&prefix.frame.initialized&&prefix.frame.receipt.updated,"held population picture epoch/credit");
+        let traffic=self.city_traffic.as_ref().context("held population picture Traffic owner absent")?;
+        traffic.check_population_picture(prefix.population.as_ref().context("held population picture token absent")?,credit.dt)?;
+        let (motion,_)=self.city_motion.as_ref().context("held population picture Motion owner absent")?;
+        anyhow::ensure!(motion.fatal().is_none()&&!motion.frame_pending(),"held population picture unfinished Motion");
+        if let Some(frame)=&prefix.source_frame{motion.completed_source_frame(frame,credit.epoch).map_err(|e|anyhow::anyhow!("held population picture Source frame: {e:?}"))?;}
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2{anyhow::ensure!(self.physics.r2_contacts_stamp()?==prefix.frame.scope,"held population picture sole R2 receipt");}
         Ok(true)
     }
     fn update_city_traffic(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,false)}
@@ -3754,7 +3772,8 @@ impl App {
                 let stamp=motion.source_frame_stamp().context("actual police pre-snapshot stamp")?;
                 let environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()};
                 let mut target=if let Some(target)=police.air_frame_target(){target}else if let Some(target)=self.player_air.target(&world)?{target}else{native_police_main::target(&base_bodies,&world)?};target.riding=self.tram_service.active()||self.bus_service.active();
-                let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
+                let mounted=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
+                let protected=crowd.primary_actor_protection(traffic.police_ids(),mounted)?;
                 let pictures=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)+usize::from(matches!(base_bodies.controlled_key(),native_motion::Key::City(_))&&base_bodies.body(base_bodies.controlled_key()).is_some_and(|b|sop_core::traffic::CityVehicle::supported_police_body(b.car)))};
                 let policy_physics=std::cell::RefCell::new(&mut self.physics);
                 let policy_fire=std::cell::RefCell::new((&mut self.fire.sources,&mut self.fire.fires));
@@ -3899,7 +3918,7 @@ impl App {
                 |key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if hosted.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.rollover().is_some())))),
                 |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)))?;
             let environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:Some(assets),camera:prefix.camera,radius:prefix.radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
-            let protected=traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations();
+            let protected=crowd.primary_actor_protection(traffic.police_ids(),traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations())?;
             self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Brigade});
             let complete={
                 let routes=self.police.owner.as_mut().context("Fire shared emergency network owner")?.medical_routes();
@@ -3920,7 +3939,7 @@ impl App {
                 let prefix=native_medical_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,camera,radius,conditions};self.medical.waits.borrow_mut().target=None;self.medical.credit=Some(prefix);prefix
             };
             let env=native_medical_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets,camera:prefix.camera,radius:prefix.radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.medical.waits,population:1024};
-            let protected=traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations();
+            let protected=crowd.primary_actor_protection(traffic.police_ids(),traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations())?;
             let retirement=std::cell::RefCell::new(|vehicle:sop_core::traffic::CityVehicle,driven:bool|{
                 if let(Some(sources),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
             });
@@ -4501,7 +4520,10 @@ impl App {
             native_physics_host::finish_owned(&mut self.physics,u64::from(self.scene_epoch),&bodies,&world)?;
         }
         if let Some(population)=population {
-            let protected=if traffic.initialized()&&traffic.fault().is_none()&&motion.fatal().is_none(){traffic.mounted_riders().checked_add(motion.mounted_riders()).ok_or(native_shared_bikes::Error::Limit)}else{Err(native_shared_bikes::Error::Unready)};
+            let protected=if traffic.initialized()&&traffic.fault().is_none()&&motion.fatal().is_none(){
+                traffic.mounted_riders().checked_add(motion.mounted_riders()).ok_or(native_shared_bikes::Error::Limit)
+                    .and_then(|mounted|self.city_crowd.as_ref().map_or(Ok(mounted),|crowd|crowd.primary_actor_protection(traffic.police_ids(),mounted).map_err(native_shared_bikes::Error::Graph)))
+            }else{Err(native_shared_bikes::Error::Unready)};
             let mut random=||self.random.draw();
             let mut query=||stream.navigation.traffic_edges(&stream.coverage,at,&mut self.city_nearby);
             let mut post_frame=native_traffic::Frame {game:bodies.game(),dt,clock:self.progress.clock.t,
@@ -5032,6 +5054,7 @@ impl App {
         let source_lighting = self.options.source_lighting;
         let umbrella_capacity=self.options.crowd.then(||self.source_crowd_settings().capacity());
         let shadow_quality=self.effective_shadow_quality();
+        let material_controls=self.graphics_settings.ground();
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
@@ -5061,6 +5084,8 @@ impl App {
         let cached_asphalt=self.asphalt_source.clone();
         let cached_water=self.water_source.clone();
         let cached_fences=self.mapped_fences_source.clone();
+        let cached_vegetation=self.street_vegetation_source.clone();
+        let vegetation_credit=self.streaming.as_ref().and_then(|s|s.street_vegetation.as_ref()).map(|s|s.asset_credit.clone());
         let cached_pavement=self.pavement_source.clone();
         let cached_passages=self.passage_source.clone();
         let cached_setts=self.setts_source.clone();
@@ -5251,7 +5276,7 @@ impl App {
                 let mut masonry_source = cached_masonry;
                 let mut asphalt_source=cached_asphalt;
                 let mut water_source=cached_water;let mut water_error=None;
-                let mut mapped_fences_source=cached_fences;let mut mapped_fences_error=None;let mut static_tram_error=None;
+                let mut street_vegetation_source=cached_vegetation;let mut mapped_fences_source=cached_fences;let mut mapped_fences_error=None;let mut static_tram_error=None;
                 let mut pavement_source=cached_pavement;
                 let mut passage_source=cached_passages;
                 let mut setts_source=cached_setts;
@@ -5282,6 +5307,7 @@ impl App {
                     } else {
                         lighting::frame(&state)?
                     };
+                    let packet=packet.with_ground_materials(material_controls);
                     let profile = if source_atmosphere {
                         if sky_source.is_none() {
                             sky_source = Some(Arc::new(
@@ -5315,7 +5341,7 @@ impl App {
                                     extent.width() as f32 / extent.height() as f32,
                                     initial_lighting.as_ref().context("initial stone lighting absent")?,
                                     initial_wet,
-                                    true,
+                                    material_controls.look,
                                 )?;
                                 renderer.prepare_native_stone_with_samples(&base, &frame, 4).await
                             }
@@ -5421,6 +5447,8 @@ impl App {
                         if renderer.native_asphalt_ready()&&renderer.native_pavement_ready()&&let Err(error)=renderer.prepare_static_tram(4).await{static_tram_error=Some(format!("{error:#}"));tracing::warn!(%error,"native static tram surfaces unavailable");}
                         if prepare_asphalt{renderer.prepare_precipitation(4).await.context("required precipitation picture bank")?;if let Some(capacity)=umbrella_capacity{renderer.prepare_umbrellas(capacity,4).await.context("required Source umbrella picture bank")?;}}
                         if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,4).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
+                        if prepare_asphalt&&let Some(credit)=vegetation_credit.as_ref(){native_street_vegetation::prepare(&mut renderer,&mut street_vegetation_source,&material_assets,4,credit).await.context("required Source street vegetation")?;}
+                        drop(vegetation_credit);
                         if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,4).await.context("required standing tree picture bank")?;}
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
@@ -5634,7 +5662,7 @@ impl App {
                     pavement_source,
                     passage_source,
                     setts_source,
-                    setts_error,land_use_error,mapped_fences_source,mapped_fences_error,static_tram_error,
+                    setts_error,land_use_error,street_vegetation_source,mapped_fences_source,mapped_fences_error,static_tram_error,
                     standing_source,standing_pixels,standing_error,
                     pavement_error,
                     passage_error,
@@ -5907,6 +5935,7 @@ impl App {
         // Source streaks for exactly the camera this capture draws.
         self.refresh_streaks();
         self.refresh_car_environment();
+        self.refresh_street_vegetation()?;
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -5949,12 +5978,14 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
+            let packet=packet.with_ground_materials(self.graphics_settings.ground());
             let packet=self.charles_arches_packet(packet)?;
             let packet=self.charles_statues_packet(packet)?;
             let packet=self.charles_stone_packet(packet)?;
             let packet=self.street_lamp_packet(packet)?;
             let packet=self.land_use_packet(packet)?;
             let packet=self.mapped_fence_packet(packet)?;
+            let packet=self.street_vegetation_packet(packet)?;
             let packet=self.static_tram_packet(packet)?;let packet=self.water_packet(packet)?;
             let packet=self.weather_packet(packet,extent)?;
             let packet=self.sun_shadow_packet(packet,extent)?;
@@ -6131,6 +6162,7 @@ impl App {
         record["paved_material"] = self.setts_status();
         record["land_use_material"]=self.land_use_status();
         record["mapped_fences"]=self.mapped_fence_status();
+        record["street_detail"]=self.street_vegetation_status();
         record["static_tram"]=self.static_tram_status();record["mapped_water"]=self.water_status();
         record["weather_fx"]=self.weather_status();
         record["standing_trees"]=self.standing_tree_status();
@@ -8223,7 +8255,7 @@ impl App {
             value["photo"] = self.photo_status();
             value["trams"] = self.tram_status();
             value["buses"] = self.bus_status();
-            value["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();
+            value["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();value["traffic_take"]=self.traffic_take.status();
             value["metro_trip"] = self.metro_trip_status();value["police"]=self.police_status();value["medical"]=self.medical_status();value["refuse"]=self.refuse_status();value["heavy_roads"]=self.heavy_road_status();value["fire"]=self.fire_status();
             value["lane_assist"] = self.lane_assist.status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
@@ -8311,6 +8343,7 @@ impl App {
             value["paved_material"] = self.setts_status();
             value["land_use_material"]=self.land_use_status();
             value["mapped_fences"]=self.mapped_fence_status();
+            value["street_detail"]=self.street_vegetation_status();
             value["static_tram"]=self.static_tram_status();value["mapped_water"]=self.water_status();
             value["weather_fx"]=self.weather_status();
             value["standing_trees"]=self.standing_tree_status();
@@ -8836,6 +8869,7 @@ impl App {
                     self.game.paused = value.unwrap_or(!self.game.paused);
                 }
             }
+            Command::Reset|Command::Place{..} if self.traffic_take.active()=>{error=Some("Finish getting into the car first".into());},
             Command::Place{..} if self.player_air.active()||self.player_air.pending()||self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()||self.boats.active())=>{error=Some("Leave the vehicle before replacing the player".into());},
             Command::Reset if self.player_air.active()||self.player_air.pending()||self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()||self.boats.active())=>{error=Some("Leave the vehicle before resetting".into());},
             Command::Reset => {
@@ -9624,6 +9658,8 @@ impl ApplicationHandler<Event> for App {
                 if self.standing_pixels.is_none(){self.standing_pixels=gpu.standing_pixels.clone();}
                 if self.asphalt_source.is_none(){self.asphalt_source=gpu.asphalt_source.clone();}
                 if self.water_source.is_none(){self.water_source=gpu.water_source.clone();}
+                if self.street_vegetation_source.is_none(){self.street_vegetation_source=gpu.street_vegetation_source.clone();}
+                if let Some(state)=self.streaming.as_mut().and_then(|s|s.street_vegetation.as_mut())&&let Some(source)=self.street_vegetation_source.as_ref()&&let Err(error)=state.shrink_asset(source){self.fail(event_loop,format!("street vegetation actual retained source credit: {error:#}"));return;}
                 if self.mapped_fences_source.is_none(){self.mapped_fences_source=gpu.mapped_fences_source.clone();}
                 if self.masonry_source.is_none() {
                     self.masonry_source = gpu.masonry_source.clone();
@@ -10009,7 +10045,7 @@ impl ApplicationHandler<Event> for App {
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]]))
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
-                    let tram_region=self.tram_service.takeover.as_ref().and_then(|t|t.support_region()).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
+                    let tram_region=self.traffic_take.support_region().or_else(||self.tram_service.takeover.as_ref().and_then(|t|t.support_region())).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
                     let population_region=self.source_crowd.cold.as_ref().and_then(|c|c.support_region())
@@ -10191,9 +10227,10 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
-                if let Err(error)=self.update_vehicle_lights().and_then(|_|self.refresh_spray_picture()).and_then(|_|self.update_lamp_shadows()){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                if let Err(error)=self.refresh_vehicle_light_picture(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 // Source streaks.update after the lights as drawn, for this frame's camera.
                 self.refresh_streaks();
+                if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}
                 // Source car environment frame (strips on, street view, wet, snow).
                 self.refresh_car_environment();
                 let source_packet = if self.options.source_lighting {
@@ -10215,7 +10252,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.map(|packet|packet.with_ground_materials(self.graphics_settings.ground())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -10930,6 +10967,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         tram_audio: native_tram::State::new(streamed && !mute),
         tram_service:Default::default(),
         bus_service:Default::default(),
+        traffic_take:Default::default(),
         scene_epoch: 1,
         audio_clock,
         audio_preferences,
@@ -11094,7 +11132,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         display_source: None,
         facade_atlas_source: None,
         masonry_source: None,
-        asphalt_source:None,water_source:None,mapped_fences_source:None,
+        asphalt_source:None,water_source:None,mapped_fences_source:None,street_vegetation_source:None,
         pavement_source:None,
         passage_source:None,
         setts_source:None,

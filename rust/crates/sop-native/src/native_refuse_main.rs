@@ -98,6 +98,7 @@ const _: () = {
     assert!(bytes <= native_motion::REFUSE_WRAPPER_BYTES);
 };
 impl State {
+    pub(crate) const fn send_record_bytes()->usize {std::mem::size_of::<Send>()}
     pub fn pending(&self) -> bool {
         self.credit.is_some()
     }
@@ -502,7 +503,7 @@ impl State {
                 if count == 0 || capacity.is_none() {
                     owner.sent()?;
                 } else {
-                    let memory = graph.budget().reserve_memory(std::mem::size_of::<Send>())?;
+                    let memory = graph.budget().reserve_memory(State::send_record_bytes())?;
                     let overlap = graph.budget().reserve_memory(
                         count
                             .checked_mul(std::mem::size_of::<Arc<sop_core::network::DriveEdge>>())

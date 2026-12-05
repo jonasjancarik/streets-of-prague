@@ -1438,6 +1438,16 @@ impl World {
     }
     pub(crate) fn source_metadata_digest(&self)->[u8;32]{self.source_metadata_digest}
     pub(crate) fn source_ipr_digest(&self)->Option<[u8;32]>{self.source_ipr_digest}
+    /// Borrow the existing accepted Native base raster, before the separately
+    /// owned standing-tree and shelter overlays. No Source tileGrid equivalence
+    /// or extra collision authority is implied by this parking query.
+    /// Source shade.sample for cold parking, including the SAME clamped edge
+    /// lattice used by the actual f64 ground producer. This does not certify
+    /// playable support outside a current tile/collider footprint.
+    pub(crate) fn parking_source_height(&self,x:f64,y:f64)->f64{self.capture_height(x,y)}
+    pub(crate) fn parking_base_blocked(&self, x: f64, y: f64) -> bool {
+        self.base_blocked(x, y)
+    }
     pub(crate) fn landmark_base_grid(&self) -> &[u8] { &self.cells }
     pub fn landmark_base_grid_digest(&self)->[u8;32]{self.base_grid_digest}
     pub fn cell_at_with_base(&self, x:f64,y:f64,level:i32,z:f64,base:Option<bool>)->u8 {

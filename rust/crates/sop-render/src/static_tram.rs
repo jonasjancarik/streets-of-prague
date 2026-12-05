@@ -68,13 +68,13 @@ pub fn shader(pavement: bool) -> Result<String> {
         let end = start + s[start..].find("};").context("tram output end")?;
         s.insert_str(end, "@location(4) lay:f32,");
     }
-    let fragment = include_str!("../../../shaders/static_tram.wgsl");
+    let fragment = include_str!("../../../shaders/static_tram.wgsl").replace("let paved=id==20u||id>=22u;","let paved=id==18u||id==20u||id>=22u;").replace("var lit=source_ground_lit(c,n,i.world,shine);","let rough=surface_roughness(id,p,i.lay,tram_normal(i.world,front));var lit:vec3<f32>;if(id==18u||id==20u){lit=surface_standard(c,n,i.world,rough,shine);}else{lit=source_ground_lit(c,n,i.world,shine);}").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");
     s.push_str(if pavement {
         &fragment[..fragment
             .find("fn tram_profile")
             .context("tram mask/vertex prefix")?]
     } else {
-        fragment
+        &fragment
     });
     if pavement {
         let start = s
@@ -89,7 +89,7 @@ pub fn shader(pavement: bool) -> Result<String> {
     }
     Ok(s)
 }
-pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?;let body=include_str!("../../../shaders/static_tram.wgsl");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];Ok(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(-.259,.966);let c=setts_surface(o,tram_normal(i.world,front));tram_keep(i.world);return c;}}"))}
+pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?;let body=include_str!("../../../shaders/static_tram.wgsl").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];Ok(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(-.259,.966);let c=setts_surface(o,tram_normal(i.world,front));tram_keep(i.world);return c;}}"))}
 #[derive(Clone,Copy)]
 pub(crate) struct View<'a>{pub camera:[[f32;4];4],pub street:bool,pub stone:Option<&'a crate::charles_stone::Ready>}
 pub(crate) struct Ready {
@@ -198,6 +198,7 @@ impl Ready {
         stats.static_tram_double_draws += u64::from(!part.top_only);
         stats.static_tram_top_only_draws += u64::from(part.top_only);
         stats.static_tram_rail_draws += u64::from(part.kind == Kind::Rail);
+        stats.surface_standard_draws += u64::from(matches!(part.kind, Kind::Rail | Kind::DeckKerb));
         stats.static_tram_indices += u64::from(part.count);
         stats.static_tram_deck_draws += u64::from(part.level != 0);
         stats.triangles += u64::from(part.count) / 3;

@@ -11,7 +11,12 @@ use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub const WGSL: &str = include_str!("../../../shaders/native_windows.wgsl");
-pub fn sun_shader()->String{crate::sun_shadows::material_shader(WGSL)}
+pub fn sun_shader()->String{
+    // High remains the exact old0/1 float; bit1 only stores look-disabled.
+    // Room detail stays bit0, paint's actual bare season stays parameters.w.
+    let source=WGSL.replace("frame.parameters.z>.5","(u32(frame.parameters.z)&1u)!=0u");
+    crate::sun_shadows::material_shader(&source)
+}
 pub const FRAME_UPLOAD_BYTES: u64 = 48;
 pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32;
 pub const ROOF_CPU_ALLOWANCE_BYTES:usize=256*1024+std::mem::size_of::<wgpu::RenderPipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
@@ -28,6 +33,12 @@ pub struct WindowUniform {
     cut: [f32; 4],
     parameters: [f32; 4],
 }
+impl WindowUniform{
+    fn with_ground_controls(mut self,c:sop_world::ground_quality::Controls)->Self{
+        self.parameters[1]=f32::from(c.close_relief);
+        self.parameters[2]=f32::from((self.parameters[2] as u8&1)|if c.look{0}else{2});self
+    }
+}
 impl NativeWindowFrame {
     pub fn new(display: NativeDisplayFrame, room_detail: bool) -> Self {
         let stone = display.stone();
@@ -40,6 +51,9 @@ impl NativeWindowFrame {
             },
             stone,
         }
+    }
+    pub(crate) fn with_ground_controls(mut self,c:sop_world::ground_quality::Controls)->Self{
+        self.stone=self.stone.with_look(c.look);self.uniform=self.uniform.with_ground_controls(c);self
     }
     pub(crate) fn set_roof_snow(&mut self,snow:f64)->Result<()>{ensure!((0. ..=1.).contains(&snow),"actual Source roof snow");self.roof_weather[0]=snow as f32;Ok(())}
     pub(crate) fn with_bare(mut self, input: crate::native_paint::NativePaintInput) -> Self {
@@ -766,5 +780,23 @@ impl crate::Renderer {
     }
     pub fn retained_native_window_bytes(&self) -> u64 {
         self.retained_native_window_buffer_bytes() + self.retained_native_window_texture_bytes()
+    }
+}
+
+#[cfg(test)]
+mod material_control_tests{
+    #[test]
+    fn actual_window_flags_keep_room_bit_bare_snow_and_layout_independent(){
+        use super::*;
+        assert_eq!(std::mem::size_of::<WindowUniform>(),32);
+        for room in [0.,1.]{for look in [false,true]{for close in [false,true]{
+            let before=WindowUniform{cut:[1.,2.,3.,4.],parameters:[0.6,1.,room,0.37]};
+            let c=sop_world::ground_quality::Controls{look,close_relief:close,..Default::default()};
+            let after=before.with_ground_controls(c);
+            assert_eq!(after.cut,before.cut);assert_eq!((after.parameters[0],after.parameters[3]),(0.6,0.37));
+            assert_eq!(after.parameters[2] as u32&1,room as u32);
+            assert_eq!(after.parameters[2]<1.5,look);assert_eq!(after.parameters[1]>0.5,close);
+            if look&&close{assert_eq!(bytemuck::bytes_of(&after),bytemuck::bytes_of(&before));}
+        }}}
     }
 }

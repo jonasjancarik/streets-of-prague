@@ -21,6 +21,7 @@ fn colour(c: [u8; 3]) -> [f64; 3] {
     .map(f64::from)
 }
 impl Input {
+    pub(crate) fn park(&self)->[f32;4]{self.values[0]}
     pub fn from_source(day: f64, cut: Option<[f32; 4]>) -> Result<Self> {
         let season = sop_core::season::Season::at(day).context("land actual season")?;
         ensure!(
@@ -82,7 +83,7 @@ pub fn shader() -> Result<String> {
     let start = s.find("struct Output").context("land World output")?;
     let end = start + s[start..].find("};").context("land output end")?;
     s.insert_str(end, "@location(4) lay:f32,");
-    s.push_str(include_str!("../../../shaders/native_land_use.wgsl"));
+    s.push_str(&include_str!("../../../shaders/native_land_use.wgsl").replace("if(id==4u||id==9u)","if((id==4u||id==9u)&&asphalt_frame.control.z>.5)"));
     Ok(s)
 }
 pub(crate) struct Ready {

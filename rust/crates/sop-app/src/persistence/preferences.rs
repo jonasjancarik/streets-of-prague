@@ -340,6 +340,8 @@ impl Preferences {
                 return self.graphics.edit_custom(change, store);
             }
             PreferenceEdit::Reflections(r) => return self.graphics.set_reflections(r, store),
+            PreferenceEdit::StreetDetail(on)=>return self.graphics.edit_street_detail(on,store),
+            PreferenceEdit::CloseRelief(on)=>return self.graphics.edit_close_relief(on,store),
             PreferenceEdit::Shadows(edit)=>return self.graphics.edit_shadow(edit,store),
             PreferenceEdit::Water(on) => return self.graphics.set_water(on,store),
             _ => {}
@@ -380,7 +382,7 @@ impl Preferences {
             PreferenceEdit::Radio(_)
             | PreferenceEdit::Character(_)
             | PreferenceEdit::GraphicsCustom(_)
-            | PreferenceEdit::Reflections(_)|PreferenceEdit::Water(_)|PreferenceEdit::Shadows(_) => unreachable!(),
+            | PreferenceEdit::Reflections(_)|PreferenceEdit::Water(_)|PreferenceEdit::Shadows(_)|PreferenceEdit::CloseRelief(_)|PreferenceEdit::StreetDetail(_) => unreachable!(),
             PreferenceEdit::Tab(v) => {
                 self.tab = v;
                 ("settingsTab", v.as_str().into())
@@ -421,6 +423,8 @@ pub enum PreferenceEdit {
     /// Source waterChoice (water=on/off), independent of the stored tier.
     Water(bool),
     Shadows(super::graphics::ShadowEdit),
+    CloseRelief(bool),
+    StreetDetail(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PersistenceOutcome {

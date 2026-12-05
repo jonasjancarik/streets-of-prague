@@ -4,6 +4,8 @@ use crate::bounded::Polygon;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 mod sound_patio;
+mod tyre;
+pub use tyre::{TyreLatch, tyre_surface_streets};
 pub(crate) mod effective_areas;
 const CELL: f64 = 16.0;
 const MAX_POINTS: usize = 1_048_576;

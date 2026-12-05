@@ -30,6 +30,7 @@ impl StoneFrame {
     pub fn wet(&self) -> f32 {
         self.parameters[0]
     }
+    pub(crate) fn set_look(&mut self,look:bool){self.parameters[1]=f32::from(look);}
     pub fn dirt(&self) -> bool {
         self.parameters[1] > 0.5
     }

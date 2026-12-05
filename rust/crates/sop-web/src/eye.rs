@@ -4,7 +4,7 @@
 //! (sop_app::sound::WalkingGait), with the stored Field of view and Walking
 //! camera. Presentation only: no Game, collision, clock or save state changes.
 //! A seat, a ride, a headset and the other views keep the host's camera.
-use sop_app::sound::WalkingGait;
+use sop_app::sound::{Contact, WalkingGait};
 use sop_core::{
     Camera,
     camera::{EyeCamera, EyeInput},
@@ -20,6 +20,8 @@ pub struct Eye {
     motion: Option<bool>,
     error: Option<&'static str>,
     frames: u64,
+    /// Actual gait contacts (steps and landings), muted or not.
+    contacts: u64,
 }
 /// Native foot_view: first person, on foot, not boarding, not lying down.
 fn foot_view(game: &Game) -> bool {
@@ -30,6 +32,7 @@ impl Eye {
     pub fn reset(&mut self) {
         *self = Self {
             frames: self.frames,
+            contacts: self.contacts,
             ..Self::default()
         };
     }
@@ -42,16 +45,22 @@ impl Eye {
         }
         self.gait_active = active;
     }
-    /// After a fixed step: the gait advances from distance actually walked.
-    pub fn after_step(&mut self, game: &Game, before: [f64; 2], dt: f64) {
+    /// After a fixed step: the gait advances from distance actually walked
+    /// (also while muted). Returns the actual Source contact, with the gait
+    /// strength at that contact, for the footfall/landing sound.
+    pub fn after_step(&mut self, game: &Game, before: [f64; 2], dt: f64) -> Option<(Contact, f64)> {
         if !self.gait_active {
-            return;
+            return None;
         }
         let w = &game.walker;
         let metres = (w.x - before[0]).hypot(w.y - before[1]);
-        let _contact = self
-            .gait
-            .advance(dt, metres, w.jumping() || w.flight.is_some());
+        let contact = self.gait.advance(dt, metres, w.jumping() || w.flight.is_some())?;
+        self.contacts += 1;
+        Some((contact, self.gait.strength))
+    }
+    /// Native refresh_shelter sample predicate: eye view, active gait, no flight.
+    pub fn shelter_sample(&self, game: &Game) -> bool {
+        game.view == View::Eye && self.gait_active && game.walker.flight.is_none()
     }
     /// The on-foot first-person camera for this frame: Ok(None) for any other
     /// view (the host keeps its own camera); Err when the lens cannot be placed
@@ -131,6 +140,6 @@ impl Eye {
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"gait_active":self.gait_active,"gait":{"phase":self.gait.phase,"strength":self.gait.strength,"rise":self.gait.rise(),"sway":self.gait.sway()},
-            "walking_motion":self.motion,"error":self.error,"frames":self.frames,"height":self.camera.height(),"ahead":self.camera.ahead()})
+            "walking_motion":self.motion,"error":self.error,"frames":self.frames,"contacts":self.contacts,"height":self.camera.height(),"ahead":self.camera.ahead()})
     }
 }

@@ -143,6 +143,55 @@ fn initial_support_credit_precedes_constructor_and_keeps_the_same_candidate() {
     assert_eq!(ids.available(),available-1);
 }
 #[test]
+fn held_population_keeps_the_accepted_picture_until_actual_retire_and_patrol_publish() {
+    use sop_core::traffic::{SpawnKind, SpawnOutcome, SpawnSampler};
+    let (graph, _batch, ids)=setup();
+    let mut traffic=NativeTraffic::new(&graph,ids.clone(),Limits::default()).unwrap();
+    let foreign=NativeTraffic::new(&graph,CityIds::new(graph.budget(),1024).unwrap(),Limits::default()).unwrap();
+    let world=Flat{ready:true};let mut game=Game::default();game.refresh_support(&world);
+    let edges=[graph.edges()[0].clone()];let mut off=|_,_|true;
+    let draws=Cell::new(0);let mut random=||{draws.set(draws.get()+1);0.5};
+    let admission=VehicleAdmission{wardrobe:Default::default(),spare_ejections:0};
+    traffic.initialize_vehicles(&graph,&world,&mut frame(&game,&edges,&mut off),&mut random,admission,&mut |_|true).unwrap();
+    let retired=traffic.poses()[0].id;
+    let picture=serde_json::to_value(traffic.poses()).unwrap();
+    // Police.update really creates a patrol before Traffic's next snapshot.
+    let sampler=SpawnSampler::new(&graph,edges.to_vec(),SpawnKind::Explicit("police".into())).unwrap();
+    let mut patrol_random=||{draws.set(draws.get()+1);0.9};
+    let candidate=traffic.prepare_police_patrol(&graph,&sampler,&mut patrol_random,&mut |_,_,_|true).unwrap().unwrap();
+    let SpawnOutcome::Spawned(patrol)=traffic.admit_police_patrol(&graph,candidate,&mut ||true,&mut random).unwrap() else{panic!("actual patrol birth")};
+    assert!(traffic.vehicle(patrol).is_some());assert!(traffic.poses().iter().all(|p|p.id!=patrol));
+    let hosts=HostSnapshot::from_values([Some(ExternalBody::from_car(BodyKey::Foreground,&game.car,&game.car_support,false,false,false).unwrap()),None]).unwrap();
+    let mut f=frame(&game,&edges,&mut off);f.density.quiet=true;
+    let mut step=traffic.step_owned_with_vehicles_deferred(&graph,&world,&mut f,[],&[],&mut random,admission,&mut |_|true,&hosts).unwrap();
+    let population=step.take_population().unwrap();
+    assert!(traffic.check_population_picture(&population,f.dt).is_ok());
+    assert!(traffic.check_population_picture(&population,0.).is_err());
+    assert!(traffic.check_population_picture(&population,f.dt*2.).is_err());
+    assert!(foreign.check_population_picture(&population,f.dt).is_err());
+    let callbacks=Cell::new(0);
+    let mut life=|_:&CityLife,_:&mut dyn FnMut()->f64|{callbacks.set(callbacks.get()+1);Ok(false)};
+    let population=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut life,None,&mut |v|{drop(v);Ok(())}).unwrap().unwrap();
+    assert!(traffic.vehicle(retired).is_none());assert!(!ids.is_live(retired));
+    assert!(traffic.vehicle(patrol).is_some());assert!(ids.is_live(patrol));
+    // The full old key stays in an accepted PICTURE, never in the current body
+    // roster. Consumers must hold that picture rather than combine the two.
+    assert_eq!(serde_json::to_value(traffic.poses()).unwrap(),picture);
+    let held_draws=draws.get();
+    for _ in 0..3 {
+        traffic.check_population_picture(&population,f.dt).unwrap();
+        assert_eq!(draws.get(),held_draws);
+        assert_eq!(serde_json::to_value(traffic.poses()).unwrap(),picture);
+    }
+    let completed=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut |_,_|Ok(true),None,&mut |v|{drop(v);Ok(())}).unwrap();
+    assert!(completed.is_none());assert_eq!(callbacks.get(),1);
+    assert_eq!(draws.get(),held_draws,"resume must not repeat retire, patrol construction or RNG");
+    traffic.refresh_poses(&world).unwrap();
+    assert!(traffic.poses().iter().all(|p|p.id!=retired));
+    assert!(traffic.poses().iter().any(|p|p.id==patrol));
+}
+
+#[test]
 fn deferred_population_keeps_legacy_rng_life_and_rows_with_a_single_real_phase() {
     let (graph, _batch, ids) = setup();
     let mut old = NativeTraffic::new(&graph, ids, Limits::default()).unwrap();
@@ -1294,7 +1343,13 @@ fn actual_cycle_candidate_resumes_with_real_kind_without_a_visual_person_slot() 
         .unwrap();
         assert_eq!(t.status()["pending"]["gate"], "UnsupportedProfile");
         let selected = t.status()["pending"].clone();
-        let existing:Vec<_>=(0..7).map(|i|{let mut car=sop_core::driving::Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1000.+i as f64*16.,0.,0.).unwrap();car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();let mut support=sop_core::support::Support::default();support.track(&world,car.x,car.y);sop_core::traffic::CityVehicle::from_restored_cycle(graph.budget(),&ids,car,support,"#112233").unwrap()}).collect();
+        let existing:Vec<_>=(0..7).map(|i|{
+            let car=sop_core::driving::Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1000.+i as f64*16.,0.,0.).unwrap();
+            let mut support=sop_core::support::Support::default();support.track(&world,car.x,car.y);
+            // Restore admits an empty, fresh cycle; mounting is a later action.
+            let mut vehicle=sop_core::traffic::CityVehicle::from_restored_cycle(graph.budget(),&ids,car,support,"#112233").unwrap();
+            vehicle.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();vehicle
+        }).collect();
         let external:Vec<_>=existing.iter().map(|v|ExternalBody::from_vehicle(v,false,false).unwrap()).collect();
         let before = draws.get();
         let admission = VehicleAdmission {

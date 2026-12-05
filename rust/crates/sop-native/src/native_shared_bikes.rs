@@ -748,7 +748,7 @@ impl NativeSharedBikes {
         ready: &mut impl StockReady,
     ) -> Result<(), Error> {
         let protected = protected_ids?;
-        if protected > 7 {
+        if protected > self.ids.capacity() {
             return Err(Error::Invalid);
         }
         self.near.clear();

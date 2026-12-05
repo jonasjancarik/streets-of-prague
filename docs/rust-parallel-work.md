@@ -1,5 +1,90 @@
 # Rust parallel implementation
 
+## Current critical path, 5 December at 10:17 CET
+
+1. Integration owns R72b: one combined Native/browser check/build for held-spray
+   recovery, sheds, surface sheen, foreground audio and browser admission. Next
+   observable finish is ordinary Police/theft through paused recovery, followed
+   by affected world/settings views and a matching new browser package/Bus route.
+   Reuse unchanged accepted lifecycles; preserve failed compile/runtime receipts.
+2. Vehicles, codex/rust-ambient-parking: complete actual parked-car placement,
+   Source constructors including Moto, paid full parking metadata, same-ticket
+   support/post/stop provenance, runtime/UI/save wiring and ordinary interaction.
+   Stripped movement metadata cannot substitute for required parking fields.
+3. World, codex/rust-standing-traffic-signs: authentic Source sign plate atlas,
+   real placement/mount heights, paged dispatch and existing post-knock path.
+   Sheds and road paint are integrated; their actual acceptance belongs to the
+   shared candidate. Vehicles own cars, World owns paint/signs/solid provenance.
+4. Presentation, codex/rust-native-ground-spacing-20261205: genuine Source fine
+   ground setting with unchanged authoritative physics and paid prepared-page
+   replacement, cancellation, settings/save/recovery. Also correct the existing
+   litter observer to a real deciduous footway station; do not alter production
+   season/tree rules to manufacture readiness. Full presets remain required.
+5. Claude Opus high world/weather audio runs in rust-ui-accessibility-native on
+   codex/rust-browser-world-audio, actual process7776. Specific private-source
+   sharing was approved. Admission30efee36 and foreground audio9b476ef1 returned
+   and are merged, not live workers. Root owns all shared wiring review, Cargo,
+   immutable candidates and serialized GPU/device/performance acceptance.
+
+Keep full end-to-end feature ownership and short follow-on queues. Focused checks
+during implementation; compatible complete slices share one build and meaningful
+scenario batch. No per-helper lifecycle/freezing or precision-corpus expansion.
+Future configured limit8 does not change this session's4 actual Codex slots.
+
+## Current runnable batch and follow-on owners, 5 December at 08:37 CET
+
+1. Integration corrects actual primary-vs-civilian ID protection and batches it
+   with the complete zebra/tactile return. Next observable behavior: genuine
+   saved-Foot passes its first CityLife and fixed steps, then ordinary interaction,
+   settings and shared surface views on one candidate. R69 build/affected CPU and
+   retained all-service Graph checks pass; failed runtime receipts stay failed.
+2. Vehicle owner continues authentic parking inputs, same-ticket placement and
+   parked runtime. Input checkpoint5b8305ca is queued with its end-to-end feature;
+   offers/prepared fields are not accepted cars. Graph execution is complete.
+3. World owner, codex/rust-lanes-parking-paint, continues complete lane dividers,
+   arrows and parking paint after integrated4981fa21. Vehicles own cars; World
+   owns paint. Share real parking/building/solid provenance without a second raster.
+4. Presentation owner, codex/rust-native-street-detail-20261205, owns full authentic
+   roadside grass/litter/hedge detail and settings/save/recovery. Ground spacing
+   and remaining material/global-look consumers stay queued.
+5. Private Claude admission/audio follow-ons are quota-stopped, partial work
+   preserved. Actual reset09:30CET today. Resume Opus high in the same trees;
+   ground owns Source/minimap/CPU/GPU/Queue, UI owns authentic foreground audio
+   and tyre surfaces. No current CLI process is claimed running.
+
+Keep larger compatible runnable batches, focused checks, actual-data preflight,
+unchanged evidence reuse and serialized GPU/device work. The configured future
+Codex limit8 still exposes4 actual session slots. All remaining scope persists.
+
+## Current critical path and owners, 5 December08:04 CET
+
+1. **Presentation:** remove genuine duplicate lamp matrix storage within the
+   unchanged8MiB family. Next observable behavior: saved-Foot physics becomes
+   ready with the complete original lamps and collision. Then resume complete
+   ground-spacing/street-detail/material-quality consumers.
+2. **Integration:** combine the lamp fix with integrated sports/Graph and any
+   compatible complete zebra return; one build and affected checks, then genuine
+   saved-Foot, occupied-traffic interaction and settings/surface acceptance.
+   Reuse unchanged lifecycles and serialize GPU/device runs.
+3. **Vehicles:** current all-service Graph progress execution, then authentic
+   parked-car provenance/accepted census, full rider/driver donors and DriverExit.
+   Raw parking offers are not accepted cars or a capacity qualification.
+4. **World:** complete zebra bars, tactile studs/guide ribs and real blocker
+   provenance in the existing paid ground/page path; then lanes/arrows/parking
+   paint. Sports and utility returns are already integrated.
+5. **Private Claude ground:** complete actual browser boundary CPU/GPU/current/
+   Queue fit with measured pages and the real foreground-audio loan. No cap
+   increases, omitted owners or early Queue release. Process12052, Opus high.
+6. **Private Claude audio:** finish authentic tyre surfaces in the returned
+   shared Rust foreground family; then assigned world/transit/radio breadth.
+   Process17672, Opus high. Own audio host hunks; ground owns Source admission.
+
+Both private workers started07:59 CET in their existing isolated trees and keep
+their returned uncommitted code. Root owns shared contracts and batched builds.
+The saved8-agent configuration does not hot-add slots to this four-slot Codex
+session. Complete native/browser/platform scope remains required. Earlier owner
+lists below are historical snapshots, not current process inventories.
+
 ## Ordered completion blockers and owners, 5 December06:12 CET
 
 1. **City rider/physics owner**, codex/rust-logical-riders: complete genuine saved-Foot startup beyond the eighth logical rider, with Source full-person reuse, stale-pose protection, actual-contact ejection funds and shared mounted detail/simple fallback. Invoice the actual Bridge and view resources; preserve the historical failed all-service coexistence limit. Next observable behavior: the unchanged genuine Source Foot save publishes its complete roster and walks. Then ordinary occupied-traffic theft/parking follows the established owner/boarding contracts.

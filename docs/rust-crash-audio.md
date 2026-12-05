@@ -52,6 +52,8 @@ At the unchanged source gains, the 5.313 m/s Car2 case's first 100 ms measures
 -25.60 dBFS RMS and -13.66 dBFS peak. These are offline measurements, not a live
 device/loudness judgment. Native impact acceptance remains serialized at root.
 
+The pure Source control now lives in `crash/control.rs` and the recording names, levels and qualified frame counts in `crash/names.rs`. These are verbatim moves; the browser compiles them and `recipe.rs`, `dsp.rs` and `shaper.rs` unchanged. See [browser foreground audio](rust-browser-host.md#browser-foreground-audio-5-december).
+
 ## Source contract
 
 `audio::crash::Input` copies the actual `impacts.ts` event at Sound's synchronous

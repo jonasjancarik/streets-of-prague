@@ -153,6 +153,11 @@ fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
     .build_r1(index.clone(), None, None, || false)
     .unwrap();
     let source = full.physics.as_ref().unwrap().as_ref().unwrap();
+    let granite: Vec<_> = full.chunks.iter().filter(|c| c.material == crate::MaterialFamily::GraniteTread).collect();
+    assert!(!granite.is_empty(), "actual captured surveyed stair material absent");
+    assert!(granite.iter().all(|c| c.role == crate::render_roles::Role::GroundTread
+        && c.vertices.iter().all(|v| v.uv[0].is_finite() && v.uv[1] == 0.)));
+    assert!(source.layers().iter().any(|l| l.kind() == Kind::SurveyedStair), "real Source stair authority must survive render tagging");
     eprintln!(
         "actual2_2 whole {:?} tileCPU={} chunks={} GPU={}",
         source.stats(),

@@ -114,6 +114,8 @@ pub mod native_setts;
 pub mod standing_trees;
 pub mod land_use;
 pub mod mapped_fences;
+pub mod street_vegetation;
+pub mod surface_sheen;
 pub mod static_tram;
 pub mod mapped_water;
 pub mod precipitation;
@@ -221,6 +223,7 @@ pub struct Renderer {
     standing_trees:Option<standing_trees::Ready>,
     land_use:Option<land_use::Ready>,
     mapped_fences:Option<mapped_fences::Ready>,
+    street_vegetation:Option<street_vegetation::Ready>,
     static_tram:Option<static_tram::Ready>,
     mapped_water:Option<mapped_water::Ready>,
     precipitation:Option<precipitation::Ready>,
@@ -519,7 +522,7 @@ impl Renderer {
             charles_statues:None,
             charles_stone:None,
             native_setts:None,
-            standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,chimney_smoke:None,
+            standing_trees:None,land_use:None,mapped_fences:None,street_vegetation:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,chimney_smoke:None,
             native_paint: None,
             native_shop_signs: None,
             city_cars: None,
@@ -1343,7 +1346,7 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
-                            if matches!(chunk.material,sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::AreaFlatLit) {
+                            if matches!(chunk.material,sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::AreaFlatLit) {
                                 let pipeline = if chunk.double_sided {
                                     self.double_sided_pipeline
                                         .as_ref()

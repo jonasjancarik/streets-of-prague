@@ -98,6 +98,36 @@ fn emergency_routes_keep_source_raw_mid_reverse_and_path_cost_with_real_leases()
     assert_eq!(budget.usage().bytes, 0);
 }
 #[test]
+fn compact_ordered_police_candidates_preserve_duplicate_ties_and_replacement_owners(){
+    struct Repeated<'a>{walk:&'a WalkGraph,reverse:bool,calls:usize}
+    impl Nearby for Repeated<'_>{
+        fn drive(&mut self,_:Point,_:f64,_:&mut dyn FnMut(&Arc<DriveEdge>))->Result<(),NetworkError>{Ok(())}
+        fn walk(&mut self,_:Point,_:f64,visit:&mut dyn FnMut(&Arc<WalkEdge>))->Result<(),NetworkError>{
+            let order=if self.reverse{[1,0,1]}else{[0,1,0]};
+            for i in order{self.calls+=1;visit(&self.walk.edges()[i]);}Ok(())
+        }
+    }
+    let budget=GraphBudget::new(GraphLimits::default());
+    let drive=DriveGraph::with_budget(budget.clone());let mut walk=WalkGraph::with_budget(budget.clone());
+    let receipt=walk.add_batch(vec![edge("upper","a","b",[0.,1.],[20.,1.],"pedestrian"),edge("lower","c","d",[0.,-1.],[20.,-1.],"pedestrian")]).unwrap();
+    let mut near=Repeated{walk:&walk,reverse:true,calls:0};
+    let before=budget.usage().bytes;let first=Network::prepare(&drive,&walk,&mut near).unwrap();
+    assert_eq!(budget.usage().bytes,before+first.retained_bytes());
+    assert!(first.retained_bytes()<3_000_000,"the removed2MB Arc scratch must not remain billed");
+    assert_eq!(first.roadside(&drive,&walk,[5.,0.],true,0,&mut near).unwrap(),Some([5.,-1.]));assert_eq!(near.calls,3);
+    near.reverse=false;near.calls=0;
+    assert_eq!(first.roadside(&drive,&walk,[5.,0.],true,0,&mut near).unwrap(),Some([5.,1.]));assert_eq!(near.calls,3);
+    let second=Network::refresh(Some(&first),&drive,&walk,&mut near).unwrap();
+    assert_eq!(budget.usage().bytes,before+first.retained_bytes()+second.retained_bytes(),"old and new actual snapshots remain paid together");
+    assert_eq!(second.roadside(&drive,&walk,[5.,0.],true,0,&mut near).unwrap(),Some([5.,1.]));
+    let mut foreign=WalkGraph::with_budget(budget.clone());
+    let foreign_receipt=foreign.add_batch(vec![edge("foreign-a","a","b",[0.,1.],[20.,1.],"pedestrian"),edge("foreign-b","c","d",[0.,-1.],[20.,-1.],"pedestrian")]).unwrap();
+    let mut wrong=Repeated{walk:&foreign,reverse:false,calls:0};
+    assert!(second.roadside(&drive,&walk,[5.,0.],true,0,&mut wrong).is_err());
+    assert_eq!(second.roadside(&drive,&walk,[5.,0.],true,0,&mut near).unwrap(),Some([5.,1.]));
+    drop((first,second));walk.release(receipt).unwrap();foreign.release(foreign_receipt).unwrap();assert_eq!(budget.usage().bytes,0);
+}
+#[test]
 fn missing_receipts_and_budget_are_errors_not_source_exhausted_null() {
     struct Missing;
     impl Nearby for Missing {

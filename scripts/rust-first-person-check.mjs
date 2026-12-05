@@ -286,7 +286,8 @@ async function checkGraphics({call,held,shot,profile,state}) {
   assert.equal(state.settings.selected,'Quality');
   const before=stored();
   // Graphics level: shown with its Source value, never a dead preset.
-  for(const a of ['left','right'])await act(a);
+  await act('left');await act('right');
+  if(state.settings.page==='Materials')await act('back');
   await act('activate');
   assert.deepEqual(stored(),before,'opening shadow controls wrote a preference');
   if(g().shadow_live_map_swap_ready){

@@ -458,6 +458,30 @@ impl GraphicsPrefs {
             PersistenceOutcome::Failed
         }
     }
+    pub fn with_close_relief(&self,on:bool)->Self{let mut next=self.clone();next.close_relief_memory(on);next}
+    fn close_relief_memory(&mut self,on:bool)->bool{
+        let switched=self.custom_memory(CustomEdit::default());
+        let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
+        o.set("closeRelief",raw(if on{"true"}else{"false"})).expect("Source closeRelief key");
+        self.custom=Some(o.encode());self.refresh();switched
+    }
+    pub fn edit_close_relief(&mut self,on:bool,store:&mut impl Storage)->PersistenceOutcome{
+        let switched=self.close_relief_memory(on);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
+        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    }
+    pub fn with_street_detail(&self,on:bool)->Self{let mut next=self.clone();next.street_detail_memory(on);next}
+    fn street_detail_memory(&mut self,on:bool)->bool{
+        let switched=self.custom_memory(CustomEdit::default());
+        let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
+        o.set("streetDetail",raw(if on{"true"}else{"false"})).expect("Source streetDetail key");
+        self.custom=Some(o.encode());self.refresh();switched
+    }
+    pub fn edit_street_detail(&mut self,on:bool,store:&mut impl Storage)->PersistenceOutcome{
+        let switched=self.street_detail_memory(on);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
+        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    }
     pub fn with_shadow(&self,edit:ShadowEdit)->Self{let mut next=self.clone();next.shadow_memory(edit);next}
     fn shadow_memory(&mut self,edit:ShadowEdit)->bool{
         let switched=self.custom_memory(CustomEdit::default());

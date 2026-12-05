@@ -13,7 +13,7 @@ pub fn shader() -> String {
     format!(
         "{}\n{}",
         &s[..at],
-        include_str!("../../../shaders/native_finish.wgsl")
+        include_str!("../../../shaders/native_finish.wgsl").replace("frame.parameters.y>.5","frame.parameters.z<1.5")
     )
 }
 pub(crate) struct ReadyNativeFinish {

@@ -110,6 +110,9 @@ impl Environment for Env<'_> {
 }
 impl App {
     pub(super) fn update_street_lamps(&mut self, dt: f64) -> Result<()> {
+        // Static base, dynamic tail and their shadows are one accepted kit.
+        // Replacing only the base would erase the held vehicle-light ranges.
+        if self.population_picture_held()? { return Ok(()); }
         self.street_lamps.input = None;
         #[cfg(feature="rapier-physics")] self.physics.hold_lamp_posts(self.options.stream&&self.options.source_atmosphere&&self.physics.lamp_posts_requested());
         if !self.options.stream || !self.options.source_atmosphere {
@@ -313,6 +316,15 @@ fn light_body(
     )?)
 }
 impl App {
+    /// Keep the whole light/spray/shadow picture during an authenticated partial
+    /// Population tail. In particular spray must not resolve retained light IDs
+    /// against a roster that has already retired/refilled some of those cars.
+    pub(super) fn refresh_vehicle_light_picture(&mut self) -> Result<()> {
+        if self.population_picture_held()? { return self.refresh_held_spray_picture(); }
+        self.update_vehicle_lights()?;
+        self.refresh_spray_picture()?;
+        self.update_lamp_shadows()
+    }
     /// Late current-picture composition. View spring/static gather still runs
     /// exactly once in refresh; this has no timer or gameplay/RNG mutation.
     pub(super) fn update_vehicle_lights(&mut self) -> Result<()> {

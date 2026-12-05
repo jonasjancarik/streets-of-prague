@@ -15,7 +15,13 @@ let xrPreparing=false;
 const fingers=new Map();let spread=0;
 function clearCamera(){drag=null;fingers.clear();spread=0;}
 function setView(v){if(xr.active||xr.busy||sizing||recovering||sourceDraining||contextLost||xrPreparing||sourceRestoring)return;clearCamera();game.view(v);}
-const audio=new BrowserAudio(document.querySelector('#sound'));
+// The Source world's data (create_source* below) also holds the footfall
+// density the city ambience reads; the legacy world has no Source ambience.
+const DATA='/data/ujezd_now';
+const audio=new BrowserAudio(document.querySelector('#sound'),{data:sourceWorld?DATA:null});
+// Source Sound.start: any trusted key press, click or tap starts sound, also
+// inside Settings or on a toolbar button (gamepad buttons cannot).
+for(const type of ['keydown','pointerdown'])addEventListener(type,e=>{if(!e.repeat)void audio.activate(e);},{capture:true});
 const haptics=new BrowserHaptics(document.querySelector('#haptics'),{getXRInputSources:()=>xr.session?.inputSources||[]});
 document.querySelector('#haptics').addEventListener('click',()=>haptics.setEnabled(!haptics.on));
 const touch=new BrowserTouch(document.querySelector('#touch'),{force:query.has('touch'),allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!xr.active,activate:e=>void audio.activate(e),interact:()=>game.interact(),jump:()=>game.jump(),view:()=>{viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);},pause:()=>{if(game&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing)pause(!paused);}});
@@ -25,13 +31,13 @@ const xr=new BrowserXR(document.querySelector('#vr'),{game:()=>game,controls,pol
  visibility:()=>{keys.clear();touch.clear();game.gamepad_suspend();game.pause(paused||xr.session?.visibilityState!=='visible');audioGate();},
  resume:()=>{haptics.stop();xrPreparing=false;keys.clear();touch.clear();previous=undefined;if(!game)return;game.pause(paused);audioGate();if(!stopped&&!contextLost){if(game.graphics_lost())void recover();else raf=requestAnimationFrame(frame);}},advance});
 if(sourceMaterials){document.querySelector('#vr').disabled=true;document.querySelector('#vr').title='VR is not available in this material preview.';}
-function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visible':!document.hidden;const running=!paused&&!recovering&&!sourceDraining&&!contextLost&&!stopped&&!xrPreparing&&!sourceRestoring&&!sizing&&visible;audio.gate(running);haptics.gate(running);if(game&&!recovering&&!sourceDraining&&!xrPreparing&&!sizing){const s=audio.state();game.audio_state(s.running,s.on,s.seconds);}}
+function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visible':!document.hidden;const running=!paused&&!recovering&&!sourceDraining&&!contextLost&&!stopped&&!xrPreparing&&!sourceRestoring&&!sizing&&visible;audio.gate(running);haptics.gate(running);if(game&&!recovering&&!sourceDraining&&!xrPreparing&&!sizing){const s=audio.state();game.audio_state(s.running,s.on,s.door,s.feet,s.output);}}
 // Platform readings Rust applies: the minimap's pixel ratio and the live
 // reduce-motion request Source's "Use device setting" walking camera follows.
 // Sent from the frame path only, never while an async Rust borrow is held.
 const reduceMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');let deviceSent='';
 function syncDevice(){const r=reduceMotion&&reduceMotion.media!=='not all'?reduceMotion.matches:undefined,d=Math.min(devicePixelRatio||1,2),key=r+':'+d;if(key===deviceSent)return;game.set_pixel_ratio(d);game.settings_reduced_motion(r);deviceSent=key;if(settingsShown)renderSettings(game.settings_state());}
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));void serviceWorld();}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));audio.service(game);void serviceWorld();}
 // The owned Rust job holds its prepaid loan across IO; this host never borrows
 // WebGame across that await. Publish only outside existing GPU/XR mutable awaits.
 async function serviceWorld(){
@@ -50,7 +56,9 @@ async function acknowledgeSourceJob(){
  while(worldBusy){if(performance.now()>until)throw Error('Source graphics drain awaits owned job acknowledgement');await new Promise(r=>setTimeout(r,16));}
 }
 
-document.querySelector('#sound').addEventListener('click',e=>{audio.toggle();audioGate();void audio.activate(e);});
+// Source M / Sound button: the shared preferences toggle and store `sound`.
+function toggleSound(e){if(game&&(recovering||sourceDraining||xrPreparing||sizing))return;try{audio.setOn(game?game.audio_toggle():!audio.on);}catch(error){fail(error);return;}audioGate();void audio.activate(e);if(settingsShown)renderSettings(game.settings_state());}
+document.querySelector('#sound').addEventListener('click',toggleSound);
 async function importSource(raw){
  if(!sourceWorld){game.import_source(raw);return;}
  if(recovering||sourceDraining||xrPreparing||contextLost||sourceRestoring||sizing)throw Error('A browser restore is already active');
@@ -131,17 +139,62 @@ function renderFirstPerson(it,root,fresh){
   if(name==='motion'){const note=row.querySelector('#settings-fp-device');note.textContent=it.device||'';note.hidden=!it.device;}
  }
 }
-let fpAnnounced='';
+// Settings > Sound (shared sop_app::sound_settings rows): Source onOff chips
+// and mixer sliders for pointer/touch, the same rows by keys/controller.
+function soundReading(r){const c=r.control;return c.kind==='Range'?c.value+' '+c.unit:(c.value?c.on:c.off);}
+function renderSound(it,root,fresh){
+ if(fresh||root.querySelectorAll('.snd-row').length!==it.rows.length){
+  const status=document.createElement('p'),retry=document.createElement('p'),mixer=document.createElement('h3');
+  status.id='settings-sound-status';status.setAttribute('role','status');retry.id='settings-sound-retry';mixer.id='settings-sound-mixer';
+  const rows=it.rows.map(r=>{
+   const row=document.createElement('div'),label=document.createElement('span'),note=document.createElement('p');
+   row.className='snd-row';row.dataset.row=r.id;label.className='snd-label';label.id='settings-snd-label-'+r.id;note.className='snd-note';
+   if(r.control.kind==='Range'){
+    const input=document.createElement('input'),out=document.createElement('output');
+    input.type='range';input.min=r.control.min;input.max=r.control.max;input.step=r.control.step;input.id='settings-snd-'+r.id;input.setAttribute('aria-labelledby',label.id);
+    input.addEventListener('input',()=>settingsSound(r.id,input.value));out.htmlFor=input.id;row.append(label,input,out,note);
+   }else{
+    const chips=document.createElement('div');chips.className='snd-chips';chips.setAttribute('role','group');chips.setAttribute('aria-labelledby',label.id);
+    for(const v of ['on','off']){const b=document.createElement('button');b.type='button';b.dataset.value=v;b.addEventListener('click',()=>settingsSound(r.id,v));chips.append(b);}
+    row.append(label,chips,note);
+   }
+   row.addEventListener('pointerdown',()=>{if(settingsShown)settingsSoundFocus(r.id);});
+   return row;});
+  root.replaceChildren(status,retry,...rows.slice(0,3),mixer,...rows.slice(3));
+ }
+ root.querySelector('#settings-sound-status').textContent=it.status;
+ const retry=root.querySelector('#settings-sound-retry');retry.textContent=it.retry||'';retry.hidden=!it.retry;
+ root.querySelector('#settings-sound-mixer').textContent=it.mixer;
+ for(const r of it.rows){
+  const row=root.querySelector(`[data-row="${r.id}"]`),note=row.querySelector('.snd-note');
+  row.classList.toggle('selected',r.selected);row.classList.toggle('readonly',!r.editable);row.querySelector('.snd-label').textContent=r.label;
+  note.textContent=r.note||'';note.hidden=!r.note;
+  if(r.control.kind==='Range'){const input=row.querySelector('input');if(input.value!==String(r.control.value))input.value=r.control.value;input.setAttribute('aria-valuetext',soundReading(r));row.querySelector('output').textContent=soundReading(r);}
+  else for(const b of row.querySelectorAll('button')){const on=b.dataset.value==='on';b.textContent=on?r.control.on:r.control.off;b.setAttribute('aria-pressed',String(r.control.value===on));b.disabled=!r.editable;}
+ }
+}
+// The Source tab list: the main rows and Settings > Sound.
+function renderTabs(s){const bar=document.querySelector('#settings-tabs');
+ if(bar.children.length!==s.tabs.length)bar.replaceChildren(...s.tabs.map(t=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','tab');b.dataset.page=t.id;b.id='settings-tab-'+t.id;b.addEventListener('click',()=>settingsPage(t.id));return b;}));
+ for(const t of s.tabs){const b=bar.querySelector(`[data-page="${t.id}"]`);b.textContent=t.label;b.setAttribute('aria-selected',String(t.selected));b.tabIndex=t.selected?0:-1;}}
+let fpAnnounced='',soundAnnounced='';
 function renderSettings(raw){
  const s=typeof raw==='string'?JSON.parse(raw):raw,box=document.querySelector('#settings');
  settingsShown=s.open;box.hidden=!s.open;document.documentElement.lang=s.lang;
  const i=views.indexOf(s.view);if(i>=0)viewIndex=i;
+ // Stored Source sound/mix/anc changed here or by M: the output graph follows.
+ if(s.audio_prefs){audio.configure(s.audio_prefs);if(game)audioGate();}
  if(!s.open){box.dataset.page='';return s;}
- const it=s.items,list=document.querySelector('#settings-rows'),fp=document.querySelector('#settings-fp'),nested=it.page==='FirstPerson',was=box.dataset.page;box.dataset.page=it.page;
+ const it=s.items,list=document.querySelector('#settings-rows'),fp=document.querySelector('#settings-fp'),snd=document.querySelector('#settings-sound'),nested=it.page==='FirstPerson',sound=it.page==='Sound',was=box.dataset.page;box.dataset.page=it.page;
+ renderTabs(s);
  document.querySelector('#settings-title').textContent=it.title[0];document.querySelector('#settings-sub').textContent=it.title[1];
  document.querySelector('#settings-close').setAttribute('aria-label',it.hints[1]);
- list.hidden=nested;fp.hidden=!nested;
- if(nested){
+ list.hidden=nested||sound;fp.hidden=!nested;snd.hidden=!sound;
+ if(sound){
+  renderSound(it,snd,was!=='Sound');
+  const r=it.rows.find(r=>r.selected),say=r?r.label+' '+soundReading(r):'';
+  if(was!=='Sound'){soundAnnounced=say;snd.focus();}else if(say!==soundAnnounced){soundAnnounced=say;document.querySelector('#settings-sound-live').textContent=say;}
+ }else if(nested){
   renderFirstPerson(it,fp,was!=='FirstPerson');
   const r=it.rows.find(r=>r.selected),say=r?r.label+' '+fpReading(r):'';
   if(was!=='FirstPerson'){fpAnnounced=say;fp.focus();}else if(say!==fpAnnounced){fpAnnounced=say;document.querySelector('#settings-fp-live').textContent=say;}
@@ -151,7 +204,7 @@ function renderSettings(raw){
    if(r.row==='FirstPerson')li.setAttribute('aria-haspopup','true');
    a.textContent=r.label;b.className='value';b.textContent=r.value;li.append(a,b);return li;}));
   list.setAttribute('aria-activedescendant','settings-row-'+it.rows.findIndex(r=>r.selected));
-  if(was==='FirstPerson')list.focus();
+  if(was==='FirstPerson'||was==='Sound')list.focus();
  }
  document.querySelector('#settings-message').textContent=it.message;document.querySelector('#settings-hints').textContent=it.hints.join(' · ');
  return s;
@@ -163,6 +216,11 @@ function closeSettings(){if(!settingsShown)return;game.settings_close();renderSe
 function settingsBack(){if(!settingsShown)return;const s=renderSettings(game.settings_back());if(!s.open){pause(false);canvas.focus?.();}return s;}
 function settingsKey(name){return renderSettings(game.settings_input(name));}
 function settingsFirstPerson(name,value){if(!settingsShown)return;try{return renderSettings(game.settings_first_person(name,String(value)));}catch(error){fail(error);}}
+function settingsSound(name,value){if(!settingsShown)return;try{return renderSettings(game.settings_sound(name,String(value)));}catch(error){fail(error);}}
+// A tap on a Sound row selects it (same rows the keys move through).
+function settingsSoundFocus(name){let s=JSON.parse(game.settings_state());const at=()=>s.items.rows?.find(r=>r.selected)?.id;
+ for(let n=0;n<s.items.rows.length&&at()!==name;n++)s=settingsKey('down');return s;}
+function settingsPage(page){if(!settingsShown)return;try{return renderSettings(game.settings_page(page));}catch(error){fail(error);}}
 // Pointer/touch: a tap selects a row; a tap on the selected row chooses it.
 function settingsPick(index){let s=JSON.parse(game.settings_state());const at=()=>s.items.rows.findIndex(r=>r.selected);
  if(at()===index)return settingsKey('activate');for(let n=0;n<s.items.rows.length&&at()!==index;n++)s=settingsKey('down');return s;}
@@ -184,10 +242,12 @@ function pollPad(dt){
   if(change.key==='KeyE'&&!paused)game.interact();
   if(change.key==='Space'&&!paused)game.jump();
   if(change.key==='Escape')escape();
+  // LB/RB switch the Settings tabs (main rows, Sound).
+  else if(settingsShown&&(change.key==='ShiftLeft'||change.key==='KeyF'))settingsPage(change.key==='KeyF'?'sound':'main');
   else if(settingsShown&&settingsKeys[change.key])settingsKey(settingsKeys[change.key]);
   else if(change.key==='Enter'&&paused)pause(false);
  }
- const label=state.using?'Controller: left stick move · RT/LT pedals · X enter/exit · A jump/brake · Menu settings · D-pad/A choose · B back':'';
+ const label=state.using?'Controller: left stick move · RT/LT pedals · X enter/exit · A jump/brake · Menu settings · D-pad/A choose · LB/RB settings tabs · B back':'';
  if(label!==padLabel){padLabel=label;document.documentElement.classList.toggle('controller-input',!!label);const hint=document.querySelector('#controller');hint.textContent=label;hint.hidden=!label;}
 }
 function fail(error){message.classList.remove('toast');stopped=true;haptics.gate(false);audio.gate(false);cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();if(xr.session)void xr.session.end();if(game&&!xrPreparing){try{game.pause(true);}catch{/* A fatal Wasm trap can retain its borrow; report the original fault. */}document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
@@ -211,7 +271,7 @@ async function recover(){
 }
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
 function frame(time){if(stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
-addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){audio.toggle();audioGate();void audio.activate(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
+addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 addEventListener('keyup',e=>keys.delete(e.code));
 addEventListener('blur',()=>{if(game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
@@ -245,9 +305,11 @@ try{
  if(query.has('owned')&&(!(sourceVan||sourceOrdinary||sourceFormed||sourceBus)||!sourceRapier||!sourceDetailed))throw Error('owned=van/ordinary/sedan/coupe/bus/minibus requires world=source&materials=source&actors=detailed&physics=rapier');
  if(query.has('physics')&&(!sourceWorld||query.get('physics')!=='rapier'))throw Error('physics=rapier requires world=source');
  if(query.get('actors')==='detailed'&&!sourceMaterials)throw Error('Detailed actors require world=source&materials=source');
- resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus)):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed)):sourceOrdinary?WebGame.create_source_ordinary:sourceVan?WebGame.create_source_van:sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed)):sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,'/data/ujezd_now','/',query.get('backend')||'webgpu',...civil());
+ resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus)):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed)):sourceOrdinary?WebGame.create_source_ordinary:sourceVan?WebGame.create_source_van:sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed)):sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,DATA,'/',query.get('backend')||'webgpu',...civil());
  // Source preferences (language, stored camera choice) before the first frame.
  renderSettings(game.settings_start(query.get('lang'),navigator.language||'en',query.has('vr'),query.has('tps'),query.has('fps')));
+ // Stored Source sound/mix/anc become the output graph's initial values.
+ audio.configure(JSON.parse(game.audio_preferences()));
  syncDevice();
 
  if(document.hidden)pause(true);message.hidden=true;
@@ -257,9 +319,11 @@ try{
  opener.addEventListener('click',guard(()=>{opener.blur();openSettings();}));
  document.querySelector('#settings-close').addEventListener('click',guard(settingsBack));
  document.querySelector('#settings-rows').addEventListener('click',guard(e=>{const li=e.target.closest('li');if(li&&settingsShown)settingsPick(Number(li.dataset.index));}));
+ // Source tab list keys: Left/Right (and Home/End) move between the tabs.
+ document.querySelector('#settings-tabs').addEventListener('keydown',guard(e=>{const to={ArrowRight:'sound',End:'sound',ArrowLeft:'main',Home:'main'}[e.key];if(!to||!settingsShown)return;e.preventDefault();e.stopPropagation();settingsPage(to);document.querySelector('#settings-tab-'+to)?.focus();}));
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
  globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
-  settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,escape,state:()=>JSON.parse(game.settings_state()),shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
+  settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,escape,state:()=>JSON.parse(game.settings_state()),shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
   step:(count,input={})=>{if(!Number.isInteger(count)||count<1||count>600)throw Error('bounded fixed-step count');cancelAnimationFrame(raf);previous=undefined;for(let i=0;i<count;i++){pollPad(1/60);advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);}return JSON.parse(game.status());},

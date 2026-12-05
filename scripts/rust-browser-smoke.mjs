@@ -35,12 +35,130 @@ const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pi
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
 if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs','rust/crates/sop-render/src/road_pose.rs','rust/crates/sop-render/src/capabilities.rs','rust/crates/sop-render/src/lib.rs','rust/crates/sop-render/src/city_cars/near.rs');
-if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a');
+if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a','public/audio/footfalls.wav',...['crash-car-1','crash-car-2','crash-car-3','crash-mid','crash-heavy','crash-metal','crash-plastic','bump-1','bump-2','bump-3','body-1','body-2'].map(n=>'public/audio/'+n+'.m4a'),'rust/crates/sop-web/src/audio.rs','rust/crates/sop-web/src/foreground_audio.rs','rust/crates/sop-web/src/foreground_audio/crash.rs','rust/crates/sop-web/src/foreground_audio/recordings.rs','rust/crates/sop-native/src/audio/foreground.rs','rust/crates/sop-native/src/audio/crash/control.rs','rust/crates/sop-native/src/audio/crash/dsp.rs','rust/crates/sop-native/src/audio/crash/recipe.rs','rust/crates/sop-world/src/sound_surface/tyre.rs',
+ ...['crowd','crowd2','traffic','night','blackbird','garden','morning'].map(n=>'public/audio/amb-'+n+'.m4a'),'rust/crates/sop-web/src/world_audio.rs','rust/crates/sop-web/src/settings.rs','rust/crates/sop-web/src/foreground_audio/mixer.rs','rust/crates/sop-native/src/audio/weather.rs','rust/crates/sop-native/src/audio/mixer/queue.rs',
+ 'rust/crates/sop-native/src/audio/ambience/targets.rs','rust/crates/sop-world/src/ambience_spatial.rs','rust/crates/sop-app/src/sound_settings.rs');
 if(['sedan','coupe'].includes(ordinary))pinned.push('rust/assets/formed-road-v1.json','rust/assets/formed-'+ordinary+'-v1.bin.gz','rust/crates/sop-web/src/formed.rs','rust/crates/sop-world/src/models/formed_'+ordinary+'.rs');
 if(['bus','minibus'].includes(ordinary))pinned.push('rust/assets/bus-service-v1.json','rust/assets/bus-service-v1.bin.gz','public/car-drivers.glb','rust/crates/sop-web/src/owned_bus.rs','rust/crates/sop-world/src/models/bus_service.rs','rust/crates/sop-render/src/bus_service.rs','rust/crates/sop-render/src/bus_service.wgsl','rust/crates/sop-render/src/city_cars.rs','rust/crates/sop-render/src/city_cars/near.rs','rust/crates/sop-web/src/source.rs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
+// The Source world's footfall density, served from the asset root.
+if(args.includes('--audio')&&args.includes('--source-world'))for(const p of ['data/ujezd_now/footfall.json','data/ujezd_now/footfall.png']){const b=readFileSync(join(assets,p));result.inputs['assets:'+p]={bytes:b.length,sha256:hash(b)};}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));let slot,server,browser;
+// Foreground audio on REAL animation frames (the audio clock is the page's
+// running context; scripted step bursts defer engine control by design).
+const both=page=>page.evaluate(()=>({s:__rust.status(),a:__rust.audioStatus()}));
+async function observeEngine(page,record){
+ const b=await both(page);await page.evaluate(()=>__rust.resume());await page.waitForTimeout(700);
+ const l=await both(page);await page.evaluate(()=>__rust.step(1));record('engine-real-frames',l.s);
+ const s=l.s.audio.synth,f=s.foreground;assert(l.s.game.driving&&f.actor,'engine check needs the occupied car');
+ assert(f.submissions>b.s.audio.synth.foreground.submissions&&/^Queued/.test(f.last),'one Sound.update per real frame: '+f.last);
+ assert(f.actor.speed>0&&f.drive.rpm>0,'drivetrain readback from actual speed');
+ assert(s.blocks>b.s.audio.synth.blocks&&l.a.foreground.blocks>b.a.foreground.blocks,'Rust engine/tyre/crash blocks did not reach Web Audio');
+ for(const k of ['queue_full','voice_full','invalid','unsupported'])assert.equal(f.stats[k],0,'foreground '+k);
+ assert(s.retained_bytes<=s.cpu_charge&&s.cpu_charge===s.invoice,'synth storage must be prepaid from the Source cache');
+ assert(l.a.foreground.blocks_in_flight<=8&&l.a.foreground.pool<=8&&!l.a.error,JSON.stringify(l.a.foreground));
+ // Source surfaceT/surfaceUnder at the occupied car from the resident tiles'
+ // own street receipts (shared TyreLatch), refreshed on real frames.
+ const t=l.s.audio.tyre;
+ assert(t&&t.queries>(b.s.audio.tyre?.queries??0),'Source tyre material did not refresh on real frames: '+JSON.stringify(t));
+ assert(['asphalt','setts','pavers','pavement'].includes(t.surface)&&!t.error&&t.tiles>0,'tyre material must come from resident street receipts: '+JSON.stringify(t));
+ assert.equal(f.last,'Queued { tyres_ready: true }','Sound.update must carry the Source material');
+ // A real keyboard handbrake turn on real frames: the actual lateral slip
+ // drives the Source squeal, delivered as PCM on the tyre channel.
+ const sb=await both(page);let slip=0,during=t;
+ await page.keyboard.down('ArrowUp');await page.waitForTimeout(1500);await page.keyboard.down('ArrowLeft');await page.keyboard.down('Space');
+ for(let n=0;n<12;n++){await page.waitForTimeout(100);const a=await page.evaluate(()=>__rust.status().audio);slip=Math.max(slip,a.synth.foreground.actor?.slip||0);if(a.tyre.surface)during=a.tyre;}
+ for(const k of ['Space','ArrowLeft','ArrowUp'])await page.keyboard.up(k);await page.waitForTimeout(300);
+ const sl=await both(page);await page.evaluate(()=>__rust.step(1));record('tyre-slide-real-frames',sl.s);
+ assert(slip>2.5,'the real handbrake turn must slide past the Source squeal threshold (2.5 m/s), got '+slip);
+ assert(sl.a.foreground.tyreBlocks>sb.a.foreground.tyreBlocks&&sl.a.foreground.tyrePeak>0,'Source squeal PCM did not reach the tyre channel: '+JSON.stringify(sl.a.foreground));
+ assert(sl.s.audio.tyre.queries>t.queries,'surfaceT kept refreshing while sliding');
+ return {kind:f.actor.kind,vmax:f.actor.vmax,speed:f.actor.speed,rpm:f.drive.rpm,gear:f.drive.gear,submissions:f.submissions-b.s.audio.synth.foreground.submissions,deferred:f.deferred,
+  blocks:l.a.foreground.blocks-b.a.foreground.blocks,underruns:l.a.foreground.underruns,render_avg_ms:l.a.foreground.renderAvgMs,render_max_ms:l.a.foreground.renderMax,
+  cpu_charge:s.cpu_charge,crash_recordings:l.a.crash,tyre:{material:t,during_slide:during,after:sl.s.audio.tyre,max_slip:slip,
+   squeal_blocks:sl.a.foreground.tyreBlocks-sb.a.foreground.tyreBlocks,tyre_peak:sl.a.foreground.tyrePeak}};
+}
+async function observeFeet(page,record){
+ await page.evaluate(()=>{__rust.pause(false);__rust.view('eye');__rust.step(1);});
+ const b=await both(page);await page.evaluate(()=>__rust.resume());
+ await page.keyboard.down('KeyW');await page.waitForTimeout(900);await page.keyboard.press('Space');await page.waitForTimeout(900);await page.keyboard.up('KeyW');await page.waitForTimeout(250);
+ const l=await both(page);await page.evaluate(()=>__rust.step(1));record('eye-walk-real-frames',l.s);
+ const feet=l.s.audio.feet,added=feet.calls-b.s.audio.feet.calls;
+ assert(l.s.first_person.contacts>b.s.first_person.contacts&&added>0,'actual eye-view gait contacts did not reach footfalls');
+ const recent=feet.recent.slice(-Math.min(added,feet.recent.length));
+ // Refusals are only real Source reasons (missing receipt/shelter/exposure), never malformed input.
+ assert(recent.every(r=>r.delivery!=='Invalid'&&(r.delivery!=='MissingFooting'||r.world_error)),JSON.stringify(recent));
+ const played=recent.filter(r=>r.delivery==='recipe').length;assert(played>0&&l.a.played>b.a.played,'no footfall recipe reached Web Audio: '+JSON.stringify(recent.slice(-4)));
+ // Muted: the gait still advances; no footfall call (native audio_clock.on()).
+ await page.keyboard.press('KeyM');const m=await both(page);await page.evaluate(()=>__rust.resume());
+ await page.keyboard.down('KeyW');await page.waitForTimeout(700);await page.keyboard.up('KeyW');
+ const mu=await both(page);await page.evaluate(()=>__rust.step(1));
+ assert(mu.s.first_person.contacts>m.s.first_person.contacts&&mu.s.audio.feet.calls===m.s.audio.feet.calls&&mu.a.voices===0,'muted gait must advance without footfall calls');
+ await page.keyboard.press('KeyM');await page.evaluate(()=>{__rust.view('third');__rust.step(1);});
+ return {contacts:l.s.first_person.contacts-b.s.first_person.contacts,calls:added,recipes:played,landings:recent.filter(r=>r.kind==='land').length,
+  footing:[...new Set(recent.map(r=>r.footing||r.world_error))],shelter:feet.shelter,shelter_error:feet.shelter_error,muted_contacts:mu.s.first_person.contacts-m.s.first_person.contacts};
+}
+// Source world/weather audio and Settings > Sound on REAL frames: the city
+// Ambience inputs/targets from the resident tiles and the Source clock, the
+// seven recorded loops the page plays, WeatherSound from the live Weather,
+// the paid ledger, the stored mix/ANC/sound rows and the pause hold.
+async function observeWorld(page,record){
+ await page.evaluate(()=>{__rust.pause(false);__rust.resume();});
+ await page.waitForFunction(()=>{const a=__rust.audioStatus().world,s=__rust.status().audio.world;return a.loops===7&&s.density.ready&&s.attached||a.error||a.refused||a.density.error||s.density.error;},null,{timeout:60000});
+ const b=await both(page);
+ assert(b.a.world.loops===7&&!b.a.world.error&&!b.a.world.refused,'Source ambience loops: '+JSON.stringify(b.a.world));
+ assert.deepEqual(b.a.world.frames,[2205000,1764000,1984500,2205000,2646000,1124550,1984500],'decoded loops must be the qualified Source lengths');
+ assert.equal(b.a.world.decoded_bytes,111308400);
+ await page.waitForTimeout(1500);
+ const l=await both(page);await page.evaluate(()=>__rust.step(1));record('world-real-frames',l.s);
+ const w=l.s.audio.world,f=w.last_frame,p=l.s.progress;
+ assert(w.calls>b.s.audio.world.calls&&w.last_submission==='Queued'&&!w.input_error,'Ambience update per real frame: '+JSON.stringify(w));
+ assert(w.queries>0&&w.cached&&f&&f.busy>=0&&f.busy<=1&&f.aloft===0&&f.season,'Source busyT inputs: '+JSON.stringify(w));
+ // Ujezd holds no motorway/trunk/primary/secondary street: Source roadNoise is 0.
+ assert.equal(f.road,0);
+ assert(Math.abs(f.hour-(p.clock%86400)/3600)<.01&&f.rain===p.weather.conditions.rain&&f.snow===p.weather.conditions.snow,'Ambience uses the Source clock and Weather');
+ assert(l.a.world.applied>b.a.world.applied&&l.a.world.sequence===w.sequence,'page applied the latest Rust targets');
+ const loud=w.targets.gains.reduce((a,v)=>a+v,0);assert(loud>0&&l.a.world.gains.reduce((a,v)=>a+v,0)>0,'city loops must move toward non-silent Source targets');
+ // WeatherSound from the live Weather (the browser keeps Source fixed Clear).
+ const ws=l.s.audio.synth.weather;assert(ws.submissions>b.s.audio.synth.weather.submissions&&/^Queued/.test(ws.last)&&!l.s.audio.weather.input_error,'WeatherSound per real frame: '+JSON.stringify(ws));
+ for(const k of ['queue_full','thunder_full','invalid'])assert.equal(ws.stats[k],0,'weather '+k);
+ const clear=p.weather.conditions.rain===0&&p.weather.conditions.snow===0;
+ if(clear)assert.equal(l.a.foreground.weatherPeak,0,'clear Weather must leave the weather bus silent');else assert(l.a.foreground.weatherPeak>0);
+ // One permanent synth loan plus the paid density.
+ const s=l.s.audio.synth;assert(s.retained_bytes<=s.cpu_charge&&s.cpu_charge===s.invoice);
+ assert(w.density.cpu_charge>=w.density.retained_bytes&&l.s.audio.ledger.total===s.cpu_charge+w.density.cpu_charge,JSON.stringify(l.s.audio.ledger));
+ // Settings > Sound: keyboard rows, pointer chips, stored Source keys.
+ await page.evaluate(()=>__rust.pause(true));let st=await page.evaluate(()=>__rust.settings.open());
+ st=await page.evaluate(()=>__rust.settings.page('sound'));
+ assert.equal(st.items.page,'Sound');assert.equal(st.items.rows.length,12);assert.equal(await page.evaluate(()=>localStorage.getItem('settingsTab')),'sound');
+ assert.equal(st.items.status,'SOUND OUTPUT READY');assert(!st.items.rows[1].editable&&st.items.rows[1].note,'Car radio stays read-only without a radio owner');
+ assert(await page.locator('#settings-sound').isVisible()&&await page.locator('#settings-tab-sound').getAttribute('aria-selected')==='true');
+ for(let n=0;n<8;n++)st=await page.evaluate(()=>__rust.settings.key('down'));
+ assert.equal(st.sound.selected,'mix.city');
+ const city=st.sound.volumes[5];st=await page.evaluate(()=>__rust.settings.key('right'));
+ assert.equal(st.sound.volumes[5],Math.min(2,Math.round(city*20+1)/20));assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('mix'))).city,st.sound.volumes[5]);
+ assert.equal((await page.evaluate(()=>__rust.audioStatus())).mix.volumes.city,st.sound.volumes[5]);
+ st=await page.evaluate(()=>__rust.settings.key('left'));assert.equal(st.sound.volumes[5],city);
+ await page.locator('#settings-sound [data-row="anc"] button[data-value="on"]').click();
+ assert.equal(await page.evaluate(()=>localStorage.getItem('anc')),'on');assert((await page.evaluate(()=>__rust.audioStatus())).mix.anc);
+ await page.locator('#settings-sound [data-row="anc"] button[data-value="off"]').click();assert.equal(await page.evaluate(()=>localStorage.getItem('anc')),'off');
+ st=await page.evaluate(()=>__rust.settings.sound('sound','off'));assert(!st.sound.on&&!(await page.evaluate(()=>__rust.audioStatus())).on);assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'off');
+ st=await page.evaluate(()=>__rust.settings.sound('sound','on'));assert(st.sound.on);
+ st=await page.evaluate(()=>__rust.settings.page('main'));assert.notEqual(st.items.page,'Sound');assert.equal(await page.evaluate(()=>localStorage.getItem('settingsTab')),'controls');
+ st=await page.evaluate(()=>__rust.settings.back());assert(!st.open,'Escape on the main rows closes Settings and resumes play');
+ await page.evaluate(()=>__rust.pause(true));
+ // Pause holds the context (Source sound.hold): loops and clock frozen.
+ await page.waitForFunction(()=>__rust.audioStatus().state==='suspended',null,{timeout:5000});
+ const h0=await page.evaluate(()=>__rust.audioStatus().context.time);await page.waitForTimeout(300);
+ assert.equal(await page.evaluate(()=>__rust.audioStatus().context.time),h0,'held context time advanced');
+ await page.evaluate(()=>{__rust.pause(false);__rust.resume();});
+ await page.waitForFunction(()=>__rust.audioStatus().state==='running',null,{timeout:5000});
+ await page.evaluate(()=>__rust.step(1));
+ return {density:w.density,cached:w.cached,last_frame:f,targets:w.targets,submissions:w.calls-b.s.audio.world.calls,page_loops:{frames:l.a.world.frames,offsets:l.a.world.offsets,gains:l.a.world.gains,cutoffs:l.a.world.cutoffs,applied:l.a.world.applied-b.a.world.applied},
+  weather:{conditions:p.weather.conditions,submissions:ws.submissions-b.s.audio.synth.weather.submissions,peak:l.a.foreground.weatherPeak,silent_because_clear:clear},ledger:l.s.audio.ledger,
+  settings:{mix_city_step:true,anc_chip:true,sound_row:true,tabs:true},hold:{suspended:true,time:h0}};
+}
 try{
  slot=await checkIn('bench','Rust browser '+backend+' ordinary walking/driving');await slot.take();
  server=spawn(process.execPath,[join(root,'scripts/rust-browser-host.mjs'),'--assets='+assets,'--port='+port],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
@@ -79,6 +197,13 @@ try{
   const a=await page.evaluate(()=>__rust.audioStatus());assert(a.ready&&a.state==='running'&&!a.error,JSON.stringify(a));result.audio_activation=a;
  }
  const walked=record('ordinary-walk',await page.evaluate(()=>__rust.step(60,{throttle:1})));assert(walked.game.distance_walked>first.game.distance_walked+.5);
+ if(args.includes('--audio')){
+  const f=(await page.evaluate(()=>__rust.audioStatus())).foreground;
+  // Source profiles prepay the shared graph from the tile cache; the base B1
+  // profile has no such cache and reports the explicit gate.
+  if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===6,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
+  result.audio_prepare=f;
+ }
  record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
@@ -86,8 +211,9 @@ try{
  if(args.includes('--audio')){
   const a=await page.evaluate(()=>__rust.audioStatus());assert(entered.audio.door_events>0&&entered.audio.recipes>0&&a.played>0,'actual shared door-shut event did not reach Web Audio');assert(a.voices<=a.capacity&&!a.error);result.audio_entry=a;
   const held=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});
-  assert.equal((await page.evaluate(()=>__rust.audioStatus())).voices,0,'pause retained sounding voices');
-  assert.deepEqual((await page.evaluate(()=>__rust.step(60))).game,held.game);
+  const ha=await page.evaluate(()=>__rust.audioStatus());assert.equal(ha.voices,0,'pause retained sounding voices');assert.equal(ha.foreground.blocks_in_flight,0,'pause retained scheduled engine blocks');
+  const heldAfter=await page.evaluate(()=>__rust.step(60));assert.deepEqual(heldAfter.game,held.game);
+  if(held.audio.synth){assert(heldAfter.audio.synth.held,'synth not held while paused');assert.equal(heldAfter.audio.synth.frame,held.audio.synth.frame,'pause advanced the audio clock');}
   await page.evaluate(()=>__rust.pause(false));
  }
  if(args.includes('--gamepad')){
@@ -98,6 +224,7 @@ try{
  if(args.includes('--owned-van'))result.saved_van=await beginSavedVan(page,out,record);
  if(ordinary)result.saved_ordinary=await beginSavedRoad(page,out,record,ordinary);
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
+ if(args.includes('--audio')&&args.includes('--source-world'))result.audio_engine=await observeEngine(page,record);
  if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
  if(args.includes('--haptics')){
   // Substitute only optional device endpoints; shared Rust produces the real
@@ -118,6 +245,11 @@ try{
   }
   assert(impact.haptics.events>baseline.events&&impact.device.effects.length>0,'ordinary controlled impact did not reach browser haptics');
   assert(impact.state.game.driving&&impact.state.game.collisions>driven.game.collisions,'feedback must come from an actual controlled collision');
+  if(args.includes('--audio')&&args.includes('--source-world')){
+   // The same actual Core notification reaches the shared Source crash control.
+   const c=impact.state.audio.crashes;assert(c.observed>driven.audio.crashes.observed,'actual controlled impact did not reach crash audio');
+   assert(c.recent.every(r=>!/^Rejected|^SlotsFull|no_synth/.test(r.delivery)),JSON.stringify(c.recent));result.audio_contact=c.recent.slice(-4);
+  }
   assert(impact.device.effects.every(e=>e.kind==='dual-rumble'&&e.duration>0&&e.duration<=200&&e.strongMagnitude>0&&e.strongMagnitude<=1));
   await page.evaluate(()=>__rust.pause(true));const pausedFeedback=await page.evaluate(()=>({status:__rust.hapticsStatus(),resets:__hapticProbe.resets}));
   assert(!pausedFeedback.status.playing&&pausedFeedback.status.devices.pending===0&&pausedFeedback.resets>0,'pause retained actual host effect ownership');
@@ -134,11 +266,15 @@ try{
  if(args.includes('--audio')){
   const baseline=await page.evaluate(()=>({game:__rust.status().game,audio:__rust.audioStatus()}));await page.keyboard.press('m');
   const muted=await page.evaluate(()=>({game:__rust.status().game,audio:__rust.audioStatus()}));assert(!muted.audio.on&&muted.audio.voices===0);assert.deepEqual(muted.game,baseline.game);assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false');
-  await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);result.audio_mute_controls=true;result.audio_scope='Trusted-gesture activation, actual shared door recording/recipes, pause/mute and bounded voice retirement; engine/gait/world sounds remain required.';
+  assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'off','M must store the Source sound preference');
+  if(baseline.audio.foreground.prepare?.ok){const ms=await page.evaluate(()=>__rust.step(2));assert(!ms.audio.synth.gate.on&&ms.audio.synth.foreground.last==='Held','muted Sound.update must not drive the graph');}
+  await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'');
+  result.audio_mute_controls=true;result.audio_scope='Trusted activation; actual shared door, eye-view footfall/landing recipes; Source engine/drivetrain/tyre graph and crash control/recipes/DSP rendered by Rust into prepaid blocks on real frames; pause hold, mute and stored Source sound preference; Source tyre material (surfaceT/surfaceUnder) from the resident tiles\' street receipts and squeal PCM from a real handbrake slide. Source city Ambience (shared targets/inputs from the resident tiles, footfall density and Source clock; seven recorded loops played by the page at Rust offsets) and WeatherSound (shared DSP on the live Weather, silent under the browser\'s fixed Clear); Settings > Sound rows (sound, ANC, nine-bus mixer; Car radio read-only), stored Source keys, context hold. Traffic/tram/passenger/radio audio, a browser Weather producer, hardware loudness and performance remain required.';
  }
  if(args.includes('--owned-van')){const returned=await observeVanReturn(page,out,record);result.saved_van={...result.saved_van,...returned.receipt};exited=returned.exited;}
  if(ordinary){const returned=await observeRoadReturn(page,out,record,ordinary);result.saved_ordinary={...result.saved_ordinary,...returned.receipt};exited=returned.exited;}
  if(carSave){result.source_saves=await observeSourceSaves(page,carSave,braked,exited);result.source_saves_connected=true;}
+ if(args.includes('--audio')&&args.includes('--source-world')){result.audio_feet=await observeFeet(page,record);result.audio_world=await observeWorld(page,record);const st=await page.evaluate(()=>__rust.status());result.audio_epoch=st.audio.epoch;if(carSave)assert(st.audio.epoch>1,'Source load must start a new audio epoch');result.audio_crashes={observed:st.audio.crashes.observed,recent:st.audio.crashes.recent.slice(-4),synth:st.audio.synth.crash};}
  // The Source save observer deliberately finishes on foot in a fresh scene.
  // Reload the actual occupied slot capture so road recovery qualifies a real
  // current body/model, not merely an installed empty family after that reset.
@@ -185,7 +321,7 @@ try{
   assert(await page.evaluate(()=>__contextProbe.prevented),'context loss did not opt into browser restoration');
   assert(await page.evaluate(()=>{try{__rust.step(1,{throttle:1});return false;}catch{return true;}}),'lost context allowed movement');
   assert.deepEqual((await page.evaluate(()=>__rust.status())).game,held.state.game);
-  assert.equal((await page.evaluate(()=>__rust.audioStatus())).voices,0);
+  {const a=await page.evaluate(()=>__rust.audioStatus());assert.equal(a.voices,0);assert.equal(a.foreground.blocks_in_flight,0,'graphics loss retained engine blocks');}
   await page.evaluate(()=>__contextProbe.ext.restoreContext());
   await page.waitForFunction(generation=>{const c=__rust.contextStatus();return !c.lost&&!c.recovering&&__rust.status().graphics.generation===generation+1;},held.state.graphics.generation,{timeout:20000});
   const restored=record('actual-context-restored',await page.evaluate(()=>__rust.step(1)));
