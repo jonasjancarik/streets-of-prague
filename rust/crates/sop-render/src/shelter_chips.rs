@@ -28,12 +28,17 @@ pub(crate) fn shader(atmosphere: bool) -> Result<String> {
         );
         s = s.replacen(old, new, 1);
     }
-    // Both actual single/double fragments preserve the Source sprite's alpha.
-    ensure!(
-        s.matches("in.world),1.)").count() == 2,
-        "chip Source lit fragments"
-    );
-    s = s.replace("in.world),1.)", "in.world),in.alpha)");
+    // Only the two actual chip pipelines gain alpha. World also owns the
+    // separate far-traffic entry now; it must retain its genuine opaque output.
+    for name in ["fs_main","fs_double_sided"] {
+        let marker=format!("@fragment fn {name}(");
+        let start=s.find(&marker).ok_or_else(||anyhow::anyhow!("chip actual {name} entry"))?;
+        let end=s[start+marker.len()..].find("@fragment").map_or(s.len(),|i|start+marker.len()+i);
+        let body=&s[start..end];
+        ensure!(body.matches("in.world),1.)").count()==1,"chip actual {name} lit alpha seam");
+        let body=body.replacen("in.world),1.)","in.world),in.alpha)",1);
+        s.replace_range(start..end,&body);
+    }
     Ok(s)
 }
 impl Renderer {
