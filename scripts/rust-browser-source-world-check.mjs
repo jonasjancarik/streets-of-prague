@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {pursuit} from './rust-driving-controls.mjs';
+import {preflightPeople} from './rust-browser-traffic-check.mjs';
+import {resolve} from 'node:path';
 // Actual shared Source atlas and accepted area word, no new world lookup.
 export function carEnvironment(state){
  if(!state.source_materials?.requested||state.source_materials.actor_contract!=='detailed')return null;
@@ -97,8 +99,14 @@ export async function observeSourceWorld(page,out,record){
  const life=lifecycle();life.audit(first);
  assert.equal(first.streaming?.profile,'source_ground_streaming');
  assert(first.game.driving,'Source boundary route starts after genuine E boarding');
+ let state=first,entry=null;
+ if(first.streaming.traffic?.startup_stock?.ready){
+  const stock=first.streaming.traffic.startup_stock,plan=preflightPeople(resolve(import.meta.dirname,'..'),stock.foot,stock.target,[first.game.car.x,first.game.car.y,first.game.car.h]).drive_route;
+  record('source-stock-actual-directed-entry-plan',{...first,source_stock_route:plan});
+  entry=await driveLeg(page,state,life,plan.points,record);state=entry.state;
+ }else{
  const until=Date.now()+90000;
- let state=first,calls=0;
+ let calls=0;
  const start=[first.game.car.x,first.game.car.y],points=[[start[0],-35]];
  while(state.game.car.y<=-45){
   const bounded=Date.now()<until&&calls++<240&&state.fixed_steps-first.fixed_steps<2400;
@@ -111,11 +119,13 @@ export async function observeSourceWorld(page,out,record){
   life.audit(state);
   await page.waitForTimeout(1); // Actual fetch/build completions can publish.
  }
+
+ }
  record('source-2_1-to-2_2-ordinary-drive',state);
  if(first.streaming.physics?.requested){
   const a=first.streaming.physics,b=state.streaming.physics;
   assert(!b.r2.pending_contacts,'real Source road readback not acknowledged');
-  const owned=a.owned;assert.equal(!!b.owned,!!owned);if(owned){assert(b.r2.owned_four_wheel&&b.owned.live);assert.equal(b.r2.owned_four_wheel.class,a.r2.owned_four_wheel.class);assert.deepEqual(b.owned.id,owned.id);assert.equal(b.r2.original_present,b.owned.original_present);}else{assert(b.r2.original_present);}
+  const owned=a.owned?.controlled!=null?a.owned:null;assert.equal(b.owned?.controlled!=null,!!owned);if(owned){assert(b.r2.owned_four_wheel&&b.owned.live);assert.equal(b.r2.owned_four_wheel.class,a.r2.owned_four_wheel.class);assert.deepEqual(b.owned.id,owned.id);assert.equal(b.r2.original_present,b.owned.original_present);}else{assert(b.r2.original_present);}
   assert.equal(b.epoch,a.epoch,'tile streaming replaced the CPU Scene');
   assert.deepEqual(owned?b.r2.owned_four_wheel.body_handle:b.r2.body_handle,owned?a.r2.owned_four_wheel.body_handle:a.r2.body_handle,'tile crossing duplicated/replaced actual body');
   assert.equal(b.scene.steps-a.scene.steps,state.fixed_steps-first.fixed_steps,'multiple/no Scene steps per shared Game step');
@@ -147,11 +157,11 @@ export async function observeSourceWorld(page,out,record){
  state=settled;
  // Continue the SAME body on real streets into 2_3 (via 1_2/1_3): every
  // entered tile playable first, waits named, the minimap settling again.
- const leg=await driveLeg(page,state,life,NORTH_WEST,record);state=leg.state;
+ const leg=await driveLeg(page,state,life,entry?NORTH_WEST.slice(2):NORTH_WEST,record);state=leg.state;
  record('source-2_2-to-2_3-bus-route',state);
  assert.equal(tileOf([state.game.car.x,state.game.car.y]),'2_3','route did not end in 2_3');
  assert(['1_2','1_3','2_3'].every(t=>leg.tiles.includes(t)),'route skipped a streamed boundary: '+leg.tiles.join(' -> '));
- if(first.streaming.physics?.requested){const a=first.streaming.physics,b=state.streaming.physics,owned=a.owned;assert.equal(b.epoch,a.epoch,'2_3 route replaced the CPU Scene');assert.deepEqual(owned?b.r2.owned_four_wheel.body_handle:b.r2.body_handle,owned?a.r2.owned_four_wheel.body_handle:a.r2.body_handle,'2_3 route replaced the actual body');}
+ if(first.streaming.physics?.requested){const a=first.streaming.physics,b=state.streaming.physics,owned=a.owned?.controlled!=null?a.owned:null;assert.equal(b.epoch,a.epoch,'2_3 route replaced the CPU Scene');assert.deepEqual(owned?b.r2.owned_four_wheel.body_handle:b.r2.body_handle,owned?a.r2.owned_four_wheel.body_handle:a.r2.body_handle,'2_3 route replaced the actual body');}
  for(let i=0;i<40&&!done(state);i++){state=await page.evaluate(()=>__rust.step(15,{brake:true}));life.audit(state);await page.waitForTimeout(1);}
  record('source-2_3-minimap-settled',state);
  assert(done(state),'minimap never accepted a picture in 2_3: '+JSON.stringify(state.minimap?.picture?.state)+' '+refusal(state));
@@ -166,7 +176,7 @@ export async function observeSourceWorld(page,out,record){
  await page.evaluate(async raw=>{await __rust.importSource(raw);},raw);
  const restored=await page.evaluate(()=>__rust.status());
  assert(restored.game.driving);
- if(savedState.streaming.physics?.requested){assert.equal(restored.streaming.physics.epoch,savedState.streaming.physics.epoch+1,'Source reload did not publish new candidate Scene');assert.equal(restored.streaming.physics.scene.steps,0,'reload advanced candidate before ordinary input');assert(restored.streaming.physics.owned?restored.streaming.physics.r2.owned_four_wheel:restored.streaming.physics.r2.original_present);}
+ if(savedState.streaming.physics?.requested){assert.equal(restored.streaming.physics.epoch,savedState.streaming.physics.epoch+1,'Source reload did not publish new candidate Scene');assert.equal(restored.streaming.physics.scene.steps,0,'reload advanced candidate before ordinary input');assert(restored.streaming.physics.owned?.controlled!=null?restored.streaming.physics.r2.owned_four_wheel:restored.streaming.physics.r2.original_present);}
  assert(Math.hypot(restored.game.car.x-savedState.game.car.x,restored.game.car.y-savedState.game.car.y)<.003,'Source geographic save roundtrip exceeded the existing 3mm placement allowance');
  const after=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000008))),before=JSON.parse(raw);
  for(const field of ['at','area','v','clock','money','health','heat','car','jobs','rep','weather','street'])assert.deepEqual(after[field],before[field],'Source streamed save changed '+field);
@@ -185,7 +195,7 @@ export async function observeSourceWorld(page,out,record){
  }
 
  const {audit,...minimap_lifecycle}=life;
- return {source_ground_route:true,ordinary_boundary:'2_1 -> 2_2',bus_route_2_3:{tiles:leg.tiles,waits:leg.waits,fixed_steps:leg.fixed_steps,job_preemptions:state.streaming.job_preemptions,upload_preemptions:state.streaming.upload_preemptions,page_queue_window:state.streaming.page_queue_window},fixed_steps:state.fixed_steps-first.fixed_steps,retained:state.streaming,cpu_ledger:state.cpu_ledger,minimap_lifecycle,minimap:state.minimap?.picture?.state,full_native_parity:false,device_appearance_review_required:true};
+ return {source_ground_route:true,ordinary_boundary:'2_1 -> 2_2',source_stock_entry:entry&&{tiles:entry.tiles,waits:entry.waits,fixed_steps:entry.fixed_steps},bus_route_2_3:{tiles:leg.tiles,waits:leg.waits,fixed_steps:leg.fixed_steps,job_preemptions:state.streaming.job_preemptions,upload_preemptions:state.streaming.upload_preemptions,page_queue_window:state.streaming.page_queue_window},fixed_steps:state.fixed_steps-first.fixed_steps,retained:state.streaming,cpu_ledger:state.cpu_ledger,minimap_lifecycle,minimap:state.minimap?.picture?.state,full_native_parity:false,device_appearance_review_required:true};
 }
 
 // Existing boundary route extension: ordinary Game > Weather chips only.

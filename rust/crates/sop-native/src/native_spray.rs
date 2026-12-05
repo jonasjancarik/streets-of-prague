@@ -65,6 +65,11 @@ impl App {
                     .or_else(|| self.fire.owner.as_ref().and_then(|p| p.vehicle(id)))
                     .or_else(|| self.medical.owner.as_ref().and_then(|p| p.vehicle(id)))
                     .map(|v| &v.car)
+                    // The accepted light picture also contains genuine logical
+                    // parked cars, before their lease moves into Motion/Traffic.
+                    .or_else(|| self.parking.live.as_ref()
+                        .and_then(|r| r.logical().find(|p| p.id() == id))
+                        .map(|p| p.car()))
             }
         }
     }

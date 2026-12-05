@@ -20,6 +20,7 @@ impl WebGame{
         city.runtime.traffic.install_signals(signals,&source.index)?;
         let data=session.baseline.as_ref().context("Source arrival imported document")?;
         city.wanted=sop_core::police::Wanted::new(&city.graph,data.field_value(&["heat"])?.and_then(|v|v.as_f64()).context("Source arrival heat")?)?;
+        city.stock.saved();
         city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
         let owner=if let Some(restored)=restored{crate::van::Owner::restore_in_city(&source.cache,assets,&self.mvp,&mut game,restored,&ground,epoch,Some((&city.graph,&city.ids)))?}
             else{crate::van::Owner::traffic_startup(&source.cache,&self.mvp,epoch,&city.graph,&city.ids)?};
@@ -43,7 +44,9 @@ impl WebGame{
         let wardrobe=sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]};
         let traffic=self.traffic_assets.as_ref().context("Source arrival actual traffic bank")?;
         let roads=self.van.as_ref().context("Source arrival road bank")?;
-        if !a.city.boot(&query,&ground,&self.mvp,traffic,roads,camera,radius,a.session.progress.clock.t,wardrobe,&mut a.session.random,field)?{return Ok(());}
+        ensure!(a.physics.is_none(),"cold stock precedes candidate Scene adoption");
+        let owner=a.owner.as_mut().context("same candidate cold body owner")?;
+        if !a.city.boot(&mut a.game,owner,None,&ground,&self.mvp,traffic,roads,camera,radius,a.session.progress.clock.t,wardrobe,&mut a.session.random,field)?{return Ok(());}
         // All genuine CPU support is present BEFORE reserving the second
         // rigid Scene. Its allocation and final cooks remain prepaid together
         // with the old complete Scene; refusal never publishes the candidate.
@@ -52,7 +55,7 @@ impl WebGame{
         let mut detailed=crate::detailed::State::new(&self.mvp,&a.seed)?;
         if let Some(owner)=physics.owner.as_mut(){
             owner.picture(roads,&a.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,a.session.progress.clock.night())?;
-            if let Some(d)=detailed.as_mut(){d.update_with_owner(&self.mvp,&a.game,&ground,camera,0.,a.session.progress.clock.night(),Some((owner,roads)))?;}
+            if let Some(d)=detailed.as_mut(){d.reset_original(&self.mvp,owner.player.original_storage(&a.game).0)?;d.update_with_owner(&self.mvp,&a.game,&ground,camera,0.,a.session.progress.clock.night(),Some((owner,roads)))?;}
         }
         a.physics=Some(physics);a.detailed=detailed;a.ready=true;Ok(())
     }

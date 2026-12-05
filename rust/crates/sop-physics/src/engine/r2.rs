@@ -228,6 +228,12 @@ impl Scene {
         self.props.iter().map(|p|{let v=self.backend.world.bodies[p.body.body].translation();[v.x,-v.z]})
     }
     pub fn r2_record_capacity_bytes(limits:Limits)->usize{records_capacity_bytes(limits)}
+    /// Only actual unpublished cold stock may replace its inert Original.
+    /// Zero elapsed/readback alone cannot certify that no body was adopted.
+    pub fn cold_road_bodies_absent(&self,epoch:u64)->Result<bool,Error>{
+        self.check_epoch(epoch)?;
+        Ok(self.steps==0&&self.proxy.is_none()&&self.r2.as_ref().is_none_or(|r|!r.pending&&r.hatch.is_none()&&r.owned.is_none()&&r.riders.ids().next().is_none()&&!r.proxies.snapshots().any(|s|matches!(s.key,actors::Key::Car(_)))))
+    }
     /// Called only by the actual consumed Source vehicle-retirement transition.
     /// Backend removal retires the real body/collider, not merely its rendering.
     pub fn retire_r2_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>)->Result<(),Error>{

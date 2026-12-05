@@ -88,7 +88,7 @@ impl Session {
                 heading: game.walker.h,
             }
         };
-        let descriptor = owner.filter(|o|o.player.city_id().is_some()).map_or(live::QualifiedCarDescriptor{type_key:"hatch",paint:&mvp.car_paint,model:None},|o|o.descriptor());
+        let descriptor = owner.filter(|o|o.player.city_id().is_some()).map_or(live::QualifiedCarDescriptor{type_key:"hatch",paint:owner.and_then(|o|o.player.original_paint()).unwrap_or(&mvp.car_paint),model:owner.and_then(|o|o.player.original_paint()).and_then(|_|game.car.four_wheel()).and_then(|p|p.variant.as_ref()).map(|v|v.name.as_str())},|o|o.descriptor());
         let raw_car = if game.car.two_wheel().is_some()&&owner.is_some_and(|o|o.player.city_id().is_some()){
             persistence::cycle::raw(descriptor.type_key,descriptor.paint,game.car.courier,game.car.damage)?
         }else{to_raw_value(&json!({"type":descriptor.type_key,"paint":descriptor.paint,"variant":descriptor.model,"damage":game.car.damage}))?};

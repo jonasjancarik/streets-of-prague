@@ -12,7 +12,9 @@ impl City {
     )]
     pub fn boot(
         &mut self,
-        game: &Game,
+        game: &mut Game,
+        owner:&mut crate::van::Owner,
+        scene:Option<&sop_physics::Scene>,
         world: &impl Ground,
         mvp: &sop_app::mvp::Mvp,
         assets: &assets::Assets,
@@ -31,7 +33,7 @@ impl City {
             !self.held && self.pending.is_none(),
             "cold traffic outside a sealed Source step"
         );
-        if self.roads.missing(&self.coverage, self.at)?.is_some() {
+        if self.roads.missing_radius(&self.coverage,self.stock.metadata_target(self.at),380.)?.is_some() {
             self.wait = Some("actual_source_streets");
             return Ok(false);
         }
@@ -41,6 +43,9 @@ impl City {
         if !people::construct(&mut self.arrival,&mut self.crowd,&self.roads,&self.coverage,self.at,world,wardrobe,&mut|p|assets.person(mvp,p))?{
             self.wait=Some("actual_source_people_constructors");return Ok(false);
         }
+        if !self.stock.prepare(&mut self.roads,&self.coverage,game,owner,world,&self.ids,self.arrival.random(),scene)?{self.wait=Some("actual_source_startup_stock_support");return Ok(false);}
+        self.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
+        let camera=if self.stock.has_new_picture(){game.camera(world,0.)}else{camera};
         let edges = self.roads.candidates(&self.coverage, self.at)?;
         let mut offscreen = |x: f64, y: f64| (x - camera.eye[0]).hypot(y + camera.eye[2]) > radius;
         let mut frame = shared::Frame {
@@ -108,6 +113,7 @@ impl City {
             .chain(self.runtime.support_region().map(Ok))
             .chain(self.crowd.source_support_region().map(Ok))
             .chain(self.people_support.map(Ok))
+            .chain(self.stock.support.map(Ok))
             .chain(self.plan.support.map(|s| Ok(s.region)))
             .chain(self.contacts.support_region().map(Ok))
             .chain(self.take.support_region().map(Ok))
