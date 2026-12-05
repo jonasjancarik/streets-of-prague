@@ -183,3 +183,130 @@ fn actual_ujezd_osm_no_ipr_shell_roofs_and_single_physical_authority() -> Result
     eprintln!("actual OSM3_0 roof-only retained={} packet={packet} worker={}",projection.retained_bytes()?,crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false).bytes());
     Ok(())
 }
+
+#[test]
+#[ignore = "actual Praha 44_56 Source panel/loggia producer; Root batches the existing World target"]
+fn actual_source_panel_loggias_keep_complete_materials_and_parent_transaction() -> Result<()> {
+    use crate::{
+        building_close,
+        streaming::{Ticket, TileId},
+    };
+    struct Assets {
+        data: PathBuf,
+        public: PathBuf,
+    }
+    impl AssetSource for Assets {
+        async fn read(&self, p: &str) -> Result<Vec<u8>> {
+            let data = self.data.join(p);
+            Ok(std::fs::read(if data.exists() {
+                data
+            } else {
+                self.public.join(p)
+            })?)
+        }
+        async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+            if self.data.join(p).exists() || self.public.join(p).exists() {
+                self.read(p).await.map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+    }
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Assets {
+        data: public.join("data/praha_now"),
+        public,
+    };
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let id = TileId(44, 56);
+    let tile = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?
+        .with_source_ground()
+        .build(index.clone())?;
+    let input = ready(Inputs::fetch(&files, &index, id))?;
+    let raw = crate::unpack(&ready(files.read("tiles/44_56.ipr.bin.gz"))?)?;
+    let shell = prepare(&tile.world, &input, &raw, &[])?;
+    let source = shell
+        .close
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .clone();
+    let eye = [
+        -6089.739615384616,
+        tile.world.ground(-6089.739615384616, 1138.2780769230767) + 1.75,
+        -1138.2780769230767,
+    ];
+    let wall = source
+        .walls
+        .iter()
+        .filter(|w| w.input[0].facade[3].floor() == 3.)
+        .filter_map(|w| w.distance(eye).map(|d| (d, w.id)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .context("actual facing panel wall beside public foot edge")?;
+    assert!(wall.0 < 42.);
+    let key = building_close::Key {
+        ticket: Ticket {
+            tile: id,
+            generation: 1,
+        },
+        wall: wall.1,
+        generation: 1,
+        digest: source.digest,
+    };
+    let source_bits = crate::asset_hash::sha256(&raw);
+    let complete = ready(building_close::prepare_complete(
+        source,
+        key,
+        &tile.world,
+        &files,
+        &|| false,
+    ))?;
+    assert!(
+        complete.peak_bytes <= building_close::PREPARATION_BYTES
+            && complete.work <= building_close::WORK
+    );
+    let primary = &complete.primary;
+    let counts = primary.facade.triangle_counts();
+    assert!(
+        counts[14] > 0 && counts[15] > 0 && counts[16] > 0,
+        "actual precast/frame/balcony-glass materials"
+    );
+    let face = primary.facade.complete();
+    let glass = face
+        .positions()
+        .iter()
+        .zip(face.details())
+        .filter(|(_, d)| d[2] == 16.)
+        .count();
+    assert!(glass > 0 && face.positions().iter().flatten().all(|v| v.is_finite()));
+    assert_eq!(
+        source_bits,
+        crate::asset_hash::sha256(&raw),
+        "Source IPR must remain unchanged"
+    );
+    assert_eq!(
+        complete
+            .chunks
+            .iter()
+            .map(|c| c.geometry.indices.len() / 3)
+            .sum::<usize>(),
+        counts.iter().sum::<usize>(),
+        "all real materials must reach the existing complete partition"
+    );
+    let parents = &primary
+        .source
+        .walls
+        .iter()
+        .find(|w| w.id == wall.1)
+        .unwrap()
+        .parents;
+    assert!(parents.iter().all(|p| shell.parents.contains(p)));
+    eprintln!(
+        "actual panel44_56 wall={} materials={counts:?} vertices={} peak={} retained={} work={}",
+        wall.1,
+        face.positions().len(),
+        complete.peak_bytes,
+        complete.retained_bytes,
+        complete.work
+    );
+    Ok(())
+}

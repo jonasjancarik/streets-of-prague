@@ -572,7 +572,7 @@ pub(super) fn bay(
     let opening = tables().openings[layer].first();
     let mw = bay.min(tables().f_street_width[layer]);
     let start = j as f64 * bay + (bay - mw) * 0.5;
-    if let Some(r) = opening {
+    if let Some(r) = opening.filter(|_| !cell::is_loggia(layer)) {
         let sill = (1. - r[3] / 512.) * h;
         if row == 1 && style <= 1 && layer != 113 && pick(seed, (j + 7) as f64, 33.) < 0.22 {
             let lo = start + r[0] / 256. * mw + 0.04;
