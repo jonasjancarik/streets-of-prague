@@ -220,6 +220,10 @@ impl App {
             gpu.renderer
                 .can_rebind_car_shade(stream.index(), old, next)?;
         }
+        if let Some(stream)=&self.streaming&&let Some(fx)=&stream.light_fx {
+            anyhow::ensure!(fx.paid_by(&stream.cache),"stopped LightFx paid owner");
+            anyhow::ensure!(fx.can_rebind(stream.index(),old,next),"stopped accepted LightFx scope");
+        }
         if !self.physics.external_stop_epoch_ready(u64::from(old))? {
             return Ok(false);
         }
@@ -497,6 +501,10 @@ impl App {
         if let (Some(gpu), Some(stream)) = (&self.gpu, &self.streaming) {
             gpu.renderer
                 .rebind_car_shade(stream.index(), p.old, p.next)?;
+        }
+        if let Some(stream)=self.streaming.as_mut() {
+            let map=Arc::clone(stream.index());
+            if let Some(fx)=&mut stream.light_fx { fx.rebind(&map,p.old,p.next)?; }
         }
         self.parking.cancel_candidate();
         self.scene_stop.picture = Some(p);

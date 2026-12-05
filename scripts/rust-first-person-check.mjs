@@ -593,3 +593,48 @@ export async function checkCanopyQuality({call,shot,profile}) {
  const receipt={source_counts:overhead,source_sprays_preserved:true,paused_recovery:true,source_inputs:s.settings.graphics.source_inputs};
  for(let i=0;i<4;i++)await ui.shortcut('settings','Escape');await ui.item('pause',0);return receipt;
 }
+
+// Same night lamp route after real E entry. Inputs are ordinary UI/camera only.
+export async function checkLightFx({call,shot,profile}) {
+ const ui=pointer(call),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ let s=await call({op:'status'});assert(s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+ const original=structuredClone(s.settings.graphics.source_inputs),start=original.lights;
+ assert(s.street_lamps.render.on>.5,'LightFx needs the genuine night input');
+ await call({op:'pause_menu',action:'toggle'});const held=freeze(await call({op:'status'})),epoch=s.physics.epoch;
+ await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();await ui.item('settings',4);
+ const fx=()=>s.street_lamps.light_fx;
+ async function ready(on,oldGeneration=null){const end=Date.now()+90000;for(;;){
+  s=await call({op:'status'});assert.deepEqual(freeze(s),held);assert.equal(s.physics.epoch,epoch);
+  assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);
+  if(s.graphics.ready&&fx()?.ready&&fx().enabled===on&&fx().renderer?.epoch===epoch
+   &&(oldGeneration===null||s.graphics.generation===oldGeneration+1))return;
+  assert(Date.now()<end,'bounded same-source LightFx readiness');await sleep(30);
+ }}
+ await ready(start);assert(fx().state.lamps>0&&fx().state.roofs>0,'actual Source lamps/car roofs absent');
+ async function toggle(wanted){if(fx().enabled!==wanted)await ui.item('settings',3);await ready(wanted);
+  assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).lights,wanted,'Source lights key not persisted');}
+ // First change always writes a real Source preference, including starts-on.
+ await toggle(!start);await toggle(true);
+ const counts=[];
+ for(const view of ['third','eye','overhead']){
+  const raw=await shot('lightfx-on-'+view,view),f=raw.street_lamps.light_fx;
+  assert(f.ready&&f.renderer.beams>0&&raw.capture_draw.light_fx_beams>0,'actual controlled car beams missing');
+  assert.equal(raw.capture_draw.light_fx_glints,f.renderer.glints);
+  counts.push({view,beams:f.renderer.beams,searchlights:f.renderer.searchlights,glints:f.renderer.glints});
+ }
+ await toggle(false);const off=await shot('lightfx-off-eye','eye');
+ assert.equal(off.capture_draw.light_fx_beams+off.capture_draw.light_fx_searchlights+off.capture_draw.light_fx_glints,0);
+ await toggle(true);const baseline=await shot('lightfx-before-loss-eye','eye');
+ const inputs=baseline.street_lamps.light_fx.state,generation=baseline.graphics.generation;
+ await call({op:'gpu_destroy'});await ready(true,generation);
+ const restored=await shot('lightfx-restored-eye','eye'),actual=restored.street_lamps.light_fx;
+ assert.deepEqual({lamps:actual.state.lamps,roofs:actual.state.roofs},{lamps:inputs.lamps,roofs:inputs.roofs});
+ assert.equal(restored.capture_draw.light_fx_beams,baseline.capture_draw.light_fx_beams);
+ assert.equal(restored.capture_draw.light_fx_glints,baseline.capture_draw.light_fx_glints);
+ assert.deepEqual(freeze(restored),held,'LightFx recovery advanced authoritative play');
+ await toggle(start);const source=structuredClone(s.settings.graphics.source_inputs);source.tier=original.tier;
+ assert.deepEqual(source,original,'lights changed another Source consumer');
+ for(let i=0;i<4;i++)await ui.shortcut('settings','Escape');await ui.item('pause',0);
+ return {counts,same_authority:true,paused_recovery:true,source_lights:start,
+  glint_positive:counts.some(c=>c.glints>0),audio:'Source has no LightFx audio',whole_quality_qualified:false};
+}
