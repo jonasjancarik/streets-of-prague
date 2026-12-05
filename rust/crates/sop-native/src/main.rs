@@ -8427,6 +8427,17 @@ impl App {
             match result{Ok(consumed)=>value["pointer_consumed"]=consumed.into(),Err(error)=>value["error"]=format!("{error:#}").into()}
             return value;
         }
+        // The choosing start screen owns the unpublished startup, just as in
+        // native_key. Its panel actions must run before the general restore
+        // guard; gameplay and the pending scene remain held by their owners.
+        if self.start.screen.is_open()
+            && let Command::StartScreen { action } = command
+        {
+            let result = self.start_screen_action(action);
+            let mut value = self.execute_command(Command::Status, event_loop);
+            if let Err(error) = result { value["error"] = format!("{error:#}").into(); }
+            return value;
+        }
         if self.controls_help.is_open()&&!matches!(command,Command::Status|Command::Metrics|Command::Step{..}|Command::Capture{..}|Command::GpuDestroy|Command::ControlsHelp{..}|Command::PauseMenu{..}|Command::PadStep{..}|Command::Shutdown) {
             return serde_json::json!({"error":"Close controls help first"});
         }

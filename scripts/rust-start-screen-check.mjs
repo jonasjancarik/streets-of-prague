@@ -169,9 +169,13 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   assert(s.restoring, 'the fresh startup scene published under the start screen');
   // The clock and Game stay held: fixed steps and the test pause change nothing.
   const frozen = {clock: s.progress.clock, elapsed: s.game.elapsed};
-  for (let i = 0; i < 10; i++) await call({op: 'step', dt: 1 / 60});
-  const refused = await call({op: 'pause', value: false});
-  assert.match(String(refused.error), /start screen/);
+  for (let i = 0; i < 10; i++) {
+    try { await call({op: 'step', dt: 1 / 60}); }
+    catch (error) { assert.match(error.message, /^saved game is restoring$/); }
+  }
+  // The transport rejects error responses; assert the actual held-scene
+  // refusal instead of expecting that rejection as a successful status.
+  await assert.rejects(call({op: 'pause', value: false}), /start screen|saved game is restoring/);
   s = await call({op: 'status'});
   assert.deepEqual({clock: s.progress.clock, elapsed: s.game.elapsed}, frozen, 'start screen advanced the clock');
   assert(s.game.paused);
