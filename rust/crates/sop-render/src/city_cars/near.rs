@@ -454,6 +454,20 @@ impl Frame {
             h.near = false;
         }
     }
+    /// Called only when the host publishes a genuinely new actor namespace.
+    /// A far-only update in the same scene keeps its visual history instead.
+    fn reset_scene(&mut self) {
+        self.clear_draws();
+        self.formed_coupe_active = false;
+        self.history.clear();
+        self.next_history.clear();
+        self.ids.clear();
+        self.far.clear();
+        self.tagged.clear();
+        self.packed.clear();
+        self.external.clear();
+        self.dents.clear();
+    }
     fn cpu_bytes(&self) -> usize {
         size_of::<Self>()
             + (self.history.capacity() + self.next_history.capacity()) * size_of::<History>()
@@ -863,6 +877,27 @@ fn pipelines(
     })
 }
 impl Renderer {
+    /// Discard actor-ID and picture history at a committed scene replacement.
+    /// Model buffers and all prepaid vector capacities stay resident. Do not
+    /// call during candidate preparation/cancellation or same-scene recovery.
+    pub fn reset_city_car_scene(&mut self) {
+        if let Some(near) = &mut self.near_city_cars {
+            near.frame.reset_scene();
+        }
+        if let Some(far) = &mut self.city_cars {
+            far.frame.scratch.clear();
+            far.frame.packed.clear();
+            far.frame.ranges = std::array::from_fn(|_| 0..0);
+            far.frame.shadow_ranges = std::array::from_fn(|_| 0..0);
+            far.frame.camera = None;
+            far.frame.status = super::Status::default();
+        }
+        if let Some(drivers) = &mut self.near_city_drivers {
+            drivers.clear_draws();
+        }
+        self.clear_formed_sedan_draws();
+        self.clear_formed_coupe_draws();
+    }
     pub async fn prepare_near_city_cars(
         &self,
         s: &PreparedNearTraffic,
@@ -1772,6 +1807,17 @@ mod tests {
         assert_eq!(f.status.near, status.near);
         assert_eq!(f.ranges, old_ranges);
         assert_eq!(f.history[0].motion.unwrap().registration(), old_history);
+        // A new namespace may reuse the exact same full ID for another class.
+        // Clear only at commit: the strict same-scene class check above remains.
+        let bytes = f.cpu_bytes();
+        let fresh_ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 1).unwrap();
+        let fresh = fresh_ids.allocate().unwrap();
+        assert_eq!(fresh.id(), car.id);
+        f.reset_scene();
+        wrong.id = fresh.id();
+        commit(&mut f, &[wrong], view);
+        assert_eq!(f.history[0].class, FourWheelClass::Suv);
+        assert_eq!(f.cpu_bytes(), bytes);
         drop(a);
         let b = ids.allocate().unwrap();
         car.id = b.id();

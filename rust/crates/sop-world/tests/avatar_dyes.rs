@@ -139,3 +139,30 @@ fn pinned_browser_look_and_explicit_selected_outfit_match_without_replacing_node
     assert_eq!(original.top, [0.; 4]);
     assert_eq!(original.bottom, [0.; 4]);
 }
+/// Source oracle (actual src/avatarDyes.ts outfit() under node with the Walker
+/// look of people.ts, in AVATARS order): the colourway Source dresses the
+/// player in for each body. One shared implementation serves crowd and player.
+#[test]
+fn the_player_wears_the_source_colourway_for_every_body() {
+    use sop_world::models::avatar::source_outfit;
+    let walker = sop_core::crowd::Look::SOURCE_SELF;
+    assert_eq!(walker.hex, [0xd9612c, 0x2f3a4f, 0xe3b99a, 0x3a2618]);
+    assert!(!walker.sleeves);
+    let look = AvatarLook::from_hex(walker.hex, walker.sleeves).unwrap();
+    let got: Vec<i8> = (0..14)
+        .map(|i| {
+            let w = AvatarWardrobe::prepare(AvatarChoice::new(i).unwrap()).unwrap();
+            let which = source_outfit(&w.matching, look);
+            w.wear(which).unwrap();
+            which
+        })
+        .collect();
+    assert_eq!(got, [0, 1, 1, 4, 0, 1, 0, 2, 1, 0, 0, 0, 1, 0]);
+    // Without colours Source keeps the original clothes.
+    let bare = AvatarLook {
+        colors: [0.; 12],
+        sleeves: false,
+    };
+    let w = AvatarWardrobe::prepare(AvatarChoice::new(3).unwrap()).unwrap();
+    assert_eq!(source_outfit(&w.matching, bare), -1);
+}

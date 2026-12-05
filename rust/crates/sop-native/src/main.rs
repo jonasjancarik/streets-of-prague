@@ -2338,7 +2338,7 @@ impl App {
         self.radio_remembered = car_key
             .zip(prepared.remembered_station.source_value())
             .map(|(key, station)| (key, station, radio_data));
-        if let Some(gpu)=&mut self.gpu{if gpu.renderer.simple_people_ready()&&let Some(mvp)=&self.mvp{gpu.renderer.update_simple_people(&mvp.avatar,&[])?;}gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_trams();gpu.renderer.clear_buses();gpu.renderer.clear_heavy_roads();gpu.renderer.clear_ambulances();gpu.renderer.clear_medical_people();gpu.renderer.clear_refuse_people();gpu.renderer.clear_refuse_bins();}
+        if let Some(gpu)=&mut self.gpu{if gpu.renderer.simple_people_ready()&&let Some(mvp)=&self.mvp{gpu.renderer.update_simple_people(&mvp.avatar,&[])?;}gpu.renderer.reset_city_car_scene();gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_trams();gpu.renderer.clear_buses();gpu.renderer.clear_heavy_roads();gpu.renderer.clear_ambulances();gpu.renderer.clear_medical_people();gpu.renderer.clear_refuse_people();gpu.renderer.clear_refuse_bins();}
         self.police.reset_scene(prepared.police_heat);self.player_air=Default::default();
         self.progress = prepared.progress;
         self.poses = Some(poses);
@@ -6157,7 +6157,9 @@ impl App {
             // The actual prepared body (start-screen Character may replace 0).
             "choice": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.source.choice.index()),
             "body": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.source.choice.id()),
-            "outfit": 0,
+            // The colourway actually prepared (Source dresses the player with
+            // avatarDyes.outfit(body, Walker look); -1 = the original clothes).
+            "outfit": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.appearance.outfit),
         })
     }
     fn crowd_status(&self) -> serde_json::Value {

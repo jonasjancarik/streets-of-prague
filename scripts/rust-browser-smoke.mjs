@@ -24,7 +24,7 @@ assert(!args.includes('--materials')||args.includes('--source-world'),'Source ma
 assert(!args.includes('--materials')||!args.includes('--xr'),'off-axis Source material XR remains a required separate consumer');
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
-const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
+const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe','bus','minibus'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
 assert(!ordinary||!args.includes('--owned-van'),'select one saved road scenario');
 assert(!ordinary||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'ordinary road bodies require joint Source profile');
 assert(!ordinary||!['--gamepad','--touch','--xr','--haptics'].some(a=>args.includes(a)),'selected road observer uses bounded ordinary keyboard flow');
@@ -37,6 +37,7 @@ const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','
 if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs');
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a');
 if(['sedan','coupe'].includes(ordinary))pinned.push('rust/assets/formed-road-v1.json','rust/assets/formed-'+ordinary+'-v1.bin.gz','rust/crates/sop-web/src/formed.rs','rust/crates/sop-world/src/models/formed_'+ordinary+'.rs');
+if(['bus','minibus'].includes(ordinary))pinned.push('rust/assets/bus-service-v1.json','rust/assets/bus-service-v1.bin.gz','public/car-drivers.glb','rust/crates/sop-web/src/owned_bus.rs','rust/crates/sop-world/src/models/bus_service.rs','rust/crates/sop-render/src/bus_service.rs','rust/crates/sop-render/src/bus_service.wgsl','rust/crates/sop-render/src/city_cars.rs','rust/crates/sop-render/src/city_cars/near.rs','rust/crates/sop-web/src/source.rs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));let slot,server,browser;
@@ -55,7 +56,7 @@ try{
  if(args.includes('--xr'))await installXRProbe(page);
  result.optional_asset_misses=[];result.console_404_count=0;
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error'){if(m.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')result.console_404_count++;else result.errors.push(m.text());}});
- const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
+ const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
  await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
@@ -145,6 +146,7 @@ try{
  if((ordinary||args.includes('--owned-van'))&&args.includes('--recovery')){
   const live=await page.evaluate(()=>{__rust.view('third');return __rust.step(1);});
   assert(live.streaming.physics.owned?.live&&live.streaming.physics.r2.owned_four_wheel,'road recovery requires actual current owner/body');
+  if(['bus','minibus'].includes(ordinary))assert(live.source_materials.bus?.actors===1&&live.source_materials.bus.instances>0,'actual bus recovery picture missing');
   if(['sedan','coupe'].includes(ordinary))assert(live.source_materials.formed[ordinary].ready&&live.source_materials.formed[ordinary].instances>0,'formed recovery must begin with the actual current picture');
  }
  if(args.includes('--gamepad')){
@@ -167,6 +169,7 @@ try{
   assert.deepEqual(recreated.game,before.game);assert.deepEqual(recreated.progress,before.progress);
   if(args.includes('--rapier'))assert.deepEqual(recreated.streaming.physics,before.streaming.physics,'GPU recovery changed the actual CPU Scene/epoch/body');
   if(ordinary||args.includes('--owned-van'))assert(recreated.saved_road_gpu_ready,'same current road GPU bank absent after recovery');
+  if(['bus','minibus'].includes(ordinary))assert(recreated.source_materials.bus?.actors===1&&recreated.source_materials.bus.instances>0&&recreated.source_materials.bus.resident_caption_sets===0,'actual same empty bus picture absent after recovery');
   if(['sedan','coupe'].includes(ordinary))assert(recreated.source_materials.formed[ordinary].ready&&recreated.source_materials.formed[ordinary].instances>0,'same actual formed picture absent after recovery');
   assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000007)),savedBefore,'GPU recovery changed authoritative Source capture');
   await page.screenshot({path:join(out,'paused-recovered.png')});result.device_destroy_recovery=true;

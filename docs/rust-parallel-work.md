@@ -1,6 +1,16 @@
 # Rust parallel implementation
 
-## Current critical path, 5 December 01:15 CET
+## Current critical path, 5 December02:12 CET
+
+1. Main: d07d9c89 combined build passes; actual2400roster/walk/save/recovery succeeds but menu class-history lifetime crashes. Fix sharedRenderer committed-namespace reset + nativepublication hook, integrate complete readyBus/Minibus with the same browserimport hook and paid phase gate, build once and rerun affected ordinary routes. No stage closure or clean performance claim.
+2. World bus_recovery owns complete authenticated dynamic country/negative/anywhere. Actual13existingpositive+oneexistingnegative producer/height outputs pass in a tiny2.85MB carrier; no corpus expansion. Finish32M scoped prepaid generation/cancel/read/Nav/cold boot adapters and realnegative walk. Sourceanywhere autosave/manualsave is disabled, namedarea negatives keep normal Source saves.
+3. Bridge sedan_recovery owns genuineCharles sandstone slab/UV and actualexistingstatic_tram DeckAsphalt subset setts, using exactSource classification, originaloverheadconcrete and unchanged collision. Complete31statue family and exactrecipeEOLfix are integrated.
+4. Browser lighting_recovery owns full Bus/Minibus selectedrealcatalogue/sharedpicture/Scene/save/E/recovery and phase-correct deferredGPU admission. Retain allclasses/fullGL2compatibility scope; unsupportedroad-storage device is an explicit gate.
+5. PrivateClaude Opus-high post owns actualcar environment atlas/gloss; UI owns realordinarygraphics/post/AO/reflection controls + Sourcepreferences/authoritativeAPIs. Separatetrees, nofullCargo/link/GPU/sharedwrites. Main owns commits, batched builds, serialized actualdevice and uncontaminated performance.
+
+Keep all features/stages, nativeTPV/wgpu, Physical-only/Rapier and Source-format compatibility. Reuse unchanged evidence, fix actual blockers with affected reruns and integrate complete runnable returns. Protected user files remain untouched.
+
+## Earlier critical path, 5 December 01:15 CET
 
 1. Main integrates one R61 candidate: real Source menu/place starts, Fire, ordinary browser road classes, country signed support, bridge arches and river models. Run affected ownership/actual assets/shaders, then strict/default/release/Wasm once; next observable finish is native city walk/menu/new start with real support. Reuse unchanged browser Rapier/wet-night/Hus evidence.
 2. World bus_recovery owns full dynamic PMTiles/MVT/Terrarium/joins/water/places and negative/all150km/anywhere. Signed sparse2834 return is integrated. Next actual walk uses generated negative country ground, preserving the Source city RNG domain.
