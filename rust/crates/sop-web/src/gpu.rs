@@ -111,6 +111,10 @@ impl BrowserGpu {
         self.renderer.prepare_canopy().await?;
         self.renderer.prepare_rain_snow(1).await?;
         let scene=self.renderer.prepare_source_scene_with_actors(SourceProfile::BaseLightingAtmosphereNoPost,&packet,1,if mvp.detailed_avatar.is_some(){SourceActors::NativeDetailed}else{SourceActors::PortableCanonical}).await?;
+        // Same Source post owner/math as Native, with only requested glow dependencies.
+        const _:()=assert!(sop_render::source_post::GLOW_CPU_COLD_BYTES<=sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES);
+        let post=self.renderer.prepare_source_glow(1).await?;
+        self.renderer.install_source_post(post)?;
         let target=self.renderer.prepare_source_target(&scene,extent).await?;
         self.renderer.wait_source_preparation().await?;
         self.renderer.install_source_scene(scene)?;
@@ -119,8 +123,9 @@ impl BrowserGpu {
     }
     pub fn target_bytes(width:u32,height:u32)->Result<usize>{
         ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"Source canvas extent");
-        let bytes=width as usize*height as usize*12;
-        ensure!(bytes<=sop_render::source_scene::MAX_TARGET_BYTES as usize,"Source HDR target byte guard");Ok(bytes)
+        let scene=width as usize*height as usize*12;
+        let bytes=scene.checked_add(usize::try_from(sop_render::source_post::target_bytes([width,height])?)?).and_then(|n|n.checked_add(sop_render::source_post::BLUR_BUFFER_BYTES as usize)).context("Source scene/post target invoice overflow")?;
+        ensure!(scene<=sop_render::source_scene::MAX_TARGET_BYTES as usize,"Source HDR target byte guard");Ok(bytes)
     }
     pub async fn resize_materials(&mut self,width:u32,height:u32,canvas:&web_sys::HtmlCanvasElement)->Result<()> {
         let extent=sop_render::source_scene::SourceExtent::new(width,height)?;
@@ -132,7 +137,7 @@ impl BrowserGpu {
         self.surface.configure(&self.renderer.device,&self.config);
         self.target=Some(target);Ok(())
     }
-    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64)->Result<sop_render::diagnostics::DrawStats>{
+    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings)->Result<sop_render::diagnostics::DrawStats>{
         let target=self.target.as_ref().context("Source HDR target absent")?;
         let sky=input.sky(camera)?;
         let precipitation=ground.map(|ground|sop_render::precipitation::Input::from_source(sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather,&sky)?.rain_snow_only()).transpose()?;
@@ -142,6 +147,7 @@ impl BrowserGpu {
             .with_native_asphalt(sop_render::native_asphalt::Input::from_source(input.weather.wet,input.weather.cover,input.weather.cleared,input.weather.rain,input.clock,input.street)?.with_visual_time(input.phase)?)?
             .with_native_pavement()?.with_native_setts()?;
         if let Some(precipitation)=precipitation{packet=packet.with_precipitation(precipitation)?;}
+        packet=packet.with_post(post,&sop_render::source_post::PostScene::still(sky.lighting.dark,input.weather.wet),camera,target.extent())?;
         let format=match self.config.format.remove_srgb_suffix(){wgpu::TextureFormat::Rgba8Unorm=>sop_render::source_scene::OutputFormat::Rgba8Unorm,wgpu::TextureFormat::Bgra8Unorm=>sop_render::source_scene::OutputFormat::Bgra8Unorm,_=>bail!("Source output format")};
         self.renderer.draw_source_frame(target,sop_render::source_scene::OutputAttachment{view,extent:target.extent(),format},camera,&packet)
     }

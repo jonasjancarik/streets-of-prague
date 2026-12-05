@@ -3,7 +3,7 @@ use super::super::{
     tests::{index, progress},
 };
 use super::*;
-use sop_app::persistence::{self, FileStorage, SavePatch, Storage};
+use sop_app::persistence::{self, FileStorage, SaveData, SavePatch, Storage};
 use sop_core::{driving::{Car,CourierColour}, two_wheel::Kind};
 use std::{path::PathBuf, sync::Arc};
 

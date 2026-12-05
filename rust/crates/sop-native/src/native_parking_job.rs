@@ -20,6 +20,13 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+// This is an aggregate worker/escaping-owner invoice, not one decoded tile.
+// Every JSON/World keeps its existing individual read/decoded guard. The host
+// reserves this WHOLE amount in the same Cache ledger before any allocation.
+fn checked_loan_bytes(parts:impl IntoIterator<Item=usize>,available:usize)->Result<usize>{
+    let bytes=parts.into_iter().try_fold(0usize,|sum,n|sum.checked_add(n).context("parking aggregate byte count overflow"))?;
+    ensure!(bytes<=available,"parking aggregate exceeds actual worker/retained loan");Ok(bytes)
+}
 const READ: usize = 512 * 1024;
 const NEIGHBORS: usize = 9;
 const BUS_READ: usize = sop_world::bus_service::READ_LIMIT;
@@ -102,7 +109,7 @@ impl Work {
     /// Actual constructor bounds are derived before RNG; MoreCredit retains
     /// this exact home/JSON/post choice while Main obtains the extra loan.
     pub fn initial_credit(home_bytes: usize, post_bytes: usize) -> Result<usize> {
-        sop_world::streaming::checked_bytes([
+        checked_loan_bytes([
             home_bytes,
             post_bytes,
             size_of::<Self>() + size_of::<ResultKind>() + 1024 + size_of::<[usize;8]>(),
@@ -112,7 +119,7 @@ impl Work {
             32 * 1024 * 1024,
             NEIGHBORS * READ * 32,
             parking_inputs::stops::Zones::preparation_bytes(BUS_READ)?,
-        ])
+        ],sop_world::tile_job::physics_budget::WORKER_BYTES)
     }
     pub fn new(start: Start) -> Result<Self> {
         let Start {
@@ -284,7 +291,7 @@ impl Work {
         metadata: &[Metadata],
         zones: &parking_inputs::stops::Zones,
     ) -> Result<usize> {
-        sop_world::streaming::checked_bytes([
+        checked_loan_bytes([
             self.home.bytes(),
             size_of::<Self>(),
             self.posts.capacity() * size_of::<Post>(),
@@ -294,7 +301,7 @@ impl Work {
             std::mem::size_of_val(metadata),
             metadata.iter().map(Metadata::retained_bytes).sum(),
             zones.retained_bytes(),
-        ])
+        ],self.bytes())
     }
     fn prepare(&self) -> Result<producer::Output> {
         ensure!(!self.cancelled(), "parking Source preparation cancelled");
@@ -454,10 +461,11 @@ impl Completed {
             extra[0].take(),
             extra[1].take(),
         ];
-        let mut needed = sop_world::streaming::checked_bytes([
+        let available=credit.iter().flatten().try_fold(0usize,|sum,p|sum.checked_add(p.bytes()).context("parking completed loan overflow"))?;
+        let mut needed = checked_loan_bytes([
             output.cars.retained_bytes(),
             size_of::<Recipe>(),
-        ])?;
+        ],available)?;
         ensure!(
             credit
                 .iter()
@@ -496,5 +504,22 @@ impl Completed {
 impl Failure {
     pub fn worker_join(key:Key,credit:Arc<TemporaryCpu>)->Self{
         Self{key,error:"actual Source parking CPU worker join failed".into(),retired:false,_permit:credit,_extra:[None,None]}
+    }
+}
+#[cfg(test)]
+mod worker_invoice_tests{
+    use super::*;
+    #[test]
+    fn complete_parking_worker_quote_keeps_the_single_tile_guard_and_real_loan(){
+        let worker=sop_world::tile_job::physics_budget::WORKER_BYTES;
+        // The real fixed nine-JSON/bus staging terms exceed253MiB before its
+        // genuine pristine Home pin. This is never one decoded PreparedTile.
+        let quote=Work::initial_credit(4*1024*1024,0).unwrap();
+        assert!(quote>sop_world::MAX_ASSET_BYTES*4);assert!(quote<=worker);
+        assert!(sop_world::streaming::checked_bytes([quote]).is_err(),"individual decoded-tile guard stays unchanged");
+        assert_eq!(checked_loan_bytes([quote-1,1],quote).unwrap(),quote);
+        assert!(checked_loan_bytes([quote,1],quote).is_err(),"actual retained loan cannot be exceeded");
+        assert!(Work::initial_credit(worker,0).is_err(),"qualified384MiB worker cap stays unchanged");
+        assert!(checked_loan_bytes([usize::MAX,1],usize::MAX).is_err());
     }
 }

@@ -31,6 +31,7 @@ pub struct WebGame {
     mvp: Mvp,
     source: Option<crate::source::State>,
     materials:bool,
+    post_asked:Option<bool>,
     detailed:Option<crate::detailed::State>,
     van:Option<crate::van::Assets>,
     traffic_assets:Option<crate::traffic::assets::Assets>,
@@ -143,6 +144,7 @@ impl WebGame {
         if !self.materials { return Err(js_error("Source material profile absent")); }
         let gpu=self.gpu.as_mut().ok_or_else(||js_error("Source renderer unavailable"))?;
         let source=self.source.as_mut().ok_or_else(||js_error("Source material scope absent"))?;
+        let _post_cold=source.post_target_preparation_credit().map_err(js_error)?;
         source.begin_target(bytes).map_err(js_error)?;
         match gpu.resize_materials(width,height,&self.canvas).await {
             Ok(())=>source.material_ready(bytes).map_err(js_error),
@@ -162,6 +164,7 @@ impl WebGame {
     pub fn source_restore_request(&mut self,raw:&str)->Result<(),JsValue>{
         // Reject unsupported saved consumers before funding or requesting pages.
         let owned=if let Some(assets)=self.van.as_ref(){self.session.prepare_restore_with_request(&self.mvp,raw,assets.request()).map_err(js_error)?.2}else{self.session.prepare_restore(&self.mvp,raw).map_err(js_error)?;false};
+        self.cancel_cycle_command().map_err(js_error)?;
         self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.restore_request(raw,owned).map_err(js_error)
     }
     pub fn source_restore_ready(&self)->bool {self.source.as_ref().is_some_and(|s|s.restore_ready())}
@@ -353,7 +356,7 @@ impl WebGame {
         let Some(source)=self.source.as_mut()else{return self.game.interact(self.mvp.world.as_ref());};
         if let Some(city)=source.traffic.as_mut(){
             let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
-            let result=(||{let physics=source.physics.as_mut().context("actual Traffic Scene")?;let roads=self.van.as_ref().context("actual Traffic road bank")?;let gpu=self.gpu.as_ref().context("actual Traffic renderer")?;city.interact(physics,&self.mvp,&mut self.game,&ground,roads,&gpu.renderer)})();
+            let result=(||{let physics=source.physics.as_mut().context("actual Traffic Scene")?;let roads=self.van.as_ref().context("actual Traffic road bank")?;let gpu=self.gpu.as_ref().context("actual Traffic renderer")?;city.interact(physics,&self.mvp,&mut self.game,&ground,roads,&gpu.renderer,&mut self.session.random)})();
             if result.is_ok()&&let Some(outcome)=source.physics.as_mut().and_then(|p|p.owner.as_mut()).and_then(|o|o.outcome.take()){self.session.progress.health.hurt(outcome.hurt_points);self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);}
             return match result{Ok(changed)=>changed,Err(e)=>{web_sys::console::error_1(&js_error(e));false}};
         }
@@ -428,10 +431,12 @@ impl WebGame {
         let key = crate::settings::key(key).ok_or_else(|| js_error("unknown settings key"))?;
         let available = self.settings_view_available();
         let minimap = self.minimap_supported();
+        let post_ready=self.source_glow_ready();
         let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
         if !self.game.paused || !settings.is_open() {
             return Err(js_error("settings are not open"));
         }
+        settings.set_glow_ready(post_ready,self.post_asked);
         let weather = sop_app::weather_settings::current(&self.session.progress.weather);
         let applied = settings.input(key, self.game.view, available, minimap, weather);
         if let Some(view) = applied.view {
@@ -496,7 +501,17 @@ impl WebGame {
         Ok(())
     }
     /// Shared localized rows plus the applied camera, for the accessible panel.
-    pub fn settings_state(&self) -> Result<String, JsValue> {
+    /// Existing Source ?post=on|off override; unknown values follow the tier.
+    /// A one-visit request never writes or replaces a stored preference.
+    pub fn source_post_override(&mut self,value:Option<String>)->Result<(),JsValue>{
+        self.post_asked=match value.as_deref(){Some("on")=>Some(true),Some("off")=>Some(false),_=>None};
+        let ready=self.source_glow_ready();
+        if let Some(settings)=self.settings.as_mut(){settings.set_glow_ready(ready,self.post_asked);}
+        Ok(())
+    }
+    pub fn settings_state(&mut self) -> Result<String, JsValue> {
+        let ready=self.source_glow_ready();
+        if let Some(settings)=self.settings.as_mut(){settings.set_glow_ready(ready,self.post_asked);}
         let available = self.settings_view_available();
         let minimap = self.minimap_supported();
         let view = self.game.view;
@@ -637,8 +652,9 @@ impl WebGame {
         sop_app::persistence::encode(&data).map_err(js_error)
     }
     pub fn import_source(&mut self, raw: &str) -> Result<(), JsValue> {
+        let (mut session,mut game,restored)={let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);if let Some(assets)=self.van.as_ref(){self.session.candidate_restore_with_request(&self.mvp,&ground,&self.game,raw,assets.request())}else{self.session.candidate_restore(&self.mvp,&ground,&self.game,raw).map(|(s,g)|(s,g,None))}}.map_err(js_error)?;
+        self.cancel_cycle_command().map_err(js_error)?;
         let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
-        let (mut session,mut game,restored)=if let Some(assets)=self.van.as_ref(){self.session.candidate_restore_with_request(&self.mvp,&ground,&self.game,raw,assets.request())}else{self.session.candidate_restore(&self.mvp,&ground,&self.game,raw).map(|(s,g)|(s,g,None))}.map_err(js_error)?;
         // Construct the genuine Original visual seed before the linear Van
         // adoption changes Game.car; the omitted Original remains undrawn.
         let mut seed=if restored.is_some(){Game::default()}else{game.clone()};seed.refresh_support(&ground);
@@ -647,7 +663,7 @@ impl WebGame {
         let mut next_city=None;let mut next_grounds=None;
         let mut physics=if let Some(source)=self.source.as_ref() && let Some(current)=source.physics.as_ref(){
             if let Some(old)=source.traffic.as_ref(){
-                if old.held||old.take.active(){return Err(js_error("Source load waits for the actual Traffic/driver phase"));}
+                if old.held||old.take.active()||old.cycle_take.active(){return Err(js_error("Source load waits for the actual Traffic/driver phase"));}
                 let epoch=current.epoch.checked_add(1).context("actual candidate epoch overflow").map_err(js_error)?;
                 let mut city=crate::traffic::City::new(&source.cache,&source.index,&source.coverage,epoch).map_err(js_error)?;
                 old.roads.seed_candidate(&source.index,&mut city.roads).map_err(js_error)?;
@@ -658,6 +674,7 @@ impl WebGame {
                 city.wanted=sop_core::police::Wanted::new(&city.graph,session.baseline.as_ref().context("actual imported Source document").map_err(js_error)?.field_value(&["heat"]).map_err(js_error)?.and_then(|v|v.as_f64()).context("actual saved heat").map_err(js_error)?).map_err(js_error)?;
                 city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
                 let candidate=current.reset_in_city(&source.cache,source.index.clone(),&source.coverage,&mut game,&ground,restored,self.van.as_ref(),&self.mvp,Some((&city.graph,&city.ids))).map_err(js_error)?;
+                if game.car.two_wheel().is_some()&&game.driving{city.carried.carry(game.car.courier);}
                 next_grounds=Some(crate::source::grounds::State::new(&source.cache,&source.index,epoch).map_err(js_error)?);next_city=Some(city);Some(candidate)
             }else{Some(current.reset(&source.cache,source.index.clone(),&source.coverage,&mut game,&ground,restored,self.van.as_ref(),&self.mvp).map_err(js_error)?)}
         }else{if restored.is_some(){return Err(js_error("saved road car requires its real Source Scene"));}None};
@@ -794,6 +811,11 @@ fn web_view(view: View) -> &'static str {
 }
 
 impl WebGame {
+    fn cancel_cycle_command(&mut self)->Result<()>{
+        if let Some(source)=self.source.as_mut()&&let Some(city)=source.traffic.as_mut(){city.cancel_cycle_command(&source.physics.as_ref().context("same cycle command Scene")?.scene)?;}
+        Ok(())
+    }
+
     async fn prepare(
         canvas: web_sys::HtmlCanvasElement,
         data: String,
@@ -817,6 +839,7 @@ impl WebGame {
         if let Some(state)=source.as_mut(){
             state.charge_presentation_gpu(usize::try_from(sop_render::minimap::GPU_BYTES)?,usize::try_from(sop_render::minimap::QUEUE_BYTES)?,"Source renderer minimap")?;
             if materials{let bytes=usize::try_from(sop_render::precipitation::GPU_BUFFER_BYTES+sop_render::precipitation::GPU_TEXTURE_BYTES)?;state.charge_presentation_gpu(bytes,bytes,"Source rain snow buffers cover and Queue")?;}
+            if materials{state.charge_presentation_gpu(usize::try_from(sop_render::source_post::GLOW_GPU_BYTES)?,usize::try_from(sop_render::source_post::GLOW_QUEUE_BYTES)?,"Source glow uniform and rendered-frame Queue")?;}
         }
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Traffic=>Some(crate::van::Request::Traffic),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
         let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
@@ -877,7 +900,7 @@ impl WebGame {
             previous_loss_callback: false,
             mvp,
             source,
-            materials,detailed,van,traffic_assets,material_draws:None,
+            materials,post_asked:None,detailed,van,traffic_assets,material_draws:None,
             game,
             avatar,
             car,
@@ -942,9 +965,17 @@ impl WebGame {
     }
     fn with_traffic_heat(&self,data:sop_app::persistence::SaveData)->Result<sop_app::persistence::SaveData>{
         if let Some(city)=self.source.as_ref().and_then(|s|s.traffic.as_ref()){
-            ensure!(!city.held&&!city.take.active(),"Source capture waits for actual Traffic/driver phase");
+            ensure!(!city.held&&!city.take.active()&&!city.cycle_take.active(),"Source capture waits for actual Traffic/driver phase");
             Ok(data.patched([sop_app::persistence::SavePatch::set(&["heat"],serde_json::json!(city.wanted.heat()))])?)
         }else{Ok(data)}
+    }
+    fn source_glow_ready(&self)->bool{
+        self.materials&&!self.graphics_lost()&&self.gpu.as_ref().is_some_and(|g|!g.renderer.device_loss().is_lost()
+            &&g.renderer.source_post_ready()&&g.target.as_ref().is_some_and(|t|t.post_ready()))
+    }
+    fn post_settings(&self)->sop_render::source_post::PostSettings{
+        sop_render::source_post::PostSettings{glow:self.post_asked.unwrap_or_else(||self.settings.as_ref().is_none_or(|s|s.glow())),
+            motion_blur:false,ao_level:0,..Default::default()}
     }
     fn source_input(session:&crate::session::Session,game:&Game)->sop_render::source_host::Input {
         sop_render::source_host::Input{clock:session.progress.clock.t,season:session.progress.season_day,phase:game.elapsed,weather:session.progress.weather.conditions(),street:game.view!=View::Overhead,show_sky:game.view!=View::Overhead}
@@ -1050,7 +1081,7 @@ impl WebGame {
                         let season=sop_core::season::Season::at(self.session.progress.season_day).context("actual traffic season")?;
                         let mut clock=self.session.progress.clock;clock.advance(1./60.);
                         let scope=crate::traffic::Scope{epoch:source.physics.as_ref().context("actual traffic Scene")?.epoch,clock:clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before};
-                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress.health)?{source.holds+=1;self.accumulator=0.;return Ok(());}
                         if let Some(city)=source.traffic.as_mut(){self.session.progress.health.hurt(std::mem::take(&mut city.hurt));}
                     }else{
                     let physics=source.physics.as_mut().context("Source Rapier Scene owner")?;
@@ -1107,9 +1138,14 @@ impl WebGame {
         let presentation_dt=if self.game.paused{0.}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
             (self.steps-steps_before)as f64/60.
         }else{dt};
+        let post=self.post_settings();
         let (ground,mut owner,weather,mut city)=if let Some(source)=self.source.as_mut(){
             (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut())
         }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None)};
+        if let Some(owner)=owner.as_deref_mut(){
+            if let Some(city)=city.as_deref_mut()&&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
+            owner.player.advance_presentation(&mut self.game,presentation_dt).map_err(|e|anyhow::anyhow!("same controlled cycle visual clock: {e:?}"))?;
+        }
         let door_events=if let Some(owner)=owner.as_mut(){owner.player.advance_car_presentation(&mut self.game,presentation_dt)}else{self.game.advance_presentation(presentation_dt)};
         let mut extra_doors=[None;2];let mut door_count=0;
         if let Some(owner)=owner.as_mut(){
@@ -1143,6 +1179,22 @@ impl WebGame {
         // then the ambience inputs from the resident Source tiles.
         if matches!(ground,crate::source::View::Source(_)) {self.audio.weather(self.session.progress.weather.conditions());}
         self.audio.ambience(dt,&self.game,&self.session.progress,&ground);
+        // Source passing traffic (same Sound.update, after the Ambience): the
+        // actual Traffic agents borrowed for this call, never detached loose
+        // cars; unknown (nothing submitted) until the City's genuine
+        // constructors finish. The occupied car is excluded by car_key.
+        {
+            use crate::traffic_audio::{Sources,Unknown};
+            let sources=match (&ground,city.as_deref()){
+                (crate::source::View::Legacy(_),_)=>Sources::Unavailable(Unknown::LegacyWorld),
+                (_,None)=>Sources::Unavailable(Unknown::NoCity),
+                (_,Some(c)) if !c.runtime.initialized()=>Sources::Unavailable(Unknown::Initializing),
+                (_,Some(c))=>Sources::Known(c.runtime.traffic.agents()),
+            };
+            let outcome=self.audio.traffic(sources,crate::traffic_audio::listener(&self.game,self.last_camera,car_key));
+            // Settings > Sound > Traffic around you shows this actual outcome.
+            if let Some(s)=self.settings.as_mut(){s.set_traffic(outcome);}
+        }
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
         let immersive=self.xr_graphics.is_some();
@@ -1308,7 +1360,7 @@ impl WebGame {
                     let height=if input.street{100.}else{camera.eye[1]-camera.target[1]};
                     let radius=height*(camera.fov.to_radians()/2.).tan()*1f64.hypot(gpu.config.width as f64/gpu.config.height as f64)+15.;
                     if support.is_none(){weather.pending=true;}
-                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius)?);
+                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post)?);
                 }else{gpu.renderer.draw_frame(&view,gpu.depth.as_ref().context("legacy depth")?,camera,gpu.config.width,gpu.config.height,None);}
                 gpu.renderer.queue.present(output);
                 self.frames += 1;
@@ -1334,6 +1386,13 @@ impl WebGame {
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
             "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
+        status["post"]=serde_json::json!({"requested":self.materials,"ready":self.source_glow_ready(),
+            "glow":self.post_settings().glow,"fixed":self.post_asked.is_some(),"motion_blur_supported":false,"ambient_supported":false,
+            "renderer":self.gpu.as_ref().and_then(|g|g.renderer.source_post_status()),
+            "target_texture_bytes":self.gpu.as_ref().and_then(|g|g.target.as_ref()).map_or(0,|t|t.post_texture_bytes()),
+            "target_buffer_bytes":if self.materials{sop_render::source_post::BLUR_BUFFER_BYTES}else{0},
+            "gpu_uniform":self.gpu.as_ref().and_then(|g|g.renderer.source_post_status()).map_or(0,|p|p.uniform_bytes),"gpu_queue_allowance":if self.materials{sop_render::source_post::GLOW_QUEUE_BYTES}else{0},
+            "cpu_retained":if self.materials{sop_render::source_post::GLOW_CPU_RETAINED_BYTES}else{0},"cpu_cold_allowance":sop_render::source_post::GLOW_CPU_COLD_BYTES});
         Ok(serde_json::to_string(&status)?)
     }
 }

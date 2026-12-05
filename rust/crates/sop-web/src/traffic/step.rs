@@ -18,6 +18,8 @@ pub(super) struct Pending {
     scope: Scope,
     population: Option<shared::Population>,
     contacts: bool,
+    vehicle_contacts:bool,
+    player_prepared:bool,
     updated: bool,
 }
 impl City {
@@ -37,12 +39,27 @@ impl City {
         road: RoadConditions,
         scope: Scope,
         random: &mut SessionRandom,
+        health: &mut sop_core::health::Health,
     ) -> Result<bool> {
         ensure!(
             scope.epoch == self.epoch && self.epoch == physics.epoch,
             "actual city/Scene epoch"
         );
         let (scope, controls, road) = *self.control.get_or_insert((scope, controls, road));
+        if self.cycle_take.active(){
+            self.held=true;
+            ensure!(self.pending.is_none()&&!physics.scene.r2_pending_contacts(),"actual cycle E before sole solve");
+            let id=self.cycle_take.car().context("same cycle E target")?;
+            let next=physics.scene.r2_next_sequence().map_err(|e|anyhow::anyhow!("actual cycle E sequence: {e:?}"))?;
+            let v=self.runtime.traffic.vehicle(id).context("same held cycle E Traffic owner")?;
+            if !self.cycle_take.prepare(u32::try_from(self.epoch)?,next-1,v,world,&self.roads.walk,&mut self.crowd,&self.contacts,scope.wardrobe,random,&mut|p|assets.person(mvp,p))?{self.wait=Some("actual_cycle_E_rider_support_or_picture");return Ok(false);}
+            let car=self.runtime.traffic.vehicle(id).context("same cycle crime target")?;
+            if !self.carjack_witness_ready([car.car.x,car.car.y],world)?{return Ok(false);}
+            let owner=physics.owner.as_mut().context("same immediate cycle player owner")?;
+            self.cycle_take.commit(u32::try_from(self.epoch)?,next-1,&mut self.runtime.traffic,&mut owner.motion,&mut owner.player,&mut self.crowd,&mut self.contacts,game,world,&mut self.carried,random)?;
+            owner.player.advance_presentation(game,0.).map_err(|e|anyhow::anyhow!("actual mounted SELF clock: {e:?}"))?;owner.adopt_cycle_picture(game)?;
+            self.crime_carjack(game,world,random)?;
+        }
         let density = shared::Density {
             graphics: 1.,
             country: 1.,
@@ -204,9 +221,16 @@ impl City {
                 scope,
                 population: None,
                 contacts: false,
+                vehicle_contacts:false,player_prepared:false,
                 updated: false,
                 started: false,
             });
+        }
+        if !self.pending.as_ref().expect("actual solved player tail").player_prepared{
+            let owner=physics.owner.as_mut().context("same post-solve player owner")?;
+            if let Some(fall)=owner.player.controller_fall(game)&&!finish_cycle_exit(owner,game,world,sop_app::road_player::ExitCause::ControllerFall(fall),&mut self.player_exit_support,health)?{self.wait=Some("actual_cycle_fall_exit_support");return Ok(false);}
+            self.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
+            self.pending.as_mut().unwrap().player_prepared=true;
         }
         if !self
             .pending
@@ -310,6 +334,7 @@ impl City {
                 random: &mut draw,
                 ready: &mut person_ready,
             };
+            if !pending.vehicle_contacts{
             match self.bridge.collide_owned_with_contacts(
                 &mut owner.motion,
                 &mut self.runtime.traffic,
@@ -326,6 +351,9 @@ impl City {
                 }
                 Err(e) => return Err(e.into()),
             }
+                pending.vehicle_contacts=true;
+            }
+            if owner.player.contact_throw_required(game)&&!finish_cycle_exit(owner,game,world,sop_app::road_player::ExitCause::ContactThrow,&mut self.player_exit_support,health)?{self.wait=Some("actual_cycle_contact_exit_support");return Ok(false);}
             let stamp = physics
                 .scene
                 .r2_contacts_stamp()
@@ -420,4 +448,12 @@ impl City {
         self.wait = None;
         Ok(true)
     }
+}
+
+fn finish_cycle_exit(owner:&mut crate::van::Owner,game:&mut Game,world:&impl Ground,cause:sop_app::road_player::ExitCause,support:&mut Option<[[f64;2];2]>,health:&mut sop_core::health::Health)->Result<bool>{
+    if let Some(at)=sop_app::road_player::exit_readiness(game,world).map_err(|e|anyhow::anyhow!("same actual cycle exit readiness: {e:?}"))?{*support=Some([[at[0]-8.,at[1]-8.],[at[0]+8.,at[1]+8.]]);return Ok(false);}
+    *support=None;let mut outcome=owner.player.quick_exit(game,&mut owner.motion,world,cause).map_err(|e|anyhow::anyhow!("same actual cycle fall/throw return: {e:?}"))?;
+    health.hurt(outcome.hurt_points);
+    if let Some([vx,vy])=outcome.knock_velocity.take(){game.walker.knock(vx,vy);}
+    outcome.hurt_points=0.;owner.outcome=Some(outcome);Ok(true)
 }

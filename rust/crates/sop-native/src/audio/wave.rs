@@ -33,7 +33,7 @@ pub(super) struct WaveBank<const N: usize> {
 }
 /// Source oscillator phase increments are float table-frame values, accumulated
 /// in double precision; dividing only afterwards retains that pitch behavior.
-pub(super) fn advance(phase: f64, hz: f64) -> f64 {
+pub(crate) fn advance(phase: f64, hz: f64) -> f64 {
     (phase + f64::from((hz as f32) * (SIZE as f32 / RATE as f32)) / SIZE as f64).fract()
 }
 impl<const N: usize> WaveBank<N> {

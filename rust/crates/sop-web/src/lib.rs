@@ -8,6 +8,8 @@ mod foreground_audio;
 #[cfg(target_arch = "wasm32")]
 mod world_audio;
 #[cfg(target_arch = "wasm32")]
+mod traffic_audio;
+#[cfg(target_arch = "wasm32")]
 mod gpu;
 #[cfg(target_arch="wasm32")]
 mod detailed;
@@ -178,3 +180,10 @@ mod browser {
         ))
     }
 }
+
+#[cfg(target_arch="wasm32")]
+pub mod body_picture;
+
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_cycle_take.rs"]
+mod native_cycle_take;

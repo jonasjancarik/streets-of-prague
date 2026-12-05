@@ -4,9 +4,10 @@
 //! `firstPersonOptions`, a nested page with the shared sop_app::first_person
 //! rows) and, where it draws a minimap, Minimap (Source `minimap`). Every other
 //! row the shared panel lists shows its stored value and an explicit gate: the
-//! browser has no driving motion blur, post chain (glow, AO) or wet-street
-//! reflections yet; its Graphics page shows the stored Source graphics keys
-//! read-only and never writes them.
+//! browser applies Source glow only with its current prepared HDR target. Driving
+//! motion blur, AO and wet-street
+//! reflections remain gated; their stored values stay opaque. The real Glow
+//! row writes only the existing graphics/graphicsCustom Source keys.
 //! Sound (Source's Sound tab: Sound, Car radio, Noise cancelling, Mixer) is a
 //! sibling page of the main rows, as Source keeps it on its own tab, with the
 //! shared sop_app::sound_settings rows; Car radio stays read-only until a
@@ -48,12 +49,15 @@ pub fn supports(minimap: bool) -> Supports {
 
 /// What the browser can sound (Settings > Sound): no car radio owner yet; a
 /// producer on Engine, Tyres, City and birds, Rain and wind, and Bangs.
-pub fn sound_supports() -> sound::Supports {
-    let fed = |b: Bus| {
-        matches!(
-            b,
-            Bus::Engine | Bus::Tyres | Bus::City | Bus::Weather | Bus::Bangs
-        )
+/// Traffic around you only while the last passing update actually fed it
+/// (`traffic_audio::fed`). Horns and sirens and Trams have no browser
+/// producer (no toot, siren or tram voice), so they stay unfed.
+pub fn sound_supports(traffic: Option<crate::traffic_audio::Outcome>) -> sound::Supports {
+    let traffic = crate::traffic_audio::fed(traffic);
+    let fed = |b: Bus| match b {
+        Bus::Engine | Bus::Tyres | Bus::City | Bus::Weather | Bus::Bangs => true,
+        Bus::Traffic => traffic,
+        Bus::Horns | Bus::Trams | Bus::Radio => false,
     };
     sound::Supports {
         radio: false,
@@ -107,7 +111,13 @@ pub struct Settings<S> {
     /// Platform reduce-motion request read by the page (`prefers-reduced-motion`);
     /// None where the browser reports no such setting.
     reduced_motion: Option<bool>,
+    /// Cached only from the actual current renderer+target, never a stored claim.
+    glow_ready: bool,
+    post_asked:Option<bool>,
     last: Option<PersistenceOutcome>,
+    /// The last passing-traffic update the host ran (None before the first):
+    /// the only input for whether Traffic around you is fed.
+    traffic: Option<crate::traffic_audio::Outcome>,
 }
 
 pub fn key(name: &str) -> Option<Key> {
@@ -162,8 +172,18 @@ impl<S: Storage> Settings<S> {
             sound,
             game: false,
             reduced_motion: None,
+            glow_ready:false,post_asked:None,
             last: None,
+            traffic: None,
         }
+    }
+    pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
+    pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
+    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s}
+    /// The host's passing-traffic outcome of this render frame. Display
+    /// support only: never stored, never an edit.
+    pub fn set_traffic(&mut self, outcome: crate::traffic_audio::Outcome) {
+        self.traffic = Some(outcome);
     }
     /// Same shared start rule as native: only a stored choice replaces TPV.
     pub fn startup_view(&self) -> Option<View> {
@@ -290,7 +310,7 @@ impl<S: Storage> Settings<S> {
         sound::Snapshot {
             prefs: &self.prefs.audio,
             output,
-            supports: sound_supports(),
+            supports: sound_supports(self.traffic),
             save: self.save(),
         }
     }
@@ -302,7 +322,7 @@ impl<S: Storage> Settings<S> {
             return false;
         }
         self.sound.focus(row);
-        match sound::set(row, value, &self.prefs.audio, sound_supports()) {
+        match sound::set(row, value, &self.prefs.audio, sound_supports(self.traffic)) {
             Some(edit) => {
                 self.edit(edit);
                 true
@@ -328,7 +348,7 @@ impl<S: Storage> Settings<S> {
             minimap: self.prefs.minimap,
             crash_slow_mo: self.prefs.crash_slow_mo,
             graphics: self.graphics(),
-            supports: supports(minimap),
+            supports: self.supports(minimap),
             save: self.save(),
         }
     }
@@ -343,7 +363,7 @@ impl<S: Storage> Settings<S> {
             };
         }
         if self.sound.is_open() {
-            let edit = self.sound.input(key, &self.prefs.audio, sound_supports());
+            let edit = self.sound.input(key, &self.prefs.audio, sound_supports(self.traffic));
             if let Some(edit) = edit {
                 self.edit(edit);
             }
@@ -379,9 +399,15 @@ impl<S: Storage> Settings<S> {
                 self.first_person.open();
                 Applied::default()
             }
+            Action::Edit(Edit::Glow(on))=>{
+                // The prepared target already owns all Source bloom resources;
+                // the next packet changes only the cached uniform/request.
+                if self.glow_ready { self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:Some(on),ao:None})); }
+                Applied::default()
+            }
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::MotionBlur(_) | Edit::Glow(_) | Edit::Ambient(_)
+                Edit::MotionBlur(_) | Edit::Ambient(_)
                 | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_),
             )
             | Action::Consumed
@@ -406,15 +432,17 @@ impl<S: Storage> Settings<S> {
     fn edit(&mut self, edit: PreferenceEdit) {
         self.last = Some(self.prefs.edit(edit, &mut self.store));
     }
-    /// The stored Source graphics keys as Source would read them. Nothing is
-    /// drawn from them here, so readiness is not claimed beyond the values.
+    /// Stored Source graphics values with the actual current glow owner.
+    /// Other unsupported effects remain explicit in Supports.
     fn graphics(&self) -> Graphics {
         let g = &self.prefs.graphics;
         let drawn = g.drawn();
         Graphics {
             choice: g.choice,
             auto_tier: AUTO_TIER,
-            glow: drawn.glow,
+            glow: self.glow(),
+            glow_fixed:self.post_asked.is_some(),
+            post_ready:self.glow_ready,
             ambient: drawn.ao,
             reflections: g.reflections,
             water: g.water(),
@@ -482,13 +510,21 @@ impl<S: Storage> Settings<S> {
                 "radio": self.prefs.audio.radio_on,
                 "volumes": sop_app::persistence::preferences::BUSES.map(|b| self.prefs.audio.volume(b)),
                 "selected": self.sound.is_open().then(|| self.sound.selected().id()),
-                "supports": sound_supports(),
+                "supports": sound_supports(self.traffic),
+                // Traffic around you: installed (fed by the last update) or
+                // unavailable (with that update's reason), and muted by the
+                // stored Source sound off or a 0 % mix (it stays installed).
+                "traffic": {
+                    "producer": if crate::traffic_audio::fed(self.traffic) { "installed" } else { "unavailable" },
+                    "last": self.traffic.map_or_else(|| "NotUpdated".to_owned(), |o| format!("{o:?}")),
+                    "muted": !self.prefs.audio.on || self.prefs.audio.volume(Bus::Traffic) == 0.,
+                },
                 "tab": self.prefs.tab.as_str(),
             },
             "motion_blur": self.prefs.motion_blur,
             "minimap": self.prefs.minimap,
             "crash_slow_mo": self.prefs.crash_slow_mo,
-            "supports": supports(minimap),
+            "supports": self.supports(minimap),
             "persistent": self.persistent,
             "last": self.last.map(|o| format!("{o:?}")),
             "handling": "physical",

@@ -140,3 +140,12 @@ retirement. The existing city runner adds --pavement-check (optionally together
 with --parked-check), observing real cadence and same-ID finite movement without
 placing cars, editing clocks, forcing heat or applying NPC controls. A genuine
 absence of a suitable local Source subject remains an explicit observation gap.
+
+The parking worker invoice uses its own qualified 384MiB aggregate bound and
+actual retained loan, while each individual JSON/World keeps the existing
+read/decoded limit. The nine-JSON plus bus staging quote alone is253MiB plus
+393,216B of stop rows; adding a genuine pristine Home necessarily exceeds the
+256MiB single-tile guard. Applying that tile guard to the aggregate prevented
+startup before the first parking read or accepted census. No budget or content
+limit is increased, and no invoice component is removed. Actual retained inputs
+and completed recipes are still checked against their same paid Cache loans.

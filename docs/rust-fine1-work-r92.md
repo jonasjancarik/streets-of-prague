@@ -1,0 +1,13 @@
+# Fine-1 Source ground work
+
+Preserved failure: R92e actual Praha52_61, fine1, physical55,214,023 +render98,278,981 =153,493,004 against unchanged150,000,000 Source-ground work. Render mask56,071,932 and refinement42,207,049; no candidate was published. Browser glow WIP remains separately preserved.
+
+Only explicit render-ground subtraction gains a cached conservative whole-face containment envelope. Every exact-overlapping footprint previously ran the full12-work convex containment test even when the input triangle could not fit. The new path charges96 operations to construct each32B envelope plus its exact Vec/header capacity inside the existing8MiB mask, then four comparisons per query. Possible containment still runs the original test. An impossible whole-face match retains the same candidate and exact plane/arrangement path; no geometry, normals, winding, order, height, density or physical receipt is changed.
+
+The canonical containment is the original unnormalized cross*sign>=0 (no epsilon). The normalized plane crossing's1e-7 margin is separate and unchanged. Envelope construction conservatively bounds subtraction/product/subtraction roundoff for the existing<=1e6 Source coordinates, using32*epsilon*max_edge*2e6. A certified positive area lower bound gives a barycentric coordinate expansion; directed rounding only enlarges bounds. Slivers whose area cannot certify that denominator retain infinite bounds and always use the original test. No raw-vertex AABB alone authorizes rejection.
+
+Physical/default and intersection paths keep their original clipping and work accounting. The existing four f64 Source mask tests now compare every ordered output coordinate bit through the optimized render path and check canonical accepted points against the envelope. The same actual Praha52_61 case continues to require fine1/2/4, exact original physical geometry/support and existing packet/work limits. No corpus, bound, actor or resource cap is added.
+
+Rust parsers and diff checks pass. No lane Cargo/link/GPU/game run. Actual f64 reference execution and the real page's measured complete work/fit remain Root's focused gate; this source return does not claim that result in advance.
+
+R93 actual result: the four f64 reference cases pass, but Praha fine1 still fails. Physical work is unchanged55,214,023; render increases to100,310,433 (mask58,103,384, refine42,207,049), combined155,524,456. Construction/query overhead exceeds saved containment tests. The optimization is reverted from runnable source; commit2d16cf3b and both failure receipts remain preserved. No performance or fit improvement is claimed. Next repair must target measured repeated producer work.

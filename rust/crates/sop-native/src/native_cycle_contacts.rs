@@ -307,6 +307,10 @@ impl NativeCycleContacts {
     pub fn bag_poses(&self) -> &[BagPose] {
         &self.poses
     }
+    pub(crate) fn preflight_source_drop(&self)->Result<(),Error>{self.bags.can_drop().map_err(Error::Bag)}
+    pub(crate) fn drop_source_bag(&mut self,point:[f64;2],colour:bags::BagColour,heading:f64,world:&impl Ground)->Result<u64,Error>{
+        let id=self.bags.drop_at(point,colour,heading,&mut|x,y|{if !world.ready(x,y){return Err(bags::Error::Unready);}let z=world.height(x,y);if !z.is_finite(){return Err(bags::Error::Invalid);}Ok(z)}).map_err(Error::Bag)?;self.refresh_poses()?;Ok(id)
+    }
     pub fn bags(&self) -> &[bags::Bag] {
         self.bags.list()
     }

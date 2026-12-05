@@ -127,13 +127,17 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     limits.work=limits.work.checked_sub(index_work).context("ground indexed kernel remaining work")?;
     // Source tileWorker ignores fine on a lattice; only a genuine TIN reads it.
     let fine=spacing.fine_for_tin(world.relief_has_tin());
+    #[cfg(test)] let seed_count=geometry.positions.len();
     let refined=kernel(g::prepare_refined(geometry,g::RefinementSettings{bend:g::BendSettings{fine,flat:spacing.flat,road_boxes:(!boxes.is_empty()).then_some(boxes.as_slice()),has_sides:source.sides.is_some()},afloat:false,raster:None},&mut source,limits))?;
+    #[cfg(test)] let refinement_work=refined.work;
     let (refined,sides)=if let Some(s)=&source.sides {let copied=s.outlines().map(|(_,p)|p.clone()).collect();let cut=kernel(g::prepare_cut(refined,copied,&mut source,limits))?;(cut.prepared,Some(cut.sides))}else{(refined,None)};
+    #[cfg(test)] let cut_work=refined.work;
     let mut conformed=kernel(g::conform(refined,sides,tile.r#box,2.,limits))?;
     // Same height-present tail as pack_draped, retaining f64 until the existing
     // renderer handoff. No display Mesh can enter the physical collector.
     for (i,p) in conformed.prepared.geometry.positions.iter_mut().enumerate(){let side=conformed.sides.as_ref().map_or(Side::False,|s|Side::Label(s[i]));p[1]=source.h(p[0],-p[2],side)?;}
     let work=conformed.prepared.work.checked_add(grade_work).and_then(|n|n.checked_add(index_work)).and_then(|n|n.checked_add((conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len()) as u64)).context("ground render aggregate work")?;ensure!(work<=work_budget,"ground render aggregate work limit");
+    #[cfg(test)] eprintln!("ground finish actual tile=({},{}),fine={},input={},seed_vertices={},vertices={},indices={},work={},grade={},index={},refine={},cut={},conform={},tail={}",tile.i,tile.j,spacing.fine,input.len(),seed_count,conformed.prepared.geometry.positions.len(),conformed.prepared.geometry.indices.len(),work,grade_work,index_work,refinement_work,cut_work-refinement_work,conformed.prepared.work-cut_work,conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len());
     let g=conformed.prepared.geometry;for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}),g.extra.as_ref().map(|extra|t.map(|i|extra[i])))?;}Ok(work)
 }
 

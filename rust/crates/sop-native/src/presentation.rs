@@ -31,39 +31,9 @@ const IDENTITY: BonePalette = [[
     [0., 0., 1., 0.],
     [0., 0., 0., 1.],
 ]; 64];
-/// Bags.back is a child of the source walker's unscaled body, not the avatar's
-/// size-adjusted Figure mesh or detailed skeleton. The actual extracted root
-/// already contains support, jump/fall offsets and the flight harness transform.
-pub fn carried_bag_instance(
-    game: &Game,
-    carried: &sop_core::driving::cycle::bags::Carried,
-    frame: &ForegroundFrame,
-    actual_life_size: bool,
-) -> Result<Option<sop_render::ground_bags::CarriedInstance>> {
-    let actor = &frame.actors[0];
-    let Some(colour) = carried.back().filter(|_| actor.visible && !game.driving) else {
-        return Ok(None);
-    };
-    anyhow::ensure!(
-        actor.model == ModelId::Avatar,
-        "carried bag needs the actual walker root"
-    );
-    let scale = game.walker.base_scale / 1.35;
-    anyhow::ensure!(
-        scale.is_finite() && scale > 0.,
-        "invalid source walker base scale"
-    );
-    let mut body = actor.transform.render_matrix_f64();
-    body.x_axis /= scale;
-    body.y_axis /= scale;
-    body.z_axis /= scale;
-    anyhow::ensure!(body.is_finite(), "nonfinite source walker body");
-    body = crate::native_bag_placement::source_unit_matrix(body, actual_life_size)?;
-    Ok(Some(sop_render::ground_bags::CarriedInstance {
-        colour,
-        model: body.as_mat4().to_cols_array_2d(),
-    }))
-}
+#[path="presentation/carried_bag.rs"]
+mod carried_bag;
+pub use carried_bag::carried_bag_instance;
 pub struct ForegroundPoses {
     pub source_hatch:Option<(sop_core::city_identity::CityActorId,u32)>,
     pub transit_floor: Option<sop_world::models::funicular::Standing>,
@@ -83,60 +53,9 @@ struct HatchState {
     external:Option<sop_render::hatch::ExternalWheels>,
     dents:sop_render::near_city_cars::dents::Dents,
 }
-/// Copy logical inputs before extraction. Wheel phase does not derive from the
-/// Physical render-origin shift, nor does it mutate the simulation Car.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HatchInput {
-    position: [f64; 2],
-    heading: f64,
-    steering: f64,
-    travel: [f64; 4],
-    lamps: u32,
-    source_paint:Option<[f32;3]>,
-    dents:sop_render::near_city_cars::dents::Dents,
-    external:Option<sop_core::driving::ExternalMotion>,
-}
-impl HatchInput {
-    pub fn with_source_paint(mut self,paint:Option<&str>)->Result<Self>{self.source_paint=paint.map(|p|HatchAppearance::from_hex(p,self.lamps).map(|p|p.linear)).transpose()?;Ok(self)}
-    pub fn damage_picture(self)->sop_render::near_city_cars::dents::Dents{self.dents}
-    /// Where the Original Hatch is and its lamp flags (Source CarPool.areaOf input).
-    pub fn area_input(self) -> ([f64; 2], u32) {
-        (self.position, self.lamps)
-    }
-    /// The same flags with the body's kind of area packed above them.
-    pub fn with_packed_lamps(mut self, packed: u32) -> Result<Self> {
-        let (flags, _) = sop_render::car_environment::frame::unpack_area(packed);
-        anyhow::ensure!(
-            packed < sop_render::car_environment::frame::PACKED_LIMIT && flags == self.lamps % sop_render::car_environment::frame::AREA_STEP,
-            "Original Hatch area packing"
-        );
-        self.lamps = packed;
-        Ok(self)
-    }
-    fn appearance(self,mvp:&Mvp)->Result<HatchAppearance>{Ok(match self.source_paint{Some(linear)=>HatchAppearance{linear,lamps:self.lamps},None=>HatchAppearance::from_hex(&mvp.car_paint,self.lamps)?})}
-
-    pub fn from_game(game: &sop_core::play::Game, night: bool) -> Self {
-        Self::from_body(&game.car, game.driving, night)
-    }
-    pub fn from_body(car: &sop_core::driving::Car, driven: bool, night: bool) -> Self {
-        let on = car.burnt!=Some(true)&&night && (driven || car.speed() >= 0.5);
-        Self {
-            position: [car.x, car.y],
-            heading: car.h,
-            steering: car.steer,
-            travel: car.travel,
-            external:car.external_motion,source_paint:None,dents:sop_render::near_city_cars::dents::Dents::from_car(car),
-            lamps: if car.burnt==Some(true){128}else{0}+u32::from(car.damage_state().map_or(0,|d|d.broken())) + if on { 16 } else { 0 }
-                + if car.braking && driven {
-                    64
-                } else if on {
-                    32
-                } else {
-                    0
-                },
-        }
-    }
-}
+#[path="presentation/hatch_input.rs"]
+mod hatch_input;
+pub use hatch_input::HatchInput;
 pub fn initial_hatch_picture(
     mvp: &Mvp,
     input: HatchInput,

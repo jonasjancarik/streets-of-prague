@@ -179,6 +179,9 @@ impl App {
         }else if let Some((authority,_))=self.refuse.driver.take(){
             self.player_vehicle.refuse_driver_released(authority).map_err(|e|anyhow::anyhow!("Refuse driver owner: {e:?}"))?;
         }else{anyhow::bail!("actual Source cab eviction authority absent");}
+        self.commit_carjack_crime()
+    }
+    pub(crate) fn commit_carjack_crime(&mut self)->Result<()>{
         let stream = self
             .streaming
             .as_ref()
