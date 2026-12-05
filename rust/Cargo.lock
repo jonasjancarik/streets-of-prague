@@ -3291,6 +3291,7 @@ dependencies = [
  "anyhow",
  "glam 0.30.9",
  "js-sys",
+ "png",
  "serde",
  "serde_json",
  "sop-app",
