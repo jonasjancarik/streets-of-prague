@@ -20,6 +20,20 @@ pub type Polygon = Vec<Vec<[f64; 2]>>;
 pub type BridgeSource<'a> = dyn FnMut(i32, crate::bridges::Part, [[f64; 3]; 3]) -> Result<()> + 'a;
 #[derive(Debug, Deserialize)]
 pub struct Building {
+    #[serde(default)]
+    pub id:String,
+    #[serde(default)]
+    pub kind:String,
+    #[serde(default)]
+    pub name:Option<String>,
+    #[serde(default)]
+    pub h:Option<f64>,
+    #[serde(default)]
+    pub roof:Option<String>,
+    #[serde(default)]
+    pub cover:Option<String>,
+    #[serde(default)]
+    pub church:bool,
     pub rings: Polygon,
     #[serde(default)]
     pub part: bool,
@@ -57,11 +71,14 @@ pub struct Tile {
 #[derive(Default)]
 pub struct TileSurfaces {
     pub source_metadata_digest:[u8;32],
+    pub original_ipr_digest:Option<[u8;32]>,
+    pub source_shelters_expected:bool,
     pub ground_spacing:Option<crate::ground_quality::Spacing>,
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
     pub markings_requested:bool,
     pub landmarks:crate::landmarks::Outcome,
     pub shelter_rows:Vec<u32>,
+    pub osm_excluded_rows:Vec<u32>,
     pub passages:crate::passages::State,
     pub ipr_source:Option<Arc<Vec<u8>>>,
     pub pavement_budget:Option<Result<crate::pavement_laying::PreparationBudget,crate::pavement_laying::Error>>,
@@ -70,6 +87,10 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub osm_buildings:Option<Arc<crate::osm_buildings::Prepared>>,
+    source_landmarks_expected:Option<usize>,
+    source_osm_expected:bool,
+    source_shelters_expected:bool,
     pub traffic_signs:std::sync::OnceLock<Arc<crate::traffic_signs::Prepared>>,
     pub traffic_signs_requested:bool,
     pub traffic_signs_error:std::sync::OnceLock<String>,
@@ -398,10 +419,14 @@ impl World {
         let pavement_budget=surfaces.pavement_budget;
         let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
+        let source_landmarks_expected=marking_sources.as_ref().and_then(|s|s.landmark_entries(crate::streaming::TileId(tiles[0].metadata.i,tiles[0].metadata.j)).ok().map(Iterator::count));
+        let source_osm_expected=tiles[0].metadata.buildings.iter().enumerate().any(|(i,b)|b.own&&(tiles[0].metadata.ipr.is_none()||b.no_ipr)&&!surfaces.landmarks.excludes_house(i as u32)&&!surfaces.osm_excluded_rows.contains(&(i as u32)));
         let mut world = Self {
+            osm_buildings:None,
+            source_osm_expected,source_landmarks_expected,source_shelters_expected:surfaces.source_shelters_expected,
             traffic_signs:Default::default(),traffic_signs_requested:false,traffic_signs_error:Default::default(),
             source_metadata_digest:surfaces.source_metadata_digest,
-            source_ipr_digest:surfaces.ipr_source.as_ref().map(|b|crate::asset_hash::sha256(b)),
+            source_ipr_digest:surfaces.ipr_source.as_ref().map(|b|crate::asset_hash::sha256(b)).or(surfaces.original_ipr_digest),
             render_spacing:surfaces.ground_spacing.map(crate::ground_quality::Spacing::validate).transpose()?,
             sheds:Default::default(),
             utility:Default::default(),
@@ -452,7 +477,29 @@ impl World {
             ensure!(retained.checked_add(captured).and_then(|n|n.checked_add(crate::tile_job::physics_budget::INPUT_BYTES)).and_then(|n|n.checked_add(bound)).is_some_and(|n|n<=crate::tile_job::physics_budget::WORKER_BYTES),"same passage roof worker envelope");
             let raw=surfaces.ipr_source.as_deref().context("passage roof original IPR")?;world.roofs=if world.landmarks.replacements.is_empty(){crate::roof_surface::RoofSurface::ipr_passages(raw,p)?}else{crate::roof_surface::RoofSurface::ipr_passages_filtered(raw,p,&world.landmarks.parents())?};
         }
-        if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_landmarks(raw,counts,world.passages.prepared.as_deref(),Some(&world.landmarks))?;}
+        if source_ground {
+            let budget=pavement_budget.as_ref().map(|b|b.as_ref().map_err(|e|anyhow::anyhow!("OSM actual worker recipe: {e:?}"))).transpose()?;
+            let limit=budget.map_or(crate::tile_job::physics_budget::WORKER_BYTES,|b|b.phase_limit);
+            let external=budget.map_or(crate::tile_job::physics_budget::INPUT_BYTES,|b|b.external_bytes);
+            let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
+            let available=limit.checked_sub(held).context("OSM same paid worker remaining")?;
+            let mut prepared=crate::osm_buildings::prepare(&world,&surfaces.osm_excluded_rows,available,&||source_cancel.is_some_and(|c|c()))?;
+            prepared.stats.phase_bytes=prepared.stats.phase_bytes.checked_add(held).context("OSM complete worker phase")?;
+            let n=prepared.vertices.len();
+            let picture=n.checked_mul(std::mem::size_of::<crate::Vertex>()).and_then(|n|n.checked_add(std::mem::size_of::<Mesh>()+std::mem::size_of::<crate::render_roles::Range>())).context("OSM actual picture allocation")?;
+            let target=(world.mesh.vertices.len()+n).checked_mul(2*std::mem::size_of::<crate::Vertex>()).context("OSM target append allocation")?;
+            ensure!(prepared.retained_bytes().checked_add(picture).and_then(|n|n.checked_add(target)).is_some_and(|b|b<=available),"OSM actual old/new source/render overlap before allocation");
+            let mut mesh=Mesh::default();mesh.vertices.try_reserve_exact(n)?;mesh.vertices.extend_from_slice(&prepared.vertices);
+            crate::render_roles::mark(&mut mesh,crate::render_roles::Role::OsmBuilding)?;
+            physics::append(&mut world.mesh,mesh,captured)?;
+            world.building_triangles+=prepared.stats.triangles;
+            world.osm_buildings=Some(Arc::new(prepared));
+            let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
+            let available=limit.checked_sub(held).context("OSM same worker roof-table remaining")?;
+            if n>0{world.roofs=world.roofs.append_osm(world.osm_buildings.as_ref().unwrap(),available)?;}
+            if let Some(c)=capture.as_deref_mut(){let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,c.observed_stats().retained_bytes])?;c.source_buildings(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),world.tiles[0].metadata.ipr.as_ref(),limit.checked_sub(held).context("OSM actual capture worker remaining")?)?;}
+        }else if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_landmarks(raw,counts,world.passages.prepared.as_deref(),Some(&world.landmarks))?;}
+
         let mut buildings = if perimeter {
             None
         } else {
@@ -1285,6 +1332,20 @@ impl World {
     pub fn ground(&self, x: f64, y: f64) -> f64 {
         self.ground_on(x, y, None)
     }
+    /// Complete canonical raw roofs, independent of fine material/Shell requests.
+    /// A Ready value includes genuine empty contributors; per-point absence is
+    /// still rooftop_owned == -Infinity. No allocation occurs in this query.
+    pub fn source_roof_readiness(&self)->crate::roof_surface::SourceRoofReadiness {
+        use crate::roof_surface::SourceRoofReadiness as R;
+        if self.tiles.len()!=1||self.source_metadata_digest==[0;32]{return R::MissingInputs;}
+        let tile=&self.tiles[0].metadata;
+        if tile.ipr.is_some()&&self.source_ipr_digest.is_none(){return R::MissingIpr;}
+        if self.source_osm_expected&&self.osm_buildings.as_ref().is_none_or(|p|!p.belongs(self)){return R::MissingOsm;}
+        let Some(expected)=self.source_landmarks_expected else{return R::MissingInputs;};
+        if !self.landmarks.errors.is_empty()||expected>0&&(!self.landmarks.attempted||self.landmarks.replacements.len()!=expected){return R::MissingLandmark;}
+        if self.source_shelters_expected&&self.shelters.as_ref().is_none_or(|p|!p.owns(self)){return R::MissingShelter;}
+        R::Ready
+    }
     /// Roofs belonging to this world, including faces extending into a neighbour.
     /// The streaming host combines the source 3x3 home-tile neighbourhood.
     pub fn rooftop_owned(&self, x: f64, y: f64) -> f64 {
@@ -1730,6 +1791,7 @@ impl World {
         // Shared MapIndex is counted by the host once. Metadata's serde buffers are
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
+            self.osm_buildings.as_ref().map_or(0,|p|p.retained_bytes()+2*std::mem::size_of::<usize>()),
             self.built_up.capacity()*std::mem::size_of::<crate::built_up::Receipt>(),
             self.landmarks.retained_bytes(),
             self.traffic_signs.get().map_or(0,|s|s.retained_bytes()),

@@ -1,0 +1,17 @@
+// Actual no-IPR Source producer check; no renderer/device, generated snapshot or corpus.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {resolve,dirname,join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {createRequire} from 'node:module';
+import vm from 'node:vm';
+const root=resolve(import.meta.dirname,'..'),data=resolve(process.argv.find(a=>a.startsWith('--data='))?.slice(7)??join(root,'public/data/ujezd_now'));
+const require=createRequire(resolve(process.env.SOP_NODE_TOOLS??root,'package.json')),ts=require('typescript'),cache=new Map(),hash=b=>createHash('sha256').update(b).digest('hex');
+function load(path){path=resolve(path);if(cache.has(path))return cache.get(path);const exports={};cache.set(path,exports);const raw=readFileSync(path,'utf8');const js=ts.transpileModule(raw,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(js,{exports,require:n=>n.startsWith('.')?load(resolve(dirname(path),n)):require(n),console,Float32Array,Float64Array,Uint32Array,Uint8Array,performance},{filename:path});return exports;}
+const raw=readFileSync(join(data,'tiles/3_0.json'));assert(raw.length<=512*1024);const t=JSON.parse(raw);assert(!t.ipr&&t.buildings.length===3&&t.walk.length===8);
+const {buildBuildings}=load(join(root,'src/map/buildings.ts')),{planDetails,partArrays}=load(join(root,'src/map/roofDetails.ts'));
+const buildings=t.buildings.filter(b=>b.own),{mesh,stats,sites,flatSurfaces}=buildBuildings({...t,size:[t.box[2]-t.box[0],t.box[3]-t.box[1]],origin:[-t.box[0],-t.box[1]],buildings});
+const body=mesh.geometry.getAttribute('position'),normal=mesh.geometry.getAttribute('normal'),details=sites.map(s=>partArrays(planDetails(s),s.z,()=>0)),nDetails=details.reduce((n,a)=>n+a.position.length/9,0);
+assert(body.count>0&&normal.count===body.count&&[...body.array].every(Number.isFinite));const box=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];for(let i=0;i<body.count;i++)for(let j=0;j<3;j++){const v=body.array[3*i+j];box[j]=Math.min(box[j],v);box[j+3]=Math.max(box[j+3],v);}
+assert.equal(stats.failed,0);assert.equal(stats.flat+stats.skeleton+stats.gabled,3);assert(flatSurfaces.length>0&&sites.length>0);
+const paths=['src/map/buildings.ts','src/map/skeleton.ts','src/map/roofRules.ts','src/map/roofDetails.ts','src/facades.ts'];console.log(JSON.stringify({profile:'actual_ujezd_no_ipr_3_0',tile:[3,0],source_sha256:Object.fromEntries(paths.map(p=>[p,hash(readFileSync(join(root,p),'utf8').replaceAll('\r\n','\n'))])),metadata_sha256:hash(raw),ids:buildings.map(b=>b.id),stats,body_vertices:body.count,body_triangles:body.count/3,roof_detail_triangles:nDetails,flat_surfaces:flatSurfaces,body_bounds_relative_ground:box,walk_edges:t.walk.length},null,2));
