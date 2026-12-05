@@ -171,20 +171,28 @@ impl NearestOthers {
         vy: f64,
         other: impl FnOnce() -> PostOther,
     ) {
+        let result:std::result::Result<(),std::convert::Infallible>=self.try_offer_keyed(key,dx,dy,vx,vy,||Ok(other()));
+        if let Err(never)=result{match never{}}
+    }
+    /// Same Source selection/order, with fallible authenticated support. A
+    /// refused selected recipe never displaces a previously accepted row.
+    pub fn try_offer_keyed<E>(&mut self,key:Option<u64>,dx:f64,dy:f64,vx:f64,vy:f64,other:impl FnOnce()->std::result::Result<PostOther,E>)->std::result::Result<(),E>{
         self.offered = self.offered.saturating_add(1);
         let far = dx * dx + dy * dy;
         if !(vx * vx + vy * vy > UNDER_WAY_SQ && far < BLUR_NEAR * BLUR_NEAR) {
-            return;
+            return Ok(());
         }
         if key.is_some() && self.list.iter().flatten().any(|(_, k, _)| *k == key) {
-            return;
+            return Ok(());
         }
         // Stable insertion: an equal distance goes after those already kept.
         let Some(at) = (0..OTHERS).find(|&i| self.list[i].is_none_or(|(d, _, _)| far < d)) else {
-            return;
+            return Ok(());
         };
+        let selected=other()?;
         self.list.copy_within(at..OTHERS - 1, at + 1);
-        self.list[at] = Some((far, key, other()));
+        self.list[at] = Some((far, key, selected));
+        Ok(())
     }
     pub fn others(&self) -> [Option<PostOther>; OTHERS] {
         self.list.map(|e| e.map(|(_, _, o)| o))
@@ -709,4 +717,22 @@ pub fn module_source(module: Module, samples: u32, grade: &str) -> Result<String
         out=out.replace(declaration,"");
     }
     Ok(out.replace("POST_DEPTH_TYPE", depth))
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn selected_ground_refusal_keeps_existing_source_order(){
+        let row=|x|PostOther{body:PostBox::from_map(x,0.,0.,4.,2.,1.5,0.),going:[2.,0.,0.]};
+        let mut near=NearestOthers::default();
+        near.offer_keyed(Some(1),10.,0.,2.,0.,||row(10.));
+        let accepted=near.others();
+        assert_eq!(near.try_offer_keyed(Some(2),5.,0.,2.,0.,||Err::<PostOther,_>("unknown selected Source support")),Err("unknown selected Source support"));
+        assert_eq!(near.others(),accepted);
+        near.try_offer_keyed(Some(1),1.,0.,2.,0.,||->std::result::Result<PostOther,()>{panic!("same full ID must not requery")}).unwrap();
+        near.offer_keyed(Some(2),10.,0.,2.,0.,||row(20.));
+        assert_eq!(near.others()[0],accepted[0]);
+        assert_eq!(near.others()[1],Some(row(20.)),"equal distance keeps original Source offer order");
+    }
 }

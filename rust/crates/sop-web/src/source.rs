@@ -368,7 +368,7 @@ impl State {
             + crate::detailed::cpu_bytes(&mvp)
             // The renderer's relief/sky-view directory, slot records and
             // uniform image (the atlas itself is in the material GPU charge).
-            + if materials { sop_render::ground_relief::CPU_ALLOWANCE_BYTES+sop_render::source_post::GLOW_CPU_RETAINED_BYTES } else { 0 }
+            + if materials { sop_render::ground_relief::CPU_ALLOWANCE_BYTES+sop_render::source_post::GLOW_CPU_RETAINED_BYTES+crate::post::CPU_BYTES } else { 0 }
             + METADATA
             + std::mem::size_of::<crate::weather::State>()
             + std::mem::size_of::<roofs::State>()

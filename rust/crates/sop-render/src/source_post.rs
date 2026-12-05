@@ -723,6 +723,8 @@ impl Renderer {
     pub fn source_post_ready(&self) -> bool {
         self.source_post.is_some()
     }
+    /// Actual installed Source raw-depth motion dependency, separate from glow.
+    pub fn source_post_motion_ready(&self)->bool{self.source_post.as_ref().is_some_and(|p|p.motion_blur)}
     /// The installed post owner also owns Source GTAO + denoise pipelines.
     pub fn source_post_ambient_ready(&self) -> bool {
         self.source_post.as_ref().is_some_and(ReadyPost::ambient_ready)
