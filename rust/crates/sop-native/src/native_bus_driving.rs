@@ -110,6 +110,7 @@ impl App {
         Ok(true)
     }
     pub(crate) fn prepare_bus_eviction(&mut self, dt: f64, cancel: bool) -> Result<bool> {
+        if self.traffic_take.active(){return self.prepare_ordinary_eviction(dt,cancel); }
         let Some(driver) = native_refuse_main::driver(&mut self.bus_service,&mut self.refuse) else {
             return Ok(true);
         };
@@ -172,7 +173,8 @@ impl App {
             .map_err(Into::into)
     }
     pub(crate) fn finish_bus_eviction(&mut self) -> Result<()> {
-        if let Some((authority,_))=self.bus_service.driver.take(){
+        if self.traffic_take.active(){self.finish_ordinary_eviction()?;}
+        else if let Some((authority,_))=self.bus_service.driver.take(){
             self.player_vehicle.bus_driver_released(authority).map_err(|e|anyhow::anyhow!("bus driver owner: {e:?}"))?;
         }else if let Some((authority,_))=self.refuse.driver.take(){
             self.player_vehicle.refuse_driver_released(authority).map_err(|e|anyhow::anyhow!("Refuse driver owner: {e:?}"))?;
@@ -216,20 +218,16 @@ impl App {
         Ok(())
     }
     pub(crate) fn bus_cancel_entry(&mut self) -> Result<()> {
-        ensure!(
-            self.prepare_bus_eviction(0., true)?,
-            "actual driver cancellation assets preparing"
-        );
+        if self.traffic_take.active(){self.traffic_take.request_cancel();if !self.prepare_bus_eviction(0.,true)?{return Ok(());}}
+        else{ensure!(self.prepare_bus_eviction(0., true)?,"actual driver cancellation assets preparing");}
         let world = GroundView::new(&self.mvp.as_ref().unwrap().world, self.streaming.as_ref());
         let mut published = None;
         self.game.cancel_boarding_with_driver(|_| {
-            let d = native_refuse_main::driver(&mut self.bus_service,&mut self.refuse).expect("actual Source cab driver");
-            match self
-                .city_crowd
-                .as_mut()
-                .unwrap()
-                .publish_bus_driver(d, &world, &mut || self.random.draw())
-            {
+            let ordinary=self.traffic_take.active();
+            let d=if ordinary{self.traffic_take.driver().expect("actual ordinary driver")}else{native_refuse_main::driver(&mut self.bus_service,&mut self.refuse).expect("actual Source cab driver")};
+            let crowd=self.city_crowd.as_mut().unwrap();
+            let result=if ordinary{crowd.publish_ordinary_driver(d,&world,&mut||self.random.draw())}else{crowd.publish_bus_driver(d,&world,&mut||self.random.draw())};
+            match result {
                 Ok((id, shared)) => {
                     published = Some(Ok(id));
                     shared
@@ -241,7 +239,7 @@ impl App {
             }
         });
         if let Some(id) = published {
-            let id=id?;if self.refuse.driver.is_some(){self.refuse.last_driver=Some(id);}else{self.bus_service.last_driver=Some(id);}
+            let id=id?;if self.traffic_take.active(){self.traffic_take.last_driver=Some(id);}else if self.refuse.driver.is_some(){self.refuse.last_driver=Some(id);}else{self.bus_service.last_driver=Some(id);}
             self.finish_bus_eviction()?;
         }
         self.player_vehicle

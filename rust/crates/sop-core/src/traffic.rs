@@ -289,7 +289,12 @@ enum CabinProvenance {
     SourcePoliceTaken,
     RefuseDriverPending,
     SourceRefuseDriverReleased,
+    OrdinaryDriverPending,
+    SourceOrdinaryDriverReleased,
 }
+#[path = "traffic/ordinary_takeover.rs"]
+mod ordinary_takeover;
+pub use ordinary_takeover::{OrdinaryDriver, OrdinaryDriverReturn};
 #[path="traffic/refuse.rs"]
 mod refuse;
 mod refuse_constructor;

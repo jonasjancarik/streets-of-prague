@@ -12,7 +12,7 @@ impl CityVehicle {
     pub fn has_empty_cabin(&self) -> bool {
         matches!(
             self.cabin,
-            CabinProvenance::RestoredPlayer | CabinProvenance::SourcePlaced | CabinProvenance::SourceContactReleased | CabinProvenance::SourcePoliceTaken | CabinProvenance::SourceRefuseDriverReleased
+            CabinProvenance::RestoredPlayer | CabinProvenance::SourcePlaced | CabinProvenance::SourceContactReleased | CabinProvenance::SourcePoliceTaken | CabinProvenance::SourceRefuseDriverReleased | CabinProvenance::SourceOrdinaryDriverReleased
         ) && self.car.four_wheel().is_some()
     }
     /// Every canonical named ordinary Source profile; base Hatch/Sedan/Van keep

@@ -22,7 +22,8 @@ impl NativeCrowd{
         self.shared_people.iter().flatten().any(|&(id,kind)|kind==role&&self.core.people().iter().any(|p|p.id()==id))
     }
     pub(super) fn note_shared_person(&mut self,id:CityActorId,role:Role)->Result<(),NetworkError>{
-        let at=self.shared_people.iter().position(|p|p.is_none_or(|(old,_)|!self.core.people().iter().any(|a|a.id()==old)))
+        let at=self.shared_people.iter().position(|p|p.is_some_and(|(old,_)|old==id))
+            .or_else(||self.shared_people.iter().position(|p|p.is_none_or(|(old,_)|!self.core.people().iter().any(|a|a.id()==old))))
             .ok_or(NetworkError::Limit("shared civilian role records"))?;
         self.shared_people[at]=Some((id,role));Ok(())
     }
@@ -48,6 +49,9 @@ impl NativeCrowd{
     }
     pub(super) fn bus_driver_protected(&self,_mounted:usize,stop:bool)->usize{
         self.stop_credit(stop)
+    }
+    pub(super) fn ordinary_driver_protected(&self,mounted:usize,stop:bool,buses:bool)->usize{
+        self.bus_driver_protected(mounted,stop)+self.driver_credit(buses)
     }
 }
 

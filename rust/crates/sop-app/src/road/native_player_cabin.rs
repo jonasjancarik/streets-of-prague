@@ -7,6 +7,8 @@ use sop_core::{
     play::{Ground, native_car},
     presentation,
 };
+#[derive(Clone, Copy)]
+enum DriverKind { Bus, Refuse, Ordinary }
 
 impl NativePlayerVehicle {
     fn prepare_cabin(
@@ -42,15 +44,18 @@ impl NativePlayerVehicle {
     /// Source F has left the actual passenger ride and released this exact lease.
     /// Its genuine driver remains until the existing GetIn hook evicts it.
     #[allow(clippy::result_large_err)]
-    pub fn enter_scheduled_bus(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{self.enter_source_driver(game,transfer,motion,world,look,false)}
+    pub fn enter_scheduled_bus(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{self.enter_source_driver(game,transfer,motion,world,look,DriverKind::Bus)}
     #[allow(clippy::result_large_err)]
-    pub fn enter_refuse(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{self.enter_source_driver(game,transfer,motion,world,look,true)}
+    pub fn enter_refuse(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{self.enter_source_driver(game,transfer,motion,world,look,DriverKind::Refuse)}
     #[allow(clippy::result_large_err)]
-    fn enter_source_driver(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look,refuse:bool)->Result<(),RejectedControl>{
+    pub fn enter_ordinary_traffic(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{self.enter_source_driver(game,transfer,motion,world,look,DriverKind::Ordinary)}
+    #[allow(clippy::result_large_err)]
+    fn enter_source_driver(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look,kind:DriverKind)->Result<(),RejectedControl>{
         let prepared=(|| {
             self.validate_adoption_state(game,look)?;
             let v=transfer.vehicle();
-            if if refuse{!v.pending_refuse_driver()||!v.car.four_wheel().is_some_and(|p|p.class==FourWheelClass::Garbage)}else{!v.pending_bus_driver()}{return Err(Error::Occupied);}
+            let pending=match kind {DriverKind::Bus=>v.pending_bus_driver(),DriverKind::Refuse=>v.pending_refuse_driver()&&v.car.four_wheel().is_some_and(|p|p.class==FourWheelClass::Garbage),DriverKind::Ordinary=>v.pending_ordinary_driver()};
+            if !pending{return Err(Error::Occupied);}
             if self.original_present() && self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
             let v=transfer.vehicle();
             native_car::readiness(&v.car,world,0.05).map_err(|_|Error::Unready)?;
@@ -160,6 +165,19 @@ impl NativePlayerVehicle {
     }
     pub fn bus_driver_released(&mut self,driver:sop_core::traffic::BusDriver)->Result<(),Error>{
         self.city.as_mut().ok_or(Error::NotControlled)?.release_bus_driver(driver).map_err(|_|Error::InvalidGame)
+    }
+    pub fn preflight_ordinary_entry(&self,game:&Game,vehicle:&CityVehicle,world:&impl Ground,look:Look)->Result<(),Error>{
+        self.validate_adoption_state(game,look)?;
+        if !CityVehicle::supported_player_four_wheel(&vehicle.car)||!vehicle.car.four_wheel().is_some_and(|p|p.class.ordinary()){return Err(Error::InvalidGame);}
+        if self.original_present()&&self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
+        native_car::readiness(&vehicle.car,world,0.05).map_err(|_|Error::Unready)?;
+        let support=super::seat::tracked(&vehicle.car,&vehicle.support,world)?;
+        if !matches!(game.interaction_plan_for_car(&vehicle.car,&support,world),Some(sop_core::interaction::Plan::Enter{approach:Some(_),..})){return Err(Error::Unreachable);}
+        Ok(())
+    }
+    pub fn ordinary_driver_released(&mut self,driver:sop_core::traffic::OrdinaryDriver)->Result<(),sop_core::traffic::OrdinaryDriverReturn>{
+        let Some(owner)=self.city.as_mut()else{return Err(sop_core::traffic::OrdinaryDriverReturn{error:sop_core::network::NetworkError::Invalid("ordinary driver current player owner"),driver});};
+        owner.release_ordinary_driver(driver)
     }
     #[allow(
         clippy::result_large_err,
@@ -353,7 +371,7 @@ impl NativePlayerVehicle {
         let best = super::seat::select_loose(game, motion, traffic, world, bags, self.original_present())?;
         self.interact_selected_cabin(game, motion, world, best, look, ready)
     }
-    pub(super) fn interact_selected_cabin(
+    pub fn interact_selected_cabin(
         &mut self,
         game: &mut Game,
         motion: &mut NativeMotion,

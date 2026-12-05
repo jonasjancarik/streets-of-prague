@@ -27,6 +27,14 @@ impl NativePlayerVehicle {
         rent: &mut impl CycleRent,
     ) -> Result<CabinAction, Error> {
         let best = super::seat::select_loose(game, motion, traffic, world, bags, self.original_present())?;
+        self.interact_selected_with_rental(game,motion,world,best,look,ready,rent)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn interact_selected_with_rental(
+        &mut self, game:&mut Game, motion:&mut NativeMotion, world:&impl Ground,
+        best:Option<Key>, look:Look, ready:&mut impl FnMut(&CityVehicle)->bool,
+        rent:&mut impl CycleRent,
+    )->Result<CabinAction,Error>{
         let Some(Key::City(id)) = best else {
             return self.interact_selected_cabin(game, motion, world, best, look, ready);
         };
