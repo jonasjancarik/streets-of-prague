@@ -843,10 +843,10 @@ fn pipelines(
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-    let shader = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
+    let shader = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
         label: Some("source near traffic instanced hatch material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
-    });
+    },r.shadow_quality());
     [false, true].map(|glass| {
         crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("retained actual near ordinary car"),

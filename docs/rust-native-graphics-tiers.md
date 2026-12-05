@@ -104,3 +104,61 @@ bytes are carved from the existing CPU envelope, not a new limit. The ordinary
 Water changes and through its existing paused GPU recovery. Rust parsing, script
 syntax and source wiring checks are focused lane evidence; declarations, actual
 execution, visibility and performance remain the coherent Root gates.
+
+
+Cold Source shadow resources are now an admitted renderer request (`shadow_quality::Quality`):
+Sun 512/1024/2048/4096, Source Custom 8192, blur, every-frame versus the existing
+24ms cadence, lamp 1024/2048 and Source lamp level 0–3. The actual device limit
+clamps the sun size as `graphics.ts` does. Explicit `--lamp-shadows` remains a
+one-run override; absent that option the actual Source row supplies the level.
+High remains 2048/2048, radius1, level2, 24ms and the unchanged High shader path.
+
+The shared atmosphere's retained getters now derive actual allocated map sizes.
+Lamp texel snapping, blur and split-near viewports use that same admitted size.
+Sun texels/blur use the actual texture width. Existing 80B sun and 480B lamp
+uniforms, all group layouts/bindings, geometry, Source parents, bodies, clocks,
+shadow caster coverage and atlas count are unchanged. The cache's checked 512MiB
+World-tile carve uses the selected family's exact invoice; it is not an enforced
+all-renderer/driver memory budget. Texture bytes are 1/4/16/64/256MiB for the five
+sun sizes; low/high/open/near lamp maps total 20.5MiB at1024 or82MiB at2048.
+The already-admitted posed atlas and camera/buffer/Queue terms remain charged.
+
+Native Ultra installs the actual `src/webgpu/shadows.ts` filter: the pinned Three
+IGN/Vogel math, five raw-depth searches within1.3m, .06/.25m blocker thresholds,
+.036 penumbra, 1.6m maximum and five/ten comparison taps. The directional matrix
+supplies the same metres-per-texel; its .5–1400 camera supplies1399.5m depth.
+Every fragment receives its actual `@builtin(position)` (including reflected
+viewports), so its noise is not reconstructed from the main camera. A bounded
+cold declaration adapter preserves the frozen files and the existing helper API.
+Only Ultra includes that filter; lower tiers do not carry its search code.
+Browser Ultra is an explicit secondary admission gate, not a claimed GL2 port.
+
+The additional adapter allowance is512KiB in existing CPU admission: input<=128KiB,
+<=32 position declarations, <=64 fragment entries, fixed129 edit slots and bounded
+inserted strings, one exact-capacity output and optional line-ending normalization.
+No per-frame parsing, extra texture, sampler, GPU uniform, clock or actor is added.
+Preparation errors follow the existing shader-validation scopes and cannot publish
+a substitute filter. The existing actual-family Naga case covers both paths and
+real typed facade/road/landmark assemblies; compiler/device execution remains Root.
+
+Cold start and renderer-only recovery read the same accepted request. Live filter
+swap remains explicitly unready. An unrelated Glow/AO edit cannot quietly select
+an old Custom's different resource/filter request: the old admitted resource input
+stays, with an explicit pending-resource note and opaque preference preserved.
+No bound texture is mutated and no current material kit is discarded. Whole
+presets remain gated; this cold family is not whole Low/Medium/Ultra acceptance.
+
+Existing ordinary scenario extension, no new route/capture/time quotas:
+
+```
+node scripts/rust-water-smoke.mjs --settings-check --shadow-tier=ultra
+```
+
+This selects only the authentic tier's shadow fields in a Source Custom over
+unchanged High context. The same pool/bridge walk, actual Eye/TPV/top pictures,
+water controls and paused renderer recovery verify the requested/allocated
+sizes, compiled filter, lamp level and cadence. Other `--shadow-tier` rows use
+that same scenario. Actual image/coverage/performance qualification is Root's
+serialized device gate. The full preset, same-device live filter transaction,
+remaining material/presentation consumers, density, Auto and browser tiers stay
+required.

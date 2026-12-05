@@ -221,11 +221,11 @@ impl Ready {
                 ..Default::default()
             });
             if self.status.on > 0.005 && self.status.pools > 0 {
-                if layer==3{if !r.street_lamps.as_ref().is_some_and(|s|s.status.shadow_level>=2){continue;}p.set_viewport(0.,0.,(super::SIZE/2)as f32,(super::SIZE/2)as f32,0.,1.);}
+                if layer==3{if !r.street_lamps.as_ref().is_some_and(|s|s.status.shadow_level>=2){continue;}p.set_viewport(0.,0.,(maps.size/2)as f32,(maps.size/2)as f32,0.,1.);}
                 p.set_pipeline(&self.pool);
                 p.set_bind_group(0, &self.pool_binds[layer], &[]);
                 p.draw(0..6, 0..self.status.pools as u32);
-                if layer==3&&self.status.shadow_level==3{p.set_viewport((super::SIZE/2)as f32,0.,(super::SIZE/2)as f32,(super::SIZE/2)as f32,0.,1.);p.set_bind_group(0,&self.pool_binds[4],&[]);p.draw(0..6,0..3);}
+                if layer==3&&self.status.shadow_level==3{p.set_viewport((maps.size/2)as f32,0.,(maps.size/2)as f32,(maps.size/2)as f32,0.,1.);p.set_bind_group(0,&self.pool_binds[4],&[]);p.draw(0..6,0..3);}
             }
         }
     }
@@ -440,10 +440,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source lamp worn/standard/panes/glows"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
-            });
+            },self.shadow_quality());
         const A: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         const C: [wgpu::VertexAttribute; 4] =
@@ -517,10 +517,10 @@ impl Renderer {
                 bind_group_layouts: &[Some(&pool_layout)],
                 immediate_size: 0,
             });
-        let pool_module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let pool_module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source authored pool occlusion0..3"),
                 source: wgpu::ShaderSource::Wgsl(pool_shader().into()),
-            });
+            },self.shadow_quality());
         let pool = self
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {

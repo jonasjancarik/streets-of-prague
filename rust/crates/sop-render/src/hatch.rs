@@ -680,12 +680,12 @@ impl Renderer {
                 bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
                 immediate_size: 0,
             });
-        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("hatch.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
                     shader_code.into(),
                 ),
-            });
+            },self.shadow_quality());
         let pipelines = [false, true].map(|glazing| {
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {

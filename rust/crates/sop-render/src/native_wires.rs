@@ -142,6 +142,7 @@ impl Renderer {
                     profile: s.profile,
                     samples: s.samples,
                     shared_layout: layout,
+                    quality:self.shadow_quality(),
                 }),
             colours: tram_wires::Colours { wire, pole },
         })

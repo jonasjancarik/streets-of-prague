@@ -589,12 +589,12 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("avatar.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
                     include_str!("../../../shaders/avatar.wgsl").into(),
                 ),
-            });
+            },self.shadow_quality());
         let pipelines = [false, true].map(|phone| {
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {

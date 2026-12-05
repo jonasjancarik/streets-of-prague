@@ -115,12 +115,12 @@ impl Gpu {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source Satnav ribbon"),
             source: wgpu::ShaderSource::Wgsl(
                 include_str!("../../../shaders/navigation_route.wgsl").into(),
             ),
-        });
+        },r.shadow_quality());
         let pl = r
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

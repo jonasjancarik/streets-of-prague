@@ -36,6 +36,7 @@ pub mod material_closure;
 pub mod shared_atmosphere;
 pub mod street_lamps;
 pub mod sun_shadows;
+pub mod shadow_quality;
 pub mod lamp_shadows;
 pub mod shared_lighting;
 pub mod sky_admission;
@@ -181,6 +182,7 @@ pub struct Renderer {
     device_loss: device_loss::DeviceLossState,
     shared_lighting: Option<shared_lighting::ReadyLighting>,
     shared_atmosphere: Option<shared_atmosphere::ReadyAtmosphere>,
+    shadow_quality: shadow_quality::Quality,
     street_lamps:Option<street_lamps::Ready>,
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
@@ -486,6 +488,7 @@ impl Renderer {
             device_loss,
             shared_lighting: None,
             shared_atmosphere: None,
+            shadow_quality: Default::default(),
             street_lamps:None,
             source_generation: 0,
             source_scene: None,
@@ -609,7 +612,7 @@ impl Renderer {
         atmosphere.check(&self.lighting_owner, light.atmosphere_resources().3)?;
         let started = Instant::now();
         let plaster = self.prepare_stone_plaster(base).await?;
-        let ready = native_stone::ReadyNativeStone::prepare_with_samples(
+        let ready = native_stone::ReadyNativeStone::prepare_with_samples_and_quality(
             &self.adapter,
             &self.device,
             &self.queue,
@@ -621,6 +624,7 @@ impl Renderer {
             plaster,
             initial,
             samples,
+            self.shadow_quality(),
         )
         .await?;
         self.native_stone = Some(ready);
@@ -826,12 +830,12 @@ impl Renderer {
                 bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
                 immediate_size: 0,
             });
-        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("actor.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
                     include_str!("../../../shaders/actor.wgsl").into(),
                 ),
-            });
+            },self.shadow_quality());
         self.actor_pipeline = Some(self.device.create_render_pipeline(
             &wgpu::RenderPipelineDescriptor {
                 label: Some("foreground"),
@@ -875,10 +879,10 @@ impl Renderer {
         ];
         self.actor_layout = Some(layout);
         self.source_generation = generation;
-        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("HUD"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
-            });
+            },self.shadow_quality());
         let pipeline=self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:self.format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None});
         let hud_ready = Instant::now();
         let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {

@@ -283,10 +283,10 @@ impl crate::Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source land patterns/season/weather"),
                 source: wgpu::ShaderSource::Wgsl(crate::source_mirror::ground_shader(&shader()?)?.into()),
-            });
+            },self.shadow_quality());
         let season = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("land actual season/cut"),
             size: 144,

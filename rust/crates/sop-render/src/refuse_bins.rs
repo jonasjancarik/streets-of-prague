@@ -334,10 +334,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source Refuse worn plastic"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
-            });
+            },self.shadow_quality());
         const ATTR: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         let pipeline = crate::sun_shadows::Pipeline::new(

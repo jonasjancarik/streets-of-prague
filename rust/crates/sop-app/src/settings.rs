@@ -569,7 +569,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         }
         Row::Graphics => "ENTER OPENS GRAPHICS",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
-        Row::Quality if g.choice == Choice::Custom => "ONLY GLOW AND AO OF CUSTOM APPLY HERE YET",
+        Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
         Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
         row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",
         Row::Glow if g.refused == Some(Row::Glow) => "COULD NOT CHANGE THIS - KEPT AS BEFORE",
@@ -651,8 +651,8 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "PHYSICAL IS THE ONLY HANDLING" => "Jediný jízdní model je fyzikální",
         "NOT AVAILABLE IN THIS GAME YET" => "V této hře zatím nedostupné",
         "GRAPHICS LEVELS ARE NOT IN THIS GAME YET" => "Úrovně grafiky v této hře zatím nejsou",
-        "ONLY GLOW AND AO OF CUSTOM APPLY HERE YET" => {
-            "Z vlastní grafiky tu zatím platí jen záře a AO"
+        "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET" => {
+            "Některá vlastní nastavení zatím nejsou dostupná"
         }
         "CHANGING THIS CHOOSES CUSTOM GRAPHICS" => "Změna zvolí vlastní grafiku",
         "SET FOR THIS RUN BY A LAUNCH OPTION" => "Pro toto spuštění dáno parametrem",

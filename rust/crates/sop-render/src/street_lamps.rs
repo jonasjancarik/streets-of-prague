@@ -8,6 +8,7 @@ pub const UNIFORM_BYTES: u64 = 480;
 mod types;
 pub use types::*;
 pub(crate) struct Maps {
+    pub size:u32,
     pub uniform: wgpu::Buffer,
     pub textures: [wgpu::Texture; 4],
     pub blocks:wgpu::Buffer,
@@ -17,12 +18,13 @@ pub(crate) struct Maps {
 }
 impl Maps {
     pub fn new(r: &crate::Renderer) -> Result<Self> {
+        let size=r.shadow_quality().lamp_size;
         let l = r.device.limits();
         let f = r
             .adapter
             .get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
         ensure!(
-            l.max_texture_dimension_2d >= SIZE
+            l.max_texture_dimension_2d >= size
                 && l.max_bindings_per_bind_group >= 17
                 && l.max_sampled_textures_per_shader_stage >= 14
                 && l.max_uniform_buffers_per_shader_stage >= 7
@@ -50,8 +52,8 @@ impl Maps {
             r.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Source High low/high/open/near RGBA16F"),
                 size: wgpu::Extent3d {
-                    width: if i==2{SIZE/4}else{SIZE},
-                    height: if i==2{SIZE/4}else if i==3{SIZE/2}else{SIZE},
+                    width: if i==2{size/4}else{size},
+                    height: if i==2{size/4}else if i==3{size/2}else{size},
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -70,7 +72,7 @@ impl Maps {
             ..Default::default()
         });
         let maps = Self {
-            uniform,
+            size,uniform,
             close:crate::lamp_shadows::posed::Maps::new(r)?,
             textures,
             sampler,

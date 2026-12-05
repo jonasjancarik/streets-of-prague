@@ -390,10 +390,10 @@ impl crate::Renderer {
                 bind_group_layouts: &[Some(&self.camera_layout), Some(&layout),Some(&mist.empty_layout),Some(&atmosphere.layout)],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source rain and snow"),
                 source: wgpu::ShaderSource::Wgsl(shader.into()),
-            });
+            },self.shadow_quality());
         let pipelines = std::array::from_fn(|i| {
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {

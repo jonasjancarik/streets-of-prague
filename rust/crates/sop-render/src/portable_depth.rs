@@ -41,6 +41,25 @@ pub(crate) fn posed<'a>(source: Cow<'a, str>) -> Cow<'a, str> {
     )
 }
 
+/// Same creation/error-scope boundary with an immutable cold Source filter.
+/// A preparation refusal becomes a real validation failure in the caller's
+/// existing LIFO scope; it cannot publish a module with a fake pixel position.
+pub(crate) fn create_with_quality(
+    device:&wgpu::Device,
+    mut desc:wgpu::ShaderModuleDescriptor<'_>,
+    quality:crate::shadow_quality::Quality,
+)->wgpu::ShaderModule {
+    desc.source=match desc.source {
+        wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(
+            match crate::shadow_quality::adapt(source,quality.soft) {
+                Ok(source)=>source,
+                Err(error)=>Cow::Owned(format!("// Source Ultra preparation refused: {error:#}\n@fragment fn source_ultra_refused()->@location(0) vec4<f32>{{return SOURCE_ULTRA_PREPARATION_REFUSED;}}")),
+            }),
+        other=>other,
+    };
+    create(device,desc)
+}
+
 /// One shader-creation boundary also covers immutable installed/frozen shader
 /// adapters and the separate no-normal mist receiver. No source/frame state.
 pub(crate) fn create(

@@ -205,10 +205,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("source bins standard/wear NativeSunHemi"),
                 source: wgpu::ShaderSource::Wgsl(shader(scene.profile()).into()),
-            });
+            },self.shadow_quality());
         let pipelines = std::array::from_fn(|i| {
             const STREET: [wgpu::VertexAttribute; 4] =
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];

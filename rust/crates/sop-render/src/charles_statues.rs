@@ -320,10 +320,10 @@ impl Renderer {
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = (|| -> Result<_> {
-            let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+            let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                     label: Some("Source Charles statues sandstone Standard"),
                     source: wgpu::ShaderSource::Wgsl(code.into()),
-                });
+                },self.shadow_quality());
             let layout = self
                 .device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

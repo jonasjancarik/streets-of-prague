@@ -462,8 +462,8 @@ struct Options {
     #[arg(long,default_value="tier",value_parser=["tier","none","lights","mirror"])]
     reflections:String,
     /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
-    #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
-    lamp_shadows:u8,
+    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=3))]
+    lamp_shadows:Option<u8>,
     /// Source beta local volume banks; default sheets remain available.
     #[arg(long,default_value_t=sop_render::local_mist::Mode::Sheets)]
     mist_mode:sop_render::local_mist::Mode,
@@ -5030,6 +5030,7 @@ impl App {
         };
         let source_lighting = self.options.source_lighting;
         let umbrella_capacity=self.options.crowd.then(||self.source_crowd_settings().capacity());
+        let shadow_quality=self.effective_shadow_quality();
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
@@ -5176,6 +5177,7 @@ impl App {
                         256 * 1024 * 1024,
                     ).await?;
                 }
+                renderer.configure_shadow_quality(shadow_quality)?;
                 if streamed {
                     renderer.prepare_streaming().await?;
                     let uniform = initial_lighting
@@ -9334,13 +9336,14 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.sky_encoded = sky_encoded;
                 if let Some(seed) = seed {
-                    match Streaming::new_with_physics_mode(
+                    match Streaming::new_with_shadow_quality(
                         *seed,
                         &self.options.data,
                         self.options.facade_cache.as_deref(),
                         self.profiler.trace.clone(),
                         self.physics.requested(),
                         self.options.rapier_r2,
+                        self.effective_shadow_quality(),
                     ).and_then(|stream|if self.options.dynamic_countryside {stream.with_dynamic_country(&self.options.data,self.options.countryside_archive.as_deref().context("country archive absent")?,self.options.countryside_elevation.as_deref())}else{stream.with_countryside(&self.options.data,self.options.countryside_cache.as_deref())}) {
                         Ok(mut stream) => {
                             // Eight bounded1,024-row vectors grow256B each (2MiB);

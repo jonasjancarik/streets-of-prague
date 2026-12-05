@@ -565,6 +565,22 @@ impl State {
         on: f64,
         seconds: f64,
     ) -> Result<Input> {
+        self.prepare_with_size(source,env,view,revision,owners,now_ms,street,on,seconds,sop_render::street_lamps::SIZE)
+    }
+    #[allow(clippy::too_many_arguments,reason="Actual Source gather, frame and admitted map size")]
+    pub fn prepare_with_size(
+        &mut self,
+        source: &Loaded,
+        env: &impl Environment,
+        view: View,
+        revision: u64,
+        owners: u64,
+        now_ms: f64,
+        street: bool,
+        on: f64,
+        seconds: f64,
+        map_size:u32,
+    ) -> Result<Input> {
         ensure!(
             now_ms.is_finite() && now_ms >= 0.,
             "lamp actual performance time"
@@ -870,7 +886,7 @@ impl State {
             .terrain(view.point)
             .context("lamp map reference terrain pending")?;
         let high = self.pools.iter().any(|p| p.at[3] % 4. >= 2.);
-        let input = Input::from_source(
+        let input = Input::from_source_with_size(
             view.point,
             view.radius,
             view.box_xy,
@@ -878,6 +894,7 @@ impl State {
             on,
             seconds,
             high,
+            map_size,
         )?;
         self.status.source_rows = source.survey.rows().len();
         self.status.pools = self.pools.len();

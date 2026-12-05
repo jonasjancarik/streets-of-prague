@@ -119,10 +119,10 @@ pub(crate) fn upload_mips_levels(r:&Renderer,encoder:&mut wgpu::CommandEncoder,r
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-    let shader = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
+    let shader = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
         label: Some("literal Three187 mip WGSL"),
         source: wgpu::ShaderSource::Wgsl(mips::WGSL.into()),
-    });
+    },r.shadow_quality());
     let pipeline = crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("source formed exact format mip chain"),
             layout: Some(&pipeline_layout),
@@ -378,10 +378,10 @@ impl Renderer {
                 e2,
             ],
         });
-        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("source formed NativeSunHemi forward shader"),
                 source: wgpu::ShaderSource::Wgsl(source_code.into()),
-            });
+            },self.shadow_quality());
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

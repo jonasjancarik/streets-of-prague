@@ -674,10 +674,10 @@ fn pipeline(
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-    let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
+    let module = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
         label: Some("source cycle/crank material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
-    });
+    },r.shadow_quality());
     crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("retained cycle actual source family"),
             layout: Some(&layout),
