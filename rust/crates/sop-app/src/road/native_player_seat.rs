@@ -17,6 +17,8 @@ pub enum MountAction {
     Mounted(CityActorId),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InteractionChoice { Vehicle(Option<Key>), Bag(BagAction) }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BagAction {
     Take(u64),
     PutDown,
@@ -224,7 +226,10 @@ impl NativePlayerVehicle {
     }
     /// Resolve bag/vehicle priority through the very same source E selector.
     /// A carried bag suppresses ground pickup but never a reachable vehicle.
-    pub fn bag_action(
+    pub fn bag_action(&self,game:&Game,motion:&NativeMotion,traffic:&(impl AsRef<[sop_core::traffic::Agent]>+?Sized),world:&impl Ground,bags:&[bags::Bag],carried:&bags::Carried)->Result<Option<BagAction>,Error>{
+        Ok(match self.interaction_choice(game,motion,traffic,world,bags,carried)?{InteractionChoice::Bag(action)=>Some(action),InteractionChoice::Vehicle(_)=>None})
+    }
+    pub fn interaction_choice(
         &self,
         game: &Game,
         motion: &NativeMotion,
@@ -232,14 +237,14 @@ impl NativePlayerVehicle {
         world: &impl Ground,
         bags: &[bags::Bag],
         carried: &bags::Carried,
-    ) -> Result<Option<BagAction>, Error> {
+    ) -> Result<InteractionChoice, Error> {
         if game.paused
             || game.driving
             || game.boarding.active()
             || game.walker.flight.is_some()
             || foot_support(game, world)?.level == Some(ROOFTOP)
         {
-            return Ok(None);
+            return Ok(InteractionChoice::Vehicle(None));
         }
         let available = if carried.carried().is_some() {
             &[][..]
@@ -257,10 +262,10 @@ impl NativePlayerVehicle {
                         nearest = Some(BagAction::Take(bag.id));
                     }
                 }
-                nearest.map(Some).ok_or(Error::InvalidGame)
+                nearest.map(InteractionChoice::Bag).ok_or(Error::InvalidGame)
             }
-            Ok(None) if carried.carried().is_some() => Ok(Some(BagAction::PutDown)),
-            Ok(_) => Ok(None),
+            Ok(None) if carried.carried().is_some() => Ok(InteractionChoice::Bag(BagAction::PutDown)),
+            Ok(best) => Ok(InteractionChoice::Vehicle(best)),
             Err(error) => Err(error),
         }
     }

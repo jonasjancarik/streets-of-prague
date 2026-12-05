@@ -1,7 +1,7 @@
 //! Count-only admission over actual shared civilians. No ID, RNG or constructor.
 use super::*;
 #[derive(Clone,Copy,PartialEq,Eq)]
-pub(super) enum Role{Stop,BusDriver,TramDriver,TramAlighter,FireDriver,OrdinaryDriver}
+pub(super) enum Role{Stop,BusDriver,TramDriver,TramAlighter,FireDriver}
 #[derive(Clone,Copy,Default,serde::Serialize)]
 pub(super) struct Snapshot{
     spare_people:usize,protected_mounted:usize,stop_circulation:usize,bus_driver:usize,
@@ -22,7 +22,7 @@ impl NativeCrowd{
         self.shared_people.iter().flatten().any(|&(id,kind)|kind==role&&self.core.people().iter().any(|p|p.id()==id))
     }
     pub(super) fn note_shared_person(&mut self,id:CityActorId,role:Role)->Result<(),NetworkError>{
-        let at=self.shared_people.iter().position(|p|p.is_none_or(|(old,_)|!self.core.people().iter().any(|a|a.id()==old)))
+        let at=self.shared_people.iter().position(|p|p.is_none_or(|(old,_)|old==id||!self.core.people().iter().any(|a|a.id()==old)))
             .ok_or(NetworkError::Limit("shared civilian role records"))?;
         self.shared_people[at]=Some((id,role));Ok(())
     }

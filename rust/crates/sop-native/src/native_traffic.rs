@@ -2051,6 +2051,7 @@ impl NativeTraffic {
                     "body_style":p.map(|p|p.body_style),
                     "variant":p.and_then(|p|p.variant.as_ref()),
                     "supported_player_four_wheel":CityVehicle::supported_player_four_wheel(&v.car),
+                    "entry_geometry":v.car.interaction_geometry,
                 })
             })
             .collect();

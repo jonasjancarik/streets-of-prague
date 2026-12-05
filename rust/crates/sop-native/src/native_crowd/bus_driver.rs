@@ -187,12 +187,12 @@ impl NativeCrowd {
         random: &mut dyn FnMut() -> f64,
     ) -> Result<(CityActorId, bool), NetworkError> {
         let role=if self.tram_driver_reserved{super::shared_admission::Role::TramDriver}else{super::shared_admission::Role::BusDriver};
-        self.publish_driver(d,world,random,role)
+        self.publish_driver(d,world,random,Some(role))
     }
     pub(crate) fn publish_ordinary_driver(&mut self,d:&mut Driver,world:&impl Ground,random:&mut dyn FnMut()->f64)->Result<(CityActorId,bool),NetworkError>{
-        self.publish_driver(d,world,random,super::shared_admission::Role::OrdinaryDriver)
+        self.publish_driver(d,world,random,None)
     }
-    fn publish_driver(&mut self,d:&mut Driver,world:&impl Ground,random:&mut dyn FnMut()->f64,role:super::shared_admission::Role)->Result<(CityActorId,bool),NetworkError>{
+    fn publish_driver(&mut self,d:&mut Driver,world:&impl Ground,random:&mut dyn FnMut()->f64,role:Option<super::shared_admission::Role>)->Result<(CityActorId,bool),NetworkError>{
         let exit = d
             .exit
             .ok_or(NetworkError::Invalid("actual driver phase not prepared"))?;
@@ -237,7 +237,7 @@ impl NativeCrowd {
             .unwrap();
         *self.core.people_mut()[i].support_mut() = support;
         self.held[i] = false;
-        self.note_shared_person(id,role)?;self.tram_driver_reserved=false;
+        if let Some(role)=role{self.note_shared_person(id,role)?;}else{for row in &mut self.shared_people{if row.is_some_and(|(old,_)|old==id){*row=None;}}}self.tram_driver_reserved=false;
         self.driver_reserved = false;
         self.prepared = false;
         Ok((id, exit.shared))
@@ -257,6 +257,35 @@ impl NativeCrowd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ordinary_driver_reuses_source_person_once_across_picture_hold_without_a_role_bank() {
+        let f:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();
+        let mut graph=WalkGraph::default();
+        let _batch=graph.add_batch(serde_json::from_value(f["cases"][0]["definition"]["edges"].clone()).unwrap()).unwrap();
+        let ids=CityIds::new(graph.budget(),16).unwrap();
+        let mut c=NativeCrowd::new_with_capacity(&graph,ids.clone(),1,8).unwrap();
+        c.sync_graph(&graph,1).unwrap();
+        let at=graph.edges()[0].path().at(2.);
+        c.prepare_first(&graph,&Clear,[at.x,at.y],Wardrobe::default(),&mut||0.4).unwrap();
+        let original=c.admit(&Clear,&mut |_|true).unwrap().unwrap();
+        c.core.set_source_room(1).unwrap();
+        c.note_shared_person(original,super::super::shared_admission::Role::Stop).unwrap();
+        let before=ids.available();let revision=c.core.people()[0].pose_revision();
+        let car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Hatch,None).unwrap(),at.x,at.y,at.ang).unwrap();
+        let exit=DriverExit::source(&car,car.interaction_geometry.doors[0],false,&Clear).unwrap();
+        let mut d=c.reserve_ordinary_driver(&graph,1024,false,false).unwrap();
+        let (mut cursor,mut region)=(None,None);let mut draws=0;
+        assert!(!c.prepare_ordinary_driver(&mut d,&mut cursor,&mut region,exit,&graph,&Clear,Wardrobe::default(),&mut||{draws+=1;0.4},&mut |_|false).unwrap());
+        assert!(draws>0);assert_eq!(c.core.people()[0].pose_revision(),revision);
+        assert!(c.prepare_ordinary_driver(&mut d,&mut cursor,&mut region,exit,&graph,&Clear,Wardrobe::default(),&mut||panic!("held driver rerolled"),&mut |_|true).unwrap());
+        let (id,_)=c.publish_ordinary_driver(&mut d,&Clear,&mut||panic!("nonpulled driver consumes no knock draw")).unwrap();
+        assert_eq!(id,original);assert_eq!(c.core.people().len(),1);
+        assert_ne!(c.core.people()[0].pose_revision(),revision);
+        assert!(c.shared_people.iter().all(|row|row.is_none()));
+        assert_eq!(c.core.people()[0].person().time,2.);
+        assert!(c.publish_ordinary_driver(&mut d,&Clear,&mut||0.4).is_err());
+        drop(d);assert_eq!(ids.available(),before,"unused reserved ID returns on same-person publication");
+    }
     struct Clear;
     impl Ground for Clear {
         fn height(&self, _: f64, _: f64) -> f64 {

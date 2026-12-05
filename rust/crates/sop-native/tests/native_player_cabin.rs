@@ -154,6 +154,43 @@ fn owner_tick(
     player.reconcile_boarding(game, motion).unwrap()
 }
 #[test]
+fn occupied_traffic_cancel_releases_one_actual_driver_and_remounts_same_lease() {
+    use sop_core::{traffic::{Traffic,SpawnSampler,SpawnKind,SpawnOutcome},crowd::Wardrobe};
+    let f:serde_json::Value=serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+    let mut graph=sop_core::network::DriveGraph::default();
+    let _batch=graph.add_batch(serde_json::from_value(f["raws"].clone()).unwrap()).unwrap();
+    let ids=CityIds::new(graph.budget(),8).unwrap();
+    let mut traffic=Traffic::new(&graph,ids.clone(),Default::default()).unwrap();
+    let sampler=SpawnSampler::new(&graph,vec![graph.edges()[0].clone()],SpawnKind::Explicit("sedan".into())).unwrap();
+    let candidate=traffic.prepare_candidate(&graph,&sampler,&mut||0.5,&mut|_,_,_|true).unwrap().unwrap();
+    assert!(matches!(traffic.admit_vehicle(&graph,candidate,&mut |_|true,&mut||0.5,Wardrobe::default()).unwrap(),SpawnOutcome::Spawned(_)));
+    let vehicle=traffic.agents()[0].vehicle();let id=vehicle.id();
+    let mut game=Game::default();game.car.x=vehicle.car.x+100.;game.car.y=vehicle.car.y;
+    [game.walker.x,game.walker.y]=vehicle.car.interaction_vehicle().beside(vehicle.car.interaction_geometry.doors[0],0.55);
+    game.walker_support.track(&Flat,game.walker.x,game.walker.y);
+    let mut player=NativePlayerVehicle::default();player.prepare_original(&mut game,&Flat).unwrap();
+    player.preflight_ordinary_entry(&game,vehicle,&Flat,Look::SOURCE_SELF).unwrap();
+    let original=serde_json::to_value(&game.car).unwrap();let before=ids.available();
+    let mut motion=NativeMotion::new(Default::default()).unwrap();
+    let reservation=motion.reserve_city_control_slot(id).unwrap();
+    let (vehicle,driver)=traffic.detach_ordinary_driver(id).unwrap();
+    let source=serde_json::to_value(&vehicle.car).unwrap();
+    player.enter_ordinary_traffic(&mut game,reservation.attach(vehicle),&motion,&Flat,Look::SOURCE_SELF).unwrap();
+    assert_eq!(player.city_id(),Some(id));assert!(!game.driving&&game.boarding.walking());
+    assert!(traffic.agents().is_empty());assert_eq!(motion.reserved_returns(),1);
+    let mut evictions=0;game.cancel_boarding_with_driver(|pulled|{assert!(!pulled);evictions+=1;false});
+    assert_eq!(evictions,1);player.ordinary_driver_released(driver).unwrap();
+    player.reconcile_boarding(&mut game,&mut motion).unwrap();
+    assert!(player.city_id().is_none());assert_eq!(motion.reserved_returns(),0);
+    assert_eq!(motion.loose()[0].vehicle().id(),id);assert!(motion.loose()[0].vehicle().has_empty_cabin());
+    assert_eq!(serde_json::to_value(&motion.loose()[0].vehicle().car).unwrap(),source);
+    assert_eq!(serde_json::to_value(&game.car).unwrap(),original);assert_eq!(ids.available(),before);
+    player.interact_selected_cabin(&mut game,&mut motion,&Flat,Some(Key::City(id)),Look::SOURCE_SELF,&mut |_|true).unwrap();
+    for _ in 0..420{if owner_tick(&mut player,&mut game,&mut motion)==native_player_vehicle::CabinProgress::Seated(id){break}}
+    assert!(game.driving);assert_eq!(player.city_id(),Some(id));assert_eq!(ids.available(),before);
+    assert_eq!(evictions,1,"vacant remount has no second actual driver callback");
+}
+#[test]
 fn actual_shared_timed_exit_remount_and_cancel_preserve_one_body_and_return_slot() {
     timed_exit_remount_cancel(sedan());
 }

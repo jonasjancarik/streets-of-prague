@@ -428,7 +428,7 @@ pub use rental::CycleRent;
     unused_imports,
     reason = "Host adopts the source interaction path separately"
 )]
-pub use seat::{BagAction, ExitCause, MountAction, PlayerOutcome};
+pub use seat::{BagAction, InteractionChoice, ExitCause, MountAction, PlayerOutcome};
 
 #[path = "native_player_cabin.rs"]
 #[allow(
