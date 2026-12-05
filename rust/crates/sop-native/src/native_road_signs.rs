@@ -1,0 +1,505 @@
+//! One paid standing-sign page/selected-prop coordinator on the existing cache.
+use anyhow::{Context, Result, ensure};
+#[cfg(feature = "rapier-physics")]
+use sop_world::traffic_signs::post::Part;
+use sop_world::{
+    models::road_signs::{Image, Role},
+    streaming::{Cache, TemporaryCpu, TemporaryGpu, Ticket},
+    tile_job::PreparedTile,
+    traffic_signs::{Source, post::Post},
+};
+use std::{mem::size_of, sync::Arc};
+const CAP: usize = 32;
+const PAGES: usize = 51;
+const COLD: usize = 128 * 1024 * 1024;
+const FRAME_GPU: usize = 3 * 33 * 64 + 16;
+struct PageCredit {
+    ticket: Ticket,
+    _cpu: TemporaryCpu,
+}
+#[cfg(feature = "rapier-physics")]
+struct Kept {
+    post: Arc<Post>,
+    _cpu: TemporaryCpu,
+}
+#[derive(Default)]
+pub struct State {
+    epoch: u64,
+    metadata: Option<TemporaryCpu>,
+    gpu: Option<TemporaryGpu>,
+    pages: Vec<PageCredit>,
+    #[cfg(feature = "rapier-physics")]
+    kept: Vec<Kept>,
+    pub error: Option<String>,
+    pub waiting: bool,
+    uploads: u64,
+}
+fn mip(w: u32, h: u32) -> usize {
+    (0..32 - w.max(h).leading_zeros())
+        .map(|l| ((w >> l).max(1) as usize) * ((h >> l).max(1) as usize) * 4)
+        .sum()
+}
+fn art_bound(source: &Source, role: Role, ids: &[u32]) -> Result<usize> {
+    Ok(source
+        .art()
+        .image_bound(role, ids)?
+        .map_or(0, |(w, h, _)| mip(w, h)))
+}
+fn image(source: &Source, role: Role, ids: &[u32], available: usize) -> Result<Option<Image>> {
+    source.art().image(role, ids, available, &|| false)
+}
+impl State {
+    fn cpu(cache: &Cache<PreparedTile>, bytes: usize) -> Result<TemporaryCpu> {
+        cache
+            .reserve_temporary_cpu(bytes)
+            .context("traffic signs actual shared CPU prepayment")
+    }
+    fn gpu(cache: &Cache<PreparedTile>, bytes: usize) -> Result<TemporaryGpu> {
+        cache
+            .reserve_temporary_gpu(bytes)
+            .context("traffic signs current/candidate/Queue shared GPU prepayment")
+    }
+    fn finish_gpu(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        candidate: &mut TemporaryGpu,
+        renderer: &sop_render::Renderer,
+    ) -> Result<()> {
+        let retained = usize::try_from(renderer.road_signs_gpu_bytes())?
+            .checked_add(2 * 33 * 64)
+            .context("sign uniform Queue bound")?;
+        if self.gpu.is_none() {
+            self.gpu = Some(Self::gpu(cache, 0)?);
+        }
+        self.gpu
+            .as_mut()
+            .unwrap()
+            .prepare_transfer(candidate, retained)?
+            .publish();
+        Ok(())
+    }
+    pub fn status(
+        &self,
+        cache: &Cache<PreparedTile>,
+        renderer: Option<&sop_render::Renderer>,
+    ) -> serde_json::Value {
+        serde_json::json!({"waiting":self.waiting,"error":self.error,"uploads":self.uploads,"cpu_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes)+self.pages.iter().map(|p|p._cpu.bytes()).sum::<usize>(),"gpu_bytes":self.gpu.as_ref().map_or(0,TemporaryGpu::bytes),"renderer":renderer.and_then(|r|r.road_signs_status()),"tiles":cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"requested":p.world.traffic_signs_requested,"ready":p.world.traffic_signs.get().is_some(),"error":p.world.traffic_signs_error.get(),"source":p.world.traffic_signs.get().map(|s|s.counts)}))).collect::<Vec<_>>()})
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Same page/cache/Scene and renderer transaction with explicit Source epoch and view"
+    )]
+    pub fn update(
+        &mut self,
+        epoch: u64,
+        cache: &Cache<PreparedTile>,
+        renderer: &mut sop_render::Renderer,
+        runtime: &tokio::runtime::Runtime,
+        physics: &mut crate::native_physics_main::State,
+        walker: Option<[f64; 2]>,
+        street: bool,
+    ) -> Result<bool> {
+        if self.epoch != epoch {
+            #[cfg(feature = "rapier-physics")]
+            self.kept.clear();
+            // Same Cache keeps its current GPU/metadata credit across semantic resets.
+            // Only the Source post state restarts; GPU recovery keeps the epoch.
+            for resident in cache.residents() {
+                if let Some(tile) = &resident.payload
+                    && let Some(signs) = tile.world.traffic_signs.get()
+                {
+                    signs.occupancy.reset_scene();
+                }
+            }
+            self.epoch = epoch;
+        }
+        if self.metadata.is_none() {
+            let bytes = sop_render::road_signs::CPU_BYTES
+                + PAGES * 2 * size_of::<PageCredit>()
+                + CAP
+                    * (4 * size_of::<Arc<Post>>()
+                        + 4 * size_of::<sop_render::road_signs::PostPose>()
+                        + 256)
+                + 32 * 1024;
+            self.metadata = Some(Self::cpu(cache, bytes)?);
+            self.pages.try_reserve_exact(PAGES)?;
+            #[cfg(feature = "rapier-physics")]
+            self.kept.try_reserve_exact(CAP)?;
+        }
+        if renderer.road_signs_status().is_none() {
+            let _cold = Self::cpu(cache, 2 * 1024 * 1024)?;
+            let mut candidate = Self::gpu(cache, FRAME_GPU)?;
+            runtime.block_on(renderer.prepare_road_signs())?;
+            self.finish_gpu(cache, &mut candidate, renderer)?;
+        }
+        let mut tickets = [None; PAGES];
+        let mut len = 0;
+        for resident in cache.residents() {
+            if let Some(tile) = &resident.payload
+                && tile.world.traffic_signs_requested
+            {
+                ensure!(len < PAGES, "sign exact current Source page envelope");
+                tickets[len] = Some(resident.ticket);
+                len += 1;
+            }
+        }
+        let mut live = Vec::new();
+        live.try_reserve_exact(PAGES)?;
+        live.extend(tickets[..len].iter().flatten().copied());
+        renderer.retire_road_sign_pages(&live);
+        self.pages.retain(|p| live.contains(&p.ticket));
+        for ticket in live {
+            let tile = cache
+                .resident(ticket.tile)
+                .filter(|r| r.ticket == ticket)
+                .and_then(|r| r.payload.as_ref())
+                .context("sign current Source page retired")?;
+            if let Some(error) = tile.world.traffic_signs_error.get() {
+                anyhow::bail!("required Source signs: {error}");
+            }
+            let p = tile
+                .world
+                .traffic_signs
+                .get()
+                .context("requested Source sign page not prepared")?;
+            if renderer.road_signs_current(ticket, p) {
+                continue;
+            }
+            let source = p.source().context("sign source map retired")?;
+            let need_base = !renderer.road_sign_art_current(p.source_digest, &[]);
+            let need_dir = !p.direction_ids().is_empty()
+                && !renderer.road_sign_art_current(p.source_digest, p.direction_ids());
+            let geometry = p
+                .counts
+                .vertices
+                .checked_mul(size_of::<sop_world::Vertex>())
+                .context("sign picture bound")?;
+            let tables = [p.traffic(), p.directions()]
+                .into_iter()
+                .flatten()
+                .map(|m| m.ranges().len() * size_of::<std::ops::Range<u32>>())
+                .sum::<usize>()
+                + 2 * CAP * 4
+                + p.direction_ids().len() * 4
+                + 512;
+            let cold = geometry
+                .checked_add(3 * 32 * 1024 * 1024 + tables * 2 + 1024 * 1024)
+                .context("sign cold page bytes")?;
+            ensure!(cold <= COLD, "sign existing bounded upload phase");
+            let _cold = Self::cpu(cache, cold)?;
+            let page_credit = Self::cpu(cache, tables)?;
+            let atlas = (if need_base {
+                art_bound(&source, Role::Base, &[])? + art_bound(&source, Role::Emissive, &[])?
+            } else {
+                0
+            }) + (if need_dir {
+                art_bound(&source, Role::Direction, p.direction_ids())? + 4
+            } else {
+                0
+            });
+            let mut candidate = Self::gpu(cache, 2 * (atlas + geometry))?;
+            let base = if need_base {
+                image(&source, Role::Base, &[], cold)?
+            } else {
+                None
+            };
+            let emissive = if need_base {
+                image(
+                    &source,
+                    Role::Emissive,
+                    &[],
+                    cold - base.as_ref().map_or(0, Image::retained_bytes),
+                )?
+            } else {
+                None
+            };
+            let direction = if need_dir {
+                image(
+                    &source,
+                    Role::Direction,
+                    p.direction_ids(),
+                    cold - base.as_ref().map_or(0, Image::retained_bytes)
+                        - emissive.as_ref().map_or(0, Image::retained_bytes),
+                )?
+            } else {
+                None
+            };
+            let page = runtime.block_on(renderer.prepare_road_sign_page(
+                ticket,
+                p,
+                base.as_ref(),
+                emissive.as_ref(),
+                direction.as_ref(),
+            ))?;
+            renderer.install_road_sign_page(page)?;
+            self.finish_gpu(cache, &mut candidate, renderer)?;
+            self.pages.push(PageCredit {
+                ticket,
+                _cpu: page_credit,
+            });
+            self.uploads += 1;
+            self.waiting = true;
+            return Ok(false);
+        }
+        #[cfg(feature = "rapier-physics")]
+        if physics.sign_posts_requested()
+            && !self.update_props(epoch, cache, renderer, runtime, physics, walker, street)?
+        {
+            self.waiting = true;
+            return Ok(false);
+        }
+        #[cfg(not(feature = "rapier-physics"))]
+        let _ = (physics, walker);
+        #[cfg(feature = "rapier-physics")]
+        if !physics.sign_posts_requested() {
+            renderer.update_road_sign_poses(street, &[])?;
+        }
+        #[cfg(not(feature = "rapier-physics"))]
+        renderer.update_road_sign_poses(street, &[])?;
+        self.waiting = false;
+        self.error = None;
+        Ok(true)
+    }
+    #[cfg(feature = "rapier-physics")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Borrowed existing Scene, cache and selected same-body draw transaction"
+    )]
+    fn update_props(
+        &mut self,
+        epoch: u64,
+        cache: &Cache<PreparedTile>,
+        renderer: &mut sop_render::Renderer,
+        runtime: &tokio::runtime::Runtime,
+        physics: &mut crate::native_physics_main::State,
+        walker: Option<[f64; 2]>,
+        street: bool,
+    ) -> Result<bool> {
+        use crate::native_physics::sign_posts::LiveSource;
+        physics.plan_lamp_post_sources(epoch)?;
+        let mut wanted = Vec::new();
+        wanted.try_reserve_exact(CAP)?;
+        let mut additions = Vec::new();
+        additions.try_reserve_exact(CAP)?;
+        for k in &self.kept {
+            let state = physics
+                .sign_post_state(epoch, &k.post)?
+                .context("sign retained same body authority absent")?;
+            if state.0
+                || k.post
+                    .legs()
+                    .iter()
+                    .any(|p| physics.sign_post_interested(*p))
+                || !physics.can_retire_sign_post(epoch, &k.post, walker)?
+            {
+                wanted.push(k.post.clone());
+            }
+        }
+        for ticket in physics.bench_tickets() {
+            let tile = cache
+                .resident(ticket.tile)
+                .filter(|r| r.ticket == ticket)
+                .and_then(|r| r.payload.as_ref())
+                .context("sign installed actual World retired")?;
+            let Some(p) = tile.world.traffic_signs.get() else {
+                continue;
+            };
+            ensure!(
+                renderer.road_signs_current(ticket, p),
+                "sign standing Source geometry upload pending"
+            );
+            let parts = p
+                .worker()
+                .groups
+                .iter()
+                .enumerate()
+                .map(|(i, _)| Part::Knock(i as u32))
+                .chain(
+                    p.worker()
+                        .directions
+                        .bodies
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, b)| b.gantry.is_some())
+                        .map(|(i, _)| Part::FixedGantry(i as u32)),
+                );
+            for part in parts {
+                let old = wanted
+                    .iter()
+                    .position(|k| k.key().ticket.tile == ticket.tile && k.key().part == part);
+                let (legs, n) = Post::selected_legs(p, part)?;
+                if old.is_none() && !legs[..n].iter().any(|v| physics.sign_post_interested(*v)) {
+                    continue;
+                }
+                if old
+                    .is_some_and(|i| wanted[i].key().ticket == ticket && wanted[i].owns_receipt(p))
+                {
+                    continue;
+                }
+                ensure!(
+                    old.is_some() || wanted.len() < physics.sign_post_capacity(),
+                    "complete Source sign/gantry union exceeds shared32 props"
+                );
+                let charge =
+                    Self::cpu(cache, Post::reservation_bytes(p, part)? + size_of::<Kept>())?;
+                let post = Post::prepare(
+                    ticket,
+                    &tile.world,
+                    p,
+                    tile.source_digest,
+                    part,
+                    charge.bytes() - size_of::<Kept>(),
+                )?;
+                if let Some(i) = old {
+                    ensure!(
+                        wanted[i].same_actor(&post),
+                        "sign current replacement differs from retained authority"
+                    );
+                    wanted[i] = post.clone();
+                } else {
+                    wanted.push(post.clone());
+                }
+                additions.push(Kept { post, _cpu: charge });
+            }
+        }
+        ensure!(
+            wanted.len() <= physics.sign_post_capacity(),
+            "complete sign Source retained/selected union exceeds shared32 props"
+        );
+        // Retained rigid parts keep only their exact art recipe, never a birth World.
+        for post in &wanted {
+            let ids = if post.mesh() == 0 {
+                &[][..]
+            } else {
+                post.direction_ids()
+            };
+            if renderer.road_sign_art_current(post.key().source, ids) {
+                continue;
+            }
+            let source = post
+                .source()
+                .context("retained sign original Source art owner retired")?;
+            let role = if ids.is_empty() {
+                Role::Base
+            } else {
+                Role::Direction
+            };
+            let bound = art_bound(&source, role, ids)?
+                + if ids.is_empty() {
+                    art_bound(&source, Role::Emissive, &[])?
+                } else {
+                    4
+                };
+            let _cpu = Self::cpu(cache, 2 * 32 * 1024 * 1024)?;
+            let mut candidate = Self::gpu(cache, 2 * bound)?;
+            let base = image(&source, role, ids, 64 * 1024 * 1024)?
+                .context("retained Source sign art absent")?;
+            let emit = if ids.is_empty() {
+                image(
+                    &source,
+                    Role::Emissive,
+                    &[],
+                    64 * 1024 * 1024 - base.retained_bytes(),
+                )?
+            } else {
+                None
+            };
+            runtime.block_on(renderer.prepare_retained_sign_art(
+                post.key().source,
+                ids,
+                &base,
+                emit.as_ref(),
+            ))?;
+            self.finish_gpu(cache, &mut candidate, renderer)?;
+        }
+        let changed = physics.sign_post_transaction_needed(&wanted);
+        let scratch = if changed {
+            Some(Self::cpu(cache, physics.sign_post_construction_bytes())?)
+        } else {
+            None
+        };
+        let bytes = wanted
+            .iter()
+            .map(|p| std::mem::size_of_val(p.vertices()))
+            .sum::<usize>();
+        let picture_changed = !renderer.road_signs_actors_current(&wanted);
+        let mut candidate = Self::gpu(cache, if picture_changed { 2 * bytes } else { 0 })?;
+        let mut sources = Vec::new();
+        sources.try_reserve_exact(CAP)?;
+        for p in &wanted {
+            if let Some(tile) = cache
+                .resident(p.key().ticket.tile)
+                .filter(|r| r.ticket == p.key().ticket)
+                .and_then(|r| r.payload.as_ref())
+                && p.owns_world(&tile.world)
+            {
+                sources.push(LiveSource {
+                    ticket: p.key().ticket,
+                    world: &tile.world,
+                    descriptor: p,
+                });
+            }
+        }
+        if !renderer.road_signs_actors_current(&wanted) {
+            let frame = runtime.block_on(renderer.prepare_road_sign_actors(&wanted))?;
+            if !physics.publish_sign_posts(
+                epoch,
+                &sources,
+                &wanted,
+                walker,
+                cache,
+                scratch.as_ref(),
+                || frame.publish(),
+            )? {
+                return Ok(false);
+            }
+        } else {
+            if !physics.publish_sign_posts(
+                epoch,
+                &sources,
+                &wanted,
+                walker,
+                cache,
+                scratch.as_ref(),
+                || {},
+            )? {
+                return Ok(false);
+            }
+        }
+        if picture_changed {
+            self.finish_gpu(cache, &mut candidate, renderer)?;
+        }
+        self.kept
+            .retain(|k| wanted.iter().any(|p| Arc::ptr_eq(p, &k.post)));
+        self.kept.extend(additions);
+        let mut poses = Vec::new();
+        poses.try_reserve_exact(CAP)?;
+        for p in &wanted {
+            let (down, matrix, _) = physics
+                .sign_post_state(epoch, p)?
+                .context("sign actual published authority absent")?;
+            poses.push((p.clone(), down, matrix));
+        }
+        renderer.update_road_sign_poses(street, &poses)?;
+        Ok(true)
+    }
+}
+
+impl crate::App {
+    pub(super) fn road_signs_packet(
+        &self,
+        packet: sop_render::source_scene::SourceFramePacket,
+    ) -> Result<sop_render::source_scene::SourceFramePacket> {
+        let enabled = self.streaming.as_ref().is_some_and(|s| s.signs_requested());
+        if enabled {
+            ensure!(
+                self.gpu
+                    .as_ref()
+                    .and_then(|g| g.renderer.road_signs_status())
+                    .is_some_and(|s| s.ready),
+                "Source standing sign packet is not prepared"
+            );
+        }
+        Ok(packet.with_standing_signs(enabled))
+    }
+}

@@ -96,7 +96,7 @@ impl Scene {
             knocks: Vec::with_capacity(limits.props),
             board_events: Default::default(),
             pole_events: Default::default(),
-            lamp_events: Default::default(),
+            lamp_events: Default::default(),sign_events:Default::default(),
             shelter_events: Default::default(),
             steps: 0,
             fault: false,

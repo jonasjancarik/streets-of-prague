@@ -46,7 +46,7 @@ pub struct Section {
     pub category: String,
     pub polys: Vec<Vec<Vec<Point2>>>,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Flags {
     pub no_signs: bool,
     pub no_parking_signs: bool,
@@ -264,6 +264,8 @@ fn copy_catalogue(c: &Catalogue, b: &mut Budget) -> Result<Catalogue> {
     })
 }
 impl CatalogueOwner {
+    pub(crate) fn retained_capacity_bytes(names:usize,text:usize)->usize{size_of::<CatalogueVersion>()+2*size_of::<usize>()+names*size_of::<String>()+text+size_of::<()> ()+2*size_of::<usize>()}
+
     pub fn new(asset: Arc<Asset>, limits: ParkingLimits) -> Result<Self> {
         let mut b = budget(limits)?;
         b.bytes(

@@ -13,6 +13,8 @@ pub mod physics_budget;
 mod r1_facades;
 
 pub struct TileBytes {
+    signs:Option<Result<crate::traffic_signs::inputs::Inputs,String>>,
+    signs_flags:crate::sign_placement::parking::Flags,
     landmarks:Option<crate::landmarks::Inputs>,
     source_ground_requested:bool,
     ground_spacing:Option<crate::ground_quality::Spacing>,
@@ -150,7 +152,7 @@ impl TileBytes {
     }
     /// Actual owned input buffers at the host's cold landmark IO boundary.
     /// The caller still owns one Source-worker permit across this await.
-    pub fn landmark_input_bytes(&self)->Result<usize>{checked_bytes([std::mem::size_of::<Self>(),self.metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facades.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,Vec::capacity)),self.facade_index.as_ref().map_or(0,Vec::capacity),self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,|p|p.bytes)),self.relief_input_bytes(),self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::held_bytes)])}
+    pub fn landmark_input_bytes(&self)->Result<usize>{checked_bytes([std::mem::size_of::<Self>(),self.metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facades.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,Vec::capacity)),self.facade_index.as_ref().map_or(0,Vec::capacity),self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,|p|p.bytes)),self.relief_input_bytes(),self.signs.as_ref().map_or(0,|s|s.as_ref().map_or_else(|e|e.capacity(),|s|s.retained_bytes())),self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::held_bytes)])}
     fn relief_input_bytes(&self)->usize{self.relief_inputs.as_ref().map_or(0,|r|r.as_ref().map_or_else(String::capacity,|i|i.bytes))}
     /// Request the Source ground relief/sky view. Unrequested keeps the old path.
     pub fn with_ground_relief_request(mut self,request:crate::ground_relief::Request)->Self{self.ground_relief_request=request;self}
@@ -180,6 +182,16 @@ impl TileBytes {
             "plain worker cannot prepare offline facade buffers"
         );
         Ok(())
+    }
+    /// Same paid Source worker and full original neighbour DTOs as parking.
+    /// A requested failure remains explicit and cannot certify absent signs.
+    pub async fn fetch_traffic_signs(&mut self,assets:&impl AssetSource,index:&Arc<MapIndex>,sources:&crate::tile_sources::TileSources,flags:crate::sign_placement::parking::Flags,cancel:&impl Fn()->bool)->Result<()> {
+        ensure!(self.signs.is_none(),"sign inputs already requested");self.signs_flags=flags;
+        ensure!(sources.traffic_signs_known(),"sign Source asset status is unknown");
+        if sources.traffic_sign_source().is_none(){return Ok(());}
+        self.source_ground_requested=true;
+        let input=async {let raw=unpack(&self.metadata)?;let used=!flags.no_signs&&!flags.no_parking_signs&&crate::parking_inputs::Receipt::prepare_metadata(index.clone(),self.id,&raw)?.inputs().sections.as_ref().is_some_and(|s|!s.is_empty());crate::traffic_signs::inputs::Inputs::fetch(assets,index,self.id,&raw,used,crate::traffic_signs::inputs::FETCH_BYTES,cancel).await}.await;
+        self.signs=Some(input.map_err(|e|format!("{e:#}")));Ok(())
     }
     pub async fn fetch_shell(&mut self,source:&impl AssetSource,index:&Arc<MapIndex>,request:crate::building_shell::Request){
         self.shell_requested=request==crate::building_shell::Request::Requested;
@@ -261,6 +273,7 @@ impl TileBytes {
         let declared=declared_passages.get("passages").and_then(serde_json::Value::as_array).map_or(0,Vec::len);
         let passages=crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared);
         Ok(Self {
+            signs:None,signs_flags:Default::default(),
             ground_spacing:Default::default(),
             landmarks:None,
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
@@ -483,9 +496,10 @@ impl TileBytes {
             .checked_mul(16)
             .context("metadata budget overflow")?;
         let coverage_bytes=checked_bytes(coverage.iter().map(crate::native_wires::Coverage::temporary_bytes))?;
+        let sign_neighbor_bytes=self.signs.as_ref().map_or(0,|s|s.as_ref().map_or_else(|e|e.capacity(),|s|s.retained_bytes()));
         let shell_input_bytes=self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes));
         let relief_input_bytes=self.relief_input_bytes();
-        metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),shell_input_bytes,relief_input_bytes])?;
+        metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),shell_input_bytes,relief_input_bytes,sign_neighbor_bytes])?;
         let mut tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
         let hides=sources.as_deref().map(|s|s.shelter_hides(self.id).map(|v|v.collect::<Vec<_>>())).transpose()?.unwrap_or_default();
         let shelter_inputs=crate::stop_shelters::Inputs::decode(&index,self.id,&decoded_metadata,&hides,sources.as_ref().is_some_and(|s|s.shelter_porch(self.id)),crate::stop_shelters::PREPARATION_BYTES)?.source_digest(source_digest);
@@ -699,7 +713,7 @@ impl TileBytes {
             let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
             roofs = crate::roof_surface::RoofSurface::ipr_filtered(&ipr, &bytes,&landmarks.parents())?;
             building_triangles = ipr.vertices.len() / 3;
-            if capture_physics || self.shell_requested || self.passages.prepared.is_some() || landmarks.attempted {
+            if capture_physics || self.shell_requested || self.signs.is_some() || self.passages.prepared.is_some() || landmarks.attempted {
                 // Keep the genuine raw IPR and coarse render input until ALL
                 // source capture/clip scratch is gone. No facade copies yet.
                 captured_ipr = Some(Arc::new(bytes));
@@ -768,6 +782,7 @@ impl TileBytes {
         let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([physics_budget::CAPTURE_BYTES,self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
+            source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),
             ground_spacing:self.ground_spacing,
             marking_sources:sources.clone(),
             markings_requested:self.land_use_request==crate::land_use::Request::Requested,
@@ -937,6 +952,12 @@ impl TileBytes {
             ensure!(checked_bytes([live,p.render_preparation_bound(&world.mesh)?])?<=worker_bytes,"passage same actual worker envelope");
             p.apply_render(&mut world.mesh,passage_start.context("passage original IPR append location")?).context("Source passage coherent visual publication")?;
         }
+        let sign_walls=if self.signs.is_some(){
+            let live=checked_bytes([metadata_budget,world.retained_bytes()?,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),captured_ipr.as_ref().map_or(0,|b|b.capacity()),self.signs.as_ref().and_then(|s|s.as_ref().ok()).map_or(0,|s|s.retained_bytes()),64*1024])?;
+            Some(crate::traffic_signs::walls::Input::prepare(&world,captured_ipr.as_ref().map(|b|b.as_slice()),worker_bytes.checked_sub(live).context("sign same paid wall phase")?,&cancelled).map_err(|e|format!("{e:#}")))
+        }else{None};
+        let sign_input_bytes=checked_bytes([self.signs.as_ref().map_or(0,|s|s.as_ref().map_or_else(|e|e.capacity(),|s|s.retained_bytes())),sign_walls.as_ref().map_or(0,|s|s.as_ref().map_or_else(|e|e.capacity(),|s|s.retained_bytes()))])?;
+        metadata_budget=checked_bytes([metadata_budget,sign_input_bytes.checked_sub(sign_neighbor_bytes).context("sign wall-only additional ownership")?])?;
         drop(captured_ipr);
         if let Some(start)=landmark_start{
             let live=checked_bytes([world.retained_bytes()?,metadata_budget,shell_context_bytes,navigation_bytes,parking_bytes,sound_bytes,
@@ -1057,8 +1078,26 @@ impl TileBytes {
         }else{None};
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,chimney_smoke.as_ref().map_or(0,|p|p.retained_bytes())])?;
         ensure!(!cancelled(),"tile preparation cancelled");
-        let world_pin = WorldPin::prepare(&world, decoded_metadata.len())?;
+        world.traffic_signs_requested=self.signs.is_some();
         let world = Arc::new(world);
+        if let Some(input)=self.signs.take(){
+            let result=(||->Result<_>{
+                let input=input.map_err(|e|anyhow::anyhow!("{e}"))?;
+                let walls=sign_walls.as_ref().context("sign original wall stage absent")?.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
+                let available=worker_bytes.checked_sub(checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),64*1024])?).context("sign actual same worker remaining geometry phase")?.min(crate::traffic_signs::PREPARATION_BYTES);
+                let parking=parking.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
+                let used=!self.signs_flags.no_signs&&!self.signs_flags.no_parking_signs&&parking.inputs().sections.as_ref().is_some_and(|s|!s.is_empty());
+                let topology=input.topology(&world.index,available,used)?;
+                let held=topology.graph.budget().usage().bytes+std::mem::size_of_val(&topology);
+                let sources=sources.as_ref().context("sign actual Source context absent")?;
+                let source=sources.traffic_sign_source().context("sign requested actual Source asset absent")?;
+                source.prepare(crate::traffic_signs::TileInput{world:&world,graph:&topology.graph,batch:&topology.batch,parking,walls,flags:self.signs_flags,available:available.checked_sub(held).context("sign graph/wall overlap")?,cancel:&cancelled},sources)
+            })();
+            match result{Ok(p)=>{ensure!(world.traffic_signs.set(p).is_ok(),"sign World already published");},Err(e)=>{let _=world.traffic_signs_error.set(format!("{e:#}"));}}
+        }
+        drop(sign_walls);
+        let cpu_budget_bytes=cpu_budget_bytes.checked_sub(sign_input_bytes).context("sign retired input accounting")?.checked_add(world.traffic_signs.get().map_or_else(||world.traffic_signs_error.get().map_or(0,String::capacity),|s|s.retained_bytes())).context("sign output accounting")?;
+        let world_pin = WorldPin::prepare(&world, decoded_metadata.len())?;
         let physics = match capture {
             Ok(Some(c)) => c
                 .finish(world.clone())
