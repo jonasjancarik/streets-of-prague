@@ -43,7 +43,7 @@ impl App {
             self.progress.weather.conditions(),
             self.weather.borrow().time,
             self.render_detail(), // Source furnitureCamera(fromStreet), including tilted Photo.
-            self.render_detail(),
+            self.render_detail()&&self.graphics_settings.ground().street_detail,
         )?;
         Ok(packet.with_mapped_fences(input))
     }
@@ -97,6 +97,6 @@ impl App {
             }
         }
         let layers=self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref().map(|p|{let bank=p.mapped_fences.as_ref().ok().and_then(|p|p.as_deref());serde_json::json!({"ticket":r.ticket,"source_digest":p.source_digest,"request":p.world.mapped_fences_request,"ready":bank.is_some(),"error":p.mapped_fences.as_ref().err(),"stats":bank.map(|p|p.stats),"cpu_bytes":bank.map_or(0,|p|p.retained_bytes()),"page_cpu_reservation":bank.map_or(0,|p|p.page_cpu_bytes()),"gpu_bytes":bank.map_or(0,|p|p.gpu_bytes())})})).collect::<Vec<_>>());
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.mapped_fences_ready()),"error":self.gpu.as_ref().and_then(|g|g.mapped_fences_error.as_deref()),"cpu_bytes":self.mapped_fences_source.as_ref().map_or(0,|s|s.retained_bytes()),"texture_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_fence_texture_bytes()),"parts":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_fence_parts()),"street":self.render_detail(),"detail":self.render_detail(),"life_size":self.render_life_size(),"layers":layers,"nearest":nearest,"source_breakable_registry":false,"native_known_static":true,"rapier_barriers":"existing_source_IR"})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.mapped_fences_ready()),"error":self.gpu.as_ref().and_then(|g|g.mapped_fences_error.as_deref()),"cpu_bytes":self.mapped_fences_source.as_ref().map_or(0,|s|s.retained_bytes()),"texture_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_fence_texture_bytes()),"parts":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_fence_parts()),"street":self.render_detail(),"detail":self.render_detail()&&self.graphics_settings.ground().street_detail,"life_size":self.render_life_size(),"layers":layers,"nearest":nearest,"source_breakable_registry":false,"native_known_static":true,"rapier_barriers":"existing_source_IR"})
     }
 }

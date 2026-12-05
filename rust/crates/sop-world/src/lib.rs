@@ -84,6 +84,7 @@ pub mod timetables;
 pub mod tin;
 pub mod tram_wires;
 pub mod tree_instances;
+pub mod street_vegetation;
 pub mod standing_trees;
 pub mod land_use;
 pub mod tree_land;
