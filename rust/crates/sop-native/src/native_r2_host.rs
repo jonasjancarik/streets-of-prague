@@ -743,6 +743,7 @@ impl App {
         let owned_id=self.player_vehicle.city_id();
         let owned=owned_id.and_then(|id|self.player_vehicle.body(&self.game,Key::City(id)));
         let me=self.player_air.current().map_or([self.game.walker.x,self.game.walker.y],|(_,s)|s.point);
+        let rail_at=self.player_air.effects.as_ref().map(|c|c.me).or_else(||self.player_air.current().map(|(_,s)|s.point)).unwrap_or(if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]});
         let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,physics:&State|->Result<bool>{
             let height=support.height;
             if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_reachable(c,s.height,car,height))
@@ -765,6 +766,11 @@ impl App {
                 let c=glam::DVec3::new(car.x,height.unwrap_or(a.y),-car.y);let t=if delta.length_squared()>0.{((c-a).dot(delta)/delta.length_squared()).clamp(0.,1.)}else{0.};
                 if c.distance_squared(a+delta*t)<=crate::native_physics::driver::contact_radius(car).powi(2){return Ok(true);}
             }
+            if self.tram_service.owner.as_ref().is_some_and(|t|t.parked_contact_relevant(car,height,rail_at)){return Ok(true);}
+            if self.funicular.contact_frame().is_some_and(|f|f.bodies.into_iter().flatten().any(|b|{
+                let radius=crate::native_physics::driver::contact_radius(car)+b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05;
+                !sop_core::driving::body_contact::apart(height,Some(b.height))&&(car.x-b.point[0]).hypot(car.y-b.point[1])<=radius
+            })){return Ok(true);}
             physics.r2_parked_prop_relevant(u64::from(self.scene_epoch),car,height)
         };
         // A taken car loses its Source tileCars association only at takeSeat;

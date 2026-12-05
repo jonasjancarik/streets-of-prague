@@ -29,6 +29,20 @@ pub(crate) struct Registry {
     // Drop actual cars/recipe buffers before returning their retained credits.
     _memory:Arc<TemporaryCpu>,
 }
+impl crate::native_motion::RestingBodies for Registry {
+    fn resting_body(&self,id:CityActorId)->Result<Option<crate::native_motion::Body<'_>>,crate::native_motion::Error>{
+        if !self.ids.contains(id)||!self.ids.is_live(id){return Ok(None);}
+        for home in &self.homes {
+            let row=home.bank.as_ref().ok_or(crate::native_motion::Error::Provider)?.logical_row(id).map_err(|_|crate::native_motion::Error::Provider)?;
+            if let Some(row)=row {
+                let entry=home.cars.get(row).ok_or(crate::native_motion::Error::Provider)?;
+                let owner=entry.owner.as_ref().filter(|p|p.id()==id).ok_or(crate::native_motion::Error::Provider)?;
+                return Ok(Some(crate::native_motion::Body{car:owner.car(),support:owner.support(),held:false,transform:Some(entry.pose)}));
+            }
+        }
+        Ok(None)
+    }
+}
 impl Registry {
     pub fn header_bytes(homes:usize,cars:usize)->Result<usize>{
         sop_world::streaming::checked_bytes([size_of::<Self>(),homes*(size_of::<Home>()+size_of::<(Vec<Entry>,Builder)>()),cars*size_of::<Entry>(),1024*size_of::<Promotion>(),size_of::<TemporaryCpu>()+4*size_of::<usize>()])
