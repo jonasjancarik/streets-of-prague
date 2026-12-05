@@ -1,64 +1,9 @@
 //! Ordinary Source E: one actual Traffic lease through the existing GetIn owner.
 use crate::*;
 use anyhow::ensure;
-use sop_core::{
-    city_identity::CityActorId,
-    network::{GraphBudget, GraphMemory},
-};
-struct Pending {
-    epoch: u32,
-    id: CityActorId,
-    authority: Option<sop_core::traffic::OrdinaryDriver>,
-    driver: native_crowd::Driver,
-    cursor: Option<sop_core::crowd::SpawnAtCursor>,
-    region: Option<[[f64; 2]; 2]>,
-    exit: Option<native_crowd::DriverExit>,
-    anchor: Option<[f64; 3]>,
-    cancel: bool,
-    _memory: GraphMemory,
-}
-#[derive(Default)]
-pub(crate) struct State {
-    pending: Option<Box<Pending>>,
-    last_car: Option<CityActorId>,
-    pub(super) last_driver: Option<CityActorId>,
-    takeovers: u64,
-    evictions: u64,
-    cancellations: u64,
-}
-impl State {
-    pub(crate) fn active(&self) -> bool {
-        self.pending.is_some()
-    }
-    pub(crate) fn preparing(&self) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.anchor.is_some())
-    }
-    pub(crate) fn request_cancel(&mut self) {
-        if let Some(p) = &mut self.pending {
-            p.cancel = true;
-        }
-    }
-    pub(crate) fn cancelling(&self) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.cancel)
-    }
-    pub(crate) fn support_region(&self) -> Option<[[f64; 2]; 2]> {
-        self.pending.as_ref().and_then(|p| p.region)
-    }
-    pub(crate) fn driver(&mut self) -> Option<&mut native_crowd::Driver> {
-        self.pending.as_mut().map(|p| &mut p.driver)
-    }
-    pub(crate) fn reserve(budget: &GraphBudget) -> Result<GraphMemory> {
-        Ok(budget.reserve_memory(Self::reservation_bytes())?)
-    }
-    const fn reservation_bytes() -> usize {
-        std::mem::size_of::<Self>()
-            + std::mem::size_of::<Pending>()
-            + 2 * std::mem::size_of::<usize>()
-    }
-    pub(crate) fn status(&self) -> serde_json::Value {
-        serde_json::json!({"record_capacity_bytes":Self::reservation_bytes(),"pending":self.pending.as_ref().map(|p|serde_json::json!({"epoch":p.epoch,"car":p.id,"support":p.region,"birth_started":p.anchor.is_some(),"cancel":p.cancel,"cursor_work":p.cursor.as_ref().map(|c|c.work()),"graph_bytes":p._memory.bytes()})),"last_car":self.last_car,"last_driver":self.last_driver,"takeovers":self.takeovers,"evictions":self.evictions,"cancellations":self.cancellations})
-    }
-}
+#[cfg(test)]
+use sop_core::network::GraphBudget;
+pub(crate) use crate::native_traffic_take::{Pending,State};
 
 impl App {
     /// Receives the SAME unfiltered nearest-car result that the generic E path
@@ -254,127 +199,18 @@ impl App {
         Ok(true)
     }
     pub(crate) fn prepare_ordinary_eviction(&mut self, dt: f64, cancel: bool) -> Result<bool> {
-        let p = self
-            .traffic_take
-            .pending
-            .as_mut()
-            .context("actual ordinary driver owner")?;
-        ensure!(
-            p.epoch == self.scene_epoch && self.player_vehicle.city_id() == Some(p.id),
-            "ordinary eviction full owner changed"
-        );
-        p.cancel |= cancel;
-        let pulled = if let Some(exit) = p.exit {
-            Some(exit.pulled)
-        } else if p.cancel {
-            Some(false)
-        } else {
-            self.game
-                .boarding
-                .eviction_due(&self.game.car, &self.game.walker, dt)
-        };
-        let Some(pulled) = pulled else {
-            return Ok(true);
-        };
-        let anchor = [self.game.car.x, self.game.car.y, self.game.car.h];
-        if let Some(old) = p.anchor {
-            ensure!(
-                old == anchor,
-                "ordinary Source exit pose changed during readiness hold"
-            );
-        } else {
-            p.anchor = Some(anchor);
-        }
-        let world = GroundView::new(
-            &self
-                .mvp
-                .as_ref()
-                .context("actual ordinary driver World")?
-                .world,
-            self.streaming.as_ref(),
-        );
-        if p.exit.is_none() {
-            let door = self
-                .game
-                .boarding
-                .play
-                .context("actual ordinary GetIn phase absent")?
-                .door();
-            match native_crowd::DriverExit::source_ready(&self.game.car, door, pulled, &world)? {
-                native_crowd::DriverPlacement::Ready(exit) => p.exit = Some(exit),
-                native_crowd::DriverPlacement::Support(at) => {
-                    p.region = Some([[at[0] - 8., at[1] - 8.], [at[0] + 8., at[1] + 8.]]);
-                    return Ok(false);
-                }
-            }
-        }
-        let stream = self
-            .streaming
-            .as_ref()
-            .context("actual ordinary walk owner")?;
-        let season = sop_core::season::Season::at(self.progress.season_day)
-            .context("actual ordinary driver season")?;
-        let wardrobe = sop_core::crowd::Wardrobe {
-            cold: season.cold,
-            warm: season.shares()[1],
-        };
-        let figure_ready = self
-            .gpu
-            .as_ref()
-            .is_some_and(|g| g.renderer.simple_people_ready());
-        let model = self.mvp.as_ref().map(|m| &m.avatar);
-        let people = &self.people_visuals;
-        let cycles = &self.cycle_visuals;
-        self.city_crowd
-            .as_mut()
-            .context("actual ordinary Crowd")?
-            .prepare_ordinary_driver(
-                &mut p.driver,
-                &mut p.cursor,
-                &mut p.region,
-                p.exit.unwrap(),
-                &stream.navigation.walk,
-                &world,
-                wardrobe,
-                &mut || self.random.draw(),
-                &mut |person| {
-                    figure_ready
-                        && model.is_some_and(|m| {
-                            people
-                                .as_ref()
-                                .is_some_and(|v| v.assets.supports(m, person.appearance.look))
-                                || cycles
-                                    .as_ref()
-                                    .is_some_and(|v| v.assets.supports(m, person.appearance.look))
-                        })
-                },
-            )
-            .map_err(Into::into)
+        let world = GroundView::new(&self.mvp.as_ref().context("actual ordinary driver World")?.world,self.streaming.as_ref());
+        let stream=self.streaming.as_ref().context("actual ordinary walk owner")?;
+        let season=sop_core::season::Season::at(self.progress.season_day).context("actual ordinary driver season")?;
+        let wardrobe=sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]};
+        let figure_ready=self.gpu.as_ref().is_some_and(|g|g.renderer.simple_people_ready());
+        let model=self.mvp.as_ref().map(|m|&m.avatar);
+        let people=&self.people_visuals;let cycles=&self.cycle_visuals;
+        self.traffic_take.prepare(self.scene_epoch,&self.player_vehicle,&self.game,&world,&stream.navigation.walk,wardrobe,&mut||self.random.draw(),&mut|person|figure_ready&&model.is_some_and(|m|people.as_ref().is_some_and(|v|v.assets.supports(m,person.appearance.look))||cycles.as_ref().is_some_and(|v|v.assets.supports(m,person.appearance.look))),dt,cancel,self.city_crowd.as_mut().context("actual ordinary Crowd")?)
     }
+
     pub(crate) fn finish_ordinary_eviction(&mut self) -> Result<()> {
-        let p = self
-            .traffic_take
-            .pending
-            .as_mut()
-            .context("actual ordinary driver capability")?;
-        ensure!(
-            p.epoch == self.scene_epoch && self.player_vehicle.city_id() == Some(p.id),
-            "ordinary release full owner changed"
-        );
-        let authority = p
-            .authority
-            .take()
-            .context("ordinary driver already released")?;
-        if let Err(refused) = self.player_vehicle.ordinary_driver_released(authority) {
-            p.authority = Some(refused.driver);
-            return Err(refused.error.into());
-        }
-        self.traffic_take.evictions += 1;
-        if p.cancel {
-            self.traffic_take.cancellations += 1;
-        }
-        self.traffic_take.pending.take();
-        Ok(())
+        self.traffic_take.finish(self.scene_epoch,&mut self.player_vehicle)
     }
 }
 

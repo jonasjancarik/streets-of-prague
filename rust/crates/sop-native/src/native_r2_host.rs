@@ -100,90 +100,7 @@ pub(super) fn car_snapshot(key: Key, car: &Car, matrix: [[f64; 4]; 4], held: boo
 /// Cold canonical animation envelope. Every retained VAT row is an endpoint
 /// of native linear vertex interpolation/blending, so its convex AABB encloses
 /// those blends too. Not a sampled-curve or skinned-exact collision claim.
-pub struct PeoplePrimitives {
-    owner: sop_world::models::ModelIdentity,
-    upright: Primitive,
-    fallen: Primitive,
-}
-impl PeoplePrimitives {
-    fn prepare(model: &sop_world::models::Model) -> Result<Self> {
-        let atlas = model
-            .baked_actions()
-            .context("R2 canonical Figure atlas unavailable")?;
-        let count = model.vertices.len();
-        ensure!(
-            count > 0
-                && count <= 16384
-                && atlas.width > 0
-                && atlas.rows > 0
-                && (atlas.rows as usize)
-                    .checked_mul(count)
-                    .is_some_and(|n| n <= 1_000_000),
-            "R2 canonical person work bound"
-        );
-        let sample = model.action_sample(sop_world::models::ActionSample {
-            clip: "idle",
-            time: 0.,
-            from: None,
-            from_time: 0.,
-            weight: 0.,
-        })?;
-        let mut low = f64::INFINITY;
-        let mut high = f64::NEG_INFINITY;
-        for i in 0..count {
-            let (p, _) = atlas.sample_vertex(sample, i)?;
-            low = low.min(p[1] as f64);
-            high = high.max(p[1] as f64);
-        }
-        ensure!(
-            low.is_finite() && high.is_finite() && high > low,
-            "R2 real upright bounds"
-        );
-        let mut min = [f64::INFINITY; 3];
-        let mut max = [f64::NEG_INFINITY; 3];
-        for row in atlas
-            .positions
-            .chunks_exact(atlas.width as usize)
-            .take(atlas.rows as usize)
-        {
-            for p in row.iter().take(count) {
-                for a in 0..3 {
-                    let v = f64::from(p[a]);
-                    ensure!(v.is_finite(), "R2 canonical vertex invalid");
-                    min[a] = min[a].min(v);
-                    max[a] = max[a].max(v);
-                }
-            }
-        }
-        let half = std::array::from_fn(|a| (max[a] - min[a]) / 2.);
-        let offset = std::array::from_fn(|a| (max[a] + min[a]) / 2.);
-        ensure!(
-            half.into_iter().all(|v| v > 0. && v <= 3.),
-            "R2 canonical envelope bound"
-        );
-        Ok(Self {
-            owner: model.identity(),
-            upright: Primitive::Capsule {
-                radius: 0.3,
-                half_segment: ((high - low) / 2. - 0.3).max(0.),
-                offset: (high + low) / 2.,
-            },
-            fallen: Primitive::Box { half, offset },
-        })
-    }
-    pub(super) fn primitive(&self, down: bool, animation: sop_core::player::AnimationState) -> Primitive {
-        if down
-            || matches!(
-                animation.name,
-                sop_core::player::Clip::Fall | sop_core::player::Clip::Getup
-            )
-        {
-            self.fallen
-        } else {
-            self.upright
-        }
-    }
-}
+pub use crate::native_physics::people_primitives::PeoplePrimitives;
 impl App {
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
         if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){
@@ -221,7 +138,7 @@ impl App {
             self.refuse.waits.borrow_mut().target=Some(point);hold!("actual_refuse_first_physical_support");
         }
 
-        if self.r2_people.as_ref().is_none_or(|p|!mvp.avatar.owns(&p.owner)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
+        if self.r2_people.as_ref().is_none_or(|p|!p.owns(&mvp.avatar)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
         if self.game.walker.flight.is_some_and(|f|f.helicopter){
             let prefix=self.r2_prefix.context("bailout retained fixed credit absent")?;
             let canopy=self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared());
@@ -398,7 +315,7 @@ impl App {
         if self
             .r2_people
             .as_ref()
-            .is_none_or(|p| !mvp.avatar.owns(&p.owner))
+            .is_none_or(|p| !p.owns(&mvp.avatar))
         {
             self.r2_people = Some(PeoplePrimitives::prepare(&mvp.avatar)?);
         }
@@ -722,51 +639,9 @@ pub fn person_contacts(
     game: &mut Game,
     random: &mut dyn FnMut() -> f64,
 ) -> Result<f64> {
-    let mut crowd = crowd;
-    let mut hurt: f64 = 0.;
-    for (index,c) in physics.r2_contacts().enumerate() {
-        if physics.r2_contacts().any(|other|other.key==c.key&&other.closing_speed>c.closing_speed)
-            ||physics.r2_contacts().take(index).any(|other|other.key==c.key&&other.closing_speed==c.closing_speed){continue;}
-        match c.key {
-            ActorKey::Person(id) => {
-                let crowd = crowd
-                    .as_deref_mut()
-                    .context("R2 required person owner disappeared")?;
-                let state = crowd
-                    .contact_people()
-                    .find(|p| p.0 == id)
-                    .map(|p| p.1.state);
-                let stamp = physics.r2_contacts_stamp()?;
-                let revision=crowd.contact_revision(id);
-                match crowd.rigid_contacts.consume_with_revision(stamp, id, revision)? {
-                    crate::native_crowd::rigid_contacts::Outcome::Live => {
-                        let state = state.context("R2 witnessed live person absent")?;
-                        if c.closing_speed > 3. && state != sop_core::crowd::State::Down {
-                            crowd.leap_contact(id, [c.normal[0], -c.normal[2]], random)?;
-                        }
-                    }
-                    crate::native_crowd::rigid_contacts::Outcome::RetiredBeforeEffects|crate::native_crowd::rigid_contacts::Outcome::ReusedBeforeEffects => {}
-                }
-            }
-            ActorKey::Walker
-                if c.closing_speed > 4.
-                    && !game.driving
-                    && !game.boarding.active()
-                    && game.walker.down <= 0.
-                    && !game.walker.airborne() =>
-            {
-                game.walker.knock(
-                    c.hatch_velocity[0] + c.normal[0] * 2.,
-                    -c.hatch_velocity[2] - c.normal[2] * 2.,
-                );
-                hurt = hurt.max(c.closing_speed * 2.5);
-            }
-            _ => {}
-        }
-    }
-    Ok(hurt)
+    if physics.r2_contacts().next().is_none() { return Ok(0.); }
+    crate::native_rigid_person_effects::apply(physics.r2_contacts_stamp()?,||physics.r2_contacts(),crowd,game,random)
 }
-
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     physics: &mut State,

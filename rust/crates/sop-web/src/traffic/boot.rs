@@ -1,0 +1,118 @@
+//! Actual cold traffic constructor cursor and complete live support interest.
+use super::*;
+use sop_app::road_motion::NativeMotion;
+use sop_core::{
+    Camera,
+    play::{Game, Ground},
+};
+impl City {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual Source initial frame and borrowed ready donors use one retained constructor cursor"
+    )]
+    pub fn boot(
+        &mut self,
+        game: &Game,
+        world: &impl Ground,
+        mvp: &sop_app::mvp::Mvp,
+        assets: &assets::Assets,
+        roads: &crate::van::Assets,
+        camera: Camera,
+        radius: f64,
+        clock: f64,
+        wardrobe: sop_core::crowd::Wardrobe,
+        random: &mut SessionRandom,
+    ) -> Result<bool> {
+        if self.runtime.initialized() {
+            return Ok(true);
+        }
+        ensure!(
+            !self.held && self.pending.is_none(),
+            "cold traffic outside a sealed Source step"
+        );
+        if self.roads.missing(&self.coverage, self.at)?.is_some() {
+            self.wait = Some("actual_source_streets");
+            return Ok(false);
+        }
+        self.crowd
+            .sync_graph(&self.roads.walk, self.roads.ready_tiles() as u64)?;
+        let edges = self.roads.candidates(&self.coverage, self.at)?;
+        let mut offscreen = |x: f64, y: f64| (x - camera.eye[0]).hypot(y + camera.eye[2]) > radius;
+        let mut frame = shared::Frame {
+            game,
+            dt: 0.,
+            clock,
+            density: shared::Density {
+                graphics: 1.,
+                country: 1.,
+                quiet: false,
+            },
+            edges: shared::Candidates::Ready(&edges.values),
+            offscreen: &mut offscreen,
+            profile: shared::Profile::NativeKnownActors,
+        };
+        let admission = shared::VehicleAdmission {
+            wardrobe,
+            spare_ejections: self.crowd.shared_rider_admission(
+                false,
+                false,
+                self.runtime.traffic.mounted_riders(),
+            ),
+        };
+        self.runtime.traffic.set_signal_time(clock)?;
+        let done = self.runtime.initialize(
+            &self.roads.drive,
+            world,
+            &mut frame,
+            random,
+            admission,
+            &mut |need| assets.supports(mvp, need, roads),
+            &mut |b| world.ready_region(b),
+        )?;
+        self.wait = if done {
+            None
+        } else {
+            Some("actual_source_initial_cursor")
+        };
+        Ok(done)
+    }
+    pub fn regions<'a>(
+        &'a self,
+        motion: &'a NativeMotion,
+    ) -> impl Iterator<Item = Result<[[f64; 2]; 2]>> + 'a {
+        super::ridden::sources(&self.runtime.traffic, motion)
+            .map(|c| {
+                let car = &c.vehicle.car;
+                // SAME canonical current/swept Source support, independent of view.
+                sop_core::play::native_car::readiness_region(car, 1. / 60.)
+                    .map_err(|e| anyhow::anyhow!("actual actor support region: {e:?}"))
+            })
+            .chain(
+                self.crowd
+                    .contact_people()
+                    .filter(|(_, p, _)| self.coverage.at([p.x, p.y]).is_some())
+                    .map(|(_, p, _)| {
+                        let dx = p.vx / 60.;
+                        let dy = p.vy / 60.;
+                        Ok([
+                            [p.x.min(p.x + dx) - 8., p.y.min(p.y + dy) - 8.],
+                            [p.x.max(p.x + dx) + 8., p.y.max(p.y + dy) + 8.],
+                        ])
+                    }),
+            )
+            .chain(self.runtime.support_region().map(Ok))
+            .chain(self.plan.support.map(|s| Ok(s.region)))
+            .chain(self.contacts.support_region().map(Ok))
+            .chain(self.take.support_region().map(Ok))
+            .chain(self.witness_support.map(Ok))
+    }
+    pub fn finish_tail(&mut self, index: &std::sync::Arc<sop_world::MapIndex>) -> Result<()> {
+        ensure!(
+            self.pending.is_none(),
+            "actual Traffic Population still owns Source tail"
+        );
+        self.control = None;
+        self.held = false;
+        self.thaw(index)
+    }
+}

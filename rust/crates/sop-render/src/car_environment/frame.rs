@@ -211,6 +211,7 @@ impl AreaCache {
         size_of::<Self>() + self.entries.capacity() * size_of::<Entry>()
     }
     /// One picture's lookups start here (counts reset; nothing is dropped).
+    pub fn reset_scene(&mut self){self.entries.clear();self.frame=0;self.looked_up=0;self.reused=0;}
     pub fn begin(&mut self) {
         self.frame += 1;
         self.looked_up = 0;

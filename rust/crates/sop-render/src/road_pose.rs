@@ -2,6 +2,7 @@
 //! only GPU backing on storage-less portable devices, never model or motion.
 use crate::{Renderer, capabilities::Profile};
 use anyhow::{Result, ensure};
+pub(crate) mod avatar;
 pub(crate) const WIDTH: u32 = 256;
 const ROW_BYTES: usize = WIDTH as usize * 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +76,7 @@ pub(crate) struct Bank {
 }
 const _: () = assert!(std::mem::size_of::<Bank>() <= 1024);
 impl Bank {
+    pub fn from_storage(buffer:wgpu::Buffer)->Self{Self{bytes:buffer.size(),resource:Resource::Storage(buffer)}}
     pub fn new(device: &wgpu::Device, label: &str, bytes: u64, mode: Mode) -> Result<Self> {
         ensure!(
             bytes > 0 && bytes.is_multiple_of(ROW_BYTES as u64),
@@ -385,8 +387,9 @@ mod tests {
             bus(crate::bus_service::shader().unwrap(), Mode::UintTexture).unwrap(),
             crate::mist_sheets::WGSL.to_owned(),
             crate::precipitation::seed_shader(true).unwrap(),
+            avatar::shader(crate::city_avatars::shader(Some(profile)).unwrap(),Mode::UintTexture).unwrap(),
         ];
-        for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow"].into_iter().zip(sources) {
+        for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow", "M013"].into_iter().zip(sources) {
             let source = crate::portable_depth::posed(source.into()).into_owned();
             assert!(!source.contains("var<storage"));
             if !matches!(family,"mist sheets"|"rain snow") { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }

@@ -14,7 +14,9 @@ use sop_core::{clock::PragueTime, play::Game};
 #[derive(Clone)]
 pub(super) struct Session {
     pub progress: Progress,
+    pub random:sop_core::random::SessionRandom,
     pub baseline: Option<SaveData>,
+    pub base_car:Option<(u64,Option<sop_core::city_identity::CityActorId>)>,
     /// Ambient Math.random draws taken by Weather's lightning (observer only).
     pub lightning_draws: u64,
 }
@@ -27,6 +29,8 @@ impl Session {
         Ok(Self {
             progress: Progress::new(PragueTime { day, seconds }, season)?,
             baseline: None,
+            base_car:None,
+            random:Default::default(),
             lightning_draws: 0,
         })
     }
@@ -116,7 +120,7 @@ impl Session {
                     live::CarCapture::Exited
                 },
             };
-            let data=if game.driving && baseline_foot {
+            let data=if game.driving && (baseline_foot || self.base_car!=owner.map(|o|(o.epoch,o.player.city_id()))) {
                 live::capture_new_vehicle(base, &mvp.world.index, input, car)?
             } else {
                 live::capture_existing(base, &mvp.world.index, input)?
@@ -180,7 +184,7 @@ impl Session {
         };
         let plan = live::prepare_restore(&data, &mvp.world.index)?;
         ensure!(
-            plan.vitals.heat == 0.,
+            plan.vitals.heat == 0. || request==crate::van::Request::Traffic,
             "saved police state requires the wider browser profile; original retained"
         );
         // Every Source weather kind/mode is admitted: the browser now owns the
@@ -264,7 +268,7 @@ impl Session {
             "saved vehicle support is not ready; original retained"
         );
         next.paused = game.paused;
-        Ok((Self{progress,baseline:Some(data),lightning_draws:self.lightning_draws},next,owned))
+        Ok((Self{progress,baseline:Some(data),base_car:None,lightning_draws:self.lightning_draws,random:self.random},next,owned))
     }
 }
 use sop_core::play::Ground;

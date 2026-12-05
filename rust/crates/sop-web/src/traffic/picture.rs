@@ -1,0 +1,282 @@
+//! One Source car/cycle/driver picture cohort, with genuine retained owners.
+use super::*;
+use anyhow::Context;
+use sop_app::mvp::Mvp;
+use sop_core::{
+    Camera,
+    play::{Game, Ground, View},
+};
+use sop_render::{
+    Renderer,
+    near_city_cars::{
+        self,
+        drivers::{DriverInstance, DriverRole},
+    },
+};
+use sop_world::{
+    streaming::{Cache, TemporaryCpu},
+    tile_job::PreparedTile,
+};
+use std::mem::size_of;
+pub(crate) struct Pictures {
+    pub areas: crate::native_car_environment::CarAreas,
+    near: Vec<near_city_cars::Instance>,
+    drivers: Vec<DriverInstance>,
+    pub doors: Vec<sop_app::road_motion::DoorShut>,
+    _credit: TemporaryCpu,
+}
+impl Pictures {
+    pub fn reset_scene(&mut self) {
+        self.areas.reset_scene();
+        self.near.clear();
+        self.drivers.clear();
+        self.doors.clear();
+    }
+    pub fn bytes(&self) -> usize {
+        self._credit.bytes()
+    }
+    pub async fn prepare(
+        cache: &Cache<PreparedTile>,
+        index: &std::sync::Arc<sop_world::MapIndex>,
+        data: &crate::browser::FetchAssets,
+    ) -> Result<Self> {
+        let mut credit = cache
+            .reserve_temporary_cpu(super::roads::COLD_BYTES)
+            .context("traffic actual area/staging cold credit")?;
+        let mut areas = crate::native_car_environment::CarAreas::new()?;
+        areas.set_centre(index)?;
+        let publish = areas
+            .begin_load()
+            .context("new genuine district source owner")?;
+        let result = data
+            .read_limited(
+                "districts.json",
+                None,
+                crate::native_car_environment::DISTRICT_BYTES,
+                true,
+            )
+            .await
+            .and_then(|raw| {
+                raw.as_ref()
+                    .map(|b| crate::native_car_environment::decode(b))
+                    .transpose()
+            });
+        publish
+            .send(result)
+            .map_err(|_| anyhow::anyhow!("actual district ownership publication"))?;
+        areas.begin();
+        let bytes = size_of::<Self>()
+            + areas.retained_bytes()
+            + 1024 * (size_of::<near_city_cars::Instance>() + size_of::<DriverInstance>())
+            + 1025 * size_of::<sop_app::road_motion::DoorShut>();
+        ensure!(
+            bytes <= credit.bytes(),
+            "actual district and complete city picture staging invoice"
+        );
+        credit.shrink_to(bytes)?;
+        let mut near = Vec::new();
+        near.try_reserve_exact(1024)?;
+        let mut drivers = Vec::new();
+        drivers.try_reserve_exact(1024)?;
+        let mut doors = Vec::new();
+        doors.try_reserve_exact(1025)?;
+        Ok(Self {
+            areas,
+            near,
+            drivers,
+            doors,
+            _credit: credit,
+        })
+    }
+}
+impl City {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual completed Source owners and the one prepared renderer picture"
+    )]
+    pub fn picture(
+        &mut self,
+        owner: &mut crate::van::Owner,
+        mvp: &Mvp,
+        assets: &assets::Assets,
+        game: &mut Game,
+        world: &impl Ground,
+        camera: Camera,
+        aspect: f32,
+        night: bool,
+        weather: sop_render::formed_sedan::Weather,
+        r: &mut Renderer,
+    ) -> Result<bool> {
+        ensure!(
+            !self.held && self.pending.is_none(),
+            "incomplete city retains its last complete picture"
+        );
+        if self.bridge.presentation_readiness_owned(
+            &owner.motion,
+            &mut self.runtime.traffic,
+            &owner.player.bodies(game),
+            world,
+        )? == crate::native_motion_bridge::PresentationReadiness::SupportUnavailable
+        {
+            return Ok(false);
+        }
+        let pictures = self
+            .pictures
+            .as_mut()
+            .context("actual traffic picture staging owner")?;
+        pictures.near.clear();
+        pictures.drivers.clear();
+        for p in self.bridge.merged_poses(&self.runtime.traffic) {
+            if Some(p.id) == owner.id {
+                continue;
+            }
+            ensure!(
+                pictures.near.len() < 1024,
+                "complete same-primary city picture union"
+            );
+            let on = night && !(p.loose && p.vx.hypot(p.vy) < 0.5);
+            let lamps = u32::from(p.broken)
+                + if on { 16 } else { 0 }
+                + if p.braking && !p.loose {
+                    64
+                } else if on {
+                    32
+                } else {
+                    0
+                };
+            let lamps = pictures
+                .areas
+                .pack(p.id.encoded(), [p.x, p.y], lamps, world)?;
+            pictures.near.push(near_city_cars::Instance {
+                id: p.id,
+                class: p.class,
+                model: p.transform.render_matrix(),
+                paint: p.paint,
+                lamps,
+                position: [p.x, p.y],
+                heading: p.h,
+                forward_speed: p.vx * p.h.cos() + p.vy * p.h.sin(),
+                angular_velocity: p.angular_velocity,
+                occupied: !p.loose,
+                wheel_picture: p.wheel_picture.map(|p| near_city_cars::WheelPicture {
+                    dents: p.dents,
+                    external: p.external,
+                    steering: p.steering,
+                    travel: p.travel,
+                    doors: p.doors,
+                    physical: p.physical,
+                }),
+            });
+        }
+        r.update_city_cars_with_player_and_weather(
+            camera,
+            aspect,
+            near_city_cars::NearView {
+                street: game.view != View::Overhead,
+                reach: 30.,
+                cockpit: owner.view(game).cockpit,
+            },
+            &pictures.near,
+            owner.draw.as_ref(),
+            weather,
+        )?;
+        for p in self.runtime.traffic.poses() {
+            if Some(p.id) == owner.id {
+                continue;
+            }
+            ensure!(pictures.drivers.len() < 1024, "actual driver role union");
+            pictures.drivers.push(DriverInstance {
+                id: p.id,
+                role: DriverRole::Civilian,
+            });
+        }
+        r.update_near_city_drivers(&pictures.drivers)?;
+        let view = self
+            .view
+            .as_mut()
+            .context("actual shared cycle picture owner")?;
+        let dt = view.consume_gameplay_elapsed(game.elapsed)?;
+        self.bridge
+            .advance_cycle_presentation(&mut self.runtime.traffic, &mut owner.motion, dt)?;
+        self.bridge.refresh_poses_owned_with_cycles(
+            &owner.motion,
+            &mut self.runtime.traffic,
+            &mut owner.player.bodies(game),
+            world,
+            &mut self.contacts,
+        )?;
+        view.plan_claims_with_life_size(
+            self.bridge
+                .merged_cycle_poses(&self.runtime.traffic)
+                .copied(),
+            crate::native_cycle_view::Input {
+                camera,
+                street: game.view != View::Overhead,
+                bag_life_size: game.view != View::Overhead && mvp.detailed_avatar.is_some(),
+                car_reach: 30.,
+                avatar_reach: 36.,
+                avatar_budget: 24,
+                night,
+            },
+            crate::native_cycle_view::Ready::from_renderer(r),
+            mvp.detailed_avatar.is_some(),
+        )?;
+        let mut claim = |id, car: &mut sop_core::driving::Car| {
+            view.commit_claim(id, car)
+                .map_err(|_| sop_core::network::NetworkError::Invalid("actual browser cycle claim"))
+        };
+        self.runtime.traffic.visit_cycle_cars_mut(&mut claim)?;
+        owner
+            .motion
+            .visit_cycle_cars_mut(&mut claim)
+            .map_err(|e| anyhow::anyhow!("actual loose cycle claim: {e:?}"))?;
+        view.finish_claims()?;
+        self.bridge.refresh_poses_owned_with_cycles(
+            &owner.motion,
+            &mut self.runtime.traffic,
+            &mut owner.player.bodies(game),
+            world,
+            &mut self.contacts,
+        )?;
+        view.update_with_people_and_areas(
+            &mvp.avatar,
+            self.bridge
+                .merged_cycle_poses(&self.runtime.traffic)
+                .copied(),
+            self.crowd
+                .poses()
+                .iter()
+                .map(|p| crate::native_cycle_view::PersonPose {
+                    id: p.id,
+                    appearance: p.appearance,
+                    rider_seed: p.rider_seed,
+                    animation: p.animation,
+                    transform: p.transform,
+                    held: p.held,
+                }),
+            self.contacts.bags(),
+            dt,
+            &mut |id, at, lamps| pictures.areas.pack(id.encoded(), at, lamps, world),
+        )?;
+        {
+            let mut roles = view.instances().peekable();
+            if let Some(first) = roles.peek().copied() {
+                let mut cohort = [first; 48];
+                let mut count = 0;
+                for role in roles {
+                    ensure!(
+                        count < cohort.len(),
+                        "actual Source M013 selected role capacity"
+                    );
+                    cohort[count] = role;
+                    count += 1;
+                }
+                r.update_city_avatars(&assets.detailed.source, &cohort[..count])?;
+            } else {
+                r.clear_city_avatars();
+            }
+        }
+        view.render(r, &mvp.avatar)?;
+        Ok(true)
+    }
+}
