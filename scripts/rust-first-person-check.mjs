@@ -464,7 +464,8 @@ export async function checkGroundSpacing({call,shot,profile}) {
     }
   }
   const changed=start===2?4:2,before=custom();
-  await ui.item('settings',3,start===2?'increase':'decrease');s=await call({op:'status'});
+  // Surfaces uses the actual row's Enter/cycle target, not numeric arrows.
+  await ui.item('settings',3);s=await call({op:'status'});
   if(controls().ground_edit_pending)assert.equal(custom(),before,'ground preference written before required publication');
   await settled(changed);
   // One paused same-state recovery keeps the actually accepted descriptor and
@@ -473,7 +474,7 @@ export async function checkGroundSpacing({call,shot,profile}) {
   for(;;){s=await call({op:'status'});if(s.graphics.ready&&s.graphics.generation>generation&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'ground same-state recovery');await sleep(30);}
   await settled(changed);
   for(const view of ['eye','third','overhead'])await shot('ground-spacing-'+changed+'-'+view,view);
-  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',3,start===2?'decrease':'increase');await settled(start);
+  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',3);await settled(start);
   await shot('ground-spacing-restored-eye','eye');
   const receipt={fine:start,flat:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
