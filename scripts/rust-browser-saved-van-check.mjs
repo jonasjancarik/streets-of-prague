@@ -97,6 +97,8 @@ export async function observeRoadReturn(page,out,record,kind){
  const exited=record('saved-'+kind+'-same-body-returned',await page.evaluate(()=>__rust.step(180)));
  assert(!exited.game.driving&&!exited.game.boarding.play&&owner(exited,kind).parked);
  assert.deepEqual(owner(exited,kind).id,id);assert.deepEqual(body(exited),handle);assert.equal(physics(exited).epoch,epoch);
- await page.evaluate(()=>{__rust.view('third');__rust.step(1);});await page.screenshot({path:join(out,'saved-'+kind+'-parked-and-self-third.png')});
- return {exited,receipt:{actual_canceled_entry_returned_same_lease:true,actual_parked_reentry_same_body:true,final_full_id:id,final_body:handle}};
+ const pictured=await page.evaluate(()=>{__rust.view('third');return __rust.step(1);});await page.screenshot({path:join(out,'saved-'+kind+'-parked-and-self-third.png')});
+ // The picture is an actual step; subsequent Source-save assertions must use
+ // that final state, rather than the pre-picture clock returned above.
+ return {exited:pictured,receipt:{actual_canceled_entry_returned_same_lease:true,actual_parked_reentry_same_body:true,final_full_id:id,final_body:handle}};
 }
