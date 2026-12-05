@@ -1,18 +1,16 @@
 # Rust parallel implementation
 
-## Current critical path and owners, 5 December at 15:18 CET
+## Current critical path and owners, 5 December at 15:52 CET
 
-1. Integration: Combined source candidate needs shader repair and affected checks. Next observable finish: One compatible Native release and matching Wasm package, then shared affected settings/world/audio/recovery routes.
+1. Integration: R85i CPU/resource/release/package gates pass, but Native752d0cc9 cold launch fails in the actual simple-person shader. Preserve its frozen failed binary and receipt; integrate the narrow renderer return, reuse unchanged cases and rebuild one corrected Native/browser candidate. Next observable finish: ordinary OSM/sign/settings/surface views and browser Bus/weather/save/recovery.
 
-2. World / bus_recovery: Browser ambient traffic needs genuine same-city Graph, paid support and picture/interaction wiring. Next observable finish: Real traffic visible and collidable on the ordinary browser Bus route; no actor cuts or second Scene.
+2. Presentation, lighting_recovery: fix actual simple-person/shared-World traffic-fragment assembly and cover that real builder in the existing coherent validator. Then finish connected roof detail/clutter/fine1m through the existing publisher/preferences; authoritative roofs/physics stay intact. No whole-preset unlock from source readiness alone.
 
-3. Vehicles / sedan_recovery: Full native parked cohort and same-body activation/handback/E/save remain private. Next observable finish: Actual authored parked cars publish, activate and retire with the same identity and accepted source pose.
+3. Vehicles, sedan_recovery: complete native parking end to end, including actual accepted census/render-cohort fit, live worker cancellation, same-body activation/handback and reset/E/save. Reset imports preserve actual stopped state and City identity; old readbacks never become new-epoch live proof.
 
-4. Presentation / lighting_recovery: LandUse shader output collision, then connected roof detail/clutter. Next observable finish: Repair actual Naga failure; current-page roof quality replacement preserves physical roofs and Source preferences.
+4. World, bus_recovery: complete shared browser Traffic/Graph/support/sole-solve/pictures/ordinary take wiring. Include the real Native M013 prepared2/3 versus Source<=48 gap using the same authenticated bank and explicit CPU/GPU/current/candidate/Queue funding. Coordinate narrow Main/PeoplePrimitives hunks with vehicles; no independent movement/boarding implementation.
 
-Root 945a2997 includes standing signs, actual OSM shells, Look/wear/shades, roof audio and browser precipitation. Current R85 strict Native/default and Wasm gates pass; actual roof test correction and LandUse shader repair need affected reruns. R83 Native stair/settings/recovery is the latest actual accepted route; there is no newer frozen executable. Fine1m53a57fc0 is a returned follow-on, not merged or qualified. Browser traffic shares SourceJob/roof/support contracts with presentation; no duplicate Scene, movement authority or actor truncation.
-
-Owners deliver runnable runtime/presentation/save/scenario/application wiring together. Batch compatible complete slices, reuse unchanged evidence, and preserve failed receipts. Focused affected checks during development; one build and meaningful combined route batch at integration. Essential data/save/money/order/collision/crash/ownership/resource checks remain; device/performance runs stay serialized. Actual Codex slots4 including Root; configured future8. Claude audio return is integrated and no CLI process is active. Native TPV/wgpu leads; Physical only; required Rapier R1/R2 and every remaining Stage4–10/browser/platform/release feature retained.
+Claude Opus-high audio439718fb returned clean and queued in codex/rust-browser-audio-on-map-country; no CLI process is active. It prepares the audio query contract, not browser countryside support. Actual Codex4 including Root; future configured8. Owners deliver complete runtime/presentation/save/scenario/wiring slices. Batch compatible builds and affected routes, reuse unchanged evidence, and preserve essential data/save/money/order/collision/crash/ownership/resource checks. GPU/device runs stay serialized; performance captures require clean conditions. All remaining stages/features and the secondary required browser/platform scope remain.
 
 ## Current owners, 5 December at 10:47 CET
 
