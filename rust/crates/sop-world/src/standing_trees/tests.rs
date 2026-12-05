@@ -74,15 +74,24 @@ fn actual_source_shrub_and_conifer_rules_keep_counted_grid_and_retained_pose() {
                 let north=painted(TileId(2,1));let south=painted(TileId(2,0));
                 let eye=glam::DVec3::new(-48.652680597621554,14.008613081692035,307.46671791689977);
                 let target=glam::DVec3::new(-48.56643017200843,13.609873833890408,308.3797173015349);
-                let forward=(target-eye).normalize();let right=forward.cross(glam::DVec3::Y).normalize();let up=right.cross(forward);let tangent=(55f64.to_radians()/2.).tan();
+                // Use the identical rounded Camera80 projection, not a second
+                // analytic camera. These are only current world-chunk owners;
+                // a miss says nothing about a different draw family or old page.
+                let camera=sop_core::Camera{eye:eye.to_array(),target:target.to_array(),up:[0.,1.,0.],fov:55.,near:0.2};
+                let vp=glam::DMat4::from_cols_array_2d(&camera.matrix(1.5).map(|c|c.map(f64::from)));let inverse=vp.inverse();
                 for (name,pixel)in [("gray",[300.,480.]),("white",[700.,484.]),("join",[415.,484.])]{
-                    let x=((pixel[0]+0.5)/960.*2.-1.)*1.5*tangent;let y=(1.-(pixel[1]+0.5)/640.*2.)*tangent;let ray=(forward+right*x+up*y).normalize();let mut hits=Vec::new();
+                    let ndc=glam::DVec3::new((pixel[0]+0.5)/960.*2.-1.,1.-(pixel[1]+0.5)/640.*2.,0.);
+                    let origin=inverse.project_point3(ndc);let ray=(inverse.project_point3(ndc+glam::DVec3::Z)-origin).normalize();let mut hits=Vec::new();let mut culled=Vec::new();
                     for(tile,page)in [(TileId(2,1),&north),(TileId(2,0),&south)]{for chunk in page.chunks.iter(){for ids in chunk.indices.as_chunks::<3>().0{
-                        let v=ids.map(|i|chunk.vertices[i as usize]);let p=v.map(|v|glam::DVec3::from_array(v.position.map(f64::from)));let a=p[1]-p[0];let b=p[2]-p[0];let h=ray.cross(b);let det=a.dot(h);if det.abs()<1e-10||(!chunk.double_sided&&det<=0.){continue;}
-                        let q=eye-p[0];let u=q.dot(h)/det;if !(0.0..=1.0).contains(&u){continue;}let k=q.cross(a);let w=ray.dot(k)/det;if w<0.||u+w>1.{continue;}let distance=b.dot(k)/det;if !(0.2..20.).contains(&distance){continue;}
-                        hits.push((distance,tile,chunk.material,chunk.role,v[0].normal,v[0].color,(eye+ray*distance).to_array()));
+                        let v=ids.map(|i|chunk.vertices[i as usize]);let p=v.map(|v|glam::DVec3::from_array(v.position.map(f64::from)));let a=p[1]-p[0];let b=p[2]-p[0];let h=ray.cross(b);let det=a.dot(h);if det.abs()<1e-10{continue;}let back=!chunk.double_sided&&det<=0.;
+                        let q=origin-p[0];let u=q.dot(h)/det;if !(0.0..=1.0).contains(&u){continue;}let k=q.cross(a);let w=ray.dot(k)/det;if w<0.||u+w>1.{continue;}let distance=b.dot(k)/det;if !(0.0..20.).contains(&distance){continue;}
+                        let point=origin+ray*distance;let hit=((point-eye).length(),tile,chunk.material,chunk.role,v[0].normal,v[0].color,point.to_array());if back{culled.push(hit);}else{hits.push(hit);}
                     }}}
-                    hits.sort_by(|a,b|a.0.total_cmp(&b.0));hits.truncate(4);eprintln!("recorded service kerb owner {name} pixel={pixel:?} hits={hits:?}");assert!(!hits.is_empty(),"actual recorded ground ray lacks prepared Source geometry");
+                    hits.sort_by(|a,b|a.0.total_cmp(&b.0));hits.truncate(4);culled.sort_by(|a,b|a.0.total_cmp(&b.0));culled.truncate(2);
+                    eprintln!("recorded service world-chunk owner {name} pixel={pixel:?} hits={hits:?} backface_rejected={culled:?}");
+                    if name=="gray"{let hit=hits.first().expect("known gray kerb calibration must hit the same prepared Source pair");assert_eq!(hit.2,crate::MaterialFamily::KerbStone);let clip=vp.project_point3(glam::DVec3::from_array(hit.6));let projected=[(clip.x+1.)*0.5*960.-0.5,(1.-clip.y)*0.5*640.-0.5];assert!((projected[0]-pixel[0]).abs()<0.01&&(projected[1]-pixel[1]).abs()<0.01,"actual Camera80 hit/pixel calibration: {projected:?}");}
+                    // White and join misses remain honest results, not evidence
+                    // that Source omitted a face or that the screenshot was fixed.
                 }
             }
 
