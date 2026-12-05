@@ -273,7 +273,7 @@ async function restoreFirstPerson(page,settings,fpStored){
 export async function observeDrivingPost(page,out,record){
  let st=await page.evaluate(()=>__rust.status());
  if(!st.post?.ready)return {supported:false,reason:'Source post owner absent'};
- if(!st.post.motion_blur_supported){assert.equal(st.backend,'webgl2');assert.equal(st.post.motion_depth,'gles_raw_depth_backend_required');assert.equal(st.source_materials.draws.post_motion_blur,0);return {supported:false,required:'GLES raw-depth backend'};}
+ assert(st.post.motion_blur_supported&&st.post.motion_depth==='ready','actual Source depth/motion owner absent');
  if(st.post.motion_asked_off)return {supported:true,fixed_off:true,required:'ordinary non-overridden blur demonstration'};
  assert(st.game.driving,'post demo needs the genuinely entered Source road body');
  for(let n=0;Math.hypot(st.game.car.vx,st.game.car.vy)<8&&n<6;n++)st=await page.evaluate(()=>__rust.step(30,{throttle:.4}));

@@ -1,0 +1,95 @@
+diff --git a/src/back/glsl/writer.rs b/src/back/glsl/writer.rs
+index ff2174ee..96cb2e7f 100644
+--- a/src/back/glsl/writer.rs
++++ b/src/back/glsl/writer.rs
+@@ -384,7 +384,10 @@ impl<'a, W: Write> Writer<'a, W> {
+                     //
+                     // This is way we need the leading space because `write_image_type` doesn't add
+                     // any spaces at the beginning or end
+-                    self.write_image_type(dim, arrayed, class)?;
++                    let gl_class=if self.raw_depth_global(handle) {
++                        crate::ImageClass::Sampled{kind:crate::ScalarKind::Float,multi:false}
++                    }else{class};
++                    self.write_image_type(dim, arrayed, gl_class)?;
+ 
+                     // Finally write the name and end the global with a `;`
+                     // The leading space is important
+@@ -564,6 +567,33 @@ impl<'a, W: Write> Writer<'a, W> {
+         }
+     }
+ 
++    // A raw depth texel is not a shadow comparison. Keep Naga's validated
++    // Depth type/resource interface; only this GLSL declaration changes. This
++    // bounded path supports direct-global, unpaired, single-sample 2D loads.
++    // Mixed sampler/argument use stays explicitly unsupported, never silently
++    // routed through a comparison sampler or approximate depth reconstruction.
++    fn raw_depth_global(&self, global: Handle<crate::GlobalVariable>) -> bool {
++        if !matches!(self.module.types[self.module.global_variables[global].ty].inner,
++            TypeInner::Image { dim: crate::ImageDimension::D2, arrayed: false,
++                class: crate::ImageClass::Depth { multi: false } }) { return false; }
++        let ep = self.info.get_entry_point(self.entry_point_idx as usize);
++        if ep.sampling_set.iter().any(|pair|pair.image==global) { return false; }
++        let loads = |f:&crate::Function| f.expressions.iter().any(|(_,e)|
++            matches!(e,crate::Expression::ImageLoad{image,..} if matches!(f.expressions[*image],crate::Expression::GlobalVariable(g) if g==global)));
++        let has_depth_argument = |f:&crate::Function| f.arguments.iter().any(|a|
++            matches!(self.module.types[a.ty].inner,TypeInner::Image{class:crate::ImageClass::Depth{..},..}));
++        if has_depth_argument(&self.entry_point.function) { return false; }
++        let mut loaded=loads(&self.entry_point.function);
++        let include_unused=self.options.writer_flags.contains(WriterFlags::INCLUDE_UNUSED_ITEMS);
++        for (handle,function) in self.module.functions.iter() {
++            let info=&self.info[handle];
++            if (!include_unused&&!ep.dominates_global_use(info)) || !info.available_stages.contains(ep.available_stages) { continue; }
++            if has_depth_argument(function)||info.sampling_set.iter().any(|pair|pair.image==global) { return false; }
++            loaded|=loads(function);
++        }
++        loaded
++    }
++
+     /// Helper method to write a image type
+     ///
+     /// # Notes
+@@ -4084,6 +4114,8 @@ impl<'a, W: Write> Writer<'a, W> {
+             _ => unreachable!(),
+         };
+ 
++        let raw_depth=matches!(class,crate::ImageClass::Depth{multi:false})
++            && matches!(ctx.expressions[image],crate::Expression::GlobalVariable(g) if self.raw_depth_global(g));
+         // Get the name of the function to be used for the load operation
+         // and the policy to be used with it.
+         let (fun_name, policy) = match class {
+@@ -4105,10 +4137,11 @@ impl<'a, W: Write> Writer<'a, W> {
+                 };
+                 ("imageLoad", policy)
+             }
+-            // TODO: Is there even a function for this?
+-            crate::ImageClass::Depth { multi: _ } => {
++            crate::ImageClass::Depth { multi: false } if raw_depth =>
++                ("texelFetch",self.policies.image_load),
++            crate::ImageClass::Depth { .. } => {
+                 return Err(Error::Custom(
+-                    "WGSL `textureLoad` from depth textures is not supported in GLSL".to_string(),
++                    "GLSL depth textureLoad requires an unpaired direct-global single-sample 2D depth image".to_string(),
+                 ))
+             }
+             crate::ImageClass::External => unimplemented!(),
+@@ -4303,9 +4336,10 @@ impl<'a, W: Write> Writer<'a, W> {
+         if let proc::BoundsCheckPolicy::ReadZeroSkipWrite = policy {
+             // Get the kind of the output value.
+             let kind = match class {
+-                // Only sampled images can reach here since storage images
+-                // don't need bounds checks and depth images aren't implemented
++                // Raw depth uses the same vec4 fetch/zero bounds path, then
++                // selects its exact scalar red component below.
+                 crate::ImageClass::Sampled { kind, .. } => kind,
++                crate::ImageClass::Depth { .. } if raw_depth => crate::ScalarKind::Float,
+                 _ => unreachable!(),
+             };
+ 
+@@ -4324,6 +4358,7 @@ impl<'a, W: Write> Writer<'a, W> {
+             write!(self.out, ")")?;
+         }
+ 
++        if raw_depth { write!(self.out,".x")?; }
+         Ok(())
+     }
+ 
