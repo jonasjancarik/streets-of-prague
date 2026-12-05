@@ -6147,7 +6147,9 @@ impl App {
             // The actual prepared body (start-screen Character may replace 0).
             "choice": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.source.choice.index()),
             "body": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.source.choice.id()),
-            "outfit": 0,
+            // The colourway actually prepared (Source dresses the player with
+            // avatarDyes.outfit(body, Walker look); -1 = the original clothes).
+            "outfit": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.appearance.outfit),
         })
     }
     fn crowd_status(&self) -> serde_json::Value {

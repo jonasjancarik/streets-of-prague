@@ -26,6 +26,21 @@ const LOOKS = {
   'male-adult-04': {en: 'Black jacket over a hoodie', cs: 'Černá bunda přes mikinu'},
   'female-adult-08': {en: 'Olive T-shirt and jeans', cs: 'Olivové tričko a džíny'},
 };
+// Source rocketbox.ts dresses the player with avatarDyes.outfit(body, Walker
+// look people.ts): actual src/avatarDyes.ts under node, in AVATARS order.
+const SELF_OUTFIT = Object.fromEntries([
+  'female-adult-01', 'female-adult-03', 'female-adult-05', 'female-adult-08', 'female-adult-11',
+  'female-adult-14', 'business-female-02', 'male-adult-01', 'male-adult-04', 'male-adult-07',
+  'male-adult-10', 'male-adult-13', 'male-adult-17', 'business-male-03',
+].map((id, i) => [id, [0, 1, 1, 4, 0, 1, 0, 2, 1, 0, 0, 0, 1, 0][i]]));
+// The player's prepared body wears Source's colourway for it (no look editor
+// or appearance key exists in Source; every view draws this one dye).
+const dressed = (s, label) => {
+  const body = s.detailed_avatar.body;
+  assert(body in SELF_OUTFIT, `${label}: unknown body ${body}`);
+  assert.equal(s.detailed_avatar.outfit, SELF_OUTFIT[body], `${label}: ${body} is not in its Source colourway`);
+  return {body, outfit: s.detailed_avatar.outfit};
+};
 const PICKER = {en: {title: 'Who do you want to be?', random: 'Random'}, cs: {title: 'Za koho chcete hrát?', random: 'Náhodná'}};
 const LABELS = {
   en: {go: 'Continue', fresh: 'New game', start: 'Start new game', saved: 'Saved game', night: 'Night', cloudy: 'Cloudy'},
@@ -246,7 +261,11 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   assert.deepEqual({clock: s.progress.clock, elapsed: s.game.elapsed}, frozen, 'dressing advanced the clock');
   assert.equal(s.detailed_avatar.body, target);
   assert(s.detailed_avatar.gpu_ready, 'the new body is not on the renderer');
-  receipt.character = {target, cpu_bytes: s.detailed_avatar.cpu_bytes, texture_gpu_bytes: s.detailed_avatar.texture_gpu_bytes, swaps: s.start_screen.character.swaps};
+  // Dressed in the colourway Source gives the player for this body (non-zero
+  // for both bodies used here, so the old outfit-0 preparation fails).
+  dressed(s, 'picker install');
+  receipt.character = {target, cpu_bytes: s.detailed_avatar.cpu_bytes, texture_gpu_bytes: s.detailed_avatar.texture_gpu_bytes, swaps: s.start_screen.character.swaps,
+    outfit: s.detailed_avatar.outfit, source_outfit: SELF_OUTFIT[target]};
   s = await select(s, 'go');
   receipt.continue_capture = (await shot('start-screen-continue')).capture_samples ?? null;
   assert.equal(readFileSync(autoPath(profile), 'utf8'), autoBefore, 'the held start screen wrote the auto slot');
@@ -260,6 +279,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   for (const field of ['clock', 'money', 'health', 'season'])
     assert.equal(s.progress[field], exited.progress[field], `Continue ${field}`);
   assert.equal(s.detailed_avatar.body, target, 'the continued game is not in the chosen body');
+  dressed(s, 'continue');
   // The screen closed: its pictures were released (GPU set dropped, nothing
   // held for upload); any late worker's credit returns when its result drops.
   {
@@ -396,6 +416,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   assert.equal(readFileSync(viewPath(profile), 'utf8'), 'overhead', 'the start View was not kept for next time');
   assert.equal(s.detailed_avatar.body, s.start_screen.character.wanted, 'someone new: this launch\'s body');
   assert(s.start_screen.character.settled);
+  receipt.new_game_dressed = dressed(s, 'new game (Random)');
   // The game began at the picked spot (Source standAtStart: the nearest
   // street's kerb, on actual loaded ground), not at the random street.
   {
