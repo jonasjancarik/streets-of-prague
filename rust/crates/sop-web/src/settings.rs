@@ -113,6 +113,17 @@ impl<S: Storage> Settings<S> {
     pub fn first_person(&self) -> &FirstPersonPrefs {
         &self.prefs.first_person
     }
+    /// Source Sound's stored `sound`, `mix` bus volumes and `anc` (read as
+    /// Source's caught reads; the page applies them as initial node values).
+    pub fn audio(&self) -> &sop_app::persistence::preferences::AudioPrefs {
+        &self.prefs.audio
+    }
+    /// Source M / Sound button: memory first, then the caught `sound` write.
+    /// Returns the new state.
+    pub fn toggle_sound(&mut self) -> bool {
+        self.edit(PreferenceEdit::ToggleSound);
+        self.prefs.audio.on
+    }
     /// Source minimapOn().
     pub fn minimap(&self) -> bool {
         self.prefs.minimap

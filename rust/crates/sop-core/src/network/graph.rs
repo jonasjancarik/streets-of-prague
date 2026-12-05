@@ -322,6 +322,12 @@ fn edge_bytes(e: &RawStreetEdge) -> Result<usize, NetworkError> {
         })
         .ok_or(NetworkError::Limit("edge bytes"))
 }
+/// The graphs' own whole-batch admission (`add_batch` refuses the entire list
+/// on Err), without mutating or allocating, for readers of a tile's street
+/// receipt that hold no graph.
+pub fn admit_batch(list: &[RawStreetEdge], limits: GraphLimits) -> Result<(), NetworkError> {
+    validate(list, limits)
+}
 fn validate(list: &[RawStreetEdge], l: GraphLimits) -> Result<(), NetworkError> {
     if list.len() > l.batch_edges {
         return Err(NetworkError::Limit("batch edges"));

@@ -25,13 +25,13 @@ const xr=new BrowserXR(document.querySelector('#vr'),{game:()=>game,controls,pol
  visibility:()=>{keys.clear();touch.clear();game.gamepad_suspend();game.pause(paused||xr.session?.visibilityState!=='visible');audioGate();},
  resume:()=>{haptics.stop();xrPreparing=false;keys.clear();touch.clear();previous=undefined;if(!game)return;game.pause(paused);audioGate();if(!stopped&&!contextLost){if(game.graphics_lost())void recover();else raf=requestAnimationFrame(frame);}},advance});
 if(sourceMaterials){document.querySelector('#vr').disabled=true;document.querySelector('#vr').title='VR is not available in this material preview.';}
-function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visible':!document.hidden;const running=!paused&&!recovering&&!sourceDraining&&!contextLost&&!stopped&&!xrPreparing&&!sourceRestoring&&!sizing&&visible;audio.gate(running);haptics.gate(running);if(game&&!recovering&&!sourceDraining&&!xrPreparing&&!sizing){const s=audio.state();game.audio_state(s.running,s.on,s.seconds);}}
+function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visible':!document.hidden;const running=!paused&&!recovering&&!sourceDraining&&!contextLost&&!stopped&&!xrPreparing&&!sourceRestoring&&!sizing&&visible;audio.gate(running);haptics.gate(running);if(game&&!recovering&&!sourceDraining&&!xrPreparing&&!sizing){const s=audio.state();game.audio_state(s.running,s.on,s.door,s.feet);}}
 // Platform readings Rust applies: the minimap's pixel ratio and the live
 // reduce-motion request Source's "Use device setting" walking camera follows.
 // Sent from the frame path only, never while an async Rust borrow is held.
 const reduceMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');let deviceSent='';
 function syncDevice(){const r=reduceMotion&&reduceMotion.media!=='not all'?reduceMotion.matches:undefined,d=Math.min(devicePixelRatio||1,2),key=r+':'+d;if(key===deviceSent)return;game.set_pixel_ratio(d);game.settings_reduced_motion(r);deviceSent=key;if(settingsShown)renderSettings(game.settings_state());}
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));void serviceWorld();}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));audio.service(game);void serviceWorld();}
 // The owned Rust job holds its prepaid loan across IO; this host never borrows
 // WebGame across that await. Publish only outside existing GPU/XR mutable awaits.
 async function serviceWorld(){
@@ -50,7 +50,9 @@ async function acknowledgeSourceJob(){
  while(worldBusy){if(performance.now()>until)throw Error('Source graphics drain awaits owned job acknowledgement');await new Promise(r=>setTimeout(r,16));}
 }
 
-document.querySelector('#sound').addEventListener('click',e=>{audio.toggle();audioGate();void audio.activate(e);});
+// Source M / Sound button: the shared preferences toggle and store `sound`.
+function toggleSound(e){if(game&&(recovering||sourceDraining||xrPreparing||sizing))return;try{audio.setOn(game?game.audio_toggle():!audio.on);}catch(error){fail(error);return;}audioGate();void audio.activate(e);}
+document.querySelector('#sound').addEventListener('click',toggleSound);
 async function importSource(raw){
  if(!sourceWorld){game.import_source(raw);return;}
  if(recovering||sourceDraining||xrPreparing||contextLost||sourceRestoring||sizing)throw Error('A browser restore is already active');
@@ -211,7 +213,7 @@ async function recover(){
 }
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
 function frame(time){if(stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
-addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){audio.toggle();audioGate();void audio.activate(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
+addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 addEventListener('keyup',e=>keys.delete(e.code));
 addEventListener('blur',()=>{if(game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
@@ -248,6 +250,8 @@ try{
  resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus)):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed)):sourceOrdinary?WebGame.create_source_ordinary:sourceVan?WebGame.create_source_van:sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed)):sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,'/data/ujezd_now','/',query.get('backend')||'webgpu',...civil());
  // Source preferences (language, stored camera choice) before the first frame.
  renderSettings(game.settings_start(query.get('lang'),navigator.language||'en',query.has('vr'),query.has('tps'),query.has('fps')));
+ // Stored Source sound/mix/anc become the output graph's initial values.
+ audio.configure(JSON.parse(game.audio_preferences()));
  syncDevice();
 
  if(document.hidden)pause(true);message.hidden=true;

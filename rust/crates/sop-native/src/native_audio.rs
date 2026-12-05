@@ -39,9 +39,8 @@ pub struct Events {
     #[cfg(feature="rapier-physics")]
     prop_sequence: Option<u64>,
     pub foreground: Option<audio::ForegroundSubmission>,
-    surface: Option<Result<sop_world::sound_surface::TyreSurface, sop_world::sound_surface::Error>>,
-    surface_t: f64,
-    surface_revision: Option<u64>,
+    /// Source surfaceT latch, shared with the browser host.
+    tyre: sop_world::sound_surface::TyreLatch,
     gait: WalkingGait,
     gait_active: bool,
     contacts: u64,
@@ -70,9 +69,7 @@ impl Default for Events {
             #[cfg(feature="rapier-physics")]
             prop_sequence: None,
             foreground: None,
-            surface: None,
-            surface_t: 0.,
-            surface_revision: None,
+            tyre: Default::default(),
             gait: WalkingGait::default(),
             gait_active: false,
             contacts: 0,
@@ -110,9 +107,7 @@ impl Events {
         #[cfg(feature="rapier-physics")]
         {self.prop_sequence=None;}
         self.foreground = None;
-        self.surface = None;
-        self.surface_t = 0.;
-        self.surface_revision = None;
+        self.tyre = Default::default();
         self.gait.reset();
         self.gait_active = false;
         self.feet.clear();
@@ -278,25 +273,16 @@ impl Events {
             sop_world::sound_surface::Error,
         >,
     ) {
-        if revision != self.surface_revision {
-            self.surface = None;
-            self.surface_revision = revision;
-        }
-        self.surface_t -= dt;
-        if driving && self.surface_t < 0. {
-            self.surface_t = 0.2;
-            self.surface = Some(query());
-        }
+        self.tyre.material(driving, dt, revision, query);
     }
     pub fn surface(&self) -> Option<audio::Surface> {
         use sop_world::sound_surface::TyreSurface;
-        match self.surface? {
-            Ok(TyreSurface::Asphalt) => Some(audio::Surface::Asphalt),
-            Ok(TyreSurface::Setts) => Some(audio::Surface::Setts),
-            Ok(TyreSurface::Pavers) => Some(audio::Surface::Pavers),
-            Ok(TyreSurface::Pavement) => Some(audio::Surface::Pavement),
-            Err(_) => None,
-        }
+        Some(match self.tyre.surface()? {
+            TyreSurface::Asphalt => audio::Surface::Asphalt,
+            TyreSurface::Setts => audio::Surface::Setts,
+            TyreSurface::Pavers => audio::Surface::Pavers,
+            TyreSurface::Pavement => audio::Surface::Pavement,
+        })
     }
     pub fn doors(
         &mut self,
@@ -550,7 +536,7 @@ impl Events {
     fn base_status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let q = audio::Sound::foreground_qualification();
         let stats=sound.map(|s|{let e=s.event_stats();let f=s.foreground_stats();serde_json::json!({"oneshot":{"queue_full":e.queue_full,"voice_full":e.voice_full,"stale":e.stale,"duplicate":e.duplicate,"unready":e.unready,"lifecycle_drop":e.lifecycle_drop},"foreground":{"queue_full":f.queue_full,"voice_full":f.voice_full,"invalid":f.invalid,"unsupported":f.unsupported}})});
-        let material = serde_json::json!({"surface":self.surface.and_then(Result::ok),"error":self.surface.and_then(Result::err).map(|e|format!("{e:?}")),"refresh_in":self.surface_t,"revision":self.surface_revision});
+        let material = serde_json::json!({"surface":self.tyre.last().and_then(Result::ok),"error":self.tyre.last().and_then(Result::err).map(|e|format!("{e:?}")),"refresh_in":self.tyre.refresh_in(),"revision":self.tyre.revision()});
         serde_json::json!({"device":sound.is_some(),"epoch":self.epoch,"car_key":self.car_key(),"door_events":self.total,"material":material,"samples":sound.map(|s|s.events.ready()),"foreground_submission":self.foreground.map(|s|format!("{s:?}")),"qualification":{"petrol_direct_bus":q.petrol_direct_bus,"tyre_squeal_capability":q.tyre_squeal,"other_engines":q.other_engines,"anc":q.anc,"duck":q.duck,"global_compressor":q.global_compressor},"stats":stats,"recent":self.recent.iter().map(|r|{
             let recipe=if let Some(audio::Submit::Queued(p))=r.result{Some(serde_json::json!({"offset":p.offset,"duration":p.duration,"rate":p.rate,"gain":p.gain,"pan":p.pan,"lowpass":p.lowpass,"q_db":p.q_db}))}else{None};
             serde_json::json!({"epoch":r.stamp.epoch,"sequence":r.stamp.sequence,"distance":r.spatial.distance,"east":r.spatial.east,"north":r.spatial.north,"right":r.spatial.right.map(|r|[r.x,r.z]),"delivery":r.result.map_or_else(||"no_device".to_owned(),|s|format!("{s:?}")),"recipe":recipe})
@@ -582,29 +568,8 @@ pub fn foreground(
     key: u64,
     dt: f64,
 ) -> audio::ForegroundFrame {
-    let c = &game.car;
-    audio::ForegroundFrame {
-        source_dt: dt.clamp(0., 0.05),
-        actor: (game.driving&&c.burnt!=Some(true)).then(|| audio::ForegroundCar {
-            key,
-            kind: audio::engine_kind(
-                c.logical_key(),
-                c.four_wheel()
-                    .and_then(|s| s.variant.as_ref())
-                    .map(|v| v.id.as_str()),
-            ),
-            vmax: c.vmax(),
-            forward_speed: c.forward(),
-            speed: c.speed(),
-            lateral_slip: (c.vx * c.h.sin() - c.vy * c.h.cos()).abs(),
-            two_wheels: c.two_wheel().is_some(),
-        }),
-        throttle: input.throttle,
-        // A real source surface query is required; source fallback asphalt is
-        // not evidence that the native selected-level road input is ready.
-        surface: None,
-        wet: None,
-    }
+    // One mapping shared with the browser host (audio/foreground.rs).
+    audio::ForegroundFrame::from_game(game, input.throttle, key, dt)
 }
 
 #[cfg(test)]
@@ -936,7 +901,7 @@ mod tests {
                 },
             );
             assert_eq!(queried, f["queried"].as_u64().unwrap());
-            assert!((events.surface_t - f["timer"].as_f64().unwrap()).abs() < 1e-12);
+            assert!((events.tyre.refresh_in() - f["timer"].as_f64().unwrap()).abs() < 1e-12);
             if queried > 0 {
                 assert_eq!(events.surface(), Some(audio::Surface::Setts));
             }
@@ -944,21 +909,21 @@ mod tests {
         // A receipt change invalidates the value immediately, but must not
         // trigger an early source material refresh or a fake asphalt fallback.
         events.material(true, 0.01, Some(1), || Ok(TyreSurface::Setts));
-        let before = events.surface_t;
+        let before = events.tyre.refresh_in();
         let mut queried = false;
         events.material(true, 0., Some(2), || {
             queried = true;
             Ok(TyreSurface::Setts)
         });
         assert!(!queried);
-        assert_eq!(events.surface_t, before);
+        assert_eq!(events.tyre.refresh_in(), before);
         assert_eq!(events.surface(), None);
         events.material(true, 0.05, Some(2), || {
             Err(Error::Missing(Missing::GraphCoverage))
         });
         assert_eq!(events.surface(), None);
         events.reset(2, None);
-        assert_eq!(events.surface_t, 0.);
+        assert_eq!(events.tyre.refresh_in(), 0.);
         assert_eq!(events.surface(), None);
     }
     #[test]

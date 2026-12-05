@@ -1,0 +1,282 @@
+//! Browser foreground synthesis: the SAME native Source engine/drivetrain/tyre
+//! graph (`sop-native/src/audio/foreground.rs`; the host supplies the shared
+//! Source tyre material, `sop_world::sound_surface::TyreLatch`, as native
+//! does) and Source crash control,
+//! recipe and retained DSP (`audio/crash/{control,names,recipe,dsp,shaper}.rs`,
+//! `audio/wave.rs`), compiled here unchanged through #[path]. Rust renders
+//! fixed planar PCM blocks; WebAudio only plays them through the Source bus
+//! graph (bus volumes, ANC shelf, master and compressor nodes).
+//!
+//! Clock: the rendered-frame counter is the only audio clock. A block is
+//! rendered only while the host's context is running and play is not held, so
+//! hold freezes the clock exactly as the native callback does; mute keeps it
+//! running (envelopes and phases advance) while Source admission is suppressed.
+//! No game clock, physics step or render frame advances it.
+//!
+//! Ownership: everything this type retains is allocated once in `new` and
+//! bounded by `retained_bytes_bound`, which the caller prepays from the Source
+//! cache BEFORE construction. Rendering, submission and reset never allocate.
+//! Pure module: no browser, world or WebAudio types, so it is CPU-testable.
+use anyhow::{Context, Result, ensure};
+use sop_app::sound::{EarRight, Gate};
+
+#[allow(
+    dead_code,
+    reason = "shared native module; the browser host uses its control, mixer and mapping"
+)]
+#[path = "../../sop-native/src/audio/foreground.rs"]
+mod engine;
+#[allow(
+    dead_code,
+    reason = "shared native module; crash tones use its oscillator phase advance"
+)]
+#[path = "../../sop-native/src/audio/wave.rs"]
+mod wave;
+#[path = "foreground_audio/crash.rs"]
+pub mod crash;
+
+pub use engine::{Frame, Submission, Surface};
+/// Test-only hook: the native engine tests compiled through #[path] audit
+/// allocations via `super::super::oneshot` (host CPU carrier only).
+#[cfg(test)]
+mod oneshot {
+    pub(super) fn audit_allocations(operation: impl FnOnce()) {
+        crate::audit_allocations(operation);
+    }
+}
+
+/// Native Source audio rate; the host context must run at exactly this rate.
+pub const RATE: f64 = 44_100.0;
+/// Frames per rendered block (23.2 ms at 44.1 kHz).
+pub const BLOCK: usize = 1024;
+/// Planar block channels: engine bus, tyre bus, crash left, crash right, and
+/// the shared Source duck as an offset (duck - 1) for the ducked bus gain.
+pub const CHANNELS: usize = 5;
+/// Source shared-duck time constants and recovery delay (Sound.duck).
+const DUCK_DIP_TAU: f64 = 0.03;
+const DUCK_RECOVER_TAU: f64 = 0.4;
+const DUCK_HOLD: f64 = 0.25;
+/// Control updates admitted per rendered audio: the native control queue
+/// holds 64 commands consumed by rendering. When the page renders no audio
+/// between this many Sound.updates (scripted fixed-step bursts with the
+/// context clock frozen), further updates are deferred exactly like the
+/// native Held state (drivetrain frozen, nothing queued) until audio renders
+/// again, instead of overflowing and invalidating the graph. Ordinary frames
+/// render a block every one or two frames and never reach this bound.
+const UNRENDERED: u32 = 16;
+/// Upper bound of foreground::Prepared heap: shared noise (88,200 f32), eight
+/// 16,384-entry harmonic tables, one sine table, two 16,385-entry coefficient
+/// tables of five f64 ({b:[f64;3],a:[f64;2]}), plus one Arc header each.
+const ENGINE_TABLES: usize = 88_200 * 4 + 8 * 16_384 * 4 + 16_384 * 4 + 2 * 16_385 * 40 + 4 * 32;
+/// Engine control queue (64 slots x 14 AtomicU64) with its counters and Arc.
+const ENGINE_QUEUE: usize = 64 * 14 * 8 + 32 * 8 + 32;
+
+/// Source Sound shared duck, as the native mixer applies crash command 10:
+/// admit only a deeper dip, approach it with 0.03 s, recover 0.25 s after the
+/// event time with 0.4 s. Applied by WebAudio to the ducked buses through the
+/// rendered offset channel; the native mixer graph itself is device-bound.
+#[derive(Clone, Copy, Debug)]
+struct Duck {
+    value: f64,
+    target: f64,
+    alpha: f64,
+    recover: Option<u64>,
+    ducked: u64,
+    guarded: u64,
+}
+impl Default for Duck {
+    fn default() -> Self {
+        Self { value: 1.0, target: 1.0, alpha: 0.0, recover: None, ducked: 0, guarded: 0 }
+    }
+}
+impl Duck {
+    fn target(&mut self, value: f64, tau: f64) {
+        self.target = value;
+        self.alpha = 1.0 - (-1.0 / (tau * RATE)).exp();
+    }
+    fn admit(&mut self, dip: f64, time: f64, frame: u64) {
+        let current = self.value as f32 as f64;
+        if dip > 0.02 && 1.0 - current < dip {
+            self.value = current;
+            self.target(1.0 - dip, DUCK_DIP_TAU);
+            self.recover = Some((((time + DUCK_HOLD) * RATE).round() as u64).max(frame));
+            self.ducked += 1;
+        } else {
+            self.guarded += 1;
+        }
+    }
+    fn sample(&mut self, frame: u64) -> f64 {
+        if self.recover == Some(frame) {
+            self.target(1.0, DUCK_RECOVER_TAU);
+            self.recover = None;
+        }
+        let v = self.value;
+        self.value += (self.target - self.value) * self.alpha;
+        v
+    }
+}
+
+/// Actual crash listener at the event (active actor, occupied lifetime and
+/// the cached camera's ear right), as native `CrashListener`.
+pub type Listener = crash::Listener;
+pub type CrashInput = crash::Input;
+pub type CrashKind = crash::Kind;
+
+pub struct Synth {
+    control: engine::Foreground,
+    mixer: engine::Mixer,
+    crashes: crash::Browser,
+    duck: Duck,
+    frame: u64,
+    out: Box<[f32]>,
+    gate: Gate,
+    held: bool,
+    last: Option<Submission>,
+    actor: Option<engine::CarInput>,
+    submissions: u64,
+    deferred: u64,
+    unrendered: u32,
+    blocks: u64,
+}
+impl Synth {
+    /// Everything a Synth retains, from the actual included types (no
+    /// allocation). The caller pays this before `new`.
+    pub fn retained_bytes_bound() -> Result<usize> {
+        std::mem::size_of::<Self>()
+            .checked_add(ENGINE_TABLES + std::mem::size_of::<engine::Prepared>())
+            .and_then(|n| n.checked_add(ENGINE_QUEUE))
+            .and_then(|n| n.checked_add(CHANNELS * BLOCK * 4))
+            .and_then(|n| n.checked_add(crash::Browser::retained_bytes_bound()))
+            .context("browser foreground synth invoice overflow")
+    }
+    /// Builds the shared Source tables once (independent audio seed).
+    pub fn new(seed: u64) -> Result<Self> {
+        let (control, mixer) = engine::Foreground::new(seed);
+        let crashes = crash::Browser::new(control.noise())
+            .map_err(|e| anyhow::anyhow!("Source crash DSP preparation: {e:?}"))?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(CHANNELS * BLOCK)?;
+        out.resize(CHANNELS * BLOCK, 0.0);
+        let mut synth = Self {
+            control,
+            mixer,
+            crashes,
+            duck: Duck::default(),
+            frame: 0,
+            out: out.into_boxed_slice(),
+            gate: Gate { running: false, on: false, playing: false },
+            held: true,
+            last: None,
+            actor: None,
+            submissions: 0,
+            deferred: 0,
+            unrendered: 0,
+            blocks: 0,
+        };
+        synth.set_state(synth.gate, true);
+        Ok(synth)
+    }
+    /// Source context state: `running` is the actual running context, `on`
+    /// the sound preference, `playing` the unpaused game; `held` freezes the
+    /// audio clock (pause, hidden page, graphics/restore holds).
+    pub fn set_state(&mut self, gate: Gate, held: bool) {
+        self.gate = gate;
+        self.held = held;
+        self.control.set_state(gate, false);
+        self.control.set_paused(held);
+        self.crashes.set_state(gate);
+    }
+    /// A Source save load or new scene: forget the old car and its graph.
+    /// Crash cooldown/voice state belongs to actual lifetimes (native).
+    pub fn begin_epoch(&mut self, epoch: u64) {
+        self.control.begin_epoch(epoch);
+        self.crashes.begin_epoch(epoch);
+    }
+    /// Exactly one Source Sound.update per render frame.
+    pub fn foreground(&mut self, frame: Frame) -> Submission {
+        let s = if self.unrendered >= UNRENDERED {
+            self.deferred += 1;
+            Submission::Held
+        } else {
+            let s = self.control.submit(frame);
+            if matches!(s, Submission::Queued { .. }) {
+                self.unrendered += 1;
+            }
+            s
+        };
+        self.submissions += 1;
+        self.actor = frame.actor;
+        self.last = Some(s);
+        s
+    }
+    /// Source Sound.crash at the actual event, against the audio clock.
+    pub fn crash(
+        &mut self,
+        input: CrashInput,
+        listener: Listener,
+        random: impl FnMut() -> f64,
+    ) -> crash::Submit {
+        let (submit, duck) = self.crashes.submit(input, listener, self.frame, random);
+        if let Some((dip, time)) = duck {
+            self.duck.admit(dip, time, self.frame);
+        }
+        submit
+    }
+    /// One decoded Source recording (exact qualified frame count) into its
+    /// prepaid slot; a missing or refused name keeps the Source procedural
+    /// fallback for that selection.
+    pub fn attach(&mut self, name: crash::recordings::Name, pcm: &[f32]) -> Result<()> {
+        self.crashes.attach(name, pcm)
+    }
+    /// Render one planar block of `frames` (<= BLOCK) samples per channel.
+    /// Refused while held: the audio clock never advances on hold.
+    pub fn render(&mut self, frames: usize) -> Result<&[f32]> {
+        ensure!(frames > 0 && frames <= BLOCK, "bounded foreground block");
+        ensure!(self.gate.running && !self.held, "foreground audio is held");
+        for i in 0..frames {
+            let [engine, tyres] = self.mixer.buses();
+            let crash = self.crashes.frame(self.frame);
+            let duck = self.duck.sample(self.frame);
+            self.out[i] = engine as f32;
+            self.out[BLOCK + i] = tyres as f32;
+            self.out[2 * BLOCK + i] = crash[0];
+            self.out[3 * BLOCK + i] = crash[1];
+            self.out[4 * BLOCK + i] = (duck - 1.0) as f32;
+            self.frame += 1;
+        }
+        self.blocks += 1;
+        self.unrendered = 0;
+        Ok(&self.out)
+    }
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + ENGINE_TABLES
+            + std::mem::size_of::<engine::Prepared>()
+            + ENGINE_QUEUE
+            + self.out.len() * 4
+            + self.crashes.retained_bytes()
+    }
+    pub fn status(&self) -> serde_json::Value {
+        let s = self.control.stats();
+        serde_json::json!({"frame":self.frame,"seconds":self.frame as f64/RATE,"blocks":self.blocks,"held":self.held,
+            "gate":{"running":self.gate.running,"on":self.gate.on,"playing":self.gate.playing},
+            "foreground":{"submissions":self.submissions,"deferred":self.deferred,"unrendered":self.unrendered,
+                "actor":self.actor.map(|a|serde_json::json!({"key":a.key,"kind":format!("{:?}",a.kind),"vmax":a.vmax,"speed":a.speed,"forward":a.forward_speed,"slip":a.lateral_slip,"two_wheels":a.two_wheels})),"last":self.last.map(|v|format!("{v:?}")),"stats":{"queue_full":s.queue_full,"voice_full":s.voice_full,"invalid":s.invalid,"unsupported":s.unsupported},
+                "mixer_frames":self.mixer.frames,"drive":{"gear":self.control.drive().gear,"rpm":self.control.drive().rpm,"load":self.control.drive().load}},
+            "crash":self.crashes.status(),
+            "duck":{"value":self.duck.value,"ducked":self.duck.ducked,"guard":self.duck.guarded,"recover_frame":self.duck.recover},
+            "retained_bytes":self.retained_bytes()})
+    }
+}
+
+/// Camera ear right (Source cached listener right), or None when degenerate.
+pub fn ear_right(camera: &sop_core::Camera) -> Option<EarRight> {
+    let f: [f64; 3] = std::array::from_fn(|i| camera.target[i] - camera.eye[i]);
+    let r = [
+        f[1] * camera.up[2] - f[2] * camera.up[1],
+        f[2] * camera.up[0] - f[0] * camera.up[2],
+        f[0] * camera.up[1] - f[1] * camera.up[0],
+    ];
+    let len = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+    (len.is_finite() && len > 0.).then(|| EarRight { x: r[0] / len, z: r[2] / len })
+}

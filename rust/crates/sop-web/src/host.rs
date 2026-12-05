@@ -44,6 +44,11 @@ pub struct WebGame {
     unavailable_frames: u8,
     session: crate::session::Session,
     audio: crate::audio::Audio,
+    /// The page's retained planar PCM array for `audio_render`.
+    audio_block: Option<js_sys::Float32Array>,
+    /// Throttle of the latest fixed step's actual merged controls (Source
+    /// Sound.update reads the driving input once per render update).
+    audio_throttle: f64,
     haptic_impact: f64,
     pad: sop_app::gamepad::State,
     jump_pending: bool,
@@ -245,11 +250,58 @@ impl WebGame {
         }
     }
 
-    pub fn audio_state(&mut self, running: bool, on: bool, seconds: f64) -> Result<(), JsValue> {
-        self.audio.state(running, on, seconds).map_err(js_error)
+    /// Page context state: running context with play not held, the Source
+    /// sound preference, and the decoded door/footfall recording lengths.
+    pub fn audio_state(&mut self, running: bool, on: bool, door_seconds: f64, feet_seconds: f64) -> Result<(), JsValue> {
+        self.audio.state(running, on, door_seconds, feet_seconds, self.game.paused).map_err(js_error)
     }
     pub fn take_audio(&mut self) -> Result<String, JsValue> {
         self.audio.take().map_err(js_error)
+    }
+    /// Build the shared Source engine/tyre/crash graph once for a running
+    /// context at the native rate, paid from the Source cache first. Returns
+    /// the fixed block layout the page plays.
+    pub fn audio_prepare(&mut self, rate: f64) -> Result<String, JsValue> {
+        self.audio.prepare(self.source.as_ref().map(|s| &s.cache), rate).map_err(js_error)?;
+        if self.audio_block.is_none() {
+            self.audio_block = Some(js_sys::Float32Array::new_with_length((crate::foreground_audio::CHANNELS * crate::foreground_audio::BLOCK) as u32));
+        }
+        serde_json::to_string(&serde_json::json!({"rate":crate::foreground_audio::RATE,"block":crate::foreground_audio::BLOCK,"channels":crate::foreground_audio::CHANNELS})).map_err(js_error)
+    }
+    /// Source-compatible stored sound preferences for the page's output graph:
+    /// `sound` on/off, `mix` bus volumes (Source bus names) and `anc`.
+    pub fn audio_preferences(&self) -> Result<String, JsValue> {
+        let a = self.settings.as_ref().map(|s| s.audio().clone());
+        let json = a.map_or(serde_json::Value::Null, |a| {
+            let volumes: serde_json::Map<_, _> = sop_app::persistence::preferences::BUSES.iter().map(|b| (b.as_str().to_owned(), serde_json::json!(a.volume(*b)))).collect();
+            serde_json::json!({"on":a.on,"volumes":volumes,"anc":a.anc})
+        });
+        serde_json::to_string(&json).map_err(js_error)
+    }
+    /// Source M / Sound button: toggles and stores `sound` through the shared
+    /// preferences (before Settings start, nothing is stored). Returns the
+    /// new state.
+    pub fn audio_toggle(&mut self) -> bool {
+        let on = match self.settings.as_mut() {
+            Some(s) => s.toggle_sound(),
+            None => !self.audio.on(),
+        };
+        if !on {
+            self.audio.clear();
+        }
+        on
+    }
+    /// One decoded Source crash recording (mono, 44.1 kHz) by Source name.
+    pub fn audio_recording(&mut self, name: &str, pcm: &[f32]) -> Result<(), JsValue> {
+        self.audio.attach(name, pcm).map_err(js_error)
+    }
+    /// Render the next planar block into the one retained page array (no
+    /// allocation on either side). Refused while held.
+    pub fn audio_render(&mut self, frames: u32) -> Result<js_sys::Float32Array, JsValue> {
+        let out = self.audio_block.clone().ok_or_else(|| js_error("foreground audio block absent"))?;
+        let block = self.audio.render(frames as usize).map_err(js_error)?;
+        out.copy_from(block);
+        Ok(out)
     }
     /// Actual controlled-car collision/landing strength, independent of sound.
     /// Coalesce the at-most-eight fixed steps; consuming it never advances play.
@@ -521,6 +573,10 @@ impl WebGame {
         // A loaded game is a new scene for the eye lens and the minimap.
         self.eye.reset();
         self.cockpit.reset();
+        // New scene: new event epoch/car lifetimes; the old car's graph and
+        // pending one-shots are discarded (native Sound::begin_epoch).
+        self.audio.begin_epoch();
+        self.audio_throttle = 0.;
         if let Some(map) = self.minimap.as_mut() {
             map.reset_scene();
         }
@@ -693,6 +749,8 @@ impl WebGame {
             unavailable_frames: 0,
             session,
             audio: crate::audio::Audio::default(),
+            audio_block: None,
+            audio_throttle: 0.,
             haptic_impact: 0.,
             pad: sop_app::gamepad::State::default(),
             jump_pending: false,
@@ -821,15 +879,35 @@ impl WebGame {
                     let w=self.session.progress.weather.conditions();
                     let road=sop_core::vehicle::RoadConditions{wet:w.wet,snow:w.cover,street_snow:1.-w.cleared,driven:self.game.driving};
                     ensure!(physics.step(&mut self.game,&ground,controls,road)?,"Source Rapier preflight/step disagreement");
+                    // Bind the step's actual notifications to the occupied body
+                    // before any contact/ownership change (native order).
+                    let key=physics.owner.as_ref().and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
+                    let listener=crate::audio::Audio::listener(&self.game,key,self.last_camera);
+                    self.audio.impacts(self.game.take_native_impacts(),key,listener)?;
                     if let Some(owner)=physics.owner.as_mut(){
                         for event in owner.self_contacts(&mut self.game,&ground)?.into_iter().flatten(){match event{
                             sop_app::road_people::Event::PlayerHurt{points}=>{self.session.progress.health.hurt(points);},
                             sop_app::road_people::Event::Shake{amount}=>self.haptic_impact=self.haptic_impact.max(amount),
-                            sop_app::road_people::Event::PersonCrash{..}=>{}, // Browser impact samples remain a separately required audio family.
+                            sop_app::road_people::Event::PersonCrash{car,point,speed,mass}=>{
+                                let car=match car{sop_app::road_motion::Key::Foreground=>self.audio.hatch_key(),sop_app::road_motion::Key::City(id)=>id.encoded()};
+                                self.audio.person(car,point,speed,mass,crate::audio::Audio::listener(&self.game,key,self.last_camera))?;
+                            }
                         }}
                     }
-                }else{let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);self.game.tick(&ground, controls, 1. / 60.);}
-                self.eye.after_step(&self.game, foot_before, 1. / 60.);
+                }else{
+                    let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);self.game.tick(&ground, controls, 1. / 60.);
+                    let key=self.audio.hatch_key();
+                    self.audio.impacts(self.game.take_native_impacts(),key,crate::audio::Audio::listener(&self.game,key,self.last_camera))?;
+                }
+                self.audio_throttle=controls.throttle;
+                // Source FPV gait contact -> footfall/landing (sound on only,
+                // as native audio_clock.on(); the gait itself always advances).
+                if let Some((contact,strength))=self.eye.after_step(&self.game, foot_before, 1. / 60.) && self.audio.on() {
+                    let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
+                    let w=self.session.progress.weather.conditions();
+                    let footing=crate::audio::footing(&ground,&self.game,w.cover,w.cleared);
+                    self.audio.footfall(contact,strength,footing)?;
+                }
                 if self.game.driving && self.game.last_impact.is_finite() {
                     self.haptic_impact = self.haptic_impact.max(self.game.last_impact);
                 }
@@ -851,6 +929,17 @@ impl WebGame {
             owner.player.advance_parked_doors(presentation_dt,&mut record).map_err(|e|anyhow::anyhow!("same parked Original doors: {e:?}"))?;
             owner.motion.advance_loose_doors(presentation_dt,&mut record).map_err(|e|anyhow::anyhow!("same parked Van doors: {e:?}"))?;
         }
+        // Source render-clock audio (native update_audio_frame): the shelter
+        // latch for the next contacts (roofs stay Missing until the shared
+        // roof provider exists, as native), then exactly ONE Sound.update with
+        // the actual occupied car, render dt and the latest step's throttle.
+        let shelter_sample=self.eye.shelter_sample(&self.game).then(||{let w=&self.game.walker;sop_world::sound_surface::PassageSample{x:w.x,y:w.y,mesh_y:self.game.walker_support.view(&ground).height(w.x,w.y)+w.visual_offset(),joined:sop_core::play::Ground::revision(&ground,w.x,w.y)}});
+        self.audio.refresh_shelter(shelter_sample,|x,y|crate::audio::passage(&ground,x,y),|_,_|Err(sop_world::sound_surface::Error::Missing(sop_world::sound_surface::Missing::RoofCoverage)));
+        let car_key=owner.as_ref().and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
+        // Source surfaceT/surfaceUnder at the occupied car from the resident
+        // tiles' own street receipts (shared TyreLatch), then the one update.
+        self.audio.tyre_material(&ground,&self.game,dt);
+        self.audio.foreground(crate::foreground_audio::Frame::from_game(&self.game,self.audio_throttle,car_key,dt),self.session.progress.weather.conditions().wet);
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
         let immersive=self.xr_graphics.is_some();
