@@ -5066,6 +5066,9 @@ impl App {
         let umbrella_capacity=self.options.crowd.then(||self.source_crowd_settings().capacity());
         let shadow_quality=self.effective_shadow_quality();
         let material_controls=self.graphics_settings.ground();
+        // Owned accepted descriptor: the Send task must not borrow the App.
+        // Keep roof/clutter/canopy from the same candidate snapshot.
+        let roof_quality={let q=self.graphics_settings.inputs();(q.roofs,q.clutter,q.canopy)};
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
@@ -5336,7 +5339,7 @@ impl App {
                     } else {
                         lighting::frame(&state)?
                     };
-                    let packet=packet.with_ground_materials(material_controls).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
+                    let packet=packet.with_ground_materials(material_controls).with_native_roof_quality(roof_quality.0,roof_quality.1);
                     let profile = if source_atmosphere {
                         if sky_source.is_none() {
                             sky_source = Some(Arc::new(

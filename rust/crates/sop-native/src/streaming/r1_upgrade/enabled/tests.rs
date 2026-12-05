@@ -77,7 +77,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
         .unwrap();
     let key = Key {
-        spacing:None,physical:None,
+        spacing:None,roof_clutter:true,physical:None,
         capture,scene:capture,passage_admitted:false,neighbors:Vec::new(),
         fences_admitted:false,land_admitted:false,tram_admitted:false,shell_admitted:false, // this actual old fixture requests no optional family
         epoch: 7,
@@ -90,12 +90,14 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert!(!key.current(8, &cache));
     let cancel=Arc::new(AtomicBool::new(false));
     let pending=Pending{key:key.clone(),cancel:cancel.clone(),candidate:None,gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
-    assert!(pending.current(7,&cache,None,true));
-    assert!(!pending.current(7,&cache,Some(sop_world::ground_quality::Spacing{fine:4.,flat:8.}),true),"a different render request cannot publish an old same-ticket acknowledgement");
-    assert!(!pending.current(7,&cache,None,false)); // genuine Source demand leaves
+    assert!(pending.current(7,&cache,None,true,true));
+    assert!(!pending.current(7,&cache,Some(sop_world::ground_quality::Spacing{fine:4.,flat:8.}),true,true),"a different render request cannot publish an old same-ticket acknowledgement");
+    assert!(!pending.current(7,&cache,None,false,true),"a different roof-clutter target cannot publish an old same-ticket acknowledgement");
+    assert!(pending.current(7,&cache,None,true,true),"refused target comparison does not consume the current candidate");
+    assert!(!pending.current(7,&cache,None,true,false)); // genuine Source demand leaves
     cancel.store(true,Ordering::Release); // update seals worker cancellation
     assert!(key.current(7,&cache)); // SAME old World/ticket still exists
-    assert!(!pending.current(7,&cache,None,true),"returning demand cannot turn the cancelled worker acknowledgement into permanent data failure");
+    assert!(!pending.current(7,&cache,None,true,true),"returning demand cannot turn the cancelled worker acknowledgement into permanent data failure");
     assert_eq!(cache.resident(id).unwrap().ticket,ticket);
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
     let scope=capture.then(||crate::native_physics_main::MapScope::prepare(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue,&cache).unwrap());
@@ -163,10 +165,12 @@ fn upgrade_failure_diagnostic_is_bounded_and_utf8_safe() {
             generation: 1,
         },
         None,
+        true,
         "ž".repeat(4000),
     )
     .unwrap();
     assert!(s.error.as_ref().unwrap().len() <= 2048);
     assert_eq!(s.wait, Some("failed_source_or_preflight"));
     assert_eq!(s.failed.len(), 1);
+    assert!(s.failed[0].3,"failure identity retains the actual roof-clutter target");
 }
