@@ -679,6 +679,8 @@ pub struct NativeTraffic {
     cycle_honk_origins: Vec<CycleHonkOrigin>,
     poses: Vec<Pose>,
     paint_cache: Vec<Option<(CityActorId, [f32; 4], Transform)>>,
+    paint_slots:std::collections::HashMap<CityActorId,usize>,
+    _paint_slot_memory:sop_core::network::GraphMemory,
     next_poses: Vec<Pose>,
     external_bodies: Vec<ExternalBody>,
     people: Vec<PersonObstacle>,
@@ -697,6 +699,7 @@ pub struct NativeTraffic {
     pending_population: Option<population::Meta>,
     defer_population: bool,
     population_life: bool,
+    population_before_life:bool,
     life_t: f64,
     spawn_t: f64,
     initial_requested: usize,
@@ -744,6 +747,8 @@ impl NativeTraffic {
         {
             return Err(NetworkError::Limit("native traffic limits"));
         }
+        let paint_slot_memory=graph.budget().reserve_memory(2048*(std::mem::size_of::<(CityActorId,usize)>()+1)+64+std::mem::size_of::<std::collections::HashMap<CityActorId,usize>>())?;
+        let mut paint_slots=std::collections::HashMap::new();paint_slots.try_reserve(1024).map_err(|_|NetworkError::Limit("Traffic full-ID picture slots"))?;if paint_slots.capacity()>2048{return Err(NetworkError::Limit("Traffic picture slot invoice"));}
         let r2_movers=R2Movers::new(graph)?;
         let query=QueryMarks::new(graph.budget())?;
         let parking_frame_memory=graph.budget().reserve_memory(49*(std::mem::size_of::<std::sync::Arc<parked_queries::Bank>>()+std::mem::size_of::<parked_queries::Frame>())+2*std::mem::size_of::<usize>()+2*std::mem::size_of::<Vec<usize>>())?;
@@ -803,7 +808,7 @@ impl NativeTraffic {
             honk_origins: Vec::with_capacity(limits.agents),
             cycle_honk_origins: Vec::with_capacity(limits.agents),
             poses: Vec::with_capacity(limits.agents),
-            paint_cache: vec![None; 1024],
+            paint_cache: vec![None; 1024],paint_slots,_paint_slot_memory:paint_slot_memory,
             next_poses: Vec::with_capacity(limits.agents),
             external_bodies: Vec::with_capacity(1025),
             // Crowd remains capped at eight. Additional actual officer/crew
@@ -818,11 +823,11 @@ impl NativeTraffic {
             query: RefCell::new(query),
             retire: Vec::with_capacity(limits.agents),
             held_actors: Vec::with_capacity(limits.agents),
-            held_mask: vec![None; 1024],
+            held_mask: Vec::with_capacity(1024),
             population_owner: Arc::new(()),
             pending_population: None,
             defer_population: false,
-            population_life:false,
+            population_life:false,population_before_life:false,
             life_t: 0.,
             spawn_t: 0.,
             initial_requested: 0,
@@ -993,7 +998,7 @@ impl NativeTraffic {
     pub fn append_cycle_poses(&self,rows:&mut Vec<CyclePose>)->Result<(),NetworkError>{
         for a in self.traffic.agents(){let v=a.vehicle();let c=&v.car;let VehicleKind::TwoWheel(kind)=c.kind()else{continue;};
             if rows.len()==1024||rows.len()==rows.capacity(){return Err(NetworkError::Limit("whole city cycle snapshot bank"));}
-            let (id,color,transform)=self.paint_cache.get(v.id().slot() as usize).copied().flatten().ok_or(NetworkError::Invalid("actual cycle published pose"))?;
+            let (id,color,transform)=self.paint_slots.get(&v.id()).and_then(|i|self.paint_cache.get(*i)).copied().flatten().ok_or(NetworkError::Invalid("actual cycle published pose"))?;
             if id!=v.id(){return Err(NetworkError::Invalid("actual cycle snapshot generation"));}
             rows.push(CyclePose{wheels:None,id,kind,courier:c.courier,paint:[color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                 x:c.x,y:c.y,h:c.h,height:v.support.height.ok_or(NetworkError::Invalid("actual cycle support height"))?,level:v.support.level,
@@ -1602,17 +1607,15 @@ impl NativeTraffic {
     ) -> Result<Receipt, NetworkError> {
         if self.traffic.agents().iter().any(|a|a.bus().is_some())&&self.bus_navigation.as_ref().is_none_or(|b|!graph.owns_identity(&b.owner)||b.before!=Some((self.steps,frame.dt))){return Err(NetworkError::Invalid("bus road preflight must precede snapshot"));}
         self.held_actors.clear();
-        self.held_mask.fill(None);
+        self.held_mask.clear();
         for a in self.traffic.agents() {
             let id = a.vehicle().id();
             if self.current_refuse_birth(id)||!traffic_footprint_ready(world, &a.vehicle().car)||self.bus_navigation.as_ref().is_some_and(|b|b.holds(id)) {
-                *self
-                    .held_mask
-                    .get_mut(id.slot() as usize)
-                    .ok_or(NetworkError::Limit("native traffic shared identity slots"))? = Some(id);
+                if self.held_mask.len()==self.held_mask.capacity(){return Err(NetworkError::Limit("Traffic actual held car union"));}self.held_mask.push(Some(id));
                 self.held_actors.push(id);
             }
         }
+        self.held_mask.sort_unstable_by_key(|id|id.map_or(0,CityActorId::encoded));
         let mask = &self.held_mask;
         // A real late constructor runs its Source brain/RNG at this phase;
         // only its physical/contact eligibility waits for next sole solve.
@@ -1953,10 +1956,11 @@ impl NativeTraffic {
                 .height
                 .filter(|h| h.is_finite())
                 .ok_or(NetworkError::Invalid("native traffic support height"))?;
-            let cached = self
-                .paint_cache
-                .get_mut(v.id().slot() as usize)
-                .ok_or(NetworkError::Limit("native traffic shared identity slots"))?;
+            let slot=if let Some(slot)=self.paint_slots.get(&v.id()){*slot}else{
+                if self.paint_slots.len()==1024{self.paint_slots.retain(|id,slot|{let keep=self.traffic.agents().iter().any(|a|a.vehicle().id()==*id);if !keep{self.paint_cache[*slot]=None;}keep});}
+                let slot=self.paint_cache.iter().position(Option::is_none).ok_or(NetworkError::Limit("Traffic actual picture car union"))?;self.paint_slots.insert(v.id(),slot);slot
+            };
+            let cached=&mut self.paint_cache[slot];
             let color = if let Some((id, color, _)) = *cached
                 && id == v.id()
             {
@@ -2020,8 +2024,7 @@ impl NativeTraffic {
                     .filter(|h| h.is_finite())
                     .ok_or(NetworkError::Invalid("native traffic support height"))?;
                 if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) {
-                    self.paint_cache
-                        .get(v.id().slot() as usize)
+                    self.paint_slots.get(&v.id()).and_then(|i|self.paint_cache.get(*i))
                         .and_then(|cached| *cached)
                         .filter(|(id, _, _)| *id == v.id())
                         .ok_or(NetworkError::Invalid("held traffic transform unavailable"))?;
@@ -2041,7 +2044,7 @@ impl NativeTraffic {
     }
     pub(crate) const fn r2_mover_reservation_bytes()->usize{R2Movers::bytes()}
     pub fn scratch_bytes(&self) -> usize {
-        self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+Self::r2_mover_reservation_bytes()+(self.tram_obstacles.capacity()+self.funicular_obstacles.capacity())*std::mem::size_of::<Obstacle>()
+        self._paint_slot_memory.bytes()+self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+Self::r2_mover_reservation_bytes()+(self.tram_obstacles.capacity()+self.funicular_obstacles.capacity())*std::mem::size_of::<Obstacle>()
             + self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
             + self.events.capacity() * std::mem::size_of::<Event>()
@@ -2097,13 +2100,10 @@ impl NativeTraffic {
     }
 }
 fn held(mask: &[Option<CityActorId>], id: CityActorId) -> bool {
-    mask.get(id.slot() as usize) == Some(&Some(id))
+    mask.binary_search_by_key(&id.encoded(),|id|id.map_or(0,CityActorId::encoded)).is_ok()
 }
 fn held_key(mask: &[Option<CityActorId>], key: CarKey) -> bool {
-    (key.0 as u32)
-        .checked_sub(3)
-        .and_then(|slot| mask.get(slot as usize))
-        .is_some_and(|id| id.is_some_and(|id| id.encoded() == key.0))
+    mask.binary_search_by_key(&key.0,|id|id.map_or(0,CityActorId::encoded)).is_ok()
 }
 pub(crate) fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
     traffic_footprint_ready_at(world, [car.x, car.y])

@@ -19,7 +19,10 @@ pub(crate) struct Handback {home:usize,row:usize,id:CityActorId,bank:Arc<Bank>,g
 struct Promotion{home:usize,row:usize,proof:sop_core::traffic::ParkedActivation}
 #[cfg(not(feature="rapier-physics"))]
 type Promotion=();
+#[path="native_parking_departures.rs"]
+mod departures;
 pub(crate) struct Registry {
+    departures:Option<departures::State>,
     epoch:u32,map:Weak<MapIndex>,ids:CityIds,homes:Vec<Home>,accepted:Census,
     max_radius:f64,wait:Option<&'static str>,promotions:Vec<Promotion>,demand:Option<(CityActorId,[[f64;2];2])>,
     // Drop actual cars/recipe buffers before returning their retained credits.
@@ -43,6 +46,7 @@ impl Registry {
             anyhow::ensure!(parked.pose.is_some(),"parking actual accepted picture absent");
             crate::native_traffic::paint(parked.paint)?;
         }}
+        let departures=Some(departures::State::new(cache,census.accepted)?);
         let mut count=pool.reserve_capacity(census.accepted)?;
         let mut homes=Vec::new();homes.try_reserve_exact(49)?;
         let mut promotions=Vec::new();promotions.try_reserve_exact(1024)?;
@@ -85,7 +89,7 @@ impl Registry {
         }
         #[cfg(feature="rapier-physics")] let max_radius=homes.iter().flat_map(|h|&h.cars).filter_map(|e|e.owner.as_ref()).map(|p|crate::native_physics::driver::contact_radius(p.car())).fold(0.,f64::max);
         #[cfg(not(feature="rapier-physics"))] let max_radius=0.;
-        Ok(Self{max_radius,wait:None,epoch,map:Arc::downgrade(index),ids:pool,homes,accepted:census,promotions,demand:None,_memory:memory})
+        Ok(Self{departures,max_radius,wait:None,epoch,map:Arc::downgrade(index),ids:pool,homes,accepted:census,promotions,demand:None,_memory:memory})
     }
     pub fn known_tiles(&self)->[Option<sop_world::streaming::TileId>;49]{let mut out=[None;49];for (i,h) in self.homes.iter().enumerate(){out[i]=Some(h.recipe.stamp.ticket().tile);}out}
     #[cfg(feature="rapier-physics")]
@@ -103,7 +107,8 @@ impl Registry {
     }
     #[cfg(feature="rapier-physics")]
     pub fn retired_active(&mut self,home:usize,row:usize,id:CityActorId)->Result<()>{let e=&mut self.homes[home].cars[row];ensure!(e.active==Some(id),"parking actual retired tile association");e.active=None;e.pavement=None;Ok(())}
-    pub fn append(&mut self,mut next:Self)->Result<()>{
+    pub fn append(&mut self,mut next:Self,cache:&Cache<PreparedTile>)->Result<()>{
+        let total=self.count()+next.count();self.departures.as_mut().unwrap().grow(cache,total)?;
         ensure!(self.epoch==next.epoch&&self.map.ptr_eq(&next.map)&&self.ids.same_namespace(&next.ids)&&self.homes.len()+next.homes.len()<=49,"parking same-issuer live cohort publication");
         ensure!(next.homes.iter().all(|n|!self.homes.iter().any(|h|h.recipe.stamp.ticket().tile==n.recipe.stamp.ticket().tile)),"parking duplicate live home");
         if !self.ids.same_pool(&next.ids){ensure!(self.accepted.accepted==0&&self.homes.iter().all(|h|h.cars.is_empty())&&next.ids.is_parked_pool(),"parking zero-census pool activation");self.ids=next.ids.clone();}
@@ -270,6 +275,6 @@ impl Registry {
             nearest.sort_unstable_by(|a,b|a.0.total_cmp(&b.0).then_with(||a.1.encoded().cmp(&b.1.encoded())));
         }}
         let nearby:Vec<_>=nearest.into_iter().map(|(distance,id,car,support,ticket,logical)|serde_json::json!({"id":id,"ticket":ticket,"logical":logical,"stopped_import":car.requires_external_import(),"vx":car.vx,"vy":car.vy,"distance":distance,"x":car.x,"y":car.y,"h":car.h,"height":support.height,"level":support.level,"class":car.four_wheel().map(|p|p.class),"variant":car.four_wheel().and_then(|p|p.variant.as_ref()),"cycle":match car.kind(){sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Moto)=>Some("moto"),_=>None},"entry_geometry":car.interaction_geometry,"damage":car.damage,"burnt":car.burnt})).collect();
-        serde_json::json!({"epoch":self.epoch,"wait":self.wait,"accepted":self.accepted.accepted,"four_wheel":self.accepted.four_wheel,"moto":self.accepted.moto,"logical":self.logical().count(),"active":self.homes.iter().flat_map(|h|&h.cars).filter(|e|e.active.is_some()).count(),"pool_capacity":self.ids.capacity(),"pool_active":self.ids.active(),"header_credit":self._memory.bytes(),"nearby":nearby,"source_tiles":self.homes.iter().map(|h|serde_json::json!({"ticket":h.recipe.stamp.ticket(),"posts_stamp":h.recipe.post_stamp,"accepted":h.recipe.output.counts.accepted})).collect::<Vec<_>>()})
+        serde_json::json!({"departures":self.departures.as_ref().map(|d|d.status()),"epoch":self.epoch,"wait":self.wait,"accepted":self.accepted.accepted,"four_wheel":self.accepted.four_wheel,"moto":self.accepted.moto,"logical":self.logical().count(),"active":self.homes.iter().flat_map(|h|&h.cars).filter(|e|e.active.is_some()).count(),"pool_capacity":self.ids.capacity(),"pool_active":self.ids.active(),"header_credit":self._memory.bytes(),"nearby":nearby,"source_tiles":self.homes.iter().map(|h|serde_json::json!({"ticket":h.recipe.stamp.ticket(),"posts_stamp":h.recipe.post_stamp,"accepted":h.recipe.output.counts.accepted})).collect::<Vec<_>>()})
     }
 }

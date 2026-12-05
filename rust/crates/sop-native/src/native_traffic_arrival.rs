@@ -61,7 +61,7 @@ impl NativeTraffic {
             );
             self.retired_mask.insert(id);
             self.events.push(Event::ArrivalReleased { actor: id });
-            self.paint_cache[id.slot() as usize] = None;
+            if let Some(slot)=self.paint_slots.remove(&id){self.paint_cache[slot]=None;}
         }
         // Retain genuine non-agent circles (original Hatch, loose bodies, people,
         // props), removing only identities from the actual release loop above.
@@ -71,7 +71,7 @@ impl NativeTraffic {
         self.honk_origins.clear();
         self.cycle_honk_origins.clear();
         self.held_actors.clear();
-        self.held_mask.fill(None);
+        self.held_mask.clear();
         self.retire.clear();
         Ok(n)
     }

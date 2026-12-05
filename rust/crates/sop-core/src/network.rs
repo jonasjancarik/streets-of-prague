@@ -17,7 +17,7 @@ pub enum ParkingOrientation {
     Perpendicular,
     No,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RawStreetEdge {
     pub id: String,
     pub u: String,

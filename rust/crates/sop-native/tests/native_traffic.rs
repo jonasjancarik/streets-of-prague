@@ -171,7 +171,7 @@ fn held_population_keeps_the_accepted_picture_until_actual_retire_and_patrol_pub
     assert!(foreign.check_population_picture(&population,f.dt).is_err());
     let callbacks=Cell::new(0);
     let mut life=|_:&CityLife,_:&mut dyn FnMut()->f64|{callbacks.set(callbacks.get()+1);Ok(false)};
-    let population=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut life,None,&mut |v|{drop(v);Ok(())}).unwrap().unwrap();
+    let population=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut life,None,&mut |v|{drop(v);Ok(())},&mut None).unwrap().unwrap();
     assert!(traffic.vehicle(retired).is_none());assert!(!ids.is_live(retired));
     assert!(traffic.vehicle(patrol).is_some());assert!(ids.is_live(patrol));
     // The full old key stays in an accepted PICTURE, never in the current body
@@ -183,7 +183,7 @@ fn held_population_keeps_the_accepted_picture_until_actual_retire_and_patrol_pub
         assert_eq!(draws.get(),held_draws);
         assert_eq!(serde_json::to_value(traffic.poses()).unwrap(),picture);
     }
-    let completed=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut |_,_|Ok(true),None,&mut |v|{drop(v);Ok(())}).unwrap();
+    let completed=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut |_,_|Ok(true),None,&mut |v|{drop(v);Ok(())},&mut None).unwrap();
     assert!(completed.is_none());assert_eq!(callbacks.get(),1);
     assert_eq!(draws.get(),held_draws,"resume must not repeat retire, patrol construction or RNG");
     traffic.refresh_poses(&world).unwrap();
