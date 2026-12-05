@@ -181,6 +181,7 @@ struct Entry {
 const _: () = assert!(size_of::<Entry>() == 40);
 pub struct AreaCache {
     entries: Vec<Entry>,
+    limit:usize,
     frame: u64,
     looked_up: usize,
     reused: usize,
@@ -202,15 +203,27 @@ impl AreaCache {
         entries.try_reserve_exact(AREA_CAPACITY)?;
         Ok(Self {
             entries,
+            limit:AREA_CAPACITY,
             frame: 0,
             looked_up: 0,
             reused: 0,
         })
     }
+    /// Caller pays the complete old/new CPU vector before this cold growth.
+    /// GPU instance/atlas capacities are unrelated and remain unchanged.
+    pub const fn capacity_bytes(entries:usize)->usize{size_of::<Self>()+entries*size_of::<Entry>()}
+    pub fn capacity(&self)->usize{self.limit}
+    pub fn reserve_capacity(&mut self,required:usize)->Result<()>{
+        if required<=self.limit{return Ok(());}
+        let mut entries=Vec::new();entries.try_reserve_exact(required)?;
+        ensure!(entries.capacity()==required,"actual car area census allocation");
+        entries.extend_from_slice(&self.entries);let old=std::mem::replace(&mut self.entries,entries);drop(old);self.limit=required;Ok(())
+    }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.entries.capacity() * size_of::<Entry>()
     }
     /// One picture's lookups start here (counts reset; nothing is dropped).
+    pub fn reset_scene(&mut self){self.entries.clear();self.frame=0;self.looked_up=0;self.reused=0;}
     pub fn begin(&mut self) {
         self.frame += 1;
         self.looked_up = 0;
@@ -257,7 +270,7 @@ impl AreaCache {
             Err(mut n) => {
                 let kind = look(x, y);
                 ensure!((kind as usize) < KINDS.len(), "car area kind");
-                if self.entries.len() == AREA_CAPACITY {
+                if self.entries.len() == self.limit {
                     // The body seen longest ago leaves (never one of this picture's).
                     let (old, e) = self
                         .entries

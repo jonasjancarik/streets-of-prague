@@ -13,6 +13,9 @@ pub enum Intent {
     /// Actual Motion-owned bare cycle, selected by finite contact closure.
     /// This imports its Source pose once and supplies no driving controls.
     SourceLoose,
+    /// Genuine same-issuer initially settled tile car. No driving policy; the
+    /// existing canonical controller becomes the sole collision authority.
+    Parked,
 }
 #[derive(Clone, Copy)]
 pub struct Planned {

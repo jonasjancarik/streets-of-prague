@@ -15,7 +15,7 @@ fn full_real_car_id_union_fits_exact_private_tables_and_keeps_order_through_reti
     let mut vehicles:Vec<_>=(0..contact_capacity::CARS).map(|i|
         CityVehicle::from_restored_four_wheel(&budget,&ids,sop_core::driving::Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Van,None).unwrap(),i as f64*10.,0.,0.).unwrap(),Default::default(),"#123456").unwrap()).collect();
     // The fixture uses genuine canonical Van bodies; the storage contract is class-independent.
-    let mut motion=NativeMotion::new(Limits::default()).unwrap();
+    let mut motion=NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let owned=vehicles.pop().unwrap();let owned_id=owned.id();
     let transfer=motion.reserve_control_return(owned).unwrap_or_else(|r|panic!("actual City return reservation: {:?}",r.error));
     let keys:Vec<_>=std::iter::once(Key::Foreground).chain(std::iter::once(Key::City(owned_id))).chain(vehicles.iter().map(|v|Key::City(v.id()))).collect();
@@ -43,7 +43,7 @@ fn full_real_car_id_union_fits_exact_private_tables_and_keeps_order_through_reti
     assert_eq!(motion.loose.len(),0);assert_eq!(motion.reserved_returns(),1);
     motion.preflight_external_contacts(EXTERNAL_CONTACT_CAPACITY).unwrap();
     assert_eq!(motion.preflight_external_contacts(EXTERNAL_CONTACT_CAPACITY+1),Err(Error::Limit));
-    let mut smaller=NativeMotion::new(Limits{loose:contact_capacity::CARS-1,..Default::default()}).unwrap();
+    let mut smaller=NativeMotion::with_graph(Limits{loose:contact_capacity::CARS-1,..Default::default()}, &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     smaller.prepare_external_capacity().unwrap();
     assert_eq!(smaller.preflight_external_contacts(EXTERNAL_CONTACT_CAPACITY),Err(Error::Limit));
     smaller.preflight_external_contacts(contact_capacity::CARS-1).unwrap();
@@ -89,7 +89,7 @@ fn full_real_car_id_union_fits_exact_private_tables_and_keeps_order_through_reti
 #[test]
 fn rejected_stamp_invalid_prefix_and_pending_fall_cannot_replace_sealed_batch(){
     let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,1).unwrap();let lease=ids.allocate().unwrap();let id=lease.id();
-    let mut motion=NativeMotion::new(Limits::default()).unwrap();let good=payload(Key::Foreground,Key::City(id),0);
+    let mut motion=NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();let good=payload(Key::Foreground,Key::City(id),0);
     let explicit=ExternalContact{source:good.source,other:good.other,owner:3,sequence:8,contact:good.contact,impulse:good.impulse,response:good.response,incoming_velocity:good.incoming_velocity,other_velocity:good.other_velocity};
     assert_eq!(motion.queue_external_contacts(3,9,&[Some(explicit)]),Err(Error::Invalid));
     assert!(motion.external_contacts.iter().all(Option::is_none)&&motion.external_scratch.is_empty()&&motion.last_external.is_none());

@@ -234,6 +234,9 @@ pub struct ReadySimplePeople {
     source: Option<crate::sun_shadows::Pipeline>,
     frame: Frame,
 }
+/// Existing 1024 Source fallback stream, without duplicating its borrowed VAT.
+pub const CPU_CAPACITY_BYTES:usize=size_of::<ReadySimplePeople>()+MAX_INSTANCES*(8+size_of::<Packed>());
+pub fn source_gpu_bytes(parts:&PreparedFigureParts)->usize{parts.parts().len()*4+MAX_INSTANCES*INSTANCE_BYTES}
 impl ReadySimplePeople {
     pub fn owns(&self, m: &Model) -> bool {
         m.owns(&self.owner)

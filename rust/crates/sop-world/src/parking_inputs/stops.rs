@@ -33,15 +33,12 @@ impl Zones {
             rows: Vec::new(),
         }
     }
-    /// The caller reads this map's actual bounded buses.json under its cold
-    /// CPU permit. Retained zones do not keep the parse or duplicate route bank.
-    pub fn prepare(index: &Arc<MapIndex>, bytes: &[u8], available: usize) -> Result<Self> {
+    pub fn preparation_bytes(encoded: usize) -> Result<usize> {
         ensure!(
-            bytes.len() <= crate::bus_service::READ_LIMIT,
-            "parking bus source read bound"
+            encoded <= crate::bus_service::READ_LIMIT,
+            "parking bus parse read limit"
         );
-        let staging = bytes
-            .len()
+        let staging = encoded
             .checked_mul(32)
             .and_then(|n| {
                 n.checked_add(
@@ -49,6 +46,16 @@ impl Zones {
                 )
             })
             .ok_or_else(|| anyhow::anyhow!("parking bus source staging overflow"))?;
+        Ok(staging)
+    }
+    /// The caller reads this map's actual bounded buses.json under its cold
+    /// CPU permit. Retained zones do not keep the parse or duplicate route bank.
+    pub fn prepare(index: &Arc<MapIndex>, bytes: &[u8], available: usize) -> Result<Self> {
+        ensure!(
+            bytes.len() <= crate::bus_service::READ_LIMIT,
+            "parking bus source read bound"
+        );
+        let staging = Self::preparation_bytes(bytes.len())?;
         ensure!(
             staging <= available,
             "parking bus source actual prepaid parse"

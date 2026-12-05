@@ -219,8 +219,7 @@ fn named_source_original_capture_and_baseline_hatch_lease_restore_keep_both_actu
             &nav.drive,
             &ids,
             owner,
-            8,
-        )
+            8, native_motion::MotionStorage::graph(&sop_core::network::GraphBudget::new(Default::default()),Default::default()).unwrap())
         .unwrap();
         let id = c.view.id();
         assert_eq!(c.player.city_id(), Some(id));

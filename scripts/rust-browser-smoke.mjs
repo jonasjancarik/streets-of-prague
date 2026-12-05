@@ -11,11 +11,13 @@ import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {observeSettings} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
+import {observeTraffic} from './rust-browser-traffic-check.mjs';
 import {observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned)=.+$/.test(a)));
+assert(args.every(a=>a==='--traffic'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned)=.+$/.test(a)));
 
+assert(!args.includes('--traffic')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'traffic requires the actual joint Source profile');
 assert(!args.includes('--precipitation')||['--source-world','--materials'].every(a=>args.includes(a)),'precipitation requires the actual Source HDR weather consumer');
 assert(!args.includes('--owned-van')||!['--gamepad','--touch','--xr','--haptics'].some(a=>args.includes(a)),'saved Van observer uses the bounded ordinary keyboard route; device combinations remain their separate existing checks');
 assert(!args.includes('--owned-van')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'saved Van requires actual joint Source profile');
@@ -35,6 +37,7 @@ const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
+if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
 if(args.includes('--precipitation'))pinned.push('scripts/rust-browser-source-world-check.mjs','rust/crates/sop-app/src/precipitation_cover.rs','rust/crates/sop-render/src/precipitation.rs','rust/shaders/precipitation.wgsl','rust/crates/sop-web/src/weather.rs','rust/crates/sop-web/src/roof.rs','rust/crates/sop-web/src/source/roofs.rs');
 if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs','rust/crates/sop-render/src/road_pose.rs','rust/crates/sop-render/src/capabilities.rs','rust/crates/sop-render/src/lib.rs','rust/crates/sop-render/src/city_cars/near.rs');
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a','public/audio/footfalls.wav',...['crash-car-1','crash-car-2','crash-car-3','crash-mid','crash-heavy','crash-metal','crash-plastic','bump-1','bump-2','bump-3','body-1','body-2'].map(n=>'public/audio/'+n+'.m4a'),'rust/crates/sop-web/src/audio.rs','rust/crates/sop-web/src/foreground_audio.rs','rust/crates/sop-web/src/foreground_audio/crash.rs','rust/crates/sop-web/src/foreground_audio/recordings.rs','rust/crates/sop-native/src/audio/foreground.rs','rust/crates/sop-native/src/audio/crash/control.rs','rust/crates/sop-native/src/audio/crash/dsp.rs','rust/crates/sop-native/src/audio/crash/recipe.rs','rust/crates/sop-world/src/sound_surface/tyre.rs',
@@ -235,7 +238,7 @@ try{
  if(args.includes('--xr'))await installXRProbe(page);
  result.optional_asset_misses=[];result.console_404_count=0;
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error'){if(m.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')result.console_404_count++;else result.errors.push(m.text());}});
- const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
+ const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--traffic')?'&traffic=source':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
  await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
@@ -245,6 +248,7 @@ try{
  const record=(label,state)=>{result.trace.push({label,state});return state;};
  const first=record('cold',await page.evaluate(()=>__rust.step(1)));if(args.includes('--rapier')){assert(first.streaming.physics?.requested&&first.streaming.physics.r2.original_present,'actual shared Original Hatch Scene absent');assert.equal(first.streaming.physics.r2.pending_contacts,false);}if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
  if(ordinary||args.includes('--owned-van')){assert.equal(first.source_materials.road_transport,backend==='webgl2'?'rgba32uint':'storage');assert.equal(first.source_materials.road_pose_texture_bytes>0,backend==='webgl2');}
+ if(args.includes('--traffic'))assert(first.streaming.traffic?.runtime.initial_complete,'Source traffic must finish genuine constructors before first picture');
  const pad=async(buttons=0,triggers=[0,0])=>page.evaluate(({buttons,triggers})=>{globalThis.__padProbe={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},(_,i)=>({pressed:!!(buttons&(1<<i)),value:i===6?triggers[0]:i===7?triggers[1]:Number(!!(buttons&(1<<i)))}))};},{buttons,triggers});
  if(args.includes('--gamepad')){
   // Substitute only the device's ordinary input readings, never Game/world state.
@@ -265,7 +269,6 @@ try{
   if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===6,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
   result.audio_prepare=f;
  }
- if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
@@ -288,6 +291,10 @@ try{
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  if(args.includes('--audio')&&args.includes('--source-world'))result.audio_engine=await observeEngine(page,record);
  if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
+ // Keep the existing Clear driving route as its own workload, then exercise
+ // Rain through ordinary controls and subsequent save/recovery. The combined
+ // wet-turn failure1796483663639-26140 remains separate vehicle evidence.
+ if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  if(args.includes('--haptics')){
   // Substitute only optional device endpoints; shared Rust produces the real
   // driven impact. Keep one unresolved effect so pause/disable must cancel it.
@@ -337,6 +344,7 @@ try{
  if(args.includes('--owned-van')){const returned=await observeVanReturn(page,out,record);result.saved_van={...result.saved_van,...returned.receipt};exited=returned.exited;}
  if(ordinary){const returned=await observeRoadReturn(page,out,record,ordinary);result.saved_ordinary={...result.saved_ordinary,...returned.receipt};exited=returned.exited;}
  if(carSave){result.source_saves=await observeSourceSaves(page,carSave,braked,exited);result.source_saves_connected=true;}
+ if(args.includes('--traffic'))result.traffic=await observeTraffic(page,out,record);
  if(args.includes('--audio')&&args.includes('--source-world')){result.audio_feet=await observeFeet(page,record);result.audio_world=await observeWorld(page,record);const st=await page.evaluate(()=>__rust.status());result.audio_epoch=st.audio.epoch;if(carSave)assert(st.audio.epoch>1,'Source load must start a new audio epoch');result.audio_crashes={observed:st.audio.crashes.observed,recent:st.audio.crashes.recent.slice(-4),synth:st.audio.synth.crash};}
  // The Source save observer deliberately finishes on foot in a fresh scene.
  // Reload the actual occupied slot capture so road recovery qualifies a real

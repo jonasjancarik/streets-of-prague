@@ -74,7 +74,6 @@ pub struct Pose {
 }
 #[derive(Clone, Copy)]
 struct Velocity {
-    id: CityActorId,
     vx: f64,
     vy: f64,
 }
@@ -91,7 +90,7 @@ type ExternalVelocity<'a> =
 struct NativeEnvironment<'a, G> {
     ground: &'a G,
     traffic: Option<&'a NativeTraffic>,
-    velocities: &'a [Option<Velocity>],
+    velocities: Option<&'a std::collections::HashMap<CityActorId,Velocity>>,
     foreground: Option<[f64; 2]>,
 }
 impl<G: Ground> Environment for NativeEnvironment<'_, G> {
@@ -141,13 +140,7 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
                     .foreground
                     .ok_or(NetworkError::Invalid("crowd retired original snapshot"))?,
                 BodyKey::City(id) => {
-                    let v = self
-                        .velocities
-                        .get(id.slot() as usize)
-                        .and_then(|v| *v)
-                        .filter(|v| v.id == id)
-                        .ok_or(NetworkError::Invalid("missing live crowd car reference"))?;
-                    [v.vx, v.vy]
+                    if let Some(v)=self.velocities.and_then(|values|values.get(&id)){[v.vx,v.vy]}else{traffic.parked_velocity(id)?.ok_or(NetworkError::Invalid("missing live crowd car reference"))?}
                 }
             };
             visit(crowd::Obstruction {
@@ -210,7 +203,7 @@ pub struct NativeCrowd {
     poses: Vec<Pose>,
     next: Vec<Pose>,
     people: Vec<PersonObstacle>,
-    velocities: Vec<Option<Velocity>>,
+    velocities: std::collections::HashMap<CityActorId,Velocity>,
     threats: Vec<Threat>,
     held: Vec<bool>,
     held_ids: Vec<CityActorId>,
@@ -302,13 +295,15 @@ impl NativeCrowd {
         let records = std::mem::size_of::<Self>() + 64
             + capacity * (2 * std::mem::size_of::<Pose>() + std::mem::size_of::<PersonObstacle>() + std::mem::size_of::<bool>() + std::mem::size_of::<CityActorId>())
             + ambient * std::mem::size_of::<CityActorId>()
-            + 1024 * std::mem::size_of::<Option<Velocity>>()
+            + 2048 * (std::mem::size_of::<(CityActorId,Velocity)>()+1)+32
             + 1025 * std::mem::size_of::<Threat>()
-            + ids.namespace_capacity() * std::mem::size_of::<u32>();
+            + ids.address_end() * std::mem::size_of::<u32>();
         #[cfg(feature="rapier-physics")]
         let records=records+1024*std::mem::size_of::<Option<rider_reservation::Request>>();
         let tram_memory = graph.budget().reserve_memory(records)?;
-        let indices = vec![u32::MAX; ids.namespace_capacity()];
+        let indices = vec![u32::MAX; ids.address_end()];
+        let mut velocities=std::collections::HashMap::new();velocities.try_reserve(1024).map_err(|_|NetworkError::Limit("crowd full-ID velocity reserve"))?;
+        if velocities.capacity()>2048{return Err(NetworkError::Limit("crowd full-ID velocity capacity"));}
         let mut core = Crowd::new(
             graph,
             crowd::Limits {
@@ -334,7 +329,7 @@ impl NativeCrowd {
             poses: Vec::with_capacity(capacity),
             next: Vec::with_capacity(capacity),
             people: Vec::with_capacity(capacity),
-            velocities: vec![None; 1024],
+            velocities,
             threats: Vec::with_capacity(1025),
             held: vec![false; capacity],
             held_ids: Vec::with_capacity(capacity),
@@ -390,7 +385,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground: world,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         let mut height = |x, y| {
@@ -520,7 +515,7 @@ impl NativeCrowd {
             + self.r2_ejection_bytes()
             + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<Pose>()
             + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
-            + self.velocities.capacity() * std::mem::size_of::<Option<Velocity>>()
+            + (self.velocities.capacity()*8).div_ceil(7).next_power_of_two()*(std::mem::size_of::<(CityActorId,Velocity)>()+1)+32
             + self.threats.capacity() * std::mem::size_of::<Threat>()
             + self.ambient_actors.capacity() * std::mem::size_of::<CityActorId>()
             + self.held.capacity() * std::mem::size_of::<bool>()
@@ -569,7 +564,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         let Some(spot) = self.core.nearest(&env, near[0], near[1])? else {
@@ -793,7 +788,7 @@ impl NativeCrowd {
         let result = (|| {
             self.prepare_frame(ground)?;
             self.prepared = false;
-            self.velocities.fill(None);
+            self.velocities.clear();
             self.threats.clear();
             if game.driving {
                 self.threats.push(Threat {
@@ -823,7 +818,7 @@ impl NativeCrowd {
                 }
             }
             if let Some(h) = host {
-                if h.external_count > self.velocities.len() {
+                if h.external_count > 1024 {
                     return Err(NetworkError::Limit("crowd external body slots"));
                 }
                 for index in 0..h.external_count {
@@ -843,7 +838,7 @@ impl NativeCrowd {
             let env = NativeEnvironment {
                 ground,
                 traffic: Some(traffic),
-                velocities: &self.velocities,
+                velocities: Some(&self.velocities),
                 foreground: host.map_or_else(|| Some([game.car.vx, game.car.vy]), |h| h.original),
             };
             let player = (eye_gait_active
@@ -897,14 +892,9 @@ impl NativeCrowd {
         if ![vx, vy].into_iter().all(f64::is_finite) {
             return Err(NetworkError::Invalid("crowd live velocity"));
         }
-        let slot = self
-            .velocities
-            .get_mut(id.slot() as usize)
-            .ok_or(NetworkError::Limit("crowd shared actor slots"))?;
-        if slot.is_some() {
-            return Err(NetworkError::Invalid("duplicate live crowd car owner"));
-        }
-        *slot = Some(Velocity { id, vx, vy });
+        if self.velocities.len()==1024{return Err(NetworkError::Limit("crowd active car memberships"));}
+        if self.velocities.contains_key(&id){return Err(NetworkError::Invalid("duplicate live crowd car owner"));}
+        self.velocities.insert(id,Velocity { vx, vy });
         Ok(())
     }
     /// Genuine Core serial, never render slot/City identity used as umbrella seed.
@@ -1110,7 +1100,7 @@ mod road_tests {
             let env = NativeEnvironment {
                 ground: &ground,
                 traffic: None,
-                velocities: &[],
+                velocities: None,
                 foreground: None,
             };
             assert_eq!(env.road(1., 2.).unwrap(), value);

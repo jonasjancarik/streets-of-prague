@@ -1365,7 +1365,7 @@ fn fetch_real_original_owner_no_spawn_same_body_timed_entry_reward_save_and_scop
     let ids = CityIds::new(nav.walk.budget(), 32).unwrap();
     let mut crowd =
         native_crowd::NativeCrowd::new_with_capacity(&nav.walk, ids.clone(), 0, 8).unwrap();
-    let motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut game = Game::default();
     game.driving = true;
     let mut render = Ready(false);

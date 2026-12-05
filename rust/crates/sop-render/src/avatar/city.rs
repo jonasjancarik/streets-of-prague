@@ -152,6 +152,23 @@ pub fn police_people_cpu_capacity_bytes(source: &PreparedAvatar) -> usize {
         + (source.source.draws.len() + 1) * size_of::<MaterialDraw>()
         + 2 * (source.textures.len() + 1) * size_of::<wgpu::Texture>()
 }
+/// Existing Source M013 civilian/rider bank, using the SAME role storage.
+/// The old public ordinary1..8 constructor remains unchanged.
+pub fn source_people_cpu_capacity_bytes(source:&PreparedAvatar,capacity:usize)->Result<usize>{
+    ensure!(source.source.choice.index()==9&&(1..=48).contains(&capacity),"actual Source M013 draw capacity");
+    Ok(size_of::<ReadyCityAvatars>()+capacity*(size_of::<Packed>()+2*size_of::<u64>())+(source.source.draws.len()+1)*size_of::<MaterialDraw>()+2*(source.textures.len()+1)*size_of::<wgpu::Texture>())
+}
+pub fn source_people_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->Result<super::AvatarGpuBytes>{
+    source_people_cpu_capacity_bytes(source,capacity)?;role_gpu_bytes(source,limits,capacity)
+}
+/// Portable Source backing: same record bits, whole RGBA32Uint rows.
+pub fn source_people_portable_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->Result<super::AvatarGpuBytes>{
+    source_people_cpu_capacity_bytes(source,capacity)?;
+    ensure!(limits.max_texture_dimension_2d>=256&&limits.max_sampled_textures_per_shader_stage>=3&&limits.max_inter_stage_shader_variables>=7,"Source M013 portable pose limits");
+    let mut bytes=super::validate_source(source,limits)?;
+    bytes.buffers-=5376;bytes.textures+=crate::road_pose::avatar::bytes(capacity)as u64;
+    ensure!(bytes.total()<=super::MAX_AVATAR_GPU_BYTES as u64,"Source M013 portable family budget");Ok(bytes)
+}
 /// Both actual roles retain the former single-role64MiB GPU ceiling, including
 /// one sequential preparation's temporary single-pose buffer.
 pub fn police_people_pair_gpu_bytes(
@@ -348,7 +365,7 @@ pub struct ReadyCityAvatars {
     _textures: Vec<wgpu::Texture>,
     _sampler: wgpu::Sampler,
     texture_bytes: u64,
-    pose: wgpu::Buffer,
+    pose: crate::road_pose::Bank,
     bind: wgpu::BindGroup,
     legacy: [crate::sun_shadows::Pipeline; 2],
     source: Option<[crate::sun_shadows::Pipeline; 2]>,
@@ -367,11 +384,11 @@ impl ReadyCityAvatars {
     pub fn buffer_bytes(&self) -> u64 {
         self.body.bytes()
             + self.phone.bytes()
-            + self.pose.size()
+            + self.pose.buffer_bytes()
             + self.materials.iter().map(|m| m.uniform.size()).sum::<u64>()
     }
     pub fn texture_bytes(&self) -> u64 {
-        self.texture_bytes
+        self.texture_bytes + self.pose.texture_bytes()
     }
     pub fn retained_bytes(&self) -> u64 {
         self.buffer_bytes() + self.texture_bytes()
@@ -558,19 +575,27 @@ impl Renderer {
         ensure!((1..=MAX_INSTANCES).contains(&usize::from(capacity)),"city avatar capacity must be 1..=8");
         self.prepare_role_avatars(source,usize::from(capacity)).await
     }
+    pub async fn prepare_source_civilian_people(&self,source:&PreparedAvatar,capacity:usize)->Result<ReadyCityAvatars>{
+        let mode=crate::road_pose::Mode::for_renderer(self);
+        if mode==crate::road_pose::Mode::Storage{source_people_gpu_bytes(source,&self.device.limits(),capacity)?;}else{source_people_portable_gpu_bytes(source,&self.device.limits(),capacity)?;}
+        self.prepare_role_avatars_mode(source,capacity,mode).await
+    }
     pub(crate) async fn prepare_role_avatars(&self,source:&PreparedAvatar,capacity:usize)->Result<ReadyCityAvatars>{
+        self.prepare_role_avatars_mode(source,capacity,crate::road_pose::Mode::Storage).await
+    }
+    async fn prepare_role_avatars_mode(&self,source:&PreparedAvatar,capacity:usize,mode:crate::road_pose::Mode)->Result<ReadyCityAvatars>{
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let bytes = role_gpu_bytes(source, &self.device.limits(), capacity)?;
+        let bytes = if mode==crate::road_pose::Mode::Storage{role_gpu_bytes(source,&self.device.limits(),capacity)?}else{source_people_portable_gpu_bytes(source,&self.device.limits(),capacity)?};
         let frame = if capacity <= MAX_INSTANCES { Frame::new(capacity)? } else { Frame::role(capacity)? };
         let scene = self.source_scene.as_ref().map(SceneOwner::new);
         if let Some(scene) = &self.source_scene {
             self.check_source_owner(scene)?;
         }
-        let legacy_code = shader(None)?;
+        let legacy_code = crate::road_pose::avatar::shader(shader(None)?,mode)?;
         let source_code = scene
             .as_ref()
-            .map(|s| shader(Some(s.profile)))
+            .map(|s| crate::road_pose::avatar::shader(shader(Some(s.profile))?,mode))
             .transpose()?;
         let shared_layout = if let Some(scene) = &scene {
             let light = self
@@ -614,32 +639,24 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("shared civilian pose storage"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(
-                            (capacity * PACKED_POSE_BYTES) as u64,
-                        ),
-                    },
-                    count: None,
-                }],
+                entries: &[{let mut entry=mode.entry(0,(capacity*PACKED_POSE_BYTES)as u64);entry.visibility=wgpu::ShaderStages::VERTEX_FRAGMENT;entry}],
             });
-        let pose = self
+        let pose = if mode==crate::road_pose::Mode::UintTexture{crate::road_pose::Bank::new(&self.device,"retained Source M013 Uint poses",crate::road_pose::avatar::bytes(capacity)as u64,mode)?}else{
+        let pose = crate::road_pose::Bank::from_storage(self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("retained civilian pose bank"),
                 contents: &vec![0u8; capacity * PACKED_POSE_BYTES],
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            });
+            }));
+            pose
+        };
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one retained civilian pose bind"),
             layout: &pose_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: pose.as_entire_binding(),
+                resource: pose.binding(),
             }],
         });
         let legacy = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
@@ -728,11 +745,11 @@ impl Renderer {
         ready.frame.prepare(source, instances)?;
         if !ready.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&ready.frame.packed);
-            self.queue.write_buffer(&ready.pose, 0, bytes);
+            let writes=ready.pose.write(&self.queue,bytes);
             if self.profiling {
                 let mut uploads = self.uploads.lock().unwrap();
                 uploads.0 += bytes.len() as u64;
-                uploads.1 += 1;
+                uploads.1 += writes;
             }
         }
         Ok(())
@@ -836,11 +853,11 @@ impl Renderer {
         ready.frame.prepare(source, instances)?;
         if !ready.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&ready.frame.packed);
-            self.queue.write_buffer(&ready.pose, 0, bytes);
+            let writes=ready.pose.write(&self.queue,bytes);
             if self.profiling {
                 let mut uploads = self.uploads.lock().unwrap();
                 uploads.0 += bytes.len() as u64;
-                uploads.1 += 1;
+                uploads.1 += writes;
             }
         }
         Ok(())
@@ -931,14 +948,14 @@ impl Renderer {
         let p=self.medical_people.get(member).and_then(Option::as_ref).context("actual medical role not installed")?;
         p.check(self)?;ensure!(p.owns(source),"medical person update model owner");
         let p=self.medical_people[member].as_mut().unwrap();p.frame.prepare(source,input)?;
-        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);
-            if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}
+        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);let writes=p.pose.write(&self.queue,bytes);
+            if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=writes;}}
         Ok(())
     }
     pub fn update_medical_packets(&mut self,member:usize,source:&AvatarSource,input:&[(CityActorId,AvatarDrawPacket)])->Result<()>{
         let p=self.medical_people.get(member).and_then(Option::as_ref).context("actual medical role not installed")?;p.check(self)?;ensure!(p.owns(source),"medical person packet model owner");
         let p=self.medical_people[member].as_mut().unwrap();p.frame.prepare_iter(source,input.iter().map(|(id,packet)|Instance{id:*id,packet}))?;
-        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}Ok(())
+        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);let writes=p.pose.write(&self.queue,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=writes;}}Ok(())
     }
     pub fn clear_medical_people(&mut self){for p in self.medical_people.iter_mut().flatten(){p.frame.clear();}}
     pub(crate) fn check_medical_people_source(&self)->Result<()>{for p in self.medical_people.iter().flatten(){p.check(self)?;ensure!(p.source.is_some(),"medical role Source profile");}Ok(())}
@@ -967,7 +984,7 @@ impl Renderer {
     pub fn update_refuse_packets(&mut self,member:usize,source:&AvatarSource,input:&[(CityActorId,AvatarDrawPacket)])->Result<()>{
         let p=self.refuse_people.get(member).and_then(Option::as_ref).context("actual refuse role not installed")?;p.check(self)?;ensure!(p.owns(source),"refuse person packet model owner");
         let p=self.refuse_people[member].as_mut().unwrap();p.frame.prepare_iter(source,input.iter().map(|(id,packet)|Instance{id:*id,packet}))?;
-        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}Ok(())
+        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);let writes=p.pose.write(&self.queue,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=writes;}}Ok(())
     }
     pub fn clear_refuse_people(&mut self){for p in self.refuse_people.iter_mut().flatten(){p.frame.clear();}}
     pub(crate) fn check_refuse_people_source(&self)->Result<()>{for p in self.refuse_people.iter().flatten(){p.check(self)?;ensure!(p.source.is_some(),"refuse role Source profile");}Ok(())}
@@ -997,14 +1014,14 @@ impl Renderer {
         let p=self.fire_people.get(member).and_then(Option::as_ref).context("actual fire role not installed")?;
         p.check(self)?;ensure!(p.owns(source),"fire person update model owner");
         let p=self.fire_people[member].as_mut().unwrap();p.frame.prepare(source,input)?;
-        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);
-            if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}
+        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);let writes=p.pose.write(&self.queue,bytes);
+            if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=writes;}}
         Ok(())
     }
     pub fn update_fire_packets(&mut self,member:usize,source:&AvatarSource,input:&[(CityActorId,AvatarDrawPacket)])->Result<()>{
         let p=self.fire_people.get(member).and_then(Option::as_ref).context("actual fire role not installed")?;p.check(self)?;ensure!(p.owns(source),"fire person packet model owner");
         let p=self.fire_people[member].as_mut().unwrap();p.frame.prepare_iter(source,input.iter().map(|(id,packet)|Instance{id:*id,packet}))?;
-        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}Ok(())
+        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);let writes=p.pose.write(&self.queue,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=writes;}}Ok(())
     }
     pub fn clear_fire_people(&mut self){for p in self.fire_people.iter_mut().flatten(){p.frame.clear();}}
     pub(crate) fn check_fire_people_source(&self)->Result<()>{for p in self.fire_people.iter().flatten(){p.check(self)?;ensure!(p.source.is_some(),"fire role Source profile");}Ok(())}
@@ -1054,6 +1071,18 @@ mod tests {
         assert_eq!(eight.textures, one.textures);
         assert_eq!(eight.buffers - one.buffers, 7 * PACKED_POSE_BYTES as u64);
         assert!(eight.total() < super::super::MAX_AVATAR_GPU_BYTES as u64);
+        let source48 = source_people_gpu_bytes(&p, &wgpu::Limits::default(), 48).unwrap();
+        assert_eq!(source48.textures, one.textures);
+        let portable=source_people_portable_gpu_bytes(&p,&wgpu::Limits::default(),48).unwrap();
+        assert_eq!(portable.textures-source48.textures,262_144);
+        assert_eq!(source48.buffers-portable.buffers,48*PACKED_POSE_BYTES as u64);
+        assert_eq!(source48.buffers - one.buffers, 47 * PACKED_POSE_BYTES as u64);
+        assert!(source48.total() < super::super::MAX_AVATAR_GPU_BYTES as u64);
+        let frame48 = Frame::role(48).unwrap();
+        assert!(frame48.cpu_bytes() <= source_people_cpu_capacity_bytes(&p, 48).unwrap());
+        assert!(source_people_cpu_capacity_bytes(&p, 49).is_err());
+        assert!(source_people_gpu_bytes(&p, &wgpu::Limits::default(), 0).is_err());
+        println!("M013 Source48 retained buffers={} textures={} cpu={} temporary pose={}", source48.buffers, source48.textures, source_people_cpu_capacity_bytes(&p, 48).unwrap(), 48 * PACKED_POSE_BYTES);
         for cap in [0, 9, usize::MAX] {
             assert!(validate_limits(&wgpu::Limits::default(), cap).is_err());
             assert!(Frame::new(cap).is_err());

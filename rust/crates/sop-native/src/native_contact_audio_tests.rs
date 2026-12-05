@@ -93,11 +93,11 @@ fn actual_contacts(speed: f64) -> (NativeMotion, Game, CityIds, CityActorId) {
     game.car = Car::new(0., 0., 0.);
     game.car.vx = speed;
     game.car_support.height = Some(0.);
-    let mut motion = NativeMotion::new(Limits {
+    let mut motion = NativeMotion::with_graph(Limits {
         loose: 8,
         slots: 8,
         ..Default::default()
-    })
+    }, &sop_core::network::GraphBudget::new(Default::default()))
     .unwrap();
     motion.advance_loose(&Flat, 1. / 60., false).unwrap();
     motion.collide(&mut game, &mut host, &Flat).unwrap();

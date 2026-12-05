@@ -284,6 +284,7 @@ enum CabinProvenance {
     Unknown,
     RestoredPlayer,
     SourcePlaced,
+    SourceParkedReturned{epoch:u64,sequence:u64},
     ContactReleasePending,
     SourceContactReleased,
     SourceSharedBike,
@@ -325,6 +326,8 @@ mod contact_release;
 mod player_factory;
 #[path = "traffic/source_loose.rs"]
 mod source_loose;
+mod parked;
+pub use parked::{ParkedCar,ParkedActivation,ParkedRejection};
 pub use source_loose::SourceLooseReservation;
 #[path = "traffic/shared_bike_factory.rs"]
 mod shared_bike_factory;
@@ -381,6 +384,12 @@ impl CityVehicleOwner {
     }
 }
 impl CityVehicle {
+    /// Genuine same-issuer tile-car lease; survives take/return without manufacturing another owner.
+    pub fn source_parked_origin(&self)->bool{self.identity.parked_origin()}
+    /// Only a same-lease settled handback records this suspended R2 readback.
+    pub fn source_parked_readback(&self,epoch:u64,sequence:u64)->bool{
+        self.source_parked_origin()&&matches!(self.cabin,CabinProvenance::SourceParkedReturned{epoch:e,sequence:s} if e==epoch&&s<=sequence&&self.car.external_motion.is_some_and(|m|m.owner==e&&m.sequence==s&&m.sleeping&&m.valid_wheels()&&m.linear_velocity==[0.;3]&&m.angular_velocity==[0.;3]))
+    }
     pub fn has_city_owner(&self,ids:&CityIds)->bool{ids.owns(&self.identity)}
     pub fn police_body_key(&self) -> Option<crate::police::BodyKey> {
         Self::police_body_key_for(&self.car,self.paint())

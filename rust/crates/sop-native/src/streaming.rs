@@ -209,6 +209,12 @@ impl Streaming {
         anyhow::ensure!(location.len()<=4096,"landmark asset location metadata bound");
         self.landmark_assets=Some(Arc::new(TrackedAssets{inner:Assets::new(location)?,trace,kind:"landmark"}));Ok(())
     }
+    pub(crate) fn parking_should_yield(&self)->bool{self.required_source_cpu_wait()||self.worker_pool.priority()}
+    pub(crate) fn parking_source(&self)->Assets{self.source.inner.clone()}
+    pub(crate) fn parking_credit(&mut self,bytes:usize)->Option<Arc<sop_world::streaming::TemporaryCpu>>{self.worker_pool.reserve_parking(&self.cache,bytes)}
+    pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
+        self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
+    }
     pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;}
     pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool)->Result<()> {
         anyhow::ensure!(tickets.len()<=49,"Source constructor support ticket envelope");

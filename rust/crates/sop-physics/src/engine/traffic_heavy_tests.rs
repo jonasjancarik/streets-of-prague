@@ -233,7 +233,7 @@ fn actual_motorway_heavy_reference_and_finite_stop_go_preserve_body() {
             };
             let mut source = ControllerInputs {
                 near: &mut near,
-                external_cars: &[],
+                parked_cars:None, external_cars: &[],
                 emergencies: &[],
                 signals: SignalProvider::Query(&mut signal),
             };

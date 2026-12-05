@@ -222,6 +222,9 @@ pub struct ReadyNearCityDrivers {
     _empty_layout: wgpu::BindGroupLayout,
     frame: DriverFrame,
 }
+/// Logical handle/vector ownership, before allocation (backend RSS is separate).
+pub const CPU_CAPACITY_BYTES:usize=size_of::<ReadyNearCityDrivers>()+MAX_INSTANCES*(size_of::<Role>()+size_of::<TaggedDriver>()+64)+3*size_of::<Donor>();
+pub fn source_gpu_bytes(source:&PreparedTrafficDrivers)->usize{source.bytes()+MAX_INSTANCES*64}
 impl ReadyNearCityDrivers {
     pub fn owns(&self, s: &PreparedTrafficDrivers) -> bool {
         s.owns(&self.owner)

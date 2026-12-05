@@ -252,6 +252,7 @@ impl State {
             .find(|r| r.vehicle.id() == id)
             .map(|r| &mut r.vehicle)
     }
+    pub fn can_rebind_physics(&self)->bool{self.credit.is_none()&&self.impacts.iter().all(Option::is_none)}
     pub fn rebind_physics(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.credit.is_none() && self.impacts.iter().all(Option::is_none),

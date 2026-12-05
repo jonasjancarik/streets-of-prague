@@ -107,3 +107,47 @@ export async function observe(c,validator){
  await c.saved('hand:1');await c.menuReload('traffic-theft-foot-menu-reload');
  return{completed:true,vehicle:id,driver:person,body_handle:body,source_owned_slot:slot,queries,routes,driven_steps:driven,cancelled_entry:true,remount_no_second_driver:true,source_notice:notice,scope:'actual local Traffic, ordinary E/cancel/remount/road drive/cab/recovery/owned Source save/Foot menu and fresh restore; all-map and owned-slot fresh restore remain separate',audio_output_measured:false,performance_qualified:false};
 }
+// The empty Source tile-car branch is deliberately separate from occupied theft.
+// Every target is a real accepted car; E uses the ordinary shared nearest selector.
+export async function observeParked(c,validator){
+ const{call,step,mark,shot,ready,profile}=c;let s=await call({op:'status'});check(s);
+ assert(s.parking?.live?.accepted>0&&!s.parking.error,'actual accepted Source parked cohort absent');
+ const census=structuredClone(s.parking.live);mark('source-parked-accepted-census',s);
+ for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);
+ assert(speed(s)<.1);s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
+ assert(!s.game.driving&&!s.game.boarding.play);const queries=[];let selected;
+ for(const row of(s.parking.live.nearby??[]).slice(0,4)){
+  const source=sourceRoadProfile(row),node=s.physics.r2.nearby_four_wheel.find(b=>same(b.id,row.id));
+  if(!source||!node||row.logical||row.stopped_import||!row.entry_geometry||row.level!==s.game.walker_support.level||Math.hypot(row.vx,row.vy)>.1)continue;
+  const goal=beside(row,row.entry_geometry),q=await call({op:'walk_route',x:goal[0],y:goal[1]});
+  queries.push({id:row.id,goal,state:q.walk_route?.state,length:q.walk_route?.length,gap:q.walk_route?.gap});
+  if(q.walk_route?.state==='ready'&&q.walk_route.gap<=1.5&&q.walk_route.length<=65){usableWalk(q,goal,1.5);selected={row,source,goal};break;}
+ }
+ assert(selected,'no real local accepted parked car has a finite body and ordinary walking route: '+JSON.stringify(queries));
+ const{id}=selected.row;await walkSourceRoute(c,{goal:selected.goal,label:'ordinary-empty-source-tile-car',endpointGap:1.5,arrived:s=>Math.hypot(s.game.walker.x-selected.goal[0],s.game.walker.y-selected.goal[1])<.3,guard:check});
+ s=await call({op:'status'});const node=s.physics.r2.nearby_four_wheel.find(b=>same(b.id,id));assert(node,'actual chosen parked body disappeared');
+ const body=structuredClone(node.body_handle),evictions=s.traffic_take.evictions,notice=structuredClone(s.police.runtime?.last_notice),money=s.progress.money;
+ s=await call({op:'interact'});assert(same(s.player_vehicle.id,id)&&s.game.boarding.play?.phase==='walk','ordinary nearest E did not select the actual empty parked car');
+ s=await call({op:'interact'});for(let n=0;n<600&&s.game.boarding.play;n++)s=await step({},1);
+ assert(!s.game.driving&&!s.player_vehicle.id&&!s.game.boarding.play);assert.equal(s.traffic_take.evictions,evictions);assert.deepEqual(s.police.runtime?.last_notice,notice);
+ assert(s.parking.live.nearby.some(p=>same(p.id,id)&&!p.logical),'cancelled approach lost actual tile association');
+ s=await call({op:'interact'});assert(same(s.player_vehicle.id,id));for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);owned(s,id,body);
+ assert(!s.parking.live.nearby.some(p=>same(p.id,id)),'actual takeSeat retained tile-owned car');assert.equal(s.traffic_take.evictions,evictions);assert.deepEqual(s.police.runtime?.last_notice,notice);
+ const beforeReset=structuredClone({game:s.game,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel});const refusal=await call({op:'reset'});assert(refusal.error,'controlled-city reset must refuse before mutation');s=await call({op:'status'});assert.deepEqual({game:s.game,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel},beforeReset);
+ const routes=medicalDriveTargets(c.data,c.index,s);let way;for(const target of routes.targets){let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:target.point[0],y:target.point[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);}if(q.drive_route.state==='ready'&&q.drive_route.reached&&q.drive_route.gap<=3&&q.drive_route.length>=20&&q.drive_route.length<=180){way=usableWay(q,target.point,3);routes.selected=target;break;}}
+ assert(way,'no actual local Source road for empty parked car');let segment=1,driven=0;const anchor=[s.game.car.x,s.game.car.y];
+ while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;continue;}s=await step(control.input,1);owned(s,id,body);driven++;}
+ assert(segment===way.points.length&&Math.hypot(s.game.car.x-anchor[0],s.game.car.y-anchor[1])>10);for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);assert(speed(s)<.1);
+ for(const view of['third','eye','overhead']){s=await shot('source-parked-owned-'+view,view);owned(s,id,body);if(view==='eye')assert.equal(s.cockpit.refusal,null);}
+ await call({op:'pause',value:true});s=await call({op:'status'});const held={game:s.game,progress:s.progress,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel};await call({op:'gpu_destroy'});s=await ready('source-parked-device-recovery');assert.deepEqual({game:s.game,progress:s.progress,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel},held);await call({op:'pause',value:false});
+ const slot='hand:2',completed=s.save.completed;s=await call({op:'save',slot});const until=Date.now()+15000;while(s.save.busy||s.save.completed===completed){assert(Date.now()<until,'actual parked Source save did not finish');await new Promise(r=>setTimeout(r,20));s=await call({op:'status'});}
+ const data=validator.upgrade(JSON.parse(readFileSync(join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json'))));assert(data&&data.car?.type===selected.source.class);assert.equal(data.car.damage,s.game.car.damage);assert.equal(data.car.paint,s.player_vehicle.paint);for(const field of['id','driver','cabin','external_stop','stopped_import'])assert(!(field in data.car),'runtime authority leaked into Source record');
+ s=await call({op:'interact'});for(let n=0;n<420&&(s.player_vehicle.id||s.game.boarding.play);n++)s=await step({},1);assert(!s.game.driving&&!s.player_vehicle.id&&s.player_vehicle.loose_cabins.some(v=>same(v.id,id)&&v.empty));
+ const resetEpoch=s.physics.epoch,probe=s.parking.live.nearby.find(p=>!p.logical&&!p.stopped_import),probeId=probe?.id;s=await call({op:'reset'});assert(!s.error,'ordinary R reset refused a safe owner boundary');
+ for(let n=0;n<1800&&(s.stopped_scene?.pending_reset||s.stopped_scene?.picture||s.physics.epoch!==resetEpoch+1||!s.physics.r2_ready);n++)s=await step({handbrake:true},1);
+ check(s);assert.equal(s.physics.epoch,resetEpoch+1);assert(!s.stopped_scene?.pending_reset&&!s.stopped_scene?.picture&&s.physics.r2_ready);assert(s.motion.poses.some(p=>same(p.id,id)),'R reset lost the taken same-ID car');assert(!s.parking.live.nearby.some(p=>same(p.id,id)),'R reset returned a genuinely taken car to its tile');
+ if(probeId){const row=s.parking.live.nearby.find(p=>same(p.id,probeId));assert(row,'R reset lost the untaken actual parked identity');assert.equal(row.damage,probe.damage);}
+ assert.equal(s.traffic_take.evictions,evictions);assert.equal(s.progress.money,money);mark('source-parked-same-id-reset-and-save',s);
+ await c.saved('hand:1');await c.menuReload('source-parked-foot-menu-reload');
+ return{completed:true,branch:'ordinary_empty_source_tile_car',census,vehicle:id,body_handle:body,source_owned_slot:slot,queries,routes,driven_steps:driven,cancelled_entry:true,empty_car_no_crime:true,scene_reset:resetEpoch+1,untaken_reset_probe:probeId??null,scope:'actual accepted parked four-wheel E/cancel/remount/road/cab/GPU/Source-save/ordinary reset/menu/fresh; occupied theft remains separate; natural pavement departures and parked Moto device interaction remain pending',performance_qualified:false};
+}

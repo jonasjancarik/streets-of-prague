@@ -40,7 +40,7 @@ fn taken_keeps_only_actual_in_car_body_and_retains_city_lease_through_proxy_remo
     let ids=CityIds::new(graph.budget(),1024).unwrap();
     let mut game=Game::default();
     let mut player=NativePlayerVehicle::default();
-    let mut motion=native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut motion=native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut none=player.keep_if_driving(4,&game).unwrap();
     assert!(none.is_none());
     assert!(matches!(player.retire_kept(4,&game,&mut motion,&mut none).unwrap(),Retired::None));
@@ -78,7 +78,7 @@ fn taken_keeps_only_actual_in_car_body_and_retains_city_lease_through_proxy_remo
     let transfer=player.release_control(&mut game,&motion).unwrap();
     motion.return_controlled(transfer).unwrap();
     let hatch=serde_json::to_value(&game.car).unwrap();
-    let mut foreign_motion=native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut foreign_motion=native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     assert!(player.retire_kept(6,&game,&mut foreign_motion,&mut city).is_err());
     assert!(city.is_some() && motion.vehicle(id).is_some() && ids.is_live(id));
     let retired=player.retire_kept(6,&game,&mut motion,&mut city).unwrap();
@@ -354,12 +354,12 @@ fn production_control_requires_same_motion_return_capacity_before_either_body_mo
         .add_batch(serde_json::from_value(fixture()["raws"].clone()).unwrap())
         .unwrap();
     let ids = CityIds::new(graph.budget(), 1024).unwrap();
-    let mut motion = native_motion::NativeMotion::new(native_motion::Limits {
+    let mut motion = native_motion::NativeMotion::with_graph(native_motion::Limits {
         loose: 1,
         ..Default::default()
-    })
+    }, &sop_core::network::GraphBudget::new(Default::default()))
     .unwrap();
-    let mut foreign = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut foreign = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let vehicle = source_vehicle(&graph, &ids);
     let id = vehicle.id();
     let transfer = motion.reserve_control_return(vehicle).unwrap();
@@ -448,7 +448,7 @@ fn real_original_body_holds_locally_and_resumes_without_blocking_controlled_cycl
         .add_batch(serde_json::from_value(fixture()["raws"].clone()).unwrap())
         .unwrap();
     let ids = CityIds::new(graph.budget(), 1024).unwrap();
-    let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut player = NativePlayerVehicle::default();
     let mut game = Game::default();
     game.car.x = -100.;
@@ -565,7 +565,7 @@ fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance
         )
         .unwrap();
         let id = vehicle.id();
-        let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let mut motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
         let mut transfer = motion.reserve_control_return(vehicle).unwrap();
         let mut value = serde_json::to_value(&transfer.vehicle().car).unwrap();
         value["two_state"]["lean"] = (-0.3).into();
@@ -690,7 +690,7 @@ fn source_e_refuses_missing_exit_or_bag_priority_before_mutating_owners() {
     )
     .unwrap();
     let id = vehicle.id();
-    let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let transfer = motion.reserve_control_return(vehicle).unwrap();
     motion.return_controlled(transfer).unwrap();
     // Let the actual source loose scheduler settle, then verify mounting does not
@@ -834,7 +834,7 @@ fn actual_recovery_death_knock_precedes_source_throw_knock_but_follows_ordinary_
         )
         .unwrap();
         let id = vehicle.id();
-        let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let mut motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
         let transfer = motion.reserve_control_return(vehicle).unwrap();
         let mut game = Game::default();
         let mut player = NativePlayerVehicle::default();

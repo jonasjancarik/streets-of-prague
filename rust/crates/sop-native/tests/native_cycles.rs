@@ -179,7 +179,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
     let mut crowd = NativeCrowd::new_with_capacity(&walk, ids.clone(), 1, 8).unwrap();
     assert_eq!(crowd.spare_ejections(), 7);
     let mut traffic = NativeTraffic::new(&drive, ids.clone(), Default::default()).unwrap();
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut bridge = NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut state = cycles::NativeCycleContacts::new(&budget).unwrap();
     let mut contacts =

@@ -265,7 +265,7 @@ mod tests {
             let mut query = |_, _, _: &mut sop_core::traffic::ObstacleBuffer| Ok(());
             let mut input = sop_core::traffic::ControllerInputs {
                 near: &mut query,
-                external_cars: &[],
+                parked_cars:None, external_cars: &[],
                 emergencies: &[],
                 signals: sop_core::traffic::SignalProvider::Absent,
             };

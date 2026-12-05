@@ -18,7 +18,7 @@ pub struct State {
     pub scene: Box<Scene>,
     pub epoch: u64,
     pub owner:Option<Box<crate::van::Owner>>,
-    input: Inputs,
+    pub(crate) input: Inputs,
     required: Vec<TileId>,
     pub wait: Option<&'static str>,
     _charge: TemporaryCpu,
@@ -189,6 +189,21 @@ impl State {
         assets:Option<&crate::van::Assets>,
         mvp:&sop_app::mvp::Mvp,
     ) -> Result<Self> {
+        self.reset_in_city(cache,index,coverage,game,ground,restored,assets,mvp,None)
+    }
+    #[allow(clippy::too_many_arguments,reason="Same candidate Scene; optional authenticated city issuer belongs to the same Source replacement")]
+    pub fn reset_in_city(
+        &self,
+        cache: &Cache<PreparedTile>,
+        index: Arc<MapIndex>,
+        coverage: &Coverage,
+        game: &mut Game,
+        ground: &impl Ground,
+        restored:Option<sop_app::persistence::four_wheel::Restored>,
+        assets:Option<&crate::van::Assets>,
+        mvp:&sop_app::mvp::Mvp,
+        city:Option<(&sop_core::network::GraphBudget,&sop_core::city_identity::CityIds)>,
+    ) -> Result<Self> {
         let mut candidate = Self::new(
             cache,
             index,
@@ -196,7 +211,8 @@ impl State {
                 .checked_add(1)
                 .context("Source physics epoch overflow")?,
         )?;
-        if let Some(restored)=restored{candidate.owner=Some(Box::new(crate::van::Owner::restore(cache,assets.context("requested saved Van assets absent")?,mvp,game,restored,ground,candidate.epoch)?));}
+        if let Some(restored)=restored{candidate.owner=Some(Box::new(match city{Some(scope)=>crate::van::Owner::restore_in_city(cache,assets.context("requested saved Van assets absent")?,mvp,game,restored,ground,candidate.epoch,Some(scope))?,None=>crate::van::Owner::restore(cache,assets.context("requested saved Van assets absent")?,mvp,game,restored,ground,candidate.epoch)?}));}
+        if candidate.owner.is_none()&&let Some((graph,ids))=city{candidate.owner=Some(Box::new(crate::van::Owner::traffic_startup(cache,mvp,candidate.epoch,graph,ids)?));}
         candidate.plan(coverage, game)?;
         for resident in cache
             .residents()

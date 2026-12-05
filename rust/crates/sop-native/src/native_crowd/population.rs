@@ -141,7 +141,7 @@ impl NativeCrowd {
         picture: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<bool, NetworkError> {
         let choice = state.choice.as_mut().ok_or(NetworkError::Invalid("Source Crowd chosen cursor absent"))?;
-        let env = NativeEnvironment { ground: world, traffic: None, velocities: &[], foreground: None };
+        let env = NativeEnvironment { ground: world, traffic: None, velocities: None, foreground: None };
         if let SpawnProgress::Support(bounds) = self.core.advance_spawn_at_cursor(&mut choice.cursor, &env, wardrobe, random, ready)? {
             state.needed = Some(bounds); return Ok(false);
         }

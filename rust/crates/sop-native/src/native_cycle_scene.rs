@@ -74,7 +74,7 @@ impl Candidate {
 /// unpublished candidate. The original source document remains authoritative.
 #[allow(dead_code,reason="Standalone actual-source scene carriers retain the default-original entry point")]
 pub fn prepare<G: Ground,H: Ground>(resume:Resume,game:Game,progress:Progress,foot:[f64;2],input:Inputs<'_,G,H>,budget: &GraphBudget,ids:&CityIds)->Result<Candidate>{
-    prepare_with_original(resume,game,progress,foot,input,budget,ids,NativePlayerVehicle::default())
+    prepare_with_original(resume,game,progress,foot,input,budget,ids,NativePlayerVehicle::default(), crate::native_motion::MotionStorage::graph(budget,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)
 }
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_with_original<G: Ground, H: Ground>(
@@ -86,6 +86,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
     budget: &GraphBudget,
     ids: &CityIds,
     mut player:NativePlayerVehicle,
+    memory: crate::native_motion::MotionStorage,
 ) -> Result<Candidate> {
     input.ready.check()?;
     ensure!(
@@ -171,7 +172,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
     }
     let _ = input.cycles.parts.crank_vertices();
     let _ = input.cycles.parts.crank_indices();
-    let motion = NativeMotion::new(Default::default())
+    let motion = NativeMotion::with_storage(Default::default(), memory)
         .map_err(|e| anyhow::anyhow!("cycle Motion allocation: {e:?}"))?;
     let bridge =
         NativeMotionBridge::new(budget).map_err(|e| anyhow::anyhow!("cycle bridge allocation: {e:?}"))?;

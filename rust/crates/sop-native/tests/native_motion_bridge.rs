@@ -45,7 +45,7 @@ fn actual_arrest_pre_snapshot_returns_bike_entering_and_out_rise_once_without_ne
         let mut support=Support::default();support.track(&Flat,20.,0.);
         let car=if mode=="bike"{Car::from_two_wheel(Kind::Bike,20.,0.,0.).unwrap()}else{Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),20.,0.,0.).unwrap()};
         let vehicle=if mode=="bike"{CityVehicle::from_restored_cycle(graph.budget(),&ids,car,support,"#aabbcc").unwrap()}else{CityVehicle::from_restored_four_wheel(graph.budget(),&ids,car,support,"#aabbcc").unwrap()};
-        let id=vehicle.id();let mut motion=NativeMotion::new(Default::default()).unwrap();let bridge=NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();
+        let id=vehicle.id();let mut motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();let bridge=NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();
         let transfer=motion.reserve_control_return(vehicle).unwrap();
         if mode=="bike"{player.adopt_restored(&mut game,transfer,&motion,&Flat,Look::SOURCE_SELF).unwrap();}else{player.adopt_restored_four_wheel(&mut game,transfer,&motion,&Flat,Look::SOURCE_SELF).unwrap();}
         if mode=="entering"{
@@ -109,7 +109,7 @@ fn actual_police_owner_enters_shared_snapshot_and_pair_without_loose_or_lease_du
     let (x,y,h)=(vehicle.car.x,vehicle.car.y,vehicle.car.h);let mut game=Game::default();game.car=Car::new(x-2.*h.cos(),y-2.*h.sin(),h);game.car.vx=5.*h.cos();game.car.vy=5.*h.sin();game.driving=true;game.refresh_support(&Flat);
     let pose=presentation::car_transform(&vehicle.car,&vehicle.support,&Flat).unwrap();let mut host=Owned{game:&mut game,vehicle,pose};
     let mut traffic=NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();let mut offscreen=|_,_|false;let mut f=input(host.game(),&[],&mut offscreen,false);f.density.graphics=0.;traffic.initialize(&graph,&Flat,&mut f,&mut ||0.5,&mut |_|true).unwrap();
-    let mut bridge=NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();let mut motion=NativeMotion::new(Default::default()).unwrap();motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+    let mut bridge=NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();let mut motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
     let mut f=input(host.game(),&[],&mut offscreen,false);f.density.graphics=0.;bridge.step_traffic_owned_with_people(&graph,&Flat,&mut traffic,&motion,&host,&mut f,&[],&mut ||0.5,&mut |_|true).unwrap();
     assert_eq!(traffic.status()["emergency_snapshot"],1);
     let mut found=vec![];traffic.frozen_cars_near([x,y],8.,&mut |key|{found.push(key);Ok::<_,NetworkError>(())}).unwrap();assert!(found.contains(&BodyKey::City(id)));
@@ -180,7 +180,7 @@ fn owned_host_contact(cycle: bool, deferred: bool) {
         .unwrap()
     };
     let id = vehicle.id();
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut player = NativePlayerVehicle::default();
     player.prepare_original(&mut game, &Flat).unwrap();
     let transfer = motion.reserve_control_return(vehicle).unwrap();
@@ -340,7 +340,7 @@ fn ordinary_contact(kind: &str, speed: f64, offset: f64, expect_empty: bool) {
     let edges = vec![g.edges()[0].clone()];
     let ids = CityIds::new(g.budget(), 1024).unwrap();
     let mut traffic = NativeTraffic::new(&g, ids.clone(), Default::default()).unwrap();
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut bridge = NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut draws = 0;
     let mut random = || {
@@ -677,7 +677,7 @@ fn standing_contact(kind: &str, expect_empty: bool) {
     let edges = [graph.edges()[0].clone()];
     let ids = CityIds::new(graph.budget(), 1024).unwrap();
     let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut bridge = NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut n = 0;
     let mut random = || {
@@ -806,7 +806,7 @@ fn actual_loose_door_clock_refreshes_same_id_picture_and_owned_handoff() {
     vehicle.car.open_door(1, true);
     vehicle.car.swing_doors(0.1);
     vehicle.car.open_door(1, false);
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let transfer = motion.reserve_control_return(vehicle).unwrap();
     motion.return_controlled(transfer).unwrap();
     let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();

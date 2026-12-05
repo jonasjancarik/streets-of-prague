@@ -113,13 +113,13 @@ fn fire_ignition_preflights_epoch_and_support_then_changes_only_same_actual_car_
     let v = CityVehicle::from_restored_four_wheel(graph.budget(), &ids, car, support, "#112233")
         .unwrap();
     let key = Key::City(v.id());
-    let mut motion = NativeMotion::new(crate::native_motion::Limits {
+    let mut motion = NativeMotion::with_graph(crate::native_motion::Limits {
         loose: 4,
         slots: 4,
         candidates: 8,
         pairs: 16,
         events: 32,
-    })
+    }, &sop_core::network::GraphBudget::new(Default::default()))
     .unwrap();
     motion.insert_source_loose(v, &ids, &World).unwrap();
     let mut host = sop_core::play::Game::default();
@@ -203,13 +203,13 @@ fn fire_cleanup_preserves_existing_and_visible_cars_then_transfers_only_one_made
         .unwrap();
     let id = v.id();
     let key = Key::City(id);
-    let mut motion = NativeMotion::new(crate::native_motion::Limits {
+    let mut motion = NativeMotion::with_graph(crate::native_motion::Limits {
         loose: 4,
         slots: 4,
         candidates: 8,
         pairs: 16,
         events: 32,
-    })
+    }, &sop_core::network::GraphBudget::new(Default::default()))
     .unwrap();
     motion.insert_source_loose(v, &ids, &World).unwrap();
     let mut traffic = NativeTraffic::new(

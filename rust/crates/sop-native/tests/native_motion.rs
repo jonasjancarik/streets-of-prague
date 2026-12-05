@@ -20,7 +20,7 @@ impl Ground for Flat {
 }
 #[test]
 fn actual_source_frame_survives_contacts_but_never_authorizes_zero_or_foreign_steps() {
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     assert!(motion.retain_source_frame(1).is_err());
     assert!(!motion.advance_loose_guarded(&Flat, 0., false).unwrap());
     assert!(motion.retain_source_frame(1).is_err());
@@ -49,7 +49,7 @@ fn actual_source_frame_survives_contacts_but_never_authorizes_zero_or_foreign_st
     let frame = held.take().unwrap();
     assert_eq!(motion.completed_source_frame(&frame, 1).unwrap(), stamp);
     assert!(motion.completed_source_frame(&frame, 2).is_err());
-    let mut foreign = NativeMotion::new(Default::default()).unwrap();
+    let mut foreign = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     foreign.advance_loose_guarded(&Flat, 1. / 60., false).unwrap();
     foreign.finish_frame_without_contacts().unwrap();
     assert!(foreign.completed_source_frame(&frame, 1).is_err());
@@ -176,7 +176,7 @@ fn actual_pair_callbacks_release_before_resolution_and_low_contact_after_resolut
     for speed in [10.,2.] {
         let (_graph,_batch,ids,mut traffic,id)=setup();
         let mut game=player(speed);
-        let mut motion=NativeMotion::new(Default::default()).unwrap();
+        let mut motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
         motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
         let before=game.car.vx;
         let mut phases=Vec::new();
@@ -193,7 +193,7 @@ fn actual_pair_callbacks_release_before_resolution_and_low_contact_after_resolut
         assert_eq!(phases,vec![PairPhase::Preflight,if speed>3.5{PairPhase::Released}else{PairPhase::Resolved}]);
         assert!(game.car.vx<before);
     }
-    let (_graph,_batch,ids,mut traffic,id)=setup();let mut game=player(10.);let mut motion=NativeMotion::new(Default::default()).unwrap();
+    let (_graph,_batch,ids,mut traffic,id)=setup();let mut game=player(10.);let mut motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
     let before=serde_json::to_value(&traffic.vehicle(id).unwrap().car).unwrap();
     assert_eq!(motion.collide_owned_without_cycles_with_contacts(&mut game,&mut traffic,&Flat,&mut|_,_,_,notice|{assert_eq!(notice.phase,PairPhase::Preflight);Err(Error::ContactCallback)}),Err(Error::ContactCallback));
@@ -203,11 +203,11 @@ fn actual_pair_callbacks_release_before_resolution_and_low_contact_after_resolut
 #[test]
 fn shunt_moves_one_real_lease_to_source_coast_on_next_step() {
     let (_g, _batch, ids, mut host, id) = setup();
-    let mut motion = NativeMotion::new(Limits {
+    let mut motion = NativeMotion::with_graph(Limits {
         slots: 8,
         loose: 8,
         ..Default::default()
-    })
+    }, &sop_core::network::GraphBudget::new(Default::default()))
     .unwrap();
     let mut game = player(16.);
     let paint = host.vehicle(id).unwrap().paint().to_owned();
@@ -270,7 +270,7 @@ fn shunt_moves_one_real_lease_to_source_coast_on_next_step() {
 #[test]
 fn low_closing_nudges_traffic_without_detach_or_constructor() {
     let (_g, _batch, ids, mut host, id) = setup();
-    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut game = player(2.);
     let pose = [
         host.vehicle(id).unwrap().car.x,
@@ -298,16 +298,16 @@ fn height_separation_and_capacity_failure_preserve_identity_and_latch_partial_fr
     let (_g, _batch, ids, mut host, id) = setup();
     let mut game = player(16.);
     host.vehicle_mut(id).unwrap().support.height = Some(4.);
-    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     motion.advance_loose(&Flat, 0.01, false).unwrap();
     motion.collide(&mut game, &mut host, &Flat).unwrap();
     assert!(motion.events().is_empty());
     assert!(motion.loose().is_empty());
     host.vehicle_mut(id).unwrap().support.height = Some(0.);
-    let mut limited = NativeMotion::new(Limits {
+    let mut limited = NativeMotion::with_graph(Limits {
         loose: 0,
         ..Default::default()
-    })
+    }, &sop_core::network::GraphBudget::new(Default::default()))
     .unwrap();
     limited.advance_loose(&Flat, 0.01, false).unwrap();
     assert_eq!(
@@ -326,7 +326,7 @@ fn map_coast_uses_same_native_helper_and_solver_stays_owned() {
     let mut game = player(16.);
     game.car.velocity(Controls::default(), &Flat, 0.01).unwrap();
     game.car.vx = 16.;
-    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     motion.advance_loose(&Flat, 0.01, false).unwrap();
     motion.collide(&mut game, &mut host, &Flat).unwrap();
     assert!(game.car.physical.is_some());
@@ -341,7 +341,7 @@ fn map_coast_uses_same_native_helper_and_solver_stays_owned() {
 fn loose_streaming_hold_keeps_current_body_and_does_not_poison_owner() {
     let (_g, _batch, ids, mut host, id) = setup();
     let mut game = player(16.);
-    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     motion.advance_loose(&Flat, 0.01, false).unwrap();
     motion.collide(&mut game, &mut host, &Flat).unwrap();
     let before = serde_json::to_value(&motion.loose()[0].vehicle().car).unwrap();
@@ -376,7 +376,7 @@ fn guarded_edge_hold_is_local_remains_a_real_collider_and_resumes_without_new_id
     use std::cell::RefCell;
     let (g, _batch, ids, mut host, first) = setup();
     host.vehicle_mut(first).unwrap().car.spin = 0.3;
-    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut game = player(16.);
     motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
     motion.collide(&mut game, &mut host, &Flat).unwrap();
@@ -563,7 +563,7 @@ fn missing_held_body_support_refuses_before_contact_and_keeps_real_traffic_lease
     host.vehicle_mut(id).unwrap().support.height = None;
     let before = serde_json::to_value(&game.car).unwrap();
     let body = serde_json::to_value(&host.vehicle(id).unwrap().car).unwrap();
-    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     motion.advance_loose_guarded(&Edge, 0.01, false).unwrap();
     assert_eq!(
         motion.collide(&mut game, &mut host, &Edge),
@@ -666,11 +666,11 @@ fn actual_source_second_pass_branches_order_damage_and_same_actor_leases() {
                 })
                 .collect();
         }
-        let mut motion = NativeMotion::new(Limits {
+        let mut motion = NativeMotion::with_graph(Limits {
             slots: 8,
             loose: 8,
             ..Default::default()
-        })
+        }, &sop_core::network::GraphBudget::new(Default::default()))
         .unwrap();
         motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
         motion.collide(&mut game, &mut host, &Flat).unwrap();
@@ -762,7 +762,7 @@ fn actual_source_second_pass_branches_order_damage_and_same_actor_leases() {
 fn one_agent_with_two_queued_standing_hits_detaches_only_once() {
     let (g, _batch, ids, mut host, parked) = setup();
     let mut game = player(16.);
-    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
     motion.collide(&mut game, &mut host, &Flat).unwrap();
     game.driving = false;
@@ -839,7 +839,7 @@ fn one_agent_with_two_queued_standing_hits_detaches_only_once() {
 fn standing_hit_against_held_loose_body_uses_the_real_kinematic_body() {
     let (g, _batch, ids, mut host, parked) = setup();
     let mut game = player(16.);
-    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
     motion.collide(&mut game, &mut host, &Flat).unwrap();
     let b = &motion.loose()[0].vehicle().car;
@@ -951,10 +951,10 @@ fn standing_work_limit_refuses_before_shunt_and_cannot_replay() {
         })
         .collect();
     let before = serde_json::to_value(&game.car).unwrap();
-    let mut motion = NativeMotion::new(Limits {
+    let mut motion = NativeMotion::with_graph(Limits {
         pairs: 0,
         ..Default::default()
-    })
+    }, &sop_core::network::GraphBudget::new(Default::default()))
     .unwrap();
     motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
     motion.collide(&mut game, &mut host, &Flat).unwrap();
@@ -979,7 +979,7 @@ fn external_normal_receipt_keeps_hatch_authority_and_same_legacy_lease_once() {
     let state=sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
     game.car.external_motion=Some(state);
     let before=(game.car.x,game.car.y,game.car.vx,game.car.vy,game.car.w);
-    let mut motion=NativeMotion::new(Limits{slots:8,loose:8,..Default::default()}).unwrap();
+    let mut motion=NativeMotion::with_graph(Limits{slots:8,loose:8,..Default::default()}, &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     motion.preflight_external_contacts(1).unwrap();
     let mut records=[None;32];records[0]=Some(ExternalContact{source:Key::Foreground,response:ExternalResponse::LegacyRelay,other:Key::City(id),owner:7,sequence:1,
         contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.],other_velocity:[0.;2]});
@@ -1007,7 +1007,7 @@ fn actual_full_id_retirement_is_counted_once_but_unknown_missing_owner_faults(){
  for witnessed in [true,false]{
   let(_g,_batch,ids,mut host,id)=setup();let mut game=player(2.);
   game.car.external_motion=Some(sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
-  let mut motion=NativeMotion::new(Limits::default()).unwrap();let mut records=[None;32];
+  let mut motion=NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();let mut records=[None;32];
   records[0]=Some(ExternalContact{source:Key::Foreground,response:ExternalResponse::LegacyRelay,other:Key::City(id),owner:7,sequence:1,contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.],other_velocity:[0.;2]});
   motion.queue_external_contacts(7,1,&records).unwrap();drop(host.traffic.detach(id));assert!(!ids.is_live(id));
   host.order.clear();host.retired=witnessed.then_some(id);motion.advance_loose(&Flat,1./60.,false).unwrap();
@@ -1024,7 +1024,7 @@ fn external_same_scene_solved_pair_delivers_gameplay_without_a_second_impulse(){
  game.car.external_motion=Some(state);host.vehicle_mut(id).unwrap().car.external_motion=Some(state);
  let before=|c:&Car|(c.x,c.y,c.vx,c.vy,c.w);
  let a=before(&game.car);let b=before(&host.vehicle(id).unwrap().car);
- let mut motion=NativeMotion::new(Limits::default()).unwrap();let mut records=[None;32];
+ let mut motion=NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();let mut records=[None;32];
  records[0]=Some(ExternalContact{source:Key::Foreground,other:Key::City(id),response:ExternalResponse::AlreadySolved,owner:7,sequence:1,
  contact:sop_core::driving::body_contact::Contact{hit:2.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.],other_velocity:[0.;2]});
  motion.queue_external_contacts(7,1,&records).unwrap();motion.advance_loose(&Flat,1./60.,false).unwrap();
@@ -1056,7 +1056,7 @@ fn initial_owned_pair_has_no_legacy_step_query_or_replay(){
   let state=sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
   host.game.car.external_motion=Some(state);host.van.car.external_motion=Some(state);
   let before=(host.game.car.x,host.game.car.vx,host.van.car.x,host.van.car.vx,host.game.elapsed);
-  let mut motion=NativeMotion::new(Limits::default()).unwrap();assert!(motion.initial_external_ready());motion.preflight_external_contacts(1).unwrap();
+  let mut motion=NativeMotion::with_graph(Limits::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();assert!(motion.initial_external_ready());motion.preflight_external_contacts(1).unwrap();
   let mut records=[None;32];records[0]=Some(ExternalContact{source:Key::Foreground,other:Key::City(id),response:if legacy{ExternalResponse::LegacyRelay}else{ExternalResponse::AlreadySolved},owner:7,sequence:1,
    contact:sop_core::driving::body_contact::Contact{hit:2.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.],other_velocity:[0.;2]});
   motion.queue_external_contacts(7,1,&records).unwrap();let result=motion.finish_initial_external_owned(&mut host,&Flat);
@@ -1074,7 +1074,7 @@ fn actual_rail_contact_preserves_city_lease_no_smash_and_rejects_replayed_frame(
     let (graph,_batch,ids,mut traffic,id)=setup();
     {let c=&mut traffic.vehicle_mut(id).unwrap().car;c.x=0.;c.y=2.;}
     let mut game=player(0.);game.car.x=100.;
-    let mut motion=NativeMotion::new(Default::default()).unwrap();motion.prepare_trams(graph.budget()).unwrap();
+    let mut motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();motion.prepare_trams(graph.budget()).unwrap();
     let scope=std::sync::Arc::new(());let parts=[-10.45,0.,10.45].map(|x|Part{x,y:0.,angle:0.});
     let circles=std::array::from_fn(|i|[parts[i/7].x+[-3.85,-2.57,-1.28,0.,1.28,2.57,3.85][i%7],0.]);
     let bodies=[TramBody{key:TramKey::new(scope.clone(),7,TramId(1)),point:[0.,0.],velocity:[0.,5.],height:Some(0.),circles,parts,heights:[Some(0.);3],shove:[None;64],shove_count:0}];
@@ -1101,7 +1101,7 @@ fn rigid_tram_receipt_keeps_solved_car_pose_and_velocity_and_rejects_new_view_of
     }
     let(graph,_batch,_ids,mut traffic,id)=setup();traffic.vehicle_mut(id).unwrap().car.x=100.;
     let mut game=player(2.);game.car.external_motion=Some(sop_core::driving::ExternalMotion{wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
-    let mut motion=NativeMotion::new(Default::default()).unwrap();motion.prepare_trams(graph.budget()).unwrap();motion.preflight_external_contacts(0).unwrap();motion.queue_car_contacts_iter(7,1,std::iter::empty()).unwrap();
+    let mut motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();motion.prepare_trams(graph.budget()).unwrap();motion.preflight_external_contacts(0).unwrap();motion.queue_car_contacts_iter(7,1,std::iter::empty()).unwrap();
     motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();motion.collide_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
     let scope=std::sync::Arc::new(());let parts=[-10.45,0.,10.45].map(|x|Part{x,y:0.,angle:0.});
     let circles=std::array::from_fn(|i|[parts[i/7].x+[-3.85,-2.57,-1.28,0.,1.28,2.57,3.85][i%7],0.]);
@@ -1137,7 +1137,7 @@ fn actual_three_part_tram_broadphase_is_not_contact_but_true_contacts_still_requ
         let(graph,_batch,_ids,mut traffic,id)=setup();traffic.vehicle_mut(id).unwrap().car.x=100.;
         let mut game=player(0.);game.car.x=parts[1].x+if touching{0.}else{20.};game.car.y=parts[1].y;
         game.car.external_motion=Some(sop_core::driving::ExternalMotion{wheel_count:4,owner:2,sequence:4539,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
-        let mut motion=NativeMotion::new(Default::default()).unwrap();motion.prepare_trams(graph.budget()).unwrap();motion.preflight_external_contacts(0).unwrap();motion.queue_car_contacts_iter(2,4539,std::iter::empty()).unwrap();
+        let mut motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();motion.prepare_trams(graph.budget()).unwrap();motion.preflight_external_contacts(0).unwrap();motion.queue_car_contacts_iter(2,4539,std::iter::empty()).unwrap();
         motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();motion.collide_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
         let scope=std::sync::Arc::new(());let circles=std::array::from_fn(|i|{let p=parts[i/7];let d=[-3.85,-2.57,-1.28,0.,1.28,2.57,3.85][i%7];[p.x+p.angle.cos()*d,p.y+p.angle.sin()*d]});
         let bodies=[TramBody{key:TramKey::new(scope.clone(),2,TramId(344)),point:[parts[1].x,parts[1].y],velocity:[0.;2],height:Some(0.),circles,parts,heights:[Some(0.);3],shove:[None;64],shove_count:0}];

@@ -2507,14 +2507,14 @@ impl Renderer {
    use sop_world::facade_route::FacadeFamily as F;
    // A typed kit projects through its group-2 StoneTransforms: only with the
    // reflected copy bound, else the plain world material (group 0) draws it.
-   let typed=facade_bind.is_some()&&match chunk.family{F::Stone=>stone.is_some(),F::Display=>display.is_some(),F::Atlas|F::Shell|F::Shelter|F::RoofClutter|F::OsmBuilding=>windows.is_some(),F::Masonry=>masonry.is_some(),F::Metal=>metals.is_some(),F::Finish=>finish.is_some(),F::Paint=>paint.is_some(),F::ShopSign=>shop_signs.is_some()};
+   let typed=facade_bind.is_some()&&match chunk.family{F::Stone=>stone.is_some(),F::Display=>display.is_some(),F::Atlas|F::Shell|F::Shelter|F::RoofSurface|F::RoofClutter|F::OsmBuilding=>windows.is_some(),F::Masonry=>masonry.is_some(),F::Metal=>metals.is_some(),F::Finish=>finish.is_some(),F::Paint=>paint.is_some(),F::ShopSign=>shop_signs.is_some()};
    let state=(chunk.family,typed);
    if facade_state!=Some(state){
     match chunk.family{
      F::Stone if typed=>stone.unwrap().0.bind(&mut pass),
      F::Display if typed=>{let(kit,_,stone)=display.unwrap();kit.bind(&mut pass,stone);}
      F::Shell|F::Shelter if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
-     F::RoofClutter|F::OsmBuilding if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
+     F::RoofSurface|F::RoofClutter|F::OsmBuilding if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
      F::Atlas if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind(&mut pass,stone);}
      F::Masonry if typed=>{let(kit,stone)=masonry.unwrap();kit.bind(&mut pass,stone);}
      F::Metal if typed=>{let(kit,stone,windows)=metals.unwrap();kit.bind(&mut pass,stone,windows);}

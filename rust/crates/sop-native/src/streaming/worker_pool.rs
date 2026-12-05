@@ -109,6 +109,15 @@ impl SourceWorkerPool {
         self.optional = Arc::downgrade(&permit);
         Some(permit)
     }
+    /// Source tile cars are an actual startup dependency, after accepted
+    /// World preparation and before population construction. Use the same one
+    /// optional worker slot/Cache ledger; only its bootstrap exclusion differs.
+    pub(crate) fn reserve_parking<T>(&mut self,cache:&Cache<T>,bytes:usize)->Option<Arc<TemporaryCpu>>{
+        if self.required||self.busy||self.lent()||self.optional_jobs()!=0||bytes>PHYSICS_BYTES{return None;}
+        self.release_idle();
+        let permit=Arc::new(cache.reserve_temporary_cpu(bytes)?);
+        self.optional=Arc::downgrade(&permit);Some(permit)
+    }
     pub(crate) fn idle_bytes(&self) -> usize {
         if self.lent() {
             0

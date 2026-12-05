@@ -97,7 +97,7 @@ impl Candidate {
 /// actual host owners; Traffic and the restored body use this SAME graph budget.
 #[allow(dead_code,reason="Standalone actual-source scene carriers retain the default-original entry point")]
 pub fn prepare<G: Ground,H: Ground>(resume:Resume,game:Game,progress:Progress,foot:[f64;2],input:Inputs<'_,G,H>,graph: &DriveGraph,ids:&CityIds)->Result<Candidate>{
-    prepare_with_original(resume,game,progress,foot,input,graph,ids,NativePlayerVehicle::default())
+    prepare_with_original(resume,game,progress,foot,input,graph,ids,NativePlayerVehicle::default(), crate::native_motion::MotionStorage::graph(graph.budget(),Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)
 }
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_with_original<G: Ground, H: Ground>(
@@ -109,6 +109,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
     graph: &DriveGraph,
     ids: &CityIds,
     mut player:NativePlayerVehicle,
+    memory: crate::native_motion::MotionStorage,
 ) -> Result<Candidate> {
     input.ready.check(input.near)?;
     let requested_class = resume
@@ -221,7 +222,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
         poses.avatar_packet(input.mvp)?.is_some(),
         "actual SELF rig packet absent"
     );
-    let motion = NativeMotion::new(Default::default())
+    let motion = NativeMotion::with_storage(Default::default(), memory)
         .map_err(|e| anyhow::anyhow!("four-wheel Motion allocation: {e:?}"))?;
     let bridge = NativeMotionBridge::new(graph.budget())
         .map_err(|e| anyhow::anyhow!("four-wheel Bridge allocation: {e:?}"))?;

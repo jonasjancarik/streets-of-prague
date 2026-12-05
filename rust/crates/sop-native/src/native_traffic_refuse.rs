@@ -144,7 +144,7 @@ impl NativeTraffic {
     /// Called only before the NEXT sole R2 solve, after the old Source tail.
     /// Missing actual support keeps this full-ID witness and no body advances.
     /// Returning a point asks the existing mandatory residency path for 8m.
-    #[cfg(feature="rapier-physics")]
+    #[cfg(any(feature="rapier-physics",target_arch="wasm32"))]
     pub(crate) fn release_refuse_birth(
         &mut self,
         world: &impl Ground,

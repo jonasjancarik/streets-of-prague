@@ -62,6 +62,7 @@ impl App{
   if let Some(fire)=&self.fire.owner{for rig in fire.rigs(){let v=&rig.vehicle;
    if owned!=Some(v.id())&&r.fire_engine_light_picture(v.id())?{accepted_body(out,Key::City(v.id()),&v.car,&v.support,rig.transform,&ground)?;}
   }}
+  self.parking.visit_accepted_ground(&mut |id,car,ground,height|{if pictured(r,id,car)?{accepted_ground(out,Key::City(id),car,ground,height)}else{Ok(())}})?;
   out.finish_shades()
  }
 
