@@ -423,7 +423,7 @@ impl crate::Renderer {
                         module: &module,
                         entry_point: Some(if i == 0 { "rain_vertex" } else { "snow_vertex" }),
                         compilation_options: Default::default(),
-                        buffers: if seed_vertex {&[wgpu::VertexBufferLayout{array_stride:16,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![0=>Float32x4]}]}else{&[]},
+                        buffers: if seed_vertex {&[Some(wgpu::VertexBufferLayout{array_stride:16,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![0=>Float32x4]})]}else{&[]},
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
