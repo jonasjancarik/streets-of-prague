@@ -112,6 +112,7 @@ pub enum Edit {
     Water(bool),
     Shadows(crate::persistence::graphics::ShadowEdit),
     GroundFine(u8),
+    Look(bool),
     CloseRelief(bool),
     StreetDetail(bool),
 }
@@ -161,6 +162,8 @@ pub struct Graphics {
     pub shadows:Shadows,
     pub materials:Materials,
     pub ground_preparing:bool,
+    /// All actual Source Look consumers, including fine leaves and car shade.
+    pub look_ready:bool,
     /// Auto's level ("Auto (high)").
     pub auto_tier: Tier,
     /// What the choice draws: Custom's own glow/AO, else the level's.
@@ -192,6 +195,7 @@ impl Default for Graphics {
             shadows:Default::default(),
             materials:Default::default(),
             ground_preparing:false,
+            look_ready:false,
             auto_tier: Tier::High,
             glow: true,
             ambient: 0,
@@ -395,6 +399,7 @@ impl Panel {
             }
             Row::Quality if step>0&&s.supports.materials=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
             Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
+            Row::MaterialLook=>on_off(g.materials.look,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Look(on))),
             Row::StreetDetail=>on_off(g.materials.street_detail,step).map_or(Action::Consumed,|on|Action::Edit(Edit::StreetDetail(on))),
             Row::GroundFine=>chip(if g.materials.ground_fine==4{1}else{0},2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::GroundFine(if i==0{2}else{4}))),
             Row::CloseRelief=>on_off(g.materials.close_relief,step).map_or(Action::Consumed,|on|Action::Edit(Edit::CloseRelief(on))),
@@ -604,7 +609,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
 }
 /// Whether `Panel::input` can produce an edit or action for this row now.
 fn editable(row: Row, s: Snapshot) -> bool {
-    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
+    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
         Row::CameraView => s.view_available,
         Row::FirstPerson => s.supports.first_person,
@@ -620,7 +625,8 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::MaterialBack=>true,
         Row::StreetDetail=>s.supports.street_detail,
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
-        Row::MaterialLook|Row::GroundFlat=>false,
+        Row::MaterialLook=>s.graphics.look_ready,
+        Row::GroundFlat=>false,
         Row::LampLevel=>s.supports.shadows&&!s.graphics.shadows.lamp_fixed,
         Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize=>s.supports.shadows,
         Row::ShadowBack=>true,
@@ -646,7 +652,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::ShadowBack|Row::MaterialBack=>"ENTER RETURNS TO GRAPHICS",
         Row::GroundFine if g.ground_preparing=>"PREPARING GROUND - ESC TO GO BACK",
         Row::GroundFlat=>"SOURCE TIER SPACING - ALWAYS 8 M",
-        row if matches!(row,Row::CloseRelief|Row::StreetDetail|Row::GroundFine)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        row if matches!(row,Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
         Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
         row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",

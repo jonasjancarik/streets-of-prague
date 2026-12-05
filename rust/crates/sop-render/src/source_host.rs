@@ -20,7 +20,7 @@ pub struct Input {
     pub show_sky: bool,
 }
 impl Input {
-    fn lighting(self) -> SourceLightingInput {
+    fn lighting(self, look:bool) -> SourceLightingInput {
         SourceLightingInput {
             sec_of_day: self.clock % 86400.,
             day_of_year: self.season,
@@ -32,31 +32,35 @@ impl Input {
             },
             street: self.street,
             real_seconds: self.phase,
-            curve: true,
+            curve: look,
         }
     }
-    pub fn sample(self) -> Result<(SourceLightingSnapshot, LightingUniform)> {
+    pub fn sample(self) -> Result<(SourceLightingSnapshot, LightingUniform)> {self.sample_with_look(true)}
+    /// Actual Source graphics.ts sky.curve; existing hosts retain High defaults.
+    pub fn sample_with_look(self,look:bool) -> Result<(SourceLightingSnapshot, LightingUniform)> {
         let state = crate::lighting::source_lighting(
-            self.lighting(),
+            self.lighting(look),
             LightTune::SOURCE,
             GradeTune::SOURCE,
         )?;
-        Ok((state, LightingUniform::from_snapshot(&state)?))
+        Ok((state, LightingUniform::from_snapshot(&state)?.with_look(look)))
     }
     /// What the car materials hear (car.ts CAR_STREET, uWet, uSnow) on a
     /// portable Source host. Strips are wanted: the Source profile is High.
-    pub fn car_environment(self) -> crate::car_environment::EnvironmentFrame {
+    pub fn car_environment(self) -> crate::car_environment::EnvironmentFrame {self.car_environment_with_look(true)}
+    pub fn car_environment_with_look(self,look:bool) -> crate::car_environment::EnvironmentFrame {
         crate::car_environment::EnvironmentFrame {
-            strips_wanted: true,
+            strips_wanted: look,
             street_view: self.street,
             wet: self.weather.wet.clamp(0., 1.) as f32,
             snow: self.weather.cover.clamp(0., 1.) as f32,
         }
     }
-    pub fn sky(self, camera: sop_core::Camera) -> Result<crate::atmosphere::SourceSkyFrame> {
+    pub fn sky(self, camera: sop_core::Camera) -> Result<crate::atmosphere::SourceSkyFrame> {self.sky_with_look(camera,true)}
+    pub fn sky_with_look(self,camera:sop_core::Camera,look:bool)->Result<crate::atmosphere::SourceSkyFrame>{
         crate::atmosphere::source_sky(
             crate::atmosphere::SourceAtmosphereInput {
-                lighting: self.lighting(),
+                lighting: self.lighting(look),
                 rain: self.weather.rain,
                 storm: self.weather.storm,
                 snow: self.weather.snow,
@@ -80,6 +84,9 @@ pub fn facade_frame(
     extent: SourceExtent,
     wet: f32,
 ) -> Result<SourceFramePacket> {
+    facade_frame_with_look(sky,camera,extent,wet,true)
+}
+pub fn facade_frame_with_look(sky:&crate::atmosphere::SourceSkyFrame,camera:sop_core::Camera,extent:SourceExtent,wet:f32,look:bool)->Result<SourceFramePacket>{
     let aspect = extent.width() as f32 / extent.height() as f32;
     let (projection, view) = camera.matrices(aspect);
     let view = AtmosphereView::new(
@@ -88,8 +95,8 @@ pub fn facade_frame(
         view.inverse().to_cols_array_2d(),
         extent,
     )?;
-    SourceFramePacket::from_sky_frame(sky, true, view)?
-        .with_native_stone(camera, extent, wet, true)?
+    SourceFramePacket::from_sky_frame(sky, look, view)?
+        .with_native_stone(camera, extent, wet, look)?
         .with_native_display(true)?
         .with_native_windows(true)
 }

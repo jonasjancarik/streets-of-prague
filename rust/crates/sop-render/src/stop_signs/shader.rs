@@ -43,6 +43,7 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
                 "return c;"
             },
         );
+    if profile.is_some(){code=code.replace("material.control.z);","material.control.z*select(1.,0.,light.sun.w>.5));");}
     Ok(format!("{prefix}\n{code}"))
 }
 

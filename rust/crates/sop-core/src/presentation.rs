@@ -114,6 +114,13 @@ pub fn car_transform(
         }
         return Ok(transform);
     }
+    car_ground_transform(car,support,world)
+}
+/// Source CarPool's accepted pre-body ground placement (`springGround`).
+/// This is the existing four-height/YZX branch, in its original query order.
+/// Physics remains the sole body pose; a picture owner may retain this separate
+/// ground result once for Source under-car shade, including physical cars.
+pub fn car_ground_transform(car:&crate::driving::Car,support:&crate::support::Support,world:&impl Ground)->Result<Transform,ExtractError>{
     let shape = car.dimensions();
     if ![car.x, car.y, car.h, car.lean(), shape.length, shape.width]
         .into_iter()

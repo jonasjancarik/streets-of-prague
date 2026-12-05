@@ -180,7 +180,7 @@ impl SourceFramePacket {
             "diagnostic background must be finite linear HalfFloat-range RGB"
         );
         Ok(Self {
-            lighting: LightingUniform::from_snapshot(snapshot)?,
+            lighting: LightingUniform::from_snapshot(snapshot)?.with_look(look_enabled),
             grade: GradeUniform::current_from_snapshot(snapshot, look_enabled)?,
             background: diagnostic_background_linear,
             atmosphere: None,
@@ -358,6 +358,7 @@ impl SourceFramePacket {
     /// Actual cached Source material controls only. Does not rebuild geometry,
     /// allocate resources, alter support or change the accepted light/camera.
     pub fn with_ground_materials(mut self,c:sop_world::ground_quality::Controls)->Self{
+        self.lighting=self.lighting.with_look(c.look);self.grade=self.grade.with_look(c.look);
         self.native_stone=self.native_stone.map(|f|f.with_look(c.look));
         self.native_display=self.native_display.map(|f|f.with_ground_controls(c));
         self.native_windows=self.native_windows.map(|f|f.with_ground_controls(c));
@@ -985,7 +986,7 @@ impl Renderer {
                 &empty_layout,
                 &empty_layout,
                 "vs_traffic",
-                "fs_main",
+                "fs_traffic",
                 &crate::city_cars::vertex_layouts().map(Some),
                 Some(wgpu::Face::Back),
                 (true, le),
@@ -1743,6 +1744,7 @@ impl Renderer {
             });
         {let(bytes,calls)=self.flush_chimney_smoke(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_spray(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
+        if packet.lighting.look(){let(bytes,calls)=self.flush_car_shade(packet.static_tram.map_or([0.;4],crate::static_tram::Input::source_dig))?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         // Source streaks: only the list staged for exactly this camera, and
         // only with the lamps' frame (their LAMP_ON) in this packet.
         let streak_count=if source.atmosphere_token.is_some()&&self.shared_atmosphere.is_some(){let(n,bytes,calls)=self.flush_source_streaks(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;n}else{0};
@@ -2049,6 +2051,8 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            // Source UNDER is not on MIRROR_LAYER and casts no shadow.
+            if packet.lighting.look()&&let Some(shade)=&self.car_shade{shade.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(wires) = &self.native_wires {
                 wires.draw(&mut pass, true, camera.view_projection, &mut stats);
                 pass.set_bind_group(1, &source.empty, &[]);

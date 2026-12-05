@@ -470,6 +470,17 @@ impl GraphicsPrefs {
         let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
         if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }
+    pub fn with_look(&self,on:bool)->Self{let mut next=self.clone();next.look_memory(on);next}
+    fn look_memory(&mut self,on:bool)->bool{
+        let switched=self.custom_memory(CustomEdit::default());
+        let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
+        o.set("look",raw(if on{"true"}else{"false"})).expect("Source look key");self.custom=Some(o.encode());self.refresh();switched
+    }
+    pub fn edit_look(&mut self,on:bool,store:&mut impl Storage)->PersistenceOutcome{
+        let switched=self.look_memory(on);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
+        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    }
     pub fn with_close_relief(&self,on:bool)->Self{let mut next=self.clone();next.close_relief_memory(on);next}
     fn close_relief_memory(&mut self,on:bool)->bool{
         let switched=self.custom_memory(CustomEdit::default());

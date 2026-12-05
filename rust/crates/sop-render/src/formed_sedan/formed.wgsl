@@ -43,7 +43,7 @@ struct Out{
  @location(2) color:vec3<f32>,@location(3) plate:vec2<f32>,@location(4) lit:f32,
  @location(5) finish:f32,@location(6) dial:vec3<f32>,@location(7) engine:f32,
  @location(8) local_y:f32,@location(9) geometry_normal:vec3<f32>,@location(10) @interpolate(flat) glass_hidden:u32,@location(11) depth:f32,
- @location(12) coat:f32,@location(13) @interpolate(flat) car_area:u32,
+ @location(12) coat:f32,@location(13) @interpolate(flat) car_area:u32,@location(14) wear_local:vec3<f32>,@location(15) wear_original:vec3<f32>,
 };
 @vertex fn vs_main(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(5) hinge:vec3<f32>,@location(6) painted:f32,@builtin(instance_index) index:u32)->Out{
  let car=cars[index];var o:Out;var p=position;var n=normal;
@@ -69,7 +69,7 @@ struct Out{
  let moved=swing(p.xz-hinge.xy,hinge.z,car.doors)+hinge.xy;p=vec3(moved.x,p.y,moved.y);
  let rotated=swing(n.xz,hinge.z,car.doors);n=vec3(rotated.x,n.y,rotated.y);
  let world=car.model*vec4(p,1.);o.world=world.xyz;o.normal=(car.model*vec4(n,0.)).xyz;
- o.geometry_normal=view_normal(o.normal);o.clip=camera.view_projection*world;o.depth=o.clip.w;return o;
+ o.wear_local=position;o.wear_original=color;o.geometry_normal=view_normal(o.normal);o.clip=camera.view_projection*world;o.depth=o.clip.w;return o;
 }
 fn ggx(f0:vec3<f32>,rough:f32,n:vec3<f32>,v:vec3<f32>,l:vec3<f32>)->vec3<f32>{
  let h=normalize(l+v);let nl=clamp(dot(n,l),0.,1.);let nv=clamp(dot(n,v),0.,1.);let nh=clamp(dot(n,h),0.,1.);let vh=clamp(dot(v,h),0.,1.);
@@ -104,6 +104,7 @@ fn shade(i:Out,front:bool,glass:bool)->vec4<f32>{
  if(i.lit<-.5){c=vec3(.05,.05,.055);}
  let snow=smoothstep(.75,.95,n.y)*smoothstep(.1,.6,weather.y)*.6;c=mix(c,vec3(.8,.82,.86),snow);
  c*=mix(1.,.85,weather.x*smoothstep(.35,.9,n.y));
+ c=source_car_wear(c,i.wear_local,i.world,i.wear_original,1.);
  // carCoat before the glass/paint branch (uniform control flow for its mips).
  let code=round(i.finish);
  let finish=select(select(select(select(i.coat,.085,code==6.),.065,code==4.),.018,code==3.),1.,glass);

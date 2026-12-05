@@ -300,6 +300,7 @@ pub fn shader(profile: Option<SourceProfile>) -> anyhow::Result<String> {
         .context("stop-sign wear end moved")?
         + begin;
     let wear = &signs[begin..end];
+    let source_wear=if profile.is_some(){wear.replace("material.control.z);","material.control.z*select(1.,0.,light.sun.w>.5));")}else{wear.to_owned()};
     anyhow::ensure!(
         wear.contains("fn pole_wear(") && wear.contains("material.control.z"),
         "stop-sign pole wear contract moved"
@@ -317,7 +318,7 @@ pub fn shader(profile: Option<SourceProfile>) -> anyhow::Result<String> {
     let code = include_str!("../../../shaders/tram_wires.wgsl")
         .replace("LAMBERT_BODY", lambert)
         .replace("FOG_BODY", fog)
-        .replace("WEAR_FUNCTIONS", wear);
+        .replace("WEAR_FUNCTIONS", &source_wear);
     Ok(format!("{prefix}\n{code}"))
 }
 

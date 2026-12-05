@@ -20,7 +20,7 @@ fn air_wear(c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,k:vec4<f32>,mottle:f32
  let g=(1.-smoothstep(0.,max(k.x,.001),p.y-edge))*(1.-.7*smoothstep(.6,.95,n.y));
  c=mix(c,vec3(.15,.125,.09),g*k.y*.85*(.7+.6*m));
  let d=smoothstep(.6,.92,n.y)*smoothstep(.3,.8,mix(.55,tram_noise(p.xz*1.9+5.3),fine));
- return mix(c,vec3(.27,.24,.195),d*k.w*.5);
+ return mix(c0,(mix(c,vec3(.27,.24,.195),d*k.w*.5)),select(1.,0.,light.sun.w>.5));
 }
 @fragment fn fs_air(i:AirOut,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
  let material=air[i.row];var n=normalize(i.n);if !front{n=-n;}

@@ -53,5 +53,5 @@ pub fn hatch_family(code: &str, paint_w: &str) -> Result<String> {
     };
     s.insert_str(end, &format!("+coat*car_coat(color,n,v,{lamp},f32(in.car_area))"));
     s.push_str(&frame::wgsl());
-    Ok(s)
+    crate::source_wear::hatch(&s)
 }

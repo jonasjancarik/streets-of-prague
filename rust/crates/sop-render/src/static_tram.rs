@@ -13,6 +13,8 @@ pub struct Input {
     held: [f32; 4],
 }
 impl Input {
+    /// Same supported Source Metro DIG, distinct from facade CUT.
+    pub(crate) fn source_dig(self)->[f32;4]{[self.cut[0],self.cut[2],self.cut[3],0.]}
     pub fn from_source(cut: Option<[f32; 4]>) -> Result<Self> {
         ensure!(
             cut.is_none_or(|c| c.iter().all(|v| v.is_finite()) && c[3] > 0.),

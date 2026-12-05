@@ -58,7 +58,7 @@ impl App {
             .view
             .filter(|_| self.street_lamps.input.is_some() && self.street_lamps.error.is_none());
         let frame = match view {
-            Some(_) if source_streaks::gated(self.reflections.lights_on(), conditions.wet, lamp_on) => {
+            Some(_) if source_streaks::gated(self.graphics_settings.inputs().look&&self.reflections.lights_on(), conditions.wet, lamp_on) => {
                 Some(StreakFrame::new(conditions.wet, conditions.rain, self.weather.borrow().time)?)
             }
             _ => None,
@@ -91,7 +91,7 @@ impl App {
     pub(super) fn streak_status(&self) -> serde_json::Value {
         let conditions = self.progress.weather.conditions();
         let lamp_on = self.lighting_state.map_or(0., |s| s.dark);
-        let on = self.reflections.lights_on();
+        let on = self.graphics_settings.inputs().look&&self.reflections.lights_on();
         serde_json::json!({
             "lights_on": on,
             "wet": conditions.wet,

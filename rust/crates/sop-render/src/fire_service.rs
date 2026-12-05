@@ -283,14 +283,14 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("fire Source shader seam")?;
     Ok(format!(
-        "{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
         crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","fire_poses[instance].blows.rows"),
         include_str!("fire_service.wgsl"),
-        crate::car_environment::frame::wgsl()
+        crate::car_environment::frame::wgsl(),crate::source_wear::WGSL
     ))
 }
 fn pipeline(
@@ -364,7 +364,7 @@ impl Renderer {
     pub async fn prepare_fire_engines(&self, source: &PreparedFire) -> Result<ReadyFireEngines> {
         let environment=self.car_environment()?;
         let limits=self.device.limits();
-        ensure!(limits.max_inter_stage_shader_variables>=10&&limits.max_sampled_textures_per_shader_stage>=13&&limits.max_samplers_per_shader_stage>=6,"fire shared environment adapter limits");
+        ensure!(limits.max_inter_stage_shader_variables>=12&&limits.max_sampled_textures_per_shader_stage>=13&&limits.max_samplers_per_shader_stage>=6,"fire shared environment adapter limits");
         let scene = self
             .source_scene
             .as_ref()
