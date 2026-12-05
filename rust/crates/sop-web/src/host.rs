@@ -354,6 +354,7 @@ impl WebGame {
         if let Some(city)=source.traffic.as_mut(){
             let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
             let result=(||{let physics=source.physics.as_mut().context("actual Traffic Scene")?;let roads=self.van.as_ref().context("actual Traffic road bank")?;let gpu=self.gpu.as_ref().context("actual Traffic renderer")?;city.interact(physics,&self.mvp,&mut self.game,&ground,roads,&gpu.renderer)})();
+            if result.is_ok()&&let Some(outcome)=source.physics.as_mut().and_then(|p|p.owner.as_mut()).and_then(|o|o.outcome.take()){self.session.progress.health.hurt(outcome.hurt_points);self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);}
             return match result{Ok(changed)=>changed,Err(e)=>{web_sys::console::error_1(&js_error(e));false}};
         }
         let ground=sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage};
@@ -1065,6 +1066,7 @@ impl WebGame {
                     let listener=crate::audio::Audio::listener(&self.game,key,self.last_camera);
                     self.audio.impacts(self.game.take_native_impacts(),key,listener)?;
                     if let Some(owner)=physics.owner.as_mut(){
+                        if let Some(outcome)=owner.outcome.take(){self.session.progress.health.hurt(outcome.hurt_points);self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);}
                         let traffic_events=source.traffic.as_ref().map(|c|c.people.events());
                         let own=if traffic_events.is_none(){owner.self_contacts(&mut self.game,&ground)?}else{[None;16]};
                         for event in own.into_iter().flatten().chain(traffic_events.into_iter().flat_map(|events|events.iter().copied())){match event{
