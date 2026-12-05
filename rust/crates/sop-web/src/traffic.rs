@@ -91,7 +91,7 @@ impl City{
         let stock=stock::State::new(&graph)?;
         // Both components are paid: graph-owned banks once, wrapper-only
         // arrays separately. Vec growth cannot hide behind an idle allowance.
-        ensure!(runtime.traffic.scratch_bytes()<=wrapper+shared::NativeTraffic::r2_mover_reservation_bytes()+ids.namespace_capacity()*std::mem::size_of::<shared::PersonObstacle>(),"traffic actual wrapper allocation invoice");
+        ensure!(runtime.traffic.wrapper_retained_bytes()<=wrapper,"traffic actual wrapper allocation invoice");
         Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,hurt:0.,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit}))
     }
     pub fn metadata_current(&self,key:super::source::grounds::Key)->bool{key.epoch==self.epoch&&self.metadata==Some(key)}
