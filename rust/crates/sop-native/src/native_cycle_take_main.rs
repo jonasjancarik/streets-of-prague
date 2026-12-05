@@ -240,7 +240,7 @@ impl App {
             &mut self.random,
         )?;
         self.player_vehicle
-            .advance_presentation(&self.game, 0.)
+            .advance_presentation(&mut self.game, 0.)
             .map_err(|e| anyhow::anyhow!("actual mounted SELF pose: {e:?}"))?;
         self.controlled_appearance = Some(presentation::ControlledAppearance::from_owner(
             &self.game,
