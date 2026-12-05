@@ -314,6 +314,7 @@ impl Renderer {
         lamps: bool,
         arches: bool,
         statues:(u64,bool),
+        stone:bool,
         stats: &mut crate::diagnostics::DrawStats,
     ) -> Result<()> {
         let shared = self.shared_atmosphere.as_ref().map(|a| &a.bind).context("river mirror shared atmosphere owner absent")?;
@@ -356,7 +357,7 @@ impl Renderer {
             // retained chunks the World tagged BridgeSlab, in the scene's own
             // world material (DoubleSide) and visibility policy, culled by
             // this camera's frustum alone.
-            self.draw_river_slabs(&mut pass, source, frame.mirror.view_projection, &mut d);
+            self.draw_river_slabs(&mut pass, source, frame.mirror.view_projection, river.samples, stone, &mut d);
             pass.set_bind_group(1, empty, &[]);
             pass.set_bind_group(2, empty, &[]);
             // Opaque first, then the see-through groups, as three sorts them.
@@ -398,6 +399,7 @@ impl Renderer {
         stats.river_mirror_passes = 1;
         stats.river_mirror_slab_draws = d.river_mirror_slab_draws;
         stats.river_mirror_slab_culled = d.river_mirror_slab_culled;
+        stats.river_mirror_stone_draws=d.river_mirror_stone_draws;
         stats.river_mirror_boat_draws = d.boat_draws;
         stats.river_mirror_ferry_draws = d.ferry_draws;
         stats.river_mirror_arch_draws = d.charles_arch_draws;
@@ -413,6 +415,8 @@ impl Renderer {
         pass: &mut wgpu::RenderPass<'a>,
         source: &'a crate::source_scene::ReadySourceScene,
         view_projection: [[f32; 4]; 4],
+        samples:u32,
+        stone:bool,
         d: &mut crate::diagnostics::DrawStats,
     ) {
         let mut bound = None;
@@ -425,13 +429,15 @@ impl Renderer {
                     d.river_mirror_slab_culled += 1;
                     continue;
                 }
-                if bound != Some(chunk.double_sided) {
-                    pass.set_pipeline(source.world_pipeline(chunk.double_sided));
-                    bound = Some(chunk.double_sided);
+                let skin=stone && chunk.material==sop_world::MaterialFamily::CharlesStone;
+                if bound != Some((chunk.double_sided,skin)) {
+                    if skin {self.charles_stone.as_ref().expect("checked stone kit").bind(pass,chunk.double_sided,samples,&self.ground_mirror.as_ref().expect("actual ground kit").off);} else {pass.set_pipeline(source.world_pipeline(chunk.double_sided));pass.set_bind_group(1,source.empty_bind(),&[]);pass.set_bind_group(2,source.empty_bind(),&[]);}
+                    bound = Some((chunk.double_sided,skin));
                 }
                 pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                 pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..chunk.count, 0, 0..1);
+                d.river_mirror_stone_draws+=u64::from(skin);
                 d.river_mirror_slab_draws += 1;
                 d.triangles += u64::from(chunk.count) / 3;
             }
