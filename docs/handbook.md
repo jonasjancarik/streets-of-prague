@@ -3705,3 +3705,5 @@ treat every asset as if it were for commercial use:
   output), and AI tools whose free tier bars commercial use.
 - Record each sound or texture that comes from outside, with where it came from, its
   licence and its author, next to the files (`public/audio/SOURCES.md`, `assets/SOURCES.md`).
+
+Native feedback: F1 → W → F exports the actual clean Native scene and a compact diagnostic report. B opens the hosted review/import page; choose the exported file, review it and write the message before Send. Native sends nothing itself. Hosted import needs the matching web deployment; keep the report if the page has no import entry. See [Native feedback](rust-native-feedback.md).

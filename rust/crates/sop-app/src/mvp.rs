@@ -352,6 +352,7 @@ pub enum Command {
     },
     /// Same native F1 keyboard controls card; no actor/state injection.
     ControlsHelp { action: ControlsHelpAction },
+    FeedbackExport { path:String },
     InspectorPay,
     PauseMenu {
         action: PauseMenuAction,
@@ -517,7 +518,7 @@ pub enum PauseMenuAction {
 }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ControlsHelpAction { Toggle, Close, Credits, Services, OpenCredits, OpenSource, OpenAudio, OpenNewsletter }
+pub enum ControlsHelpAction { Toggle, Close, Credits, Services, OpenCredits, OpenSource, OpenAudio, OpenNewsletter, PrepareFeedback, OpenFeedback }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SavedGamesAction {

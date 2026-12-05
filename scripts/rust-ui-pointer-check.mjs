@@ -2,6 +2,7 @@
 // Every point comes from the actual published HUD/poster rectangles. No UI,
 // focus, preference, body, outcome or frame state is injected.
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 export function pointer(call) {
   const raw = async input => {
@@ -56,7 +57,7 @@ export function pointer(call) {
     portrait: item => click('start', p => p.portraits[item]),
   };
 }
-export async function checkPointerSettings({call, shot}) {
+export async function checkPointerSettings({call, shot, feedbackPath}) {
   const ui = pointer(call), receipt = {};
   let s = await call({op: 'pause_menu', action: 'toggle'});
   const frozen = {elapsed: s.game.elapsed, clock: s.progress.clock, car: s.game.car, walker: s.game.walker};
@@ -106,6 +107,14 @@ export async function checkPointerSettings({call, shot}) {
   assert(s.controls_help.services && !s.controls_help.credits, 'pointer did not open web services');
   assert.equal(s.controls_help.rows[13], 'https://play.streetsofprague.com/?menu');
   if (shot) await shot('pointer-web-services');
+  if(feedbackPath){
+    const frozenFeedback={elapsed:s.game.elapsed,clock:s.progress.clock,car:s.game.car,walker:s.game.walker};
+    s=await call({op:'feedback_export',path:feedbackPath});assert(!s.error,s.error);assert(s.native_feedback.exported&&s.native_feedback.submitted_by_native===false);
+    const native=JSON.parse(readFileSync(feedbackPath,'utf8'));assert.equal(native.format,'sop-native-feedback/1');assert(native.context.startsWith('Streets of Prague Native'));assert(native.scenario.startsWith('Native scene diagnostic'));
+    const png=Buffer.from(native.screenshot.slice('data:image/png;base64,'.length),'base64');assert(png.readUInt32BE(16)<=1280&&png.readUInt32BE(20)<=1280);
+    assert.deepEqual({elapsed:s.game.elapsed,clock:s.progress.clock,car:s.game.car,walker:s.game.walker},frozenFeedback);
+    receipt.nativeFeedback={bytes:readFileSync(feedbackPath).length,attachment:[png.readUInt32BE(16),png.readUInt32BE(20)],nativeHttp:false,hostedSend:'not exercised'};
+  }
   await ui.shortcut('help', 'KeyC'); await ui.shortcut('help', 'Escape');
   // The actual catalogue/confirmation owner remains in charge. A first click
   // arms a real load; Back discards it without replacing the current scene.

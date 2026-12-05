@@ -3,6 +3,7 @@ import type { Kind } from './weather.ts';
 import type { StartSources } from './telemetry.ts';
 import { LANGS, getLang, onLang, setLang, t } from './i18n.ts';
 import { newsletterLink } from './newsletter.ts';
+import { nativeFeedbackLink } from './feedback.ts';
 import { updateNotice } from './update.ts';
 import { graphicsWarning } from './graphicswarning.ts';
 import { betaNote } from './betanote.ts';
@@ -408,6 +409,7 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
   });
   langButton.addEventListener('click', () => { setLang(otherLang().id); langButton.focus(); });
   newsletterLink(links, 'ls-news', { thanks: true });
+  nativeFeedbackLink(links, 'ls-news');
   const code = el('a', 'ls-news ls-code', links) as HTMLAnchorElement;
   code.href = 'https://github.com/jonasjancarik/streets-of-prague';
   code.target = '_blank';

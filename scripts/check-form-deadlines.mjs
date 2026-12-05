@@ -135,6 +135,43 @@ try {
       } finally { time.restore(); }
     }
   }
+
+  // Native import uses the SAME submit handler, with bounded local bytes and
+  // no browser scene replacement, automatic request or stale decoder publish.
+  {
+    location.search='?menu&native-feedback&lang=en';
+    const { nativeFeedbackLink, feedbackLink, setScreenshot }=await server.ssrLoadModule('/src/feedback.ts?native-fixture=1');
+    const { nativeReport }=await server.ssrLoadModule('/src/nativeFeedback.ts');
+    let browserPictures=0, browserScenarios=0, requests=[];
+    setScreenshot(async()=>{browserPictures++;return 'wrong browser picture';});
+    window.__test={snapshot:()=>{browserScenarios++;return 'wrong browser scenario';}};
+    globalThis.fetch=async(url,init)=>{requests.push({url,...init});return {ok:false,json:async()=>({error:'busy'})};};
+    const header=Buffer.alloc(33);Buffer.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]).copy(header);header.writeUInt32BE(1,16);header.writeUInt32BE(1,20);header[24]=8;header[25]=6;
+    const capsule={format:'sop-native-feedback/1',context:'Streets of Prague Native fixture',scenario:'Native scene diagnostic: actual fixture coordinates',screenshot:'data:image/png;base64,'+header.toString('base64')};
+    const text=JSON.stringify(capsule);assert.equal(nativeReport(text).width,1);
+    for(const change of [v=>v.format='other',v=>v.extra='private',v=>v.context='x'.repeat(4001),v=>v.screenshot='https://private.invalid/image']){const bad=structuredClone(capsule);change(bad);assert.throws(()=>nativeReport(JSON.stringify(bad)));}
+    const bomb=Buffer.from(header);bomb.writeUInt32BE(0x7fffffff,16);assert.throws(()=>nativeReport(JSON.stringify({...capsule,screenshot:'data:image/png;base64,'+bomb.toString('base64')})));
+    const link=nativeFeedbackLink(new Element(),'fixture');link.emit('click');
+    const dialog=body.children.at(-1),nodes=all(dialog),input=nodes.find(e=>e.type==='file'),use=nodes.find(e=>e.textContent==='Use this Native report');
+    const decode=deferred();let closed=0;globalThis.createImageBitmap=()=>decode.promise;
+    input.files=[{size:text.length,text:async()=>text}];const reading=input.emit('change');await flush();dialog.close();decode.resolve({width:1,height:1,close(){closed++;}});await reading;
+    assert.equal(use.disabled,true);assert.equal(closed,1);assert.equal(requests.length,0);
+    globalThis.createImageBitmap=async()=>({width:1,height:1,close(){closed++;}});
+    const create=document.createElement;document.createElement=tag=>{const el=create(tag);if(tag==='canvas'){el.getContext=()=>({drawImage(){}});el.toDataURL=()=> 'data:image/jpeg;base64,fixture-native';}return el;};
+    link.emit('click');await input.emit('change');assert.equal(use.disabled,false);assert.equal(requests.length,0);
+    assert(nodes.some(e=>e.textContent?.includes(capsule.context)&&e.textContent.includes(capsule.scenario)));
+    use.emit('click');const imported=all(body.children.at(-1)),form=imported.find(e=>e.tag==='form'),message=imported.find(e=>e.name==='message'),email=imported.find(e=>e.name==='email');
+    message.value='Native report typed by its player';email.value='';await form.emit('submit');
+    assert.equal(requests.length,1);let sent=JSON.parse(requests[0].body);assert.equal(sent.context,capsule.context);assert.equal(sent.scenario,capsule.scenario);assert.equal(sent.screenshot,'data:image/jpeg;base64,fixture-native');assert.equal(form.hidden,false);
+    globalThis.fetch=async(url,init)=>{requests.push({url,...init});return {ok:true,body:{cancel:async()=>{}}};};
+    await form.emit('submit');assert.equal(requests.length,2);assert.equal(form.hidden,true);assert.equal(JSON.parse(requests[1].body).screenshot,sent.screenshot);assert.equal(browserPictures,0);assert.equal(browserScenarios,0);
+    // A later ordinary browser feedback action must own a new browser Seen,
+    // never the previously imported Native form's retained closure.
+    body.children.at(-1).close();feedbackLink(new Element(),'fixture')();
+    const browser=all(body.children.at(-1)),browserForm=browser.find(e=>e.tag==='form');browser.find(e=>e.name==='message').value='Browser report';browser.find(e=>e.name==='email').value='';
+    await browserForm.emit('submit');const later=JSON.parse(requests.at(-1).body);assert.equal(later.screenshot,'wrong browser picture');assert.equal(later.scenario,'wrong browser scenario');assert(!later.context.startsWith('Streets of Prague Native'));assert.equal(browserPictures,1);assert.equal(browserScenarios,1);
+    document.createElement=create;console.log('Native import bounds/cancel/review/explicit-send/retained-payload passed');
+  }
 } finally {
   await server.close();
   for (const name of names) if (previous[name] === undefined) delete process.env[name]; else process.env[name] = previous[name];
