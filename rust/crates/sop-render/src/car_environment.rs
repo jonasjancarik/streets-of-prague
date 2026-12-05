@@ -505,7 +505,7 @@ mod tests {
     }
     #[test]
     fn native_service_materials_keep_the_existing_resource_union_and_pose_abis() {
-        use wgpu::naga::{self,back::glsl};
+        use wgpu::naga;
         for(name,source,pose,bytes)in[
             ("Bus/Minibus",crate::bus_service::shader().unwrap(),"BusPose",crate::bus_service::POSE_BYTES),
             ("Truck/Artic/Garbage",crate::heavy_road::shader().unwrap(),"HeavyPose",crate::heavy_road::POSE_BYTES),
@@ -517,22 +517,28 @@ mod tests {
             let (_,ty)=module.types.iter().find(|(_,t)|t.name.as_deref()==Some(pose)).unwrap();
             let naga::TypeInner::Struct{span,..}=ty.inner else{panic!("service pose ABI");};
             assert_eq!(span,bytes as u32);
-            let mut mappings=std::collections::BTreeSet::new();
-            // These three Native service owners require storage. Bus's actual
-            // storage-less ES300 transport is checked by road_pose's own gate.
-            for entry in &module.entry_points{
-                let(active,active_info)=naga::back::pipeline_constants::process_overrides(&module,&info,Some((entry.stage,&entry.name)),&Default::default()).unwrap();
-                let options=glsl::Options{version:glsl::Version::Desktop(450),..Default::default()};
-                let pipeline=glsl::PipelineOptions{shader_stage:entry.stage,entry_point:entry.name.clone(),multiview:None};
-                let mut output=String::new();
-                let reflection=glsl::Writer::new(&mut output,&active,&active_info,&options,&pipeline,Default::default()).unwrap().write().unwrap();
-                for mapping in reflection.texture_mapping.values(){
-                    let binding=|h:naga::Handle<naga::GlobalVariable>|{let b=active.global_variables[h].binding.as_ref().unwrap();(b.group,b.binding)};
-                    mappings.insert((binding(mapping.texture),mapping.sampler.map(binding)));
+            // Native Vulkan/Metal/DX12 support the original depth textureLoad.
+            // Reflect their actual active WGSL resources, not an unused Desktop
+            // GLSL export. The real browser GL2 transport has its own gate.
+            let mut images=std::collections::BTreeSet::new();
+            let mut samplers=std::collections::BTreeSet::new();
+            for (index,entry) in module.entry_points.iter().enumerate(){
+                let active=info.get_entry_point(index);
+                let (mut image_count,mut sampler_count)=(0,0);
+                for (handle,global) in module.global_variables.iter(){
+                    if active[handle].is_empty(){continue;}
+                    let binding=global.binding.as_ref().map(|b|(b.group,b.binding));
+                    match module.types[global.ty].inner {
+                        naga::TypeInner::Image{class:naga::ImageClass::Storage{..},..}=>{},
+                        naga::TypeInner::Image{..}=>{image_count+=1;images.insert(binding.unwrap());},
+                        naga::TypeInner::Sampler{..}=>{sampler_count+=1;samplers.insert(binding.unwrap());},
+                        _=>{},
+                    }
                 }
+                assert!(image_count<=16&&sampler_count<=16,"{name} {:?}/{} active resources",entry.stage,entry.name);
             }
-            eprintln!("{name}: Native active combined image/sampler bindings {}",mappings.len());
-            assert!(mappings.len()<=16,"{name}: existing sampler union");
+            eprintln!("{name}: Native active images={} samplers={}",images.len(),samplers.len());
+            assert!(images.len()<=16&&samplers.len()<=16,"{name}: existing Native resource union");
         }
         assert_eq!(crate::bus_service::ENVIRONMENT_CPU_BYTES+crate::heavy_road::ENVIRONMENT_CPU_BYTES+crate::ambulance_service::ENVIRONMENT_CPU_BYTES+crate::fire_service::ENVIRONMENT_CPU_BYTES,64);
     }
