@@ -71,7 +71,11 @@ impl State {
     }
 }
 impl App {
-    pub(super) fn source_crowd_status(&self)->serde_json::Value {serde_json::json!({"field_ready":self.source_crowd.field.is_some(),"field_bytes":self.source_crowd.field.as_ref().map(|f|f.retained_bytes()),"loading":self.source_crowd.pending.is_some(),"wait":self.source_crowd.wait,"error":self.source_crowd.error,"bootstrap_support":self.source_crowd.support.as_ref().map(|s|s.tickets()),"cold":self.source_crowd.cold.as_ref().map(|c|serde_json::json!({"epoch":c.epoch,"before":c.before,"draws":c.random.draws(),"constructor_tickets":self.source_crowd.support.as_ref().map(|s|s.tickets()),"population":c.crowd.source_population_status()}))})}
+    pub(super) fn source_crowd_status(&self)->serde_json::Value {
+        let world=self.mvp.as_ref().map(|m|GroundView::new(&m.world,self.streaming.as_ref()));
+        let candidate=self.menu_candidate.as_ref().map(|c|serde_json::json!({"epoch":c.epoch,"written":c.written,"write_started":c.write_started,"population":c.startup_contacts.as_ref().and_then(|v|v.0.source_population_status()),"traffic":c.traffic.as_ref().map(|t|t.population_status(world.as_ref()))}));
+        serde_json::json!({"field_ready":self.source_crowd.field.is_some(),"field_bytes":self.source_crowd.field.as_ref().map(|f|f.retained_bytes()),"loading":self.source_crowd.pending.is_some(),"wait":self.source_crowd.wait,"error":self.source_crowd.error,"bootstrap_support":self.source_crowd.support.as_ref().map(|s|s.tickets()),"cold":self.source_crowd.cold.as_ref().map(|c|serde_json::json!({"epoch":c.epoch,"before":c.before,"draws":c.random.draws(),"constructor_tickets":self.source_crowd.support.as_ref().map(|s|s.tickets()),"population":c.crowd.source_population_status(),"traffic":c.fresh.as_ref().map(|f|f.traffic.population_status(world.as_ref()))})),"candidate":candidate})
+    }
     pub(super) fn source_crowd_settings(&self) -> sop_core::crowd::population::Settings {
         sop_core::crowd::population::Settings::new(self.options.crowd_factor,self.options.crowd_room.or(Some(self.options.crowd_factor))).expect("validated Source crowd settings")
     }
@@ -132,6 +136,7 @@ impl App {
     }
 }
 impl Cold {
+    pub(super) fn support_region(&self)->Option<[[f64;2];2]>{self.fresh.as_ref().and_then(|f|f.traffic.population_support_region()).or_else(||self.crowd.source_support_region())}
     fn matches(&self, stream: &Streaming, epoch: u32, target: [f64; 2], kind: native_startup_stock::Kind) -> bool {
         self.epoch == epoch && self.target == target && self.kind == kind
             && self.map.upgrade().is_some_and(|m| Arc::ptr_eq(&m, stream.index()))

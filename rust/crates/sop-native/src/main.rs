@@ -9937,7 +9937,9 @@ impl ApplicationHandler<Event> for App {
                     let tram_region=self.tram_service.takeover.as_ref().and_then(|t|t.support_region()).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
-                    let population_region=self.source_crowd.cold.as_ref().and_then(|c|c.crowd.source_support_region())
+                    let population_region=self.source_crowd.cold.as_ref().and_then(|c|c.support_region())
+                        .or_else(||self.menu_candidate.as_ref().and_then(|c|c.traffic.as_ref()).and_then(|t|t.population_support_region()))
+                        .or_else(||self.city_traffic.as_ref().and_then(|t|t.population_support_region()))
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.startup_contacts.as_ref()).and_then(|c|c.0.source_support_region()))
                         .or_else(||self.city_crowd.as_ref().and_then(|c|c.source_support_region()));
                     let constructor_required=true; // Current accepted constructor cohort, then real scatter support.

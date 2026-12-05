@@ -64,6 +64,49 @@ fn source_case(f: &serde_json::Value) -> &serde_json::Value {
         .unwrap()
 }
 #[test]
+fn missing_ground_then_solid_uses_the_same_source_cursor_and_admits_clear_once() {
+    struct Loading { ready:Cell<bool>, solid:Cell<Option<[f64;2]>> }
+    impl Ground for Loading {
+        fn ready(&self,x:f64,y:f64)->bool{self.ready.get()||x.hypot(y)<24.}
+        fn height(&self,_:f64,_:f64)->f64{0.}
+        fn level_height(&self,_:f64,_:f64,level:i32)->f64{if matches!(level,0|1){0.}else{f64::NAN}}
+        fn solid(&self,x:f64,y:f64)->bool{self.solid.get().is_some_and(|p|(x-p[0]).hypot(y-p[1])<0.01)}
+    }
+    let (graph,_batch,ids)=setup();
+    let mut held=NativeTraffic::new(&graph,ids.clone(),Limits::default()).unwrap();
+    let mut known=NativeTraffic::new(&graph,CityIds::new(graph.budget(),1024).unwrap(),Limits::default()).unwrap();
+    let world=Loading{ready:Cell::new(false),solid:Cell::new(None)};
+    let mut game=Game::default();game.refresh_support(&world);
+    let edges=[graph.edges()[0].clone()];let mut off=|_,_|true;
+    let admission=VehicleAdmission{wardrobe:Default::default(),spare_ejections:7};
+    let seed0=Cell::new(1u32);let seed1=Cell::new(1u32);let draws0=Cell::new(0);let draws1=Cell::new(0);
+    let random=|seed:&Cell<u32>,draws:&Cell<usize>|{draws.set(draws.get()+1);seed.set(seed.get().wrapping_mul(1664525).wrapping_add(1013904223));f64::from(seed.get())/4294967296.};
+    let mut r0=||random(&seed0,&draws0);let mut r1=||random(&seed1,&draws1);
+    held.initialize_vehicles(&graph,&world,&mut frame(&game,&edges,&mut off),&mut r0,admission,&mut |_|true).unwrap();
+    let region=held.population_support_region().expect("actual selected unknown query");
+    let p=[(region[0][0]+region[1][0])*0.5,(region[0][1]+region[1][1])*0.5];
+    assert!(!held.initial_complete());assert!(held.agents().is_empty());
+    let before=draws0.get();let available=ids.available();
+    for _ in 0..3{held.resume_initial_vehicles(&graph,&world,&mut frame(&game,&edges,&mut off),&mut r0,admission,&mut |_|true).unwrap();assert_eq!(draws0.get(),before);assert_eq!(ids.available(),available);assert_eq!(held.population_support_region(),Some(region));}
+    world.solid.set(Some(p));world.ready.set(true);
+    // The newly authenticated solid query is exactly the same avoid=false
+    // encountered by an already-loaded Source world, within its40 attempts.
+    known.initialize_vehicles(&graph,&world,&mut frame(&game,&edges,&mut off),&mut r1,admission,&mut |_|true).unwrap();
+    held.resume_initial_vehicles(&graph,&world,&mut frame(&game,&edges,&mut off),&mut r0,admission,&mut |_|true).unwrap();
+    assert!(held.initial_complete()&&known.initial_complete());assert_eq!(held.agents().len(),1);
+    assert_eq!(draws0.get(),draws1.get());assert_eq!(held.status(),known.status());assert!(held.population_support_region().is_none());
+    let completed=held.status();let count=draws0.get();
+    held.resume_initial_vehicles(&graph,&world,&mut frame(&game,&edges,&mut off),&mut r0,admission,&mut |_|true).unwrap();
+    assert_eq!(held.status(),completed);assert_eq!(draws0.get(),count);
+    // Cancelling a different held selection releases its same sampler lease
+    // and Graph reservation, without creating or retiring any City identity.
+    let cancel_ids=CityIds::new(graph.budget(),1024).unwrap();let mut cancel=NativeTraffic::new(&graph,cancel_ids.clone(),Limits::default()).unwrap();
+    world.ready.set(false);world.solid.set(None);let bytes=graph.budget().usage().bytes;let slots=cancel_ids.available();
+    let mut r=||0.5;cancel.initialize_vehicles(&graph,&world,&mut frame(&game,&edges,&mut off),&mut r,admission,&mut |_|true).unwrap();
+    assert!(cancel.population_support_region().is_some());assert!(graph.budget().usage().bytes>bytes);
+    assert_eq!(cancel.release_agents_for_arrival().unwrap(),0);assert_eq!(cancel_ids.available(),slots);assert_eq!(graph.budget().usage().bytes,bytes);
+}
+#[test]
 fn deferred_population_keeps_legacy_rng_life_and_rows_with_a_single_real_phase() {
     let (graph, _batch, ids) = setup();
     let mut old = NativeTraffic::new(&graph, ids, Limits::default()).unwrap();

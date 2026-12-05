@@ -399,6 +399,7 @@ impl NativeTraffic {
                 self.batch = Some(Batch {
                     kind: BatchKind::Refill,
                     remaining: 10,
+                    selection:None,
                 });
                 if on_bus_refill.is_some(){self.bus_refill_pending=true;if !self.run_bus_refill(world,frame,random,receipt,on_bus_refill)?{return Ok(true);}}
                 self.continue_batch(graph, world, frame, random, ready, receipt)?;
