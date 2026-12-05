@@ -79,6 +79,41 @@ export function streakPicture(s, label, mirror = false) {
   } else assert.equal(d.streaks ?? 0, 0, `streaks drawn outside Source's gate at ${label}`);
   return {label, wet: st.wet, lamp_on: st.lamp_on, gated: st.gated, drawn: d.streaks ?? 0, gather: g, stale: st.renderer.stale};
 }
+// src/mirror.ts renderRiverMirror (main.ts riverLevel): the river models
+// (boat hulls, ferries and their pontoons, parapet lamps) from the camera
+// reflected in the bank plane, read by the open water (water.ts waterShine).
+// Drawn unless reflections are 'none', while the water drew, the banks are
+// near (strength > .05, street view only) and the camera is .08 above the
+// plane. A capture always draws its own picture; longest side 320 px (High)
+// in the water's one 320x320 sink; the owner's 4x colour + depth beside it.
+export const RIVER_SINK_BYTES = 320 * 320 * 8;
+export const riverOwnerBytes = (samples = 4) => 320 * 320 * (samples === 1 ? 4 : samples * 12);
+export function riverExtent(width, height) {
+  const scale = Math.min(0.5, 320 / Math.max(1, width, height));
+  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+}
+export function riverPicture(s, label, {expect = null} = {}) {
+  const r = s.shared_lighting?.river_mirror, d = s.capture_draw;
+  assert(r && d, `capture lacks river mirror status/draw receipt at ${label}`);
+  const passes = d.river_mirror_passes ?? 0, view = s.game?.view;
+  assert(passes === 0 || passes === 1, `one river picture at most at ${label}`);
+  assert.equal(d.river_mirror_reused ?? 0, 0, `a capture draws its own river picture at ${label}`);
+  const none = r.reflections === 'none';
+  assert.equal(r.wanted, !none, `river owner follows the reflections setting at ${label}`);
+  if (!none) {
+    assert(r.owner_ready && r.renderer_ready && r.renderer, `river owner and water sink at ${label}`);
+    assert.equal(r.renderer.sink, 320);
+    assert.equal(r.renderer.texture_bytes, riverOwnerBytes(r.renderer.samples), `retained river owner bytes at ${label}`);
+  }
+  if (none || view === 'overhead') assert.equal(passes, 0, `no river picture ${none ? "with reflections 'none'" : 'from above'} at ${label}`);
+  const boats = d.river_mirror_boat_draws ?? 0, ferries = d.river_mirror_ferry_draws ?? 0, lamps = d.river_mirror_lamp_draws ?? 0, triangles = d.river_mirror_triangles ?? 0;
+  if (!passes) assert.equal(boats + ferries + lamps + triangles, 0, `river family draws without the pass at ${label}`);
+  else assert.equal(triangles > 0, boats + ferries + lamps > 0, `river triangles follow its draws at ${label}`);
+  if (expect !== null) assert.equal(passes, expect ? 1 : 0, `river mirror at ${label}: level ${r.level}, bank ${JSON.stringify(r.bank)}, water drawn ${r.water_drawn}, decided ${r.decided}`);
+  // Charles arches, statues and bridge slabs still lack their native producers.
+  assert.equal(r.complete_family, false);
+  return {label, view, passes, boats, ferries, lamps, triangles, level: r.level ?? null, bank: r.bank ?? null, water_drawn: r.water_drawn, decided: r.decided, draws: r.draws, reuses: r.reuses};
+}
 // Source post.ts ?ao: on -> medium (2), 1|2|3 as given.
 export const aoLevelOf = (ao) => (ao == null ? 0 : ao === 'on' ? 2 : Number(ao));
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -203,5 +238,21 @@ export function selfTest() {
   assert.throws(() => streakPicture({...day, capture_draw: {...draw, streaks: 3}}, 'day streaks'));
   const off = {...day, shared_lighting: {...day.shared_lighting, streaks: {...day.shared_lighting.streaks, lights_on: false, lamp_on: 1}}};
   streakPicture(off, 'self-mirror-chosen', true);
-  return {bloom_960x640: bloomBytes(960, 640), ao_960x640: aoBytes(960, 640), mirror_960x640: mirrorBytes(960, 640), streak_bank: STREAK_BYTES};
+  assert.deepEqual(riverExtent(1920, 1080), [320, 180]);
+  assert.deepEqual(riverExtent(960, 640), [320, 213]);
+  assert.deepEqual(riverExtent(600, 400), [300, 200]);
+  assert.equal(riverOwnerBytes(), 4915200);
+  const riverState = {reflections: 'lights', wanted: true, owner_ready: true, renderer_ready: true, renderer: {samples: 4, sink: 320, texture_bytes: riverOwnerBytes()},
+    water_drawn: true, level: 190.12, bank: [190.4, 190.5, 0.3, 1], decided: 'draw', draws: 9, reuses: 0, complete_family: false};
+  const quay = {...s, game: {...s.game, view: 'eye'}, shared_lighting: {...s.shared_lighting, river_mirror: riverState},
+    capture_draw: {...draw, river_mirror_passes: 1, river_mirror_boat_draws: 3, river_mirror_ferry_draws: 0, river_mirror_lamp_draws: 2, river_mirror_triangles: 5400}};
+  assert.equal(riverPicture(quay, 'self-river', {expect: true}).boats, 3);
+  assert.throws(() => riverPicture({...quay, capture_draw: {...quay.capture_draw, river_mirror_reused: 1}}, 'capture reused'));
+  assert.throws(() => riverPicture({...quay, game: {...quay.game, view: 'overhead'}}, 'river from above'));
+  assert.throws(() => riverPicture({...quay, capture_draw: {...quay.capture_draw, river_mirror_triangles: 0}}, 'draws without triangles'));
+  assert.throws(() => riverPicture({...quay, capture_draw: {...draw}}, 'missing river', {expect: true}));
+  assert.throws(() => riverPicture({...quay, shared_lighting: {...quay.shared_lighting, river_mirror: {...riverState, renderer: {...riverState.renderer, texture_bytes: 1}}}}, 'owner bytes'));
+  riverPicture({...quay, game: {...quay.game, view: 'overhead'}, capture_draw: draw}, 'self-river-top', {expect: false});
+  riverPicture({...quay, shared_lighting: {...quay.shared_lighting, river_mirror: {reflections: 'none', wanted: false, complete_family: false}}, capture_draw: draw}, 'self-river-none');
+  return {bloom_960x640: bloomBytes(960, 640), ao_960x640: aoBytes(960, 640), mirror_960x640: mirrorBytes(960, 640), streak_bank: STREAK_BYTES, river_owner: riverOwnerBytes(), river_sink: RIVER_SINK_BYTES};
 }

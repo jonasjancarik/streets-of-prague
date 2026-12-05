@@ -117,6 +117,8 @@ pub struct SourceFramePacket {
     /// Source wet-street mirror (mirror.ts renderMirror) for this camera/extent.
     mirror:Option<crate::source_mirror::MirrorFrame>,
     charles_arches:bool,
+    /// Source river model mirror (mirror.ts renderRiverMirror) for this frame.
+    river_mirror:Option<crate::source_river_mirror::RiverRequest>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -192,6 +194,7 @@ impl SourceFramePacket {
             post:None,
             mirror:None,
             charles_arches:false,
+            river_mirror:None,
         })
     }
     /// Source High/Ultra postprocessing for this exact camera/extent/grade.
@@ -241,6 +244,22 @@ impl SourceFramePacket {
     }
     pub fn mirror(&self) -> Option<&crate::source_mirror::MirrorFrame> {
         self.mirror.as_ref()
+    }
+    /// Source renderRiverMirror for this frame: the caller applied main.ts'
+    /// gate and renderRiverMirror's cadence. Only the water reads it, so it
+    /// needs this packet's water frame.
+    pub fn with_river_mirror(mut self, request: crate::source_river_mirror::RiverRequest) -> Result<Self> {
+        ensure!(self.atmosphere.is_some(), "river mirror requires the same Source atmosphere frame");
+        ensure!(self.mapped_water.is_some(), "river mirror requires this frame's water");
+        self.river_mirror = Some(request);
+        Ok(self)
+    }
+    pub fn river_mirror(&self) -> Option<&crate::source_river_mirror::RiverRequest> {
+        self.river_mirror.as_ref()
+    }
+    /// This packet draws the mapped water (whose shading reads the river mirror).
+    pub const fn mapped_water_drawn(&self) -> bool {
+        self.mapped_water.is_some()
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
         self.overlays = overlays;
@@ -540,6 +559,10 @@ impl ReadySourceScene {
     }
     pub const fn generation(&self) -> u64 {
         self.generation
+    }
+    /// The empty bind group for unused groups 1/2 (passes outside this module).
+    pub(crate) const fn empty_bind(&self) -> &wgpu::BindGroup {
+        &self.empty
     }
 }
 pub struct ReadySourceTarget {
@@ -1585,6 +1608,22 @@ impl Renderer {
             }
             None => None,
         };
+        // Source renderRiverMirror: the owner, the same samples and the water
+        // that reads it. Redrawn when asked, or when the water's sink holds
+        // another picture than this request's (a capture drew in between, or a
+        // sink made fresh by recovery); else the last picture stands.
+        let river = match packet.river_mirror.as_ref() {
+            Some(request) => {
+                let r = self.source_river.as_ref().context("Source river mirror requested without its installed owner")?;
+                r.check(&self.lighting_owner)?;
+                ensure!(r.sample_count() == source.samples, "river mirror/scene sample count mismatch");
+                ensure!(source.atmosphere_token.is_some() && self.shared_atmosphere.is_some(), "river mirror requires the coherent atmosphere scene");
+                let kit = water.context("Source river mirror requested without the water that reads it")?;
+                let redraw = request.redraw || kit.river().serial() != request.serial;
+                Some((r, kit, request, redraw))
+            }
+            None => None,
+        };
         // The reflected StoneTransforms/signal View (families that project
         // through their own uniforms), built and bound before any write.
         let mirror_families = match mirror {
@@ -1613,6 +1652,12 @@ impl Renderer {
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=64;stats.upload_calls+=1;}
+        // The water's RIVER_MIRROR uniform (this request's retained frame, or
+        // "off" once), and the river camera only when it draws: its own buffer.
+        let mut river_upload=(0u64,0u64);
+        if let Some(kit)=water{let u=river.map(|(_,_,request,_)|request.frame.uniform());let bytes=kit.river().upload(&self.queue,u.as_ref());river_upload.0+=bytes;river_upload.1+=u64::from(bytes>0);}
+        if let Some((r,_,request,true))=river{river_upload.0+=r.upload(&self.queue,&request.frame);river_upload.1+=1;}
+        stats.upload_bytes+=river_upload.0;stats.upload_calls+=river_upload.1;
         if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
         let mut volume_upload=(0u64,0u64);
@@ -1674,6 +1719,15 @@ impl Renderer {
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
+        // main.ts: the river mirror, then the wet-street mirror, then the view.
+        match river {
+            Some((r, kit, request, true)) => {
+                self.encode_river_mirror(&mut encoder, source, r, kit.river(), &request.frame, packet.street_lamps.is_some(), &mut stats)?;
+                kit.river().set_serial(request.serial);
+            }
+            Some((_, _, _, false)) => stats.river_mirror_reused = 1,
+            None => {}
+        }
         if let (Some((m, mt, frame, _)), Some(families)) = (mirror, mirror_families.as_ref()) {
             self.encode_mirror(&mut encoder, source, m, mt, frame, families, packet, MirrorFacades { stone, display, windows, masonry, metals, finish, paint, shop_signs }, &mut stats)?;
         }
@@ -2187,6 +2241,9 @@ impl Renderer {
                 pass.set_bind_group(0,&self.bind,&[]);weather.draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
             }
         }
+        // RIVER_MIRROR.waterDrawn for the next frame's gate: the open or still
+        // water drew in this scene (surface.ts onBeforeRender of 'water').
+        if let Some(w)=&self.mapped_water{w.river().note_water(water.is_some()&&stats.mapped_water_open_draws+stats.mapped_water_quiet_draws>0);}
         // Source post reads the finished linear HDR scene (after weather/volumes)
         // and its stored depth; the GTAO (Custom ambient shading) reads that
         // final depth, then bloom reads the shaded colour, all before the
@@ -2285,6 +2342,7 @@ impl Renderer {
                 + if post.is_some_and(|(_,_,f)|f.ambient.is_some()){crate::source_post::AMBIENT_FRAME_BYTES}else{0}
                 + if mirror.is_some(){crate::source_mirror::CAMERA_BYTES+crate::source_mirror::GROUND_UNIFORM_BYTES}else{0}
                 + mirror_family_upload.0
+                + river_upload.0
                 + if packet.atmospheric().is_some(){32}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
@@ -2300,6 +2358,7 @@ impl Renderer {
                 + u64::from(post.is_some_and(|(_,_,f)|f.ambient.is_some()))
                 + 2*u64::from(mirror.is_some())
                 + mirror_family_upload.1
+                + river_upload.1
                 + u64::from(packet.atmospheric().is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())

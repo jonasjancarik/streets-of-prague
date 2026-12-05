@@ -93,6 +93,13 @@ impl State {
         self.last_control = [fade, t, f64::from(street), bare];
         sop_render::mapped_water::Input::from_source(index, self.last_control, a, b, cut)
     }
+    /// main.ts riverLevel inputs from this frame's selection (riverReflection.ts
+    /// a.y, b.y, mix, strength): None without stations.
+    pub fn river_bank(&self) -> Option<[f64; 4]> {
+        let a = self.stations.get(self.selected)?;
+        let b = self.stations.get(self.selected + 1)?;
+        Some([a[1], b[1], self.last_control[1], self.last_control[0]])
+    }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.stations.capacity() * 32
     }

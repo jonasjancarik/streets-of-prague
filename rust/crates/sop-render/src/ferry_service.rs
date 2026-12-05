@@ -59,6 +59,8 @@ struct Draw {
     row: u32,
     glass: bool,
     wake: bool,
+    /// On Source RIVER_MODEL_LAYER (the body, far or street model, and the piers).
+    river: bool,
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
@@ -135,6 +137,30 @@ impl Ready {
             }
         }
         stats.ferry_parts += self.status.parts as u64;
+    }
+    /// Source RIVER_MODEL_LAYER (ferries.ts: the ferry body and its pontoon
+    /// piers, never the wake), opaque or glass groups, with the bound river camera.
+    pub(crate) fn draw_river<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        shared: &'a wgpu::BindGroup,
+        glass: bool,
+        stats: &mut DrawStats,
+    ) {
+        if !self.draws.iter().any(|d| d.river && d.glass == glass) {
+            return;
+        }
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(3, shared, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        p.set_pipeline(if glass { &self.glass } else { &self.opaque });
+        for d in self.draws.iter().filter(|d| d.river && d.glass == glass) {
+            p.draw_indexed(d.indices.clone(), d.base, d.row..d.row + 1);
+            stats.ferry_draws += 1;
+            stats.triangles += u64::from(d.indices.end - d.indices.start) / 3;
+        }
     }
     pub(crate) fn draw_sun_shadow<'a>(
         &'a self,
@@ -550,6 +576,7 @@ impl Renderer {
                     row,
                     glass: glass || matches!(i.part, Part::Wake),
                     wake: matches!(i.part, Part::Wake),
+                    river: matches!(i.part, Part::Body { .. } | Part::Pier { .. }),
                 });
             };
             if page.groups.is_empty() {
