@@ -65,11 +65,29 @@ async function observeEngine(page,record){
  assert(s.retained_bytes<=s.cpu_charge&&s.cpu_charge===s.invoice,'synth storage must be prepaid from the Source cache');
  assert(l.a.foreground.blocks_in_flight<=8&&l.a.foreground.pool<=8&&!l.a.error,JSON.stringify(l.a.foreground));
  // Source surfaceT/surfaceUnder at the occupied car from the resident tiles'
- // own street receipts (shared TyreLatch), refreshed on real frames.
- const t=l.s.audio.tyre;
- assert(t&&t.queries>(b.s.audio.tyre?.queries??0),'Source tyre material did not refresh on real frames: '+JSON.stringify(t));
- assert(['asphalt','setts','pavers','pavement'].includes(t.surface)&&!t.error&&t.tiles>0,'tyre material must come from resident street receipts: '+JSON.stringify(t));
- assert.equal(f.last,'Queued { tyres_ready: true }','Sound.update must carry the Source material');
+ // own street receipts (shared TyreLatch), refreshed on real frames. Three
+ // states: a known material (Source has no empty result: off-street is
+ // pavement), a typed error, or unknown. After a query, unknown without an
+ // error arises only when the shared latch forgets its value because the
+ // resident street receipts changed (revision). It then waits for its next
+ // 0.2 s query, and Sound.update carries no material (never asphalt). Wait
+ // on real frames, bounded, for that query; unknown is never a material.
+ let t=l.s.audio.tyre,unknown=null;
+ assert(t&&t.source==='tile_street_receipts'&&t.queries>(b.s.audio.tyre?.queries??0),'Source tyre material did not refresh on real frames: '+JSON.stringify(t));
+ assert.equal(t.error,null,'Source tyre material query failed: '+JSON.stringify(t));
+ if(t.surface===null){
+  assert(t.revision!==null&&t.tiles>0&&t.refresh_in>=0&&t.refresh_in<=0.2,'unknown tyre material is not a receipt-change forget awaiting its query: '+JSON.stringify(t));
+  assert.equal(f.last,'Queued { tyres_ready: false }','unknown tyre material must reach Sound.update as no material');
+  unknown={tyre:t,last:f.last};let a;
+  await page.evaluate(()=>__rust.resume());
+  for(let n=0;n<40&&!(t.surface&&t.queries>unknown.tyre.queries);n++){
+   await page.waitForTimeout(50);a=await page.evaluate(()=>__rust.status().audio);t=a.tyre;
+   assert.equal(t.error,null,'Source tyre material query failed after a receipt change: '+JSON.stringify({unknown,now:t}));
+  }
+  assert(t.surface&&t.queries>unknown.tyre.queries,'tyre material stayed unknown for 2 s of real frames after a receipt change: '+JSON.stringify({unknown,now:t}));
+  assert.equal(a.synth.foreground.last,'Queued { tyres_ready: true }','Sound.update must carry the resolved Source material');
+ }else assert.equal(f.last,'Queued { tyres_ready: true }','Sound.update must carry the Source material');
+ assert(['asphalt','setts','pavers','pavement'].includes(t.surface)&&t.tiles>0,'tyre material must come from resident street receipts: '+JSON.stringify(t));
  // A real keyboard handbrake turn on real frames: the actual lateral slip
  // drives the Source squeal, delivered as PCM on the tyre channel.
  const sb=await both(page);let slip=0,during=t;
@@ -89,7 +107,7 @@ async function observeEngine(page,record){
  assert(sl.s.audio.tyre.queries>t.queries,'surfaceT kept refreshing while sliding');
  return {kind:f.actor.kind,vmax:f.actor.vmax,speed:f.actor.speed,rpm:f.drive.rpm,gear:f.drive.gear,submissions:f.submissions-b.s.audio.synth.foreground.submissions,deferred:f.deferred,
   blocks:l.a.foreground.blocks-b.a.foreground.blocks,underruns:l.a.foreground.underruns,render_avg_ms:l.a.foreground.renderAvgMs,render_max_ms:l.a.foreground.renderMax,
-  cpu_charge:s.cpu_charge,crash_recordings:l.a.crash,tyre:{material:t,during_slide:during,after:sl.s.audio.tyre,max_slip:slip,
+  cpu_charge:s.cpu_charge,crash_recordings:l.a.crash,tyre:{material:t,unknown_before_material:unknown,during_slide:during,after:sl.s.audio.tyre,max_slip:slip,
    squeal_blocks:sl.a.foreground.tyreBlocks-sb.a.foreground.tyreBlocks,tyre_peak:sl.a.foreground.tyrePeak,positive_squeal_qualified:squealObserved}};
 }
 async function observeFeet(page,record){
