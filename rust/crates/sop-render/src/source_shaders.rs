@@ -12,6 +12,11 @@ pub enum Family {
     Output,
     Dome,
 }
+// Locations0..3 are the shared World/fog result;4/5 carry the genuine
+// far-car wear attributes. Derived World materials reserve their one extra at6.
+pub(crate) fn require_world_extension(device:&wgpu::Device)->Result<()> {
+    ensure!(device.limits().max_inter_stage_shader_variables>=7,"actual World/fog/wear/material seven-slot varying layout");Ok(())
+}
 const BINDINGS: &str = r#"
 struct SharedLight {sun:vec4<f32>,radiance:vec4<f32>,sky:vec4<f32>,ground:vec4<f32>,sky_ref:vec4<f32>,street_ref:vec4<f32>,cloud:vec4<f32>,control:vec4<f32>};
 @group(3) @binding(0) var<uniform> light:SharedLight;
@@ -281,6 +286,13 @@ pub fn atmosphere_shader(f: Family) -> Result<String> {
 mod tests {
     #[test]
     fn every_coherent_family_shader_validates_without_gpu() {
+        fn validate(source:&str)->Result<(),String>{
+            let module=wgpu::naga::front::wgsl::parse_str(source).map_err(|e|e.emit_to_string(source))?;
+            wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).map_err(|e|format!("{e:?}"))?;Ok(())
+        }
+        // One coherent run reports every actual family failure, rather than
+        // concealing later failures behind the first parser/validator panic.
+        let mut errors=Vec::<String>::new();
         for family in [
             super::Family::World,
             super::Family::Actor,
@@ -291,15 +303,7 @@ mod tests {
             super::Family::Hud,
             super::Family::Output,
         ] {
-            let source = super::shader(family).unwrap();
-            let module = wgpu::naga::front::wgsl::parse_str(&source)
-                .unwrap_or_else(|e| panic!("{family:?}: {}", e.emit_to_string(&source)));
-            wgpu::naga::valid::Validator::new(
-                wgpu::naga::valid::ValidationFlags::all(),
-                wgpu::naga::valid::Capabilities::empty(),
-            )
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{family:?}: {e:?}"));
+            match super::shader(family){Ok(source)=>{if let Err(error)=validate(&source){errors.push(format!("{family:?}: {error}"));}},Err(error)=>errors.push(format!("{family:?}: {error:#}"))}
         }
         for family in [
             super::Family::World,
@@ -312,21 +316,15 @@ mod tests {
             super::Family::Hud,
             super::Family::Output,
         ] {
-            let source = super::atmosphere_shader(family).unwrap();
+            let source=match super::atmosphere_shader(family){Ok(source)=>source,Err(error)=>{errors.push(format!("atmosphere {family:?}: {error:#}"));continue;}};
             for soft in [false,true] {
-                let installed=crate::shadow_quality::adapt(source.clone().into(),soft).unwrap_or_else(|e|panic!("Source {family:?} soft={soft}: {e:#}"));
-                let module=wgpu::naga::front::wgsl::parse_str(&installed).unwrap_or_else(|e|panic!("Source {family:?} soft={soft}: {}",e.emit_to_string(&installed)));
-                wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e|panic!("Source {family:?} soft={soft}: {e:?}"));
-                if !soft {assert_eq!(installed,source);}
+                match crate::shadow_quality::adapt(source.clone().into(),soft){
+                    Ok(installed)=>{if let Err(error)=validate(&installed){errors.push(format!("Source {family:?} soft={soft}: {error}"));}
+                        if !soft{assert_eq!(installed,source);}},
+                    Err(error)=>errors.push(format!("Source {family:?} soft={soft}: {error:#}")),
+                }
             }
-            let module = wgpu::naga::front::wgsl::parse_str(&source)
-                .unwrap_or_else(|e| panic!("atmosphere {family:?}: {}", e.emit_to_string(&source)));
-            wgpu::naga::valid::Validator::new(
-                wgpu::naga::valid::ValidationFlags::all(),
-                wgpu::naga::valid::Capabilities::empty(),
-            )
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("atmosphere {family:?}: {e:?}"));
+            if let Err(error)=validate(&source){errors.push(format!("atmosphere {family:?}: {error}"));}
             if matches!(family, super::Family::Hud | super::Family::Output) {
                 assert_eq!(source, super::shader(family).unwrap());
             } else if !matches!(family, super::Family::Dome) {
@@ -338,40 +336,69 @@ mod tests {
         // Same installed facade/landmark/formed families, no fake header or
         // geometry fixture. This covers the actual fragment-position declarations.
         for (family,source) in [
-            ("Stone",crate::native_stone::sun_shader()),
-            ("Display",crate::native_display::sun_shader()),
-            ("Windows",crate::native_windows::sun_shader()),
-            ("RoofClutter",crate::native_windows::roof_shader().unwrap()),
-            ("Masonry",crate::native_masonry::shader()),
-            ("Metals",crate::native_metals::shader()),
-            ("Paint",crate::native_paint::shader()),
-            ("Finish",crate::native_finish::shader()),
-            ("ShopSigns",crate::native_shop_signs::shader()),
-            ("Asphalt",crate::native_asphalt::shader().unwrap()),
-            ("LandUse",crate::land_use::shader().unwrap()),
-            ("StaticTram",crate::static_tram::shader(false).unwrap()),
-            ("TramPavement",crate::static_tram::shader(true).unwrap()),
-            ("CharlesArches",crate::charles_arches::shader().unwrap()),
-            ("RoadSigns",crate::road_signs::shader().unwrap()),
-            ("CharlesStatues",crate::charles_statues::shader().unwrap()),
-            ("NearCars",crate::near_city_cars::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)).unwrap()),
-            ("Coupe",crate::formed_coupe::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost).unwrap()),
-            ("Sedan",crate::formed_sedan::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)),
-            ("Bus",crate::bus_service::shader().unwrap()),
-            ("Heavy",crate::heavy_road::shader().unwrap()),
-            ("Medical",crate::ambulance_service::shader().unwrap()),
-            ("Fire",crate::fire_service::shader().unwrap()),
-            ("StandingFineLeaves",crate::standing_trees::shader().unwrap()),
-            ("RainSnowStorage",crate::precipitation::seed_shader(false).unwrap()),
-            ("RainSnowVertex",crate::precipitation::seed_shader(true).unwrap()),
+            ("Stone",Ok(crate::native_stone::sun_shader())),
+            ("Display",Ok(crate::native_display::sun_shader())),
+            ("Windows",Ok(crate::native_windows::sun_shader())),
+            ("RoofClutter",crate::native_windows::roof_shader()),
+            ("Masonry",Ok(crate::native_masonry::shader())),
+            ("Metals",Ok(crate::native_metals::shader())),
+            ("Paint",Ok(crate::native_paint::shader())),
+            ("Finish",Ok(crate::native_finish::shader())),
+            ("ShopSigns",Ok(crate::native_shop_signs::shader())),
+            ("Asphalt",crate::native_asphalt::shader()),
+            ("LandUse",crate::land_use::shader()),
+            ("StaticTram",crate::static_tram::shader(false)),
+            ("TramPavement",crate::static_tram::shader(true)),
+            ("CharlesArches",crate::charles_arches::shader()),
+            ("RoadSigns",crate::road_signs::shader()),
+            ("CharlesStatues",crate::charles_statues::shader()),
+            ("NearCars",crate::near_city_cars::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
+            ("Coupe",crate::formed_coupe::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)),
+            ("Sedan",Ok(crate::formed_sedan::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
+            ("Bus",crate::bus_service::shader()),
+            ("Heavy",crate::heavy_road::shader()),
+            ("Medical",crate::ambulance_service::shader()),
+            ("Fire",crate::fire_service::shader()),
+            ("StandingFineLeaves",crate::standing_trees::shader()),
+            ("RainSnowStorage",crate::precipitation::seed_shader(false)),
+            ("RainSnowVertex",crate::precipitation::seed_shader(true)),
+            ("SimplePeople",crate::simple_people::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
+            ("SimplePeopleBase",crate::simple_people::shader(Some(crate::source_scene::SourceProfile::BaseLightingNoPost))),
+            ("SimplePeopleLegacy",crate::simple_people::shader(None)),
+            ("GroundBags",crate::ground_bags::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
+            ("GroundBagsBase",crate::ground_bags::shader(Some(crate::source_scene::SourceProfile::BaseLightingNoPost))),
+            ("GroundBagsLegacy",crate::ground_bags::shader(None)),
+            ("CityDrivers",crate::city_cars::near::drivers::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
+            ("CityDriversBase",crate::city_cars::near::drivers::shader(Some(crate::source_scene::SourceProfile::BaseLightingNoPost))),
+            ("Pavement",crate::native_pavement::shader()),
+            ("Setts",crate::native_setts::shader()),
+            ("CharlesStone",crate::charles_stone::shader()),
+            ("CharlesSetts",crate::static_tram::charles_setts_shader()),
+            ("MappedWater",crate::mapped_water::shader()),
+            ("Landmarks",crate::native_landmarks::shader::shader()),
+            ("Passages",crate::native_passages::shader()),
+            ("ShelterChips",crate::shelter_chips::shader(true)),
+            ("ShelterChipsBase",crate::shelter_chips::shader(false)),
         ] {
+            let source=match source{Ok(source)=>source,Err(error)=>{errors.push(format!("Source Ultra {family}: {error:#}"));continue;}};
+            if matches!(family,"LandUse"|"StaticTram"|"TramPavement"|"Pavement"|"Setts"|"CharlesStone"|"CharlesSetts"|"MappedWater"|"Landmarks"|"Passages"|"ShelterChips"|"ShelterChipsBase"){
+                assert!(source.contains("@location(6)"),"{family} actual extension slot");
+                assert!(source.contains("@location(4) wear_local:vec3<f32>"),"{family} preserves wear local");
+                assert!(source.contains("@location(5) wear_original:vec3<f32>"),"{family} preserves original color");
+            }
+            if matches!(family,"SimplePeople"|"SimplePeopleBase"|"SimplePeopleLegacy"|"GroundBags"|"GroundBagsBase"|"GroundBagsLegacy"){assert!(!source.contains("@fragment fn fs_traffic("),"{family} has no car fragment");assert!(source.contains("@fragment fn fs_main("));}
+            if family=="Landmarks"{assert!(source.contains("out.wear_original=vec3(1.);"));assert!(source.contains("traffic_out.wear_original=color;"));}
+            if matches!(family,"ShelterChips"|"ShelterChipsBase"){assert_eq!(source.matches("in.world),in.alpha)").count(),2);assert!(source.contains("source_lambert(source_world_color(in),normalize(in.normal),in.world),1.)"));}
+            if family=="LandUse"{assert!(source.contains("@location(6) lay:f32"));assert!(source.contains("@location(4) wear_local:vec3<f32>"));assert!(source.contains("@location(5) wear_original:vec3<f32>"));}
             if family=="Asphalt"{assert!(source.contains("fn fs_kerb_stone("));assert!(source.contains("fn surface_kerb_height("));}
             if family=="Masonry"{assert!(source.contains("if(frame.parameters.z<1.5){wall=mix(wall,grime"));assert!(source.contains("(sample.gb-vec2(.5))*(frame.parameters.y*.41)"));}
             if matches!(family,"NearCars"|"Coupe"|"Sedan"|"Bus"|"Heavy"|"Medical"|"Fire"){assert_eq!(source.matches("fn source_car_wear(").count(),1);assert!(source.contains("wear_local"));assert!(source.contains("light.sun.w>.5"));}
             if matches!(family,"Asphalt"|"StaticTram"){assert!(source.contains("max(roughness,.045)+geometry_rough"));assert!(source.contains("let valid=det*det>dot(area,area)*9.094947e-13"));}
-            let installed=crate::shadow_quality::adapt(source.into(),true).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:#}"));
-            let module=wgpu::naga::front::wgsl::parse_str(&installed).unwrap_or_else(|e|panic!("Source Ultra {family}: {}",e.emit_to_string(&installed)));
-            wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:?}"));
+            match crate::shadow_quality::adapt(source.into(),true){
+                Ok(installed)=>{if let Err(error)=validate(&installed){errors.push(format!("Source Ultra {family}: {error}"));}},
+                Err(error)=>errors.push(format!("Source Ultra {family}: {error:#}")),
+            }
         }
+        assert!(errors.is_empty(),"{}",errors.join("\n\n"));
     }
 }
