@@ -522,6 +522,13 @@ impl Renderer {
             cpu_bytes: CPU_BYTES,
         })
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(
+            clippy::arc_with_non_send_sync,
+            reason = "Shared native/browser atlas ownership; browser GPU handles stay on its thread"
+        )
+    )]
     fn sign_atlas(
         &self,
         source: [u8; 32],
