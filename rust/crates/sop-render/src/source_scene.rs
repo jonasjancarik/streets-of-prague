@@ -1920,6 +1920,7 @@ impl Renderer {
                         if chunk.role==sop_world::render_roles::Role::GroundUtility{stats.utility_draws+=1;stats.utility_triangles+=u64::from(chunk.count)/3;}
                         if chunk.role==sop_world::render_roles::Role::GroundCourtPaint{stats.court_paint_draws+=1;stats.court_paint_triangles+=u64::from(chunk.count)/3;}
                         if chunk.role==sop_world::render_roles::Role::GroundRoadPaint{stats.zebra_draws+=1;stats.zebra_triangles+=u64::from(chunk.count)/3;}
+                        if chunk.role==sop_world::render_roles::Role::GardenShed{stats.shed_draws+=1;stats.shed_triangles+=u64::from(chunk.count)/3;}
                         if chunk.role==sop_world::render_roles::Role::RoadLanePaint{stats.lane_paint_draws+=1;stats.lane_paint_triangles+=u64::from(chunk.count)/3;}
                         if chunk.role==sop_world::render_roles::Role::RoadParkingPaint{stats.parking_paint_draws+=1;stats.parking_paint_triangles+=u64::from(chunk.count)/3;}
                         if chunk.role==sop_world::render_roles::Role::RoadArrowPaint{stats.arrow_paint_draws+=1;stats.arrow_paint_triangles+=u64::from(chunk.count)/3;}

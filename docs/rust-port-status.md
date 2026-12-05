@@ -3550,3 +3550,10 @@ bridge/tunnel heights feed the existing funded ground finish. Ordinary Home
 `--road-paint-check` and focused actual-data/metadata checks are supplied;
 World/Naga/device acceptance remains Root-batched. Actor parking remains owned
 separately. See `docs/rust-lanes-parking-paint.md` for exact resources and scope.
+
+Native garden-shed Source family now has a complete funded producer for the
+actual oriented walls/gables/overhanging roof, the same f64 solid capture and
+existing bounded Canvas base occupancy. No mesh-to-collider recovery, new model
+bank or actor/Scene cap. Existing public Praha48_57 walk/three-view/recovery
+harness uses `--sheds` and real shed receipts. Actual World/device acceptance
+remains Root-batched. See `docs/rust-garden-sheds.md`.
