@@ -164,7 +164,7 @@ impl Streaming {
     }
     pub fn built_up_status(&self,point:[f64;2])->serde_json::Value{
         use sop_world::ambience_spatial::Beyond;
-        let mut value=self.built_up.status();value["ready"]=self.built_up_ready().into();
+        let mut value=self.built_up.status(self.navigation.revision());value["ready"]=self.built_up_ready().into();
         value["sample"]=match self.built_up_at(point[0],point[1]){
             Beyond::BuiltUp(f)=>serde_json::json!({"point":point,"kind":"owned_building_area","fraction":f,"beyond":f*0.01}),
             Beyond::CheckedSourceAbsent=>serde_json::json!({"point":point,"kind":"source_map_key_absent","fraction":0.,"beyond":0.}),
@@ -181,7 +181,7 @@ impl Streaming {
     pub fn country_place(&self,p:[f64;2])->Option<&str>{self.country_places.at(p)}
     pub fn complete_country_places(&mut self,done:crate::native_country_places::Finished){self.country_places.complete(done,&self.index);}
     pub fn countryside_status(&self)->serde_json::Value{
-        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size(),"dynamic":c.dynamic_source().is_some(),"generation_phase_bytes":sop_world::countryside::memory::WORKING_BYTES,"places":self.country_places.status(),"built_up":self.built_up.status()}))
+        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size(),"dynamic":c.dynamic_source().is_some(),"generation_phase_bytes":sop_world::countryside::memory::WORKING_BYTES,"places":self.country_places.status(),"built_up":self.built_up.status(self.navigation.revision())}))
     }
     fn poles_cpu_wait(&self)->bool{
         #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()||self.lamp_posts.preparation_cpu_bytes().is_some()||self.lamp_posts.waiting_source()}
@@ -239,6 +239,7 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) {
+        if self.built_up.waiting(){return;}
         if let Err(error) = crate::native_navigation_io::start(
             &mut self.navigation,
             self.source.clone(),
@@ -516,7 +517,7 @@ impl Streaming {
         let water_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_water_jobs::COORDINATOR_BYTES).ok_or_else(||anyhow::anyhow!("water coordinator CPU budget"))?)}else{None};
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
         let shelter_effects=crate::native_shelter_effects::State::new(&cache,&index)?;
-        let mut built_up=crate::native_built_up::State::new(&index,&cache)?;
+        let mut built_up=crate::native_built_up::State::new(&index,&cache,crate::navigation::BUILT_UP_RECEIPTS)?;
         built_up.refresh(&index,&cache,navigation.revision(),navigation.built_up_receipts())?;
         Ok(Self {
             umbrellas:None,spray:None,
@@ -691,7 +692,8 @@ impl Streaming {
         proxy: &EventLoopProxy<Event>,
         mut physics: Option<&mut crate::native_physics_main::State>,
     ) -> Result<()> {
-        if !self.built_up.refresh(&self.index,&self.cache,self.navigation.revision(),self.navigation.built_up_receipts())?{return Ok(());}
+        let density_ready=self.built_up.refresh(&self.index,&self.cache,self.navigation.revision(),self.navigation.built_up_receipts())?;
+        if !density_ready{self.last_demand=None;}
         let StreamView {
             eye,
             photo_target,
@@ -742,7 +744,7 @@ impl Streaming {
                 // GPU reset retains these accepted CPU/collision payloads while
                 // Coarse/Fine becomes Collision. Their actual current actors
                 // must keep the same support ticket until reupload completes.
-                |tile| (self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
+                |tile| (!density_ready||self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
             // Source anywhere loads its real initial380m cohort before Crowd,
             // stock and Footfall may observe it. These are World demands only;
@@ -789,7 +791,7 @@ impl Streaming {
             // A refused mandatory actor transaction needs residency room, not
             // the source cooker's entire worker reservation. The typed exact
             // byte request remains with its real owner until admission.
-            let mandatory_residency=self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
+            let mandatory_residency=!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
             if mandatory_residency {
                 demand.retain(|d| d.required);
             }
