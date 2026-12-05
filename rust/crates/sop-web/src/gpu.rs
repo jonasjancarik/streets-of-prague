@@ -137,6 +137,7 @@ impl BrowserGpu {
         self.surface.configure(&self.renderer.device,&self.config);
         self.target=Some(target);Ok(())
     }
+    #[allow(clippy::too_many_arguments, reason="One final frame adapter borrows the actual camera, world, weather and post inputs without another owner")]
     pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings)->Result<sop_render::diagnostics::DrawStats>{
         let target=self.target.as_ref().context("Source HDR target absent")?;
         let sky=input.sky(camera)?;
