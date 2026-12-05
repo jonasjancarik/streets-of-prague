@@ -1,20 +1,32 @@
-// Browser Settings through the shared Rust rows (sop_app::settings): real
-// keyboard Escape/arrows/Enter and pointer input, Source playerView
-// persistence and explicit gates. No world edits; not a device/XR receipt.
+// Browser Settings through the shared Rust rows (sop_app::settings and
+// sop_app::first_person): real keyboard Escape/arrows/Enter, pointer and
+// select input, Source playerView/firstPersonOptions/minimap persistence, the
+// applied first-person lens/look and minimap draw, reload and device recovery,
+// and explicit gates. No world edits; not a device/XR receipt.
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 const STORED=['playerView','motionBlur','minimap','crashSlowMo','firstPersonOptions','graphics','graphicsCustom','reflections','water'];
 const LEVEL={auto:'Auto (high)',ultra:'Ultra',high:'High',medium:'Medium',low:'Low',lowest:'Lowest',custom:'Custom'};
 const WET={none:'No reflections',lights:'Lights reflect',mirror:'Full mirror (demanding)'};
+const near=(a,b,what)=>assert(Math.abs(a-b)<1e-9,`${what}: ${a} != ${b}`);
 export async function observeSettings(page,out,record){
  await page.evaluate(()=>{__rust.pause(false);__rust.view('third');__rust.step(1);});
  const settings=()=>page.evaluate(()=>__rust.settings.state());
  const status=()=>page.evaluate(()=>__rust.status());
  const stored=()=>page.evaluate(keys=>Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),STORED);
+ const fpStored=async()=>JSON.parse(await page.evaluate(()=>localStorage.getItem('firstPersonOptions')));
  const before=await stored();
- let s=await settings();
+ let s=await settings(),st=await status();
+ const minimap=st.minimap.supported;
+ assert.equal(minimap,!!st.streaming&&st.minimap.capable,'minimap row must follow the actual streamed streets and renderer capability');
  assert(!s.open,'Settings open during play');assert.equal(s.handling,'physical');
- assert.deepEqual(s.supports,{first_person:false,motion_blur:false,minimap:false,glow:false,ambient:false,reflections:false},'browser claims an owner it lacks');
+ assert.deepEqual(s.supports,{first_person:true,motion_blur:false,minimap,glow:false,ambient:false,reflections:false},'browser claims an owner it lacks');
+ if(minimap){
+  // Source minimap.update with minimapOn(): drawn from the actual streamed streets.
+  st=await page.evaluate(()=>__rust.step(30));
+  assert.equal(st.minimap.enabled,before.minimap!=='off');
+  if(st.minimap.enabled){const p=st.minimap.picture;assert(p.state.ready&&p.state.segments>0&&p.state.known_tiles>0,'minimap has no learnt streets: '+JSON.stringify(p));assert(p.render.visible&&p.render.segments===p.state.segments,'renderer did not take the minimap picture');}
+ }
  // Source main.ts: Escape pauses the game by opening Settings.
  await page.keyboard.press('Escape');
  s=await settings();
@@ -35,7 +47,7 @@ export async function observeSettings(page,out,record){
  assert.equal(s.view,'third');assert.equal(s.last,'Stored');
  assert.equal(await page.evaluate(()=>localStorage.getItem('playerView')),'third');
  const held=(await status()).game;
- // Rows without a browser owner: stored values shown, no edits, no writes.
+ let fp=null,map=null;
  for(let i=1;i<6;i++){
   await page.keyboard.press('ArrowDown');s=await settings();
   const row=s.items.rows[i];assert(row.selected,`row ${i} not selected`);
@@ -45,17 +57,22 @@ export async function observeSettings(page,out,record){
    for(const key of ['ArrowLeft','ArrowRight'])await page.keyboard.press(key);
    s=await settings();assert.equal(s.items.page,'Main');continue;
   }
+  if(row.row==='FirstPerson'){fp=await firstPersonPage(page,out,settings,status,fpStored,held);continue;}
+  if(row.row==='Minimap'&&minimap){map=await minimapRow(page,out,settings,status,before);continue;}
   assert(!row.editable,`${row.row} is editable without an owner`);
   for(const key of ['ArrowLeft','ArrowRight','Enter'])await page.keyboard.press(key);
   s=await settings();
   assert.equal(s.items.message,row.row==='CarHandling'?'PHYSICAL IS THE ONLY HANDLING':'NOT AVAILABLE IN THIS GAME YET');
   assert.equal(await page.locator('#settings-message').textContent(),s.items.message);
  }
+ assert(fp,'First-person controls row not visited');
  assert.equal(s.items.rows[2].value,LEVEL[before.graphics]??LEVEL.auto,'stored graphics choice not shown');
- assert.equal(s.items.rows[3].value,before.minimap==='off'?'Off':'On','stored minimap not shown');
+ // The Minimap row is left On by its own check; a gate shows the stored value.
+ assert.equal(s.items.rows[3].value,minimap||before.minimap!=='off'?'On':'Off','stored minimap not shown');
  await page.screenshot({path:join(out,'settings-gates.png')});
  const after=await stored();
- for(const k of STORED.filter(k=>k!=='playerView'))assert.equal(after[k],before[k],`gate wrote ${k}`);
+ for(const k of STORED.filter(k=>!['playerView','firstPersonOptions','minimap'].includes(k)))assert.equal(after[k],before[k],`gate wrote ${k}`);
+ if(!minimap)assert.equal(after.minimap,before.minimap,'minimap gate wrote');
  const paused=record('settings-paused-held',await page.evaluate(()=>__rust.step(30,{throttle:1})));
  assert.deepEqual(paused.game,held,'Settings advanced gameplay');
  // Pointer/touch: a tap selects a row, a tap on the selected row chooses it.
@@ -83,8 +100,11 @@ export async function observeSettings(page,out,record){
  assert.equal(s.items.rows[5].value,before.motionBlur==='off'?'Off':'On','stored motion blur not shown');
  await page.screenshot({path:join(out,'settings-graphics-gates.png')});
  const untouched=await stored();
- for(const k of STORED.filter(k=>k!=='playerView'))assert.equal(untouched[k],before[k],`graphics gate wrote ${k}`);
- // Escape closes Settings and resumes; V continues from the applied camera.
+ for(const k of STORED.filter(k=>!['playerView','firstPersonOptions','minimap'].includes(k)))assert.equal(untouched[k],before[k],`graphics gate wrote ${k}`);
+ // Escape goes back: Graphics -> Settings (on the Graphics row) -> play.
+ await page.keyboard.press('Escape');s=await settings();
+ assert(s.open&&s.items.page==='Main'&&s.selected==='Graphics','Escape did not go back to the Settings rows');
+ assert.equal(await page.evaluate(()=>document.activeElement?.id),'settings-rows');
  await page.keyboard.press('Escape');s=await settings();
  assert(!s.open&&!(await status()).game.paused,'Escape did not close Settings and resume');
  assert(await page.locator('#settings').isHidden());
@@ -94,6 +114,130 @@ export async function observeSettings(page,out,record){
  await page.keyboard.press('KeyP');s=await settings();assert(!s.open&&(await status()).game.paused);
  await page.keyboard.press('Escape');assert(!(await status()).game.paused);
  const resumed=record('settings-resumed',await page.evaluate(()=>__rust.step(1)));assert(!resumed.game.paused);
- return {passed:true,stored_view:await page.evaluate(()=>localStorage.getItem('playerView')),lang:s.lang,
-  scope:'Real browser keyboard/pointer Settings through shared Rust rows: Escape pause/open/close, Camera view with Source playerView, gated rows unchanged. Controller/screen reader/device acceptance and reload-applied start view remain unqualified here.'};
+ const applied=await firstPersonApplied(page,out,record);
+ const kept=await reloadAndRecover(page,out,record,minimap,fp.values);
+ await restoreFirstPerson(page,settings,fpStored);
+ return {passed:true,stored_view:await page.evaluate(()=>localStorage.getItem('playerView')),lang:s.lang,first_person:{page:fp.receipt,applied,kept},minimap:map,
+  scope:'Real browser keyboard/pointer/select Settings through shared Rust rows: Escape pause/open/back/close, Camera view with Source playerView, First-person controls with Source firstPersonOptions applied to the on-foot eye lens and look, Minimap with Source minimap drawn from streamed streets (where supported), reload and device recovery; gated rows unchanged. Controller/screen reader/physical touch/device acceptance remain unqualified here.'};
+}
+// Settings > First-person controls: keyboard rows, slider and select.
+async function firstPersonPage(page,out,settings,status,fpStored,held){
+ let s=await settings();const row=s.items.rows[1];
+ assert(row.editable&&row.value==='','browser row must open its page, not name a native key');
+ assert.equal(s.items.message,'ENTER OPENS FIELD OF VIEW AND WALKING CAMERA');
+ for(const key of ['ArrowLeft','ArrowRight'])await page.keyboard.press(key);
+ s=await settings();assert.equal(s.items.page,'Main');
+ const start=s.first_person;
+ await page.keyboard.press('Enter');s=await settings();
+ assert.equal(s.page,'FirstPerson');assert.equal(s.items.page,'FirstPerson');
+ assert.deepEqual(s.items.rows.map(r=>r.row),['FieldOfView','LookSensitivity','WalkingCamera']);
+ assert.deepEqual(s.items.rows.map(r=>r.label),['Field of view','Look sensitivity','Walking camera']);
+ assert(await page.locator('#settings-fp').isVisible()&&await page.locator('#settings-rows').isHidden());
+ assert.equal(await page.locator('#settings-fp .fp-row').count(),3);
+ assert.equal(await page.evaluate(()=>document.activeElement?.id),'settings-fp','first-person page did not take focus');
+ assert.equal(s.items.scope,'ON FOOT - FIRST PERSON VIEW ONLY');
+ // Keyboard: Right moves the Field of view slider one Source step.
+ const fov0=s.items.rows[0].control.value;
+ await page.keyboard.press(fov0>=80?'ArrowLeft':'ArrowRight');s=await settings();
+ const fov1=fov0>=80?fov0-1:fov0+1;
+ assert.equal(s.first_person.fov,fov1);assert.equal((await fpStored()).fov,fov1,'Source firstPersonOptions not written');
+ assert.equal(await page.locator('#settings-fp-fov').inputValue(),String(fov1));
+ assert.equal(await page.locator('#settings-fp [data-row=fov] output').textContent(),fov1+'°');
+ // Pointer/touch: the Source slider itself.
+ await page.locator('#settings-fp-fov').fill('70');s=await settings();
+ assert.equal(s.first_person.fov,70);assert.equal(s.items.rows[0].control.value,70);
+ // Down selects Look sensitivity; Right is a Source step of 5.
+ await page.locator('#settings-fp').focus();
+ await page.keyboard.press('ArrowDown');s=await settings();assert(s.items.rows[1].selected);
+ const sens0=s.items.rows[1].control.value;
+ await page.keyboard.press(sens0>=200?'ArrowLeft':'ArrowRight');s=await settings();
+ await page.locator('#settings-fp-sensitivity').fill('150');s=await settings();
+ assert.equal(s.first_person.sensitivity,150);
+ // Walking camera: the Source select (pointer) and Enter cycling (keyboard).
+ await page.locator('#settings-fp-motion').selectOption('steady');s=await settings();
+ assert.equal(s.first_person.motion,'steady');assert.equal(s.first_person.walking_motion,false);
+ assert(s.items.rows[2].selected,'using a control selects its row');assert.equal(s.items.device,null);
+ await page.locator('#settings-fp').focus();
+ await page.keyboard.press('Enter');s=await settings();assert.equal(s.first_person.motion,'device','Enter did not cycle the select');
+ assert(s.items.device?.startsWith('DEVICE')||s.items.device?.startsWith('NO DEVICE'),'Use device setting must say what the device asks');
+ assert.equal(s.first_person.walking_motion,s.first_person.reduced_motion!==true);
+ await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');s=await settings();
+ assert.equal(s.first_person.motion,'steady');
+ const values=await fpStored();
+ assert.deepEqual({fov:values.fov,sensitivity:values.sensitivity,motion:values.motion},{fov:70,sensitivity:150,motion:'steady'});
+ assert.equal(values.vrShortView,start.vr_short_view,'VR-only Source value must be kept');
+ await page.screenshot({path:join(out,'settings-first-person.png')});
+ assert.deepEqual((await page.evaluate(()=>__rust.step(30,{throttle:1}))).game,held,'first-person page advanced gameplay');
+ // Escape/B goes back to the Settings rows, on this row.
+ await page.keyboard.press('Escape');s=await settings();
+ assert(s.open&&s.page==='Main'&&s.selected==='FirstPerson','Escape did not return to the Settings rows');
+ assert.equal(await page.evaluate(()=>document.activeElement?.id),'settings-rows');
+ return {values,receipt:{keyboard_fov:fov1,pointer_fov:70,pointer_sensitivity:150,select_motion:'steady',enter_cycled:true,stored:values}};
+}
+// Settings > Minimap (Source setMinimap), drawn by the renderer's minimap.
+async function minimapRow(page,out,settings,status,before){
+ let s=await settings();const on=before.minimap!=='off';
+ assert(s.items.rows[3].editable);assert.equal(s.items.rows[3].value,on?'On':'Off');
+ await page.keyboard.press('ArrowRight');s=await settings();
+ assert.equal(s.minimap,false);assert.equal(await page.evaluate(()=>localStorage.getItem('minimap')),'off','Source minimap not written');
+ let st=await page.evaluate(()=>__rust.step(1));
+ assert(!st.minimap.enabled&&!st.minimap.picture.state.visible&&!st.minimap.picture.render.visible,'minimap still drawn after Off');
+ await page.screenshot({path:join(out,'settings-minimap-off.png')});
+ await page.keyboard.press('ArrowLeft');s=await settings();
+ assert.equal(s.minimap,true);assert.equal(await page.evaluate(()=>localStorage.getItem('minimap')),'on');
+ st=await page.evaluate(()=>__rust.step(1));
+ const p=st.minimap.picture;assert(p.state.visible&&p.render.visible&&p.render.segments>0,'minimap not drawn after On');
+ await page.screenshot({path:join(out,'settings-minimap-on.png')});
+ return {off_hidden:true,on_drawn:true,segments:p.render.segments,known_tiles:p.state.known_tiles,missing_tiles:p.state.missing_tiles,gpu:{buffer_bytes:p.render.buffer_bytes,texture_bytes:p.render.texture_bytes},cpu_bytes:p.state_cpu_bytes};
+}
+// The stored values applied in play: lens, look and walking camera.
+async function firstPersonApplied(page,out,record){
+ const eye=record('first-person-eye',await page.evaluate(()=>{__rust.view('eye');return __rust.step(2);}));
+ assert.equal(eye.camera.fov,70,'Field of view not applied to the on-foot eye');
+ assert(eye.first_person.frames>0&&!eye.first_person.error,'shared eye lens not used: '+JSON.stringify(eye.first_person));
+ const third=await page.evaluate(()=>{__rust.view('third');return __rust.step(1);});
+ assert.notEqual(third.camera.fov,70,'Field of view leaked into third person');
+ // Look sensitivity: on foot in first person only (Source lookAround).
+ const look=async(view)=>page.evaluate(v=>{__rust.view(v);const a=__rust.status().game.orbit_yaw;__rust.look(0.1,0);return __rust.status().game.orbit_yaw-a;},view);
+ near(await look('eye'),0.15,'first-person look');near(await look('third'),0.1,'third-person look');
+ await page.evaluate(()=>__rust.orbit(0,0));
+ // Keep steady: walking moves the gait but never the lens.
+ const from=(await page.evaluate(()=>{__rust.view('eye');return __rust.step(1);})).game.walker;
+ const walked=record('first-person-walk',await page.evaluate(()=>__rust.step(40,{throttle:1})));
+ const moved=Math.hypot(walked.game.walker.x-from.x,walked.game.walker.y-from.y);
+ assert(walked.first_person.gait_active,'walking gait not active on foot in first person');
+ if(moved>0.5)assert(walked.first_person.gait.strength>0,'walking gait did not advance from distance walked');
+ assert.equal(walked.first_person.walking_motion,false);
+ await page.screenshot({path:join(out,'first-person-applied.png')});
+ await page.evaluate(()=>{__rust.view('third');__rust.step(1);});
+ return {fov:eye.camera.fov,look_first:0.15,look_third:0.1,walked_m:moved,gait_strength:walked.first_person.gait.strength,walking_motion:false};
+}
+// A fresh page reads the same Source keys; GPU recovery keeps CPU owners.
+async function reloadAndRecover(page,out,record,minimap,values){
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>globalThis.__rust&&__rust.status().frames>0,null,{timeout:120000});
+ let st=record('settings-reloaded',await page.evaluate(()=>{__rust.view('eye');return __rust.step(2);}));
+ assert.deepEqual({fov:st.settings.first_person.fov,sensitivity:st.settings.first_person.sensitivity,motion:st.settings.first_person.motion},{fov:values.fov,sensitivity:values.sensitivity,motion:values.motion});
+ assert.equal(st.camera.fov,values.fov,'stored Field of view not applied after reload');
+ if(minimap){st=await page.evaluate(()=>__rust.step(30));assert(st.minimap.enabled&&st.minimap.picture.render.visible,'stored minimap not drawn after reload');}
+ const backend=st.backend,generation=st.graphics.generation;
+ await page.evaluate(()=>__rust.pause(true));
+ await page.evaluate(()=>__rust.destroyDevice());
+ await page.waitForFunction(backend=>{const g=__rust.status().graphics;return backend==='webgpu'?g.callback_observed:g.destroyed_by_host&&g.lost;},backend,{timeout:10000});
+ await page.evaluate(async()=>await __rust.recoverGraphics());
+ st=record('settings-recovered',await page.evaluate(()=>__rust.step(1)));
+ assert(st.graphics.ready&&st.graphics.generation===generation+1);
+ assert.equal(st.camera.fov,values.fov,'Field of view lost on device recovery');
+ if(minimap){const p=st.minimap.picture;assert(p.render.visible&&p.render.segments===p.state.segments&&p.render.rebuilds>=1,'minimap masks not rebuilt from the retained picture');}
+ await page.screenshot({path:join(out,'settings-recovered.png')});
+ await page.evaluate(()=>{__rust.pause(false);__rust.view('third');__rust.step(1);});
+ return {reload_fov:values.fov,recovered_generation:st.graphics.generation,minimap_redrawn:minimap};
+}
+// Leave Source defaults for later observers, through the same ordinary page.
+async function restoreFirstPerson(page,settings,fpStored){
+ await page.evaluate(()=>{__rust.settings.open();for(let i=0;i<5;i++){if(__rust.settings.state().selected==='FirstPerson')break;__rust.settings.key('down');}__rust.settings.key('activate');});
+ await page.locator('#settings-fp-fov').fill('55');await page.locator('#settings-fp-sensitivity').fill('100');await page.locator('#settings-fp-motion').selectOption('device');
+ const v=await fpStored();assert.deepEqual({fov:v.fov,sensitivity:v.sensitivity,motion:v.motion},{fov:55,sensitivity:100,motion:'device'});
+ await page.keyboard.press('Escape');await page.keyboard.press('Escape');
+ const s=await settings();assert(!s.open);
 }

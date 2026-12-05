@@ -239,6 +239,14 @@ impl State {
         let permit=self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("Source GPU preparation CPU credit")?;
         self.material_gpu_charge=charge;Ok(permit)
     }
+    /// Prepay a renderer-retained presentation family in the SAME actor GPU
+    /// allowance (resource plus its Queue copy, hence x2) before the renderer
+    /// creating it exists. Additive; scheduling and cold credits are unchanged.
+    pub fn charge_actor_gpu(&mut self,bytes:usize,what:&str)->Result<()>{
+        let total=self.actor_gpu.checked_add(bytes).with_context(||format!("{what} actor GPU invoice overflow"))?;
+        ensure!(total.checked_mul(2).is_some_and(|n|n<GPU),"{what} actor GPU admission ({bytes} B)");
+        self.actor_gpu=total;Ok(())
+    }
     pub fn admit_actor_gpu(&self)->Result<()>{
         ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+self.material_gpu_charge<=GPU,"Source complete actor/current-material/page GPU admission");Ok(())
     }

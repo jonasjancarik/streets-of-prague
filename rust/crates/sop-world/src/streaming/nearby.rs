@@ -14,8 +14,10 @@ impl NearbyTiles {
             (1..=4096).contains(&capacity),
             "nearby tile budget out of range"
         );
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(capacity)?;
         Ok(Self {
-            entries: Vec::with_capacity(capacity),
+            entries,
             limit: capacity,
         })
     }
@@ -24,6 +26,17 @@ impl NearbyTiles {
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.entries.capacity() * std::mem::size_of::<(f64, TileId)>()
+    }
+    /// What `new(capacity)` retains, for owners that pay before allocating.
+    pub fn retained_bytes_bound(capacity: usize) -> Result<usize> {
+        ensure!(
+            (1..=4096).contains(&capacity),
+            "nearby tile budget out of range"
+        );
+        capacity
+            .checked_mul(std::mem::size_of::<(f64, TileId)>())
+            .and_then(|n| n.checked_add(std::mem::size_of::<Self>()))
+            .ok_or_else(|| anyhow::anyhow!("nearby tile invoice overflow"))
     }
 }
 impl Coverage {

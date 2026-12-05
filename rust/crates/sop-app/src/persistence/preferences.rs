@@ -103,6 +103,12 @@ pub struct FirstPersonEdit {
     pub vr_short_view: Option<bool>,
 }
 impl FirstPersonPrefs {
+    /// The values setFirstPersonOptions would keep for this pick (a preview;
+    /// nothing is stored).
+    pub fn applied(mut self, pick: FirstPersonEdit) -> Self {
+        self.apply(pick);
+        self
+    }
     fn apply(&mut self, pick: FirstPersonEdit) {
         if let Some(v) = pick.vr_short_view {
             self.vr_short_view = v;

@@ -18,6 +18,12 @@ mod van;
 #[cfg(target_arch = "wasm32")]
 mod settings;
 #[cfg(target_arch = "wasm32")]
+mod eye;
+#[cfg(target_arch = "wasm32")]
+mod minimap;
+#[cfg(target_arch = "wasm32")]
+mod cockpit;
+#[cfg(target_arch = "wasm32")]
 mod browser {
     use anyhow::{Result, anyhow, ensure};
     use sop_world::{AssetSource, MAX_ASSET_BYTES, validate_path};
