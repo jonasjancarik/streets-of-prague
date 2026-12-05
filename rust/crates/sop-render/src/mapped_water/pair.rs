@@ -96,6 +96,7 @@ impl GpuPair {
             wgpu::BufferUsages::UNIFORM,
         )?;
         let river = crate::source_river_mirror::sink_entries(&kit.river);
+        let relief = r.ground_relief_atlas()?.entries();
         let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("same actual water frame/cut"),
             layout: &kit.layout,
@@ -118,6 +119,9 @@ impl GpuPair {
                 },
                 river[0].clone(),
                 river[1].clone(),
+                relief[0].clone(),
+                relief[1].clone(),
+                relief[2].clone(),
             ],
         });
         let base = GpuPart {

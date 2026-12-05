@@ -294,6 +294,8 @@ impl crate::Renderer {
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let river = crate::source_river_mirror::sink_layout_entries();
+        // The shared ground's relief/sky view (open water and paved banks).
+        let relief = crate::ground_relief::layout_entries();
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -337,6 +339,9 @@ impl crate::Renderer {
                     },
                     river[0],
                     river[1],
+                    relief[0],
+                    relief[1],
+                    relief[2],
                 ],
             });
         let frame = crate::buffer_upload::create(
@@ -591,6 +596,7 @@ impl crate::Renderer {
         let mut parts = Vec::new();
         parts.try_reserve_exact(bank.parts.len())?;
         let river = crate::source_river_mirror::sink_entries(&r.river);
+        let relief = self.ground_relief_atlas()?.entries();
         for p in &bank.parts {
             let vertices = crate::buffer_upload::create(
                 &self.device,
@@ -632,6 +638,9 @@ impl crate::Renderer {
                     },
                     river[0].clone(),
                     river[1].clone(),
+                    relief[0].clone(),
+                    relief[1].clone(),
+                    relief[2].clone(),
                 ],
             });
             parts.push(GpuPart {

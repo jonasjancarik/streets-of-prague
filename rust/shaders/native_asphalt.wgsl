@@ -23,8 +23,8 @@ fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool)->vec4<f32>{
  c*=1.-smoothstep(.6,.85,road_noise(p*vec2(.9,.25)+vec2(23.)))*.06;
  if(dc>0.){let crack=(1.-smoothstep(0.,.016,abs(road_noise(p*.7)-.5)))*smoothstep(.42,.6,road_noise(p*.31+vec2(9.)));c*=1.-crack*.3*dc*smoothstep(.55,.7,road_noise(p*.06+vec2(2.)));}
  if(asphalt_frame.control.y<.5&&asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
- // Actual Source no-relief branch. Native per-tile relief/sky-view remain unavailable.
- c*=road_fbm(p*.004)*.14+.93;
+ // Source groundColor: the tile's hill shading x broad (ground_relief), or the broad alone.
+ c*=source_ground_relief(p);
  let w=select(asphalt_frame.weather,vec4(0.),sheltered);var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
  if(wet>.01){c*=mix(1.,.6,wet);let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);var gloss=1.;if(asphalt_frame.control.y>.5){gloss=scan.r*.9+.55;}shine=(puddle*.4+gloss*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*w.z*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}

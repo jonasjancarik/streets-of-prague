@@ -19,6 +19,9 @@ pub struct TileBytes {
     passages:crate::passages::State,
     shell:Result<Option<crate::building_shell::Inputs>,String>,
     shell_requested:bool,
+    ground_relief_request:crate::ground_relief::Request,
+    /// Shadowers fetched for the ground's sky view when no shell input exists.
+    relief_inputs:Option<Result<crate::ground_relief::Inputs,String>>,
     pub id: TileId,
     standing_request:crate::standing_trees::Request,
     land_use_request:crate::land_use::Request,
@@ -64,6 +67,10 @@ pub struct PreparedTile {
     pub close:Arc<Vec<Arc<crate::building_close::Complete>>>,
     pub shell:Result<Option<Box<crate::building_shell::Receipt>>,String>,
     pub shell_requested:bool,
+    /// Source ground relief (hill shade x broad) and sky view of this tile.
+    /// Unrequested is Ok(None); a requested failure is an explicit error, never
+    /// an invented flat map. The renderer uploads it once per page.
+    pub ground_relief:Result<Option<Arc<crate::ground_relief::Prepared>>,String>,
     /// Cold actual Charles clipDecks rail-foot query; never retained across World replacement.
     pub lamp_rails:Result<Option<Box<crate::street_lamps::rails::Prepared>>,String>,
     pub world: Arc<World>,
@@ -142,7 +149,17 @@ impl TileBytes {
     }
     /// Actual owned input buffers at the host's cold landmark IO boundary.
     /// The caller still owns one Source-worker permit across this await.
-    pub fn landmark_input_bytes(&self)->Result<usize>{checked_bytes([std::mem::size_of::<Self>(),self.metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facades.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,Vec::capacity)),self.facade_index.as_ref().map_or(0,Vec::capacity),self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,|p|p.bytes)),self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::held_bytes)])}
+    pub fn landmark_input_bytes(&self)->Result<usize>{checked_bytes([std::mem::size_of::<Self>(),self.metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facades.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,Vec::capacity)),self.facade_index.as_ref().map_or(0,Vec::capacity),self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,|p|p.bytes)),self.relief_input_bytes(),self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::held_bytes)])}
+    fn relief_input_bytes(&self)->usize{self.relief_inputs.as_ref().map_or(0,|r|r.as_ref().map_or_else(String::capacity,|i|i.bytes))}
+    /// Request the Source ground relief/sky view. Unrequested keeps the old path.
+    pub fn with_ground_relief_request(mut self,request:crate::ground_relief::Request)->Self{self.ground_relief_request=request;self}
+    /// Call after fetch_shell: its neighbour shapes are reused; otherwise the
+    /// same bounded neighbour JSONs are read. A failure stays an explicit receipt.
+    pub async fn fetch_ground_relief(&mut self,source:&impl AssetSource,index:&Arc<MapIndex>){
+        if self.ground_relief_request!=crate::ground_relief::Request::Requested||self.relief_inputs.as_ref().is_some_and(Result::is_ok){return;}
+        let shapes=!self.shell.as_ref().is_ok_and(Option::is_some);
+        self.relief_inputs=Some(crate::ground_relief::Inputs::fetch(source,index,self.id,shapes).await.map_err(|e|format!("{e:#}")));
+    }
     /// Actual Source ground/render producer without an IR Collector. Required
     /// neighboring support uses the same producer; never a readiness flag alone.
     pub fn with_source_ground(mut self)->Self{self.source_ground_requested=true;self}
@@ -245,7 +262,7 @@ impl TileBytes {
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
             worker_budget:physics_budget::WorkerBudget::Maximum,
             passages,
-            shell:Ok(None),shell_requested:false,
+            shell:Ok(None),shell_requested:false,ground_relief_request:Default::default(),relief_inputs:None,
             standing_request:Default::default(),land_use_request:Default::default(),mapped_fences_request:Default::default(),static_tram_request:Default::default(),
             id,
             metadata,
@@ -463,7 +480,8 @@ impl TileBytes {
             .context("metadata budget overflow")?;
         let coverage_bytes=checked_bytes(coverage.iter().map(crate::native_wires::Coverage::temporary_bytes))?;
         let shell_input_bytes=self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes));
-        metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),shell_input_bytes])?;
+        let relief_input_bytes=self.relief_input_bytes();
+        metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),shell_input_bytes,relief_input_bytes])?;
         let mut tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
         let hides=sources.as_deref().map(|s|s.shelter_hides(self.id).map(|v|v.collect::<Vec<_>>())).transpose()?.unwrap_or_default();
         let shelter_inputs=crate::stop_shelters::Inputs::decode(&index,self.id,&decoded_metadata,&hides,sources.as_ref().is_some_and(|s|s.shelter_porch(self.id)),crate::stop_shelters::PREPARATION_BYTES)?.source_digest(source_digest);
@@ -829,6 +847,40 @@ impl TileBytes {
             self.facade_index = None;
             self.facade_staging_bytes = 0;
         }
+        // Source ground relief + sky view, in this same paid worker, after the
+        // World's TIN/lattice and before the shell, whose walls then reuse the
+        // identical sky field (same World, same neighbour shapes).
+        let mut relief_field=None;
+        let ground_relief=(||->Result<Option<Arc<crate::ground_relief::Prepared>>>{
+            if self.ground_relief_request!=crate::ground_relief::Request::Requested{return Ok(None);}
+            let inputs=match &self.relief_inputs {Some(Ok(i))=>i,Some(Err(e))=>anyhow::bail!("ground relief inputs: {e}"),None=>anyhow::bail!("ground relief requested without fetched inputs")};
+            ensure!(inputs.tile()==self.id,"ground relief inputs belong to another tile");
+            let shell_input=self.shell.as_ref().ok().and_then(Option::as_ref);
+            let (shapes,shapes_digest,shared)=match (shell_input,&inputs.shapes) {
+                (Some(input),_)=>(&input.shapes[..],input.shapes_digest,true),
+                (None,Some((shapes,digest)))=>(&shapes[..],*digest,false),
+                (None,None)=>anyhow::bail!("ground relief shadowers absent (shell input dropped after fetch)"),
+            };
+            // The tile's own lattice bytes (n² u16 + optional n² labels): their
+            // whole decode capacity is charged here, before it is allocated.
+            let n=world.tiles[0].grid.n;
+            let heights_bound=n.checked_mul(n).and_then(|s|s.checked_mul(3)).context("ground relief lattice bound")?;
+            let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
+                capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
+                self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),heights_bound+1,self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
+                captured_ipr.as_ref().map_or(0,|b|b.capacity()),facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
+            let available=worker_bytes.checked_sub(live).context("ground relief same actual worker envelope")?;
+            let heights=physics_budget::decoded(&self.heights,heights_bound).context("ground relief own lattice decode")?;
+            ensure!(heights.capacity()<=heights_bound+1,"ground relief lattice decode exceeded its charge");
+            let (prepared,field)=crate::ground_relief::prepare(&world,&heights,&inputs.around,shapes,shapes_digest,source_digest,available,&cancelled)?;
+            if shared{relief_field=Some(field);}
+            Ok(Some(Arc::new(prepared)))
+        })().map_err(|e|format!("{e:#}"));
+        if self.ground_relief_request==crate::ground_relief::Request::Requested{ensure!(!cancelled(),"tile preparation cancelled");}
+        // The retained receipt rides the metadata charge every later phase's
+        // live sum and the final residency include; its inputs are gone below.
+        let relief_bytes=ground_relief.as_ref().map_or_else(String::capacity,|p|p.as_ref().map_or(0,|p|p.retained_bytes()+2*std::mem::size_of::<usize>()));
+        metadata_budget=checked_bytes([metadata_budget,relief_bytes])?;
         let shell=(||->Result<Option<Box<crate::building_shell::Receipt>>>{
             if !self.shell_requested{return Ok(None);}
             if world.tiles[0].metadata.ipr.is_none(){return Ok(None);}
@@ -839,9 +891,9 @@ impl TileBytes {
             let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
                 capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
                 self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
-                facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
+                facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),relief_field.as_ref().map_or(0,crate::sky_view::Field::retained_bytes),64*1024])?;
             ensure!(live+crate::building_shell::preparation_bound(input,raw)?<=worker_bytes,"shell same actual worker envelope");
-            let mut prepared=crate::building_shell::prepare_limited(&world,input,raw,&excluded,worker_bytes-live)?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
+            let mut prepared=crate::building_shell::prepare_limited_with_sky(&world,input,raw,&excluded,worker_bytes-live,relief_field.as_ref())?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
             facade_chunks.try_reserve_exact(prepared.chunks.len())?;let(receipt,mut chunks)=prepared.install(&mut world.mesh,start)?;
             facade_chunks.append(&mut chunks);Ok(Some(Box::new(receipt)))
         })().map_err(|e|format!("{e:#}"));
@@ -864,6 +916,8 @@ impl TileBytes {
         // The retained close Source/walls are independently charged below.
         // Preserve the full input overlap during preparation, not residency.
         metadata_budget=metadata_budget.checked_sub(shell_input_bytes).context("dropped shell input accounting")?;
+        drop(relief_field);self.relief_inputs=None;
+        metadata_budget=metadata_budget.checked_sub(relief_input_bytes).context("dropped ground relief shadower accounting")?;
         let shell_context_bytes=shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_deref().map_or(0,crate::building_shell::Receipt::retained_context_bytes));
         if let Some(p)=world.passages.prepared.clone(){
             let live=checked_bytes([world.retained_bytes()?,metadata_budget,shell_context_bytes,navigation_bytes,parking_bytes,sound_bytes,
@@ -1135,7 +1189,7 @@ impl TileBytes {
         Ok(PreparedTile {
             chimney_smoke,
             close:Arc::new(Vec::new()),
-            shell,shell_requested:self.shell_requested,
+            shell,shell_requested:self.shell_requested,ground_relief,
             world,land_use,mapped_fences,static_tram,lamp_rails,
             source_digest,
             chunks: Arc::new(chunks),

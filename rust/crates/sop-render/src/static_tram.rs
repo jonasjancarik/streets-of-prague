@@ -290,8 +290,9 @@ fn mask(
         wgpu::BufferUsages::UNIFORM,
     )?;
     let view = texture.create_view(&Default::default());
+    let [ra, rb, rc] = r.ground_relief_atlas()?.entries();
     let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Source tram mask/cut"),
+        label: Some("Source tram mask/cut + ground relief/sky view"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
@@ -306,6 +307,9 @@ fn mask(
                 binding: 2,
                 resource: uniform.as_entire_binding(),
             },
+            ra,
+            rb,
+            rc,
         ],
     });
     Ok(Mask {
@@ -400,10 +404,13 @@ impl crate::Renderer {
             },
             count: None,
         });
+        // The shared ground's relief/sky view (bindings 20..22).
+        let relief = crate::ground_relief::layout_entries();
+        let entries = [entries[0], entries[1], entries[2], relief[0], relief[1], relief[2]];
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("tram actual mask/cut"),
+                label: Some("tram actual mask/cut + ground relief/sky view"),
                 entries: &entries,
             });
         let cut = crate::buffer_upload::create(

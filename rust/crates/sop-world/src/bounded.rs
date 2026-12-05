@@ -1206,6 +1206,38 @@ impl World {
             self.index.reference(),
         )
     }
+    /// Source tiles.ts tinRelief's `sample`: tinSampler over this tile's TIN,
+    /// heightSampler's clamped lattice (labels, terraces, step lines) off it,
+    /// before the road/kerb/grade wrappers. Read-only; the ground_relief bake.
+    pub(crate) fn relief_sample(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
+        if let Some(tin) = &self.tin
+            && let Some(h) = tin.sample(x, y, side, self.index.reference())
+        {
+            return h;
+        }
+        let t = &self.tiles[0];
+        let b = t.metadata.r#box;
+        self.terrain_samplers.first().map_or_else(
+            || t.grid.sample(x - b[0], y - b[1]),
+            |s| {
+                s.sample(
+                    &t.grid,
+                    t.metadata.terraces.as_deref().unwrap_or_default(),
+                    [b[0], b[1]],
+                    x,
+                    y,
+                    side,
+                )
+            },
+        )
+    }
+    /// tinSampler's labelAt; None without a TIN or off its triangles.
+    pub(crate) fn relief_label(&self, x: f64, y: f64) -> Option<u8> {
+        self.tin.as_ref().and_then(|t| t.label_at(x, y))
+    }
+    pub(crate) fn relief_has_tin(&self) -> bool {
+        self.tin.is_some()
+    }
     fn raw_ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
         if let Some(tin) = &self.tin
             && let Some(h) = tin.sample(x, y, side, self.index.reference())

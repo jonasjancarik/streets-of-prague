@@ -323,6 +323,10 @@ pub fn ground_light(assembled: &str) -> Result<String> {
         "ground light: source_lambert lamp term moved"
     );
     let unlit = &body[..body.len() - LAMBERT_LAMP.len()];
+    // groundGraph aoNode = skyAmbient(sky view): base_lambert's ambient
+    // factor only (ground_relief::WGSL), never the sun or the lamps.
+    ensure!(unlit.ends_with(",1.)"), "ground light: source_lambert ambient factor moved");
+    let unlit = format!("{},source_ground_sky(world))", &unlit[..unlit.len() - 4]);
     // source_ground_unlit: the same lighting without the lamps, for grounds
     // that read the lamps elsewhere (open water reads them at its wave offset).
     Ok(format!(
@@ -335,6 +339,6 @@ pub fn ground_light(assembled: &str) -> Result<String> {
 /// whose group 2 is the ground mirror layout.
 pub fn ground_shader(code: &str) -> Result<String> {
     ensure!(code.matches(GROUND_PLAIN).count() == 1, "ground mirror hook moved");
-    ensure!(!code.contains("@group(2)"), "ground shader group 2 already used");
+    ensure!(!code.contains("@group(2) @binding(0)"), "ground shader group 2 already used");
     Ok(code.replacen(GROUND_PLAIN, GROUND_MIRROR, 1))
 }

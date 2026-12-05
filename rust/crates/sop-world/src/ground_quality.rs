@@ -1,0 +1,59 @@
+//! The ground family's plain by-value quality controls. Hosts build them from
+//! their cached graphics::Effective through `sop_app::ground_controls` (one
+//! field-for-field adapter); presets, Custom, schema and persistence stay with
+//! the graphics owner, and no tier table is repeated here.
+//!
+//! Source (graphics.ts): `look` gates dirt/leaves/wear/water/mirror, never the
+//! ground relief or sky view; `closeRelief` is the facades' close relief;
+//! `streetDetail` the street hedges/grass; STREET_QUALITY.groundFine/Flat the
+//! ground workers' subdivision spacing. tiles.ts bakes the relief and the sky
+//! view at every tier, so `ground_relief` reads none of these fields.
+use anyhow::{Result, ensure};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Controls {
+    pub look: bool,
+    pub close_relief: bool,
+    pub street_detail: bool,
+    /// STREET_QUALITY.groundFine (m); Custom keeps any bounded f64.
+    pub ground_fine: f64,
+    /// STREET_QUALITY.groundFlat (m).
+    pub ground_flat: f64,
+}
+impl Default for Controls {
+    /// The current native behaviour (High/Ultra): the existing subdivision
+    /// constants 2 m / 8 m.
+    fn default() -> Self {
+        Self { look: true, close_relief: true, street_detail: true, ground_fine: 2., ground_flat: 8. }
+    }
+}
+impl Controls {
+    /// The same bounds ground_subdivision's BendSettings enforce.
+    pub fn validate(self) -> Result<Self> {
+        ensure!(
+            self.ground_fine.is_finite() && self.ground_fine > 0. && self.ground_fine <= 1e6
+                && self.ground_flat.is_finite() && self.ground_flat >= 0. && self.ground_flat <= 1e6,
+            "ground quality spacing outside the existing bounded job guards"
+        );
+        Ok(self)
+    }
+    /// Source bakes the ground relief and sky view at every tier.
+    pub const fn ground_relief(self) -> bool {
+        true
+    }
+}
+#[cfg(test)]
+mod tests {
+    // The Source presets live only in sop_app::persistence::graphics (LEVELS);
+    // sop_app::ground_controls maps every tier's cached Effective and tests it.
+    #[test]
+    fn bounds_refuse_and_relief_reads_no_field() {
+        let low = super::Controls { look: false, close_relief: false, street_detail: false, ground_fine: 4., ground_flat: 8. };
+        assert!(low.validate().unwrap().ground_relief());
+        assert!(super::Controls::default().validate().unwrap().ground_relief());
+        assert!(super::Controls { ground_fine: 0., ..Default::default() }.validate().is_err());
+        assert!(super::Controls { ground_fine: f64::INFINITY, ..Default::default() }.validate().is_err());
+        assert!(super::Controls { ground_flat: f64::NAN, ..Default::default() }.validate().is_err());
+        assert!(super::Controls { ground_flat: -1., ..Default::default() }.validate().is_err());
+    }
+}

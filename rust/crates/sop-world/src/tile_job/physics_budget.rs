@@ -120,7 +120,9 @@ pub(super) fn facade_phases_with_budget(
     Ok(phases)
 }
 
-fn decoded(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
+/// Bounded decode: the output's whole capacity (limit + 1) is reserved once,
+/// so callers charge that bound before calling, never a later measurement.
+pub(crate) fn decoded(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
     ensure!(bytes.len() <= READ_BYTES, "R1 encoded input limit");
     if !bytes.starts_with(&[0x1f, 0x8b, 8]) {
         ensure!(bytes.len() <= limit, "R1 decoded input limit");

@@ -5401,6 +5401,10 @@ impl App {
                             paint_error = Some(format!("{error:#}"));
                             tracing::warn!(%error, "native paint unavailable; retaining FlatLit source geometry");
                         }
+                        // Source ground relief/sky view: its atlas is group 2 of every
+                        // ground material below, so it is prepared first, at the
+                        // streaming page capacity on the actual map tile grid.
+                        if prepare_asphalt&&let Some(mvp)=&mvp{let i=&mvp.world.index;renderer.prepare_ground_relief(crate::streaming::GROUND_RELIEF_CAPACITY,[-i.origin[0],-i.origin[1],i.tile]).await.context("required Source ground relief/sky-view atlas")?;}
                         if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,4).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,4).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
                         if let Err(error)=native_passages_main::prepare(&mut renderer,&mut passage_source,&material_assets,4).await{passage_error=Some(format!("{error:#}"));tracing::warn!(%error,"native passage material unavailable; retaining blocked coarse scope");}

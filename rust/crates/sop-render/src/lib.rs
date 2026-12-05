@@ -61,6 +61,7 @@ pub mod capabilities;
 pub mod city_cars;
 pub mod city_cycles;
 pub mod ground_bags;
+pub mod ground_relief;
 mod native_wires;
 mod signal_head_wiring;
 pub mod signal_heads;
@@ -187,6 +188,9 @@ pub struct Renderer {
     source_post: Option<source_post::ReadyPost>,
     /// Source ground wet-mirror hook (group 2 of the ground materials).
     ground_mirror: Option<source_mirror::GroundMirror>,
+    /// Source ground relief/sky-view atlas (group 2 bindings 20..22 of every
+    /// Source ground material); prepared before the ground hook.
+    ground_relief: Option<ground_relief::Atlas>,
     /// Source "Full mirror" owner (reflected camera); targets own textures.
     source_mirror: Option<source_mirror::ReadyMirror>,
     /// Source river model mirror owner (river camera, attachments); the
@@ -491,6 +495,7 @@ impl Renderer {
             source_scene: None,
             source_post: None,
             ground_mirror: None,
+            ground_relief: None,
             source_mirror: None,
             source_river: None,
             source_streaks: None,
