@@ -1,5 +1,15 @@
 # Rust parallel implementation
 
+## Current critical path, 5 December03:35 CET
+
+1. **Integration:** combine the real GL2 shader repair with integrated Native carrier/Coupe fixes, then one required Native/Wasm build. Reuse unchanged stone and56 App results; next observable behavior is fresh saved-Foot restore and ordinary start/graphics on that candidate.
+2. **Rendering/input owner:** exact GL-only lamp depth receiver compatibility first; native ordinary pointer actions using published HUD layout next. Next acceptance is actual GL2 road shader/device operation, preserving Native fast paths.
+3. **Vehicle presentation owner:** complete Source car coat/weather/atlas consumers for Bike/Moto, service/heavy families and Sedan lamp gloss, including real application/reflection/cab wiring. Preserve Source Lambert cranks and public pose ABI.
+4. **World owner:** full dynamic authenticated countryside with exact14 existing Source outputs, ordinary scoped worker/graph/World consumers, real380m anywhere bootstrap, typed absent city data and save policy. Return a runnable integrated slice; the finite cache is not full-country completion.
+
+Private Claude Opus-high repository work is authorized. Its two latest graphics/car-environment returns are integrated; its reported quota resets5December04:30CET. Resume useful independent end-to-end work at the actual reset. Configured future Codex concurrency is8; this session exposes4 actual slots (integration plus three owners), not8 running workers. No source/credential sharing expansion beyond authorized task data. Keep complete feature scope, batch coherent checks, preserve failed receipts and immutable binaries, and serialize GPU/device/performance runs.
+
+
 ## Current critical path, 5 December02:12 CET
 
 1. Main: d07d9c89 combined build passes; actual2400roster/walk/save/recovery succeeds but menu class-history lifetime crashes. Fix sharedRenderer committed-namespace reset + nativepublication hook, integrate complete readyBus/Minibus with the same browserimport hook and paid phase gate, build once and rerun affected ordinary routes. No stage closure or clean performance claim.
