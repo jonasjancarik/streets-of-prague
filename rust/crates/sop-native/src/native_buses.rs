@@ -622,6 +622,7 @@ impl State {
         night: bool,
         owned:Option<(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,bool)>,
         cockpit:Option<CityActorId>,
+        pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         if !r.buses_ready(&self.assets.models) {
             return Ok(());
@@ -666,7 +667,7 @@ impl State {
                 surface: if close { 1 } else { 0 },
                 slot,
                 route: rec.caption.route(),
-                lamps,
+                lamps:pack(rec.id,[c.x,c.y],lamps)?,
                 model,
                 doors: c.door.map_or([0.; 4], |d| d[..4].try_into().unwrap()),
             };
@@ -688,9 +689,10 @@ impl State {
         if let Some(id)=self.restored.filter(|id|!self.records.iter().any(|r|r.id==*id)) {
             let actual=owned.filter(|v|v.0==id).map(|p|(p.1,p.2,p.3)).or_else(||m.vehicle(id).and_then(|v|m.loose().iter().find(|p|p.vehicle().id()==id).and_then(|p|p.retained_transform()).map(|pose|(&v.car,pose,false))));
             if let Some((c,pose,driver))=actual{
-                self.rows.extend(sop_render::bus_service::restored_picture(sop_render::bus_service::RestoredInput{
+                let restored=sop_render::bus_service::restored_picture(sop_render::bus_service::RestoredInput{
                     id,car:c,pose,controlled:owned.is_some_and(|p|p.0==id),driver,camera,detail,reach,night,cockpit,
-                })?.into_iter().flatten());
+                })?;
+                for mut row in restored.into_iter().flatten(){row.lamps=pack(id,[c.x,c.y],row.lamps)?;self.rows.push(row);}
             }else{self.restored=None;}
         }
         ensure!(

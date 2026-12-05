@@ -148,7 +148,7 @@ impl Menu {
     /// Source row ownership beside the writer below (the first item is row4).
     /// Shortcuts are hit only on the exact footer written by this panel.
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (self.open&&self.cache.is_some()&&(matches!(row,12|13|14))).then(||self.lines[row].as_str())
+        (self.open&&self.cache.is_some()&&(matches!(row,12..=14))).then(||self.lines[row].as_str())
     }
     pub fn pointer_item(&self,row:usize)->Option<usize>{
         (self.open&&self.cache.is_some()).then_some(row.checked_sub(4)?).filter(|i|*i<usize::from(ITEMS))

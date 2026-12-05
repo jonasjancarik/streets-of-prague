@@ -116,6 +116,9 @@ impl State {
     pub fn rows(&mut self) -> &[String] {
         self.panel.rows()
     }
+    pub fn pointer_footer(&self, row: usize) -> Option<&str> {
+        self.panel.pointer_footer(row)
+    }
     pub fn is_open(&self) -> bool {
         self.panel.is_open()
     }

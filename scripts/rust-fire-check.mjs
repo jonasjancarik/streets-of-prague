@@ -13,6 +13,7 @@ const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 export function fire(s,{ready=false}={}){
  checkLocalR2(s,{ready:ready&&s.physics?.scene?.steps>0});const f=s.fire;
  assert(f?.requested,'actual Source Fire profile absent');
+ if(f.render?.body?.buffers>0&&s.car_environment?.renderer?.staged)assert(s.car_environment.renderer.fire_consumer,'Fire material lost the actual shared environment owner');
  assert(!f.error&&!f.gpu_error&&!f.runtime?.fault,'actual Fire owner/assets fault: '+(f.error??f.gpu_error??f.runtime?.fault));
  assert(!s.police?.error&&!s.police?.gpu_error&&!s.police?.runtime?.fault&&!s.police?.arrest?.fault,'required Fire police dependency fault');
  if(f.runtime){assert.equal(f.runtime.profile,'source_fire_brigade');assert(f.runtime.engines.length<=4&&f.runtime.crew.length<=1024);}

@@ -64,6 +64,7 @@ impl View {
         night: bool,
         time: f64,
         visible: &impl Fn([f64; 2]) -> bool,
+        pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         ensure!(
             renderer.fire_engines_ready(&state.assets().body),
@@ -94,6 +95,7 @@ impl View {
                     street,
                     false,
                     night,
+                    pack,
                 )?;
             }
         }
@@ -111,6 +113,7 @@ impl View {
                     street,
                     false,
                     night,
+                    pack,
                 )?;
             }
         }
@@ -132,6 +135,7 @@ impl View {
                 street,
                 eye && game.driving,
                 night,
+                pack,
             )?;
         }
         renderer.update_fire_engines(&state.assets().body, &self.input)?;
@@ -247,6 +251,7 @@ impl View {
         street: bool,
         hide_glass: bool,
         night: bool,
+        pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         ensure!(
             CityVehicle::supported_fire_body(car)
@@ -316,12 +321,14 @@ impl View {
             } else {
                 0
             };
-        let pose = HatchPose::new(
+        let mut pose = HatchPose::new(
             transform.render_matrix(),
             HatchAppearance::from_hex(CityVehicle::SOURCE_FIRE_PAINT, lamps)?,
             [0.; 4],
             wheels,
         )?;
+        pose.paint[3]=pack(id,[car.x,car.y],lamps)? as f32;
+        pose.validate()?;
         self.input.push(Instance {
             dents:sop_render::city_cars::near::dents::Dents::from_car(car),
             id,
