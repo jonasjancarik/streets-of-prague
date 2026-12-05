@@ -98,3 +98,11 @@ World/Naga execution, visual review and live acceptance await Root's batch.
 Lane/turn-arrow paint and parking-zone paint remain immediate required
 follow-ons. Actor parking is separately owned. This coupled family does not
 close all road markings, World breadth, performance or any later stage.
+
+The first combined actual Home execution (R70) refused at the tactile laying
+entry guard: the caller offered its roughly20M remaining whole-family work to
+an operation whose unchanged maximum is10M. The handoff now takes the smaller
+of those two real credits. Neither bound grows; geometry and Source predicates
+are unchanged. The original failed receipt remains preserved. A focused actual
+tactile-quad test covers positive admission and zero-credit rejection without
+publishing UV changes; Root reruns the real Home World case before acceptance.
