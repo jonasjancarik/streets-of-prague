@@ -9,7 +9,7 @@
 //!
 //! The kind rides in each body's lamp flags (`AREA_STEP` 256), exactly as
 //! Source packs `paint.w`. Gameplay, saves and physics never read it.
-use anyhow::Result;
+use anyhow::{Context,Result};
 use sop_core::play::Ground;
 use sop_render::car_environment::frame::{self as env, AreaCache, District, Districts};
 use std::sync::mpsc;
@@ -32,6 +32,7 @@ pub struct CarAreas {
     error: Option<String>,
     /// The last per-picture staging failure (the picture keeps the previous frame).
     stage_error: Option<String>,
+    parking_memory:Option<sop_world::streaming::TemporaryCpu>,
 }
 #[derive(serde::Deserialize)]
 struct Row {
@@ -71,6 +72,7 @@ impl CarAreas {
             present: None,
             error: None,
             stage_error: None,
+            parking_memory:None,
         })
     }
     /// main.ts `setCentre`: the Old Town Square in this map's projection.
@@ -117,7 +119,12 @@ impl CarAreas {
         }
     }
     /// Start of one picture's lookups.
-    /// New semantic city namespace; immutable district data stays owned.
+    pub fn prepare_parked<T>(&mut self,cache:&sop_world::streaming::Cache<T>,cars:usize)->Result<bool>{
+        let count=cars.checked_add(env::AREA_CAPACITY).context("actual car area census overflow")?;
+        if count<=self.cache.capacity(){return Ok(true);}
+        let Some(memory)=cache.reserve_temporary_cpu(AreaCache::capacity_bytes(count)+64)else{return Ok(false);};
+        self.cache.reserve_capacity(count)?;self.parking_memory=Some(memory);Ok(true)
+    }
     pub fn reset_scene(&mut self){self.cache.reset_scene();self.stage_error=None;}
     pub fn begin(&mut self) {
         self.poll();

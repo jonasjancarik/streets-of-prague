@@ -251,7 +251,7 @@ impl NativeMotion {
                 if cursor.candidate == 0 && cursor.retry.is_none() {
                     self.candidates.values.clear();
                     traffic.candidates(t.point, 20., &mut self.candidates)?;
-                    self.seen.fill(None);
+                    self.seen.clear();
                     cursor.foreground = false;
                 }
                 while cursor.candidate < self.candidates.values.len() {
@@ -268,15 +268,12 @@ impl NativeMotion {
                                 cursor.foreground = true;
                             }
                             Key::City(id) => {
-                                let slot = id.slot() as usize;
-                                if slot >= self.seen.len() {
-                                    return Err(Error::Provider);
-                                }
-                                if self.seen[slot] == Some(id) {
+                                if self.seen.contains(&id) {
                                     cursor.candidate += 1;
                                     continue;
                                 }
-                                self.seen[slot] = Some(id);
+                                if self.seen.len()==self.limits.slots{return Err(Error::Limit);}
+                        self.seen.insert(id);
                             }
                         }
                         cursor.retry = Some(key);
@@ -417,7 +414,7 @@ impl NativeMotion {
                 active: false,
                 already_advanced: false,
             });
-            self.indices[id.slot() as usize] = Some(i);
+            self.indices.insert(id,i);
             index = Some(i);
             detached = Some(id);
             let car = &mut self.loose[i].vehicle.car;

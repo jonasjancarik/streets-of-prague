@@ -256,11 +256,12 @@ pub struct Receipt {
 }
 pub struct NativePersonContacts {
     _memory: Option<sop_core::network::GraphMemory>,
+    logical_memory:Option<sop_world::streaming::TemporaryCpu>,
     civilian_ids: Vec<CityActorId>,
     external_keys: Vec<ExternalKey>,
     external_bodies: [Option<Key>; 2],
-    bodies: Vec<Option<Body>>,
-    marks: Vec<Option<(Key, u64)>>,
+    bodies: std::collections::HashMap<Key,Body>,
+    marks: std::collections::HashMap<Key,u64>,
     candidates: Vec<Key>,
     events: Vec<Event>,
     mutations: Vec<Mutation>,
@@ -291,7 +292,7 @@ impl NativePersonContacts {
             + sop_core::crowd::population::EXTRA_PICTURES { return Err(NetworkError::Limit("Source person contact roster")); }
         let bytes = std::mem::size_of::<Self>() + 64
             + people * std::mem::size_of::<CityActorId>()
-            + 1025 * (std::mem::size_of::<Option<Body>>() + std::mem::size_of::<Option<(Key, u64)>>())
+            + 2048 * (std::mem::size_of::<(Key,Body)>() + std::mem::size_of::<(Key,u64)>() + 2) + 64
             + 1024 * std::mem::size_of::<ExternalKey>()
             + limits.cars * std::mem::size_of::<Key>()
             + limits.records * (std::mem::size_of::<Event>() + std::mem::size_of::<Mutation>());
@@ -316,12 +317,11 @@ impl NativePersonContacts {
                 .map_err(|_| NetworkError::Limit("native person contact allocation"))?;
             Ok(out)
         }
-        let mut bodies = reserve(1025)?;
-        bodies.resize(1025, None);
-        let mut marks = reserve(1025)?;
-        marks.resize(1025, None);
+        let mut bodies=std::collections::HashMap::new();bodies.try_reserve(1025).map_err(|_|NetworkError::Limit("person body full-ID reserve"))?;
+        let mut marks=std::collections::HashMap::new();marks.try_reserve(1025).map_err(|_|NetworkError::Limit("person mark full-ID reserve"))?;
+        if bodies.capacity()>2048||marks.capacity()>2048{return Err(NetworkError::Limit("person full-ID allocation bound"));}
         Ok(Self {
-            _memory: memory, civilian_ids: reserve(people)?,
+            _memory: memory, logical_memory:None, civilian_ids: reserve(people)?,
             external_bodies: [None; 2],
             bodies,
             external_keys: reserve(1024)?,
@@ -345,9 +345,9 @@ impl NativePersonContacts {
         self.funicular_passenger=None;
         self.funicular_frame=None;
         self.external_bodies = [None; 2];
-        self.bodies.fill(None);
+        self.bodies.clear();self.marks.clear();
         self.external_keys.clear();
-        self.marks.fill(None);
+        self.marks.clear();
         self.candidates.clear();
         self.events.clear();
         self.mutations.clear();
@@ -370,8 +370,8 @@ impl NativePersonContacts {
         std::mem::size_of::<Self>()
             + self.civilian_ids.capacity() * std::mem::size_of::<CityActorId>()
             + self.external_keys.capacity() * std::mem::size_of::<ExternalKey>()
-            + self.bodies.capacity() * std::mem::size_of::<Option<Body>>()
-            + self.marks.capacity() * std::mem::size_of::<Option<(Key, u64)>>()
+            + (self.bodies.capacity()*8).div_ceil(7).next_power_of_two() * (std::mem::size_of::<(Key,Body)>()+1)+32
+            + (self.marks.capacity()*8).div_ceil(7).next_power_of_two() * (std::mem::size_of::<(Key,u64)>()+1)+32
             + self.candidates.capacity() * std::mem::size_of::<Key>()
             + self.events.capacity() * std::mem::size_of::<Event>()
             + self.mutations.capacity() * std::mem::size_of::<Mutation>()
@@ -431,11 +431,11 @@ impl NativePersonContacts {
         role: Role,
     ) -> Result<(), NetworkError> {
         self.charge()?;
-        let index = index(key)?;
-        if self.bodies[index].is_some() {
+        if self.bodies.len()==1025{return Err(NetworkError::Limit("person body active membership"));}
+        if self.bodies.contains_key(&key) {
             return Err(NetworkError::Invalid("duplicate person-pass car owner"));
         }
-        self.bodies[index] = Some(Body {
+        self.bodies.insert(key, Body {
             key,
             capsule: Capsule::from_car(car, height)?,
             role,
@@ -443,19 +443,17 @@ impl NativePersonContacts {
         });
         Ok(())
     }
-    fn body(&self, key: Key) -> Result<Body, NetworkError> {
-        self.bodies
-            .get(index(key)?)
-            .and_then(|v| *v)
-            .filter(|b| b.key == key)
-            .ok_or(NetworkError::Invalid("missing current person-pass car"))
+    fn body(&self,key:Key,traffic:&NativeTraffic)->Result<Body,NetworkError>{
+        if let Some(body)=self.bodies.get(&key){return Ok(*body);}
+        if let Key::City(id)=key&&let Some(capsule)=traffic.parked_capsule(id)?{return Ok(Body{key,capsule,role:Role::Loose,external:false});}
+        Err(NetworkError::Invalid("missing current person-pass car"))
     }
     fn query(&mut self, traffic: &NativeTraffic, at: [f64; 2]) -> Result<(), NetworkError> {
         self.charge()?;
         self.last.queries += 1;
-        self.candidates.clear();
+        self.candidates.clear();self.marks.clear();
         self.query_stamp = self.query_stamp.checked_add(1).unwrap_or_else(|| {
-            self.marks.fill(None);
+            self.marks.clear();
             1
         });
         let stamp = self.query_stamp;
@@ -468,16 +466,16 @@ impl NativePersonContacts {
             if self.external_bodies.contains(&Some(key)) {
                 return Ok(());
             }
-            if self.body(key)?.external{return Ok(());}
-            let i = index(key)?;
-            if self.marks[i] == Some((key, stamp)) {
+            if self.body(key,traffic)?.external{return Ok(());}
+            if self.marks.get(&key)==Some(&stamp) {
                 return Ok(());
             }
-            self.marks[i] = Some((key, stamp));
-            if self.candidates.len() == self.limits.cars {
+            if self.marks.len()==self.candidates.capacity()&&!self.marks.contains_key(&key){return Err(NetworkError::Limit("person mark active membership"));}
+            self.marks.insert(key,stamp);
+            if self.candidates.len() == self.candidates.capacity() {
                 return Err(NetworkError::Limit("native person candidates"));
             }
-            self.body(key)?;
+            self.body(key,traffic)?;
             self.candidates.push(key);
             self.last.candidates += 1;
             Ok(())
@@ -679,7 +677,7 @@ impl NativePersonContacts {
                 self.external_keys.push(key);
                 Ok(())
             })?;
-            self.bodies.fill(None);
+            self.bodies.clear();self.marks.clear();
             let keys = owner.host().keys();
             self.external_bodies = keys.map(|key| {
                 key.filter(|&k| {
@@ -750,8 +748,7 @@ impl NativePersonContacts {
             for key in &self.external_keys {
                 if self
                     .bodies
-                    .get(key.id.slot() as usize + 1)
-                    .is_some_and(Option::is_some)
+                    .contains_key(&Key::City(key.id))
                 {
                     return Err(NetworkError::Invalid("external person also owns car slot"));
                 }
@@ -802,7 +799,7 @@ impl NativePersonContacts {
                 self.query(traffic, [p.x, p.y])?;
                 for i in 0..self.candidates.len() {
                     self.charge()?;
-                    let body = self.body(self.candidates[i])?;
+                    let body = self.body(self.candidates[i],traffic)?;
                     let (_, p, _) = crowd
                         .contact_people()
                         .find(|p| p.0 == id)
@@ -864,7 +861,7 @@ impl NativePersonContacts {
                 self.query(traffic, p.point)?;
                 for j in 0..self.candidates.len() {
                     self.charge()?;
-                    let body = self.body(self.candidates[j])?;
+                    let body = self.body(self.candidates[j],traffic)?;
                     let p = owner
                         .person(key)
                         .ok_or(NetworkError::Invalid("external effect owner"))?;
@@ -961,15 +958,19 @@ impl NativePersonContacts {
         self.last.updated = true;
         Ok(self.last)
     }
+    pub(crate) fn prepare_parked_queries<T>(&mut self,cache:&sop_world::streaming::Cache<T>,parked:usize)->Result<(),NetworkError>{
+        let count=self.limits.cars.checked_add(parked).ok_or(NetworkError::Limit("Source parked/person query count"))?;
+        if count<=self.candidates.capacity(){return Ok(());}
+        let buckets=count.checked_mul(8).map(|n|n.div_ceil(7).max(4)).and_then(usize::checked_next_power_of_two).ok_or(NetworkError::Limit("Source parked/person query buckets"))?;
+        let bytes=count*std::mem::size_of::<Key>()+buckets*(std::mem::size_of::<(Key,u64)>()+1)+32+2*std::mem::size_of::<Vec<usize>>();
+        let credit=cache.reserve_temporary_cpu(bytes).ok_or(NetworkError::Limit("Source parked/person query credit"))?;
+        let mut candidates=Vec::new();candidates.try_reserve_exact(count).map_err(|_|NetworkError::Limit("Source parked/person candidate reserve"))?;
+        let mut marks=std::collections::HashMap::new();marks.try_reserve(count).map_err(|_|NetworkError::Limit("Source parked/person marks reserve"))?;
+        if candidates.capacity()>count||marks.capacity()>buckets{return Err(NetworkError::Limit("Source parked/person query invoice"));}
+        let old_candidates=std::mem::replace(&mut self.candidates,candidates);let old_marks=std::mem::replace(&mut self.marks,marks);drop(old_candidates);drop(old_marks);self.logical_memory=Some(credit);Ok(())
+    }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"native_known_person_contacts","fault":self.fault.map(|e|format!("{e:?}")),"sequence":self.last_sequence,"receipt":self.last,"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"mutations":self.mutations.len(),"mutation_records":self.mutations.iter().take(64).collect::<Vec<_>>(),"mutation_records_truncated":self.mutations.len()>64,"carrier":self.carrier.map(|c|key(c.key)),"logical_cpu_bytes":self.retained_bytes(),"missing":["trams_funicular","crews_officers","complete_source_fences"]})
-    }
-}
-fn index(key: Key) -> Result<usize, NetworkError> {
-    match key {
-        Key::Foreground => Ok(0),
-        Key::City(id) if id.slot() < 1024 => Ok(id.slot() as usize + 1),
-        _ => Err(NetworkError::Limit("person contact identity slots")),
     }
 }
 fn key(key: Key) -> u64 {
@@ -1124,7 +1125,7 @@ mod officer_projection_tests {
 #[cfg(all(test,not(target_arch="wasm32")))] #[path="../../sop-app/src/road_people.rs"] mod player_cars;
 struct PlayerCars<'a>{state:&'a mut NativePersonContacts,traffic:&'a NativeTraffic}
 impl player_cars::Context for PlayerCars<'_>{
- fn body(&self,key:Key)->Result<player_cars::Body,NetworkError>{let b=self.state.body(key)?;Ok(player_cars::Body{key:b.key,capsule:b.capsule})}
+ fn body(&self,key:Key)->Result<player_cars::Body,NetworkError>{let b=self.state.body(key,self.traffic)?;Ok(player_cars::Body{key:b.key,capsule:b.capsule})}
  fn query(&mut self,p:[f64;2])->Result<(),NetworkError>{self.state.query(self.traffic,p)}
  fn candidates(&self)->usize{self.state.candidates.len()}
  fn candidate(&self,i:usize)->Result<Key,NetworkError>{self.state.candidates.get(i).copied().ok_or(NetworkError::Invalid("SELF candidate index"))}

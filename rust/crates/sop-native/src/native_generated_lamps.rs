@@ -53,6 +53,8 @@ fn cell(p: [f64; 2]) -> i64 {
     ((p[0] / 100.).floor() as i64 + 2048) * 4096 + (p[1] / 100.).floor() as i64 + 2048
 }
 impl State {
+    pub const fn preparation_bytes()->usize{size_of::<Self>()+CAP*(size_of::<Lamp>()+size_of::<(i64,u32)>())+64*size_of::<Weak<World>>()}
+    pub fn allocated(&self)->bool{self.lamps.capacity()!=0}
     pub fn new() -> Result<Self> {
         let mut lamps = Vec::new();
         lamps.try_reserve_exact(CAP)?;
@@ -92,6 +94,14 @@ impl State {
         id.checked_sub(FIRST)
             .and_then(|i| self.lamps.get(i as usize))
             .filter(|l| l.owners != 0)
+    }
+    /// Cold parking reads every actual standing generated pole in its tile,
+    /// independently of the visible-light/close-model draw cohort.
+    pub(crate) fn parking_recipe_count_bound(&self)->usize{self.lamps.len()}
+    pub(crate) fn parking_posts(&self,bounds:[f64;4],mut visit:impl FnMut(Row)) {
+        for lamp in &self.lamps {let row=lamp.row;
+            if lamp.owners!=0&&[0,2,3].contains(&row.kind)&&row.point[0]>=bounds[0]&&row.point[0]<=bounds[2]&&row.point[1]>=bounds[1]&&row.point[1]<=bounds[3] {visit(row);}
+        }
     }
     pub fn samples(&self, point: [f64; 2]) -> Vec<serde_json::Value> {
         let mut nearest: [Option<(f64, &Lamp)>; 8] = [None; 8];

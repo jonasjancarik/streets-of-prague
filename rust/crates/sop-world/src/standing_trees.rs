@@ -114,6 +114,13 @@ pub struct Prepared {
     recipe: [u8; 32],
 }
 impl Prepared {
+    pub(crate) const PRISTINE_PARKING_BYTES:usize=MAX_CELLS*(3*size_of::<u32>()+size_of::<AtomicU16>())+size_of::<NativeKnownTrunks>();
+    pub(crate) fn pristine_parking_occupancy(&self,available:usize)->Result<NativeKnownTrunks>{
+        ensure!(available>=Self::PRISTINE_PARKING_BYTES,"parking prepaid pristine trunk reconstruction");
+        let occupancy=NativeKnownTrunks::prepare(self.occupancy.geo,&self.instances.matrices)?;
+        ensure!(occupancy.retained_bytes()+size_of::<NativeKnownTrunks>()<=available,"parking pristine trunk allocation");
+        Ok(occupancy)
+    }
     /// Immutable Source identity remains separate from the current visual pose.
     pub fn runtime_bytes(&self) -> usize {
         self.falls.capacity() * size_of::<Fall>()

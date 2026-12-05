@@ -198,7 +198,7 @@ pub struct Owner {
     /// The host's in-cab eye is this frame's camera for this body; only then
     /// are its own glass and SELF hidden (native: with the cockpit camera).
     in_cab: bool,
-    _retained: TemporaryCpu,
+    _retained: Arc<TemporaryCpu>,
 }
 fn player_error(e: impl std::fmt::Debug) -> anyhow::Error {
     anyhow::anyhow!("saved Van linear owner: {e:?}")
@@ -207,9 +207,9 @@ impl Owner {
     pub fn traffic_startup(cache:&Cache<PreparedTile>,mvp:&Mvp,epoch:u64,graph:&GraphBudget,ids:&CityIds)->Result<Self>{
         ensure!(epoch!=0&&ids.capacity()==1024,"traffic player shared city identity");
         let limits=motion::Limits::default();
-        let credit=cache.reserve_temporary_cpu(NativeMotion::preparation_bytes(limits).map_err(player_error)?+size_of::<Self>()+256+mvp.car_paint.len()).context("traffic actual linear player/motion credit")?;
+        let credit=Arc::new(cache.reserve_temporary_cpu(NativeMotion::preparation_bytes(limits).map_err(player_error)?+size_of::<Self>()+256+mvp.car_paint.len()).context("traffic actual linear player/motion credit")?);
         let mut player=NativePlayerVehicle::default();player.set_source_original_paint(&mvp.car_paint).map_err(player_error)?;
-        Ok(Self{player,motion:NativeMotion::new(limits).map_err(player_error)?,id:None,epoch,paint:mvp.car_paint.clone(),kind:sop_core::driving::VehicleKind::FourWheel(FourWheelClass::Hatch),appearance:None,variant:None,ids:ids.clone(),graph:graph.clone(),picture:None,bus_draw:None,draw:None,outcome:None,carrier:None,in_cab:false,_retained:credit})
+        Ok(Self{player,motion:NativeMotion::with_storage(limits,motion::MotionStorage::shared_cache(credit.clone(),limits).map_err(player_error)?).map_err(player_error)?,id:None,epoch,paint:mvp.car_paint.clone(),kind:sop_core::driving::VehicleKind::FourWheel(FourWheelClass::Hatch),appearance:None,variant:None,ids:ids.clone(),graph:graph.clone(),picture:None,bus_draw:None,draw:None,outcome:None,carrier:None,in_cab:false,_retained:credit})
     }
 
     pub fn restore(
@@ -240,19 +240,19 @@ impl Owner {
         let class=profile.class;
         let variant_bytes=profile.variant.as_ref().map_or(0,|v|v.name.len());
         let limits = motion::Limits::default();
-        let credit = cache
+        let credit = Arc::new(cache
             .reserve_temporary_cpu(
                 NativeMotion::preparation_bytes(limits).map_err(player_error)?
                     + if city.is_none(){GRAPH_BYTES}else{0}
                     + size_of::<Self>()
                     + 256 + variant_bytes + restored.paint.len(),
             )
-            .context("saved Van canonical ownership allocation credit")?;
+            .context("saved Van canonical ownership allocation credit")?);
         let (graph,ids)=match city{
             Some((graph,ids))=>{ensure!(ids.capacity()==1024,"actual shared primary city issuer");(graph.clone(),ids.clone())},
             None=>{let graph=GraphBudget::new(GraphLimits{bytes:GRAPH_BYTES,..Default::default()});let ids=CityIds::new(&graph,1024)?;(graph,ids)}
         };
-        let motion = NativeMotion::new(limits).map_err(player_error)?;
+        let motion=NativeMotion::with_storage(limits,motion::MotionStorage::shared_cache(credit.clone(),limits).map_err(player_error)?).map_err(player_error)?;
         let original = game.car.clone();
         let mut player = NativePlayerVehicle::from_source_startup_with_owned_at(
             game,
@@ -330,12 +330,12 @@ impl Owner {
         ensure!(assets.request==Request::Traffic&&restored.car.two_wheel().is_some(),"actual shared cycle restore capability");
         let (graph,ids)=city.context("actual Traffic city issuer required for cycle restore")?;
         let limits=motion::Limits::default();
-        let credit=cache.reserve_temporary_cpu(NativeMotion::preparation_bytes(limits).map_err(player_error)?+size_of::<Self>()+256+restored.paint.len()).context("actual same-bank cycle cold owner allocation")?;
+        let credit=Arc::new(cache.reserve_temporary_cpu(NativeMotion::preparation_bytes(limits).map_err(player_error)?+size_of::<Self>()+256+restored.paint.len()).context("actual same-bank cycle cold owner allocation")?);
         ensure!(sop_core::play::native_car::ready(&restored.car,ground,0.),"actual saved cycle support");
         restored.support.track(ground,restored.car.x,restored.car.y);ensure!(restored.support.height.is_some_and(f64::is_finite),"actual saved cycle finite height");
         let side=restored.car.dimensions().width/2.+0.6;let beside=[restored.car.x-restored.car.h.sin()*side,restored.car.y+restored.car.h.cos()*side];
         ensure!(ground.ready(beside[0],beside[1])&&!ground.solid(beside[0],beside[1]),"actual Source saved cycle side blocked");
-        let motion=NativeMotion::new(limits).map_err(player_error)?;
+        let motion=NativeMotion::with_storage(limits,motion::MotionStorage::shared_cache(credit.clone(),limits).map_err(player_error)?).map_err(player_error)?;
         let mut player=NativePlayerVehicle::from_source_startup_with_owned_at(game,game.car.clone(),Some([restored.car.x,restored.car.y]),ground).map_err(player_error)?;
         player.set_source_original_paint(&mvp.car_paint).map_err(player_error)?;
         [game.walker.x,game.walker.y]=beside;game.walker.h=restored.car.h;game.walker_support=Default::default();game.walker_support.track(ground,beside[0],beside[1]);

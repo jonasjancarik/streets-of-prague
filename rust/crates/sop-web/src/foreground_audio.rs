@@ -5,7 +5,9 @@
 //! recipe and retained DSP (`audio/crash/{control,names,recipe,dsp,shaper}.rs`,
 //! `audio/wave.rs`) and Source WeatherSound (`audio/weather.rs`, rain hiss and
 //! patter, snow wind, thunder, on the engine graph's shared Source noise),
-//! compiled here unchanged through #[path]. Rust renders fixed planar PCM
+//! compiled here unchanged through #[path], plus the Source passing traffic
+//! voices (`traffic_audio`, native `audio/passing.rs` on the same noise).
+//! Rust renders fixed planar PCM
 //! blocks; WebAudio only plays them through the Source bus graph (bus
 //! volumes, ANC shelf, duck, master and compressor nodes).
 //!
@@ -33,7 +35,7 @@ mod engine;
     reason = "shared native module; crash tones use its oscillator phase advance"
 )]
 #[path = "../../sop-native/src/audio/wave.rs"]
-mod wave;
+pub(crate) mod wave;
 #[path = "foreground_audio/crash.rs"]
 pub mod crash;
 #[allow(
@@ -44,7 +46,7 @@ pub mod crash;
 mod weather;
 /// The native command slots weather.rs pushes to (`audio/mixer/queue.rs`).
 #[path = "foreground_audio/mixer.rs"]
-mod mixer;
+pub(crate) mod mixer;
 /// weather.rs's context rate (native `audio::CONTEXT_SAMPLE_RATE`).
 const CONTEXT_SAMPLE_RATE: u32 = 44_100;
 pub use weather::{Frame as WeatherFrame, Submit as WeatherSubmit};
@@ -64,9 +66,11 @@ pub const RATE: f64 = 44_100.0;
 /// Frames per rendered block (23.2 ms at 44.1 kHz).
 pub const BLOCK: usize = 1024;
 /// Planar block channels: engine bus, tyre bus, crash left, crash right, the
-/// shared Source duck as an offset (duck - 1) for the ducked bus gain, and
-/// the weather bus (Source WeatherSound is mono into its bus).
-pub const CHANNELS: usize = 6;
+/// shared Source duck as an offset (duck - 1) for the ducked bus gain, the
+/// weather bus (Source WeatherSound is mono into its bus), then the Source
+/// passing traffic left and right (`traffic_audio`, panned per car) for the
+/// traffic bus.
+pub const CHANNELS: usize = 8;
 /// Source shared-duck time constants and recovery delay (Sound.duck).
 const DUCK_DIP_TAU: f64 = 0.03;
 const DUCK_RECOVER_TAU: f64 = 0.4;
@@ -158,6 +162,8 @@ pub struct Synth {
     weather_submissions: u64,
     weather_deferred: u64,
     weather_unrendered: u32,
+    /// Source passing traffic voices and DSP (native passing.rs).
+    traffic: crate::traffic_audio::Voices,
 }
 impl Synth {
     /// Everything a Synth retains, from the actual included types (no
@@ -171,6 +177,7 @@ impl Synth {
             .and_then(|n| n.checked_add(CHANNELS * BLOCK * 4))
             .and_then(|n| n.checked_add(crash::Browser::retained_bytes_bound()))
             .and_then(|n| n.checked_add(weather::Control::retained_bytes_bound()))
+            .and_then(|n| n.checked_add(crate::traffic_audio::Voices::retained_bytes_bound()))
             .context("browser foreground synth invoice overflow")
     }
     /// Builds the shared Source tables once: the engine graph from an
@@ -182,6 +189,8 @@ impl Synth {
             .map_err(|e| anyhow::anyhow!("Source weather preparation: {e:?}"))?;
         let crashes = crash::Browser::new(control.noise())
             .map_err(|e| anyhow::anyhow!("Source crash DSP preparation: {e:?}"))?;
+        // Source PassingVoices read the same shared noise; no random draw.
+        let traffic = crate::traffic_audio::Voices::new(control.noise())?;
         let mut out = Vec::new();
         out.try_reserve_exact(CHANNELS * BLOCK)?;
         out.resize(CHANNELS * BLOCK, 0.0);
@@ -206,6 +215,7 @@ impl Synth {
             weather_submissions: 0,
             weather_deferred: 0,
             weather_unrendered: 0,
+            traffic,
         };
         synth.set_state(synth.gate, true);
         Ok(synth)
@@ -220,6 +230,7 @@ impl Synth {
         self.control.set_paused(held);
         self.crashes.set_state(gate);
         self.weather.set_state(gate);
+        self.traffic.set_state(gate);
     }
     /// A Source save load or new scene: forget the old car and its graph.
     /// Crash cooldown/voice state belongs to actual lifetimes (native).
@@ -228,6 +239,13 @@ impl Synth {
         self.crashes.begin_epoch(epoch);
         // Source load: forget the strike count and retire rolling thunder.
         self.weather.begin_epoch(epoch);
+        // and retire every passing voice with its slot identity.
+        self.traffic.begin_epoch(epoch);
+    }
+    /// The Source passing traffic voices (`traffic_audio::State::update`
+    /// submits through this, once per render frame).
+    pub fn traffic(&mut self) -> &mut crate::traffic_audio::Voices {
+        &mut self.traffic
     }
     /// Exactly one Source Sound.update per render frame.
     pub fn foreground(&mut self, frame: Frame) -> Submission {
@@ -294,17 +312,21 @@ impl Synth {
             let crash = self.crashes.frame(self.frame);
             let duck = self.duck.sample(self.frame);
             let weather = self.weather_dsp.sample();
+            let traffic = self.traffic.frame();
             self.out[i] = engine as f32;
             self.out[BLOCK + i] = tyres as f32;
             self.out[2 * BLOCK + i] = crash[0];
             self.out[3 * BLOCK + i] = crash[1];
             self.out[4 * BLOCK + i] = (duck - 1.0) as f32;
             self.out[5 * BLOCK + i] = weather;
+            self.out[6 * BLOCK + i] = traffic[0];
+            self.out[7 * BLOCK + i] = traffic[1];
             self.frame += 1;
         }
         self.blocks += 1;
         self.unrendered = 0;
         self.weather_unrendered = 0;
+        self.traffic.rendered();
         Ok(&self.out)
     }
     pub fn retained_bytes(&self) -> usize {
@@ -315,6 +337,7 @@ impl Synth {
             + self.out.len() * 4
             + self.crashes.retained_bytes()
             + self.weather.retained_bytes()
+            + self.traffic.retained_bytes()
     }
     fn weather_status(&self) -> serde_json::Value {
         let w = self.weather.stats();
@@ -332,6 +355,7 @@ impl Synth {
             "crash":self.crashes.status(),
             "duck":{"value":self.duck.value,"ducked":self.duck.ducked,"guard":self.duck.guarded,"recover_frame":self.duck.recover},
             "weather":(self.weather_status()),
+            "traffic":self.traffic.status(),
             "retained_bytes":self.retained_bytes()})
     }
 }

@@ -642,14 +642,13 @@ impl Renderer {
                 entries: &[{let mut entry=mode.entry(0,(capacity*PACKED_POSE_BYTES)as u64);entry.visibility=wgpu::ShaderStages::VERTEX_FRAGMENT;entry}],
             });
         let pose = if mode==crate::road_pose::Mode::UintTexture{crate::road_pose::Bank::new(&self.device,"retained Source M013 Uint poses",crate::road_pose::avatar::bytes(capacity)as u64,mode)?}else{
-        let pose = crate::road_pose::Bank::from_storage(self
+        crate::road_pose::Bank::from_storage(self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("retained civilian pose bank"),
                 contents: &vec![0u8; capacity * PACKED_POSE_BYTES],
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            }));
-            pose
+            }))
         };
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one retained civilian pose bind"),

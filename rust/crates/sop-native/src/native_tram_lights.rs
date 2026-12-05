@@ -144,7 +144,8 @@ impl State {
     pub fn samples(&self) -> [Option<Sample>; 8] {
         self.samples
     }
-    pub fn push(&mut self, b: Body) -> Result<()> {
+    pub fn push(&mut self,b:Body)->Result<()>{self.push_with_light_fx(b,&mut |_|Ok(()))}
+    pub(crate) fn push_with_light_fx(&mut self, b: Body,emit:&mut impl FnMut(sop_render::light_fx::Emitter)->Result<()>) -> Result<()> {
         ensure!(
             self.ids.len() < MAX_TRAMS && self.ids.len() < self.ids.capacity(),
             "tram light actor cap"
@@ -241,6 +242,13 @@ impl State {
             tail,
             0.5,
         );
+        // Source emits left then right BEFORE each glow-cap break. Reuse
+        // the actual fitted lenses from this same accepted tram publication.
+        for(step,(i,side))in [(1usize,-1.),(0,1.)].into_iter().enumerate(){
+            let at=b.picture.fitted.map_or([f.x+f.angle.cos()*(SECTION/2.+0.1)-f.angle.sin()*side*0.9,b.ground[2]+0.9,-(f.y+f.angle.sin()*(SECTION/2.+0.1)+f.angle.cos()*side*0.9)],|p|p.lenses[i]);
+            emit(sop_render::light_fx::Emitter{at:[at[0],-at[2],at[1]],direction:[angle.cos(),angle.sin()],length:18.,width:2.,colour:[head[0],head[1],head[2],1.],dip:0.04,reach:18.,owner:b.id.0})?;
+            if self.glows.len()+step>=self.limits[1]{break;}
+        }
         for (i, side) in [1., -1.].into_iter().enumerate() {
             if self.glows.len() >= self.limits[1] {
                 self.status.clipped_glows += 1;
@@ -408,6 +416,7 @@ mod tests {
             ),
             capacity
         );
+        s.begin(1.,[0.,0.,100.],[0,8000]).unwrap();let mut emitters=Vec::new();s.push_with_light_fx(b,&mut|e|{emitters.push(e);Ok(())}).unwrap();assert_eq!(emitters.len(),1,"Source emits before its first full-glow break");assert_eq!(emitters[0].owner,b.id.0);assert_eq!(emitters[0].at[2],8.9);
         assert!(s.status.cpu_bytes <= 256 * 1024);
         eprintln!(
             "complete442-tram light CPU={} poolCap={} glowCap={}",

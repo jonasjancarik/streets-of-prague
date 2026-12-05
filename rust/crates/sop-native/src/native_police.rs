@@ -463,6 +463,9 @@ impl State {
         }
         Ok(())
     }
+    pub fn can_rebind_source_epoch(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.block.as_ref().is_none_or(|b|b.can_rebind_epoch(old,next))&&self.cars.iter().all(|c|c.block.is_none_or(|k|k.epoch==old))&&self.air.as_ref().is_none_or(|a|a.can_rebind_epoch(old,next))}
+    pub fn rebind_source_epoch(&mut self,old:u32,next:u32)->Result<(),NetworkError>{if !self.can_rebind_source_epoch(old,next){return Err(NetworkError::Invalid("stopped Police block lifecycle"));}
+        if let Some(b)=&mut self.block{b.rebind_epoch(old,next)?;}for c in &mut self.cars{if let Some(k)=&mut c.block{if k.epoch!=old{return Err(NetworkError::Invalid("stopped Police block member epoch"));}k.epoch=next;}}if let Some(a)=&mut self.air{a.rebind_epoch(old,next)?;}Ok(())}
     pub fn cars_mut(&mut self) -> &mut [Chase] {
         &mut self.cars
     }
@@ -2247,7 +2250,7 @@ mod arrival_retirement_tests {
         // kept live, never changed into fake Traffic actors or moved bodies.
         let preceding: Vec<_> = (0..41).map(|_| ids.allocate().unwrap()).collect();
         let traffic = NativeTraffic::new(&nav.drive, ids.clone(), Default::default()).unwrap();
-        let motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
         let mut state = State::new(&nav, &traffic, &motion, assets, 1.).unwrap();
         let edge = nav
             .drive
@@ -2348,7 +2351,7 @@ mod arrival_retirement_tests {
         let nav = Navigation::default();
         let ids = CityIds::new(nav.drive.budget(), 1024).unwrap();
         let mut traffic = NativeTraffic::new(&nav.drive, ids.clone(), Default::default()).unwrap();
-        let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let mut motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
         let mut state = State::new(&nav, &traffic, &motion, assets, 9.).unwrap();
         for y in [0., 3.] {
             let constructor = sop_core::traffic::PoliceConstructor::at_roadblock(

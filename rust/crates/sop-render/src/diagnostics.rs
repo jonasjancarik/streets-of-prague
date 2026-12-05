@@ -44,6 +44,7 @@ pub struct DrawStats {
     pub spray_draws:u64,pub spray_drops:u64,
     /// Source "Lights reflect" (streaks.ts): draws and streak quads drawn.
     pub streak_draws:u64,pub streaks:u64,
+    pub light_fx_draws:u64,pub light_fx_beams:u64,pub light_fx_searchlights:u64,pub light_fx_glints:u64,
     pub sun_shadow_passes:u64,pub sun_shadow_world_draws:u64,pub sun_shadow_close_draws:u64,pub sun_shadow_landmark_draws:u64,pub sun_shadow_actor_draws:u64,pub sun_shadow_vegetation_draws:u64,pub sun_shadow_triangles:u64,
     pub charles_statue_draws:u64,
     pub charles_nepomuk_draws:u64,

@@ -63,6 +63,8 @@ impl State {
             draw_capacity: 1,
         })
     }
+    pub(crate) fn can_rebind_epoch(&self,old:u32,next:u32)->bool{self.epoch==old&&old.checked_add(1)==Some(next)&&!self.pending()&&self.entries.iter().all(|e|e.key.epoch==old)}
+    pub(crate) fn rebind_epoch(&mut self,old:u32,next:u32)->Result<(),NetworkError>{if !self.can_rebind_epoch(old,next){return Err(NetworkError::Invalid("police air stopped Source epoch"));}self.epoch=next;for e in &mut self.entries{e.key.epoch=next;}Ok(())}
     pub(crate) fn entries(&self) -> &[Entry] {
         &self.entries
     }

@@ -156,7 +156,7 @@ pub struct NativeMotionBridge {
     traffic_cycles: usize,
     next_cycles: Vec<CyclePose>,
     colors: Vec<Option<(CityActorId, [f32; 4])>>,
-    seen: Vec<Option<CityActorId>>,
+    seen: std::collections::HashSet<CityActorId>,
     pending: Option<(u64, Receipt, f64)>,
     fault: Option<Error>,
     skipped: Option<Held>,
@@ -167,6 +167,16 @@ pub struct NativeMotionBridge {
     host_transforms: [Option<(Key, presentation::Transform)>; 2],
 }
 impl NativeMotionBridge {
+    /// Same accepted parked picture changes owner synchronously; no solve or
+    /// animation clock is advanced while its first physical publication waits.
+    pub fn parked_picture_room(&self,cars:usize,cycles:usize)->Result<bool,Error>{if self.fault.is_some()||self.pending.is_some()||self.contact_phase.is_some(){return Err(Error::Sequence);}Ok(cars<=self.poses.capacity()-self.poses.len()&&cycles<=self.cycle_poses.capacity()-self.cycle_poses.len())}
+    #[cfg(feature="rapier-physics")]
+    pub fn publish_parked_picture(&mut self,motion:&NativeMotion,id:CityActorId,transform:presentation::Transform)->Result<(),Error>{
+        let v=motion.vehicle(id).ok_or(Error::Ownership)?;if !v.source_parked_origin()||self.poses.iter().any(|p|p.id==id)||self.cycle_poses.iter().any(|p|p.id==id){return Err(Error::Ownership);}let c=&v.car;let mut paint=native_traffic::paint(v.paint()).map_err(Error::Traffic)?;if c.burnt==Some(true){paint[3]=2.;}let height=v.support.height.ok_or(Error::Pose)?;
+        match c.kind(){VehicleKind::FourWheel(_)=>{if !self.parked_picture_room(1,0)?{return Err(Error::Limit);}self.poses.push(Pose{id,class:c.four_wheel().ok_or(Error::Pose)?.class,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,braking:c.braking,angular_velocity:c.w,loose:true,broken:c.damage_state().map_or(0,|d|d.broken()),wheel_picture:native_traffic::WheelPicture::from_car(c),transform});},VehicleKind::TwoWheel(kind)=>{if !self.parked_picture_room(0,1)?{return Err(Error::Limit);}self.cycle_poses.push(CyclePose{id,kind,courier:c.courier,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,angular_velocity:c.w,loose:true,braking:c.braking,transform,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()});}}Ok(())
+    }
+    pub fn parked_handback_picture_ready(&self,motion:&NativeMotion,id:CityActorId)->Result<(),Error>{self.parked_picture_room(0,0)?;motion.parked_handback_ready(id).map_err(Error::Motion)?;if self.cycle_poses[..self.traffic_cycles].iter().any(|p|p.id==id){return Err(Error::Sequence);}Ok(())}
+    pub fn handback_parked_picture(&mut self,motion:&NativeMotion,id:CityActorId)->Result<(),Error>{self.parked_handback_picture_ready(motion,id)?;self.poses.retain(|p|p.id!=id);self.cycle_poses.retain(|p|p.id!=id);Ok(())}
     pub(crate) fn continuation_bytes()->usize{std::mem::size_of::<Option<ContactPhase>>()}
     pub fn pre_snapshot_return(&self,motion:&NativeMotion,epoch:u64,stamp:u64,id:CityActorId)->Result<native_motion::PreSnapshotReturn,Error>{
         if self.fault.is_some()||self.pending.is_some(){return Err(Error::Sequence)}
@@ -177,7 +187,7 @@ impl NativeMotionBridge {
         std::mem::size_of::<Self>() + 1024*(std::mem::size_of::<ExternalBody>()
             +2*std::mem::size_of::<Pose>()+2*std::mem::size_of::<CyclePose>()
             +std::mem::size_of::<Option<(CityActorId,[f32;4])>>()
-            +std::mem::size_of::<Option<CityActorId>>())
+             ) + 2048*(std::mem::size_of::<CityActorId>()+1)+32
     }
     pub fn new(budget: &sop_core::network::GraphBudget) -> Result<Self, Error> {
         let memory=budget.reserve_memory(Self::capacity_bytes()).map_err(Error::Traffic)?;
@@ -188,8 +198,9 @@ impl NativeMotionBridge {
         }
         let mut colors = reserve(1024)?;
         colors.resize(1024, None);
-        let mut seen = reserve(1024)?;
-        seen.resize(1024, None);
+        let mut seen=std::collections::HashSet::new();
+        seen.try_reserve(1024).map_err(|_|Error::Limit)?;
+        if seen.capacity()>2048{return Err(Error::Limit);}
         Ok(Self {
             _memory:memory,
             contact_phase:None,
@@ -1070,7 +1081,7 @@ impl NativeMotionBridge {
                 return Err(Error::Motion(e));
             }
             let mut ready = traffic.presentation_ready(world).map_err(Error::Traffic)?;
-            self.seen.fill(None);
+            self.seen.clear();
             for v in traffic
                 .agents()
                 .iter()
@@ -1078,11 +1089,8 @@ impl NativeMotionBridge {
                 .chain(motion.loose().iter().map(|v| v.vehicle()))
             {
                 let id = v.id();
-                let slot = self.seen.get_mut(id.slot() as usize).ok_or(Error::Limit)?;
-                if slot.is_some() {
-                    return Err(Error::Ownership);
-                }
-                *slot = Some(id);
+                if self.seen.len()==1024{return Err(Error::Limit);}
+                if !self.seen.insert(id){return Err(Error::Ownership);}
             }
             for v in motion.loose() {
                 let vehicle = v.vehicle();
@@ -1125,40 +1133,25 @@ impl NativeMotionBridge {
             traffic.refresh_poses(world).map_err(Error::Traffic)?;
             self.next.clear();
             self.next_cycles.clear();
-            self.seen.fill(None);
+            self.seen.clear();
             for pose in traffic.poses() {
-                let slot = self
-                    .seen
-                    .get_mut(pose.id.slot() as usize)
-                    .ok_or(Error::Limit)?;
-                if slot.is_some() {
-                    return Err(Error::Ownership);
-                }
-                *slot = Some(pose.id);
+                if self.seen.len()==1024{return Err(Error::Limit);}
+                if !self.seen.insert(pose.id){return Err(Error::Ownership);}
             }
             traffic.append_cycle_poses(&mut self.next_cycles).map_err(Error::Traffic)?;
             let traffic_cycles=self.next_cycles.len();
             for pose in &self.next_cycles {
-                let slot = self
-                    .seen
-                    .get_mut(pose.id.slot() as usize)
-                    .ok_or(Error::Limit)?;
-                if slot.is_some() {
-                    return Err(Error::Ownership);
-                }
-                *slot = Some(pose.id);
+                if self.seen.len()==1024{return Err(Error::Limit);}
+                if !self.seen.insert(pose.id){return Err(Error::Ownership);}
             }
-            for v in motion.loose() {
+            for (loose_index,v) in motion.loose().iter().enumerate() {
                 if self.next.len() + self.next_cycles.len() == 1024 {
                     return Err(Error::Limit);
                 }
                 let vehicle = v.vehicle();
                 let id = vehicle.id();
-                let slot = self.seen.get_mut(id.slot() as usize).ok_or(Error::Limit)?;
-                if slot.is_some() {
-                    return Err(Error::Ownership);
-                }
-                *slot = Some(id);
+                if self.seen.len()==1024{return Err(Error::Limit);}
+                if !self.seen.insert(id){return Err(Error::Ownership);}
                 let c = &vehicle.car;
                 let transform = if v.held() {
                     v.retained_transform().ok_or(Error::Pose)?
@@ -1173,7 +1166,7 @@ impl NativeMotionBridge {
                     .ok_or(Error::Pose)?;
                 let cached = self
                     .colors
-                    .get_mut(id.slot() as usize)
+                    .get_mut(loose_index)
                     .ok_or(Error::Limit)?;
                 let color = if let Some((old, color)) = *cached
                     && old == id
@@ -1399,12 +1392,12 @@ impl NativeMotionBridge {
             + (self.cycle_poses.capacity() + self.next_cycles.capacity())
                 * std::mem::size_of::<CyclePose>()
             + self.colors.capacity() * std::mem::size_of::<Option<(CityActorId, [f32; 4])>>()
-            + self.seen.capacity() * std::mem::size_of::<Option<CityActorId>>()
+            + (self.seen.capacity()*8).div_ceil(7).next_power_of_two() * (std::mem::size_of::<CityActorId>()+1)+32
     }
     pub fn status(&self, motion: &NativeMotion) -> serde_json::Value {
         let c = motion.counters();
         serde_json::json!({"profile":"native_known_actors","fault":self.fault.map(|e|format!("{e:?}")).or_else(||motion.fatal().map(|e|format!("{e:?}"))),
-            "loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":self.poses,"cycles":self.loose_cycle_poses(),"cycle_poses":self.loose_cycle_poses(),"skipped_contacts":self.skipped,
+            "motion_cpu_credit":motion.retained_credit_bytes(),"loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":self.poses,"cycles":self.loose_cycle_poses(),"cycle_poses":self.loose_cycle_poses(),"skipped_contacts":self.skipped,
             "events":motion.events().iter().map(|e|serde_json::json!({"a":format!("{:?}",e.a),"b":format!("{:?}",e.b),"detached":e.detached,"detached_source":e.detached_source,"hit":e.contact.hit,"crash":e.crash,"mass":e.mass,"point":e.contact.point,"normal":e.contact.normal,"kinematic_a":e.kinematic_a,"kinematic_b":e.kinematic_b})).collect::<Vec<_>>(),
             "counters":{"queries":c.queries,"candidates":c.candidates,"pairs":c.pairs,"moved":c.moved,"held":c.held,"resumed":c.resumed,
                 "standing_queries":c.standing_queries,"standing_circles":c.standing_circles,"standing_hits":c.standing_hits,"standing_resolved":c.standing_resolved,"standing_work":c.standing_work},

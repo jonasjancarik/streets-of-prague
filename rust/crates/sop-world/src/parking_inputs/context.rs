@@ -14,6 +14,7 @@ pub struct Page<'a> {
     receipt: &'a Receipt,
     ticket: Ticket,
     tree_revision: u64,
+    pristine:Option<&'a super::pristine::Pristine>,
 }
 impl<'a> Page<'a> {
     /// The host must supply its CURRENT cache ticket, not an earlier generation.
@@ -71,6 +72,7 @@ impl<'a> Page<'a> {
             receipt,
             ticket,
             tree_revision: standing.revision(),
+            pristine:None,
         })
     }
     pub fn ticket(self) -> Ticket {
@@ -88,7 +90,9 @@ impl<'a> Page<'a> {
     pub fn navigation(self) -> &'a crate::navigation::Input {
         self.navigation
     }
+    pub fn candidate_epoch(self)->Option<u32>{self.pristine.map(|p|p.epoch())}
     pub fn current(self) -> bool {
+        if let Some(p)=self.pristine{return p.owns(self.world);}
         self.world
             .standing
             .as_ref()
@@ -125,7 +129,7 @@ impl<'a> Page<'a> {
             self.current() && point.into_iter().all(f64::is_finite),
             "parking current solid owner"
         );
-        Ok(self.contains(point) && self.world.blocked(point[0], point[1]))
+        Ok(self.contains(point) && self.pristine.map_or_else(||self.world.blocked(point[0],point[1]),|p|p.blocked(self.world,point[0],point[1])))
     }
     pub fn drive(self) -> &'a [RawStreetEdge] {
         &self.navigation.drive
@@ -147,7 +151,7 @@ impl<'a> Page<'a> {
         let b = self.receipt.bounds();
         let mut work = 0usize;
         for (i, matrix) in standing.instances.matrices.iter().enumerate() {
-            if standing.down(i) {
+            if self.pristine.is_none()&&standing.down(i) {
                 continue;
             }
             let x = f64::from(matrix[12]);
@@ -178,8 +182,8 @@ impl<'a> Page<'a> {
                     }
                     let p = [shape.x + f64::from(k) / 2., shape.y - f64::from(j) / 2.];
                     if self.contains(p)
-                        && !world.parking_base_blocked(p[0], p[1])
-                        && standing.occupancy.contributions(p[0], p[1]) == 1
+                        && !if self.pristine.is_some(){world.parking_pristine_base_blocked(p[0],p[1])}else{world.parking_base_blocked(p[0],p[1])}
+                        && self.pristine.map_or_else(||standing.occupancy.contributions(p[0],p[1]),|fresh|fresh.trunks.contributions(p[0],p[1])) == 1
                     {
                         exposed = true;
                         break 'cells;
@@ -206,6 +210,7 @@ pub struct Home {
     tree_revision: u64,
     shelter_revision: Option<u64>,
     sign_revision:u64,
+    pristine:Option<Box<super::pristine::Pristine>>,
     bytes: usize,
 }
 impl Home {
@@ -247,7 +252,14 @@ impl Home {
             shelter_revision: page.world.shelters.as_ref().map(|s| s.revision()),
             sign_revision:page.world.traffic_sign_revision(),
             bytes,
+            pristine:None,
         })
+    }
+    pub fn pristine_pin_bytes(prepared:&PreparedTile)->Result<usize>{Self::pin_bytes(prepared)?.checked_add(super::pristine::Pristine::BYTES).context("parking pristine pin bytes")}
+    pub fn pin_pristine(index:&Arc<MapIndex>,epoch:u32,ticket:Ticket,prepared:&PreparedTile,available:usize)->Result<Self>{
+        let bytes=Self::pristine_pin_bytes(prepared)?;ensure!(available>=bytes,"parking prepaid complete pristine candidate pin");
+        let mut home=Self::pin(index,ticket,prepared,available)?;
+        home.pristine=Some(Box::new(super::pristine::Pristine::prepare(&home.world,epoch,super::pristine::Pristine::BYTES)?));home.bytes=bytes;Ok(home)
     }
     pub fn bytes(&self) -> usize {
         self.bytes
@@ -260,12 +272,12 @@ impl Home {
             ticket: self.ticket,
             source_digest: self.source_digest,
             tree_revision: self.tree_revision,
+            pristine:self.pristine.as_deref(),
         }
     }
     pub fn current(&self) -> bool {
         self.page().current()
-            && self.shelter_revision == self.world.shelters.as_ref().map(|s| s.revision())
-            && self.sign_revision==self.world.traffic_sign_revision()
+            && (self.pristine.is_some()||(self.shelter_revision == self.world.shelters.as_ref().map(|s| s.revision())&&self.sign_revision==self.world.traffic_sign_revision()))
     }
     pub fn matches(&self, index: &Arc<MapIndex>, ticket: Ticket, prepared: &PreparedTile) -> bool {
         self.current()
@@ -284,6 +296,8 @@ impl Home {
 /// The host retains its actual accepted support tickets until actor handoff.
 /// Later tree/shelter changes do not regenerate already-created parked cars.
 pub struct Stamp {
+    map:std::sync::Weak<MapIndex>,
+    json_sha256:[u8;32],
     ticket: Ticket,
     source_digest: [u8; 32],
     world: std::sync::Weak<crate::bounded::World>,
@@ -291,11 +305,14 @@ pub struct Stamp {
     tree_revision: u64,
     shelter_revision: Option<u64>,
     sign_revision:u64,
+    candidate_epoch:Option<u32>,
 }
 impl Home {
     pub fn stamp(&self) -> Result<Stamp> {
         ensure!(self.current(), "parking current accepted source stamp");
         Ok(Stamp {
+            map:Arc::downgrade(&self.world.index),
+            json_sha256:self.receipt.json_sha256(),
             ticket: self.ticket,
             source_digest: self.source_digest,
             world: Arc::downgrade(&self.world),
@@ -303,10 +320,23 @@ impl Home {
             tree_revision: self.tree_revision,
             shelter_revision: self.shelter_revision,
             sign_revision:self.sign_revision,
+            candidate_epoch:self.pristine.as_ref().map(|p|p.epoch()),
         })
     }
 }
 impl Stamp {
+    /// A real SAME-cache replacement plus identical authenticated Source input,
+    /// never a bare generation retarget. No parked constructor/ID is repeated.
+    pub fn follow_published(&mut self,index:&Arc<MapIndex>,cache:&crate::streaming::Cache<PreparedTile>,replacement:&crate::streaming::Replacement)->Result<bool>{
+        if self.ticket==replacement.next(){return Ok(true);}
+        if self.ticket!=replacement.old(){return Ok(false);}
+        ensure!(cache.replacement_published(replacement)&&self.map.ptr_eq(&Arc::downgrade(index)),"parking actual same-cache/map source replacement");
+        let prepared=cache.resident(replacement.next().tile).filter(|r|r.ticket==replacement.next()).and_then(|r|r.payload.as_ref()).context("parking replacement current payload")?;
+        let page=Page::from_prepared(index,replacement.next(),prepared)?;
+        ensure!(page.source_digest==self.source_digest&&page.receipt.json_sha256()==self.json_sha256,"parking replacement changed actual Source recipe");
+        self.ticket=replacement.next();self.world=Arc::downgrade(page.world);self.receipt=Arc::downgrade(&page.receipt.0);
+        self.tree_revision=page.tree_revision;self.shelter_revision=page.world.shelters.as_ref().map(|s|s.revision());self.sign_revision=page.world.traffic_sign_revision();Ok(true)
+    }
     pub fn ticket(&self) -> Ticket {
         self.ticket
     }
@@ -327,12 +357,11 @@ impl Stamp {
     }
     pub fn matches(&self, index: &Arc<MapIndex>, ticket: Ticket, prepared: &PreparedTile) -> bool {
         self.owns_payload(index, ticket, prepared)
-            && prepared
+            && (self.candidate_epoch.is_some()||(prepared
                 .world
                 .standing
                 .as_ref()
                 .is_some_and(|s| s.revision() == self.tree_revision)
-            && prepared.world.shelters.as_ref().map(|s| s.revision()) == self.shelter_revision
-            && prepared.world.traffic_sign_revision()==self.sign_revision
+            && prepared.world.shelters.as_ref().map(|s| s.revision()) == self.shelter_revision&&prepared.world.traffic_sign_revision()==self.sign_revision))
     }
 }

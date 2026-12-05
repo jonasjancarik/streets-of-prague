@@ -245,7 +245,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         self.core.prepare_spawn_at_with_work_limit(
@@ -526,7 +526,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground: world,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         self.core.update(

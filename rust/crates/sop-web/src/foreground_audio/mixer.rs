@@ -4,4 +4,4 @@
 //! The device-bound mixer graph itself is not compiled in the browser.
 #[path = "../../../sop-native/src/audio/mixer/queue.rs"]
 mod queue;
-pub(super) use queue::Queue;
+pub(crate) use queue::Queue;

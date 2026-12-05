@@ -86,8 +86,7 @@ impl NativeMotion {
         }
         if self
             .indices
-            .get(id.slot() as usize)
-            .is_none_or(Option::is_some)
+            .contains_key(&id)
             || self.active.contains(&id)
             || self.loose.iter().any(|v| v.vehicle.id() == id)
         {

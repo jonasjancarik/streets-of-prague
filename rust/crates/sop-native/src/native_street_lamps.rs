@@ -17,79 +17,70 @@ use std::{
 mod posts;
 pub const MAX_NEAR: usize = 5600;
 const MAX_WORK: u64 = 20_000_000;
-pub struct Loaded {
+/// Immutable Source placement inputs, shared with the visual kit when present.
+/// Preparing this owner never decodes models or creates a GPU resource.
+pub struct Placement {
     pub survey: Source,
     pub lit: Option<sop_world::street_lamps::lit::Index>,
     pub lit_error: Option<String>,
     pub survey_lit_peak_bytes: usize,
+}
+impl Placement {
+    pub fn decode(encoded:Vec<u8>,lit:Result<Option<Vec<u8>>,String>,index:Arc<MapIndex>)->Result<Self>{
+        ensure!(encoded.len()<=sop_world::street_lamps::MAX_ENCODED,"lamp encoded input cap");
+        let budget = sop_core::network::GraphBudget::new(sop_core::network::GraphLimits {
+            bytes: 16 * 1024 * 1024,
+            ..Default::default()
+        });
+        let survey = if index.is_source_anywhere()&&encoded.is_empty(){Source::source_anywhere_absent(&index,&budget)?}else{Source::decode(&index, &encoded, &budget)?};
+        let survey_peak = survey.preparation_bytes() + encoded.capacity() - encoded.len()
+            + lit
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .map_or(0, Vec::capacity);
+        ensure!(
+            survey_peak <= 16 * 1024 * 1024,
+            "lamp survey decode with waiting lit input"
+        );
+        drop(encoded);
+        let (lit, lit_error) = match lit.and_then(|b| {
+            b.map(|b| sop_world::street_lamps::lit::Index::decode(&index, b, &budget))
+                .transpose()
+                .map_err(|e| format!("{e:#}"))
+        }) {
+            Ok(lit) => (lit, None),
+            Err(e) => (None, Some(e)),
+        };
+        if let Some(lit) = &lit {
+            ensure!(
+                survey.retained_bytes() + lit.preparation_bytes() <= 16 * 1024 * 1024,
+                "lamp same-budget full survey/lit decode overlap"
+            );
+        }
+        let survey_lit_peak_bytes = survey_peak
+            .max(survey.retained_bytes() + lit.as_ref().map_or(0, |l| l.preparation_bytes()));
+        Ok(Self{survey,lit,lit_error,survey_lit_peak_bytes})
+    }
+    pub fn retained_bytes(&self)->usize{size_of::<Self>()+32+self.survey.retained_bytes()+self.lit.as_ref().map_or(0,|l|l.retained_bytes())+self.lit_error.as_ref().map_or(0,String::capacity)}
+}
+pub struct Loaded {
+    pub placement:Arc<Placement>,
     pub models: Arc<Prepared>,
     pub banners:Arc<sop_world::models::lamp_banners::Prepared>,
 }
+impl std::ops::Deref for Loaded {type Target=Placement;fn deref(&self)->&Placement{&self.placement}}
 impl Loaded {
-    pub async fn prepare(
-        encoded: Vec<u8>,
-        lit: Result<Option<Vec<u8>>, String>,
-        index: Arc<MapIndex>,
-    ) -> Result<Arc<Self>> {
-        ensure!(
-            encoded.len() <= sop_world::street_lamps::MAX_ENCODED,
-            "lamp encoded input cap"
-        );
-        tokio::task::spawn_blocking(move || {
-            let budget = sop_core::network::GraphBudget::new(sop_core::network::GraphLimits {
-                bytes: 16 * 1024 * 1024,
-                ..Default::default()
-            });
-            let survey = if index.is_source_anywhere()&&encoded.is_empty(){Source::source_anywhere_absent(&index,&budget)?}else{Source::decode(&index, &encoded, &budget)?};
-            let survey_peak = survey.preparation_bytes() + encoded.capacity() - encoded.len()
-                + lit
-                    .as_ref()
-                    .ok()
-                    .and_then(Option::as_ref)
-                    .map_or(0, Vec::capacity);
-            ensure!(
-                survey_peak <= 16 * 1024 * 1024,
-                "lamp survey decode with waiting lit input"
-            );
-            drop(encoded);
-            let (lit, lit_error) = match lit.and_then(|b| {
-                b.map(|b| sop_world::street_lamps::lit::Index::decode(&index, b, &budget))
-                    .transpose()
-                    .map_err(|e| format!("{e:#}"))
-            }) {
-                Ok(lit) => (lit, None),
-                Err(e) => (None, Some(e)),
-            };
-            if let Some(lit) = &lit {
-                ensure!(
-                    survey.retained_bytes() + lit.preparation_bytes() <= 16 * 1024 * 1024,
-                    "lamp same-budget full survey/lit decode overlap"
-                );
-            }
-            let survey_lit_peak_bytes = survey_peak
-                .max(survey.retained_bytes() + lit.as_ref().map_or(0, |l| l.preparation_bytes()));
+    pub async fn prepare(encoded:Vec<u8>,lit:Result<Option<Vec<u8>>,String>,index:Arc<MapIndex>)->Result<Arc<Self>>{
+        tokio::task::spawn_blocking(move||{
+            let placement=Arc::new(Placement::decode(encoded,lit,index)?);
             let models=Arc::new(Prepared::prepare()?);
             ensure!(models.retained_bytes()+sop_world::models::lamp_banners::Prepared::preparation_bytes()<=8*1024*1024,"whole lamp/banner model assets cold envelope");
             let banners=Arc::new(sop_world::models::lamp_banners::Prepared::prepare()?);
-            Ok(Arc::new(Self {
-                survey,
-                lit,
-                lit_error,
-                survey_lit_peak_bytes,
-                models,banners,
-            }))
-        })
-        .await?
+            Ok(Arc::new(Self{placement,models,banners}))
+        }).await?
     }
-    pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>()
-            + 32
-            + self.survey.retained_bytes()
-            + self.models.retained_bytes()
-            + self.banners.retained_bytes()
-            + self.lit.as_ref().map_or(0, |l| l.retained_bytes())
-            + self.lit_error.as_ref().map_or(0, String::capacity)
-    }
+    pub fn retained_bytes(&self)->usize{size_of::<Self>()+32+self.placement.retained_bytes()+self.models.retained_bytes()+self.banners.retained_bytes()}
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Actor {
@@ -257,6 +248,7 @@ pub struct State {
     pub input: Option<Input>,
     pub status: Status,
     pub error: Option<String>,
+    parking_memory:Option<sop_world::streaming::TemporaryCpu>,
     #[cfg(feature="rapier-physics")]
     post_down:[Option<crate::native_lamp_post_source::Origin>;32],
 }
@@ -366,6 +358,7 @@ impl State {
             input: None,
             status: Status::default(),
             error: None,
+            parking_memory:None,
             #[cfg(feature="rapier-physics")] post_down:[None;32],
         })
     }
@@ -404,6 +397,7 @@ impl State {
             input: None,
             status: Status::default(),
             error: None,
+            parking_memory:None,
             #[cfg(feature="rapier-physics")] post_down:[None;32],
         };
         s.status.cpu_bytes = 64
@@ -465,6 +459,46 @@ impl State {
             }
         }
         out
+    }
+    /// Standing Source poles, including the actual generated ownership cohort;
+    /// never the camera-near or capped rendered models. No draw/physics owner
+    /// is created here, and existing full-origin knockdown masks remain valid.
+    /// Immutable original placement recipes, not live post/down ownership.
+    /// A typed parking candidate supplies its own epoch and authentic World.
+    /// Same generated placement implementation as visual lamps, without any
+    /// model/GPU requirement. Empty-profile storage is paid before allocation.
+    pub(crate) fn prepare_parking_recipes<'a>(&mut self,source:&Placement,env:&impl Environment,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,worlds:impl Iterator<Item=&'a Arc<sop_world::bounded::World>>)->Result<bool>{
+        ensure!(source.lit_error.is_none(),"parking genuine lamp placement input failed");
+        if !self.generated.allocated(){
+            let bytes=crate::native_generated_lamps::State::preparation_bytes()+64*size_of::<Weak<sop_world::bounded::World>>()+size_of::<sop_world::streaming::TemporaryCpu>();
+            let Some(memory)=cache.reserve_temporary_cpu(bytes)else{return Ok(false);};
+            let generated=crate::native_generated_lamps::State::new()?;
+            let owners=reserve(64)?;
+            self.generated=generated;self.owners=owners;self.parking_memory=Some(memory);
+        }
+        self.sync_owners(Some(worlds))?;
+        self.generated.sync(&source.survey,source.lit.as_ref(),&self.owners,env)?;Ok(true)
+    }
+    pub(crate) fn parking_live_epoch(&mut self,epoch:u32){self.origin.epoch=Some(epoch);}
+    pub(crate) fn parking_recipe_count_bound(&self,source:&Placement)->usize{source.survey.rows().len()+self.generated.parking_recipe_count_bound()}
+    pub(crate) fn parking_recipe_ready(&self,source:&Placement,world:&Arc<sop_world::bounded::World>)->bool{
+        source.survey.owns(&world.index)&&source.lit_error.is_none()&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world)))
+    }
+    pub(crate) fn visit_pristine_parking_posts(&self,source:&Placement,world:&Arc<sop_world::bounded::World>,mut visit:impl FnMut(sop_world::parking_inputs::producer::Post))->Result<()>{
+        ensure!(self.parking_recipe_ready(source,world),"parking immutable lamp placement recipe preparing");
+        let b=world.bounds;let bounds=[b[0]-10.,b[1]-10.,b[2]+10.,b[3]+10.];
+        let mut add=|r:Row|{if [0,2,3].contains(&r.kind)&&r.point[0]>=bounds[0]&&r.point[0]<=bounds[2]&&r.point[1]>=bounds[1]&&r.point[1]<=bounds[3]{visit(sop_world::parking_inputs::producer::Post{point:r.point,radius:0.15});}};
+        for &row in source.survey.rows(){add(row);}self.generated.parking_posts(bounds,add);Ok(())
+    }
+    pub(crate) fn visit_parking_posts(&self,source:&Placement,epoch:u32,world:&Arc<sop_world::bounded::World>,mut visit:impl FnMut(sop_world::parking_inputs::producer::Post))->Result<()> {
+        ensure!(self.origin.epoch==Some(epoch)&&source.survey.owns(&world.index)&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world))),"parking actual lamp map/epoch/World owner");
+        ensure!(source.lit_error.is_none(),"parking actual generated lamp source unavailable");
+        let b=world.bounds;let bounds=[b[0]-10.,b[1]-10.,b[2]+10.,b[3]+10.];
+        let mut add=|r:Row|{if ![0,2,3].contains(&r.kind)||r.point[0]<bounds[0]||r.point[0]>bounds[2]||r.point[1]<bounds[1]||r.point[1]>bounds[3]{return;}
+            #[cfg(feature="rapier-physics")] if self.post_is_down(r){return;}
+            visit(sop_world::parking_inputs::producer::Post{point:r.point,radius:0.15});
+        };
+        for &row in source.survey.rows(){add(row);}self.generated.parking_posts(bounds,add);Ok(())
     }
     pub fn generated_samples(&self) -> Vec<serde_json::Value> {
         let point = self.view.map_or([0.; 2], |v| v.point);
@@ -940,6 +974,10 @@ impl State{
  pub(crate) fn pool_sources<'a>(&'a self,source:&'a Prepared)->Result<impl Iterator<Item=(Row,bool,&'a Pool)>+'a>{
   ensure!(self.pool_placed(source).count()==self.pools.len(),"Source placed/pool exact order and complete count");
   Ok(self.pool_placed(source).zip(&self.pools).map(|(p,pool)|(p.row,p.high,pool)))
+ }
+ pub(crate) fn light_fx_lamps<'a>(&'a self,source:&'a Prepared)->Result<impl Iterator<Item=sop_render::light_fx::Lamp>+'a>{
+  ensure!(self.pool_placed(source).count()==self.pools.len(),"Source LightFx placed/pool exact order");
+  Ok(self.pool_placed(source).zip(&self.pools).filter_map(move |(p,pool)|{let k=source.metadata().kinds[p.row.kind as usize];(k.head>=3.).then_some(sop_render::light_fx::Lamp{at:[p.row.point[0],p.row.point[1],p.z],head:k.head,colour:pool.colour[..3].try_into().unwrap(),row:p.row.id})}))
  }
  pub(crate) fn close_candidates<'a>(&'a self,source:&'a Prepared)->Result<impl Iterator<Item=sop_render::lamp_shadows::close::Candidate>+'a>{
   Ok(self.pool_sources(source)?.enumerate().filter_map(move |(ordinal,(row,high,pool))|{

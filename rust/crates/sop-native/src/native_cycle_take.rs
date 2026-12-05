@@ -455,7 +455,7 @@ mod tests {
             game.refresh_support(&world);
             let mut player = NativePlayerVehicle::default();
             player.prepare_original(&mut game, &world).unwrap();
-            let mut motion = NativeMotion::new(Default::default()).unwrap();
+            let mut motion = NativeMotion::with_graph(Default::default(), drive.budget()).unwrap();
             let mut crowd = NativeCrowd::new_with_capacity(&walk, ids.clone(), 0, 8).unwrap();
             let mut contacts = NativeCycleContacts::new(drive.budget()).unwrap();
             let mut state = State::default();

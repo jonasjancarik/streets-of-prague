@@ -50,7 +50,7 @@ fn actual_retired_original_has_only_a_hidden_genuine_frame_without_remote_ground
     let mut game=Game::default();game.car=Car::new(0.,0.,0.);game.refresh_support(&Flat);
     let mut owner=NativePlayerVehicle::default();owner.prepare_original(&mut game,&Flat).unwrap();
     game.driving=true;let mut kept=owner.keep_if_driving(5,&game).unwrap();game.driving=false;
-    let mut motion=native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut motion=native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let proof=owner.retire_kept(5,&game,&mut motion,&mut kept).unwrap();assert!(matches!(proof,native_player_vehicle::Retired::Original(_)));
     game.walker.x=100.;game.walker.y=0.;game.walker_support.track(&FootWorld,100.,0.);
     let context=BodyContext::from_owner(&game,&owner,None,None).unwrap();
@@ -147,7 +147,7 @@ fn actual_restored_body_for_class(class: sop_core::vehicle::FourWheelClass) {
     let hatch = sop_core::presentation::car_transform(&game.car, &game.car_support, &Flat).unwrap();
     let mut owner = NativePlayerVehicle::default();
     owner.prepare_original(&mut game, &Flat).unwrap();
-    let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let transfer = motion.reserve_control_return(vehicle).unwrap();
     owner
         .adopt_restored_four_wheel(
@@ -290,7 +290,7 @@ fn genuine_controlled_lease_keeps_self_pose_look_and_held_hatch_separate_without
     game.walker.x = 10000.;
     let hatch = sop_core::presentation::car_transform(&game.car, &game.car_support, &Flat).unwrap();
     let mut owner = NativePlayerVehicle::default();
-    let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let transfer = motion.reserve_control_return(vehicle).unwrap();
     owner.take_control(&mut game, transfer, &motion).unwrap();
     game.car.advance_cycle_rider(1. / 60., true).unwrap();

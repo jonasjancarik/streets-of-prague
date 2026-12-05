@@ -55,7 +55,9 @@ impl App {
         );
         let level = self.options.lamp_shadows.unwrap_or(self.graphics_settings.inputs().cars);
         state.begin(self.scene_epoch, &mvp.world.index, level)?;
-        let active = level > 0 && self.lighting_state.is_some_and(|s| s.dark > 0.005);
+        // The accepted Source car grid also owns beam reach/glint eligibility.
+        // Shadow level zero disables picks/maps, not those genuine inputs.
+        let active = self.lighting_state.is_some_and(|s| s.dark > 0.005);
         if active {
             let mut failure = None;
             self.street_lamps

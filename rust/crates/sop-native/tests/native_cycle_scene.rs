@@ -198,8 +198,7 @@ fn startup_omission_restores_actual_cycle_without_retired_pose_or_original_queri
     let candidate = native_cycle_scene::prepare_with_original(
         resumed, game, progress(), foot,
         Inputs { mvp: &r.mvp, cycles: &r.cycles, ground: r.mvp.world.as_ref(), original_ground: &Absent, ready: ready() },
-        &budget, &ids, owner,
-    ).unwrap();
+        &budget, &ids, owner, native_motion::MotionStorage::graph(&sop_core::network::GraphBudget::new(Default::default()),Default::default()).unwrap()).unwrap();
     assert!(candidate.player.original_omitted());
     assert!(candidate.original_transform.is_none());
     assert!(candidate.player.body(&candidate.prepared.game, native_motion::Key::Foreground).is_none());

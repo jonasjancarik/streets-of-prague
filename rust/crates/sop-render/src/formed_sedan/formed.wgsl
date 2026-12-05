@@ -40,26 +40,26 @@ fn view_normal(n:vec3<f32>)->vec3<f32>{
 }
 struct Out{
  @builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,
- @location(2) color:vec3<f32>,@location(3) plate:vec2<f32>,@location(4) lit:f32,
- @location(5) finish:f32,@location(6) dial:vec3<f32>,@location(7) engine:f32,
- @location(8) local_y:f32,@location(9) geometry_normal:vec3<f32>,@location(10) @interpolate(flat) glass_hidden:u32,@location(11) depth:f32,
+ @location(2) color:vec3<f32>,@location(3) plate:vec2<f32>,@location(4) surface:vec4<f32>, // lit, finish, engine, local_y; same smooth interpolation
+ @location(6) dial:vec3<f32>,
+ @location(9) geometry_normal:vec3<f32>,@location(10) @interpolate(flat) glass_hidden:u32,@location(11) depth:f32,
  @location(12) coat:f32,@location(13) @interpolate(flat) car_area:u32,@location(14) wear_local:vec3<f32>,@location(15) wear_original:vec3<f32>,
 };
 @vertex fn vs_main(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(5) hinge:vec3<f32>,@location(6) painted:f32,@builtin(instance_index) index:u32)->Out{
  let car=cars[index];var o:Out;var p=position;var n=normal;
  if hinge.z>=0. {n=dent_normal(p,n,index);p+=dent_move(p,index);}
  let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);
- o.color=color*mix(vec3(1.),car.paint.rgb,own-2.*lamp);o.lit=0.;
- if(lamp>.5){let flags=u32(car.paint.w);let tail=f32((flags/32u)%4u);o.lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if((flags/u32(exp2(lamp-1.)))%2u>0u){o.lit=-1.;}}
+ o.color=color*mix(vec3(1.),car.paint.rgb,own-2.*lamp);o.surface.x=0.;
+ if(lamp>.5){let flags=u32(car.paint.w);let tail=f32((flags/32u)%4u);o.surface.x=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if((flags/u32(exp2(lamp-1.)))%2u>0u){o.surface.x=-1.;}}
  let brightness=dot(color,vec3(.3,.59,.11));o.glass_hidden=u32(car.controls.w);
  // car.ts vWheelCoat (trim, wheels, hinge 12+) and the kind of area (paint.w).
  let glazed=brightness<.04&&color.b>color.r*1.25;o.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness)),own==0.&&!glazed);
  if(hinge.z<0.){o.coat=mix(.045,.45,smoothstep(.045,.24,brightness));}if(hinge.z>11.5){o.coat=.065;}
  o.car_area=(u32(car.paint.w)/256u)%8u;
- o.finish=round(fract(painted)*16.);o.plate=vec2(-1.);o.dial=hinge;o.engine=length(car.roll.xy*select(1.,car.controls.y,car.controls.x>.5));o.local_y=position.y;
+ o.surface.y=round(fract(painted)*16.);o.plate=vec2(-1.);o.dial=hinge;o.surface.z=length(car.roll.xy*select(1.,car.controls.y,car.controls.x>.5));o.surface.w=position.y;
  if(hinge.z>4.5&&hinge.z<11.5){let slot=hinge.z-5.;let digit=select(f32(u32(floor(abs(car.roll.w)/pow(10.,clamp(6.-slot,0.,5.))))%10u),10.,slot==1.);o.plate=vec2((digit+.02+.96*hinge.x)/16.,.02+.96*hinge.y);}
  if(hinge.z<0.){
-  o.finish=select(4.,2.,brightness>.068);
+  o.surface.y=select(4.,2.,brightness>.068);
   let axle=vec3(hinge.x,-hinge.z-select(0.,2.,hinge.z< -1.),hinge.y);
   n=dent_normal(axle,n,index);p=axle+dent_wheel(axle,index)+wheel(p-axle,hinge,car.roll);n=wheel(n,hinge,car.roll);
   if(hinge.z> -1.){p.y=max(0.,p.y-(1.-smoothstep(0.,.045,p.y))*.010);}
@@ -98,21 +98,21 @@ fn shade(i:Out,front:bool,glass:bool)->vec4<f32>{
  if(i.plate.x>=0.){c*=textureSampleGrad(registration,registration_sampler,plateuv,px,py).rgb;}
  if(!glass&&i.dial.z>13.5&&i.dial.z<15.5){
   var art=textureSampleGrad(instruments,instruments_sampler,i.dial.xy,dx,dy).rgb;
-  if(i.dial.z<14.5){let p=vec2(i.dial.x*512.-256.,(1.-i.dial.y)*256.-78.);let angle=(clamp(i.engine-2.,0.,1.)*268.+136.)*(3.141592654/180.);let d=vec2(cos(angle),sin(angle));let needle=1.-smoothstep(.7,2.,length(p-d*clamp(dot(p,d),3.,51.)));art=mix(art,vec3(.71,.16,.063),needle);}else{art=mix(vec3(.014,.021,.025),art,step(1.5,i.engine));}
+  if(i.dial.z<14.5){let p=vec2(i.dial.x*512.-256.,(1.-i.dial.y)*256.-78.);let angle=(clamp(i.surface.z-2.,0.,1.)*268.+136.)*(3.141592654/180.);let d=vec2(cos(angle),sin(angle));let needle=1.-smoothstep(.7,2.,length(p-d*clamp(dot(p,d),3.,51.)));art=mix(art,vec3(.71,.16,.063),needle);}else{art=mix(vec3(.014,.021,.025),art,step(1.5,i.surface.z));}
   c*=art;
  }else if(!glass&&i.dial.z>15.5&&i.dial.z<16.5){c*=textureSampleGrad(upholstery,upholstery_sampler,i.dial.xy,dx,dy).r*1.32+.35;}
- if(i.lit<-.5){c=vec3(.05,.05,.055);}
+ if(i.surface.x<-.5){c=vec3(.05,.05,.055);}
  let snow=smoothstep(.75,.95,n.y)*smoothstep(.1,.6,weather.y)*.6;c=mix(c,vec3(.8,.82,.86),snow);
  c*=mix(1.,.85,weather.x*smoothstep(.35,.9,n.y));
  c=source_car_wear(c,i.wear_local,i.world,i.wear_original,1.);
  // carCoat before the glass/paint branch (uniform control flow for its mips).
- let code=round(i.finish);
+ let code=round(i.surface.y);
  let finish=select(select(select(select(i.coat,.085,code==6.),.065,code==4.),.018,code==3.),1.,glass);
  let lamp=source_lamp_light(i.world,n,false);
  let mirrored=finish*car_coat(c,n,v,lamp,f32(i.car_area));
  var lit:vec3<f32>;var alpha=1.;
- if(glass){lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud_at(i.world),1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud_at(i.world));let code=round(i.finish);let cover=step(7.5,code);let rear=select(0.,.18,code==7.);let grazing=pow(1.-abs(dot(n,v)),3.);alpha=mix(.39+smoothstep(1.22,1.41,i.local_y)*.15+rear,.085,cover)+grazing*mix(.32,.26,cover);}else{lit=physical(c,n,v,i.world,round(i.finish),geometry_rough);}
- lit+=i.color*max(i.lit,0.)*1.6+mirrored+c*lamp;return formed_fog(vec4(lit,alpha),i.depth);
+ if(glass){lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud_at(i.world),1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud_at(i.world));let code=round(i.surface.y);let cover=step(7.5,code);let rear=select(0.,.18,code==7.);let grazing=pow(1.-abs(dot(n,v)),3.);alpha=mix(.39+smoothstep(1.22,1.41,i.surface.w)*.15+rear,.085,cover)+grazing*mix(.32,.26,cover);}else{lit=physical(c,n,v,i.world,round(i.surface.y),geometry_rough);}
+ lit+=i.color*max(i.surface.x,0.)*1.6+mirrored+c*lamp;return formed_fog(vec4(lit,alpha),i.depth);
 }
 @fragment fn fs_opaque(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return shade(i,front,false);}
 @fragment fn fs_glazing(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let color=shade(i,front,true);if(i.glass_hidden!=0u){discard;}return color;}

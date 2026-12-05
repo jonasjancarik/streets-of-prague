@@ -242,6 +242,7 @@ impl Burn{
     }
 }
 impl BurnIdentity{
+    pub(crate) fn rebind(mut self,car:&crate::driving::Car,old:u32,next:u32,key:Key)->Result<Self,NetworkError>{if !self.matches(car,old,key)||old.checked_add(1)!=Some(next){return Err(NetworkError::Invalid("stopped Source burn owner"));}self.epoch=next;Ok(self)}
     pub(crate) fn owner(self,car:&crate::driving::Car)->Option<(u32,Key)>{self.matches(car,self.epoch,self.key).then_some((self.epoch,self.key))}
     pub(crate) fn matches(self,car:&crate::driving::Car,epoch:u32,key:Key)->bool{
         self.epoch==epoch&&self.key==key&&car.burnt==Some(true)&&shape(car)==Some(self.shape)

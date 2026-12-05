@@ -519,7 +519,9 @@ impl Prepared {
     }
     pub fn shared_runtime_bytes(&self)->usize{self.panes.first().map_or(0,|p|p.runtime.retained_bytes())}
     pub fn bind_scene(&self,world:&World,epoch:u64)->Result<()>{ensure!(self.owns(world),"Source shelter Scene World");if let Some(p)=self.panes.first(){p.runtime.bind_scene(&world.index,epoch)?;}Ok(())}
-    pub fn overlay_cell(&self, base: u8, x: f64, y: f64, level: i32) -> u8 {
+    pub fn pristine_overlay_cell(&self,base:u8,x:f64,y:f64,level:i32)->u8{self.overlay_cell_mode(base,x,y,level,true)}
+    pub fn overlay_cell(&self,base:u8,x:f64,y:f64,level:i32)->u8{self.overlay_cell_mode(base,x,y,level,false)}
+    fn overlay_cell_mode(&self, base: u8, x: f64, y: f64, level: i32,pristine:bool) -> u8 {
         if base == 255 || level != 0 {
             return base;
         }
@@ -533,7 +535,7 @@ impl Prepared {
             .take_while(|p| p.0 == i as u32)
             .any(|p| {
                 let c = self.cells[p.1 as usize];
-                c.owned && (c.permanent || !self.panes[c.pane as usize].broken())
+                c.owned && (c.permanent || pristine || !self.panes[c.pane as usize].broken())
             })
         {
             255

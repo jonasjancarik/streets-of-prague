@@ -138,6 +138,7 @@ pub(crate) struct Lease {
     references: usize,
 }
 impl Lease {
+    pub(crate) fn budget(&self)->&GraphBudget{&self.budget}
     pub(crate) fn retain_owned(&mut self, points: usize, bytes: usize) -> Result<(), NetworkError> {
         if points > self.points || bytes > self.bytes {
             return Err(NetworkError::Limit("owned routing output"));

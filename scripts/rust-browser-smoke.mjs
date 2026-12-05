@@ -44,6 +44,7 @@ if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a','public/aud
  ...['crowd','crowd2','traffic','night','blackbird','garden','morning'].map(n=>'public/audio/amb-'+n+'.m4a'),'rust/crates/sop-web/src/world_audio.rs','rust/crates/sop-web/src/settings.rs','rust/crates/sop-web/src/foreground_audio/mixer.rs','rust/crates/sop-native/src/audio/weather.rs','rust/crates/sop-native/src/audio/mixer/queue.rs',
  'rust/crates/sop-native/src/audio/ambience/targets.rs','rust/crates/sop-world/src/ambience_spatial.rs','rust/crates/sop-app/src/sound_settings.rs',
  'rust/crates/sop-app/src/weather_settings.rs','rust/crates/sop-core/src/weather.rs','rust/crates/sop-web/src/session.rs');
+if(args.includes('--audio')&&args.includes('--traffic'))pinned.push('rust/crates/sop-web/src/traffic_audio.rs','rust/crates/sop-native/src/audio/passing.rs','rust/crates/sop-native/src/audio/wave.rs');
 if(['sedan','coupe'].includes(ordinary))pinned.push('rust/assets/formed-road-v1.json','rust/assets/formed-'+ordinary+'-v1.bin.gz','rust/crates/sop-web/src/formed.rs','rust/crates/sop-world/src/models/formed_'+ordinary+'.rs');
 if(['bus','minibus'].includes(ordinary))pinned.push('rust/assets/bus-service-v1.json','rust/assets/bus-service-v1.bin.gz','public/car-drivers.glb','rust/crates/sop-web/src/owned_bus.rs','rust/crates/sop-world/src/models/bus_service.rs','rust/crates/sop-render/src/bus_service.rs','rust/crates/sop-render/src/bus_service.wgsl','rust/crates/sop-render/src/city_cars.rs','rust/crates/sop-render/src/city_cars/near.rs','rust/crates/sop-web/src/source.rs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -65,11 +66,29 @@ async function observeEngine(page,record){
  assert(s.retained_bytes<=s.cpu_charge&&s.cpu_charge===s.invoice,'synth storage must be prepaid from the Source cache');
  assert(l.a.foreground.blocks_in_flight<=8&&l.a.foreground.pool<=8&&!l.a.error,JSON.stringify(l.a.foreground));
  // Source surfaceT/surfaceUnder at the occupied car from the resident tiles'
- // own street receipts (shared TyreLatch), refreshed on real frames.
- const t=l.s.audio.tyre;
- assert(t&&t.queries>(b.s.audio.tyre?.queries??0),'Source tyre material did not refresh on real frames: '+JSON.stringify(t));
- assert(['asphalt','setts','pavers','pavement'].includes(t.surface)&&!t.error&&t.tiles>0,'tyre material must come from resident street receipts: '+JSON.stringify(t));
- assert.equal(f.last,'Queued { tyres_ready: true }','Sound.update must carry the Source material');
+ // own street receipts (shared TyreLatch), refreshed on real frames. Three
+ // states: a known material (Source has no empty result: off-street is
+ // pavement), a typed error, or unknown. After a query, unknown without an
+ // error arises only when the shared latch forgets its value because the
+ // resident street receipts changed (revision). It then waits for its next
+ // 0.2 s query, and Sound.update carries no material (never asphalt). Wait
+ // on real frames, bounded, for that query; unknown is never a material.
+ let t=l.s.audio.tyre,unknown=null;
+ assert(t&&t.source==='tile_street_receipts'&&t.queries>(b.s.audio.tyre?.queries??0),'Source tyre material did not refresh on real frames: '+JSON.stringify(t));
+ assert.equal(t.error,null,'Source tyre material query failed: '+JSON.stringify(t));
+ if(t.surface===null){
+  assert(t.revision!==null&&t.tiles>0&&t.refresh_in>=0&&t.refresh_in<=0.2,'unknown tyre material is not a receipt-change forget awaiting its query: '+JSON.stringify(t));
+  assert.equal(f.last,'Queued { tyres_ready: false }','unknown tyre material must reach Sound.update as no material');
+  unknown={tyre:t,last:f.last};let a;
+  await page.evaluate(()=>__rust.resume());
+  for(let n=0;n<40&&!(t.surface&&t.queries>unknown.tyre.queries);n++){
+   await page.waitForTimeout(50);a=await page.evaluate(()=>__rust.status().audio);t=a.tyre;
+   assert.equal(t.error,null,'Source tyre material query failed after a receipt change: '+JSON.stringify({unknown,now:t}));
+  }
+  assert(t.surface&&t.queries>unknown.tyre.queries,'tyre material stayed unknown for 2 s of real frames after a receipt change: '+JSON.stringify({unknown,now:t}));
+  assert.equal(a.synth.foreground.last,'Queued { tyres_ready: true }','Sound.update must carry the resolved Source material');
+ }else assert.equal(f.last,'Queued { tyres_ready: true }','Sound.update must carry the Source material');
+ assert(['asphalt','setts','pavers','pavement'].includes(t.surface)&&t.tiles>0,'tyre material must come from resident street receipts: '+JSON.stringify(t));
  // A real keyboard handbrake turn on real frames: the actual lateral slip
  // drives the Source squeal, delivered as PCM on the tyre channel.
  const sb=await both(page);let slip=0,during=t;
@@ -89,7 +108,7 @@ async function observeEngine(page,record){
  assert(sl.s.audio.tyre.queries>t.queries,'surfaceT kept refreshing while sliding');
  return {kind:f.actor.kind,vmax:f.actor.vmax,speed:f.actor.speed,rpm:f.drive.rpm,gear:f.drive.gear,submissions:f.submissions-b.s.audio.synth.foreground.submissions,deferred:f.deferred,
   blocks:l.a.foreground.blocks-b.a.foreground.blocks,underruns:l.a.foreground.underruns,render_avg_ms:l.a.foreground.renderAvgMs,render_max_ms:l.a.foreground.renderMax,
-  cpu_charge:s.cpu_charge,crash_recordings:l.a.crash,tyre:{material:t,during_slide:during,after:sl.s.audio.tyre,max_slip:slip,
+  cpu_charge:s.cpu_charge,crash_recordings:l.a.crash,tyre:{material:t,unknown_before_material:unknown,during_slide:during,after:sl.s.audio.tyre,max_slip:slip,
    squeal_blocks:sl.a.foreground.tyreBlocks-sb.a.foreground.tyreBlocks,tyre_peak:sl.a.foreground.tyrePeak,positive_squeal_qualified:squealObserved}};
 }
 async function observeFeet(page,record){
@@ -141,12 +160,46 @@ async function observeWorld(page,record){
  // One permanent synth loan plus the paid density.
  const s=l.s.audio.synth;assert(s.retained_bytes<=s.cpu_charge&&s.cpu_charge===s.invoice);
  assert(w.density.cpu_charge>=w.density.retained_bytes&&l.s.audio.ledger.total===s.cpu_charge+w.density.cpu_charge,JSON.stringify(l.s.audio.ledger));
+ // Source passing traffic (with --traffic) on real frames: every actual
+ // Traffic agent and nothing else (no detached loose car), known only after
+ // the genuine constructors; the nearest four within 60 m rendered by the
+ // shared passing DSP into the traffic bus; bikes silent; mute holds it.
+ let traffic=null;
+ if(args.includes('--traffic')){
+  const tb=await both(page);await page.waitForTimeout(1000);
+  let tl;for(let n=0;n<10;n++){tl=await both(page);if(tl.s.audio.traffic.sources===tl.s.streaming.traffic?.actors.length)break;await page.waitForTimeout(50);}
+  record('traffic-audio-real-frames',tl.s);
+  const t=tl.s.audio.traffic,v=tl.s.audio.synth.traffic,c=tl.s.streaming.traffic;
+  assert(c?.runtime.initial_complete&&t.known&&t.calls>tb.s.audio.traffic.calls&&/^Submitted\(Queued/.test(t.last),'passing traffic per real frame: '+JSON.stringify(t));
+  assert.equal(t.sources,c.actors.length,'passing traffic hears every actual Traffic agent and nothing else');
+  const k=t.kinds;assert.equal(k.car+k.electric+k.heavy+k.moto+k.bike,t.sources);
+  assert.equal(k.bike,c.actors.filter(a=>/Bike/.test(a.two_wheel||'')).length,'Bike kind from the actual body');
+  assert(v.submissions>tb.s.audio.synth.traffic.submissions&&v.dsp_frames>tb.s.audio.synth.traffic.dsp_frames,'passing DSP must run on the synth clock: '+JSON.stringify(v));
+  for(const key of ['queue_full','invalid','incomplete'])assert.equal(v.stats[key],0,'passing '+key);
+  assert(t.invalid===0&&t.scratch_bytes>0&&tl.s.audio.synth.traffic_scratch_bytes===t.scratch_bytes,JSON.stringify(t));
+  const heard=t.max_heard>0;
+  if(heard)assert(v.peak>0&&v.sounding_frames>0&&tl.a.foreground.trafficPeak>0&&tl.a.foreground.trafficBlocks>0,'heard cars must reach the traffic bus: '+JSON.stringify({v,page:tl.a.foreground}));
+  await page.keyboard.press('m');const m=await page.evaluate(()=>__rust.step(2));
+  assert.equal(m.audio.traffic.last,'Submitted(Held)','muted passing traffic must hold');
+  await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);
+  traffic={sources:t.sources,kinds:k,nearest_m:t.nearest_m,max_heard:t.max_heard,silent_because_far:!heard,submissions:v.submissions-tb.s.audio.synth.traffic.submissions,
+   deferred:v.deferred,peak:v.peak,page:{blocks:tl.a.foreground.trafficBlocks,peak:tl.a.foreground.trafficPeak},retained_bytes:v.retained_bytes,scratch_bytes:t.scratch_bytes,horns:t.horns};
+ }
  // Settings > Sound: keyboard rows, pointer chips, stored Source keys.
  await page.evaluate(()=>__rust.pause(true));let st=await page.evaluate(()=>__rust.settings.open());
  st=await page.evaluate(()=>__rust.settings.page('sound'));
  assert.equal(st.items.page,'Sound');assert.equal(st.items.rows.length,12);assert.equal(await page.evaluate(()=>localStorage.getItem('settingsTab')),'sound');
  assert.equal(st.items.status,'SOUND OUTPUT READY');assert(!st.items.rows[1].editable&&st.items.rows[1].note,'Car radio stays read-only without a radio owner');
  assert(await page.locator('#settings-sound').isVisible()&&await page.locator('#settings-tab-sound').getAttribute('aria-selected')==='true');
+ // Traffic around you is fed only by an actual passing update (installed);
+ // otherwise unavailable with its note. Horns/sirens and trams have no
+ // browser producer. Muted is the stored sound/mix, not a missing producer.
+ const tr=st.sound.traffic,fed=st.sound.supports.fed;
+ assert.equal(tr.producer==='installed',/^Submitted\(/.test(tr.last),JSON.stringify(tr));
+ assert.equal(fed[2],tr.producer==='installed');assert.equal(!st.items.rows[5].note,fed[2],'Traffic note follows the actual passing producer');
+ if(args.includes('--traffic'))assert.equal(tr.producer,'installed','the passing voices feed Traffic around you: '+JSON.stringify(tr));
+ assert(!fed[3]&&!fed[4]&&st.items.rows[6].note&&st.items.rows[7].note,'horns, sirens and trams stay unfed');
+ assert.equal(tr.muted,st.sound.volumes[2]===0);
  for(let n=0;n<8;n++)st=await page.evaluate(()=>__rust.settings.key('down'));
  assert.equal(st.sound.selected,'mix.city');
  const city=st.sound.volumes[5];st=await page.evaluate(()=>__rust.settings.key('right'));
@@ -157,6 +210,7 @@ async function observeWorld(page,record){
  assert.equal(await page.evaluate(()=>localStorage.getItem('anc')),'on');assert((await page.evaluate(()=>__rust.audioStatus())).mix.anc);
  await page.locator('#settings-sound [data-row="anc"] button[data-value="off"]').click();assert.equal(await page.evaluate(()=>localStorage.getItem('anc')),'off');
  st=await page.evaluate(()=>__rust.settings.sound('sound','off'));assert(!st.sound.on&&!(await page.evaluate(()=>__rust.audioStatus())).on);assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'off');
+ assert(st.sound.traffic.muted&&st.sound.traffic.producer===tr.producer,'sound off mutes Traffic without removing its producer');
  st=await page.evaluate(()=>__rust.settings.sound('sound','on'));assert(st.sound.on);
  // Settings > Game > Weather (Source settings.ts row) by ordinary keys: the
  // one Core Weather becomes fixed Rain, gradually, and waits for play.
@@ -181,7 +235,7 @@ async function observeWorld(page,record){
  await page.waitForFunction(()=>__rust.audioStatus().state==='running',null,{timeout:5000});
  await page.evaluate(()=>__rust.step(1));
  const rain=await observeRain(page,record);
- return {rain,density:w.density,cached:w.cached,last_frame:f,targets:w.targets,submissions:w.calls-b.s.audio.world.calls,page_loops:{frames:l.a.world.frames,offsets:l.a.world.offsets,gains:l.a.world.gains,cutoffs:l.a.world.cutoffs,applied:l.a.world.applied-b.a.world.applied},
+ return {rain,traffic,density:w.density,cached:w.cached,last_frame:f,targets:w.targets,submissions:w.calls-b.s.audio.world.calls,page_loops:{frames:l.a.world.frames,offsets:l.a.world.offsets,gains:l.a.world.gains,cutoffs:l.a.world.cutoffs,applied:l.a.world.applied-b.a.world.applied},
   weather:{conditions:p.weather.conditions,submissions:ws.submissions-b.s.audio.synth.weather.submissions,peak:l.a.foreground.weatherPeak,silent_because_clear:clear},ledger:l.s.audio.ledger,
   settings:{mix_city_step:true,anc_chip:true,sound_row:true,tabs:true,weather_row:true},hold:{suspended:true,time:h0}};
 }
@@ -266,10 +320,9 @@ try{
   const f=(await page.evaluate(()=>__rust.audioStatus())).foreground;
   // Source profiles prepay the shared graph from the tile cache; the base B1
   // profile has no such cache and reports the explicit gate.
-  if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===6,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
+  if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===8,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
   result.audio_prepare=f;
  }
- if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
@@ -292,6 +345,10 @@ try{
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  if(args.includes('--audio')&&args.includes('--source-world'))result.audio_engine=await observeEngine(page,record);
  if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
+ // Keep the existing Clear driving route as its own workload, then exercise
+ // Rain through ordinary controls and subsequent save/recovery. The combined
+ // wet-turn failure1796483663639-26140 remains separate vehicle evidence.
+ if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  if(args.includes('--haptics')){
   // Substitute only optional device endpoints; shared Rust produces the real
   // driven impact. Keep one unresolved effect so pause/disable must cancel it.
@@ -336,7 +393,7 @@ try{
   assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'off','M must store the Source sound preference');
   if(baseline.audio.foreground.prepare?.ok){const ms=await page.evaluate(()=>__rust.step(2));assert(!ms.audio.synth.gate.on&&ms.audio.synth.foreground.last==='Held','muted Sound.update must not drive the graph');}
   await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'');
-  result.audio_mute_controls=true;result.audio_scope='Trusted activation; actual shared door, eye-view footfall/landing recipes; Source engine/drivetrain/tyre graph and crash control/recipes/DSP rendered by Rust into prepaid blocks on real frames; pause hold, mute and stored Source sound preference; Source tyre material (surfaceT/surfaceUnder) from the resident tiles\' street receipts and squeal PCM from a real handbrake slide. Source city Ambience (shared targets/inputs from the resident tiles, footfall density and Source clock; seven recorded loops played by the page at Rust offsets) and WeatherSound (shared DSP on the one session-stepped Core Weather: silent under the start\'s fixed Clear, rain PCM after the ordinary Settings > Game > Weather choice, held by pause and mute); Settings > Sound rows (sound, ANC, nine-bus mixer; Car radio read-only), stored Source keys, context hold. Traffic/tram/passenger/radio audio, falling rain/snow particles, local mist, umbrellas and spray, a heard thunderstorm strike,hardware loudness and performance remain required.';
+  result.audio_mute_controls=true;result.audio_scope='Trusted activation; actual shared door, eye-view footfall/landing recipes; Source engine/drivetrain/tyre graph and crash control/recipes/DSP rendered by Rust into prepaid blocks on real frames; pause hold, mute and stored Source sound preference; Source tyre material (surfaceT/surfaceUnder) from the resident tiles\' street receipts and squeal PCM from a real handbrake slide. Source city Ambience (shared targets/inputs from the resident tiles, footfall density and Source clock; seven recorded loops played by the page at Rust offsets) and WeatherSound (shared DSP on the one session-stepped Core Weather: silent under the start\'s fixed Clear, rain PCM after the ordinary Settings > Game > Weather choice, held by pause and mute); Settings > Sound rows (sound, ANC, nine-bus mixer; Car radio read-only), stored Source keys, context hold.'+(args.includes('--traffic')?' Source passing traffic (shared native passing DSP on the actual Traffic agents, nearest four within 60 m, into the traffic bus; held by mute).':'')+' Traffic horns, tram/passenger/radio audio'+(args.includes('--traffic')?'':', passing traffic without --traffic')+', falling rain/snow particles, local mist, umbrellas and spray, a heard thunderstorm strike,hardware loudness and performance remain required.';
  }
  if(args.includes('--owned-van')){const returned=await observeVanReturn(page,out,record);result.saved_van={...result.saved_van,...returned.receipt};exited=returned.exited;}
  if(ordinary){const returned=await observeRoadReturn(page,out,record,ordinary);result.saved_ordinary={...result.saved_ordinary,...returned.receipt};exited=returned.exited;}

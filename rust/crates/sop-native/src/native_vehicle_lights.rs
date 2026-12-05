@@ -186,6 +186,10 @@ impl State {
         );
         Ok(s)
     }
+    pub fn can_rebind_accepted_shades(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.shade_scope.is_none_or(|epoch|epoch==old)}
+    /// Picture namespace only: retain accepted world-space rows and sequence.
+    /// This does not turn a Car readback into current physical authority.
+    pub fn rebind_accepted_shades(&mut self,old:u32,next:u32)->Result<()>{ensure!(self.can_rebind_accepted_shades(old,next),"actual accepted shade stopped namespace");if self.shade_scope.is_some(){self.shade_scope=Some(next);}Ok(())}
     pub fn begin_source(&mut self,epoch:u32){
         if self.shade_scope!=Some(epoch){self.shade_current.clear();self.shade_next.clear();self.shade_sum=f64::NAN;self.shade_sequence=0;self.shade_scope=Some(epoch);}
         self.begin();
@@ -239,6 +243,9 @@ impl State {
     pub fn shade_sequence(&self)->u64{self.shade_sequence}
     pub fn shade_picture(&self)->&[Shade]{&self.shade_current}
     pub fn pool_owner(&self,index:usize)->Result<Key>{ensure!(self.status.frame>0&&self.pool_owners.len()==self.pools.len(),"Source pool owner current finished frame");let ordinal=*self.pool_owners.get(index).context("Source pool ordinal absent")?;Ok(self.bodies.get(usize::from(ordinal)).context("Source pool actual body absent")?.key)}
+    /// Exact accepted Body order; encoded includes the real generation. No
+    /// current actor/terrain lookup is permitted on this retained picture.
+    pub(crate) fn visit_light_fx(&self,mut visit:impl FnMut(Key,sop_render::light_fx::Roof,Option<Mount>,bool,u8,bool)->Result<()>)->Result<()>{for b in &self.bodies{let owner=match b.key{Key::Original=>2,Key::City(id)=>id.encoded()};visit(b.key,sop_render::light_fx::Roof{point:b.point,heading:b.heading,ground:b.ground,size:[b.length,b.width,b.height],owner},b.mount(),b.two,b.broken,!(b.loose&&b.speed<0.5))?;}Ok(())}
     pub fn spray_bodies(&self,mut visit:impl FnMut(Key,f64,bool)){for b in &self.bodies{visit(b.key,b.ground,b.loose);}}
     pub fn shadow_bodies(&self,mut visit:impl FnMut(Key,[f64;2],f64,[f64;2],f64,f64,bool)){for b in &self.bodies{let halves=if b.two{[-0.38*b.length,-0.1*b.width]}else{[b.length*0.5*if b.shaped{-1.}else{1.},b.width*0.5]};visit(b.key,b.point,b.heading,halves,b.ground,if b.two{1.1f64.min(b.height*0.7)}else{b.height},b.two&&!b.loose);}}
     pub fn samples(&self) -> [Option<Sample>; 8] {
@@ -467,6 +474,8 @@ mod tests {
                 assert_eq!(key,Key::Original);assert_eq!(point,[10.,20.]);assert_eq!(heading,0.);
                 assert_eq!(halves,[d.length/2.,d.width/2.]);assert_eq!(ground,12.);assert_eq!(height,d.height);assert!(!two);count+=1;
             });assert_eq!(count,1);
+            assert!(!s.can_rebind_accepted_shades(1,3));s.rebind_accepted_shades(1,2).unwrap();assert_eq!(s.shade_sequence(),sequence);assert_eq!(s.shade_picture()[0].picture.model,kept);assert!(s.rebind_accepted_shades(1,2).is_err());
+            s.begin_source(2);s.begin_shades(2);s.push_shade(Key::Original,picture,42.).unwrap();s.finish_shades().unwrap();assert_eq!(s.shade_sequence(),sequence+1,"first fresh picture reused an old upload sequence");
         }
     }
     #[test]

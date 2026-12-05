@@ -1,0 +1,440 @@
+//! One paid initial Source tile-car cohort. It owns actual per-tile recipes,
+//! never a mover, City lease or replacement Scene. Main supplies current posts
+//! and uses the existing constructor-support owner through publication.
+use crate::native_parking_job::{Completed, Key, Recipe, ResultKind, Work};
+use anyhow::{Context, Result, ensure};
+use sop_core::network::{GraphBudget, GraphMemory};
+use sop_world::{
+    MapIndex,
+    streaming::{Cache, Replacement, Ticket},
+    tile_job::PreparedTile,
+};
+use std::{
+    mem::size_of,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+const HOMES: usize = crate::native_stream_wires::MAX_HOMES;
+struct Pending {
+    key: Key,
+    cancel: Arc<AtomicBool>,
+}
+enum Wait {
+    Cpu { work: Work, bytes: usize },
+    Graph { work: Work, observed: usize },
+    Publish(Completed),
+}
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct Census {
+    pub accepted: usize,
+    pub four_wheel: usize,
+    pub moto: usize,
+    pub pavement: usize,
+    pub recipe_bytes: usize,
+}
+pub(crate) struct Cohort {
+    epoch: u32,
+    map: Weak<MapIndex>,
+    target: [f64; 2],
+    night: bool,
+    serial: u64,
+    homes: Vec<Ticket>,
+    recipes: Vec<Option<Recipe>>,
+    pending: Option<Pending>,
+    waiting: Option<Wait>,
+    pub wait: Option<&'static str>,
+    pub error: Option<String>,
+    _memory: GraphMemory,
+}
+impl Drop for Cohort {
+    fn drop(&mut self) {
+        if let Some(p) = &self.pending {
+            p.cancel.store(true, Ordering::Release);
+        }
+    }
+}
+impl Cohort {
+    pub fn new(
+        index: &Arc<MapIndex>,
+        epoch: u32,
+        target: [f64; 2],
+        night: bool,
+        cache: &Cache<PreparedTile>,
+        budget: &GraphBudget,
+    ) -> Result<Self> {
+        ensure!(
+            epoch > 0 && target.into_iter().all(f64::is_finite),
+            "parking initial cohort source scope"
+        );
+        let count = cache.residents().filter(|r| r.payload.as_ref().is_some_and(accepted_world)).count();
+        ensure!(
+            count > 0 && count <= HOMES,
+            "parking actual accepted Source World cohort"
+        );
+        let bytes = sop_world::streaming::checked_bytes([
+            size_of::<Self>(),
+            count * (size_of::<Ticket>() + size_of::<Option<Recipe>>()),
+            4 * size_of::<usize>(),
+            1024,
+        ])?;
+        let memory = budget.reserve_memory(bytes)?;
+        let mut homes = Vec::new();
+        homes.try_reserve_exact(count)?;
+        for r in cache.residents().filter(|r| r.payload.as_ref().is_some_and(accepted_world)) {
+            sop_world::parking_inputs::context::Page::from_prepared(
+                index,
+                r.ticket,
+                r.payload.as_ref().unwrap(),
+            )?;
+            homes.push(r.ticket);
+        }
+        // Source around(): nearest tile centre first, original i/j on a tie.
+        homes.sort_by(|a, b| {
+            let distance = |ticket: Ticket| {
+                let bounds = cache
+                    .resident(ticket.tile)
+                    .unwrap()
+                    .payload
+                    .as_ref()
+                    .unwrap()
+                    .world
+                    .bounds;
+                sop_core::interaction::distance(
+                    (bounds[0] + bounds[2]) / 2. - target[0],
+                    (bounds[1] + bounds[3]) / 2. - target[1],
+                )
+            };
+            distance(*a)
+                .total_cmp(&distance(*b))
+                .then_with(|| a.tile.0.cmp(&b.tile.0))
+                .then_with(|| a.tile.1.cmp(&b.tile.1))
+        });
+        let mut recipes = Vec::new();
+        recipes.try_reserve_exact(count)?;
+        recipes.resize_with(count, || None);
+        ensure!(
+            size_of::<Self>()
+                + homes.capacity() * size_of::<Ticket>()
+                + recipes.capacity() * size_of::<Option<Recipe>>()
+                + 4 * size_of::<usize>()
+                + 1024
+                <= bytes,
+            "parking actual cohort allocation invoice"
+        );
+        Ok(Self {
+            epoch,
+            map: Arc::downgrade(index),
+            target,
+            night,
+            serial: 0,
+            homes,
+            recipes,
+            pending: None,
+            waiting: None,
+            wait: Some("actual Source parked-car recipes"),
+            error: None,
+            _memory: memory,
+        })
+    }
+    /// Same original around() order, restricted to genuinely new accepted Worlds.
+    /// A shared monotonically increasing serial rejects old jobs in this epoch.
+    pub fn live(index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,budget:&GraphBudget,scope:(u32,[f64;2],bool,u64),known:&[Option<sop_world::streaming::TileId>;49])->Result<Option<Self>>{
+        let mut next=Self::new(index,scope.0,scope.1,scope.2,cache,budget)?;
+        next.homes.retain(|t|!known.contains(&Some(t.tile)));next.recipes.truncate(next.homes.len());next.serial=scope.3;
+        Ok((!next.homes.is_empty()).then_some(next))
+    }
+    pub fn seed_serial(&mut self,serial:u64)->Result<()>{ensure!(self.serial==0&&self.pending.is_none()&&self.waiting.is_none(),"parking unused job serial owner");self.serial=serial;Ok(())}
+    pub fn tickets_current(&self,cache:&Cache<PreparedTile>)->bool{self.homes.iter().all(|t|cache.resident(t.tile).filter(|r|r.ticket==*t).and_then(|r|r.payload.as_ref()).is_some_and(accepted_world))}
+    pub fn same_scene(&self,index:&Arc<MapIndex>,epoch:u32)->bool{self.epoch==epoch&&self.map.ptr_eq(&Arc::downgrade(index))}
+    pub fn matches(&self, index: &Arc<MapIndex>, epoch: u32, target: [f64; 2]) -> bool {
+        self.epoch == epoch && self.target == target && self.map.ptr_eq(&Arc::downgrade(index))
+    }
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+    pub fn night(&self) -> bool {
+        self.night
+    }
+    pub fn tickets(&self) -> &[Ticket] {
+        &self.homes
+    }
+    pub fn ready(&self) -> bool {
+        self.error.is_none()
+            && self.pending.is_none()
+            && self.waiting.is_none()
+            && self.recipes.iter().all(Option::is_some)
+    }
+    pub fn next(&self) -> Option<Ticket> {
+        if self.pending.is_some() || self.waiting.is_some() || self.error.is_some() {
+            return None;
+        }
+        self.homes
+            .iter()
+            .zip(&self.recipes)
+            .find_map(|(&t, r)| r.is_none().then_some(t))
+    }
+    pub fn next_serial(&self) -> Result<u64> {
+        self.serial
+            .checked_add(1)
+            .context("parking source job serial exhausted")
+    }
+    pub fn begin(&mut self, work: &Work, index: &Arc<MapIndex>) -> Result<()> {
+        ensure!(
+            self.next() == Some(work.home.page().ticket())
+                && work.key.serial == self.next_serial()?
+                && work.key.owns(self.epoch, index),
+            "parking same actual next constructor job"
+        );
+        self.serial = work.key.serial;
+        self.pending = Some(Pending {
+            key: work.key.clone(),
+            cancel: work.cancel_flag(),
+        });
+        self.wait = Some("actual Source parked-car source worker");
+        Ok(())
+    }
+    pub fn owns_pending(&self, key: &Key, index: &Arc<MapIndex>) -> bool {
+        key.owns(self.epoch, index) && self.pending.as_ref().is_some_and(|p| p.key.same(key))
+    }
+    pub fn finish(
+        &mut self,
+        result: ResultKind,
+        index: &Arc<MapIndex>,
+        cache: &Cache<PreparedTile>,
+        posts_current: Option<bool>,
+        graph: &GraphBudget,
+    ) -> Result<()> {
+        let key = match &result {
+            ResultKind::Complete(done) => done.key(),
+            ResultKind::MoreCredit { work, .. } | ResultKind::GraphCredit { work } => &work.key,
+            ResultKind::Failed(done) => &done.key,
+        };
+        if !self.owns_pending(key, index) {
+            return Ok(());
+        }
+        self.pending = None;
+        match result {
+            ResultKind::Complete(done) => self.accept(done, index, cache, posts_current)?,
+            ResultKind::MoreCredit { work, bytes } => {
+                self.waiting = Some(Wait::Cpu { work, bytes });
+                self.wait = Some("actual Source parking constructor CPU credit");
+            }
+            ResultKind::GraphCredit { work } => {
+                self.waiting = Some(Wait::Graph {
+                    work,
+                    observed: graph.usage().bytes,
+                });
+                self.wait = Some("actual Source parking read-only graph credit");
+            }
+            ResultKind::Failed(done) => {
+                if done.retired {
+                    self.wait = Some("actual Source parking choice retired before publication");
+                } else {
+                    self.error = Some(done.error);
+                    self.wait = None;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn accept(
+        &mut self,
+        done: Completed,
+        index: &Arc<MapIndex>,
+        cache: &Cache<PreparedTile>,
+        posts_current: Option<bool>,
+    ) -> Result<()> {
+        let ticket = done.home.page().ticket();
+        let current = cache
+            .resident(ticket.tile)
+            .filter(|r| r.ticket == ticket)
+            .and_then(|r| r.payload.as_ref())
+            .is_some_and(|p| done.home.matches(index, ticket, p));
+        if !current {
+            self.wait = Some("actual Source parking home publication changed");
+            return Ok(());
+        }
+        let Some(posts_current) = posts_current else {
+            self.waiting = Some(Wait::Publish(done));
+            self.wait = Some("actual Source parking current post readiness");
+            return Ok(());
+        };
+        if !posts_current {
+            self.wait = Some("actual Source parking posts changed before publication");
+            return Ok(());
+        }
+        let slot = self
+            .homes
+            .iter()
+            .position(|&t| t == ticket)
+            .context("parking accepted home left original cohort")?;
+        ensure!(
+            self.recipes[slot].is_none(),
+            "parking duplicate constructor result"
+        );
+        self.recipes[slot] = Some(done.retain()?);
+        self.wait = (!self.ready()).then_some("actual Source parked-car recipes");
+        Ok(())
+    }
+    pub fn waiting_publication(&self) -> Option<&Completed> {
+        match &self.waiting {
+            Some(Wait::Publish(done)) => Some(done),
+            _ => None,
+        }
+    }
+    pub fn retry_publication(
+        &mut self,
+        index: &Arc<MapIndex>,
+        cache: &Cache<PreparedTile>,
+        posts_current: Option<bool>,
+    ) -> Result<()> {
+        if !matches!(&self.waiting, Some(Wait::Publish(_))) {
+            return Ok(());
+        }
+        if let Some(Wait::Publish(done)) = self.waiting.take() {
+            self.accept(done, index, cache, posts_current)?;
+        }
+        Ok(())
+    }
+    pub fn needed_cpu(&self) -> Option<usize> {
+        match &self.waiting {
+            Some(Wait::Cpu { work, bytes }) => Some(bytes.saturating_sub(work.bytes())),
+            _ => None,
+        }
+    }
+    pub fn retry_cpu(
+        &mut self,
+        permit: sop_world::streaming::TemporaryCpu,
+    ) -> Result<Option<Work>> {
+        if !matches!(&self.waiting, Some(Wait::Cpu { .. })) {
+            return Ok(None);
+        }
+        let Some(Wait::Cpu { mut work, bytes }) = self.waiting.take() else {
+            return Ok(None);
+        };
+        work.add_credit(permit, bytes)?;
+        Ok(Some(work))
+    }
+    pub fn retry_graph(&mut self, graph: &GraphBudget) -> Option<Work> {
+        if !matches!(&self.waiting,Some(Wait::Graph{observed,..})if graph.usage().bytes<*observed) {
+            return None;
+        }
+        match self.waiting.take() {
+            Some(Wait::Graph { work, .. }) => Some(work),
+            _ => unreachable!(),
+        }
+    }
+    pub fn resume(&mut self, work: &Work, index: &Arc<MapIndex>) -> Result<()> {
+        ensure!(
+            self.pending.is_none()
+                && self.waiting.is_none()
+                && work.key.owns(self.epoch, index)
+                && work.key.serial == self.serial
+                && self.homes.contains(&work.home.page().ticket()),
+            "parking exact source phase resume"
+        );
+        self.pending = Some(Pending {
+            key: work.key.clone(),
+            cancel: work.cancel_flag(),
+        });
+        Ok(())
+    }
+    /// A real geometry worker has priority. Drop only the unpublished parking
+    /// choice/loan; its original tile stream has no session draw or City lease.
+    pub fn yield_required_world(&mut self) {
+        if let Some(p) = self.pending.take() {
+            p.cancel.store(true, Ordering::Release);
+        }
+        self.waiting = None;
+        self.wait = Some("actual required World worker before parking");
+    }
+    pub fn follow_published(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        replacement: &Replacement,
+    ) -> Result<()> {
+        ensure!(
+            cache.replacement_published(replacement),
+            "parking actual Cache source replacement witness"
+        );
+        if let Some(slot) = self.homes.iter().position(|t| *t == replacement.old()) {
+            self.homes[slot] = replacement.next();
+            if let Some(recipe)=&mut self.recipes[slot]{
+                let index=self.map.upgrade().context("parking replacement original map retired")?;
+                recipe.stamp.follow_published(&index,cache,replacement)?;
+            }
+            if self
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.key.tile == replacement.old().tile)
+                && let Some(p) = self.pending.take()
+            {
+                p.cancel.store(true, Ordering::Release);
+            }
+            let waiting_same = match &self.waiting {
+                Some(Wait::Cpu { work, .. } | Wait::Graph { work, .. }) => {
+                    work.key.tile == replacement.old().tile
+                }
+                Some(Wait::Publish(done)) => done.key.tile == replacement.old().tile,
+                None => false,
+            };
+            if waiting_same {
+                self.waiting = None;
+            }
+        }
+        Ok(())
+    }
+    /// Actual completed recipes, not offers, a historical district estimate,
+    /// or a count inferred from the old primary/finite actor ceiling.
+    pub fn census(&self, index: &Arc<MapIndex>, cache: &Cache<PreparedTile>) -> Result<Census> {
+        ensure!(
+            self.ready() && self.map.ptr_eq(&Arc::downgrade(index)),
+            "parking actual completed census scope"
+        );
+        let mut census = Census {
+            accepted: 0,
+            four_wheel: 0,
+            moto: 0,
+            pavement: 0,
+            recipe_bytes: 0,
+        };
+        for (ticket, recipe) in self.homes.iter().zip(&self.recipes) {
+            let recipe = recipe
+                .as_ref()
+                .context("parking incomplete accepted census")?;
+            let prepared = cache
+                .resident(ticket.tile)
+                .filter(|r| r.ticket == *ticket)
+                .and_then(|r| r.payload.as_ref())
+                .context("parking accepted census World retired")?;
+            ensure!(
+                recipe.key.owns(self.epoch, index)
+                    && recipe.stamp.matches(index, *ticket, prepared)
+                    && recipe.output.counts.accepted == recipe.output.cars.cars.len(),
+                "parking current accepted census witness"
+            );
+            census.accepted = census
+                .accepted
+                .checked_add(recipe.output.counts.accepted)
+                .context("parking census overflow")?;
+            census.four_wheel += recipe.output.counts.four_wheel;
+            census.moto += recipe.output.counts.moto;
+            census.pavement += recipe.output.counts.pavement;
+            census.recipe_bytes += recipe.output.cars.retained_bytes();
+        }
+        ensure!(
+            census.four_wheel + census.moto == census.accepted,
+            "parking accepted census family union"
+        );
+        Ok(census)
+    }
+    pub fn recipes(&self)->impl Iterator<Item=&Recipe>{self.recipes.iter().flatten()}
+    pub fn take_recipe(&mut self,slot:usize)->Option<Recipe>{self.recipes.get_mut(slot).and_then(Option::take)}
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"epoch":self.epoch,"serial":self.serial,"ready":self.ready(),"homes":self.homes.len(),"prepared":self.recipes.iter().flatten().count(),"wait":self.wait,"error":self.error,"pending":self.pending.as_ref().map(|p|p.key.tile),"accepted":self.recipes.iter().flatten().map(|r|r.output.counts.accepted).sum::<usize>(),"four_wheel":self.recipes.iter().flatten().map(|r|r.output.counts.four_wheel).sum::<usize>(),"moto":self.recipes.iter().flatten().map(|r|r.output.counts.moto).sum::<usize>(),"recipes":self.recipes.iter().flatten().map(|r|serde_json::json!({"ticket":r.stamp.ticket(),"counts":r.output.counts})).collect::<Vec<_>>()})
+    }
+}
+
+fn accepted_world(tile:&PreparedTile)->bool{tile.world.source_ground&&tile.world.standing_request==sop_world::standing_trees::Request::Requested&&tile.world.standing.is_some()}

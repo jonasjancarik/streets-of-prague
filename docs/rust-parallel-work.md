@@ -1,16 +1,18 @@
 # Rust parallel implementation
 
-## Current critical path and owners, 5 December at 15:52 CET
+## Current critical path and owners, 5 December at 18:52 CET
 
-1. Integration: R85i CPU/resource/release/package gates pass, but Native752d0cc9 cold launch fails in the actual simple-person shader. Preserve its frozen failed binary and receipt; integrate the narrow renderer return, reuse unchanged cases and rebuild one corrected Native/browser candidate. Next observable finish: ordinary OSM/sign/settings/surface views and browser Bus/weather/save/recovery.
+1. Integration: frozen8a82986d combined parking/Traffic/passing-audio/LightFx/roof/fine1/canopy/M013/camera candidate. Strict Native feature/default and Wasm production pass, common test graph compiled once, affected ownership/save/geometry/shader checks pass except named failures below. One current4m/storage Native candidate and matching package continue; actual accepted parking census and selected main/shadow/reflection union, ordinary parked entry/drive/save/reset and night/affected recovery routes follow. Reuse unchanged evidence.
 
-2. Presentation, lighting_recovery: fix actual simple-person/shared-World traffic-fragment assembly and cover that real builder in the existing coherent validator. Then finish connected roof detail/clutter/fine1m through the existing publisher/preferences; authoritative roofs/physics stay intact. No whole-preset unlock from source readiness alone.
+2. Vehicles, sedan_recovery: whole parking integrateddd785837; finish Source natural pavement departures end to end using existing cadence, Graph/lease/Traffic/RNG, one R2 authority and full-ID caches/authentication. Preserve chosen order on holds.
 
-3. Vehicles, sedan_recovery: complete native parking end to end, including actual accepted census/render-cohort fit, live worker cancellation, same-body activation/handback and reset/E/save. Reset imports preserve actual stopped state and City identity; old readbacks never become new-epoch live proof.
+3. World, bus_recovery: finish occupied Native/browser Bike/Moto driver/bag/release/mount/body/save via existing cursor/reservation; additionally correct actual R92f portable M013 ABI assembly failure. Follow-on bridge join is actual Source3_0 bridge level1 endpoint166.33,-520.3 to ordinary edge; diagnose real support, no invented connector.
 
-4. World, bus_recovery: complete shared browser Traffic/Graph/support/sole-solve/pictures/ordinary take wiring. Include the real Native M013 prepared2/3 versus Source<=48 gap using the same authenticated bank and explicit CPU/GPU/current/candidate/Queue funding. Coordinate narrow Main/PeoplePrimitives hunks with vehicles; no independent movement/boarding implementation.
+4. Presentation, lighting_recovery: complete LightFx is integrated, device gate pending. Prioritize actual Praha52_61 fine1 combined-work failure153,493,004>150M with source-preserving producer optimization. Browser glow WIP19ad3429 is preserved; reuse existing shared post and real target/current/candidate funding, no duplicate Native renderer. Snow optional-credit repair is integrated, runtime convergence pending.
 
-Claude Opus-high audio439718fb returned clean and queued in codex/rust-browser-audio-on-map-country; no CLI process is active. It prepares the audio query contract, not browser countryside support. Actual Codex4 including Root; future configured8. Owners deliver complete runtime/presentation/save/scenario/wiring slices. Batch compatible builds and affected routes, reuse unchanged evidence, and preserve essential data/save/money/order/collision/crash/ownership/resource checks. GPU/device runs stay serialized; performance captures require clean conditions. All remaining stages/features and the secondary required browser/platform scope remain.
+5. Claude Opus high: passing0998afbe integrateddcee5def; Sound menu/invoice905e971b returned and queued for next candidate. Current authorized private traffic horns/bells task uses codex/rust-browser-traffic-horns-r92 in rust-ui-accessibility-native; started17:47UTC process4800 (verify owner/result). Agreed accepted-step hook is immediately after traffic_step returns true, before session.advance; contact/event ownership remains World. No Cargo/GPU.
+
+Actual Codex capacity remains4 including Root; configured8 applies to future sessions. Keep full feature/browser/platform scope, batched validation, native TPV/wgpu, Physical-only Rapier migration and essential data/save/money/order/collision/crash/ownership/resource checks. All failed receipts remain failed; current4m Native progress does not qualify fine1 or GL2.
 
 ## Current owners, 5 December at 10:47 CET
 

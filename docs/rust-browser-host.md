@@ -162,7 +162,10 @@ Source crash control, recipes and recordings. Doors keep their existing path.
   asphalt, setts, pavers or pavement, and the current Weather wetness goes with
   it. A tile that is not resident or has no receipt, a refused batch, a legacy
   world or a changed set of resident streets gives no material: squeal stays
-  silent and `tyres_ready` is false. Asphalt is never assumed. Source has no
+  silent and `tyres_ready` is false. A changed set forgets the material at
+  once, and the next scheduled query, at most 0.2 s later, restores it. This is
+  where the port differs from Source, which keeps the last material. Asphalt is
+  never assumed. Source has no
   gravel, grass or snow tyre material. Its wetness and `TYRE.level`/`rumble`
   are inaudible, and snow changes only Rapier road conditions.
 - **Resources.** One permanent loan pays for the synth and the tyre query
@@ -199,7 +202,17 @@ Still open:
 - an eye-view walk and jump on real frames with played footfall recipes;
 - a muted walk where the gait advances with no footfall calls;
 - Source tyre material refreshed on real frames from resident street
-  receipts (`Queued { tyres_ready: true }`), then a real keyboard handbrake
+  receipts (`Queued { tyres_ready: true }`). Status has three states: a known
+  material, a typed `error`, or unknown (`surface` and `error` both null).
+  Source has no empty result, because off-street is `pavement`. After a query,
+  unknown happens only when a change in the resident street receipts makes the
+  shared latch forget its value. The check then requires `tyres_ready: false`
+  and a pending refresh (`refresh_in` within 0.2 s). It waits up to 2 s of real
+  frames for the next query to give a known material, and records that wait as
+  `unknown_before_material`. An error or an unresolved unknown fails the
+  check. Example: receipt `1796487424643-12720` sampled that window with the
+  Ujezd bus on Zborovská (tile 2_1). The Source rule over that tile's receipt
+  gives asphalt there (1.2 m inside the carriageway). Then a real keyboard handbrake
   turn past the 2.5 m/s squeal threshold that must deliver squeal PCM on the
   tyre channel (`tyreBlocks`/`tyrePeak` in the page adapter);
 - the pause hold (no blocks in flight, audio clock unchanged);
@@ -421,6 +434,110 @@ Settings > Sound, with one shared implementation of every rule.
 - pause suspending the context, with its time frozen, then resuming.
 
 CPU evidence is in `.codex-attachments/world-audio` (`run.cjs web|clippy|test`).
+
+## Browser passing traffic audio, 5 December
+
+With the shared Traffic running, the browser now plays Source's passing cars
+(audio.ts `PassingVoice`, soundmix.ts `PASSING`). The nearest four within
+60 m each have a soft engine, whose note climbs through the gears, and the
+whoosh of its tyres. Each is panned to its side and Doppler-shifted. Bikes
+and the car you are in make no sound of their own.
+
+- **Shared code.** `sop-web/src/traffic_audio.rs` compiles the native
+  `audio/passing.rs` (nearest-four selection, slot identity, Source gears,
+  levels, falloff, pan and Doppler, and the retained oscillator, noise and
+  filter DSP) and `audio/wave.rs` unchanged through `#[path]`. The shared
+  command slots (`audio/mixer/queue.rs`) compile `push` only off wasm32. A
+  small local `mixer::Queue` wrapper forwards `push` to the shared `push_with`
+  with the same words. No shared file changed.
+- **Input.** Once per render frame, after the Ambience (Source `Sound.update`
+  order), the host borrows `city.runtime.traffic.agents()`. Each agent's
+  `vehicle()` gives the actual CityActorId, position, velocity and body.
+  Nothing is copied between frames, and there is no RNG or clock. Detached
+  loose cars are not in Source `SoundState.traffic`, so they are not heard.
+  The listener is the car while driving, else the walker. The occupied car is
+  excluded by identity (`owner.player.city_id()`, or the Original's lifetime
+  key) and its velocity sets the Doppler. Ears turn with the camera only in
+  an eye view, as Source `sound.right`. The browser has no aircraft, so
+  `aloft` is 0 and the traffic bus stays at its mixer level.
+- **Kinds.** The Source order is an electric variant, then `spec.heavy`, then
+  a moto, else a car. car.ts marks truck, artic, bus, minibus, fire and
+  garbage heavy; police and ambulance are not. Native `native_traffic_audio`
+  refuses a whole frame on a class other than the eight ordinary ones and
+  buses. The browser instead gives every Source body its kind.
+- **Known or unknown.** Traffic is known only when the City exists and its
+  genuine constructors have finished. An empty known list releases every
+  voice. A Legacy world, a Source world without a City, or a City still in its
+  initial cursor is reported as `Unavailable(...)` and submits nothing, so it
+  never becomes silence-as-fact. Before the first trusted gesture the agents
+  are still read and checked (`NoDevice`).
+- **Output.** `foreground_audio::Synth` renders the voices on its audio clock
+  as block channels 6 and 7 (now 8 channels). The page merges them into the
+  Source `traffic` bus (volume, ANC shelf, crash duck). Hold freezes them with
+  the clock. Mute holds submissions (`Submitted(Held)`). A Source load retires
+  every voice. More than seven updates with no rendered audio defer as Held,
+  so the 64 command slots never overflow.
+- **Resources.** The permanent audio loan grows by the passing DSP's fixed
+  heap, two block channels (8,192 B), the inline voices (inside the boxed
+  `Synth`) and a 1,024-entry input scratch (49,152 B). All are paid before
+  allocation, and `synth.invoice` gives the wasm32 total. The heap figure
+  comes from `passing::Control::retained_bytes_bound()`. The browser no longer
+  copies private layout constants. The figure has two parts:
+  - The two `Arc::new` blocks, `Shared` (64 command slots and counters) and
+    `Prepared`. Each is sized as std's ArcInner: two `usize` counters
+    extended by `Layout::new::<T>()` and padded.
+  - The four `Prepared::new` tables at their exact-size range lengths:
+    4,096 wave f32, 1,745 tone and 21,981 road `Coeff` (40 B each), and
+    1,025 pan pairs.
+
+  `retained_bytes()` counts the same parts using the actual capacities. The
+  existing `retained <= charge` guard runs after construction. The native
+  lifecycle test asserts that retained equals the bound. With the current
+  layouts the bound works out to 980,536 B on x86-64 (`Shared` 6,728,
+  `Prepared` 152, 16 B of counters each). On wasm32 it is 980,456 B (`Shared`
+  6,720, `Prepared` 96, 8 B counters each). These are hand figures; the code
+  reads the real `size_of` values. The old hand-written 64-bit constant was
+  equal on x86-64 and 80 B over on wasm32, so it was sufficient but
+  duplicated. The shared noise remains the foreground's one Arc.
+- **Settings > Sound.** "Traffic around you" is fed only when the last
+  render-frame passing update reached the voices with the actual agents
+  (`traffic_audio::fed`: any `Submitted(..)`, `Held` included). The host passes
+  each frame's outcome to `Settings::set_traffic`, right after the update.
+  Otherwise the row keeps its "nothing plays" note. That covers a Legacy
+  world, no City, a City still in its initial cursor, no synth yet or a
+  refused one, a refused snapshot, and the time before the first update.
+  `settings_state().sound.traffic` reports `producer`
+  (`installed`/`unavailable`), the `last` outcome and `muted`. `muted` is the
+  stored Sound off or a 0 % Traffic mix; the producer stays installed. Horns
+  and sirens, Trams and Car radio stay unfed. Edits, stored keys and saves
+  are unchanged, because `fed` only annotates rows. The page re-reads the
+  panel on each Settings interaction, as it does for the output line.
+- **Status.** `status().audio.traffic` gives the outcome, source count,
+  kinds, nearest distance and most cars heard. `status().audio.synth.traffic`
+  gives the voice submissions, deferrals, DSP frames, peak and queue stats.
+  `audioStatus().foreground.trafficBlocks/trafficPeak` show the PCM reaching
+  the page.
+
+`--audio --traffic` (with the Source profile) extends `observeWorld`. It checks
+that every actual agent and nothing else is read, that it is known after the
+constructors, the bike count from the actual bodies, that updates are
+`Queued` and the DSP runs with no queue errors, and that heard cars reach the
+traffic bus. It also checks that mute holds the update. When no car comes
+within 60 m it records `silent_because_far`. The Settings > Sound checks
+cover the Traffic row. Its note, `supports.fed`, and
+`sound.traffic.producer` must all agree with the last outcome, and with
+`--traffic` the producer must be installed. Horns and Trams must stay unfed.
+Sound off must mark Traffic muted without dropping its producer.
+
+Still required:
+
+- **Traffic horns.** The shared Traffic already exposes what native consumes
+  (`events`, `honk_origins`, `cycle_honk_origins`, `step_sequence`). It still
+  needs a once-per-accepted-step consumer inside the fixed-step loop (the
+  traffic lane), because a render frame can hold two steps. It also needs the
+  toot DSP (`audio/toot.rs` with `horn.rs` and `oneshot.rs`) on a horns block
+  channel.
+- Device loudness, CPU cost per block, and listening checks.
 
 ### Browser roof exposure and shelter
 

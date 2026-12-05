@@ -8,6 +8,8 @@ mod foreground_audio;
 #[cfg(target_arch = "wasm32")]
 mod world_audio;
 #[cfg(target_arch = "wasm32")]
+mod traffic_audio;
+#[cfg(target_arch = "wasm32")]
 mod gpu;
 #[cfg(target_arch="wasm32")]
 mod detailed;

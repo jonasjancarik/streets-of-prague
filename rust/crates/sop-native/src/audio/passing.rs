@@ -308,6 +308,37 @@ impl Control {
             incomplete: self.shared.incomplete.load(Ordering::Relaxed),
         }
     }
+    /// Upper bound of what `new` allocates and the Control/Dsp pair retains,
+    /// apart from the caller's shared noise: the two Arc blocks (`Shared` with
+    /// its command slots, `Prepared`) from the actual types, and the four
+    /// `Prepared::new` tables at their range lengths. Hosts prepay this.
+    pub fn retained_bytes_bound() -> usize {
+        let [wave, tones, roads, pans] = TABLES;
+        arc_block::<Shared>()
+            .saturating_add(arc_block::<Prepared>())
+            .saturating_add(wave * std::mem::size_of::<f32>())
+            .saturating_add((tones + roads) * std::mem::size_of::<Coeff>())
+            .saturating_add(pans * std::mem::size_of::<[f32; 2]>())
+    }
+    /// What this Control actually retains (same parts, actual capacities).
+    pub fn retained_bytes(&self) -> usize {
+        let p = &*self._prepared;
+        arc_block::<Shared>()
+            .saturating_add(arc_block::<Prepared>())
+            .saturating_add(p.wave.capacity() * std::mem::size_of::<f32>())
+            .saturating_add((p.tones.capacity() + p.roads.capacity()) * std::mem::size_of::<Coeff>())
+            .saturating_add(p.pans.capacity() * std::mem::size_of::<[f32; 2]>())
+    }
+}
+/// `Prepared::new` table lengths: `0..4096`, `0..=1744`, `70..=22050` and
+/// `0..=1024` (exact-size ranges, so `collect` allocates exactly these).
+const TABLES: [usize; 4] = [4096, 1744 + 1, 22050 - 70 + 1, 1024 + 1];
+/// One `Arc::new::<T>` block: the two counters then `T`, padded (std's
+/// ArcInner layout). Overflow saturates so an invoice refuses, never shrinks.
+fn arc_block<T>() -> usize {
+    std::alloc::Layout::new::<[usize; 2]>()
+        .extend(std::alloc::Layout::new::<T>())
+        .map_or(usize::MAX, |(l, _)| l.pad_to_align().size())
 }
 #[derive(Clone, Copy, Default)]
 struct Coeff {
@@ -914,6 +945,7 @@ mod tests {
         assert!(matches!(Control::new(Arc::from([])), Err(Error::Invalid)));
         let (fg, _) = foreground::Foreground::new(17);
         let (mut c, mut d) = Control::new(fg.noise()).unwrap();
+        assert_eq!(c.retained_bytes(), Control::retained_bytes_bound());
         let l = Listener {
             x: 0.0,
             y: 0.0,

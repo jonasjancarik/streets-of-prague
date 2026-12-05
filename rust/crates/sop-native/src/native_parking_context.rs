@@ -1,0 +1,179 @@
+//! One current Native Source post snapshot for cold tile-car construction.
+//! Every point comes from its actual existing owner; no new mover/post/raster.
+use crate::{native_departures,native_signal_placement,native_street_lamps};
+#[cfg(feature="rapier-physics")]
+use crate::{native_physics_main,native_wire_poles};
+use anyhow::{Context,Result,ensure};
+#[cfg(feature="rapier-physics")]
+use sop_world::native_wire_poles::LiveSource;
+use sop_world::parking_inputs::{context::Page,producer::Post};
+use std::mem::size_of;
+pub struct Snapshot {
+    pub candidate_epoch:Option<u32>,
+    pub posts: Vec<Post>,
+    pub stamp: u64,
+}
+pub struct Sources<'a> {
+    pub epoch: u32,
+    pub page: Page<'a>,
+    pub lamps: &'a native_street_lamps::State,
+    pub lamp_source: &'a native_street_lamps::Placement,
+    #[cfg(feature="rapier-physics")]
+    pub wires: &'a native_wire_poles::State,
+    #[cfg(feature="rapier-physics")]
+    pub physics: &'a native_physics_main::State,
+    pub wire_receipt: &'a std::sync::Arc<sop_world::native_wires::Receipt>,
+    pub signals: Option<&'a native_signal_placement::State>,
+    pub stops: Option<&'a native_departures::Prepared>,
+}
+fn hash(posts: &[Post]) -> u64 {
+    let mut value = 0xcbf29ce484222325u64;
+    for p in posts {
+        for n in p.point.into_iter().chain([p.radius]) {
+            for b in n.to_bits().to_le_bytes() {
+                value = (value ^ u64::from(b)).wrapping_mul(0x100000001b3);
+            }
+        }
+    }
+    value
+}
+impl Sources<'_> {
+    fn extra(&self, mut visit: impl FnMut(Post) -> Result<()>) -> Result<()> {
+        let page = self.page;
+        let w = page.world();
+        let bounds = page.receipt().bounds();
+        let b = [
+            bounds[0] - 10.,
+            bounds[1] - 10.,
+            bounds[2] + 10.,
+            bounds[3] + 10.,
+        ];
+        ensure!(
+            self.wire_receipt.owns_world(w)
+                && self.wire_receipt.tile == page.ticket().tile
+                && self.wire_receipt.source_digest == page.source_digest(),
+            "parking current wire-pole recipe"
+        );
+        for (ordinal, row) in self.wire_receipt.geometry.standing.iter().enumerate() {
+            if row.x < b[0] || row.x > b[2] || row.y < b[1] || row.y > b[3] {
+                continue;
+            }
+            #[cfg(feature = "rapier-physics")]
+            if self.page.candidate_epoch().is_none()&&self.wires.lamp_shadow_down(
+                u64::from(self.epoch),
+                self.physics,
+                LiveSource {
+                    ticket: page.ticket(),
+                    world: w,
+                    receipt: self.wire_receipt,
+                },
+                u32::try_from(ordinal)?,
+            )? {
+                continue;
+            }
+            #[cfg(not(feature = "rapier-physics"))]
+            let _ = ordinal;
+            visit(Post {
+                point: [row.x, row.y],
+                radius: sop_world::tram_wires::POLE_R,
+            })?;
+        }
+        if let Some(signals) = self.signals {
+            ensure!(signals.parking_recipe_owns(&w.index),"parking actual signal source map");
+            let mut result = Ok(());
+            signals.parking_posts(b, |point| {
+                if result.is_ok() {
+                    result = visit(Post { point, radius: 0.1 });
+                }
+            })?;
+            result?;
+        }
+        // Initial Source World/parkCars completes before BusStops is created
+        // (main.ts 546/555 then852). Only later live births see placed stop posts.
+        if self.page.candidate_epoch().is_none()&&let Some(stops) = self.stops {
+            for stop in &stops.stops.stops {
+                if stop.placed
+                    && stop.x >= b[0]
+                    && stop.x <= b[2]
+                    && stop.y >= b[1]
+                    && stop.y <= b[3]
+                {
+                    visit(Post {
+                        point: [stop.x, stop.y],
+                        radius: 0.25,
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn visit(&self, mut visit: impl FnMut(Post) -> Result<()>) -> Result<()> {
+        let mut result = Ok(());
+        let mut add=|post| {if result.is_ok(){result=visit(post);}};
+        if let Some(epoch)=self.page.candidate_epoch(){
+            ensure!(epoch==self.epoch,"parking same actual pristine candidate epoch");
+            self.lamps.visit_pristine_parking_posts(self.lamp_source,self.page.world(),&mut add)?;
+        }else{
+        self.lamps.visit_parking_posts(
+            self.lamp_source,
+            self.epoch,
+            self.page.world(),
+            &mut add,
+        )?;
+        }
+        result?;
+        self.extra(visit)
+    }
+    /// Revalidate the actual copied points/radii, without a second Vec or a
+    /// hash-only authorization. No emitter, placement or gameplay clock runs.
+    pub fn matches(&self, expected: &[Post]) -> Result<bool> {
+        let mut count = 0usize;
+        let mut same = true;
+        self.visit(|post| {
+            same &= expected
+                .get(count)
+                .is_some_and(|p| p.point == post.point && p.radius == post.radius);
+            count = count.checked_add(1).context("parking post witness count")?;
+            Ok(())
+        })?;
+        Ok(same && count == expected.len() && self.page.current())
+    }
+    pub fn snapshot_bytes(&self) -> Result<usize> {
+        let mut count = 0usize;
+        self.visit(|_| {
+            count = count.checked_add(1).context("parking current post count")?;
+            Ok(())
+        })?;
+        count
+            .checked_mul(size_of::<Post>())
+            .and_then(|n| n.checked_add(size_of::<Snapshot>()))
+            .context("parking current post snapshot bytes")
+    }
+    pub fn snapshot(&self, available: usize) -> Result<Snapshot> {
+        let bytes = self.snapshot_bytes()?;
+        ensure!(
+            bytes <= available,
+            "parking prepaid full current post snapshot"
+        );
+        let count = (bytes - size_of::<Snapshot>()) / size_of::<Post>();
+        let mut posts = Vec::new();
+        posts.try_reserve_exact(count)?;
+        self.visit(|post| {
+            ensure!(
+                posts.len() < count,
+                "parking post cohort changed while copying"
+            );
+            posts.push(post);
+            Ok(())
+        })?;
+        ensure!(
+            posts.len() == count && self.page.current(),
+            "parking current Source post owner changed"
+        );
+        Ok(Snapshot {
+            candidate_epoch:self.page.candidate_epoch(),
+            stamp: hash(&posts),
+            posts,
+        })
+    }
+}

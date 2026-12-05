@@ -102,7 +102,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground: world,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         let mut height = |x, y| {
@@ -227,7 +227,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground: world,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         let mut height = |x, y| {
@@ -394,7 +394,7 @@ mod tests {
         c.prepare_first(&graph,&Flat,[p.x,p.y],Wardrobe::default(),&mut||0.4).unwrap();let id=c.admit(&Flat,&mut |_|true).unwrap().unwrap();
         let mut keys=[None;MAX_CIVILIANS];keys[0]=Some(id);let mut revisions=[Default::default();MAX_CIVILIANS];revisions[0]=c.contact_revision(id).unwrap();
         c.rigid_contacts.begin_with_revisions((9,1),keys,revisions).unwrap();
-        let env=NativeEnvironment{ground:&Flat,traffic:None,velocities:&[],foreground:None};
+        let env=NativeEnvironment{ground:&Flat,traffic:None,velocities:None,foreground:None};
         c.core.prepare_spawn_at(&graph,&env,[p.x+1.,p.y],None,Wardrobe::default(),&mut||0.4).unwrap();assert_eq!(c.core.admit(&ids,&mut |_|true).unwrap(),Some(id));
         let revision=c.contact_revision(id);assert_eq!(c.rigid_contacts.consume_with_revision((9,1),id,revision).unwrap(),rigid_contacts::Outcome::ReusedBeforeEffects);
         assert!(c.rigid_contacts.consume_with_revision((9,1),id,revision).is_err());assert_eq!(c.core.people().len(),1);

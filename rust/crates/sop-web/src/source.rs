@@ -498,6 +498,34 @@ impl State {
         }
         Ok(retired)
     }
+    /// Roof coverage runs behind gameplay, but an unpublished optional page
+    /// must not permanently consume the tiny tail needed by its genuine worker.
+    /// Never evict accepted visible pages, an upload, or actual support/roof data.
+    fn roof_worker_credit(&mut self) -> Result<Option<TemporaryCpu>> {
+        let mut permit = self.cache.reserve_temporary_cpu(JOB);
+        while permit.is_none() {
+            let victim = roofs::unpublished_victim(&self.cache, |tile| {
+                self.roofs.wanted(tile)
+                    || self.grounds.as_ref().is_some_and(|g| g.wanted(tile))
+                    || self.physics.as_ref().is_some_and(|p| p.demands().any(|d| d.tile == tile))
+                    || self.upload.as_ref().is_some_and(|u| u.ticket.tile == tile)
+            });
+            let Some(victim) = victim else { break; };
+            // All remaining priorities, required flags and generations survive.
+            let demand = self.cache.residents().filter(|r| r.ticket != victim)
+                .map(|r| Demand { tile:r.ticket.tile, priority:r.priority(), required:r.required() })
+                .collect::<Vec<_>>();
+            if let Some(physics) = self.physics.as_mut() { physics.retire(victim)?; }
+            let retired = self.cache.reconcile(demand)?;
+            ensure!(retired.as_slice() == [victim], "roof worker exact unpublished retirement");
+            if self.gpu_wait.is_some_and(|w| w.ticket == victim) { self.gpu_wait = None; }
+            self.roofs.reclaimed_pages = self.roofs.reclaimed_pages.saturating_add(1);
+            // Reconcile drops the real packet before this same-Cache loan. A
+            // later ordinary plan may requeue it; no page/roof readiness is forged.
+            permit = self.cache.reserve_temporary_cpu(JOB);
+        }
+        Ok(permit)
+    }
     pub fn precipitation_preparation_credit(&self)->Result<TemporaryCpu>{self.cache.reserve_temporary_cpu(sop_render::precipitation::PREPARATION_CPU_BYTES).context("Source rain snow preparation CPU credit")}
     pub fn actor_preparation_credit(&self)->Result<TemporaryCpu>{
         self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES)
@@ -803,7 +831,7 @@ impl State {
         }
         if selected.is_none()&&self.weather_requested&&!hold_optional
             &&let Some(key)=self.roofs.next(&self.index,&self.sources,&self.cache)?{
-                if let Some(permit)=self.cache.reserve_temporary_cpu(JOB){selected=Some((Key::Roof(key),permit,Work::Roof));}
+                if let Some(permit)=self.roof_worker_credit()?{selected=Some((Key::Roof(key),permit,Work::Roof));}
                 else{self.roofs.wait=Some("same_cache_roof_cold_credit");return Ok(None);}
         }
         if selected.is_none()&&!hold_optional{

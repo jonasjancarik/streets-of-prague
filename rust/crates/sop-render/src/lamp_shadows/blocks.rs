@@ -127,6 +127,13 @@ impl Bank {
             + self.blocks.capacity() * size_of::<Block>()
             + self.grid.capacity() * size_of::<CellEntry>()
     }
+    /// Source lamps.ts reach: same Float32 boxes and sorted12m cells, no
+    /// nearest-N selection, terrain/support ray or second blocker owner.
+    pub fn beam_reach(&self,point:[f64;3],direction:[f64;2],length:f64,own:Option<u32>)->Result<f64>{
+        ensure!(point.into_iter().chain(direction).chain([length]).all(f64::is_finite)&&(0. ..=80.).contains(&length),"Source beam reach inputs");
+        let end=[point[0]+direction[0]*length,point[1]+direction[1]*length];let lo=std::array::from_fn::<_,2,_>(|i|((point[i].min(end[i])-6.)/CELL).floor()as i32);let hi=std::array::from_fn::<_,2,_>(|i|((point[i].max(end[i])+6.)/CELL).floor()as i32);let mut best=length;
+        for x in lo[0]..=hi[0]{for y in lo[1]..=hi[1]{let key=[x,y];let start=self.grid.partition_point(|e|e.cell<key);for e in self.grid[start..].iter().take_while(|e|e.cell==key){let b=self.blocks[e.ordinal as usize];if own==Some(e.ordinal)||b.shape[1]<0.6||f64::from(b.shape[3])>point[2]||f64::from(b.shape[2])<point[2]{continue;}let fx=f64::from(b.at[2]);let fy=-f64::from(b.at[3]);let ox=point[0]-f64::from(b.at[0]);let oy=point[1]+f64::from(b.at[1]);let u=ox*fx+oy*fy;let v=-ox*fy+oy*fx;let du=direction[0]*fx+direction[1]*fy;let dv=-direction[0]*fy+direction[1]*fx;let mut t0=0f64;let mut t1=best;for(p,d,h)in[(u,du,f64::from(b.shape[0].abs())),(v,dv,f64::from(b.shape[1]))]{if d.abs()<1e-6{if p.abs()>h{t0=f64::INFINITY;}continue;}let a=(-h-p)/d;let b=(h-p)/d;t0=t0.max(a.min(b));t1=t1.min(a.max(b));}if t0<t1{best=t0;}}}}Ok(best)
+    }
     pub fn pick(&self, point: [f64; 2], reach: f64, skip: Option<u32>, level: u8) -> Result<Pick> {
         ensure!(
             point.into_iter().chain([reach]).all(f64::is_finite)
@@ -188,6 +195,9 @@ mod tests {
             &bank.pick([0., 0.], 5., Some(2), 2).unwrap().ids[..3],
             &[0, 1, -1]
         );
+        assert_eq!(bank.beam_reach([-5.,0.,4.],[1.,0.],16.,None).unwrap(),2.);
+        assert_eq!(bank.beam_reach([-5.,0.,4.],[1.,0.],16.,Some(0)).unwrap(),4.);
+        assert_eq!(bank.beam_reach([-5.,0.,9.],[1.,0.],16.,None).unwrap(),16.);
         let bytes = bank.retained_bytes();
         bank.clear();
         for _ in 0..BLOCKS + 3 {
@@ -201,5 +211,6 @@ mod tests {
         assert_eq!(bank.truncated, 3);
         assert_eq!(bytes, bank.retained_bytes());
         assert!(bank.pick([0., 0.], 81., None, 2).is_err());
+        assert_eq!(bank.beam_reach([-5.,0.,1.],[1.,0.],16.,None).unwrap(),16.,"Source people/two-wheel signed-width boxes do not stop beams");
     }
 }

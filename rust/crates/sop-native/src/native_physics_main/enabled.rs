@@ -288,6 +288,9 @@ impl State {
     pub fn r2_person_query_cold_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car,height:Option<f64>)->Result<()> {
         self.scene.as_deref_mut().context("R2 person query Scene absent")?.r2_person_query_cold_car(epoch,id,car,height).map_err(|e|anyhow::anyhow!("R2 cold car query: {e:?}"))
     }
+    pub fn r2_parked_prop_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool>{
+        self.scene.as_deref().map_or(Ok(false),|s|s.r2_parked_prop_relevant(epoch,car,height).map_err(|e|anyhow::anyhow!("parked actual dynamic prop query: {e:?}")))
+    }
     pub fn r2_prop_proxy_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool>{
         self.scene.as_deref().map_or(Ok(false),|scene|scene.r2_prop_proxy_relevant(epoch,car,height).map_err(|e|anyhow::anyhow!("R2 actual prop query envelope: {e:?}")))
     }
@@ -363,6 +366,18 @@ impl State {
         scene.prepare_r2_ridden(epoch,ridden,retired).map_err(|e|anyhow::anyhow!("R2 actual ridden admission: {e:?}"))?;
         if !scene.prepare_r2_contact_budget(epoch).map_err(|e|anyhow::anyhow!("R2 sparse contact admission: {e:?}"))?{self.r2_consumer_wait(Some("actual_sparse_contact_capacity"));return Ok(false);}
         Ok(true)
+    }
+    pub fn external_stop_epoch_ready(&self,epoch:u64)->Result<bool>{ensure!(self.r2_requested&&epoch==self.epoch,"actual stopped Scene epoch");self.scene.as_deref().map_or(Ok(false),|s|s.external_stop_epoch_ready(epoch).map_err(|e|anyhow::anyhow!("actual stopped Scene: {e:?}")))}
+    pub fn external_car_stop_reference(&self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car)->Result<Option<f64>>{self.scene.as_deref().context("actual stopped Scene absent")?.external_car_stop_reference(epoch,id,car).map_err(|e|anyhow::anyhow!("actual stopped Source reference: {e:?}"))}
+    pub fn external_car_stop_ready(&self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car)->Result<bool>{self.scene.as_deref().context("actual stopped Scene absent")?.external_car_stop_ready(epoch,id,car).map_err(|e|anyhow::anyhow!("actual stopped car: {e:?}"))}
+    pub fn r2_acknowledged(&self,epoch:u64)->Result<bool>{ensure!(self.r2_requested&&epoch==self.epoch,"parking acknowledged actual epoch");self.scene.as_deref().map_or(Ok(false),|s|s.r2_acknowledged(epoch).map_err(|e|anyhow::anyhow!("parking acknowledged Scene: {e:?}")))}
+    pub fn parked_handback_ready(&self,epoch:u64,v:&sop_core::traffic::CityVehicle)->Result<bool>{
+        ensure!(self.r2_requested&&epoch==self.epoch,"parked handback actual Scene epoch");
+        self.scene.as_deref().map_or(Ok(false),|s|s.parked_handback_ready(epoch,v).map_err(|e|anyhow::anyhow!("parked acknowledged body: {e:?}")))
+    }
+    pub fn handback_r2_parked(&mut self,epoch:u64,v:&sop_core::traffic::CityVehicle)->Result<crate::native_physics::ParkedHandback>{
+        ensure!(self.r2_requested&&epoch==self.epoch,"parked handback actual Scene epoch");
+        self.scene.as_deref_mut().context("parked handback Scene absent")?.handback_r2_parked(epoch,v).map_err(|e|anyhow::anyhow!("parked acknowledged body handback: {e:?}"))
     }
     pub fn retire_r2_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>)->Result<()>{
         ensure!(self.r2_requested&&epoch==self.epoch,"R2 actual retirement epoch");
