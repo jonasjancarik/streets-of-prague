@@ -703,6 +703,19 @@ struct QueryMarks {
     slots: Vec<(Option<CityActorId>, u64)>,
 }
 impl NativeTraffic {
+    /// Caller-owned non-Graph storage, before constructing the shared wrapper.
+    /// Core Traffic/controller, full namespace people and mover seals retain
+    /// their own exact GraphBudget allocations and are excluded here.
+    #[allow(dead_code,reason="The browser path-shared wrapper prepays this exact typed storage before construction")]
+    pub fn wrapper_preparation_bytes(limits:Limits)->Result<usize,NetworkError>{
+        let terms=[std::mem::size_of::<Self>(),
+            limits.circles.checked_mul(std::mem::size_of::<Circle>()).ok_or(NetworkError::Limit("traffic wrapper invoice"))?,
+            limits.agents.checked_mul(2*std::mem::size_of::<Pose>()+std::mem::size_of::<(CityActorId,Recycle)>()+std::mem::size_of::<CityActorId>()+std::mem::size_of::<HonkOrigin>()+std::mem::size_of::<CycleHonkOrigin>()).ok_or(NetworkError::Limit("traffic wrapper invoice"))?,
+            limits.events.checked_mul(std::mem::size_of::<Event>()).ok_or(NetworkError::Limit("traffic wrapper invoice"))?,
+            1024*(std::mem::size_of::<Option<(CityActorId,[f32;4],Transform)>>()+3*std::mem::size_of::<Option<CityActorId>>()+std::mem::size_of::<(Option<CityActorId>,u64)>()+std::mem::size_of::<Emergency>()),
+            1025*(std::mem::size_of::<ExternalBody>()+std::mem::size_of::<ExternalCar>())];
+        terms.into_iter().try_fold(0usize,|sum,n|sum.checked_add(n).ok_or(NetworkError::Limit("traffic wrapper invoice")))
+    }
     pub fn new(graph: &DriveGraph, ids: CityIds, limits: Limits) -> Result<Self, NetworkError> {
         if limits.agents == 0
             || limits.agents > 1024

@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 [features]
 # Recognizes the unchanged shared Native module's physical-only adapter cfg.
+default = ["rapier-physics"]
 rapier-physics = []
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -16,6 +17,7 @@ sop-core.workspace = true
 sop-render.workspace = true
 wgpu.workspace = true
 serde.workspace = true
+tracing.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 glam.workspace = true

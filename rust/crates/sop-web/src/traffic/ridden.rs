@@ -1,0 +1,66 @@
+//! Browser ownership adapter to the SAME finite Source closure and controller.
+//! No vehicle/lease constructor, movement or replacement physics runs here.
+use super::shared::NativeTraffic;
+use anyhow::{Context,Result,ensure};
+use sop_app::road_motion::NativeMotion;
+use sop_core::{city_identity::CityActorId,driving::Car,network::{GraphBudget,GraphMemory},play::Ground,traffic::CityVehicle};
+use sop_physics::{Scene,driver::{self,AdmissionSupport,ContactCandidate,Intent,Plan,Planned},ridden};
+use std::mem::size_of;
+pub(crate) struct State{pub plan:Plan,pub support:Option<AdmissionSupport>,old:Vec<CityActorId>,_memory:GraphMemory}
+fn sources<'a>(traffic:&'a NativeTraffic,motion:&'a NativeMotion)->impl Iterator<Item=ContactCandidate<'a>>{
+    traffic.agents().iter().map(|a|ContactCandidate{vehicle:a.vehicle(),intent:Some(Intent::Traffic(a.motion_intent())),loose:false})
+        .chain(motion.loose().iter().map(|v|ContactCandidate{vehicle:v.vehicle(),intent:None,loose:true}))
+}
+fn matrix(v:&CityVehicle,world:&impl Ground)->Result<[[f64;4];4]>{
+    Ok(sop_core::presentation::car_transform(&v.car,&v.support,world).map_err(|e|anyhow::anyhow!("traffic actual body picture: {e:?}"))?.render_matrix_f64().to_cols_array_2d())
+}
+impl State{
+    pub fn new(budget:&GraphBudget)->Result<Box<Self>>{
+        // Both pointer-rich borrowed tables are temporary, sequential users of
+        // this paid scratch. The Plan/retained-ID bank itself stays resident.
+        let bytes=size_of::<Self>()+driver::CAPACITY*(size_of::<Option<Planned>>()+size_of::<Option<CityActorId>>()+size_of::<CityActorId>()+size_of::<Option<ridden::Input<'static>>>().max(size_of::<Option<ridden::Prepared<'static>>>()));
+        let memory=budget.reserve_memory(bytes)?;
+        let mut old=Vec::new();old.try_reserve_exact(driver::CAPACITY)?;
+        Ok(Box::new(Self{plan:Default::default(),support:None,old,_memory:memory}))
+    }
+    pub fn prepare(&mut self,scene:&Scene,traffic:&NativeTraffic,motion:&NativeMotion,owned:Option<CityActorId>,centres:[[f64;2];2],primaries:[Option<(&Car,f64)>;2],world:&impl Ground)->Result<bool>{
+        self.support=None;self.old.clear();
+        for id in scene.r2_ridden_ids(){ensure!(self.old.len()<driver::CAPACITY,"same retained finite car envelope");self.old.push(id);}
+        self.plan.values.fill(None);self.plan.retired.fill(None);
+        let mut counts=0usize;
+        let select=|out:&mut Plan,c:ContactCandidate<'_>,kept:bool,contact:bool,counts:&mut usize,support:&mut Option<AdmissionSupport>|->Result<(),String>{
+            let v=c.vehicle;let car=&v.car;let bare=car.two_wheel().is_some()&&car.cycle_rider().is_none();
+            if !kept&&bare&&!(contact&&c.loose){return Ok(());}
+            if !sop_physics::ridden::admitted(car){return Err("actual traffic profile unavailable".into());}
+            if !super::shared::traffic_footprint_ready(world,car)||!sop_core::play::native_car::ready(car,world,1./60.)||!driver::rider_level_supported(v,world)||matrix(v,world).is_err(){*support=AdmissionSupport::new(v).ok();return Err("actual traffic body support".into());}
+            *counts+=1;if *counts>sop_physics::actors::contact_capacity::ROAD_PEERS||out.len()==driver::CAPACITY{return Err("actual local traffic finite envelope".into());}
+            let i=out.len();out.values[i]=Some(Planned{id:v.id(),intent:if bare&&c.loose&&!kept{Some(Intent::SourceLoose)}else{c.intent}});Ok(())
+        };
+        let result=(||->Result<(),String>{
+            for c in sources(traffic,motion){
+                let v=c.vehicle;if Some(v.id())==owned{continue;}
+                let kept=self.old.contains(&v.id());let near=centres.into_iter().any(|at|(v.car.x-at[0]).abs()<=16.+v.car.speed()/60.&&(v.car.y-at[1]).abs()<=16.+v.car.speed()/60.);
+                if kept||near&&(v.car.cycle_rider().is_some()||v.car.four_wheel().is_some()&&c.intent.is_some()){
+                    select(&mut self.plan,c,kept,false,&mut counts,&mut self.support)?;
+                }
+            }
+            self.plan.admit_contacts(||sources(traffic,motion),owned,primaries,|p,c|select(p,c,false,true,&mut counts,&mut self.support))?;
+            let mut n=0;for id in self.old.iter().copied(){if Some(id)==owned||self.plan.contains(id){continue;}if !traffic.retired_before_contacts(id){return Err("actual finite Traffic provider disappeared".into());}self.plan.retired[n]=Some(id);n+=1;}
+            Ok(())
+        })();
+        match result{Ok(())=>Ok(true),Err(_)if self.support.is_some()=>Ok(false),Err(e)=>anyhow::bail!("{e}")}
+    }
+    pub fn prepared<'a>(&self,traffic:&'a NativeTraffic,motion:&'a NativeMotion,world:&impl Ground)->Result<ridden::PreparedInputs<'a>>{
+        let mut out=Vec::new();out.try_reserve_exact(self.plan.len())?;
+        for p in self.plan.values.iter().flatten(){let v=traffic.vehicle(p.id).or_else(||motion.vehicle(p.id)).context("actual finite car owner absent")?;out.push(Some(ridden::Prepared{vehicle:v,matrix:matrix(v,world)?,intent:p.intent}));}Ok(out)
+    }
+    pub fn borrow<'a>(&self,traffic:&'a mut NativeTraffic,motion:&'a mut NativeMotion,world:&impl Ground)->Result<ridden::Inputs<'a>>{
+        let mut out=std::iter::repeat_with(||None).take(self.plan.len()).collect::<ridden::Inputs<'a>>();
+        for v in traffic.vehicles_mut().chain(motion.vehicles_mut()){
+            if let Some((i,p))=self.plan.values.iter().enumerate().find_map(|(i,p)|p.filter(|p|p.id==v.id()).map(|p|(i,p))){
+                ensure!(out[i].is_none(),"actual finite duplicate owner");let matrix=matrix(v,world)?;out[i]=Some(ridden::Input{vehicle:v,matrix,intent:p.intent});
+            }
+        }
+        ensure!(out.iter().flatten().count()==self.plan.len(),"actual finite lease disappeared before solve");Ok(out)
+    }
+}

@@ -23,6 +23,41 @@ mod rapier;
 mod van;
 #[cfg(target_arch="wasm32")]
 mod traffic;
+// Compatibility paths for the unchanged shared Source CPU owners. These
+// names do not add another state, allocator, body or movement implementation.
+#[cfg(target_arch="wasm32")]
+mod native_motion{pub(crate) use sop_app::road_motion::*;}
+#[cfg(target_arch="wasm32")]
+mod native_traffic{pub(crate) use crate::traffic::shared::*;}
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_crowd.rs"]
+#[allow(dead_code,reason="Shared Source callbacks include later pedestrian/service arrival consumers")]
+mod native_crowd;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_motion_bridge.rs"]
+#[allow(dead_code,reason="The same Source bridge exposes later service/rail adapters")]
+mod native_motion_bridge;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_people_view.rs"]
+#[allow(dead_code,reason="Shared FigureKit conversion and full pedestrian coordinator")]
+mod native_people_view;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_cycle_view.rs"]
+#[allow(dead_code,reason="Shared mounted and ejected Source picture owner")]
+mod native_cycle_view;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_bag_placement.rs"]
+mod native_bag_placement;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_funicular_passenger.rs"]
+#[allow(dead_code,reason="Shared contact credential keeps unrelated transport constructors private")]
+mod native_funicular_passenger;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_person_contacts.rs"]
+#[allow(dead_code,reason="Shared actual person pass retains independent service/transit adapters")]
+mod native_person_contacts;
+
+
 #[cfg(target_arch = "wasm32")]
 mod settings;
 #[cfg(target_arch = "wasm32")]

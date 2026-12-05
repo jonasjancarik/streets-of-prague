@@ -1034,7 +1034,7 @@ impl WebGame {
             (self.steps-steps_before)as f64/60.
         }else{dt};
         let (ground,mut owner,weather)=if let Some(source)=self.source.as_mut(){
-            (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather))
+            (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather))
         }else{(crate::source::View::Legacy(&self.mvp.world),None,None)};
         let door_events=if let Some(owner)=owner.as_mut(){owner.player.advance_car_presentation(&mut self.game,presentation_dt)}else{self.game.advance_presentation(presentation_dt)};
         let mut extra_doors=[None;2];let mut door_count=0;
@@ -1158,7 +1158,7 @@ impl WebGame {
         let seated = !immersive && self.game.view == View::Eye && self.game.driving && self.game.boarding.play.is_none() && self.game.car.two_wheel().is_none();
         let seat = if !seated {
             None
-        } else if let Some(o) = owner.as_deref().filter(|o| o.player.city_id() == Some(o.id)) {
+        } else if let Some(o) = owner.as_deref().filter(|o| o.id.is_some() && o.player.city_id() == o.id) {
             let assets = self.van.as_ref().context("same saved road Source assets absent")?;
             o.seat(assets, &self.mvp, &self.game, &ground, &gpu.renderer)?
         } else {
@@ -1174,7 +1174,7 @@ impl WebGame {
             crate::cockpit::Decision::Hold => self.last_camera.unwrap_or(camera),
         };
         if let Some(o) = owner.as_deref_mut() {
-            o.set_in_cab(self.cockpit.city().is_some_and(|id| id == o.id));
+            o.set_in_cab(self.cockpit.city().is_some_and(|id| Some(id) == o.id));
         }
         if owner.is_none(){gpu.renderer.clear_buses();}
         if let Some(owner)=owner{

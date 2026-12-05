@@ -74,6 +74,7 @@ impl AssetSource for Data {
 }
 mod job;
 pub(crate) mod roofs;
+pub(crate) mod grounds;
 pub use job::{SourceJob,SourceResult};
 use job::{Work,Finished,Key};
 fn check_shell(tile:&PreparedTile,index:&Arc<MapIndex>)->Result<()>{
@@ -229,7 +230,7 @@ struct GpuWait {
 pub(crate) struct State {
     pub cache: Cache<PreparedTile>,
     pub index: Arc<MapIndex>,
-    pub coverage: Coverage,
+    pub coverage: Arc<Coverage>,
     pub(crate) sources: Arc<TileSources>,
     scene: Arc<()>,
     base: String,
@@ -281,6 +282,8 @@ pub(crate) struct State {
     presentation_gpu:Option<TemporaryGpu>,
     pub weather:Box<crate::weather::State>,
     pub(crate) roofs:roofs::State,
+    pub(crate) grounds:Option<grounds::State>,
+    pub(crate) traffic:Option<Box<crate::traffic::City>>,
     weather_requested:bool,
 
 }
@@ -318,7 +321,7 @@ impl State {
             index.area == "ujezd",
             "Source browser foundation requires actual Ujezd data"
         );
-        let coverage = Coverage::new(&index);
+        let coverage = Arc::new(Coverage::new(&index));
         let id = coverage
             .at([2.7, -184.])
             .context("actual initial Source home")?;
@@ -412,7 +415,7 @@ impl State {
                 restore_target: None,
                 restore_parked: None,
                 materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,material_gpu:None,material_shadow:None,target_candidate:None,relief_gpu,
-                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),weather_requested:false,
+                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,traffic:None,weather_requested:false,
             },
             mvp,
         ))
@@ -599,6 +602,13 @@ impl State {
         self.target_candidate=Some(reserve_gpu(&self.cache,new_bytes,"Source HDR target old/current overlap")?);Ok(())
     }
     pub fn target_failed(&mut self){self.target_candidate=None;}
+    pub fn enable_traffic(&mut self,at:[f64;2])->Result<()>{
+        ensure!(self.traffic.is_none()&&self.grounds.is_none(),"traffic city already prepared");
+        let epoch=self.physics.as_ref().context("traffic requires the actual Physical Scene")?.epoch;
+        let mut city=crate::traffic::City::new(&self.cache,&self.index,&self.coverage,epoch)?;city.at=at;
+        let grounds=grounds::State::new(&self.cache,&self.index,epoch)?;
+        self.traffic=Some(city);self.grounds=Some(grounds);Ok(())
+    }
     pub fn weather_interest(&mut self,active:bool){self.weather_requested=self.materials_requested&&active;}
     pub fn weather_reset(&mut self)->Result<()>{self.cancel();self.roofs.reset()?;self.weather.reset();Ok(())}
     pub fn ground(&self) -> sop_world::cache_ground::CacheGround<'_> {
@@ -707,11 +717,11 @@ impl State {
             // The single slot holds an optional (view) build while a required
             // tile is queued: cancel it once; its result is acknowledged and
             // requeued by `finish`, and the required tile is admitted first.
-            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()),Key::Roof(_)=>true};
+            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()),Key::Roof(_)=>true,Key::TrafficGround(_)|Key::TrafficMetadata(_)=>true};
             let required_queued=self.cache.residents().any(|r|r.required()&&r.readiness==Readiness::Queued);
             if optional&&required_queued&&!c.flag.load(Ordering::Acquire)&&!matches!(ticket,Key::Page(t) if self.preempting==Some(*t)){
                 c.stop();
-                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::Roof(_)=>None};
+                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::Roof(_)|Key::TrafficGround(_)|Key::TrafficMetadata(_)=>None};
                 self.job_preemptions+=1;
             }
             return Ok(None);
@@ -740,9 +750,10 @@ impl State {
             let mut refused_required=false;
             // The loan is the exact recipe the worker builds with (Work::Build
             // carries it); the job re-checks the pairing before any phase.
+            let traffic_requested=self.traffic.is_some();
             let tickets=self.cache.requests_admitted(0,|cache,ticket|{
                 let required=cache.resident(ticket.tile).is_some_and(|r|r.required());
-                if (hold_optional||self.weather_requested)&&!required{return false;}
+                if (hold_optional||self.weather_requested||traffic_requested)&&!required{return false;}
                 permit=cache.reserve_temporary_cpu(JOB);
                 refused_required|=permit.is_none()&&required;
                 permit.is_some()
@@ -751,6 +762,18 @@ impl State {
                 let install=self.physics.as_ref().is_some_and(|p|p.demands().any(|d|d.tile==ticket.tile));
                 selected=Some((Key::Page(ticket),permit.context("Source admitted loan")?,Work::Build{physics:self.physics.is_some(),install,recipe:RECIPE}));
             }else if refused_required{self.cold_wait=true;return Ok(None);}
+        }
+        if selected.is_none(){
+            if let Some(city)=self.traffic.as_mut()&&let Some(key)=city.next_metadata(&self.coverage)?{
+                if let Some(permit)=self.cache.reserve_temporary_cpu(crate::traffic::roads::COLD_BYTES){selected=Some((Key::TrafficMetadata(key),permit,Work::TrafficMetadata));}
+                else{city.wait=Some("same_cache_traffic_metadata_credit");return Ok(None);}
+            }
+        }
+        if selected.is_none(){
+            if let Some(grounds)=self.grounds.as_mut()&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
+                if let Some(permit)=self.cache.reserve_temporary_cpu(JOB){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
+                else{grounds.wait=Some("same_cache_traffic_ground_cold_credit");return Ok(None);}
+            }
         }
         if selected.is_none()&&self.weather_requested&&!hold_optional{
             if let Some(key)=self.roofs.next(&self.index,&self.sources,&self.cache)?{
@@ -780,6 +803,26 @@ impl State {
             ||epoch!=self.physics.as_ref().map(|p|p.epoch);
         self.active=None;
         self.active_loan=0;
+        if let Key::TrafficMetadata(key)=ticket{
+            let city=self.traffic.as_mut().context("traffic metadata owner absent")?;
+            if cancelled||!city.metadata_current(key){drop(result);drop(permit);drop(scope);return Ok(());}
+            match result{
+                Ok(Finished::TrafficMetadata(metadata))=>city.receive_metadata(&self.index,key,metadata,permit)?,
+                Ok(other)=>{drop(other);drop(permit);anyhow::bail!("traffic metadata worker returned another purpose");}
+                Err(error)=>{drop(permit);city.error=Some(format!("{error:#}"));}
+            }
+            drop(scope);return Ok(());
+        }
+        if let Key::TrafficGround(key)=ticket{
+            let grounds=self.grounds.as_mut().context("traffic donor owner absent")?;
+            if cancelled||!grounds.current(key){drop(result);drop(permit);drop(scope);return Ok(());}
+            match result{
+                Ok(Finished::TrafficGround{world,input})=>grounds.publish(key,&self.index,&self.sources,world,input,permit,&self.cache)?,
+                Ok(other)=>{drop(other);drop(permit);anyhow::bail!("traffic ground worker returned another purpose");}
+                Err(error)=>{drop(permit);grounds.error=Some(format!("{error:#}"));}
+            }
+            drop(scope);return Ok(());
+        }
         if let Key::Roof(key)=ticket{
             if cancelled||!self.roofs.current(key){drop(result);drop(permit);drop(scope);return Ok(());}
             match result{
@@ -800,6 +843,8 @@ impl State {
             drop(scope);return Ok(());
         }
         match result {
+            Ok(Finished::TrafficMetadata(metadata))=>{drop(metadata);drop(permit);anyhow::bail!("page worker returned traffic metadata");}
+            Ok(Finished::TrafficGround{world,..})=>{drop(world);drop(permit);anyhow::bail!("page worker returned traffic ground");}
             Ok(Finished::Roof{roof,..})=>{drop(roof);drop(permit);anyhow::bail!("page worker returned roof projection");}
             Ok(Finished::Build{tile,bytes,cooked:Some(cooked)})=>{
                 let physics=self.physics.as_mut().context("Source Scene owner absent")?;
@@ -1077,9 +1122,19 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"target_candidate_gpu":self.target_candidate.as_ref().map_or(0,TemporaryGpu::bytes),"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"},"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
+        // Bound each macro expansion independently; the snapshot schema and
+        // values stay identical. The CPU ledger below is unchanged.
+        let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"target_candidate_gpu":self.target_candidate.as_ref().map_or(0,TemporaryGpu::bytes),"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
-            "resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
+            "resident_tickets":resident_tickets,"remaining_native_parity":true});
+        if let serde_json::Value::Object(tail)=tail{
+            status.as_object_mut().expect("Source status object").extend(tail);
+        }
+        status["traffic_ground"]=serde_json::json!(self.grounds.as_ref().map(grounds::State::status));
+        status["traffic"]=serde_json::json!(self.traffic.as_ref().map(|t|t.status()));
+        status
     }
     /// The Source cache's CPU, owner by owner, read from the actual owners
     /// (never derived from differences): each resident's own invoice (its
@@ -1105,6 +1160,8 @@ impl State {
             ("physics_scene", self.physics.as_ref().map_or(0, |p| p.cpu_reservation())),
             ("job_loan", self.active_loan),
             ("roof_only_donors",self.roofs.bytes()),
+            ("traffic_ground_donors",self.grounds.as_ref().map_or(0,grounds::State::bytes)),
+            ("traffic_city",self.traffic.as_ref().map_or(0,|t|t.bytes())),
         ];
         for (name, bytes) in own.iter().chain(host) {
             named += bytes;
@@ -1118,8 +1175,39 @@ impl State {
 }
 
 /// The same strict Ground with a separate authenticated roof-only provider.
-pub(crate) struct SourceGround<'a>{pub ground:sop_world::cache_ground::CacheGround<'a>,pub roofs:&'a roofs::State,pub sources:&'a Arc<TileSources>}
+pub(crate) struct SourceGround<'a>{pub ground:sop_world::cache_ground::CacheGround<'a>,pub roofs:&'a roofs::State,pub sources:&'a Arc<TileSources>,pub grounds:Option<&'a grounds::State>}
 impl<'a> std::ops::Deref for SourceGround<'a>{type Target=sop_world::cache_ground::CacheGround<'a>;fn deref(&self)->&Self::Target{&self.ground}}
+impl SourceGround<'_>{
+    fn donor(&self,x:f64,y:f64)->Option<(grounds::Key,&Arc<sop_world::bounded::World>)>{
+        let tile=self.coverage.at([x,y])?;self.grounds?.world(self.index,self.sources,tile)
+    }
+}
+impl Ground for SourceGround<'_>{
+    fn ready(&self,x:f64,y:f64)->bool{self.ground.ready(x,y)||self.donor(x,y).is_some()}
+    fn ready_region(&self,b:[[f64;2];2])->bool{
+        if !b.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|b[0][a]>b[1][a]){return false;}
+        let (Some(a),Some(z))=(self.coverage.at(b[0]),self.coverage.at(b[1]))else{return false;};
+        if (i64::from(z.0)-i64::from(a.0)+1)*(i64::from(z.1)-i64::from(a.1)+1)>25{return false;}
+        (a.0..=z.0).all(|i|(a.1..=z.1).all(|j|{
+            let id=TileId(i,j);let p=[(f64::from(i)+0.5)*self.index.tile-self.index.origin[0],(f64::from(j)+0.5)*self.index.tile-self.index.origin[1]];
+            self.ready(p[0],p[1])&&self.coverage.at(p)==Some(id)
+        }))
+    }
+    fn height(&self,x:f64,y:f64)->f64{if self.ground.ready(x,y){self.ground.height(x,y)}else{self.donor(x,y).map_or(f64::NAN,|(_,w)|w.height(x,y))}}
+    fn solid(&self,x:f64,y:f64)->bool{if self.ground.ready(x,y){self.ground.solid(x,y)}else{self.donor(x,y).is_none_or(|(_,w)|w.solid(x,y))}}
+    fn road_at(&self,x:f64,y:f64)->Option<bool>{if self.ground.ready(x,y){self.ground.road_at(x,y)}else{self.donor(x,y)?.1.road_at(x,y)}}
+    fn terrain_height(&self,x:f64,y:f64)->f64{if self.ground.ready(x,y){self.ground.terrain_height(x,y)}else{self.donor(x,y).map_or(f64::NAN,|(_,w)|w.terrain_height(x,y))}}
+    fn water_at(&self,x:f64,y:f64)->Option<bool>{if self.ground.ready(x,y){self.ground.water_at(x,y)}else{self.donor(x,y)?.1.water_at(x,y)}}
+    fn water_height(&self,x:f64,y:f64)->f64{if self.ground.ready(x,y){self.ground.water_height(x,y)}else{self.donor(x,y).map_or(f64::NAN,|(_,w)|w.water_height(x,y))}}
+    fn rooftop_at(&self,x:f64,y:f64)->f64{if self.ground.ready(x,y){self.ground.rooftop_at(x,y)}else{self.donor(x,y).map_or(f64::NEG_INFINITY,|(_,w)|w.rooftop_at(x,y))}}
+    fn level_height(&self,x:f64,y:f64,l:i32)->f64{if self.ground.ready(x,y){self.ground.level_height(x,y,l)}else{self.donor(x,y).map_or(f64::NAN,|(_,w)|w.level_height(x,y,l))}}
+    fn raw_level_height(&self,x:f64,y:f64,l:i32)->f64{if self.ground.ready(x,y){self.ground.raw_level_height(x,y,l)}else{self.donor(x,y).map_or(f64::NAN,|(_,w)|w.raw_level_height(x,y,l))}}
+    fn each_level(&self,x:f64,y:f64,v:&mut dyn FnMut(i32,f64)){if self.ground.ready(x,y){self.ground.each_level(x,y,v)}else if let Some((_,w))=self.donor(x,y){w.each_level(x,y,v)}}
+    fn has_levels(&self,x:f64,y:f64)->bool{if self.ground.ready(x,y){self.ground.has_levels(x,y)}else{self.donor(x,y).is_some_and(|(_,w)|w.has_levels(x,y))}}
+    fn base_cell(&self,x:f64,y:f64)->u8{if self.ground.ready(x,y){self.ground.base_cell(x,y)}else{self.donor(x,y).map_or(255,|(_,w)|w.base_cell(x,y))}}
+    fn cell_at(&self,x:f64,y:f64,l:i32,z:f64)->u8{if self.ground.ready(x,y){self.ground.cell_at(x,y,l,z)}else{self.donor(x,y).map_or(255,|(_,w)|w.cell_at(x,y,l,z))}}
+    fn revision(&self,x:f64,y:f64)->u64{if self.ground.ready(x,y){self.ground.revision(x,y)}else{self.donor(x,y).map_or(0,|(key,_)|key.serial)}}
+}
 /// Sized borrowed union: Core's ordinary Game APIs remain shared and unchanged.
 pub(crate) enum View<'a> {
     Legacy(&'a sop_world::bounded::World),
@@ -1127,7 +1215,7 @@ pub(crate) enum View<'a> {
 }
 impl<'a> View<'a> {
     pub fn new(source: Option<&'a State>, mvp: &'a sop_app::mvp::Mvp) -> Self {
-        source.map_or(Self::Legacy(&mvp.world), |s| Self::Source(SourceGround{ground:s.ground(),roofs:&s.roofs,sources:&s.sources}))
+        source.map_or(Self::Legacy(&mvp.world), |s| Self::Source(SourceGround{ground:s.ground(),roofs:&s.roofs,sources:&s.sources,grounds:s.grounds.as_ref()}))
     }
 }
 macro_rules! delegate {($self:ident,$method:ident($($arg:expr),*))=>{match $self {Self::Legacy(w)=>w.$method($($arg),*),Self::Source(w)=>w.$method($($arg),*)}}}
