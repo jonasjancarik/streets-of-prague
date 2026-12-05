@@ -24,7 +24,11 @@ fn js_error(error: impl std::fmt::Display) -> JsValue {
 /// and browser release gates remain separate; no private Game saves are written.
 #[wasm_bindgen]
 pub struct WebGame {
-    gpu: Option<crate::gpu::BrowserGpu>,
+    // Keep the retained renderer out of every async startup/result temporary.
+    // The full shared Renderer grows with admitted families; inline copies of
+    // it exhausted the 1MiB Wasm stack inside the genuine KTX2 decoder. Source
+    // prepays this exact allocation before either current or recovered GPU exists.
+    gpu: Option<Box<crate::gpu::BrowserGpu>>,
     canvas: web_sys::HtmlCanvasElement,
     graphics_generation: u64,
     destroyed_by_host: bool,
@@ -654,7 +658,7 @@ impl WebGame {
 
     pub fn graphics_lost(&self) -> bool {
         self.destroyed_by_host
-            || self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_ref())
+            || self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref())
                 .is_none_or(|g| g.renderer.device_loss().is_lost())
     }
     pub fn destroy_device(&mut self) -> Result<(), JsValue> {
@@ -731,7 +735,7 @@ impl WebGame {
         // The retained minimap picture is redrawn into the new renderer's
         // masks on the next frame; only the capability is re-read here.
         self.minimap_capable = next.renderer.minimap_status().is_some();
-        self.gpu = Some(next);
+        self.gpu = Some(Box::new(next));
         self.graphics_generation += 1;
         self.unavailable_frames = 0;
         self.destroyed_by_host = false;
@@ -1025,7 +1029,7 @@ impl WebGame {
         }
         let minimap_capable = gpu.renderer.minimap_status().is_some();
         Ok(Self {
-            gpu: Some(gpu),
+            gpu: Some(Box::new(gpu)),
             canvas,
             graphics_generation: 1,
             destroyed_by_host: false,
@@ -1167,12 +1171,12 @@ impl WebGame {
             "invalid controls"
         );
         ensure!(!self.destroyed_by_host, "graphics device was destroyed");
-        self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_ref())
+        self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref())
             .context("graphics recovery in progress")?
             .renderer
             .poll_device_loss()?;
         if let Some(source)=self.source.as_mut(){
-            let gpu=self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("Source renderer unavailable")?;
+            let gpu=self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_deref_mut()).context("Source renderer unavailable")?;
             // Retarget the convenience Mvp owner before its birth page retires.
             let p=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
             if let Some(id)=source.coverage.at(p) && source.cache.playable(id) {
@@ -1403,7 +1407,7 @@ impl WebGame {
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
         let immersive=self.xr_graphics.is_some();
-        let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("graphics recovery in progress")?;
+        let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_deref_mut()).context("graphics recovery in progress")?;
         for actor in frame.actors {
             if self.detailed.is_some() && (actor.model==ModelId::Hatchback||self.game.view!=View::Overhead){continue;}
             let a = actor.animation;
