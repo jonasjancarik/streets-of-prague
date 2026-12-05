@@ -272,10 +272,10 @@ pub(super) fn prepare(
         }
     }
     let mut sum = vec![[0f64; 2]; n];
-    for t in 0..n {
+    for (t, line) in lines.iter().enumerate().take(n) {
         let r = root(&mut parent, t);
-        sum[r][0] += lines[t][0];
-        sum[r][1] += lines[t][1];
+        sum[r][0] += line[0];
+        sum[r][1] += line[1];
     }
     for t in 0..n {
         if !original(t) || normals[t][1] <= 0.97 {
