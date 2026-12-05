@@ -356,6 +356,10 @@ fn exact_source_tier_inputs_and_water_write_keep_independent_opaque_custom(){
     assert_eq!(p.set_water(true,&mut s),PersistenceOutcome::Stored);
     assert!(p.water());assert!(!p.water_effective());assert_eq!(s.map["water"],"on");assert_eq!(s.map["graphicsCustom"],before);
     s.fail=true;assert_eq!(p.set_water(false,&mut s),PersistenceOutcome::Failed);assert!(!p.water());assert_eq!(s.map["water"],"on");
+    s.fail=false;let untouched=p.clone();let preview=p.with_look(true);assert!(preview.look());assert!(!p.look());assert!(!preview.water_effective());
+    let mut expected=untouched.effective().unwrap();expected.look=true;assert_eq!(preview.effective().unwrap(),expected);
+    assert_eq!(p.edit_look(true,&mut s),PersistenceOutcome::Stored);assert_eq!(member(p.custom().unwrap(),"privateFuture"),r#"{"x":7}"#);assert_eq!(s.map["water"],"on");
+    assert!(GraphicsPrefs::load(&s).look());assert!(GraphicsPrefs::load(&s).water_effective());
 }
 
 #[test]

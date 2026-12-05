@@ -190,7 +190,7 @@ impl App {
                 self.graphics_settings.accepted();
                 Some(self.audio_preferences.set_water(on))
             }
-            Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) => None,
+            Edit::Look(_) | Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) => None,
         }
     }
     /// Source setCustom: Custom is chosen (from the level drawn, or the
@@ -390,6 +390,7 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some(),
+            look_ready:false,
             materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:if c.ground_fine==2.{2}else if c.ground_fine==4.{4}else{0},ground_flat:if c.ground_flat==8.{8}else{0}}},
             shadows: {
                 let q=renderer.map_or_else(||self.effective_shadow_quality(),|r|r.shadow_quality());

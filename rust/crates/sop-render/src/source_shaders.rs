@@ -19,6 +19,7 @@ struct SharedLight {sun:vec4<f32>,radiance:vec4<f32>,sky:vec4<f32>,ground:vec4<f
 @group(3) @binding(2) var dfg_sampler:sampler;
 @group(3) @binding(3) var clouds:texture_2d<f32>;
 @group(3) @binding(4) var cloud_sampler:sampler;
+fn source_look_enabled()->bool{return light.sun.w<.5;}
 fn source_cloud(world:vec3<f32>)->f32{let uv=base_cloud_uv(world.xz,light.cloud.xy,light.cloud.w);return base_cloud_lit(textureSampleLevel(clouds,cloud_sampler,uv,0.).r,light.cloud.z);}
 fn source_lambert(color:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{return base_lambert(color,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),source_cloud(world),1.);}
 "#;

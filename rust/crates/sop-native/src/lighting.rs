@@ -14,6 +14,9 @@ pub fn sample_with_street(
     street: bool,
     real_seconds: f64,
 ) -> Result<(SourceLightingSnapshot, LightingUniform)> {
+    sample_with_street_look(progress,street,real_seconds,true)
+}
+pub fn sample_with_street_look(progress:&sop_app::progress::Progress,street:bool,real_seconds:f64,look:bool)->Result<(SourceLightingSnapshot,LightingUniform)>{
     sop_render::source_host::Input {
         clock: progress.clock.t,
         season: progress.season_day,
@@ -22,7 +25,7 @@ pub fn sample_with_street(
         street,
         show_sky: street,
     }
-    .sample()
+    .sample_with_look(look)
 }
 pub fn frame(
     state: &SourceLightingSnapshot,
@@ -59,6 +62,9 @@ pub fn sky_with_policy(
     real_seconds: f64,
     camera: sop_core::Camera,
 ) -> Result<sop_render::atmosphere::SourceSkyFrame> {
+    sky_with_policy_look(progress,street,show_sky,real_seconds,camera,true)
+}
+pub fn sky_with_policy_look(progress:&sop_app::progress::Progress,street:bool,show_sky:bool,real_seconds:f64,camera:sop_core::Camera,look:bool)->Result<sop_render::atmosphere::SourceSkyFrame>{
     sop_render::source_host::Input {
         clock: progress.clock.t,
         season: progress.season_day,
@@ -67,7 +73,7 @@ pub fn sky_with_policy(
         street,
         show_sky,
     }
-    .sky(camera)
+    .sky_with_look(camera,look)
 }
 pub fn sky_frame(
     state: &sop_render::atmosphere::SourceSkyFrame,

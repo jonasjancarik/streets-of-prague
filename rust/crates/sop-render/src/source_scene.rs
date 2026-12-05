@@ -178,7 +178,7 @@ impl SourceFramePacket {
             "diagnostic background must be finite linear HalfFloat-range RGB"
         );
         Ok(Self {
-            lighting: LightingUniform::from_snapshot(snapshot)?,
+            lighting: LightingUniform::from_snapshot(snapshot)?.with_look(look_enabled),
             grade: GradeUniform::current_from_snapshot(snapshot, look_enabled)?,
             background: diagnostic_background_linear,
             atmosphere: None,
@@ -356,6 +356,7 @@ impl SourceFramePacket {
     /// Actual cached Source material controls only. Does not rebuild geometry,
     /// allocate resources, alter support or change the accepted light/camera.
     pub fn with_ground_materials(mut self,c:sop_world::ground_quality::Controls)->Self{
+        self.lighting=self.lighting.with_look(c.look);self.grade=self.grade.with_look(c.look);
         self.native_stone=self.native_stone.map(|f|f.with_look(c.look));
         self.native_display=self.native_display.map(|f|f.with_ground_controls(c));
         self.native_windows=self.native_windows.map(|f|f.with_ground_controls(c));

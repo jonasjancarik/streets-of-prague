@@ -9,6 +9,7 @@ pub const STATIC_SOURCE_BYTES: u64 = 66560;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LightingUniform {
+    /// xyz actual sun direction; w exact Source Look-off flag (0 keeps old High).
     sun_direction: [f32; 4],
     sun_radiance: [f32; 4],
     hemi_sky: [f32; 4],
@@ -45,6 +46,10 @@ impl LightingUniform {
         uniform.validate()?;
         Ok(uniform)
     }
+    /// Same 128-byte ABI: this audited padding word had no shader consumers.
+    /// Native/browser High constructors stay zero; no family or binding grows.
+    pub fn with_look(mut self,on:bool)->Self{self.sun_direction[3]=f32::from(!on);self}
+    pub fn look(&self)->bool{self.sun_direction[3]==0.}
     pub fn bytes(&self) -> &[u8] {
         bytemuck::bytes_of(self)
     }
@@ -71,7 +76,7 @@ impl LightingUniform {
         }
         let d = self.sun_direction;
         ensure!(
-            d[3] == 0. && (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - 1.).abs() <= 1e-5,
+            matches!(d[3],0.|1.) && (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - 1.).abs() <= 1e-5,
             "shared lighting direction must be normalized"
         );
         // Source double UV immediately below1 can round to1 in a GPU float;

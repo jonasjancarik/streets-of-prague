@@ -5013,11 +5013,12 @@ impl App {
                 self.camera
                     .context("initial atmosphere camera absent")
                     .and_then(|camera| {
-                        lighting::sky_with_policy(
+                        lighting::sky_with_policy_look(
                             &self.progress,
                             self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
                             self.weather.borrow().time,
                             camera,
+                            self.graphics_settings.inputs().look,
                         )
                     })
                     .and_then(|sky| {
@@ -5026,14 +5027,15 @@ impl App {
                             sky.lighting,
                             sop_render::shared_lighting::LightingUniform::from_snapshot(
                                 &sky.lighting,
-                            )?,
+                            )?.with_look(self.graphics_settings.inputs().look),
                         ))
                     })
             } else {
-                lighting::sample_with_street(
+                lighting::sample_with_street_look(
                     &self.progress,
                     self.render_life_size(),
                     self.weather.borrow().time,
+                    self.graphics_settings.inputs().look,
                 )
             };
             match sampled {
@@ -7719,20 +7721,22 @@ impl App {
         };
         if self.streaming.is_some() {
             if self.options.source_atmosphere {
-                let sky = lighting::sky_with_policy(
+                let sky = lighting::sky_with_policy_look(
                     &self.progress,
                     render_life_size, show_sky,
                     self.weather.borrow().time,
                     self.camera.expect("refreshed actual camera"),
+                    self.graphics_settings.inputs().look,
                 )
                 .expect("validated source atmosphere owners");
                 self.lighting_state = Some(sky.lighting);
                 self.sky_state = Some(sky);
             } else {
-                let (state, uniform) = lighting::sample_with_street(
+                let (state, uniform) = lighting::sample_with_street_look(
                     &self.progress,
                     render_life_size,
                     self.weather.borrow().time,
+                    self.graphics_settings.inputs().look,
                 )
                 .expect("validated source lighting owners");
                 if !self.options.source_lighting {
