@@ -377,6 +377,8 @@ mod tests {
                 assert!(source.contains("@location(4) wear_local:vec3<f32>"),"{family} preserves wear local");
                 assert!(source.contains("@location(5) wear_original:vec3<f32>"),"{family} preserves original color");
             }
+            if family=="Landmarks"{assert!(source.contains("out.wear_original=vec3(1.);"));assert!(source.contains("traffic_out.wear_original=color;"));}
+            if matches!(family,"ShelterChips"|"ShelterChipsBase"){assert_eq!(source.matches("in.world),in.alpha)").count(),2);assert!(source.contains("source_lambert(source_world_color(in),normalize(in.normal),in.world),1.)"));}
             if family=="LandUse"{assert!(source.contains("@location(6) lay:f32"));assert!(source.contains("@location(4) wear_local:vec3<f32>"));assert!(source.contains("@location(5) wear_original:vec3<f32>"));}
             if family=="Asphalt"{assert!(source.contains("fn fs_kerb_stone("));assert!(source.contains("fn surface_kerb_height("));}
             if family=="Masonry"{assert!(source.contains("if(frame.parameters.z<1.5){wall=mix(wall,grime"));assert!(source.contains("(sample.gb-vec2(.5))*(frame.parameters.y*.41)"));}
