@@ -1,4 +1,5 @@
 //! Source-compatible save validation with lossless raw payloads and host-independent slots.
+pub mod graphics;
 mod json;
 pub mod live;
 pub mod damage;

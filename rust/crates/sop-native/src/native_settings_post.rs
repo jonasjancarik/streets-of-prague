@@ -4,7 +4,7 @@
 //! resources or changes render ownership: pipelines are prepared at startup
 //! whenever `--post` is not off (native_post_main / renderer). Only
 //! `motion_blur_preference` is written; the other PostState fields stay the
-//! post owner's.
+//! post owner's (glow/AO go through native_graphics_settings).
 //!
 //! Integrated native adapter: shared Source preference -> existing PostState.
 use crate::App;
@@ -16,10 +16,15 @@ impl App {
         // Source blurOn: the stored choice (default on).
         self.post.motion_blur_preference = self.audio_preferences.motion_blur();
         // Source motionBlurOn() = blurOn && ?motionblur != off. The row is live
-        // whenever this run draws the post chain that carries the blur (Source
-        // POST.on; native_post_main::post_packet_for uses the same gate).
+        // wherever this run has the post owner (the Source atmosphere
+        // profile). The blur is drawn by the same pass as the glow and AO
+        // (Source POST.on; native_post_main::post_packet_for), so with both
+        // off the Graphics page says so rather than hiding the choice; glow
+        // and AO can be turned on from the same page.
         let settings = self.post.settings();
-        let drawn = self.options.source_atmosphere && settings.on();
-        self.settings_motion_blur = drawn.then_some(settings.motion_blur);
+        self.settings_motion_blur = self
+            .options
+            .source_atmosphere
+            .then_some(settings.motion_blur);
     }
 }

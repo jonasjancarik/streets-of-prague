@@ -1,0 +1,345 @@
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct Store {
+    map: BTreeMap<String, String>,
+    fail: bool,
+    log: Vec<String>,
+}
+impl Storage for Store {
+    type Error = ();
+    fn length(&self) -> Result<usize, ()> {
+        Ok(self.map.len())
+    }
+    fn key(&self, i: usize) -> Result<Option<String>, ()> {
+        Ok(self.map.keys().nth(i).cloned())
+    }
+    fn get_item(&self, key: &str) -> Result<Option<String>, ()> {
+        Ok(self.map.get(key).cloned())
+    }
+    fn set_item(&mut self, key: &str, value: &str) -> Result<(), ()> {
+        if self.fail {
+            return Err(());
+        }
+        self.log.push(format!("{key}={value}"));
+        self.map.insert(key.into(), value.into());
+        Ok(())
+    }
+    fn remove_item(&mut self, key: &str) -> Result<(), ()> {
+        self.map.remove(key);
+        Ok(())
+    }
+}
+fn store(pairs: &[(&str, &str)]) -> Store {
+    Store {
+        map: pairs
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect(),
+        ..Default::default()
+    }
+}
+fn member(custom: &str, key: &str) -> String {
+    object(custom).unwrap().get(key).unwrap().get().to_owned()
+}
+
+/// JSON.stringify(customFrom(t)) in graphics.ts, written out by hand from
+/// TIERS/extras/STREET_TIERS.groundFine.
+#[test]
+fn custom_from_is_source_json_stringify() {
+    assert_eq!(
+        custom_from(Tier::Ultra),
+        r#"{"look":true,"maxRatio":2,"samples":4,"shadowSize":4096,"shadowBlur":2,"sunEveryFrame":false,"roofs":true,"clutter":true,"crowd":1,"traffic":1,"cars":3,"lights":true,"lampMap":2048,"people":"full","view":500,"aniso":2,"textures":"full","post":true,"ao":0,"probe":true,"canopy":true,"streetDetail":true,"closeRelief":true,"softShadows":true,"street":"ultra","ground":2,"above":false}"#
+    );
+    assert_eq!(
+        custom_from(Tier::High),
+        r#"{"look":true,"maxRatio":2,"samples":4,"shadowSize":2048,"shadowBlur":1,"sunEveryFrame":false,"roofs":true,"clutter":true,"crowd":1,"traffic":1,"cars":2,"lights":true,"lampMap":2048,"people":"full","view":400,"aniso":1,"textures":"full","post":true,"ao":0,"probe":false,"canopy":true,"streetDetail":true,"closeRelief":true,"softShadows":false,"street":"high","ground":2,"above":false}"#
+    );
+    assert_eq!(
+        custom_from(Tier::Medium),
+        r#"{"look":true,"maxRatio":1.5,"samples":0,"shadowSize":2048,"shadowBlur":1,"sunEveryFrame":false,"roofs":true,"clutter":false,"crowd":0.75,"traffic":1,"cars":1,"lights":false,"lampMap":1024,"people":"full","view":400,"aniso":1,"textures":"full","post":false,"ao":0,"probe":false,"canopy":false,"streetDetail":true,"closeRelief":false,"softShadows":false,"street":"medium","ground":2,"above":false}"#
+    );
+    assert_eq!(
+        custom_from(Tier::Lowest),
+        r#"{"look":false,"maxRatio":0.75,"samples":0,"shadowSize":512,"shadowBlur":1,"sunEveryFrame":false,"roofs":false,"clutter":false,"crowd":0.25,"traffic":0.5,"cars":0,"lights":false,"lampMap":1024,"people":"simple","view":250,"aniso":0,"textures":"half","post":false,"ao":0,"probe":false,"canopy":false,"streetDetail":false,"closeRelief":false,"softShadows":false,"street":"lowest","ground":4,"above":false}"#
+    );
+    for tier in [
+        Tier::Lowest,
+        Tier::Low,
+        Tier::Medium,
+        Tier::High,
+        Tier::Ultra,
+    ] {
+        let c = custom_from(tier);
+        assert!(serde_json::from_str::<serde_json::Value>(&c).is_ok(), "{c}");
+        assert_eq!(
+            custom_drawn(&c),
+            Drawn {
+                glow: tier.glow(),
+                ao: 0
+            }
+        );
+    }
+}
+
+#[test]
+fn source_defaults_and_stored_levels() {
+    let p = GraphicsPrefs::load(&Store::default());
+    assert_eq!(p, GraphicsPrefs::default());
+    assert_eq!((p.choice, p.tier()), (Choice::Auto, Tier::High));
+    assert_eq!(p.drawn(), Drawn { glow: true, ao: 0 });
+    assert_eq!(p.reflections, Reflections::Lights);
+    assert!(p.water());
+    assert_eq!(p.custom(), None);
+    for (stored, glow) in [
+        ("ultra", true),
+        ("high", true),
+        ("medium", false),
+        ("low", false),
+        ("lowest", false),
+    ] {
+        let p = GraphicsPrefs::load(&store(&[("graphics", stored)]));
+        assert_eq!(p.drawn(), Drawn { glow, ao: 0 }, "{stored}");
+        assert_eq!(p.water(), stored != "lowest");
+    }
+    // Unknown values read as Source's defaults and are never rewritten by a read.
+    let odd = store(&[
+        ("graphics", "epic"),
+        ("reflections", "shiny"),
+        ("water", ""),
+    ]);
+    let p = GraphicsPrefs::load(&odd);
+    assert_eq!(
+        (p.choice, p.reflections, p.water),
+        (Choice::Auto, Reflections::Lights, None)
+    );
+    assert!(odd.log.is_empty());
+    // `if (w) waterChoice = w === 'on'`.
+    assert_eq!(
+        GraphicsPrefs::load(&store(&[("water", "on")])).water,
+        Some(true)
+    );
+    assert_eq!(
+        GraphicsPrefs::load(&store(&[("water", "off")])).water,
+        Some(false)
+    );
+    assert_eq!(
+        GraphicsPrefs::load(&store(&[("water", "x")])).water,
+        Some(false)
+    );
+    for r in REFLECTIONS {
+        assert_eq!(
+            GraphicsPrefs::load(&store(&[("reflections", r.as_str())])).reflections,
+            r
+        );
+    }
+    // Custom chosen with nothing (or nothing usable) saved starts at Ultra.
+    for saved in [None, Some("null"), Some("[1]"), Some("{bad"), Some("3")] {
+        let mut pairs = vec![("graphics", "custom")];
+        if let Some(s) = saved {
+            pairs.push(("graphicsCustom", s));
+        }
+        let p = GraphicsPrefs::load(&store(&pairs));
+        assert_eq!(
+            p.custom(),
+            Some(custom_from(Tier::Ultra).as_str()),
+            "{saved:?}"
+        );
+        assert_eq!(p.drawn(), Drawn { glow: true, ao: 0 });
+    }
+}
+
+#[test]
+fn saved_custom_is_merged_over_ultra_like_load_custom() {
+    let saved = r#"{"ao":2,"street":"bogus","extra":{"keep":[1,2]},"maxRatio":1.0}"#;
+    let p = GraphicsPrefs::load(&store(&[("graphics", "custom"), ("graphicsCustom", saved)]));
+    let c = p.custom().unwrap();
+    assert_eq!(member(c, "ao"), "2");
+    assert_eq!(
+        member(c, "street"),
+        "\"ultra\"",
+        "a street that isn't a STREET_TIERS key"
+    );
+    assert_eq!(
+        member(c, "extra"),
+        r#"{"keep":[1,2]}"#,
+        "unknown member kept"
+    );
+    assert_eq!(member(c, "post"), "true", "missing from the save: Ultra's");
+    assert!(
+        c.starts_with(r#"{"look":true,"maxRatio":1.0,"#),
+        "Ultra's order, saved values in place: {c}"
+    );
+    assert!(
+        c.ends_with(r#""above":false,"extra":{"keep":[1,2]}}"#),
+        "new keys after: {c}"
+    );
+    assert_eq!(p.drawn(), Drawn { glow: true, ao: 2 });
+    let kept = GraphicsPrefs::load(&store(&[
+        ("graphics", "custom"),
+        ("graphicsCustom", r#"{"street":"max"}"#),
+    ]));
+    assert_eq!(member(kept.custom().unwrap(), "street"), "\"max\"");
+    // POST.value = own.post ? 1 : 0; POST.aoValue = Math.min(3, Number(own.ao) || 0).
+    for (post, glow) in [
+        ("false", false),
+        ("0", false),
+        ("\"\"", false),
+        ("null", false),
+        ("\"x\"", true),
+        ("1", true),
+        ("{}", true),
+    ] {
+        let custom = format!(r#"{{"post":{post}}}"#);
+        let p = GraphicsPrefs::load(&store(&[
+            ("graphics", "custom"),
+            ("graphicsCustom", &custom),
+        ]));
+        assert_eq!(p.drawn().glow, glow, "post {post}");
+    }
+    for (ao, level) in [
+        ("true", 1),
+        ("false", 0),
+        ("\"3\"", 3),
+        ("\" 2 \"", 2),
+        ("7", 3),
+        ("-1", 0),
+        ("0.4", 1),
+        ("2.5", 3),
+        ("\"x\"", 0),
+        ("null", 0),
+        ("[]", 0),
+    ] {
+        let custom = format!(r#"{{"ao":{ao}}}"#);
+        let p = GraphicsPrefs::load(&store(&[
+            ("graphics", "custom"),
+            ("graphicsCustom", &custom),
+        ]));
+        assert_eq!(p.drawn().ao, level, "ao {ao}");
+    }
+    // A saved Custom is kept while another level is chosen, but not drawn.
+    let p = GraphicsPrefs::load(&store(&[
+        ("graphics", "high"),
+        ("graphicsCustom", r#"{"ao":3,"post":false}"#),
+    ]));
+    assert_eq!(p.drawn(), Drawn { glow: true, ao: 0 });
+}
+
+#[test]
+fn set_custom_chooses_custom_from_the_level_drawn_then_writes_it() {
+    // Auto (High here) -> Custom from customFrom('high'), the change applied.
+    let mut s = Store::default();
+    let mut p = GraphicsPrefs::load(&s);
+    let preview = p.with_custom(CustomEdit {
+        ao: Some(2),
+        post: None,
+    });
+    assert!(s.log.is_empty(), "a preview never writes");
+    assert_eq!(preview.drawn(), Drawn { glow: true, ao: 2 });
+    assert_eq!(
+        p.edit_custom(
+            CustomEdit {
+                ao: Some(2),
+                post: None
+            },
+            &mut s
+        ),
+        PersistenceOutcome::Stored
+    );
+    assert_eq!(p, preview);
+    let expected = custom_from(Tier::High).replace(r#""ao":0"#, r#""ao":2"#);
+    assert_eq!(
+        s.log,
+        vec![
+            "graphics=custom".to_owned(),
+            format!("graphicsCustom={expected}")
+        ]
+    );
+    assert_eq!(GraphicsPrefs::load(&s), p, "reloads as the same preference");
+    // Already Custom: only graphicsCustom is written.
+    s.log.clear();
+    p.edit_custom(
+        CustomEdit {
+            post: Some(false),
+            ao: None,
+        },
+        &mut s,
+    );
+    assert_eq!(s.log.len(), 1);
+    assert!(s.log[0].starts_with("graphicsCustom=") && s.log[0].contains(r#""post":false,"ao":2"#));
+    assert_eq!(p.drawn(), Drawn { glow: false, ao: 2 });
+    assert_eq!(GraphicsPrefs::load(&s), p);
+    // From Medium the first Custom is Medium's.
+    let mut s = store(&[("graphics", "medium")]);
+    let mut p = GraphicsPrefs::load(&s);
+    p.edit_custom(
+        CustomEdit {
+            ao: Some(1),
+            post: None,
+        },
+        &mut s,
+    );
+    assert_eq!(member(p.custom().unwrap(), "street"), "\"medium\"");
+    assert_eq!(p.drawn(), Drawn { glow: false, ao: 1 });
+}
+
+#[test]
+fn set_custom_keeps_an_earlier_custom_and_its_unknown_members() {
+    let saved = r#"{"ao":3,"post":false,"future":"x","crowd":1.50}"#;
+    let mut s = store(&[("graphics", "high"), ("graphicsCustom", saved)]);
+    let mut p = GraphicsPrefs::load(&s);
+    // set('custom') keeps the custom it has: AO 3 comes back with the switch.
+    assert_eq!(
+        p.with_custom(CustomEdit {
+            post: Some(true),
+            ao: None
+        })
+        .drawn(),
+        Drawn { glow: true, ao: 3 }
+    );
+    p.edit_custom(
+        CustomEdit {
+            post: Some(true),
+            ao: None,
+        },
+        &mut s,
+    );
+    let written = s.map["graphicsCustom"].clone();
+    assert_eq!(member(&written, "future"), "\"x\"");
+    assert_eq!(member(&written, "crowd"), "1.5", "JSON.stringify's number");
+    assert_eq!(s.map["graphics"], "custom");
+    // Caught failures: memory has changed, the outcome says the write failed.
+    let mut failing = Store {
+        fail: true,
+        ..Store::default()
+    };
+    let mut p = GraphicsPrefs::load(&failing);
+    assert_eq!(
+        p.edit_custom(
+            CustomEdit {
+                post: Some(false),
+                ao: None
+            },
+            &mut failing
+        ),
+        PersistenceOutcome::Failed
+    );
+    assert_eq!((p.choice, p.drawn().glow), (Choice::Custom, false));
+    assert_eq!(
+        p.set_reflections(Reflections::Mirror, &mut failing),
+        PersistenceOutcome::Failed
+    );
+    assert_eq!(p.reflections, Reflections::Mirror);
+}
+
+#[test]
+fn reflections_write_source_ids() {
+    let mut s = Store::default();
+    let mut p = GraphicsPrefs::load(&s);
+    for r in REFLECTIONS {
+        assert_eq!(p.set_reflections(r, &mut s), PersistenceOutcome::Stored);
+        assert_eq!(s.map["reflections"], r.as_str());
+        assert_eq!(GraphicsPrefs::load(&s).reflections, r);
+    }
+}
