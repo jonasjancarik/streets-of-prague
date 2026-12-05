@@ -39,6 +39,8 @@ pub(crate) struct Frame<'a, H, W, E> {
     pub sound: Option<&'a mut audio::Sound>,
     pub ear: Option<sop_app::sound::EarRight>,
     pub shake: &'a mut f64,
+    /// Source hapticBlast beside sound.boom; the host's sole haptic owner.
+    pub haptics: Option<crate::native_gamepad::BlastSink<'a>>,
 }
 fn player<H: HostBodies>(host: &H, air: Option<(Key, Snapshot)>) -> Result<[f64; 3]> {
     if let Some((_, a)) = air {
@@ -197,6 +199,9 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
             .aircraft_fireball(key, [a.point[0], a.point[1], a.z], random)?;
         if let Some(sound) = f.sound.as_deref_mut() {
             sound.boom(d, a.point[0] - p[0], a.point[1] - p[1], f.ear);
+        }
+        if let Some(haptics) = f.haptics.as_mut() {
+            haptics.blast(d);
         }
         *f.shake = (*f.shake).max(1.4 * 30. / (30. + d));
         let occupied = current.is_some_and(|(k, _)| k == key);

@@ -104,6 +104,14 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
     result
 }
 impl App {
+    /// Footer key at a glyph column. The pause menu's vibration span is its own
+    /// key; a global "V" token would capture the Czech word "v" elsewhere.
+    fn footer_shortcut(&self, panel: Panel, row: usize, line: &str, column: usize) -> Option<KeyCode> {
+        if panel == Panel::Pause && self.pause_menu.pointer_vibration(row, column) {
+            return Some(KeyCode::KeyV);
+        }
+        shortcut(line, column)
+    }
     pub(super) fn pointer_panel(&self) -> Panel {
         if self.exit_requested || !self.input_focused {
             return Panel::Busy;
@@ -281,7 +289,7 @@ impl App {
                 witness: self.pointer_witness(panel, Some(item)),
             })
         } else {
-            footer.and_then(|s| shortcut(s, col)).map(|key| Target {
+            footer.and_then(|s| self.footer_shortcut(panel, row, s, col)).map(|key| Target {
                 panel,
                 item: None,
                 key,
@@ -509,9 +517,9 @@ impl App {
             let span=|a,b|layout.and_then(|l|l.span_rect(row,a,b));
             let mut shortcuts=Vec::new();
             if target.is_some_and(|t|t.item.is_none()){
-                let mut start=0;let mut previous=shortcut(text,0);
+                let mut start=0;let mut previous=self.footer_shortcut(current,row,text,0);
                 for col in 1..=n{
-                    let next=if col==n{None}else{shortcut(text,col)};
+                    let next=if col==n{None}else{self.footer_shortcut(current,row,text,col)};
                     if next!=previous{
                         if let Some(key)=previous{shortcuts.push(serde_json::json!({"key":format!("{key:?}"),"rect":span(start,col)}));}
                         start=col;previous=next;

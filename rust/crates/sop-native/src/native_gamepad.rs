@@ -4,9 +4,12 @@ use std::ops::{Deref, DerefMut};
 use winit::keyboard::KeyCode;
 #[path = "native_gamepad/device.rs"]
 mod device;
+#[path = "native_gamepad/haptics.rs"]
+mod haptics;
 #[path = "native_gamepad/hints.rs"]
 mod hints;
 pub use device::Device;
+pub use haptics::{BlastSink, Haptics, Kind as HapticKind};
 pub use gamepad::Raw;
 pub use hints::Hints;
 #[derive(Default)]

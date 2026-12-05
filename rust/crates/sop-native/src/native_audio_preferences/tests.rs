@@ -35,6 +35,30 @@ fn settings_rows_use_source_minimap_view_keys_and_keep_crash_value() {
     assert!(!first.minimap());
 }
 #[test]
+fn haptics_uses_source_key_default_on_memory_first_and_survives_reload() {
+    let mut store = Store::default();
+    store.map.insert("source-unowned".into(), "unchanged".into());
+    let mut session = loaded(store);
+    assert!(session.haptics(), "absent Source haptics key is on");
+    assert_eq!(session.set_haptics(false), Persistence::Stored);
+    assert!(!session.haptics());
+    assert_eq!(session.store.inner.map["haptics"], "off");
+    session.store.inner.write_fail.insert("haptics".into());
+    assert_eq!(session.set_haptics(true), Persistence::Failed);
+    assert!(session.haptics(), "Source applies in memory before a failed write");
+    session.store.inner.write_fail.clear();
+    let reloaded = loaded(std::mem::take(&mut session.store.inner));
+    assert!(!reloaded.haptics(), "failed write left the stored off value");
+    assert_eq!(reloaded.store.inner.map["source-unowned"], "unchanged");
+    let mut blocked = Store::default();
+    blocked.map.insert("haptics".into(), "off".into());
+    blocked.read_fail.insert("haptics".into());
+    assert!(loaded(blocked).haptics(), "Source: unreadable storage stays on");
+    let mut other = Store::default();
+    other.map.insert("haptics".into(), "maybe".into());
+    assert!(loaded(other).haptics(), "only 'off' turns it off");
+}
+#[test]
 fn motion_blur_uses_source_key_memory_first_and_survives_reload() {
     let mut store = Store::default();
     store.map.insert("source-unowned".into(), "unchanged".into());

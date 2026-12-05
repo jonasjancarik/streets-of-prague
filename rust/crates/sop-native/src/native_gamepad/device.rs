@@ -1,38 +1,44 @@
 //! Actual native mapped device reader. Source normalization lives in the parent.
+//! The selected controller (first connected mapped pad) is also the one
+//! vibration target; see the sibling haptics module.
 use super::Raw;
+use super::haptics::{Kind, Rumble, RumbleStatus};
 use gilrs::{Axis, Button, Gilrs, GilrsBuilder, MappingSource};
 
 pub struct Device {
     backend: Option<Gilrs>,
     error: Option<String>,
+    rumble: Rumble,
     pub saturated: bool,
 }
 impl Device {
     pub fn new(enabled: bool) -> Self {
+        let off = |error: Option<String>| Self {
+            backend: None,
+            error,
+            rumble: Rumble::new(false),
+            saturated: false,
+        };
         if !enabled {
-            return Self {
-                backend: None,
-                error: None,
-                saturated: false,
-            };
+            return off(None);
         }
+        // gilrs 0.11.2 GilrsBuilder::build: force feedback (its default) only
+        // starts the one 50 ms effect thread; no build error depends on it, so
+        // a failed build is a failed reader. Per-pad support is decided later.
         match GilrsBuilder::new()
             .with_default_filters(false)
-            .with_force_feedback(false)
+            .with_force_feedback(true)
             .build()
         {
             Ok(backend) => Self {
                 backend: Some(backend),
                 error: None,
+                rumble: Rumble::new(true),
                 saturated: false,
             },
             Err(error) => {
                 tracing::warn!(%error,"native gamepad reader unavailable");
-                Self {
-                    backend: None,
-                    error: Some(error.to_string()),
-                    saturated: false,
-                }
+                off(Some(error.to_string()))
             }
         }
     }
@@ -41,6 +47,34 @@ impl Device {
     }
     pub fn enabled(&self) -> bool {
         self.backend.is_some()
+    }
+    /// One bounded pulse on the selected controller; false when none accepts it.
+    pub fn rumble(&mut self, kind: Kind) -> bool {
+        self.backend.is_some() && self.rumble.play(kind)
+    }
+    /// No reader, no force feedback, or a selected controller without it.
+    /// With no controller selected the preference alone is reported.
+    pub fn rumble_unsupported(&self) -> bool {
+        self.backend.is_none() || self.rumble.unsupported()
+    }
+    /// Cancel any pulse in progress on the selected controller.
+    pub fn stop_rumble(&mut self) {
+        self.rumble.stop();
+    }
+    pub fn rumble_status(&self) -> serde_json::Value {
+        let RumbleStatus {
+            support,
+            controller,
+            active,
+            played,
+            errors,
+            last_error,
+            tick_ms,
+        } = self.rumble.status();
+        // last_kind: the pulse a stop would cancel (it may already have ended).
+        serde_json::json!({"support":support,"controller":controller,"last_kind":active,
+            "backend_played":played,"errors":errors,"last_error":last_error,
+            "tick_ms":tick_ms,"hardware_qualified":false})
     }
     pub fn poll(&mut self) -> Option<Raw> {
         let backend = self.backend.as_mut()?;
@@ -57,9 +91,14 @@ impl Device {
             self.saturated = true;
             return None;
         }
-        let (id, p) = backend
+        let selected = backend
             .gamepads()
-            .find(|(_, p)| p.is_connected() && p.mapping_source() != MappingSource::None)?;
+            .find(|(_, p)| p.is_connected() && p.mapping_source() != MappingSource::None)
+            .map(|(id, _)| id);
+        // Same identity for vibration; a disconnect or change releases effects.
+        self.rumble.select(backend, selected);
+        let id = selected?;
+        let p = backend.gamepad(id);
         let mut buttons = 0;
         for (i, b) in [
             Button::South,
