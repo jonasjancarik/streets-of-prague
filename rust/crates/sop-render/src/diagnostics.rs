@@ -89,6 +89,7 @@ pub struct DrawStats {
     pub upload_bytes: u64,
     pub upload_calls: u64,
     pub world_draws: u64,
+    pub utility_draws:u64,pub utility_triangles:u64,
     pub world_asphalt_draws:u64,
     pub world_setts_draws:u64,
     pub world_setts_fallback_draws:u64,

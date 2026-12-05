@@ -8258,6 +8258,7 @@ impl App {
             value["restoring"] = (self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())).into();
             value["countryside"] = self.streaming.as_ref().map(Streaming::countryside_status).into();
             let density_point=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
+            value["utility_covers"]=self.streaming.as_ref().map(Streaming::utility_status).into();
             value["country_density"]=self.streaming.as_ref().map(|s|s.built_up_status(density_point)).into();
             value["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
             value["contact_audio"] = self.contact_audio.status(self.sound.as_ref());

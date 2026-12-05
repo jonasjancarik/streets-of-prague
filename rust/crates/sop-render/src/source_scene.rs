@@ -1903,7 +1903,8 @@ impl Renderer {
                         if matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt){if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::Pavement{if pavement.is_some(){stats.world_pavement_draws+=1;}else{stats.world_pavement_fallback_draws+=1;}}
                         if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts){if setts.is_some(){stats.world_setts_draws+=1;}else{stats.world_setts_fallback_draws+=1;}}
-                        if chunk.material==sop_world::MaterialFamily::AreaFlatLit{stats.world_setts_fallback_draws+=1;}
+                        if chunk.material==sop_world::MaterialFamily::AreaFlatLit&&chunk.role!=sop_world::render_roles::Role::GroundUtility{stats.world_setts_fallback_draws+=1;}
+                        if chunk.role==sop_world::render_roles::Role::GroundUtility{stats.utility_draws+=1;stats.utility_triangles+=u64::from(chunk.count)/3;}
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
@@ -2630,7 +2631,7 @@ mod ground_base_sidedness_tests {
         for view in [(false, false), (true, false), (false, true)] {
             assert!(!ground_base_double(Role::GroundBase, false, view));
         }
-        for role in [Role::Opaque, Role::GroundOverlay, Role::GroundKerb, Role::GroundTread] {
+        for role in [Role::Opaque, Role::GroundOverlay, Role::GroundKerb, Role::GroundTread, Role::GroundUtility] {
             assert!(!ground_base_double(role, false, (true, true)));
             assert!(ground_base_double(role, true, (true, true)));
         }
