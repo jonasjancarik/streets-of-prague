@@ -1,5 +1,6 @@
 use sop_render::sky_textures;
 #[path = "../src/building_stone_material.rs"]
+#[allow(dead_code, reason = "the fixture embeds the production frame API; not every host adapter is exercised here")]
 mod building_stone_material;
 #[path = "support/shader_math.rs"]
 mod shader_math;
