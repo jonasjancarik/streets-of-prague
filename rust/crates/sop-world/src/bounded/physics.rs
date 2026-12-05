@@ -508,6 +508,9 @@ impl World {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture)->Result<Ground>{
         let cancelled = || cancel.is_some_and(|f| f());
+        let quality=matches!(picture,GroundPicture::Quality{..});
+        ensure!(!quality||c.is_none(),"render batch cannot emit physical triangles");
+        let mut grade_cache=None;
         let mut work = 0u64;
         let tile = &self.tiles[0].metadata;
         // Source ground.layers order. A nonempty unimplemented family is an
@@ -570,7 +573,7 @@ impl World {
         .context("R1 terrain coverage")?;
         // Real source input-growth bound + one existing8MiB mask, paid beside
         // current output meshes before any optional refinement allocation.
-        let fixed=crate::streaming::checked_bytes([2*TRIANGLES*72,8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
+        let fixed=crate::streaming::checked_bytes([(if quality{3}else{2})*TRIANGLES*72,if quality{self.tiles[0].metadata.magistrala.len()*32+std::mem::size_of::<Vec<[f64;4]>>()}else{0},8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
         let mut render_work=0u64;
         let terrain_picture=picture.remaining(fixed)?;
         let mut input = Vec::new();
@@ -592,21 +595,20 @@ impl World {
             road: Mesh::default(),
             kerb: Mesh::default(),
         };
+        let mut seeds=Vec::new();
         terrain_mask
             .clip_source_cancellable(&input, cancel, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;}
-                terrain_picture.render(
-                    &mut out.terrain,
-                    t,
-                    [crate::linear(145), crate::linear(158), crate::linear(122)],
-                    true,
-                )
+                if quality{push(&mut seeds,t)}else{terrain_picture.render(
+                    &mut out.terrain,t,[crate::linear(145), crate::linear(158), crate::linear(122)],true)}
             })
             .context("R1 terrain subtraction")?;
         if let Some(c)=c.as_deref_mut(){c.complete(Kind::Terrain)?;}
         work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
+        terrain_picture.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|t|terrain_picture.render(&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true))?;
+        drop(seeds);
         for (i, (name, p)) in ordered.iter().enumerate() {
             let others=crate::streaming::checked_bytes([fixed,crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.kerb)])?;
             let road_picture=picture.remaining(others)?;
@@ -615,7 +617,7 @@ impl World {
             polygon(p, &mut |t| {
                 surface_picture.surface(self,t,0.,cut,cancel,&mut render_work,&mut |mut t| {
                     ensure!(!cancelled(), "R1 road capture cancelled");
-                    if matches!(*name, "parking" | "sett" | "road" | "trambed") {
+                    if !quality&&matches!(*name, "parking" | "sett" | "road" | "trambed") {
                         for p in &mut t {
                             p[2] -= k
                                 .raster
@@ -660,18 +662,23 @@ impl World {
                 "parking"=>[106,105,104].map(crate::linear),
                 _ => [0.30, 0.29, 0.26],
             };
-            let render_first = out.road.vertices.len();
+            let render_first = out.road.vertices.len();let mut seeds=Vec::new();
             mask.clip_source_cancellable(&input, cancel, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)
                     .with_context(|| format!("R1 actual road {name} polygon {i}"))?;}
-                road_picture.render(&mut out.road, t, color, true)
+                if quality{push(&mut seeds,t)}else{road_picture.render(&mut out.road, t, color, true)}
             })
             .with_context(|| format!("R1 {name} subtraction {i}; prior work={work}, scans={scans}, mask work={}, mask peak={} /8MiB",mask.work(),mask.peak_bytes()))?;
+            let mask_work=mask.work();drop(mask);drop(input);
+            road_picture.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|mut t|{
+                if matches!(*name,"parking"|"sett"|"road"|"trambed"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}}
+                road_picture.render(&mut out.road,t,color,true)
+            })?;
             if matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"parking") && out.road.vertices.len() > render_first {
                 out.road.materials.try_reserve(1)?;
                 out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:match *name {"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt}});
             }
-            work += scans + mask.work();
+            work += scans + mask_work;
         }
         if let Some(c)=c.as_deref_mut(){c.complete(Kind::Road)?;}
         let (mut stair_mask, scans) =
@@ -685,11 +692,13 @@ impl World {
             })?;
         }
         let granite = [crate::linear(154), crate::linear(152), crate::linear(147)];
+        let mut seeds=Vec::new();
         stair_mask.clip_source_cancellable(&input, cancel, |t| {
             if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)?;}
-            kerb_picture.render(&mut out.kerb, t, granite, true)
+            if quality{push(&mut seeds,t)}else{kerb_picture.render(&mut out.kerb, t, granite, true)}
         })?;
-        work += scans + stair_mask.work();
+        work += scans + stair_mask.work();drop(stair_mask);drop(input);
+        kerb_picture.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|t|kerb_picture.render(&mut out.kerb,t,granite,true))?;drop(seeds);
         ensure!(work <= SOURCE_GROUND_WORK, "R1 aggregate ground work");
         // Authored two-sided vertical faces are retained, not welded or moved.
         k.faces_with_normal(

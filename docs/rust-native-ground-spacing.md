@@ -27,3 +27,11 @@ The existing runner accepts `node scripts/rust-rapier-praha-smoke.mjs --ground-s
 ## Required follow-ons
 
 Full presets/global Look, base-kerb along-UV and remaining quality families remain required separately. Browser spacing UI is explicitly unsupported; its shared schema/default path remains compatible. Native physical geometry/support never varies with the render chip. Existing failed runtime/compile receipts are preserved, including the independent Root-owned GraniteTread tunnel dispatch and WGSL `patch` name repairs; neither was reported as a private declaration pass.
+
+## R74 actual work refusal and batched repair
+
+The first combined actual2_2 and Praha52_61 explicit4/8 captures refused the unchanged combined work guard; their baseline physical pages passed. Failed logs remain at build-complete-batch-20261205-r74b. The earlier helper finished every individual triangulated seed before classifying a dense layer against its priority masks. That repeated page grade preparation and classified dense covered faces which never contribute a visible surface.
+
+The repair retains the exact default physical pass. Render-only Quality first classifies the genuine coarse Source layer seeds against the SAME ordered masks, then performs one shared refinement/cut/conform batch for the retained seed geometry. Terrain's two tile-box seeds are finished together; each authored polygon/kerb-top batch keeps Source order, colours, sampled grade/step/kerb heights and2m edge conformity. Grade boxes are built once and cached per page. This preserves visible source coverage and permits actual2/4 topology, rather than relabelling an already-fine2 picture as4.
+
+The current/growth seed buffers and actual grade-row bound are prepaid in the same child. Kernel allocations leave a32MiB band for the existing16MiB display Mesh's old+growth coexistence while emitting. No new loan/cap/work allowance or model/terrain omission. Actual paired cases, physical equality, packet/worker fit and Source appearance remain PENDING Root's rerun; parse-only is not success of the refused operation. Combined work errors now print physical/render/combined values. The existing per-ground-family150M work bound and full worker's other independent work guards remain unchanged.
