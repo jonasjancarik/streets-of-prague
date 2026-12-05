@@ -131,7 +131,7 @@ impl NativeMotion {
                             active: false,
                             already_advanced: false,
                         });
-                        self.indices[id.slot() as usize] = Some(n);
+                        self.indices.insert(id,n);
                         effects.throw_rider(
                             hit.source,
                             &mut self.loose[n].vehicle.car,
@@ -236,7 +236,7 @@ impl NativeMotion {
                                 active: false,
                                 already_advanced: false,
                             });
-                            self.indices[id.slot() as usize] = Some(j);
+                            self.indices.insert(id,j);
                             j
                         };
                         let v = &mut self.loose[pos];
@@ -278,7 +278,7 @@ impl NativeMotion {
             });
             let ordinary = self.active.len() + host_count + usize::from(borrowed.is_some());
             let extra = host.external_count();
-            if extra > 1024 || extra + self.loose.len() > self.indices.len() {
+            if extra > 1024 || extra + self.loose.len() > self.limits.slots {
                 return Err(Error::Limit);
             }
             c.plan = Some(OuterPlan {
@@ -328,14 +328,9 @@ impl NativeMotion {
                 match a {
                     Key::Foreground => c.foreground_done = true,
                     Key::City(id) => {
-                        let slot = self
-                            .done
-                            .get_mut(id.slot() as usize)
-                            .ok_or(Error::Provider)?;
-                        if *slot == Some(id) {
-                            return Err(Error::Provider);
-                        }
-                        *slot = Some(id);
+                        if self.done.contains(&id){return Err(Error::Provider);}
+                        if self.done.len()==self.limits.slots{return Err(Error::Limit);}
+                        self.done.insert(id);
                     }
                 }
                 let car = self.actual_body(host, traffic, a)?.car;
@@ -344,7 +339,7 @@ impl NativeMotion {
                 self.candidates.values.clear();
                 traffic.candidates(center, 8., &mut self.candidates)?;
                 self.counters.queries += 1;
-                self.seen.fill(None);
+                self.seen.clear();
                 c.current = Some(Current {
                     key: a,
                     circles,
@@ -373,15 +368,9 @@ impl NativeMotion {
                             current.saw_foreground = true;
                         }
                         Key::City(id) => {
-                            let slot = id.slot() as usize;
-                            if slot >= self.seen.len() {
-                                return Err(Error::Provider);
-                            }
-                            if self.done[slot] == Some(id) || self.seen[slot] == Some(id) {
-                                current.index += 1;
-                                continue;
-                            }
-                            self.seen[slot] = Some(id);
+                            if self.done.contains(&id)||self.seen.contains(&id){current.index+=1;continue;}
+                            if self.seen.len()==self.limits.slots{return Err(Error::Limit);}
+                            self.seen.insert(id);
                         }
                     }
                     if self.counters.pairs == self.limits.pairs {

@@ -490,6 +490,7 @@ impl Scene {
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
         Ok((self.epoch,r.last_step.ok_or(Error::ForeignSource)?))
     }
+    pub fn r2_acknowledged(&self,epoch:u64)->Result<bool,Error>{self.check_epoch(epoch)?;Ok(!self.fault&&self.r2.as_ref().is_none_or(|r|!r.pending))}
     pub fn r2_pending_contacts(&self) -> bool {
         self.r2.as_ref().is_some_and(|r| r.pending)
     }
@@ -655,7 +656,7 @@ impl Scene {
         )?;
         if self.r2.as_ref().unwrap().owned.is_some(){let _=self.prepare_r2_contact_budget(epoch)?;return Ok(());}
         RigidPose::from_matrix(matrix)?;
-        let (mut hatch,birth) = if let Some((mut bike,birth))=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();(bike,birth)}else{(super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?,Some(super::ridden::Birth::new(id,car,matrix,epoch,self.steps)))};
+        let (mut hatch,birth) = if let Some((mut bike,birth))=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();(bike,birth)}else{(if car.requires_external_import(){super::owned::Controller::insert_stopped(&mut self.backend,car,matrix,epoch,Some(id),self.steps)?}else{super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?},Some(super::ridden::Birth::new(id,car,matrix,epoch,self.steps)))};
         // Both actual chassis must be query-visible on their very first frame,
         // before any controller ray or sole pipeline step. Use body×local pose,
         // never the potentially stale cached collider transform.
@@ -679,6 +680,7 @@ impl Scene {
             });
             return Err(error);
         }
+        if car.requires_external_import()&&car.claim_external_stop(Some(id),epoch).is_err(){self.backend.remove(Body{body:hatch.body(),collider:hatch.collider()});return Err(Error::ForeignSource);}
         self.r2.as_mut().unwrap().owned = Some(OwnedVehicle {
             id,
             hatch,
@@ -865,6 +867,7 @@ impl Scene {
             if let Some((_, c, _)) = owned.as_mut() {
                 let v = r.owned.as_mut().unwrap();
                 v.hatch.publish(&self.backend, epoch, c)?;
+                c.finish_external_stop(Some(v.id),epoch).map_err(|_|Error::ForeignSource)?;
                 v.birth=None;
                 v.last = Some(readback(c)?);
             }
@@ -1213,3 +1216,65 @@ mod tests {
 #[cfg(test)]
 #[path = "r2/owned_tests.rs"]
 mod owned_tests;
+
+/// Linear proof that the acknowledged Scene removed this same sleeping chassis.
+/// Its actual model pose survives logical storage and later re-materialization.
+pub struct ParkedHandback{ id:sop_core::city_identity::CityActorId,epoch:u64,sequence:u64,pose:sop_core::presentation::Transform }
+impl ParkedHandback{
+    pub fn id(&self)->sop_core::city_identity::CityActorId{self.id}
+    pub fn epoch(&self)->u64{self.epoch}
+    pub fn sequence(&self)->u64{self.sequence}
+    pub fn pose(&self)->sop_core::presentation::Transform{self.pose}
+}
+impl Scene{
+    pub fn parked_handback_ready(&self,epoch:u64,vehicle:&sop_core::traffic::CityVehicle)->Result<bool,Error>{
+        self.check_epoch(epoch)?;
+        let Some(r)=&self.r2 else{return Ok(false);};
+        if r.pending||r.last_step!=Some(self.steps)||r.prop_effects.pending()||r.npc_prop_effects.pending(){return Ok(false);}
+        let Some(slot)=r.riders.slots.iter().flatten().find(|r|r.id==vehicle.id())else{return Ok(false);};
+        if slot.birth.is_some()||slot.bike.pending_landing()||!slot.bike.matches(&vehicle.car)||!vehicle.source_parked_origin(){return Ok(false);}
+        let c=&vehicle.car;let Some(m)=c.external_motion else{return Ok(false);};
+        if m.owner!=epoch||m.sequence!=self.steps||!m.sleeping||!m.valid_wheels()||m.wheel_count!=slot.bike.wheel_count()||m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]{return Ok(false);}
+        let body=&self.backend.world.bodies[slot.bike.body()];
+        if !body.is_sleeping()||body.linvel()!=rapier3d_f64::math::Vector::ZERO||body.angvel()!=rapier3d_f64::math::Vector::ZERO{return Ok(false);}
+        let matrix=glam::DMat4::from_rotation_translation(glam::DQuat::from_array(body.rotation().to_array()),glam::DVec3::from_array(body.translation().to_array()));
+        let map=|v:glam::DVec4|[v.x,-v.z,v.y];
+        if c.origin!=map(matrix.w_axis)||c.axes!=[map(matrix.x_axis),map(-matrix.z_axis),map(matrix.y_axis)]{return Err(Error::ForeignSource);}
+        Ok(true)
+    }
+    pub fn handback_r2_parked(&mut self,epoch:u64,vehicle:&sop_core::traffic::CityVehicle)->Result<ParkedHandback,Error>{
+        if !self.parked_handback_ready(epoch,vehicle)?{return Err(Error::ForeignSource);}
+        let id=vehicle.id();let pose=sop_core::presentation::Transform{origin:vehicle.car.origin,axes:vehicle.car.axes};
+        let (controller,_)=self.r2.as_mut().unwrap().riders.take(id).ok_or(Error::ForeignSource)?;
+        self.backend.remove(Body{body:controller.body(),collider:controller.collider()});
+        Ok(ParkedHandback{id,epoch,sequence:self.steps,pose})
+    }
+}
+
+impl Scene{
+    pub fn external_stop_epoch_ready(&self,epoch:u64)->Result<bool,Error>{
+        self.check_epoch(epoch)?;
+        Ok(!self.fault&&self.r2.as_ref().is_none_or(|r|!r.pending&&!r.prop_effects.pending()&&!r.npc_prop_effects.pending()&&r.riders.slots.iter().flatten().all(|v|v.birth.is_none()&&!v.bike.pending_landing())&&r.owned.as_ref().is_none_or(|v|v.birth.is_none()&&!v.hatch.pending_landing())))
+    }
+    pub fn external_car_stop_reference(&self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car)->Result<Option<f64>,Error>{
+        if !self.external_car_stop_ready(epoch,id,car)?{return Err(Error::ForeignSource);}if car.external_motion.is_none(){return Ok(None);}
+        let r=self.r2.as_ref().ok_or(Error::ForeignSource)?;let up=if let Some(id)=id{r.riders.slots.iter().flatten().find(|r|r.id==id).map(|r|r.bike.stopped_reference_up()).or_else(||r.owned.as_ref().filter(|v|v.id==id).map(|v|v.hatch.stopped_reference_up()))}else{r.hatch.as_ref().map(|h|h.stopped_reference_up())};up.map(Some).ok_or(Error::ForeignSource)
+    }
+    pub fn external_car_stop_ready(&self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car)->Result<bool,Error>{
+        if !self.external_stop_epoch_ready(epoch)?{return Ok(false);}
+        let Some(r)=&self.r2 else{return Ok(car.external_motion.is_none());};
+        let profile=if let Some(id)=id{r.riders.slots.iter().flatten().find(|r|r.id==id).map(|v|v.bike.matches(car)&&car.external_motion.is_some_and(|m|m.wheel_count==v.bike.wheel_count())).or_else(||r.owned.as_ref().filter(|v|v.id==id).map(|v|v.hatch.matches(car)&&car.external_motion.is_some_and(|m|m.wheel_count==v.hatch.wheel_count())))}else{r.hatch.as_ref().map(|h|h.matches(car)&&car.external_motion.is_some_and(|m|m.wheel_count==4))};
+        if profile==Some(false){return Ok(false);}
+        let body=if let Some(id)=id{
+            r.riders.slots.iter().flatten().find(|r|r.id==id).map(|r|Body{body:r.bike.body(),collider:r.bike.collider()}).or_else(||r.owned.as_ref().filter(|v|v.id==id).map(|v|Body{body:v.hatch.body(),collider:v.hatch.collider()}))
+        }else{r.hatch.as_ref().map(|h|Body{body:h.body(),collider:h.collider()})};
+        let Some(body)=body else{return Ok(car.external_motion.is_none());};let Some(m)=car.external_motion else{return Ok(false);};
+        if m.owner!=epoch||m.sequence!=self.steps||!m.valid_wheels(){return Ok(false);}
+        let b=&self.backend.world.bodies[body.body];if (b.mass()-car.mass()).abs()>1e-8{return Ok(false);}
+        let model=glam::DMat4::from_rotation_translation(glam::DQuat::from_array(b.rotation().to_array()),glam::DVec3::from_array(b.translation().to_array()));let map=|v:glam::DVec4|[v.x,-v.z,v.y];
+        let v=b.velocity_at_point(b.position().translation);let w=b.angvel();
+        let reference=if let Some(id)=id{r.riders.slots.iter().flatten().find(|r|r.id==id).map(|r|r.bike.source_reference(&self.backend)).or_else(||r.owned.as_ref().filter(|v|v.id==id).map(|v|v.hatch.source_reference(&self.backend))).ok_or(Error::ForeignSource)?}else{r.hatch.as_ref().ok_or(Error::ForeignSource)?.source_reference(&self.backend)};
+        let rv=b.velocity_at_point(reference);
+        Ok([car.x,car.y,car.vx,car.vy,car.w]==[reference.x,-reference.z,rv.x,-rv.z,w.y]&&car.origin==map(model.w_axis)&&car.axes==[map(model.x_axis),map(-model.z_axis),map(model.y_axis)]&&m.linear_velocity==[v.x,-v.z,v.y]&&m.angular_velocity==[w.x,-w.z,w.y])
+    }
+}

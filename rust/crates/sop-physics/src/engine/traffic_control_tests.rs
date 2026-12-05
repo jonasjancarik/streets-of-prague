@@ -210,7 +210,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
             };
             let mut source = ControllerInputs {
                 near: &mut near,
-                external_cars: &[],
+                parked_cars:None, external_cars: &[],
                 emergencies: &[],
                 signals: SignalProvider::Query(&mut signal),
             };

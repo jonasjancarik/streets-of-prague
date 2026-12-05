@@ -76,7 +76,7 @@ impl NativeMotion {
             let (points, n) = f.circles().map_err(|_| Error::Provider)?;
             self.candidates.values.clear();
             traffic.candidates(f.point, f.length / 2. + 5., &mut self.candidates)?;
-            self.seen.fill(None);
+            self.seen.clear();
             let mut foreground = false;
             for ci in 0..self.candidates.values.len() {
                 let key = self.candidates.values[ci];
@@ -88,14 +88,11 @@ impl NativeMotion {
                         foreground = true;
                     }
                     Key::City(id) => {
-                        let slot = id.slot() as usize;
-                        if slot >= self.seen.len() {
-                            return Err(Error::Provider);
-                        }
-                        if self.seen[slot] == Some(id) {
+                        if self.seen.contains(&id) {
                             continue;
                         }
-                        self.seen[slot] = Some(id);
+                        if self.seen.len()==self.limits.slots{return Err(Error::Limit);}
+                        self.seen.insert(id);
                     }
                 }
                 if let Key::City(id) = key

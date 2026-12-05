@@ -210,7 +210,7 @@ mod tests {
         vehicle.car.vy = -0.8432636546579608;
         let world = Pages(Cell::new(true));
         let pose = presentation::car_transform(&vehicle.car, &vehicle.support, &world).unwrap();
-        let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let mut motion = native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
         motion.prepare_rigid_trams(&budget).unwrap();
         let slot = motion.reserve_city_control_slot(id).unwrap();
         motion

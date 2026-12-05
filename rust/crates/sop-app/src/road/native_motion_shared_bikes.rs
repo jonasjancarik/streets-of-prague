@@ -33,8 +33,7 @@ impl NativeMotion {
             if !(if startup {vehicle.is_source_startup_bike()} else {vehicle.is_source_shared_bike()})
                 || self
                     .indices
-                    .get(vehicle.id().slot() as usize)
-                    .is_none_or(Option::is_some)
+                    .contains_key(&vehicle.id())
             {
                 return Err(Error::Provider);
             }
@@ -54,7 +53,7 @@ impl NativeMotion {
             Err(error) => return Err(RejectedVehicle { error, vehicle }),
         };
         let id = vehicle.id();
-        self.indices[id.slot() as usize] = Some(self.loose.len());
+        self.indices.insert(id,self.loose.len());
         self.loose.push(LooseVehicle {
             vehicle,
             settled: false,
@@ -77,9 +76,9 @@ impl NativeMotion {
             return Err(Error::Provider);
         }
         let body = self.loose.remove(index);
-        self.indices[body.vehicle.id().slot() as usize] = None;
+        self.indices.remove(&body.vehicle.id());
         for (i, b) in self.loose.iter().enumerate().skip(index) {
-            self.indices[b.vehicle.id().slot() as usize] = Some(i)
+            self.indices.insert(b.vehicle.id(),i);
         }
         Ok(body.vehicle)
     }

@@ -304,6 +304,7 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
         assert_eq!((cold.steps(),cold.backend.world.bodies.len()),(1,bodies));
         assert!(cold.r2_body().is_none());
         assert_eq!((hatch.x,hatch.y,hatch.external_motion),storage);
+        real_home_parked_handback(&mut cold,&tile,&trees);
     }
 }
 
@@ -988,4 +989,70 @@ fn actual_home_sealed_placement_keeps_pending_receipt_and_swept_peers(){
  let matrix=pose(&car,&support,&tile.world);scene.prepare_r2(1,&car,matrix,&input).unwrap();scene.run_r2(1,&mut car,None,&input,Default::default()).unwrap();assert!(scene.sealed_placement(stamp).is_err());assert!(scene.sealed_placement((1,2)).is_ok());
  scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
  eprintln!("actual Home Source2_1 geometry; occupied/clear/swept +3read-only queries +epoch/sequence/ack reuse rejection PASS");
+}
+
+// Extends the existing authenticated Home case; no second map/reference corpus.
+fn real_home_parked_handback(scene:&mut Scene,tile:&sop_world::tile_job::PreparedTile,trees:&Arc<sop_world::models::standing_trees::PreparedTrees>){
+    use sop_core::traffic::ParkedCar;
+    let world=&tile.world;
+    let budget=GraphBudget::new(Default::default());let ids=CityIds::new_with_parked_pool(&budget,1024,2416,1).unwrap();let pool=ids.parked_pool().unwrap();
+    let (profile,paint)=sop_core::traffic::source_constructor_profile(FourWheelClass::Hatch,&mut||0.5).unwrap();
+    let car=Car::from_profile(profile,2.7,-184.,std::f64::consts::FRAC_PI_2).unwrap();let mut support=Support::default();support.track(&**world,car.x,car.y);
+    let authored=[car.x,car.y];let mut capacity=pool.reserve_capacity(1).unwrap();let parked=ParkedCar::from_prepared(&pool,&mut capacity,car,support,paint).unwrap();let id=parked.id();assert!(id.slot()>=3440);
+    let proof=parked.prepare_activation(&budget).unwrap();let mut vehicle=match parked.activate(proof){Ok(v)=>v,Err(_)=>panic!("actual parked activation")};
+    let input=Inputs::default();scene.configure_r2_budget().unwrap();let intent=Some(driver::Intent::Parked);
+    for i in 0..12{
+        let matrix=pose(&vehicle.car,&vehicle.support,world);
+        let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&vehicle,matrix,intent});
+        scene.set_r2_ridden_footprints(&prepared).unwrap();scene.prepare_r2_support_original(None,None).unwrap();
+        assert_eq!(scene.prepare_r2_trunks_original(1,Some(trees),None,&input,None,&prepared).unwrap(),None);
+        scene.prepare_r2_original(1,None,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();drop(prepared);
+        if i==1{let h=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==id).unwrap().bike.body();scene.backend.world.bodies[h].apply_impulse(Vector::new(700.,0.,0.),true);}
+        let mut actors=super::super::ridden::empty_inputs();actors[0]=Some(super::super::ridden::Input{vehicle:&mut vehicle,matrix,intent});
+        scene.run_r2_without_original(1,None,&input,Default::default(),&mut actors).unwrap();drop(actors);
+        assert!(!scene.parked_handback_ready(1,&vehicle).unwrap(),"unacknowledged contact phase cannot retire a chassis");
+        scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
+        vehicle.support.track(&**world,vehicle.car.x,vehicle.car.y);
+    }
+    assert!((vehicle.car.x-authored[0]).hypot(vehicle.car.y-authored[1])>0.01,"same actual Rapier chassis must move before handback");
+    let r=scene.r2.as_mut().unwrap().riders.slots.iter_mut().flatten().find(|r|r.id==id).unwrap();let old=r.bike.body();
+    // Explicit controller lifecycle fixture: settle this real same-body readback,
+    // rather than pretend that authored coordinates are a solved sleeping state.
+    scene.backend.world.bodies[old].sleep();r.bike.refresh_source_effect(&scene.backend,1,&mut vehicle.car).unwrap();
+    let retained=(vehicle.car.origin,vehicle.car.axes,vehicle.car.external_motion,vehicle.car.damage);
+    assert!(scene.parked_handback_ready(1,&vehicle).unwrap());assert!(scene.parked_handback_ready(2,&vehicle).is_err());
+    let count=scene.backend.world.bodies.len();let witness=scene.handback_r2_parked(1,&vehicle).unwrap();assert_eq!(witness.id(),id);assert!(!scene.backend.world.bodies.contains(old));assert_eq!(scene.backend.world.bodies.len()+1,count);
+    assert!(!scene.parked_handback_ready(1,&vehicle).unwrap());
+    let parked=match ParkedCar::restore_settled(vehicle,&pool,witness.epoch(),witness.sequence()){Ok(v)=>v,Err(_)=>panic!("checked same-lease return")};assert_eq!((parked.car().origin,parked.car().axes,parked.car().external_motion,parked.car().damage),retained);assert!(ids.is_live(id));
+    let proof=parked.prepare_activation(&budget).unwrap();let mut vehicle=match parked.activate(proof){Ok(v)=>v,Err(_)=>panic!("same parked lease reactivation")};
+    let matrix=pose(&vehicle.car,&vehicle.support,world);let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&vehicle,matrix,intent});
+    scene.set_r2_ridden_footprints(&prepared).unwrap();scene.prepare_r2_original(1,None,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();drop(prepared);
+    assert_eq!(scene.backend.world.bodies.len(),count);assert_eq!((vehicle.car.origin,vehicle.car.axes,vehicle.car.external_motion,vehicle.car.damage),retained);
+    let new=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==id).unwrap().bike.body();assert_ne!(old,new);assert!(scene.backend.world.bodies[new].is_sleeping());assert_eq!(scene.r2_ridden_ids().collect::<Vec<_>>(),[id]);
+    // The genuine reinstalled body must publish before a semantic stop can use it.
+    let mut actors=super::super::ridden::empty_inputs();actors[0]=Some(super::super::ridden::Input{vehicle:&mut vehicle,matrix,intent});
+    scene.run_r2_without_original(1,None,&input,Default::default(),&mut actors).unwrap();drop(actors);
+    assert!(!scene.external_stop_epoch_ready(1).unwrap());
+    scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
+    assert!(scene.external_car_stop_ready(1,Some(id),&vehicle.car).unwrap());
+    let stopped_state=(vehicle.car.origin,vehicle.car.axes,vehicle.car.external_motion,vehicle.car.damage);
+    let source_save=serde_json::to_value(&vehicle.car).unwrap();
+    let stop=vehicle.car.prepare_external_stop(&budget,Some(id),1,2,scene.external_car_stop_reference(1,Some(id),&vehicle.car).unwrap()).unwrap();vehicle.car.apply_external_stop(stop,Some(id),1,2).unwrap();
+    assert_eq!(serde_json::to_value(&vehicle.car).unwrap(),source_save,"stopped runtime provenance changed Source serialization");
+    let cloned_historical=vehicle.car.clone();assert!(cloned_historical.stopped_external_matches(Some(id),2));assert!(!cloned_historical.stopped_external_matches(Some(id),1));
+    assert_eq!((vehicle.car.origin,vehicle.car.axes,vehicle.car.external_motion,vehicle.car.damage),stopped_state);
+    scene.retire_r2_car(1,Some(id)).unwrap();
+    let mut next=Scene::new(2,scene.map.clone(),scene.assets.clone(),Limits{shape_bytes:63*1024*1024,..Default::default()}).unwrap();
+    next.configure_r2_budget().unwrap();let ticket=Ticket{tile:TileId(2,1),generation:1};next.expect(2,ticket).unwrap();
+    next.install(2,ticket,Cooked::prepare(tile.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();
+    let matrix=pose(&vehicle.car,&vehicle.support,world);let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&vehicle,matrix,intent});
+    next.set_r2_ridden_footprints(&prepared).unwrap();next.prepare_r2_support_original(None,None).unwrap();assert_eq!(next.prepare_r2_trunks_original(2,Some(trees),None,&input,None,&prepared).unwrap(),None);
+    next.prepare_r2_original(2,None,&input).unwrap();next.prepare_r2_ridden(2,&prepared,&[]).unwrap();drop(prepared);
+    assert!(!cloned_historical.stopped_external_matches(Some(id),2),"shared claim forbids a second body from an ordinary Car clone");
+    let mut actors=super::super::ridden::empty_inputs();actors[0]=Some(super::super::ridden::Input{vehicle:&mut vehicle,matrix,intent});next.run_r2_without_original(2,None,&input,Default::default(),&mut actors).unwrap();drop(actors);
+    assert!(!vehicle.car.requires_external_import());assert_eq!(vehicle.car.external_motion.unwrap().owner,2);assert_eq!(next.r2_ridden_ids().collect::<Vec<_>>(),[id]);
+    next.take_r2_prop_impacts(2).unwrap();next.take_r2_npc_prop_impacts(2).unwrap();next.acknowledge_r2(2).unwrap();next.retire_r2_car(2,Some(id)).unwrap();
+    let fresh=std::mem::replace(&mut vehicle.car,cloned_historical);let before=next.backend.world.bodies.len();let matrix=pose(&vehicle.car,&vehicle.support,world);
+    let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&vehicle,matrix,intent});assert!(next.prepare_r2_ridden(2,&prepared,&[]).is_err());drop(prepared);assert_eq!(next.backend.world.bodies.len(),before);
+    vehicle.car=fresh;drop(vehicle);assert!(!ids.is_live(id));
 }

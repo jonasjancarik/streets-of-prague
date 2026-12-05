@@ -36,7 +36,8 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let assets=crate::assets::Assets::new(public.to_str().unwrap()).unwrap();
     let police_assets=runtime.block_on(native_police_assets::Assets::prepare(&assets)).unwrap();
-    let motion=native_motion::NativeMotion::new(Default::default()).unwrap();
+    let motion_cache=sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget{cpu_bytes:1280*1024*1024,..Default::default()}).unwrap();
+    let motion=native_motion::NativeMotion::with_storage(Default::default(),native_motion::MotionStorage::cache(&motion_cache,Default::default()).unwrap()).unwrap();
     let mut police=native_police::State::new(&nav,&traffic,&motion,police_assets.clone(),0.).unwrap();
     // R30 already had this actual shared Police/Medical emergency Network.
     // Fire borrows it sequentially; a second learned graph would starve the

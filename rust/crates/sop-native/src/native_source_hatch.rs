@@ -41,6 +41,7 @@ impl State {
     pub fn id(&self) -> CityActorId {
         self.id
     }
+    pub fn rebind_epoch(&mut self,old:u32,next:u32)->Result<()>{ensure!(self.epoch==old&&old.checked_add(1)==Some(next),"Source Hatch stopped picture owner");self.epoch=next;Ok(())}
     pub fn registration(&self) -> u32 {
         self.motion.registration()
     }
@@ -180,6 +181,7 @@ pub fn prepare(
     ids: &CityIds,
     mut player: NativePlayerVehicle,
     epoch: u32,
+    memory: crate::native_motion::MotionStorage,
 ) -> Result<Candidate> {
     ensure!(
         resume.owned_four_wheel_class() == Some(FourWheelClass::Hatch),
@@ -227,7 +229,7 @@ pub fn prepare(
         poses.avatar_packet(mvp)?.is_some(),
         "Source SELF packet absent"
     );
-    let motion = NativeMotion::new(Default::default())
+    let motion = NativeMotion::with_storage(Default::default(), memory)
         .map_err(|e| anyhow::anyhow!("Hatch Motion: {e:?}"))?;
     let bridge = NativeMotionBridge::new(graph.budget()).map_err(|e| anyhow::anyhow!("Hatch Bridge: {e:?}"))?;
     let traffic = NativeTraffic::new(graph, ids.clone(), Default::default())?;

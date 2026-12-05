@@ -60,7 +60,7 @@ fn actual_source_heavy_acceleration_reference_and_forbidden_head_retirement() {
         };
         let mut input = ControllerInputs {
             near: &mut near,
-            external_cars: &[],
+            parked_cars:None, external_cars: &[],
             emergencies: &[],
             signals: SignalProvider::Query(&mut red),
         };
@@ -124,7 +124,7 @@ fn actual_source_heavy_acceleration_reference_and_forbidden_head_retirement() {
         let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
         let mut input = ControllerInputs {
             near: &mut near,
-            external_cars: &[],
+            parked_cars:None, external_cars: &[],
             emergencies: &[],
             signals: SignalProvider::Absent,
         };

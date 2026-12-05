@@ -109,7 +109,7 @@ impl NativeCrowd {
         let env = NativeEnvironment {
             ground: world,
             traffic: None,
-            velocities: &[],
+            velocities: None,
             foreground: None,
         };
         let _=protected;

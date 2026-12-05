@@ -53,7 +53,7 @@ fn external_person_same_actor_receives_source_knock_crime_push_once() {
     let mut traffic=NativeTraffic::new(&drive,ids.clone(),Default::default()).unwrap();let mut off=|_,_|false;
     traffic.initialize(&drive,&ground,&mut frame(&game,&[],&mut off,true),&mut ||0.5,&mut |_|true).unwrap();
     let receipt=traffic.step(&drive,&ground,&mut frame(&game,&[],&mut off,true),&mut ||0.5,&mut |_|true).unwrap();assert!(receipt.updated);
-    let motion=NativeMotion::new(Default::default()).unwrap();
+    let motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut officer=Officer{lease:ids.allocate().unwrap(),person:ExternalPerson{point:[0.,0.5],height:0.,down:0.,held:false},order:vec![]};
     let key=officer.key();
     let foreign=ExternalKey{owner:ExternalOwner::Inspector,..key};
@@ -195,7 +195,7 @@ fn actual_source_person_pass_matches_leap_push_player_knock_perch_carry_and_thro
                 .unwrap();
             crowd.admit(&ground, &mut |_| true).unwrap();
         }
-        let motion = NativeMotion::new(Default::default()).unwrap();
+        let motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
         let mut contacts = NativePersonContacts::new(Default::default()).unwrap();
         for (i, f) in case["frames"].as_array().unwrap().iter().enumerate() {
             let c = &f["car"];
@@ -352,7 +352,7 @@ fn held_civilian_keeps_lease_and_partial_record_failure_is_fatal_without_replay(
             &mut |_| true,
         )
         .unwrap();
-    let motion = NativeMotion::new(Default::default()).unwrap();
+    let motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     struct Missing;
     impl Ground for Missing {
         fn height(&self, _: f64, _: f64) -> f64 {
@@ -470,7 +470,7 @@ fn rail_self_contact_uses_source_radius_knock_hurt_and_same_owner_without_rng(){
     let mut game=Game::default();game.car=Car::new(100.,100.,0.);game.walker.x=0.;game.walker.y=0.5;game.refresh_support(&ground);
     let mut traffic=NativeTraffic::new(&drive,ids,Default::default()).unwrap();let mut off=|_,_|false;
     traffic.initialize(&drive,&ground,&mut frame(&game,&[],&mut off,true),&mut||0.5,&mut|_|true).unwrap();traffic.step(&drive,&ground,&mut frame(&game,&[],&mut off,true),&mut||0.5,&mut|_|true).unwrap();
-    let motion=NativeMotion::new(Default::default()).unwrap();let scope=std::sync::Arc::new(());let parts=[-10.45,0.,10.45].map(|x|Part{x,y:0.,angle:0.});
+    let motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();let scope=std::sync::Arc::new(());let parts=[-10.45,0.,10.45].map(|x|Part{x,y:0.,angle:0.});
     let bodies=[TramBody{key:TramKey::new(scope.clone(),3,TramId(4)),point:[0.,0.],velocity:[0.,4.],height:Some(0.),circles:[[0.;2];21],parts,heights:[Some(0.);3],shove:[None;64],shove_count:0}];
     let mut owner=Owner(game);let mut small=NativePersonContacts::new(native_person_contacts::Limits{records:2,..Default::default()}).unwrap();let before=serde_json::to_value(&owner.0).unwrap();
     assert!(small.step_owner_with_trams(&mut crowd,&mut owner,&traffic,&motion,&ground,1./60.,true,&mut||panic!("tram contact draws no RNG"),Some(native_motion::trams::Frame::new(&scope,3,1,&bodies,None))).is_err());assert_eq!(serde_json::to_value(&owner.0).unwrap(),before);

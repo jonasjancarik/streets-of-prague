@@ -20,7 +20,7 @@ fn actual_source_body(){
     let bytes=std::fs::read(root.join("lines.json")).unwrap();let document=sop_world::timetables::parse_trams(&bytes,Default::default()).unwrap();
     let prepared=PreparedService::prepare_all(index,&document,&bytes,&budget,&||false).unwrap();
     let models=Arc::new(PreparedTrams::decode(&std::fs::read(bank).unwrap(),&std::fs::read(public.join("trams.glb")).unwrap(),&std::fs::read(public.join("car-drivers.glb")).unwrap()).unwrap());
-    let mut motion=crate::native_motion::NativeMotion::new(Default::default()).unwrap();motion.prepare_rigid_trams(&budget).unwrap();
+    let mut motion=crate::native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();motion.prepare_rigid_trams(&budget).unwrap();
     assert_eq!(motion.tram_event_reservation_bytes(),(sop_core::trams::MAX_TRAMS*crate::native_physics::actors::contact_capacity::HOST_CAR_BODIES+4096)*112);
     let baseline=budget.usage().bytes;let clock=Clock{t:127303.80063653598,linked_time:false};let mut draws=0;
     let mut owner=State::new(7,1,prepared,models,&budget,&clock,&mut||{draws+=1;0.5}).unwrap();

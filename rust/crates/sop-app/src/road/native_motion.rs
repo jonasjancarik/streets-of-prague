@@ -25,6 +25,10 @@ pub const SERVICE_WRAPPER_BYTES:usize=contact_capacity::SERVICE_WRAPPER_BYTES;
 pub const REFUSE_WRAPPER_BYTES:usize=contact_capacity::REFUSE_WRAPPER_BYTES;
 const _:()=assert!(std::mem::size_of::<Option<CarContact>>()<=contact_capacity::HOST_CONTACT_RECORD_BYTES);
 const _:()=assert!(std::mem::size_of::<Option<(CityActorId,[f64;2])>>()<=32);
+use std::collections::{HashMap,HashSet};
+#[path="native_motion_storage.rs"]
+mod storage;
+pub use storage::Storage as MotionStorage;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -77,7 +81,7 @@ pub use bodies::{Body, HostBodies};
 )]
 pub use reservations::{ControlTransfer, RejectedTransfer, RejectedVehicle, ReturnReservation};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum Key {
     Foreground,
     City(CityActorId),
@@ -99,6 +103,7 @@ pub enum Error {
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub loose: usize,
+    /// Maximum retained full-ID memberships, independent of namespace slot numbers.
     pub slots: usize,
     pub candidates: usize,
     pub pairs: usize,
@@ -368,9 +373,9 @@ pub struct NativeMotion {
 
     last_external:Option<(u64,u64)>,
     loose: Vec<LooseVehicle>,
-    indices: Vec<Option<usize>>,
-    done: Vec<Option<CityActorId>>,
-    seen: Vec<Option<CityActorId>>,
+    indices: HashMap<CityActorId,usize>,
+    done: HashSet<CityActorId>,
+    seen: HashSet<CityActorId>,
     active: Vec<CityActorId>,
     candidates: Candidates,
     events: Vec<ContactEvent>,
@@ -389,8 +394,10 @@ pub struct NativeMotion {
     standing_hits: Vec<StandingHit>,
     standing_pending: bool,
     return_slot: Arc<AtomicU64>,
+    memory: MotionStorage,
 }
 impl NativeMotion {
+    pub fn retained_credit_bytes(&self)->usize{self.memory.bytes()}
     pub fn continuation_bytes()->usize{std::mem::size_of::<Option<continuation::Cursor>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<trams::Cursor>>()}
     /// Pre-allocation invoice for the unchanged native/default finite banks.
     /// Callers must still compare actual capacities after construction.
@@ -401,11 +408,11 @@ impl NativeMotion {
         }
         use std::mem::size_of;
         let fields = [
-            (1, size_of::<Self>() + 64 + Self::continuation_bytes() + size_of::<Option<funicular::Receipt>>()),
+            (1, size_of::<Self>() + 64 + size_of::<sop_world::streaming::TemporaryCpu>() + 2*size_of::<usize>() + Self::continuation_bytes() + size_of::<Option<funicular::Receipt>>()),
             (64, size_of::<Option<CarContact>>()),
             (32, size_of::<Option<(CityActorId,[f64;2])>>()),
             (limits.loose, size_of::<LooseVehicle>() + size_of::<CityActorId>()),
-            (limits.slots, size_of::<Option<usize>>() + 2 * size_of::<Option<CityActorId>>()),
+            (1,storage::table_bytes::<(CityActorId,usize)>(limits.slots)?+2*storage::table_bytes::<CityActorId>(limits.slots)?),
             (limits.candidates, size_of::<Key>()),
             (limits.events, size_of::<ContactEvent>()),
             (8192, size_of::<StandingCircle>()),
@@ -414,7 +421,15 @@ impl NativeMotion {
         fields.into_iter().try_fold(0usize, |sum,(n,size)|
             sum.checked_add(n.checked_mul(size).ok_or(Error::Limit)?).ok_or(Error::Limit))
     }
-    pub fn new(limits: Limits) -> Result<Self, Error> {
+    pub fn with_storage(limits:Limits,memory:MotionStorage)->Result<Self,Error>{
+        if memory.bytes()<Self::preparation_bytes(limits)?{return Err(Error::Limit);}
+        Self::build(limits,memory)
+    }
+    pub fn with_graph(limits:Limits,budget:&sop_core::network::GraphBudget)->Result<Self,Error>{
+        let memory=MotionStorage::graph(budget,limits)?;
+        Self::with_storage(limits,memory)
+    }
+    fn build(limits:Limits,memory:MotionStorage)->Result<Self,Error>{
         if limits.loose > 4096
             || limits.slots > 1_048_576
             || limits.loose > limits.slots
@@ -430,12 +445,11 @@ impl NativeMotion {
             Ok(v)
         }
         let loose = reserve(limits.loose)?;
-        let mut indices = reserve(limits.slots)?;
-        indices.resize(limits.slots, None);
-        let mut done = reserve(limits.slots)?;
-        done.resize(limits.slots, None);
-        let mut seen = reserve(limits.slots)?;
-        seen.resize(limits.slots, None);
+        let mut indices=HashMap::new();indices.try_reserve(limits.slots).map_err(|_|Error::Limit)?;
+        let mut done=HashSet::new();done.try_reserve(limits.slots).map_err(|_|Error::Limit)?;
+        let mut seen=HashSet::new();seen.try_reserve(limits.slots).map_err(|_|Error::Limit)?;
+        let max=limits.slots.max(2).checked_next_power_of_two().and_then(|n|n.checked_mul(2)).ok_or(Error::Limit)?;
+        if indices.capacity()>max||done.capacity()>max||seen.capacity()>max{return Err(Error::Limit);}
         Ok(Self {
             car_cursor:None,standing_cursor:None,tram_cursor:None,
             external_contacts:vec![None;32],
@@ -470,6 +484,7 @@ impl NativeMotion {
             standing_hits: reserve(limits.pairs.min(16384))?,
             standing_pending: false,
             return_slot: Arc::new(AtomicU64::new(0)),
+            memory,
         })
     }
     #[allow(
@@ -590,7 +605,7 @@ impl NativeMotion {
     /// vacancy certificate nor a second motion step.
     pub fn fire_release_ready(&self,id:CityActorId)->Result<(),Error>{
         if self.fatal.is_some()||self.advanced||self.standing_pending||self.index(id).is_some(){return Err(Error::Sequence);}
-        if id.slot() as usize>=self.indices.len()||self.loose.len()+self.reserved_returns()>=self.limits.loose{return Err(Error::Limit);}Ok(())
+        if self.loose.len()+self.reserved_returns()>=self.limits.loose{return Err(Error::Limit);}Ok(())
     }
     pub fn release_source_fire(&mut self,traffic:&mut impl FireTrafficAccess,id:CityActorId,ground:&impl Ground)->Result<(),Error>{
         self.fire_release_ready(id)?;
@@ -599,7 +614,7 @@ impl NativeMotion {
         let vehicle=traffic.release_source_fire(id).ok_or(Error::Provider)?;
         let i=self.loose.len();
         self.loose.push(LooseVehicle{vehicle,settled:false,held:false,transform:Some(transform),active:false,already_advanced:true});
-        self.indices[id.slot() as usize]=Some(i);Ok(())
+        self.indices.insert(id,i);Ok(())
     }
     pub fn vehicles_mut(&mut self)->impl Iterator<Item=&mut CityVehicle>{self.loose.iter_mut().map(|b|&mut b.vehicle)}
     pub fn loose(&self) -> &[LooseVehicle] {
@@ -715,9 +730,9 @@ impl NativeMotion {
     pub fn scratch_bytes(&self) -> usize {
         64 + std::mem::size_of::<Option<continuation::Cursor>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<trams::Cursor>>() + std::mem::size_of_val(&self.last_funicular) + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<CarContact>>() + self.external_falls.capacity()*std::mem::size_of::<Option<(CityActorId,[f64;2])>>()
             + self.loose.capacity() * std::mem::size_of::<LooseVehicle>()
-            + self.indices.capacity() * std::mem::size_of::<Option<usize>>()
-            + (self.done.capacity() + self.seen.capacity())
-                * std::mem::size_of::<Option<CityActorId>>()
+            + storage::retained_table_bytes::<(CityActorId,usize)>(self.indices.capacity())
+            + storage::retained_table_bytes::<CityActorId>(self.done.capacity())
+            + storage::retained_table_bytes::<CityActorId>(self.seen.capacity())
             + self.active.capacity() * std::mem::size_of::<CityActorId>()
             + self.candidates.values.capacity() * std::mem::size_of::<Key>()
             + self.events.capacity() * std::mem::size_of::<ContactEvent>() + self.tram_events.capacity()*std::mem::size_of::<trams::Contact>()
@@ -726,9 +741,8 @@ impl NativeMotion {
     }
     fn index(&self, id: CityActorId) -> Option<usize> {
         self.indices
-            .get(id.slot() as usize)
+            .get(&id)
             .copied()
-            .flatten()
             .filter(|&i| self.loose[i].vehicle.id() == id)
     }
     /// Host calls before advancing Game/Clock/Traffic, so a streaming hold cannot
@@ -973,7 +987,7 @@ impl NativeMotion {
             return Ok(());
         }
         if !self.advanced && self.car_cursor.is_none() {return Err(Error::Sequence);}
-        if self.car_cursor.is_none(){self.advanced=false;self.done.fill(None);}
+        if self.car_cursor.is_none(){self.advanced=false;self.done.clear();}
         let result = self.collide_inner(game, traffic, ground, effects,contact);
         self.standing_pending = result.is_ok();
         if let Err(e) = result && e!=Error::Held {self.fatal=Some(e);}
@@ -1179,7 +1193,7 @@ impl NativeMotion {
             effects.prepare_throw(Key::City(hit.actor),&a.car,[a.car.vx,a.car.vy],u8::from(hit.closing>9.))?;
         }
         let ai = if shunt {
-            if hit.actor.slot() as usize >= self.indices.len() {
+            if self.indices.len() >= self.limits.slots && !self.indices.contains_key(&hit.actor) {
                 return Err(Error::Provider);
             }
             let v = traffic.take_for_shunt(hit.actor).ok_or(Error::Provider)?;
@@ -1196,7 +1210,7 @@ impl NativeMotion {
             if actual != hit.actor {
                 return Err(Error::Provider);
             }
-            self.indices[hit.actor.slot() as usize] = Some(i);
+            self.indices.insert(hit.actor,i);
             Some(i)
         } else {
             None
@@ -1374,7 +1388,7 @@ impl NativeMotion {
             let Key::City(id) = b else {
                 return Err(Error::Provider);
             };
-            if id.slot() as usize >= self.indices.len() {
+            if self.indices.len() >= self.limits.slots && !self.indices.contains_key(&id) {
                 return Err(Error::Provider);
             }
             let vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
@@ -1392,7 +1406,7 @@ impl NativeMotion {
             if actual != id {
                 return Err(Error::Provider);
             }
-            self.indices[id.slot() as usize] = Some(i);
+            self.indices.insert(id,i);
             bi = Some(i);
             Some(id)
         } else {
@@ -1614,7 +1628,7 @@ mod preparation_invoice_tests {
  #[test]
  fn default_initial_banks_fit_their_prepaid_type_invoice(){
   let limit=Limits::default();let bound=NativeMotion::preparation_bytes(limit).unwrap();
-  let actual=NativeMotion::new(limit).unwrap();
+  let actual=NativeMotion::with_graph(limit, &sop_core::network::GraphBudget::new(Default::default())).unwrap();
   assert!(std::mem::size_of::<NativeMotion>()+actual.scratch_bytes()<=bound);
   assert!(bound-(std::mem::size_of::<NativeMotion>()+actual.scratch_bytes())<=256);
   assert_eq!(NativeMotion::preparation_bytes(Limits{slots:usize::MAX,..limit}),Err(Error::Limit));

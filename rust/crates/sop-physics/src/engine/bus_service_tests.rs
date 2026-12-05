@@ -205,7 +205,7 @@ fn actual_176_finite_service_keeps_stop_doors_and_same_taken_body() {
         let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
         let mut source = ControllerInputs {
             near: &mut near,
-            external_cars: &[],
+            parked_cars:None, external_cars: &[],
             emergencies: &[],
             signals: SignalProvider::Absent,
         };

@@ -29,6 +29,7 @@ pub(crate) fn prepare(
     ids: &CityIds,
     mut player: native_player_vehicle::NativePlayerVehicle,
     bank: &sop_world::models::bus_service::PreparedBuses,
+    memory: crate::native_motion::MotionStorage,
 ) -> Result<Candidate> {
     ensure!(
         resume.owned_four_wheel_class().is_some_and(|c| matches!(
@@ -70,7 +71,7 @@ pub(crate) fn prepare(
         presentation::HatchInput::from_game(&prepared.game, prepared.progress.clock.night()),
     )?;
     ensure!(poses.avatar_packet(mvp)?.is_some(), "actual Bus SELF rig");
-    let motion = native_motion::NativeMotion::new(Default::default())
+    let motion = native_motion::NativeMotion::with_storage(Default::default(), memory)
         .map_err(|e| anyhow::anyhow!("Bus Motion: {e:?}"))?;
     let bridge = native_motion_bridge::NativeMotionBridge::new(graph.budget())
         .map_err(|e| anyhow::anyhow!("Bus Bridge: {e:?}"))?;

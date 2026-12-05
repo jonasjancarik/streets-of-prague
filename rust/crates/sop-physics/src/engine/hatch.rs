@@ -74,14 +74,27 @@ impl Hatch {
     pub(super) fn matches(&self,car:&Car)->bool{
         car.four_wheel().is_some_and(|c|c.class==self.class&&c.physical_spec==self.spec&&c.axles==self.axles)
     }
+    pub(super) fn stopped_reference_up(&self)->f64{self.reference_up}
+    pub(super) fn restore_stopped_reference(&mut self,reference_up:f64)->Result<(),Error>{if !reference_up.is_finite()||!(0. ..=self.spec.height).contains(&reference_up){return Err(Error::ForeignSource);}self.reference_up=reference_up;Ok(())}
     pub(super) fn source_reference(&self,backend:&Backend)->rapier3d_f64::math::Vector{
         let b=&backend.world.bodies[self.body()];b.position().translation+b.rotation()*Vector::Y*self.reference_up
     }
+    pub(super) fn insert_parked_snapshot(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        let class=car.four_wheel().ok_or(Error::ForeignSource)?.class;
+        let mut h=Self::insert_class_policy(backend,car,matrix,class,false,true)?;h.sequence=sequence;
+        if let Some(m)=car.external_motion{for (i,w) in h.vehicle.controller_mut().wheels_mut().iter_mut().enumerate(){w.rotation=m.wheel_rotation[i];w.steering=m.wheel_steering[i];}}
+        if let Some(m)=car.external_motion{let b=&mut backend.world.bodies[h.body()];let w=Vector::new(m.angular_velocity[0],m.angular_velocity[2],-m.angular_velocity[1]);let velocity=Vector::new(m.linear_velocity[0],m.linear_velocity[2],-m.linear_velocity[1])+w.cross(b.center_of_mass()-b.position().translation);b.set_angvel(w,false);b.set_linvel(velocity,false);if m.sleeping{b.sleep();}}
+        Ok(h)
+    }
+    pub(super) fn pending_landing(&self)->bool{self.landing.is_some()}
     fn insert_class(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass,importing:bool)->Result<Self,Error>{
+        Self::insert_class_policy(backend,car,matrix,class,importing,false)
+    }
+    fn insert_class_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass,importing:bool,parked:bool)->Result<Self,Error>{
         let c = car.four_wheel().ok_or(Error::Invalid)?;
         if c.class != class
             || (class==FourWheelClass::Van&&(c.variant.is_some()||!(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car))))
-            || car.external_motion.is_some()
+            || car.external_motion.is_some()&&!parked
             || (car.physical.is_some() && !importing)
         {
             return Err(Error::ForeignSource);

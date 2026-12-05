@@ -101,7 +101,7 @@ fn actual_catalogue_rent_refusal_partial_funds_park_remount_return_keep_one_leas
     support.track(&Flat, proof.car().x, proof.car().y);
     let body = CityVehicle::from_stocked_bike(budget, &ids, proof, support).unwrap();
     let key = body.id();
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     motion.insert_stocked_bike(body, &Flat).unwrap();
     let traffic =
         native_traffic::NativeTraffic::new(&nav.drive, ids.clone(), Default::default()).unwrap();
@@ -333,7 +333,7 @@ fn genuine_city_life_missing_pictures_holds_stock_without_rng_ids_or_replayed_bi
     game.walker.y = 2248.0276864637;
     game.refresh_support(&Flat);
     let mut traffic = NativeTraffic::new(&nav.drive, ids.clone(), Default::default()).unwrap();
-    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut motion = NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut wallet = Wallet::default();
     let mut pictures = MissingPictures(0);
     let mut no_rng = || panic!("missing installed pictures cannot consume stock/population RNG");

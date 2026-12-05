@@ -45,7 +45,7 @@ fn guarded_readiness_preserves_every_private_controller_timer_and_route_without_
     let mut near = |_, _, _: &mut ObstacleBuffer| panic!("held actor queried motion obstacles");
     let mut inputs = ControllerInputs {
         near: &mut near,
-        external_cars: &[],
+        parked_cars:None, external_cars: &[],
         emergencies: &[],
         signals: SignalProvider::Absent,
     };
@@ -297,7 +297,7 @@ fn actual_source_ordinary_controller_keeps_frozen_obstacles_and_live_reference_o
             };
             let mut inputs = ControllerInputs {
                 near: &mut near,
-                external_cars: &external,
+                parked_cars:None, external_cars: &external,
                 emergencies: &emergency,
                 signals: if d["signals"] == true {
                     SignalProvider::Query(&mut query)
@@ -376,7 +376,7 @@ fn controller_preparation_input_caps_errors_and_tracking_are_explicit_and_budget
     };
     let mut inputs = ControllerInputs {
         near: &mut near,
-        external_cars: &[],
+        parked_cars:None, external_cars: &[],
         emergencies: &[],
         signals: SignalProvider::Absent,
     };
@@ -416,7 +416,7 @@ fn controller_preparation_input_caps_errors_and_tracking_are_explicit_and_budget
     };
     let mut inputs = ControllerInputs {
         near: &mut over,
-        external_cars: &[],
+        parked_cars:None, external_cars: &[],
         emergencies: &[],
         signals: SignalProvider::Absent,
     };
@@ -443,7 +443,7 @@ fn controller_preparation_input_caps_errors_and_tracking_are_explicit_and_budget
     };
     let mut inputs = ControllerInputs {
         near: &mut empty,
-        external_cars: &[invalid],
+        parked_cars:None, external_cars: &[invalid],
         emergencies: &[],
         signals: SignalProvider::Absent,
     };
@@ -486,7 +486,7 @@ fn external_mover_keeps_real_body_and_lease_while_source_ai_advances_once(){
     let before=(car.x,car.y,car.h,car.vx,car.vy,car.w,car.external_motion);
     t.agents[0].controller.heard=Some(2.);
     let mut near=|_,_,_:&mut ObstacleBuffer|Ok(());
-    let mut inputs=ControllerInputs{near:&mut near,external_cars:&[],emergencies:&[],signals:SignalProvider::Absent};
+    let mut inputs=ControllerInputs{near:&mut near,parked_cars:None, external_cars:&[],emergencies:&[],signals:SignalProvider::Absent};
     t.update_guarded_with_external(&g,1./60.,&mut inputs,&mut r,&mut |_|true,&mut |a|a.vehicle.id()==id).unwrap();
     let a=&t.agents[0];let car=&a.vehicle.car;
     assert_eq!((car.x,car.y,car.h,car.vx,car.vy,car.w,car.external_motion),before);

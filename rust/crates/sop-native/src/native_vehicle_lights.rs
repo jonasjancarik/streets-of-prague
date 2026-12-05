@@ -186,6 +186,10 @@ impl State {
         );
         Ok(s)
     }
+    pub fn can_rebind_accepted_shades(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.shade_scope.is_none_or(|epoch|epoch==old)}
+    /// Picture namespace only: retain accepted world-space rows and sequence.
+    /// This does not turn a Car readback into current physical authority.
+    pub fn rebind_accepted_shades(&mut self,old:u32,next:u32)->Result<()>{ensure!(self.can_rebind_accepted_shades(old,next),"actual accepted shade stopped namespace");if self.shade_scope.is_some(){self.shade_scope=Some(next);}Ok(())}
     pub fn begin_source(&mut self,epoch:u32){
         if self.shade_scope!=Some(epoch){self.shade_current.clear();self.shade_next.clear();self.shade_sum=f64::NAN;self.shade_sequence=0;self.shade_scope=Some(epoch);}
         self.begin();
@@ -467,6 +471,8 @@ mod tests {
                 assert_eq!(key,Key::Original);assert_eq!(point,[10.,20.]);assert_eq!(heading,0.);
                 assert_eq!(halves,[d.length/2.,d.width/2.]);assert_eq!(ground,12.);assert_eq!(height,d.height);assert!(!two);count+=1;
             });assert_eq!(count,1);
+            assert!(!s.can_rebind_accepted_shades(1,3));s.rebind_accepted_shades(1,2).unwrap();assert_eq!(s.shade_sequence(),sequence);assert_eq!(s.shade_picture()[0].picture.model,kept);assert!(s.rebind_accepted_shades(1,2).is_err());
+            s.begin_source(2);s.begin_shades(2);s.push_shade(Key::Original,picture,42.).unwrap();s.finish_shades().unwrap();assert_eq!(s.shade_sequence(),sequence+1,"first fresh picture reused an old upload sequence");
         }
     }
     #[test]

@@ -959,7 +959,7 @@ impl App {
         }
         if self.city_motion.is_none() {
             self.city_motion = Some((
-                native_motion::NativeMotion::new(Default::default())
+                native_motion::NativeMotion::with_storage(Default::default(), native_motion::MotionStorage::cache(&stream.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)
                     .map_err(|e| anyhow::anyhow!("tram actual motion owner: {e:?}"))?,
                 native_motion_bridge::NativeMotionBridge::new(stream.navigation.drive.budget())
                     .map_err(|e| anyhow::anyhow!("tram actual bridge owner: {e:?}"))?,

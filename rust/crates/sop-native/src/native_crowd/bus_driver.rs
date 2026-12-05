@@ -88,7 +88,7 @@ impl NativeCrowd {
         if !self.driver_reserved||self.tram_driver_reserved||d.lease.is_none(){return Err(NetworkError::Invalid("ordinary driver reservation owner"));}
         if d.parked.is_some(){self.core.restore_parked(&mut d.parked)?;}
         if self.core.pending().is_none(){
-            let env=NativeEnvironment{ground:world,traffic:None,velocities:&[],foreground:None};
+            let env=NativeEnvironment{ground:world,traffic:None,velocities:None,foreground:None};
             if cursor.is_none(){*cursor=Some(self.core.begin_spawn_at_cursor(graph,exit.point,None)?);}
             match self.core.advance_spawn_at_cursor(cursor.as_mut().unwrap(),&env,wardrobe,random,&mut|b|world.ready_region(b))?{
                 crowd::SpawnProgress::Support(b)=>{*region=Some(b);return Ok(false);}
@@ -110,7 +110,7 @@ impl NativeCrowd {
         if !self.driver_reserved||!self.tram_driver_reserved||d.lease.is_none(){return Err(NetworkError::Invalid("tram driver reservation owner"));}
         if d.parked.is_some(){self.core.restore_parked(&mut d.parked)?;}
         if self.core.pending().is_none(){
-            let env=NativeEnvironment{ground:world,traffic:None,velocities:&[],foreground:None};
+            let env=NativeEnvironment{ground:world,traffic:None,velocities:None,foreground:None};
             if cursor.is_none(){*cursor=Some(self.core.begin_spawn_at_cursor(graph,exit.point,Some(sop_core::driving::cycle::RiderLook{look:crowd::Look{hex:[0x9fb7cf,0x1f2a3d,0xe3b99a,0x3a2b20],sleeves:false},seed:None}))?);}
             match self.core.advance_spawn_at_cursor(cursor.as_mut().unwrap(),&env,wardrobe,random,&mut|b|world.ready_region(b))?{
                 crowd::SpawnProgress::Support(b)=>{*region=Some(b);return Ok(false);}
@@ -165,7 +165,7 @@ impl NativeCrowd {
             let env = NativeEnvironment {
                 ground: world,
                 traffic: None,
-                velocities: &[],
+                velocities: None,
                 foreground: None,
             };
             self.core
