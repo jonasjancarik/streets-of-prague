@@ -1121,8 +1121,8 @@ mod officer_projection_tests {
     }
 }
 
-#[cfg(not(test))] use sop_app::road_people as player_cars;
-#[cfg(test)] #[path="../../sop-app/src/road_people.rs"] mod player_cars;
+#[cfg(any(not(test),target_arch="wasm32"))] use sop_app::road_people as player_cars;
+#[cfg(all(test,not(target_arch="wasm32")))] #[path="../../sop-app/src/road_people.rs"] mod player_cars;
 struct PlayerCars<'a>{state:&'a mut NativePersonContacts,traffic:&'a NativeTraffic}
 impl player_cars::Context for PlayerCars<'_>{
  fn body(&self,key:Key)->Result<player_cars::Body,NetworkError>{let b=self.state.body(key,self.traffic)?;Ok(player_cars::Body{key:b.key,capsule:b.capsule})}
