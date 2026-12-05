@@ -96,15 +96,21 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     let held=std::mem::size_of::<Source<'_>>()+boxes.capacity()*32+outline_bytes+outlines*std::mem::size_of::<Polygon>();
     ensure!(held+512<=available,"ground render step input phase");
     let mut limits=g::Limits{vertices:131_072,indices:786_432,bytes:available-held,work:work_budget.checked_sub(grade_work).context("ground grade remaining work")?.min(g::Limits::default().work)};
-    let vertices=input.len().checked_mul(3).context("ground seed vertices")?;
-    ensure!(vertices<=limits.vertices&&vertices<=limits.indices,"ground Source batch seed count");
+    let corners=input.len().checked_mul(3).context("ground seed corners")?;
+    ensure!(corners<=limits.indices,"ground Source batch seed index count; tile=({},{}),corners={corners},index_limit={}",tile.i,tile.j,limits.indices);
+    // Raw deindexed corners are indices, not unique vertices. The exact
+    // lookup already preserves first-appearance order and scalar seams. Fund
+    // its actual bounded unique capacity and refuse BEFORE a new unique row
+    // could exceed the unchanged kernel vertex ceiling.
+    let vertices=corners.min(limits.vertices);
     let index_bytes=crate::physics_source::vertex_index::Index::bytes(vertices)?;
-    let seed_bytes=vertices.checked_mul(24+std::mem::size_of::<usize>()+if extra.is_some(){8}else{0}).and_then(|n|n.checked_add(index_bytes)).and_then(|n|n.checked_add(std::mem::size_of::<g::Geometry>()+std::mem::size_of::<crate::physics_source::vertex_index::Index>())).context("ground indexed seed bytes")?;
+    let seed_bytes=crate::streaming::checked_bytes([vertices.checked_mul(24+if extra.is_some(){8}else{0}).context("ground unique seed bytes")?,corners.checked_mul(std::mem::size_of::<usize>()).context("ground seed index bytes")?,index_bytes,std::mem::size_of::<g::Geometry>(),std::mem::size_of::<crate::physics_source::vertex_index::Index>()])?;
     ensure!(seed_bytes<=limits.bytes,"ground indexed Source batch seed phase");
     let mut index_work=(index_bytes/8) as u64;ensure!(index_work<=limits.work,"ground Source index initialization work");
     let mut index=crate::physics_source::vertex_index::Index::new(vertices)?;
-    let mut geometry=g::Geometry::default();geometry.positions.try_reserve_exact(vertices)?;geometry.indices.try_reserve_exact(vertices)?;
-    if extra.is_some(){let mut values=Vec::new();values.try_reserve_exact(vertices)?;geometry.extra=Some(values);}
+    let mut geometry=g::Geometry::default();geometry.positions.try_reserve_exact(vertices)?;geometry.indices.try_reserve_exact(corners)?;
+    ensure!(geometry.positions.capacity()<=vertices&&geometry.indices.capacity()<=corners,"ground indexed seed actual allocation capacity");
+    if extra.is_some(){let mut values=Vec::new();values.try_reserve_exact(vertices)?;ensure!(values.capacity()<=vertices,"ground scalar seed actual capacity");geometry.extra=Some(values);}
     for (ordinal,t) in input.iter().enumerate(){ensure!(!cancel.is_some_and(|f|f()),"ground Source seed indexing cancelled");let mut p=t.map(|p|[p[0],p[1]]);if cross(p[0],p[1],p[2])<0.{p.swap(1,2);}
         for [x,y] in p{let point=[x,0.,-y];let value=extra.map(|f|f(ordinal,[x,y,0.])).transpose()?;
             // Every seed is flattened to y=+0. The optional genuine scalar
@@ -114,7 +120,7 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
             let remaining=usize::try_from(limits.work.checked_sub(index_work).context("ground Source index remaining work")?)?;
             let(slot,old,probes)=index.find_by(0,bits,|_,i|{let mut b=geometry.positions[i].map(f64::to_bits);if let Some(values)=&geometry.extra{b[1]=values[i].to_bits();}b},remaining)?;
             index_work=index_work.checked_add(probes as u64+1+if value.is_some(){32}else{0}).context("ground Source index work")?;ensure!(index_work<=limits.work,"ground Source index work limit");
-            let id=if let Some(id)=old{usize::try_from(id)?}else{let id=geometry.positions.len();geometry.positions.push(point);if let(Some(value),Some(values))=(value,&mut geometry.extra){values.push(value);}index.insert(slot,0,u32::try_from(id)?);id};geometry.indices.push(id);
+            let id=if let Some(id)=old{usize::try_from(id)?}else{let id=geometry.positions.len();ensure!(id<limits.vertices,"ground Source batch unique vertex count; tile=({},{}),corners={corners},unique_next={},vertex_limit={},index_limit={}",tile.i,tile.j,id+1,limits.vertices,limits.indices);geometry.positions.push(point);if let(Some(value),Some(values))=(value,&mut geometry.extra){values.push(value);}index.insert(slot,0,u32::try_from(id)?);id};geometry.indices.push(id);
         }
     }
     drop(index); // The actual temporary table is gone before kernel allocation.
