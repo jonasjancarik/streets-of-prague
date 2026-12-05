@@ -505,24 +505,29 @@ impl World {
         };
         let mut captured_ground =
             if let Some(k) = source_kerbs.as_ref() {
-                if let Some(spacing)=world.render_spacing {
-                    // The fixed default physical stream completes first. No
-                    // default picture Vec is constructed or retained here.
-                    let physical_work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None)?.work}else{0};
-                    // The separate shared render kernel has its own exact step
-                    // index. Drop the physical index before funding that child.
-                    cut_index=None;
-                    let budget=pavement_budget.as_ref().context("render spacing actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("render spacing worker: {e:?}"))?;
-                    let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
-                    let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
-                    let held=physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),bores:0,limit:budget.phase_limit}.held()?;
-                    let remaining=budget.phase_limit.checked_sub(held).context("render spacing actual remaining worker")?.min(crate::ground_subdivision::Limits::default().bytes);
-                    let mut ground=world.source_ground_mode(None,k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::Quality{spacing,bytes:remaining})?;
-                    let render_work=ground.work;
-                    ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
-                    ensure!(ground.work<=crate::stair_ground::SOURCE_GROUND_WORK,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,crate::stair_ground::SOURCE_GROUND_WORK,ground.mask_work,ground.refine_work);
-                    Some(ground)
-                }else{Some(if let Some(c)=capture.as_deref_mut(){world.capture_ground(c,k,&stair_coverage,&mut cut_index)?}else{world.source_ground(None,k,&stair_coverage,&mut cut_index,source_cancel)?})}
+                // Default retains its single physical/render traversal. Explicit
+                // detail captures the same physical stream first, using only the
+                // exact immutable bounds optimization, then drops its cut index.
+                let budget=pavement_budget.as_ref().context("ground actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("ground worker: {e:?}"))?;
+                let extra=physics::ground_attribute_bytes()+if world.render_spacing.is_some(){physics::ground_bounds_bytes()}else{0};
+                ensure!(budget.phase_base.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes same capture reservation");
+                let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
+                let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
+                let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
+                let physical_work=if world.render_spacing.is_some(){
+                    let bytes=budget.phase_limit.checked_sub(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?).context("ground physical remaining worker")?;
+                    let work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes})?.work}else{0};
+                    cut_index=None;work
+                }else{0};
+                let held=held_for(capture.as_deref().map_or(0,|c|if world.render_spacing.is_some(){c.observed_stats().retained_bytes}else{c.construction_limit_bytes()}))?;
+                let remaining=budget.phase_limit.checked_sub(held).context("ground actual remaining worker")?;
+                let picture=if let Some(spacing)=world.render_spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
+                let physical=if world.render_spacing.is_some(){None}else{capture.as_deref_mut()};
+                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture)?;
+                let render_work=ground.work;
+                ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
+                ensure!(ground.work<=crate::stair_ground::SOURCE_GROUND_WORK,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,crate::stair_ground::SOURCE_GROUND_WORK,ground.mask_work,ground.refine_work);
+                Some(ground)
             } else {
                 None
             };

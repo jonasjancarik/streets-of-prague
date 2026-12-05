@@ -175,6 +175,7 @@ fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
         .build_r1(index.clone(),None,None,||false).unwrap();
     assert_eq!(next.world.render_spacing,Some(crate::ground_quality::Spacing{fine,flat:8.}));
     assert!(source.same_geometry(next.physics.as_ref().unwrap().as_ref().unwrap()),"quality changed ordered authoritative f64 Source geometry");
+    for page in [&full,&next]{let kerbs=page.chunks.iter().filter(|c|c.material==crate::MaterialFamily::KerbStone).collect::<Vec<_>>();assert!(!kerbs.is_empty(),"actual Source kerb material absent");assert!(kerbs.iter().flat_map(|c|c.vertices.iter()).all(|v|v.uv[0].is_finite()));assert!(kerbs.iter().flat_map(|c|c.vertices.iter()).any(|v|v.uv[0]!=0.));}
     for p in [[-0.5,34.],[-0.5,39.],[-0.5,42.5]] {
         assert_eq!(full.world.ground(p[0],p[1]).to_bits(),next.world.ground(p[0],p[1]).to_bits(),"quality changed genuine floor sampler");
         assert_eq!(full.world.cell_at(p[0],p[1],0,0.),next.world.cell_at(p[0],p[1],0,0.),"quality changed Source occupancy");

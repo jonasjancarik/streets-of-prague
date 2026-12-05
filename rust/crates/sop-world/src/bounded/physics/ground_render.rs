@@ -3,12 +3,12 @@
 use super::*;
 use crate::{ground_subdivision as g, ground_quality::Spacing, road_height::Side};
 #[derive(Clone, Copy)]
-pub(in super::super) enum GroundPicture { None, Default, Quality { spacing:Spacing, bytes:usize } }
+pub(in super::super) enum GroundPicture { None { bytes:usize }, Default { bytes:usize }, Quality { spacing:Spacing, bytes:usize } }
 impl GroundPicture {
-    pub(super) fn remaining(self,held:usize)->Result<Self>{match self{Self::Quality{spacing,bytes}=>Ok(Self::Quality{spacing,bytes:bytes.checked_sub(held).context("ground render actual phase overlap")?}),_=>Ok(self)}}
+    pub(super) fn remaining(self,held:usize)->Result<Self>{match self{Self::Quality{spacing,bytes}=>Ok(Self::Quality{spacing,bytes:bytes.checked_sub(held).context("ground render actual phase overlap")?}),Self::Default{bytes}=>Ok(Self::Default{bytes:bytes.checked_sub(held).context("ground default actual phase overlap")?}),Self::None{bytes}=>Ok(Self::None{bytes:bytes.checked_sub(held).context("ground physical actual phase overlap")?})}}
     pub(super) fn render(self,mesh:&mut Mesh,t:[[f64;3];3],color:[f32;3],up:bool)->Result<()>{
-        if matches!(self,Self::None){return Ok(());}
-        if let Self::Quality{bytes,..}=self {
+        if matches!(self,Self::None{..}){return Ok(());}
+        if let Self::Quality{bytes,..}|Self::Default{bytes}=self {
             let cap=16*1024*1024/std::mem::size_of::<crate::Vertex>();
             let next=if mesh.vertices.capacity()<mesh.vertices.len()+3{(mesh.vertices.capacity().max(64)*2).min(cap).max(mesh.vertices.len()+3)}else{0};
             let old=crate::pavement_laying::mesh_bytes(mesh);
@@ -28,6 +28,14 @@ impl GroundPicture {
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<()>{
+        self.finish_attributed(world,input,cache,None,cancel,work,&mut|t,_|emit(t))
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_with_extra(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:&dyn Fn(usize,[f64;3])->Result<f64>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],[f64;3])->Result<()>)->Result<()>{
+        self.finish_attributed(world,input,cache,Some(extra),cancel,work,&mut|t,uv|emit(t,uv.context("actual Source scalar absent")?))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],Option<[f64;3]>)->Result<()>)->Result<()>{
         let Self::Quality{spacing,bytes}=self else{return Ok(());};
         if input.is_empty(){return Ok(());}
         let remaining=SOURCE_GROUND_WORK.checked_sub(*work).context("ground render remaining work")?;
@@ -35,7 +43,7 @@ impl GroundPicture {
         // The existing16MiB mesh ceiling bounds both current+growth allocations;
         // reserve that exact worst construction band BEFORE the kernel allocates.
         let bytes=bytes.checked_sub(32*1024*1024).context("ground batch geometry/display overlap")?;
-        let n=finish(world,input,spacing,bytes,remaining,cache,cancel,emit)?;
+        let n=finish(world,input,spacing,bytes,remaining,cache,extra,cancel,emit)?;
         *work=work.checked_add(n).context("ground render work overflow")?;Ok(())
     }
 
@@ -75,7 +83,7 @@ fn seed(world:&World,mut p:[[f64;2];3],available:usize,work_budget:u64,cancel:Op
     let g=prepared.geometry;for ids in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground coarse seed cancelled");emit(ids.map(|i|{let p=g.positions[i];[p[0],-p[2],0.]}))?;}Ok(work)
 }
 #[allow(clippy::too_many_arguments)]
-fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<u64>{
+fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,cancel:Option<&dyn Fn()->bool>,emit:&mut dyn FnMut([[f64;3];3],Option<[f64;3]>)->Result<()>)->Result<u64>{
     spacing.validate()?;ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");
     // Existing shared kernel's128MiB ceiling remains unchanged. This child is
     // additionally capped by the real remaining prepaid Source worker tail.
@@ -91,16 +99,22 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     let vertices=input.len().checked_mul(3).context("ground seed vertices")?;
     ensure!(vertices<=limits.vertices&&vertices<=limits.indices,"ground Source batch seed count");
     let index_bytes=crate::physics_source::vertex_index::Index::bytes(vertices)?;
-    let seed_bytes=vertices.checked_mul(24+std::mem::size_of::<usize>()).and_then(|n|n.checked_add(index_bytes)).and_then(|n|n.checked_add(std::mem::size_of::<g::Geometry>()+std::mem::size_of::<crate::physics_source::vertex_index::Index>())).context("ground indexed seed bytes")?;
+    let seed_bytes=vertices.checked_mul(24+std::mem::size_of::<usize>()+if extra.is_some(){8}else{0}).and_then(|n|n.checked_add(index_bytes)).and_then(|n|n.checked_add(std::mem::size_of::<g::Geometry>()+std::mem::size_of::<crate::physics_source::vertex_index::Index>())).context("ground indexed seed bytes")?;
     ensure!(seed_bytes<=limits.bytes,"ground indexed Source batch seed phase");
     let mut index_work=(index_bytes/8) as u64;ensure!(index_work<=limits.work,"ground Source index initialization work");
     let mut index=crate::physics_source::vertex_index::Index::new(vertices)?;
     let mut geometry=g::Geometry::default();geometry.positions.try_reserve_exact(vertices)?;geometry.indices.try_reserve_exact(vertices)?;
-    for t in input{ensure!(!cancel.is_some_and(|f|f()),"ground Source seed indexing cancelled");let mut p=t.map(|p|[p[0],p[1]]);if cross(p[0],p[1],p[2])<0.{p.swap(1,2);}
-        for [x,y] in p{let point=[x,0.,-y];let remaining=usize::try_from(limits.work.checked_sub(index_work).context("ground Source index remaining work")?)?;
-            let(slot,old,probes)=index.find_by(0,point.map(f64::to_bits),|_,i|geometry.positions[i].map(f64::to_bits),remaining)?;
-            index_work=index_work.checked_add(probes as u64+1).context("ground Source index work")?;ensure!(index_work<=limits.work,"ground Source index work limit");
-            let id=if let Some(id)=old{usize::try_from(id)?}else{let id=geometry.positions.len();geometry.positions.push(point);index.insert(slot,0,u32::try_from(id)?);id};geometry.indices.push(id);
+    if extra.is_some(){let mut values=Vec::new();values.try_reserve_exact(vertices)?;geometry.extra=Some(values);}
+    for (ordinal,t) in input.iter().enumerate(){ensure!(!cancel.is_some_and(|f|f()),"ground Source seed indexing cancelled");let mut p=t.map(|p|[p[0],p[1]]);if cross(p[0],p[1],p[2])<0.{p.swap(1,2);}
+        for [x,y] in p{let point=[x,0.,-y];let value=extra.map(|f|f(ordinal,[x,y,0.])).transpose()?;
+            // Every seed is flattened to y=+0. The optional genuine scalar
+            // occupies that otherwise fixed key word, preserving exact UV
+            // seams without merging unequal attributes or changing positions.
+            let mut bits=point.map(f64::to_bits);if let Some(value)=value{bits[1]=value.to_bits();}
+            let remaining=usize::try_from(limits.work.checked_sub(index_work).context("ground Source index remaining work")?)?;
+            let(slot,old,probes)=index.find_by(0,bits,|_,i|{let mut b=geometry.positions[i].map(f64::to_bits);if let Some(values)=&geometry.extra{b[1]=values[i].to_bits();}b},remaining)?;
+            index_work=index_work.checked_add(probes as u64+1+if value.is_some(){32}else{0}).context("ground Source index work")?;ensure!(index_work<=limits.work,"ground Source index work limit");
+            let id=if let Some(id)=old{usize::try_from(id)?}else{let id=geometry.positions.len();geometry.positions.push(point);if let(Some(value),Some(values))=(value,&mut geometry.extra){values.push(value);}index.insert(slot,0,u32::try_from(id)?);id};geometry.indices.push(id);
         }
     }
     drop(index); // The actual temporary table is gone before kernel allocation.
@@ -114,13 +128,14 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     // renderer handoff. No display Mesh can enter the physical collector.
     for (i,p) in conformed.prepared.geometry.positions.iter_mut().enumerate(){let side=conformed.sides.as_ref().map_or(Side::False,|s|Side::Label(s[i]));p[1]=source.h(p[0],-p[2],side)?;}
     let work=conformed.prepared.work.checked_add(grade_work).and_then(|n|n.checked_add(index_work)).and_then(|n|n.checked_add((conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len()) as u64)).context("ground render aggregate work")?;ensure!(work<=work_budget,"ground render aggregate work limit");
-    let g=conformed.prepared.geometry;for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}))?;}Ok(work)
+    let g=conformed.prepared.geometry;for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}),g.extra.as_ref().map(|extra|t.map(|i|extra[i])))?;}Ok(work)
 }
 
 /// Exact immutable Source footprint AABBs. Existing inclusive rejection,
 /// triangulation, holes and contributor order remain in coverage_prepared.
 pub(super) struct Bounds{pub polys:Vec<[f64;4]>,pub extra:Vec<[f64;4]>,pub work:u64}
 impl Bounds{
+    pub const MAX_BYTES:usize=8192*32+std::mem::size_of::<Self>();
     pub fn bytes(polys:usize,extra:usize)->Result<usize>{ensure!(polys<=4096&&extra<=4096,"Source immutable bounds count");(polys+extra).checked_mul(32).and_then(|n|n.checked_add(std::mem::size_of::<Self>())).context("Source immutable bounds bytes")}
     pub fn retained_bytes(&self)->usize{std::mem::size_of::<Self>()+(self.polys.capacity()+self.extra.capacity())*32}
     pub fn prepare<'a>(polys:impl ExactSizeIterator<Item=&'a Polygon>,extra:&[[[f64;3];3]],budget:u64,cancel:Option<&dyn Fn()->bool>)->Result<Self>{
