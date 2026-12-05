@@ -670,6 +670,9 @@ impl Owner {
             )
         };
         match result {
+            Ok(sop_app::road_player::CabinAction::Legacy(
+                sop_app::road_player::MountAction::None,
+            )) => Ok(false),
             Ok(sop_app::road_player::CabinAction::Progress(
                 sop_app::road_player::CabinProgress::None,
             )) => Ok(false),
