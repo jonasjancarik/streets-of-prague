@@ -2,6 +2,8 @@
 //! are immutable World outputs. This does not install tree rigid bodies/shadows.
 pub mod assets;
 mod frame;
+mod fine_leaves;
+pub const LOOK_CPU_BYTES:usize=fine_leaves::CPU_BYTES;
 use anyhow::{Context, Result, ensure};
 pub use frame::{Input, Status};
 use sop_world::models::standing_trees::PreparedTrees;
@@ -12,13 +14,13 @@ pub fn shader() -> Result<String> {
     let prefix_at = s
         .find("struct Camera")
         .context("standing shared light prefix")?;
-    let actual=include_str!("../../../shaders/standing_trees.wgsl");
+    let actual=fine_leaves::shader(include_str!("../../../shaders/standing_trees.wgsl"))?;
     let at=actual.find("@fragment fn fs_tree(").context("actual Source tree fragment")?;let end=actual[at..].find(" c*=1.-frame.weather.y").context("actual Source leaf alpha closure")?+at;
     let alpha=actual[at..end].replace("@fragment fn fs_tree(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>","@fragment fn fs_tree_shadow(i:Out,@builtin(front_facing) front:bool)").replace("if(frame.cut.w>0.&&i.world.y>frame.cut.y&&distance(i.world.xz,frame.cut.xz)<frame.cut.w){discard;}","");
     Ok(format!(
         "{}\n{}\n{alpha}}}",
         &s[..prefix_at],
-        include_str!("../../../shaders/standing_trees.wgsl")
+        actual
     ))
 }
 pub(crate) struct Ready {
@@ -113,7 +115,7 @@ impl crate::Renderer {
             [1, 2, 4, 8].contains(&samples)
                 && l.max_vertex_attributes >= 9
                 && l.max_vertex_buffer_array_stride >= 108
-                && l.max_inter_stage_shader_variables >= 10
+                && l.max_inter_stage_shader_variables >= 13
                 && l.max_texture_dimension_2d >= 1536
                 && l.max_storage_buffers_per_shader_stage >= 1
                 && l.max_storage_buffer_binding_size
@@ -414,6 +416,7 @@ impl crate::Renderer {
         }
         Ok(ready.frame.status)
     }
+    pub fn standing_tree_look_ready(&self)->bool{self.standing_trees.as_ref().is_some_and(|r|r.check(self).is_ok())}
     pub fn standing_tree_status(&self) -> Option<Status> {
         self.standing_trees.as_ref().map(|r| r.frame.status)
     }

@@ -4,7 +4,7 @@ struct FireWheels { centres:array<vec4<f32>,8> };
 @group(1) @binding(1) var fire_livery:texture_2d<f32>;
 @group(1) @binding(2) var fire_sampler:sampler;
 @group(1) @binding(3) var<uniform> fire_mounts:FireWheels;
-struct FireOutput { @builtin(position)clip:vec4<f32>,@location(0)n:vec3<f32>,@location(1)c:vec3<f32>,@location(2)world:vec3<f32>,@location(3)depth:f32,@location(4)uv:vec2<f32>,@location(5)lit:f32,@location(6)coat:f32,@location(7)@interpolate(flat)glass:u32,@location(8)@interpolate(flat)area:u32,@location(9)@interpolate(flat)service:u32 };
+struct FireOutput { @builtin(position)clip:vec4<f32>,@location(0)n:vec3<f32>,@location(1)c:vec3<f32>,@location(2)world:vec3<f32>,@location(3)depth:f32,@location(4)uv:vec2<f32>,@location(5)lit:f32,@location(6)coat:f32,@location(7)@interpolate(flat)glass:u32,@location(8)@interpolate(flat)area:u32,@location(9)@interpolate(flat)service:u32 ,@location(10)wear_local:vec3<f32>,@location(11)wear_original:vec3<f32>};
 fn fire_spin(p:vec3<f32>,r:vec2<f32>,steer:f32)->vec3<f32>{let q=vec3(r.x*p.x-r.y*p.y,r.y*p.x+r.x*p.y,p.z);let c=cos(steer);let s=sin(steer);return vec3(c*q.x+s*q.z,q.y,-s*q.x+c*q.z);}
 @vertex fn vs_fire(@location(0)position:vec3<f32>,@location(1)normal:vec3<f32>,@location(2)colour:vec3<f32>,@location(3)hinge:vec3<f32>,@location(4)painted:f32,@location(5)uv:vec2<f32>,@location(6)wheel:f32,@builtin(instance_index)i:u32)->FireOutput {
  let pose=fire_poses[i];var p=position;var n=normal;var c=colour;let own=f32(u32(floor(painted))%16u);let burnt=pose.control.x>=2.;let lamp=floor(own*.5+.01);c*=mix(vec3(1.),pose.paint.rgb,own-2.*lamp);var lit=0.;if burnt{let grey=.02+.05*(c.x+c.y+c.z)/3.;c=vec3(grey,grey,grey*1.05);}
@@ -17,10 +17,10 @@ fn fire_spin(p:vec3<f32>,r:vec2<f32>,steer:f32)->vec3<f32>{let q=vec3(r.x*p.x-r.
    p=mount+dent_wheel(mount,i)+fire_spin(p-mount,spin,steering);n=fire_spin(n,spin,steering);
    if actual.w>.5 {p.y+=travel;} else {p.y+=sign(-mount.x*mount.z)*.0025*floor((pose.roll.z+1.)*.5);if pose.roll.w<0. {let pivot=vec3(0.,.44,0.);let q=p-pivot;p=pivot+q+2.*cross(pose.level.xyz,cross(pose.level.xyz,q)+pose.level.w*q)+pose.shift.xyz;n=n+2.*cross(pose.level.xyz,cross(pose.level.xyz,n)+pose.level.w*n);}}
  }
- let world=pose.model*vec4(p,1.);var o:FireOutput;o.clip=camera.view_projection*world;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.world=world.xyz;o.depth=o.clip.w;o.uv=select(vec2(-1.),uv,(u32(pose.control.x)%2u)>0u);o.lit=lit;o.coat=coat;o.glass=u32(pose.control.y);o.area=(u32(pose.paint.w)/256u)%7u;o.service=u32((u32(pose.control.x)%2u)>0u);return o;
+ let world=pose.model*vec4(p,1.);var o:FireOutput;o.clip=camera.view_projection*world;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.wear_local=position;o.wear_original=colour;o.world=world.xyz;o.depth=o.clip.w;o.uv=select(vec2(-1.),uv,(u32(pose.control.x)%2u)>0u);o.lit=lit;o.coat=coat;o.glass=u32(pose.control.y);o.area=(u32(pose.paint.w)/256u)%7u;o.service=u32((u32(pose.control.x)%2u)>0u);return o;
 }
 @fragment fn fs_fire(i:FireOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
- let uv=vec2(i.uv.x,1.-i.uv.y);let tex=textureSample(fire_livery,fire_sampler,uv);let n=normalize(select(-i.n,i.n,front));let colour=car_weather(i.c*select(vec3(1.),tex.rgb,i.glass==0u&&i.uv.x>=0.),n);let v=normalize(camera.eye.xyz-i.world);let cloud=source_cloud(i.world);
+ let uv=vec2(i.uv.x,1.-i.uv.y);let tex=textureSample(fire_livery,fire_sampler,uv);let n=normalize(select(-i.n,i.n,front));let colour=source_car_wear(car_weather(i.c*select(vec3(1.),tex.rgb,i.glass==0u&&i.uv.x>=0.),n),i.wear_local,i.world,i.wear_original,1.);let v=normalize(camera.eye.xyz-i.world);let cloud=source_cloud(i.world);
  let finish=select(i.coat,1.,i.glass==1u);let mirrored=finish*car_coat(colour,n,v,source_lamp_light(i.world,n,false),f32(i.area));
  var lighted=source_lambert(colour,n,i.world)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(select(.22,.07,i.service==1u&&i.glass==0u)),45.,cloud)+i.c*max(i.lit,0.)*1.6+mirrored;
  return source_apply_fog(vec4(lighted,select(1.,.48,i.glass==1u)),i.depth);

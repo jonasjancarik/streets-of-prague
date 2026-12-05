@@ -127,8 +127,8 @@ impl Renderer {
         else {anyhow::ensure!(!page.ready&&page.chunks.is_empty(),"water owner must precede GPU chunks");page.water_chunks=Some(weak);}
         Ok(())
     }
-    pub fn world_material_chunks(&self) -> [usize; 29] {
-        let mut counts = [0; 29];
+    pub fn world_material_chunks(&self) -> [usize; 30] {
+        let mut counts = [0; 30];
         for c in self
             .pages
             .values()
@@ -228,7 +228,7 @@ impl Renderer {
             })
             .sum()
     }
-    pub fn world_shell_chunks(&self)->usize{self.pages.values().filter(|p|p.ready).flat_map(|p|&p.stone).filter(|c|c.family==sop_world::facade_route::FacadeFamily::Shell).count()}
+    pub fn world_shell_chunks(&self)->usize{self.pages.values().filter(|p|p.ready).flat_map(|p|&p.stone).filter(|c|matches!(c.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding)).count()}
     pub fn world_triangles(&self) -> u64 {
         self.vertex_count as u64 / 3
             + self
@@ -289,7 +289,7 @@ impl Renderer {
             "normal upload into committed tile"
         );
         anyhow::ensure!(
-            matches!(chunk.material,sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::AreaFlatLit|sop_world::MaterialFamily::Passage(_)) || self.tunnel_materials.is_some(),
+            matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::AreaFlatLit|sop_world::MaterialFamily::Passage(_)) || self.tunnel_materials.is_some(),
             "prepare tunnel texture bindings before accepting textured chunks"
         );
         if let sop_world::MaterialFamily::Passage(finish)=chunk.material{anyhow::ensure!(finish<10&&self.native_passages_ready(),"complete passage material kit must be ready before tile publication");}
@@ -410,6 +410,7 @@ impl Renderer {
         if family==sop_world::facade_route::FacadeFamily::Shell {
             anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail[0]==-1.&&a.detail[1]==1.&&a.detail[2]==1.&&matches!(a.detail[3],-1.|0.)&&a.facade[2]>0.&&(0.0..5.0).contains(&a.facade[3])&&a.sky.is_finite()),"shell Source attributes/exclusions");
         }
+        if family==sop_world::facade_route::FacadeFamily::OsmBuilding{anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail[0]==-1.&&a.detail[1]==1.&&a.detail[2]==1.&&matches!(a.detail[3],-1.|0.)&&a.facade[2]>=0.&&(0.0..14.0).contains(&a.facade[3])&&a.sky.is_finite()),"OSM actual Source wall/roof/equipment attributes");}
         if family==sop_world::facade_route::FacadeFamily::RoofClutter{anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade[2]==0.&&matches!(a.facade[3],0.|1.|2.|3.|4.|5.)&&a.sky.is_finite()),"roof clutter complete Source material attributes");}
         if family==sop_world::facade_route::FacadeFamily::Shelter {
             anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade[2]==0.&&(a.facade[3]==0.||(a.facade[3]==5.&&a.facade[0]==0.))&&a.sky.is_finite()),"shelter actual Source BLANK/roof attributes");

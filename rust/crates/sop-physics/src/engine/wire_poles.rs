@@ -201,7 +201,7 @@ impl Scene {
             .iter()
             .filter(|p| matches!(p.source, PropSource::Pole(_, Some(_))|PropSource::Lamp(_,Some(_))))
             .count()
-            * 128
+            * 128 + self.props.iter().filter(|p|matches!(p.source,PropSource::Sign(..))).count()*2048
     }
     pub fn wire_pole_plan_current(&self, wanted: &[Arc<Pole>]) -> bool {
         let count = self

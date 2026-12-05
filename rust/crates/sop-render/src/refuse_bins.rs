@@ -182,7 +182,7 @@ pub fn shader() -> String {
         crate::sun_shadows::WGSL,
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
-        include_str!("refuse_bins.wgsl")
+        include_str!("refuse_bins.wgsl").replace("return mix(c,vec3(.27,.24,.195),d*.3*.5);","return mix(c0,(mix(c,vec3(.27,.24,.195),d*.3*.5)),select(1.,0.,light.sun.w>.5));")
     )
 }
 /// Actual new pair plus its bin buffers. Shared lighting/noise/fog resources

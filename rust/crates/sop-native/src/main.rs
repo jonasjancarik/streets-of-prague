@@ -9,6 +9,7 @@ mod native_river_mirror_main;
 /// Source car environment atlas inputs (kinds of area, per-picture frame).
 mod native_car_environment;
 mod native_car_environment_main;
+mod native_car_shade;
 mod assets;
 mod audio;
 mod benchmark;
@@ -32,6 +33,7 @@ mod native_benches;
 mod native_lamp_post_source;
 #[cfg(feature="rapier-physics")]
 mod native_lamp_posts;
+mod native_road_signs;
 #[cfg(feature="rapier-physics")]
 mod native_wire_poles;
 mod native_shelter_effects;
@@ -2906,7 +2908,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -3443,6 +3445,8 @@ impl App {
             // Initial/car Post is already the maximum same-step world notice.
             if hit.kind==native_physics::lamp_posts::Kind::Landing{let lamp=hit.source().context("actual lamp audio descriptor lifetime")?;events.lamp_post_knock(audio::crash::LampKey{epoch:self.scene_epoch,recipe:lamp.key().recipe},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;}Ok(())
         })?;
+        #[cfg(feature="rapier-physics")]
+        self.physics.with_sign_post_knocks(u64::from(self.scene_epoch),|_,hit|{use native_physics::sign_posts::Kind;match hit.kind{Kind::Detachment|Kind::Landing=>{let post=hit.source().context("actual Source sign audio lifetime")?;anyhow::ensure!(!post.fixed(),"fixed gantry cannot emit sign-fall audio");let k=post.key();events.sign_post_knock(audio::crash::SignInput{key:audio::crash::SignKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],mesh:post.mesh(),part:post.part(),digest:k.source},speed:hit.speed*if hit.kind==Kind::Detachment{0.6}else{1.},mass:hit.mass,x:hit.point[0],y:-hit.point[2]},board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;},Kind::Contact=>{}}Ok(())})?;
         #[cfg(feature="rapier-physics")]
         self.physics.with_wire_pole_knocks(u64::from(self.scene_epoch),|_,hit|{
             // Initial/car contacts already flow through the maximum Post
@@ -5022,11 +5026,12 @@ impl App {
                 self.camera
                     .context("initial atmosphere camera absent")
                     .and_then(|camera| {
-                        lighting::sky_with_policy(
+                        lighting::sky_with_policy_look(
                             &self.progress,
                             self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
                             self.weather.borrow().time,
                             camera,
+                            self.graphics_settings.inputs().look,
                         )
                     })
                     .and_then(|sky| {
@@ -5035,14 +5040,15 @@ impl App {
                             sky.lighting,
                             sop_render::shared_lighting::LightingUniform::from_snapshot(
                                 &sky.lighting,
-                            )?,
+                            )?.with_look(self.graphics_settings.inputs().look),
                         ))
                     })
             } else {
-                lighting::sample_with_street(
+                lighting::sample_with_street_look(
                     &self.progress,
                     self.render_life_size(),
                     self.weather.borrow().time,
+                    self.graphics_settings.inputs().look,
                 )
             };
             match sampled {
@@ -5943,7 +5949,7 @@ impl App {
             (&mut self.car_areas,ground.as_ref()),
         )?;
         self.refresh_umbrella_picture()?;
-        self.update_vehicle_lights()?;self.refresh_spray_picture()?;self.update_lamp_shadows()?;
+        self.refresh_vehicle_light_picture()?;self.refresh_car_shade_picture()?;
         // Source streaks for exactly the camera this capture draws.
         self.refresh_streaks();
         self.refresh_car_environment();
@@ -5996,6 +6002,7 @@ impl App {
             let packet=self.charles_stone_packet(packet)?;
             let packet=self.street_lamp_packet(packet)?;
             let packet=self.land_use_packet(packet)?;
+            let packet=self.road_signs_packet(packet)?;
             let packet=self.mapped_fence_packet(packet)?;
             let packet=self.street_vegetation_packet(packet)?;
             let packet=self.static_tram_packet(packet)?;let packet=self.water_packet(packet)?;
@@ -6181,6 +6188,10 @@ impl App {
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
         record["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
+        record["sheds"]=self.streaming.as_ref().map(Streaming::shed_status).into();
+        record["sports_ground"]=self.streaming.as_ref().map(Streaming::sports_status).into();
+        record["utility_covers"]=self.streaming.as_ref().map(Streaming::utility_status).into();
+        record["traffic_signs"]=self.streaming.as_ref().map(|s|s.road_signs_status(Some(r))).into();
         record["landmarks"]=self.streaming.as_ref().map(|s|s.landmark_status()).into();
         record["sun_shadows"]=serde_json::json!({"gpu":r.sun_shadow_status(u64::from(self.scene_epoch)),"coverage":self.streaming.as_ref().map(|s|s.sun_shadow_status(self.scene_epoch))});
         record["landmark_pages"]=serde_json::to_value(r.landmark_pages_status()).expect("serializable landmark page status");
@@ -6478,11 +6489,17 @@ impl App {
         let Some(camera) = self.camera else {
             return Ok(());
         };
+        let sign_street=self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail());
+        let sign_walker=(!self.game.driving&&!self.game.boarding.active()&&!self.play_options().external_walker_motion).then_some([self.game.walker.x,self.game.walker.y]);
         #[cfg(feature="rapier-physics")]
         let pole_walker=(!self.game.driving&&!self.game.boarding.active()&&!self.play_options().external_walker_motion).then_some([self.game.walker.x,self.game.walker.y]);
         let Some(gpu) = self.gpu.as_mut() else {
             return Ok(());
         };
+        if let Some(stream)=&mut self.streaming&&stream.signs_requested(){
+            let runtime=&self.runtime;
+            stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street)?;
+        }else{gpu.renderer.hide_road_signs();}
         if !gpu.renderer.furniture_bins_ready() {
             return Ok(());
         }
@@ -6511,6 +6528,7 @@ impl App {
             tiles,
             rigid,
         ))??;
+
         #[cfg(feature="rapier-physics")]
         if let Some(stream)=&mut self.streaming{stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker)?;}
         if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
@@ -7731,20 +7749,22 @@ impl App {
         };
         if self.streaming.is_some() {
             if self.options.source_atmosphere {
-                let sky = lighting::sky_with_policy(
+                let sky = lighting::sky_with_policy_look(
                     &self.progress,
                     render_life_size, show_sky,
                     self.weather.borrow().time,
                     self.camera.expect("refreshed actual camera"),
+                    self.graphics_settings.inputs().look,
                 )
                 .expect("validated source atmosphere owners");
                 self.lighting_state = Some(sky.lighting);
                 self.sky_state = Some(sky);
             } else {
-                let (state, uniform) = lighting::sample_with_street(
+                let (state, uniform) = lighting::sample_with_street_look(
                     &self.progress,
                     render_life_size,
                     self.weather.borrow().time,
+                    self.graphics_settings.inputs().look,
                 )
                 .expect("validated source lighting owners");
                 if !self.options.source_lighting {
@@ -8308,6 +8328,7 @@ impl App {
             value["sheds"]=self.streaming.as_ref().map(Streaming::shed_status).into();
             value["sports_ground"]=self.streaming.as_ref().map(Streaming::sports_status).into();
             value["utility_covers"]=self.streaming.as_ref().map(Streaming::utility_status).into();
+            value["traffic_signs"]=self.streaming.as_ref().map(|s|s.road_signs_status(self.gpu.as_ref().map(|g|&g.renderer))).into();
             value["country_density"]=self.streaming.as_ref().map(|s|s.built_up_status(density_point)).into();
             value["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
             value["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
@@ -10247,6 +10268,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
                 if let Err(error)=self.refresh_vehicle_light_picture(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                if let Err(error)=self.refresh_car_shade_picture(){self.fail(event_loop,format!("Source under-car picture: {error:#}"));return;}
                 // Source streaks.update after the lights as drawn, for this frame's camera.
                 self.refresh_streaks();
                 if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}
@@ -10271,7 +10293,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.map(|packet|packet.with_ground_materials(self.graphics_settings.ground())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.map(|packet|packet.with_ground_materials(self.graphics_settings.ground())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));

@@ -39,11 +39,15 @@ pub struct LampKey {pub epoch:u32,pub recipe:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct PoleKey {pub epoch:u32,pub tile:[i32;2],pub ordinal:u32,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub struct SignKey {pub epoch:u32,pub tile:[i32;2],pub mesh:u8,pub part:u32,pub digest:[u8;32]}
+#[derive(Clone,Copy,Debug)]
+pub struct SignInput {pub key:SignKey,pub speed:f64,pub x:f64,pub y:f64,pub mass:f64}
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct TreeKey {pub epoch:u32,pub tile:[i32;2],pub ordinal:usize,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct ShelterKey{pub epoch:u32,pub tile:[i32;2],pub row:u32,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(in super::super) enum SourceKey {Board(BoardKey),Tree(TreeKey),Pole(PoleKey),Lamp(LampKey),Shelter(ShelterKey)}
+pub(in super::super) enum SourceKey {Sign(SignKey),Board(BoardKey),Tree(TreeKey),Pole(PoleKey),Lamp(LampKey),Shelter(ShelterKey)}
 #[derive(Clone,Copy,Debug)]
 pub struct ShelterInput{pub key:ShelterKey,pub speed:f64,pub x:f64,pub y:f64}
 #[derive(Clone,Copy,Debug)]

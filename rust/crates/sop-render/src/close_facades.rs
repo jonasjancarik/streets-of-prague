@@ -119,11 +119,11 @@ impl Renderer {
         let shell = page
             .stone
             .iter()
-            .filter(|c| c.family == FacadeFamily::Shell)
+            .filter(|c| matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding))
             .collect::<Vec<_>>();
         let base_shell = base
             .iter()
-            .filter(|c| c.family == FacadeFamily::Shell)
+            .filter(|c| matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding))
             .collect::<Vec<_>>();
         ensure!(
             shell.len() == base_shell.len() && !shell.is_empty(),
@@ -166,7 +166,7 @@ impl Renderer {
             .stone
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.family == FacadeFamily::Shell)
+            .filter(|(_, c)| matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding))
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
         let old_bytes = page.close.as_ref().map_or(0, |p| p.bytes() as usize);
@@ -186,7 +186,7 @@ impl Renderer {
         for group in groups {
             for c in group.chunks {
                 ensure!(
-                    c.family != FacadeFamily::Shell,
+                    !matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding),
                     "close primary needs complete typed families"
                 );
                 let g = &c.geometry;

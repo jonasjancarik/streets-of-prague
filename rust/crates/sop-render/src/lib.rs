@@ -56,6 +56,7 @@ pub mod source_streaks;
 pub mod car_environment;
 mod shelter_chips;
 mod source_shaders;
+pub mod source_wear;
 use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
@@ -68,6 +69,7 @@ mod signal_head_wiring;
 pub mod signal_heads;
 pub mod simple_people;
 pub mod stop_signs;
+pub mod road_signs;
 pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_service;
@@ -102,6 +104,7 @@ pub mod native_masonry;
 pub mod native_metals;
 pub mod native_finish;
 pub mod foot_shade;
+pub mod car_shade;
 pub mod native_asphalt;
 pub mod pavement_assets;
 pub mod native_pavement;
@@ -212,6 +215,7 @@ pub struct Renderer {
     native_metals: Option<native_metals::ReadyNativeMetals>,
     native_finish: Option<native_finish::ReadyNativeFinish>,
     foot_shade: Option<foot_shade::Ready>,
+    car_shade:Option<car_shade::Ready>,
     native_asphalt: Option<native_asphalt::Ready>,
     native_pavement:Option<native_pavement::Ready>,
     native_passages:Option<native_passages::Ready>,
@@ -247,6 +251,7 @@ pub struct Renderer {
     simple_people: Option<simple_people::ReadySimplePeople>,
     ground_bags: Option<ground_bags::ReadyGroundBags>,
     stop_signs: Option<stop_signs::ReadyStopSigns>,
+    road_signs:Option<road_signs::Ready>,
     metro_markers: Option<metro_markers::ReadyMetroMarkers>,
     metro_ride: Option<metro_ride::ReadyMetroRide>,
     tram_service: Option<tram_service::ReadyTrams>,
@@ -475,7 +480,7 @@ impl Renderer {
             city_cycles: None,
             simple_people: None,
             ground_bags: None,
-            stop_signs: None,
+            stop_signs: None,road_signs:None,
             metro_markers: None,
             metro_ride: None,
             tram_service: None,
@@ -514,6 +519,7 @@ impl Renderer {
             native_metals: None,
             native_finish: None,
             foot_shade: None,
+            car_shade:None,
             native_asphalt: None,
             native_pavement:None,
             native_passages:None,
@@ -1155,6 +1161,7 @@ impl Renderer {
             + self.retained_source_river_buffer_bytes()
             + self.retained_source_streak_buffer_bytes()
             + self.retained_car_environment_buffer_bytes()
+            + self.retained_car_shade_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
@@ -1346,7 +1353,7 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
-                            if matches!(chunk.material,sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::AreaFlatLit) {
+                            if matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::AreaFlatLit) {
                                 let pipeline = if chunk.double_sided {
                                     self.double_sided_pipeline
                                         .as_ref()
@@ -1416,7 +1423,7 @@ impl Renderer {
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::Paint {
                             stats.world_paint_draws += 1;
                             stats.world_paint_fallback_draws += 1;
-                        } else if chunk.family==sop_world::facade_route::FacadeFamily::Shell {
+                        } else if matches!(chunk.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding) {
                             stats.world_shell_draws+=1;stats.world_shell_fallback_draws+=1;
                         } else {
                             stats.world_atlas_draws += 1;

@@ -185,8 +185,9 @@ Source crash control, recipes and recordings. Doors keep their existing path.
 
 Still open:
 
-- Covered-passage roofs and snow exposure need the shared roof provider. They
-  report `Missing`, as native does.
+- Covered-passage roofs and snow exposure now read the World-owned Source
+  roof cohort (see "Browser roof exposure and shelter" below). They stay
+  `Missing` wherever any contributor is not certified ready.
 - Traffic and tram audio, radio, hardware loudness and performance (world and
   weather audio and Settings > Sound followed; see the next section).
 
@@ -287,9 +288,9 @@ ordinary Source control changes it.
   cover), no local mist banks or volumes, and no umbrellas, spray or chimney
   smoke. Rain and snow are heard, and they wet, whiten and change grip, but
   they are not seen falling. The Game page note says so for Changing, Rain,
-  Thunderstorm and Snow. Snow footfalls with `cover > 0.48` stay
-  `Missing(Exposure)` until a browser roof/precipitation-top provider exists.
-  They are never guessed.
+  Thunderstorm and Snow. Snow footfalls with `cover > 0.48` use the browser
+  precipitation top (see "Browser roof exposure and shelter" below) and stay
+  `Missing(Exposure)` wherever it is not ready. They are never guessed.
 
 The `--audio --source-world` observer (`observeWorld`/`observeRain`) does the
 following with ordinary controls:
@@ -394,6 +395,19 @@ Settings > Sound, with one shared implementation of every rule.
   sixth block channel) plus two 288 B `NearbyTiles`. The wasm32 value is
   `synth.invoice`. The density is a second, separate loan.
   `status().audio.ledger` gives both and their total.
+- **Startup stack (R78 fix).** The `Synth` struct (52,288 B on wasm32,
+  52,776 B on x86-64) is heap-owned in `audio::Paid` as `Box<Synth>`. Inline,
+  it made `Audio`, and so `WebGame`, 52 KB larger even before activation
+  (`Option<Paid>` is `None` then). Every `WebGame` temporary in the
+  `WebGame::prepare` poll and the `future_to_promise` task poll carried it.
+  The R78 WebGPU Bus startup then overran the 1 MiB Wasm stack, ending in
+  `Scene::new_boxed`. The box is the `size_of::<Synth>()` term of the
+  existing invoice, paid before allocation, so the loan is unchanged. Only
+  the pointer, the two scratch headers and the loan stay inline. On x86-64,
+  `Audio` dropped from 56,384 B to 3,616 B. The audio owner is still built
+  only at activation (`audio_prepare` from the page frame path, at the stack
+  base). It survives Source loads, mute, pause and GPU recovery, and is never
+  rebuilt.
 
 `--audio` with `--source-world` now also runs `observeWorld`:
 
@@ -409,6 +423,60 @@ Settings > Sound, with one shared implementation of every rule.
 - pause suspending the context, with its time frozen, then resuming.
 
 CPU evidence is in `.codex-attachments/world-audio` (`run.cjs web|clippy|test`).
+
+### Browser roof exposure and shelter
+
+Snow footfall exposure and the weather/ambience shelter latch now read the
+World's own prepared roofs instead of an unconditional `Missing`. The adapter
+is `sop-web/src/audio.rs` (`roof`, `precipitation_top`, `roof_revision`,
+`footing`). It builds no roofs and no geometry.
+
+- **Roof cohort.** As native `precipitation_roof`, the roof over a point is
+  the highest top in the 3x3 home-tile neighbourhood
+  (`sound_surface::roof_cohort`). A cell whose centre is outside the actual
+  Source coverage is out of the map: absence, not missing data. An in-map
+  member counts only when all of these hold:
+  - it is the current resident with an admitted CPU payload (Collision or
+    later);
+  - its World owns that tile of this very Source map (`Arc` identity);
+  - its requested Shell receipt exists for that map;
+  - its World certifies its canonical roof contributors through
+    `World::source_roof_readiness().is_ready()`. Ready covers the OSM, IPR,
+    requested landmark and shelter contributors, and is valid even when the
+    set is empty. A coarse or historical World without the certificate stays
+    Missing even if it requested no Shell.
+
+  The member's top is `World::rooftop_owned(x, y)`. The result is known
+  `-Infinity` only when every in-map member is ready. A missing, stale or
+  cancelled member, a top that is NaN or `+Infinity`, a Legacy view or a
+  countryside map is `Missing(RoofCoverage)`.
+- **Precipitation top.** Native `precipitation_top`: the ready ground, every
+  upper deck and the roof cohort. Any unready or invalid part is
+  `Missing(Exposure)`. Snow footing (`cover > 0.48`) takes it into the shared
+  `contact_footing`, after the perch override and the Source sound receipt,
+  with the native snow/clear rules. Without it the footfall is reported
+  missing, never dry or open.
+- **Shelter.** `refresh_shelter` feeds the shared `PassageCache::sample` with
+  the Source passage receipt and this roof. The result, or its error, is the
+  latch that WeatherSound and the Ambience read. An error leaves the latch
+  `None`, which they report rather than treating it as open air.
+- **Lifetime.** The cache key `joined` (`roof_revision`) combines the map and
+  every resident tile, generation and readiness. It is a bounded 64-bit key,
+  not a unique proof. Retirement, re-admission and regeneration change it
+  (barring a hash collision). Every Source epoch (`Audio::begin_epoch`, on
+  each save load) also resets the PassageCache, so a reused map address
+  cannot carry an old scene's shelter. GPU recovery keeps CPU payloads and
+  generations, so it keeps both the coverage and the latch.
+- **Resources.** Every query is allocation-free over the resident cache, with
+  no retained scratch and no new loan.
+- **Pending and remaining.** `World::source_roof_readiness()` is World-owned
+  and is merged in the same Root batch as this adapter. Until then the
+  adapter does not type-check, and no stub exists. Buildings without IPR
+  (the Source Shell, currently missing on Ujezd 3_0) are a real World
+  dependency, so those cohorts stay Missing. Countryside maps have no browser
+  roof owner. Landmark replacement roofs count only as `rooftop_owned` reports
+  them. Native behaviour is unchanged. There is still no snow particle pass,
+  and no device audio or snow qualification.
 
 ## Bounded browser asset transport, 4 December
 

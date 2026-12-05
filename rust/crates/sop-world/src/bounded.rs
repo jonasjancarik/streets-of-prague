@@ -20,6 +20,20 @@ pub type Polygon = Vec<Vec<[f64; 2]>>;
 pub type BridgeSource<'a> = dyn FnMut(i32, crate::bridges::Part, [[f64; 3]; 3]) -> Result<()> + 'a;
 #[derive(Debug, Deserialize)]
 pub struct Building {
+    #[serde(default)]
+    pub id:String,
+    #[serde(default)]
+    pub kind:String,
+    #[serde(default)]
+    pub name:Option<String>,
+    #[serde(default)]
+    pub h:Option<f64>,
+    #[serde(default)]
+    pub roof:Option<String>,
+    #[serde(default)]
+    pub cover:Option<String>,
+    #[serde(default)]
+    pub church:bool,
     pub rings: Polygon,
     #[serde(default)]
     pub part: bool,
@@ -56,11 +70,15 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub source_metadata_digest:[u8;32],
+    pub original_ipr_digest:Option<[u8;32]>,
+    pub source_shelters_expected:bool,
     pub ground_spacing:Option<crate::ground_quality::Spacing>,
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
     pub markings_requested:bool,
     pub landmarks:crate::landmarks::Outcome,
     pub shelter_rows:Vec<u32>,
+    pub osm_excluded_rows:Vec<u32>,
     pub passages:crate::passages::State,
     pub ipr_source:Option<Arc<Vec<u8>>>,
     pub pavement_budget:Option<Result<crate::pavement_laying::PreparationBudget,crate::pavement_laying::Error>>,
@@ -69,6 +87,15 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub osm_buildings:Option<Arc<crate::osm_buildings::Prepared>>,
+    source_landmarks_expected:Option<usize>,
+    source_osm_expected:bool,
+    source_shelters_expected:bool,
+    pub traffic_signs:std::sync::OnceLock<Arc<crate::traffic_signs::Prepared>>,
+    pub traffic_signs_requested:bool,
+    pub traffic_signs_error:std::sync::OnceLock<String>,
+    source_metadata_digest:[u8;32],
+    source_ipr_digest:Option<[u8;32]>,
     pub render_spacing:Option<crate::ground_quality::Spacing>,
     pub sheds:crate::sheds::Stats,
     pub utility:crate::utility_covers::Stats,
@@ -392,7 +419,14 @@ impl World {
         let pavement_budget=surfaces.pavement_budget;
         let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
+        let source_landmarks_expected=marking_sources.as_ref().and_then(|s|s.landmark_entries(crate::streaming::TileId(tiles[0].metadata.i,tiles[0].metadata.j)).ok().map(Iterator::count));
+        let source_osm_expected=tiles[0].metadata.buildings.iter().enumerate().any(|(i,b)|b.own&&(tiles[0].metadata.ipr.is_none()||b.no_ipr)&&!surfaces.landmarks.excludes_house(i as u32)&&!surfaces.osm_excluded_rows.contains(&(i as u32)));
         let mut world = Self {
+            osm_buildings:None,
+            source_osm_expected,source_landmarks_expected,source_shelters_expected:surfaces.source_shelters_expected,
+            traffic_signs:Default::default(),traffic_signs_requested:false,traffic_signs_error:Default::default(),
+            source_metadata_digest:surfaces.source_metadata_digest,
+            source_ipr_digest:surfaces.ipr_source.as_ref().map(|b|crate::asset_hash::sha256(b)).or(surfaces.original_ipr_digest),
             render_spacing:surfaces.ground_spacing.map(crate::ground_quality::Spacing::validate).transpose()?,
             sheds:Default::default(),
             utility:Default::default(),
@@ -443,7 +477,29 @@ impl World {
             ensure!(retained.checked_add(captured).and_then(|n|n.checked_add(crate::tile_job::physics_budget::INPUT_BYTES)).and_then(|n|n.checked_add(bound)).is_some_and(|n|n<=crate::tile_job::physics_budget::WORKER_BYTES),"same passage roof worker envelope");
             let raw=surfaces.ipr_source.as_deref().context("passage roof original IPR")?;world.roofs=if world.landmarks.replacements.is_empty(){crate::roof_surface::RoofSurface::ipr_passages(raw,p)?}else{crate::roof_surface::RoofSurface::ipr_passages_filtered(raw,p,&world.landmarks.parents())?};
         }
-        if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_landmarks(raw,counts,world.passages.prepared.as_deref(),Some(&world.landmarks))?;}
+        if source_ground {
+            let budget=pavement_budget.as_ref().map(|b|b.as_ref().map_err(|e|anyhow::anyhow!("OSM actual worker recipe: {e:?}"))).transpose()?;
+            let limit=budget.map_or(crate::tile_job::physics_budget::WORKER_BYTES,|b|b.phase_limit);
+            let external=budget.map_or(crate::tile_job::physics_budget::INPUT_BYTES,|b|b.external_bytes);
+            let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
+            let available=limit.checked_sub(held).context("OSM same paid worker remaining")?;
+            let mut prepared=crate::osm_buildings::prepare(&world,&surfaces.osm_excluded_rows,available,&||source_cancel.is_some_and(|c|c()))?;
+            prepared.stats.phase_bytes=prepared.stats.phase_bytes.checked_add(held).context("OSM complete worker phase")?;
+            let n=prepared.vertices.len();
+            let picture=n.checked_mul(std::mem::size_of::<crate::Vertex>()).and_then(|n|n.checked_add(std::mem::size_of::<Mesh>()+std::mem::size_of::<crate::render_roles::Range>())).context("OSM actual picture allocation")?;
+            let target=(world.mesh.vertices.len()+n).checked_mul(2*std::mem::size_of::<crate::Vertex>()).context("OSM target append allocation")?;
+            ensure!(prepared.retained_bytes().checked_add(picture).and_then(|n|n.checked_add(target)).is_some_and(|b|b<=available),"OSM actual old/new source/render overlap before allocation");
+            let mut mesh=Mesh::default();mesh.vertices.try_reserve_exact(n)?;mesh.vertices.extend_from_slice(&prepared.vertices);
+            crate::render_roles::mark(&mut mesh,crate::render_roles::Role::OsmBuilding)?;
+            physics::append(&mut world.mesh,mesh,captured)?;
+            world.building_triangles+=prepared.stats.triangles;
+            world.osm_buildings=Some(Arc::new(prepared));
+            let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
+            let available=limit.checked_sub(held).context("OSM same worker roof-table remaining")?;
+            if n>0{world.roofs=world.roofs.append_osm(world.osm_buildings.as_ref().unwrap(),available)?;}
+            if let Some(c)=capture.as_deref_mut(){let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,c.observed_stats().retained_bytes])?;c.source_buildings(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),world.tiles[0].metadata.ipr.as_ref(),limit.checked_sub(held).context("OSM actual capture worker remaining")?)?;}
+        }else if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_landmarks(raw,counts,world.passages.prepared.as_deref(),Some(&world.landmarks))?;}
+
         let mut buildings = if perimeter {
             None
         } else {
@@ -505,24 +561,29 @@ impl World {
         };
         let mut captured_ground =
             if let Some(k) = source_kerbs.as_ref() {
-                if let Some(spacing)=world.render_spacing {
-                    // The fixed default physical stream completes first. No
-                    // default picture Vec is constructed or retained here.
-                    let physical_work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None)?.work}else{0};
-                    // The separate shared render kernel has its own exact step
-                    // index. Drop the physical index before funding that child.
-                    cut_index=None;
-                    let budget=pavement_budget.as_ref().context("render spacing actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("render spacing worker: {e:?}"))?;
-                    let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
-                    let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
-                    let held=physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),bores:0,limit:budget.phase_limit}.held()?;
-                    let remaining=budget.phase_limit.checked_sub(held).context("render spacing actual remaining worker")?.min(crate::ground_subdivision::Limits::default().bytes);
-                    let mut ground=world.source_ground_mode(None,k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::Quality{spacing,bytes:remaining})?;
-                    let render_work=ground.work;
-                    ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
-                    ensure!(ground.work<=crate::stair_ground::SOURCE_GROUND_WORK,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,crate::stair_ground::SOURCE_GROUND_WORK,ground.mask_work,ground.refine_work);
-                    Some(ground)
-                }else{Some(if let Some(c)=capture.as_deref_mut(){world.capture_ground(c,k,&stair_coverage,&mut cut_index)?}else{world.source_ground(None,k,&stair_coverage,&mut cut_index,source_cancel)?})}
+                // Default retains its single physical/render traversal. Explicit
+                // detail captures the same physical stream first, using only the
+                // exact immutable bounds optimization, then drops its cut index.
+                let budget=pavement_budget.as_ref().context("ground actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("ground worker: {e:?}"))?;
+                let extra=physics::ground_attribute_bytes()+if world.render_spacing.is_some(){physics::ground_bounds_bytes()}else{0};
+                ensure!(budget.phase_base.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes same capture reservation");
+                let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
+                let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
+                let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
+                let physical_work=if world.render_spacing.is_some(){
+                    let bytes=budget.phase_limit.checked_sub(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?).context("ground physical remaining worker")?;
+                    let work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes})?.work}else{0};
+                    cut_index=None;work
+                }else{0};
+                let held=held_for(capture.as_deref().map_or(0,|c|if world.render_spacing.is_some(){c.observed_stats().retained_bytes}else{c.construction_limit_bytes()}))?;
+                let remaining=budget.phase_limit.checked_sub(held).context("ground actual remaining worker")?;
+                let picture=if let Some(spacing)=world.render_spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
+                let physical=if world.render_spacing.is_some(){None}else{capture.as_deref_mut()};
+                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture)?;
+                let render_work=ground.work;
+                ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
+                ensure!(ground.work<=crate::stair_ground::SOURCE_GROUND_WORK,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,crate::stair_ground::SOURCE_GROUND_WORK,ground.mask_work,ground.refine_work);
+                Some(ground)
             } else {
                 None
             };
@@ -1271,6 +1332,20 @@ impl World {
     pub fn ground(&self, x: f64, y: f64) -> f64 {
         self.ground_on(x, y, None)
     }
+    /// Complete canonical raw roofs, independent of fine material/Shell requests.
+    /// A Ready value includes genuine empty contributors; per-point absence is
+    /// still rooftop_owned == -Infinity. No allocation occurs in this query.
+    pub fn source_roof_readiness(&self)->crate::roof_surface::SourceRoofReadiness {
+        use crate::roof_surface::SourceRoofReadiness as R;
+        if self.tiles.len()!=1||self.source_metadata_digest==[0;32]{return R::MissingInputs;}
+        let tile=&self.tiles[0].metadata;
+        if tile.ipr.is_some()&&self.source_ipr_digest.is_none(){return R::MissingIpr;}
+        if self.source_osm_expected&&self.osm_buildings.as_ref().is_none_or(|p|!p.belongs(self)){return R::MissingOsm;}
+        let Some(expected)=self.source_landmarks_expected else{return R::MissingInputs;};
+        if !self.landmarks.errors.is_empty()||expected>0&&(!self.landmarks.attempted||self.landmarks.replacements.len()!=expected){return R::MissingLandmark;}
+        if self.source_shelters_expected&&self.shelters.as_ref().is_none_or(|p|!p.owns(self)){return R::MissingShelter;}
+        R::Ready
+    }
     /// Roofs belonging to this world, including faces extending into a neighbour.
     /// The streaming host combines the source 3x3 home-tile neighbourhood.
     pub fn rooftop_owned(&self, x: f64, y: f64) -> f64 {
@@ -1436,7 +1511,7 @@ impl World {
     }
     pub fn standing_tree_blocked(&self,x:f64,y:f64,level:i32)->bool{level==0&&self.standing.as_ref().is_some_and(|s|s.occupancy.blocked(x,y))}
     pub fn blocked(&self,x:f64,y:f64)->bool{self.blocked_with_base(x,y,None)}
-    pub fn blocked_with_base(&self,x:f64,y:f64,base:Option<bool>)->bool{base.unwrap_or_else(||self.base_blocked(x,y))||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
+    pub fn blocked_with_base(&self,x:f64,y:f64,base:Option<bool>)->bool{base.unwrap_or_else(||self.base_blocked(x,y))||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
     fn base_blocked(&self, x: f64, y: f64) -> bool {
         let margin = if self.perimeter { 0.5 } else { 0. };
         if !x.is_finite()
@@ -1452,6 +1527,10 @@ impl World {
         let row = ((y - self.bounds[1]) * 2.) as usize;
         row >= self.height || col >= self.width || self.cells[row * self.width + col] != 0
     }
+    pub(crate) fn sign_base_grid(&self)->(&[u8],usize,usize){(&self.cells,self.width,self.height)}
+    pub fn traffic_sign_revision(&self)->u64{self.traffic_signs.get().map_or(0,|s|s.occupancy.revision())}
+    pub(crate) fn source_metadata_digest(&self)->[u8;32]{self.source_metadata_digest}
+    pub(crate) fn source_ipr_digest(&self)->Option<[u8;32]>{self.source_ipr_digest}
     /// Borrow the existing accepted Native base raster, before the separately
     /// owned standing-tree and shelter overlays. No Source tileGrid equivalence
     /// or extra collision authority is implied by this parking query.
@@ -1459,9 +1538,9 @@ impl World {
     /// lattice used by the actual f64 ground producer. This does not certify
     /// playable support outside a current tile/collider footprint.
     pub(crate) fn parking_source_height(&self,x:f64,y:f64)->f64{self.capture_height(x,y)}
-    pub fn parking_pristine_base_blocked(&self,x:f64,y:f64)->bool{self.base_blocked(x,y)}
+    pub fn parking_pristine_base_blocked(&self,x:f64,y:f64)->bool{self.base_blocked(x,y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.pristine_blocked(x,y))}
     pub(crate) fn parking_base_blocked(&self, x: f64, y: f64) -> bool {
-        self.base_blocked(x, y)
+        self.base_blocked(x, y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))
     }
     pub(crate) fn landmark_base_grid(&self) -> &[u8] { &self.cells }
     pub fn landmark_base_grid_digest(&self)->[u8;32]{self.base_grid_digest}
@@ -1685,7 +1764,7 @@ impl World {
                 255
             };
         }
-        if self.standing_tree_blocked(x,y,level){return 255;}
+        if self.standing_tree_blocked(x,y,level)||(level==0&&self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))){return 255;}
         let cell = if base.unwrap_or_else(||self.base_blocked(x,y)) { 255 } else { 0 };
         let cell=self.shelters.as_ref().map_or(cell,|s|s.overlay_cell(cell,x,y,level));
         if level == 0 && cell == 0 {
@@ -1712,8 +1791,11 @@ impl World {
         // Shared MapIndex is counted by the host once. Metadata's serde buffers are
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
+            self.osm_buildings.as_ref().map_or(0,|p|p.retained_bytes()+2*std::mem::size_of::<usize>()),
             self.built_up.capacity()*std::mem::size_of::<crate::built_up::Receipt>(),
             self.landmarks.retained_bytes(),
+            self.traffic_signs.get().map_or(0,|s|s.retained_bytes()),
+            self.traffic_signs_error.get().map_or(0,String::capacity),
             self.shelters.as_deref().map_or(0,crate::stop_shelters::Prepared::retained_bytes),
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
             self.mesh.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>(),

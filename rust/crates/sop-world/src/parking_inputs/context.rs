@@ -209,6 +209,7 @@ pub struct Home {
     source_digest: [u8; 32],
     tree_revision: u64,
     shelter_revision: Option<u64>,
+    sign_revision:u64,
     pristine:Option<Box<super::pristine::Pristine>>,
     bytes: usize,
 }
@@ -249,6 +250,7 @@ impl Home {
             source_digest: page.source_digest,
             tree_revision: page.tree_revision,
             shelter_revision: page.world.shelters.as_ref().map(|s| s.revision()),
+            sign_revision:page.world.traffic_sign_revision(),
             bytes,
             pristine:None,
         })
@@ -275,7 +277,7 @@ impl Home {
     }
     pub fn current(&self) -> bool {
         self.page().current()
-            && (self.pristine.is_some()||self.shelter_revision == self.world.shelters.as_ref().map(|s| s.revision()))
+            && (self.pristine.is_some()||(self.shelter_revision == self.world.shelters.as_ref().map(|s| s.revision())&&self.sign_revision==self.world.traffic_sign_revision()))
     }
     pub fn matches(&self, index: &Arc<MapIndex>, ticket: Ticket, prepared: &PreparedTile) -> bool {
         self.current()
@@ -302,6 +304,7 @@ pub struct Stamp {
     receipt: std::sync::Weak<super::Snapshot>,
     tree_revision: u64,
     shelter_revision: Option<u64>,
+    sign_revision:u64,
     candidate_epoch:Option<u32>,
 }
 impl Home {
@@ -316,6 +319,7 @@ impl Home {
             receipt: Arc::downgrade(&self.receipt.0),
             tree_revision: self.tree_revision,
             shelter_revision: self.shelter_revision,
+            sign_revision:self.sign_revision,
             candidate_epoch:self.pristine.as_ref().map(|p|p.epoch()),
         })
     }
@@ -331,7 +335,7 @@ impl Stamp {
         let page=Page::from_prepared(index,replacement.next(),prepared)?;
         ensure!(page.source_digest==self.source_digest&&page.receipt.json_sha256()==self.json_sha256,"parking replacement changed actual Source recipe");
         self.ticket=replacement.next();self.world=Arc::downgrade(page.world);self.receipt=Arc::downgrade(&page.receipt.0);
-        self.tree_revision=page.tree_revision;self.shelter_revision=page.world.shelters.as_ref().map(|s|s.revision());Ok(true)
+        self.tree_revision=page.tree_revision;self.shelter_revision=page.world.shelters.as_ref().map(|s|s.revision());self.sign_revision=page.world.traffic_sign_revision();Ok(true)
     }
     pub fn ticket(&self) -> Ticket {
         self.ticket
@@ -358,6 +362,6 @@ impl Stamp {
                 .standing
                 .as_ref()
                 .is_some_and(|s| s.revision() == self.tree_revision)
-            && prepared.world.shelters.as_ref().map(|s| s.revision()) == self.shelter_revision))
+            && prepared.world.shelters.as_ref().map(|s| s.revision()) == self.shelter_revision&&prepared.world.traffic_sign_revision()==self.sign_revision))
     }
 }

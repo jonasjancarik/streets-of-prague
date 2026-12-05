@@ -92,7 +92,7 @@ impl App {
         target: Option<&ReadySourceTarget>,
     ) -> Result<SourceFramePacket> {
         let wet = self.progress.weather.conditions().wet;
-        if !self.options.source_atmosphere || packet.mirror().is_some() || !sop_render::source_mirror::drawn(self.reflections.mirror_on(), wet) {
+        if !self.options.source_atmosphere || packet.mirror().is_some() || !sop_render::source_mirror::drawn(self.graphics_settings.inputs().look&&self.reflections.mirror_on(), wet) {
             return Ok(packet);
         }
         let renderer = self.gpu.as_ref().map(|g| &g.renderer);

@@ -308,14 +308,14 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("bus Source shader seam")?;
     Ok(format!(
-        "{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
         crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","bus_poses[instance].blows.rows"),
         include_str!("bus_service.wgsl"),
-        crate::car_environment::frame::wgsl()
+        crate::car_environment::frame::wgsl(),crate::source_wear::WGSL
     ))
 }
 pub(crate) fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
@@ -442,7 +442,7 @@ impl Renderer {
         ensure!(
             limits.max_texture_array_layers >= RESIDENT_SETS as u32 * 2
                 && limits.max_texture_dimension_2d >= 512
-                && limits.max_inter_stage_shader_variables>=9
+                && limits.max_inter_stage_shader_variables>=11
                 && limits.max_sampled_textures_per_shader_stage>=14
                 && limits.max_samplers_per_shader_stage>=6
                 && (mode==crate::road_pose::Mode::UintTexture||limits.max_storage_buffers_per_shader_stage>=1

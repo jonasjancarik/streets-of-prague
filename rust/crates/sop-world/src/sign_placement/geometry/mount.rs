@@ -627,6 +627,37 @@ fn wall_along(
     Ok(best)
 }
 
+/// First Source mounting of a fresh genuine packet. The caller has authenticated
+/// the exact original IPR/roof producer; recorded/manual packets are unchanged.
+pub(crate) fn apply_live(parts:&mut super::LiveParts,walls:&crate::traffic_signs::walls::Input,available:usize,control:&impl Control)->Result<([usize;2],u64),MountError>{
+    let limits=Limits{bytes:available.min(Limits::default().bytes),..Default::default()};
+    let mut b=Budget::controlled(limits,control).map_err(MountError::Data)?;
+    let arrays=walls.slots();
+    let mounts=[parts.traffic.as_ref(),parts.directions.as_ref()].into_iter().flatten().map(|m|m.mounts.len()).sum::<usize>();
+    walls.ready_for_mounts(mounts).map_err(|_|MountError::Data(Error::Provider(crate::sign_placement::ProviderError::Unready)))?;
+    let slots=arrays.into_iter().flatten().count();let triangles=arrays.into_iter().flatten().map(|a|a.position.len()/9).sum::<usize>();
+    let result=(||->Result<[usize;2],Error>{
+        b.bytes(add(parts.retained_bytes(),walls.retained_bytes())?)?;
+        b.take(mul(mul(mounts,2)?,add(mul(triangles,12)?,slots)?)?)?;
+        let mut moved=[0;2];
+        for(i,mesh)in [&mut parts.traffic,&mut parts.directions].into_iter().enumerate(){
+            let Some(mesh)=mesh else{continue};
+            for m in &mesh.mounts {
+                b.take(1)?;let [x,y,z,angle,first,count]=m.map(f64::from);let(dx,dy)=(angle.cos(),angle.sin());let mut found=None;
+                for h in [2.1+0.25,2.1+0.55]{b.take(0)?;if let Some(hit)=wall_along(arrays,[x-dx*1.4,y-dy*1.4,z+h,dx,dy,2.8],&mut b)?{let d=hit-1.4;found=Some(found.map_or(d,|old|source_min(old,d)));}}
+                let Some(d)=found else{continue};if d.abs()<0.005{continue;}
+                if first<0.||count<0.||first.fract()!=0.||count.fract()!=0.||!first.is_finite()||!count.is_finite(){return Err(Error::Invalid);}
+                let first=first as usize;let end=add(first,count as usize)?;if end>mesh.position.len(){return Err(Error::Invalid);}
+                b.take(end-first)?;
+                for p in &mut mesh.position[first..end]{p[0]=(f64::from(p[0])+dx*d)as f32;p[2]=(f64::from(p[2])-dy*d)as f32;}
+                moved[i]+=1;
+            }
+            if moved[i]>0 {mesh.sphere=build::sphere(&mesh.position,&mut b)?;}
+        }
+        b.take(0)?;Ok(moved)
+    })();
+    result.map(|m|(m,b.work)).map_err(|e|map_error(e,&b))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
