@@ -1,0 +1,54 @@
+//! Genuine Source saved Bus/Minibus body. Immutable complete model/caption bank,
+//! shared native picture/seat producer and same Scene/linear owner, no BusRun.
+use super::Request;
+use anyhow::{Context,Result,ensure};
+use sop_core::{Camera,city_identity::CityActorId,driving::Car,presentation::Transform,vehicle::FourWheelClass};
+use sop_render::{Renderer,bus_service::{self,Instance},near_city_cars::dents::Dents};
+use sop_world::{AssetSource,models::{avatar::{AvatarDriverSeats,AvatarSeat},bus_service::PreparedBuses},streaming::{Cache,TemporaryCpu},tile_job::PreparedTile};
+use std::{mem::size_of,sync::Arc};
+pub(super) struct Family{models:Arc<PreparedBuses>,_retained:TemporaryCpu}
+pub(super) struct Picture{rows:[Option<Instance>;3],kind:usize,model:glam::DMat4,dents:Dents}
+impl Family{
+    pub async fn prepare(cache:&Cache<PreparedTile>,source:&impl AssetSource,request:Request)->Result<Option<Self>>{
+        if !matches!(request,Request::Bus|Request::Minibus){return Ok(None);}
+        let cold=cache.reserve_temporary_cpu(sop_world::models::bus_service::PREPARATION_PEAK_BYTES).context("complete bus model/catalogue cold credit")?;
+        let drivers=source.read("car-drivers.glb").await?;
+        let models=Arc::new(PreparedBuses::from_portable(&drivers)?);
+        // The compiled compressed bank is charged once by the common Assets
+        // owner; only this selected family retains the expanded source/poses.
+        let retained=cache.reserve_temporary_cpu(models.retained_bytes()+bus_service::PICTURE_CPU_BYTES+size_of::<Self>()+2*size_of::<usize>()).context("complete bus source/picture retained credit")?;
+        drop(drivers);drop(cold);Ok(Some(Self{models,_retained:retained}))
+    }
+    pub fn gpu_bytes(&self)->usize{bus_service::source_gpu_bytes(&self.models)as usize}
+    pub async fn prepare_gpu(&self,cache:&Cache<PreparedTile>,r:&mut Renderer)->Result<()>{
+        let _cold=cache.reserve_temporary_cpu(sop_world::models::bus_service::PREPARATION_PEAK_BYTES).context("bus geometry/Queue construction cold credit")?;
+        let ready=r.prepare_buses(&self.models).await?;r.install_buses(ready,&self.models)?;r.wait_source_preparation().await?;
+        ensure!(r.retained_bus_buffer_bytes()+r.retained_bus_texture_bytes()==self.gpu_bytes()as u64,"actual full bus GPU invoice");
+        ensure!(r.retained_bus_cpu_bytes()<=bus_service::PICTURE_CPU_BYTES,"actual full bus picture CPU invoice");
+        ensure!(self.ready(r),"actual complete bus source owner not ready");Ok(())
+    }
+    pub fn ready(&self,r:&Renderer)->bool{r.buses_ready(&self.models)}
+    fn kind(&self,class:FourWheelClass)->Result<usize>{
+        ensure!(matches!(class,FourWheelClass::Bus|FourWheelClass::Minibus),"actual bus source class");
+        let kind=usize::from(class==FourWheelClass::Minibus);ensure!(self.models.metadata.bodies[kind].kind==class.body_key(),"actual bus source body order");Ok(kind)
+    }
+    pub fn preflight_seat(&self,class:FourWheelClass,model:glam::DMat4,dents:Dents,seats:&AvatarDriverSeats)->Result<()>{self.seat_at(self.kind(class)?,model,dents,seats)?;Ok(())}
+    fn seat_at(&self,kind:usize,model:glam::DMat4,dents:Dents,seats:&AvatarDriverSeats)->Result<AvatarSeat>{
+        let at=self.models.metadata.bodies[kind].pages[1].driver_seat.context("actual bus SELF anchor")?;
+        Ok(AvatarSeat{seat:seats.put_at(at,0,false,model,Some(dents.seat(at[0],at[1],at[2],at[3])?))?,door:[0.;2],elapsed:0.,duration:0.62})
+    }
+    pub fn seat(&self,p:&Picture,seats:&AvatarDriverSeats)->Result<Option<AvatarSeat>>{Ok(Some(self.seat_at(p.kind,p.model,p.dents,seats)?))}
+    #[allow(clippy::too_many_arguments,reason="Actual saved source body/full-ID/role and existing camera/detail sample")]
+    pub fn picture(&self,id:CityActorId,car:&Car,pose:Transform,controlled:bool,camera:Camera,street:bool,night:bool)->Result<Picture>{
+        let class=car.four_wheel().context("actual bus chassis")?.class;
+        let rows=bus_service::restored_picture(bus_service::RestoredInput{id,car,pose,controlled,driver:false,camera,detail:street,reach:30.,night,cockpit:None})?;
+        Ok(Picture{rows,kind:self.kind(class)?,model:pose.render_matrix_f64(),dents:Dents::from_car(car)})
+    }
+    pub fn publish(&self,r:&mut Renderer,p:&Picture)->Result<()>{
+        ensure!(self.ready(r),"actual current bus GPU model absent");
+        let base=p.rows[0].context("actual saved bus body picture absent")?;let mut rows=[base;3];let mut len=0;
+        for row in p.rows.iter().flatten(){rows[len]=*row;len+=1;}
+        r.update_buses(&self.models,&rows[..len])
+    }
+    pub fn status(&self)->serde_json::Value{serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu_bytes(),"source_models":2,"caption_records":self.models.metadata.captions.records.len(),"caption_routes":self.models.metadata.captions.routes.len(),"restored_line":null,"restored_passengers":0,"invented_driver":false,"moving_wheel_shader":false})}
+}

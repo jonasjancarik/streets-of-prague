@@ -227,3 +227,11 @@ pub fn taxi_capture_baseline(
         serde_json::json!(CityVehicle::PLAYER_TAXI_PAINT),
     )])?)
 }
+
+/// Source bus TYPES fixes paint and has no saved variant or Car.line.
+/// Only normalize ignored fields on the same actual qualified body lifetime.
+pub fn bus_capture_baseline(data:&SaveData,descriptor:super::live::QualifiedCarDescriptor<'_>)->Result<SaveData>{
+    ensure!(matches!(descriptor.type_key,"bus"|"minibus")&&descriptor.paint==CityVehicle::SOURCE_BUS_PAINT&&descriptor.model.is_none(),"actual Bus descriptor is not qualified");
+    ensure!(data.field_raw(&["car","type"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v==descriptor.type_key)),"Bus normalization cannot repair a foreign baseline");
+    Ok(data.patched([SavePatch::set(&["car","paint"],serde_json::json!(CityVehicle::SOURCE_BUS_PAINT)),SavePatch::set(&["car","variant"],serde_json::json!(null))])?)
+}
