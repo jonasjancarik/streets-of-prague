@@ -38,6 +38,7 @@ pub struct WebGame {
     post_picture:crate::post::Picture,
     car_areas:Option<crate::car_environment::Owner>,
     umbrellas:Option<crate::umbrella_picture::State>,umbrella_renderer_cpu:Option<sop_world::streaming::TemporaryCpu>,
+    spray:Option<crate::spray::State>,spray_renderer_cpu:Option<sop_world::streaming::TemporaryCpu>,
     detailed:Option<crate::detailed::State>,
     van:Option<crate::van::Assets>,
     traffic_assets:Option<crate::traffic::assets::Assets>,
@@ -717,6 +718,16 @@ impl WebGame {
             next.renderer.prepare_umbrellas(city.crowd.umbrella_capacity(),1).await.map_err(js_error)?;
             umbrellas.reupload(u32::try_from(city.epoch).map_err(js_error)?,&source.index,&next.renderer).map_err(js_error)?;
         }
+        if let Some(spray)=self.spray.as_ref(){
+            let source=self.source.as_ref().ok_or_else(||js_error("Source spray recovery Cache"))?;
+            let _cold=source.cache.reserve_temporary_cpu(sop_render::spray::PORTABLE_PREPARATION_CPU_BYTES).ok_or_else(||js_error("Source spray recovery CPU credit"))?;
+            next.renderer.prepare_spray(1).await.map_err(js_error)?;
+            let camera=self.last_camera.or(initial.map(|i|i.0)).ok_or_else(||js_error("Source spray recovery camera"))?;
+            let input=Self::source_input(&self.session,&self.game);
+            let sky=input.sky(camera).map_err(js_error)?;
+            let epoch=source.physics.as_ref().and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch);
+            spray.project(&source.index,epoch,&next.renderer,camera,[next.config.width,next.config.height],&sky).map_err(js_error)?;
+        }
         // The retained minimap picture is redrawn into the new renderer's
         // masks on the next frame; only the capability is re-read here.
         self.minimap_capable = next.renderer.minimap_status().is_some();
@@ -778,7 +789,8 @@ impl WebGame {
         if let Some(gpu)=self.gpu.as_mut(){gpu.renderer.reset_city_car_scene();gpu.renderer.clear_buses();}
         if let Some(areas)=self.car_areas.as_mut(){areas.reset_scene();}
         if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}
-        if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();}
+        if let Some(spray)=self.spray.as_mut(){spray.clear();}
+        if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();gpu.renderer.clear_spray();}
         session.base_car=physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         self.session=session;self.game=game;self.detailed=detailed;self.post_picture.clear();
         if let Some(source)=self.source.as_mut(){if physics.is_some(){source.cancel();}source.physics=physics;if let Some(city)=next_city{source.traffic=Some(city);source.grounds=next_grounds;}}
@@ -950,6 +962,10 @@ impl WebGame {
             let memory=state.cache.reserve_temporary_cpu(sop_render::umbrellas::retained_cpu_bytes(capacity)+sop_render::umbrellas::PORTABLE_PREPARATION_CPU_BYTES).context("Source umbrella renderer construction CPU credit")?;
             (Some(crate::umbrella_picture::State::new(&state.cache,capacity)?),Some(memory))
         }else{(None,None)};
+        if materials{
+            source.as_mut().context("Source spray Cache owner")?.charge_presentation_gpu(usize::try_from(sop_render::spray::BUFFER_BYTES)?,usize::try_from(sop_render::spray::GPU_ALLOWANCE_BYTES-sop_render::spray::BUFFER_BYTES)?,"Source spray retained/current/candidate/Queue")?;
+        }
+        let(mut spray,mut spray_renderer_cpu)=(None,None);
         let mut detailed=crate::detailed::State::new(&mvp,&game)?;
         if let Some(state)=detailed.as_mut(){let camera=game.camera(mvp.world.as_ref(),0.);state.update(&mvp,&game,mvp.world.as_ref(),camera,0.,session.progress.clock.night())?;}
         let actor_cold=if detailed.is_some()||source.is_some()&&!materials{Some(source.as_ref().context("Source preparation owner absent")?.actor_preparation_credit()?)}else{None};
@@ -997,6 +1013,16 @@ impl WebGame {
             gpu.renderer.prepare_umbrellas(capacity,1).await?;
             umbrella_renderer_cpu.as_mut().context("Source umbrella renderer CPU owner")?.shrink_to(sop_render::umbrellas::retained_cpu_bytes(capacity))?;
         }
+        if materials{
+            // No spray CPU allocation/cold shader overlap with decoded materials.
+            // Full GPU admission above still precedes every renderer allocation.
+            let state=source.as_ref().context("Source spray actual Cache")?;
+            let mut memory=state.cache.reserve_temporary_cpu(sop_render::spray::RETAINED_CPU_BYTES+sop_render::spray::PORTABLE_PREPARATION_CPU_BYTES).context("Source spray renderer construction CPU credit")?;
+            let current=crate::spray::State::new(&state.cache)?;
+            gpu.renderer.prepare_spray(1).await?;
+            memory.shrink_to(sop_render::spray::RETAINED_CPU_BYTES)?;
+            spray=Some(current);spray_renderer_cpu=Some(memory);
+        }
         let minimap_capable = gpu.renderer.minimap_status().is_some();
         Ok(Self {
             gpu: Some(gpu),
@@ -1006,7 +1032,7 @@ impl WebGame {
             previous_loss_callback: false,
             mvp,
             source,
-            materials,post_asked:None,post_request,ambient_prepared:materials&&post_request.level>0,blur_asked_off:false,blur_full:false,post_picture:Default::default(),car_areas,umbrellas,umbrella_renderer_cpu,detailed,van,traffic_assets,material_draws:None,
+            materials,post_asked:None,post_request,ambient_prepared:materials&&post_request.level>0,blur_asked_off:false,blur_full:false,post_picture:Default::default(),car_areas,umbrellas,umbrella_renderer_cpu,spray,spray_renderer_cpu,detailed,van,traffic_assets,material_draws:None,
             game,
             avatar,
             car,
@@ -1530,6 +1556,14 @@ impl WebGame {
             let context=crate::post::Context{epoch:owner.as_deref().map_or(0,|o|o.epoch),night:sky.lighting.dark,wet:input.weather.wet};
             if !self.post_picture.accept(&self.game,&ground,crate::post::Owners{owner:owner.as_deref(),city:city.as_deref()},post,context)?{return Ok(());}
         }
+        if let Some(spray)=self.spray.as_mut(){
+            let sky=post_sky.as_ref().context("Source spray same accepted sky")?;
+            let now=weather.as_deref().context("Source spray shared visual clock")?.time;
+            let epoch=owner.as_deref().map_or(0,|o|o.epoch);
+            let context=crate::spray::Context{epoch,now,wet:input.weather.wet,rain:input.weather.rain,camera,extent:[gpu.config.width,gpu.config.height],street:input.street};
+            if !spray.accept(&self.game,&ground,crate::post::Owners{owner:owner.as_deref(),city:city.as_deref()},&self.mvp.world.index,context)?{return Ok(());}
+            spray.project(&self.mvp.world.index,epoch,&gpu.renderer,camera,[gpu.config.width,gpu.config.height],sky)?;
+        }
         self.last_camera=Some(camera);
         if let Some(city)=city{
             self.audio.doors(door_events,&self.game,camera)?;
@@ -1581,6 +1615,7 @@ impl WebGame {
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
             "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
+        status["spray"]=serde_json::json!({"requested":self.spray.is_some(),"picture":self.spray.as_ref().map(crate::spray::State::status),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.spray_status())});
         status["umbrellas"]=serde_json::json!({"requested":self.umbrellas.is_some(),"pending":self.umbrellas.is_some()&&self.game.view!=View::Overhead&&self.session.progress.weather.conditions().rain>0.2&&self.source.as_ref().is_none_or(|s|!s.weather.coverage_ready||s.weather.pending||s.weather.cover[3]<=0.),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.umbrella_status()),"picture":self.umbrellas.as_ref().zip(self.source.as_ref()).and_then(|(u,s)|s.traffic.as_ref().and_then(|c|u32::try_from(c.epoch).ok().map(|epoch|u.status(epoch,&s.index,self.last_camera.map(|c|c.eye)))))});
         status["car_environment"]=serde_json::json!({"renderer":self.gpu.as_ref().and_then(|g|g.renderer.car_environment_status()),"foreground":self.car_areas.as_ref().map(crate::car_environment::Owner::status),"traffic":self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.pictures.as_ref()).map(|p|p.areas.status())});
         status["post"]=serde_json::json!({"requested":self.materials,"ready":self.source_glow_ready(),
@@ -1618,6 +1653,8 @@ impl WebGame {
             ("traffic_assets",self.traffic_assets.as_ref().map_or(0,|t|t.cpu_bytes())),
             ("umbrellas",self.umbrellas.as_ref().map_or(0,crate::umbrella_picture::State::bytes)),
             ("umbrella_renderer",self.umbrella_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
+            ("spray",self.spray.as_ref().map_or(0,crate::spray::State::bytes)),
+            ("spray_renderer",self.spray_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
             ("foreground_car_areas",self.car_areas.as_ref().map_or(0,crate::car_environment::Owner::bytes)),
             ("minimap_header", header),
             ("minimap_picture", picture),
