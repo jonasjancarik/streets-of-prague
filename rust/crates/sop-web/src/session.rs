@@ -89,9 +89,9 @@ impl Session {
             }
         };
         let descriptor = owner.filter(|o|o.player.city_id().is_some()).map_or(live::QualifiedCarDescriptor{type_key:"hatch",paint:&mvp.car_paint,model:None},|o|o.descriptor());
-        let raw_car = to_raw_value(
-            &json!({"type":descriptor.type_key,"paint":descriptor.paint,"variant":descriptor.model,"damage":game.car.damage}),
-        )?;
+        let raw_car = if game.car.two_wheel().is_some()&&owner.is_some_and(|o|o.player.city_id().is_some()){
+            persistence::cycle::raw(descriptor.type_key,descriptor.paint,game.car.courier,game.car.damage)?
+        }else{to_raw_value(&json!({"type":descriptor.type_key,"paint":descriptor.paint,"variant":descriptor.model,"damage":game.car.damage}))?};
         let car = live::QualifiedCarInput {
             descriptor,
             raw: &raw_car,
@@ -165,6 +165,9 @@ impl Session {
         Self::capture_damage(data,game,owner.is_some_and(|o|o.player.city_id().is_some()))
     }
     fn capture_damage(data:SaveData,game:&Game,owned:bool)->Result<SaveData>{
+        if game.driving&&game.car.two_wheel().is_some(){
+            return persistence::cycle::patch(data,game.car.courier);
+        }
         if game.driving {
             {let data=persistence::damage::patch(data,game.car.damage_state().context("actual body damage state absent")?)?;if owned&&game.car.four_wheel().is_some_and(|p|p.class!=sop_core::vehicle::FourWheelClass::Sedan){persistence::four_wheel::source_optionals(data)}else{Ok(data)}}
         }else{Ok(data)}
@@ -197,15 +200,15 @@ impl Session {
         if let Some(car) = &plan.car {
             // Use the canonical pure Native codec BEFORE descriptor admission:
             // Source Taxi ignores requested paint, including opaque UTF16.
-            let candidate=if request!=crate::van::Request::None{persistence::four_wheel::read_with_hatch_paint(&data,&plan,plan.target,Some(&mvp.car_paint))?}else{None};
+            let candidate=if request!=crate::van::Request::None{crate::van::read_restored(&data,&plan,plan.target,&mvp.car_paint,request)?}else{None};
             if let Some(candidate)=candidate {
-                ensure!(request.admits(&candidate.car),"saved class requires its actual additional browser model/lifecycle; original retained");
+                ensure!(request.admits(candidate.car()),"saved class requires its actual additional browser model/lifecycle; original retained");
                 owned=true;
             }else{
                 let d=car.descriptor.as_ref().context("saved vehicle identity is not representable")?;
                 ensure!(d.type_key=="hatch"&&d.paint==mvp.car_paint&&d.model.is_none(),"saved vehicle is not prepared by this browser profile; original retained");
             }
-            ensure!(data.field_raw(&["car","box"])?.is_none(),"saved vehicle box requires the wider browser profile; original retained");
+            ensure!(request==crate::van::Request::Traffic&&plan.car.as_ref().and_then(|c|c.descriptor.as_ref()).is_some_and(|d|matches!(d.type_key.as_str(),"bike"|"moto"))||data.field_raw(&["car","box"])?.is_none(),"saved vehicle box requires the wider browser profile; original retained");
         }
         if plan.car.is_some(){persistence::damage::read(&data)?;}
         Ok((data, plan,owned))
@@ -215,8 +218,8 @@ impl Session {
         let (session,game,owned)=self.candidate_restore_with_owned(mvp,ground,game,raw,false)?;
         ensure!(owned.is_none(),"unrequested owned browser body");Ok((session,game))
     }
-    pub fn candidate_restore_with_owned(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str,van:bool)->Result<(Self,Game,Option<persistence::four_wheel::Restored>)>{self.candidate_restore_with_request(mvp,ground,game,raw,if van{crate::van::Request::Van}else{crate::van::Request::None})}
-    pub fn candidate_restore_with_request(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str,request:crate::van::Request)->Result<(Self,Game,Option<persistence::four_wheel::Restored>)>{
+    pub fn candidate_restore_with_owned(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str,van:bool)->Result<(Self,Game,Option<crate::van::Restored>)>{self.candidate_restore_with_request(mvp,ground,game,raw,if van{crate::van::Request::Van}else{crate::van::Request::None})}
+    pub fn candidate_restore_with_request(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str,request:crate::van::Request)->Result<(Self,Game,Option<crate::van::Restored>)>{
         let (data, plan,wants_owned) = self.prepare_restore_with_request(mvp, raw,request)?;
         let season = data
             .field_value(&["season"])?
@@ -241,9 +244,9 @@ impl Session {
             ground.ready(plan.target[0], plan.target[1]),
             "saved position is outside this bounded browser map; original retained"
         );
-        let owned=if wants_owned{persistence::four_wheel::read_with_hatch_paint(&data,&plan,plan.target,Some(&mvp.car_paint))?}else{None};
+        let owned=if wants_owned{crate::van::read_restored(&data,&plan,plan.target,&mvp.car_paint,request)?}else{None};
         if let Some(body)=owned.as_ref(){
-            ensure!(request.admits(&body.car),"actual requested ordinary Source profile");
+            ensure!(request.admits(body.car()),"actual requested ordinary Source profile");
             next.refresh_support(ground);
         }else if let Some(car) = &plan.car {
 

@@ -245,6 +245,13 @@ impl NativeCrowd {
         if !b.ready || !velocity.into_iter().chain([seconds]).all(f64::is_finite) || seconds < 0. {
             return Err(NetworkError::Invalid("actual Source callback publication"));
         }
+        let id=self.publish_source_birth_person(b,key,world)?;
+        self.core.alighter(id,velocity,seconds)?;
+        Ok(id)
+    }
+    fn publish_source_birth_person(&mut self,b:&mut SourceBirth,key:SourceBirthKey,world:&impl Ground)->Result<CityActorId,NetworkError>{
+        self.check_source_birth(b,key)?;
+        if !b.ready{return Err(NetworkError::Invalid("actual Source person publication not prepared"));}
         let supported = support(
             world,
             b.pending()
@@ -263,7 +270,7 @@ impl NativeCrowd {
             .ok_or(NetworkError::Invalid(
                 "actual Source callback admission absent",
             ))?;
-        self.core.alighter(id, velocity, seconds)?;
+
         let i = self
             .core
             .people()
@@ -280,6 +287,26 @@ impl NativeCrowd {
         b.release_marker();
         self.prepared = false;
         Ok(id)
+    }
+    /// Source immediate two-wheel E: the constructor and actual bag publication
+    /// precede its one knock draw; Fire's independent flee3 caller is unchanged.
+    #[allow(clippy::too_many_arguments,reason="Actual prepared Source rider, body velocity, selected side, bag effect and shared RNG")]
+    pub(crate) fn publish_source_cycle_driver(&mut self,b:&mut SourceBirth,key:SourceBirthKey,world:&impl Ground,velocity:[f64;2],side:[f64;2],drop_bag:&mut dyn FnMut()->Result<(),NetworkError>,random:&mut dyn FnMut()->f64)->Result<CityActorId,NetworkError>{
+        if !velocity.into_iter().chain(side).all(f64::is_finite)||(side[0].hypot(side[1])-1.).abs()>1e-8{return Err(NetworkError::Invalid("actual Source cycle driver motion"));}
+        let id=self.publish_source_birth_person(b,key,world)?;
+        drop_bag()?;
+        if velocity[0].hypot(velocity[1])>2.{self.core.knock(id,[velocity[0]*0.7+side[0]*2.,velocity[1]*0.7+side[1]*2.],0,random)?;self.core.run_after_getup(id,[side[0]*5.,side[1]*5.])?;}
+        else{self.core.alighter(id,[side[0]*5.,side[1]*5.],2.)?;}
+        Ok(id)
+    }
+    /// The caller has NOT consumed E. Authenticate the existing issuer/key and
+    /// serial before dropping its private constructor; normal consumed Fire and
+    /// tram callback cancellation retains its existing counter semantics.
+    pub(crate) fn cancel_unconsumed_cycle_birth(&mut self,b:&mut SourceBirth)->Result<(),NetworkError>{
+        self.check_source_birth(b,b.key)?;
+        if b.parked.is_some(){self.core.discard_unpublished_parked(&mut b.parked)?;}
+        if b.cursor.is_some(){self.core.discard_unpublished_spawn_at(&mut b.cursor)?;}
+        b.ready=false;b.release_marker();Ok(())
     }
     pub(crate) fn cancel_source_birth(&mut self, b: SourceBirth) -> Result<(), NetworkError> {
         if !b
