@@ -1,5 +1,18 @@
 //! Bounded authenticated Source-generated countryside on the original map domain.
 //! Ordinary tile consumers retain their one MapIndex/World/ticket authority.
+pub mod archive;
+pub mod vector;
+pub mod geometry;
+pub mod raw;
+pub mod graph;
+pub mod joins;
+pub mod generator;
+pub mod water;
+pub mod make;
+pub mod terrain;
+pub mod places;
+pub mod memory;
+pub mod packet;
 use crate::{MapIndex,asset_hash,streaming::{TileId,checked_bytes},validate_path};
 use anyhow::{Result,ensure,Context};
 use serde::Deserialize;
@@ -28,7 +41,9 @@ pub struct Recipe {
     pub archive:Archive,pub inputs:Vec<File>,pub elevation:Vec<File>,pub records:Vec<Tile>,
 }
 #[derive(Clone,Debug)]
-pub struct Extent {recipe:Recipe,digest:[u8;32],size:[f64;2],bounds:[f64;4]}
+pub struct Extent {recipe:Recipe,digest:[u8;32],size:[f64;2],bounds:[f64;4],dynamic:Option<Dynamic>}
+#[derive(Clone,Debug)]
+pub struct Dynamic {pub setup:generator::Setup,pub has_leaving:bool,pub archive_digest:[u8;32],pub domain:[f64;4]}
 pub fn hex(bytes:[u8;32])->String{bytes.iter().map(|b|format!("{b:02x}")).collect()}
 fn digest(s:&str)->bool{s.len()==64&&s.bytes().all(|c|c.is_ascii_digit()||(b'a'..=b'f').contains(&c))}
 impl Extent {
@@ -62,9 +77,32 @@ impl Extent {
             for(a,end)in size.iter_mut().zip([x+index.tile+index.origin[0],y+index.tile+index.origin[1]]){*a=a.max(end);}
             bounds=[bounds[0].min(x),bounds[1].min(y),bounds[2].max(x+index.tile),bounds[3].max(y+index.tile)];
         }
-        let result=Self{recipe,digest:asset_hash::sha256(encoded),size,bounds};result.check_index(raw_index,index)?;
+        let result=Self{recipe,digest:asset_hash::sha256(encoded),size,bounds,dynamic:None};result.check_index(raw_index,index)?;
         ensure!(result.retained_bytes()?<=encoded.len()*16+size_of::<Self>(),"country actual retained descriptor envelope");Ok(result)
     }
+    pub fn dynamic(raw_index:&[u8],index:&MapIndex,opened:&archive::Opened)->Result<Self>{
+        let raw:serde_json::Value=serde_json::from_slice(&crate::unpack(raw_index)?)?;
+        if index.area=="anywhere"{ensure!(index.is_source_anywhere()&&raw.get("rails").and_then(serde_json::Value::as_array).is_some_and(Vec::is_empty)&&raw.get("graphs")==Some(&serde_json::Value::Bool(true))&&raw.get("parkingInTiles")==Some(&serde_json::Value::Bool(true))&&raw["terrain"]["bare"].as_array().is_some_and(Vec::is_empty)&&raw["terrain"]["structures"].as_array().is_some_and(Vec::is_empty),"actual Source anywhere declaration differs");}
+        let setup=generator::Setup{bbox:index.bbox_wgs84.context("country original Source projection absent")?,tile:index.tile,origin:index.origin,cols:index.cols,rows:index.rows,size:index.size,grid:[index.terrain.n as f64,index.terrain.step],lift:if index.is_source_anywhere(){150.}else{0.}};
+        let bounds=generator::source_domain(&setup,opened.header(),&crate::geo::LocalProjection::new(setup.bbox)?)?;
+        let sources=serde_json::from_slice(include_bytes!("../../../assets/countryside-source-v1.json"))?;
+        let recipe=Recipe{version:1,profile:"actual_source_country_dynamic".to_owned(),sources,base:Base{area:index.area.clone(),index_sha256:hex(asset_hash::sha256(raw_index)),index_bytes:raw_index.len()},archive:Archive{bytes:opened.header().bytes,ranges:Vec::new()},inputs:Vec::new(),elevation:Vec::new(),records:Vec::new()};
+        let size=[index.size[0].max(bounds[2]+index.origin[0]),index.size[1].max(bounds[3]+index.origin[1])];
+        let dynamic=Some(Dynamic{setup,has_leaving:raw.get("leaving").and_then(serde_json::Value::as_bool)==Some(true),archive_digest:opened.digest(),domain:bounds});
+        let bounds=[bounds[0].min(-index.origin[0]),bounds[1].min(-index.origin[1]),bounds[2].max(index.size[0]-index.origin[0]),bounds[3].max(index.size[1]-index.origin[1])];
+        let digest=asset_hash::sha256(&[raw_index, &opened.digest()].concat());Ok(Self{recipe,digest,size,bounds,dynamic})
+    }
+    pub fn dynamic_source(&self)->Option<&Dynamic>{self.dynamic.as_ref()}
+    pub fn contains_tile(&self,id:TileId)->bool{
+        if self.tile(id).is_some(){return true;}let Some(d)=&self.dynamic else{return false;};let s=&d.setup;
+        if id.0>=0&&id.1>=0&&i64::from(id.0)<i64::from(s.cols)&&i64::from(id.1)<i64::from(s.rows){return false;}
+        let b=self.full_bounds(id);b[0]>=d.domain[0]&&b[1]>=d.domain[1]&&b[2]<=d.domain[2]&&b[3]<=d.domain[3]
+    }
+    fn full_bounds(&self,id:TileId)->[f64;4]{let s=&self.dynamic.as_ref().unwrap().setup;[geometry::r2(f64::from(id.0)*s.tile-s.origin[0]),geometry::r2(f64::from(id.1)*s.tile-s.origin[1]),geometry::r2((f64::from(id.0)+1.)*s.tile-s.origin[0]),geometry::r2((f64::from(id.1)+1.)*s.tile-s.origin[1])]}
+    pub fn tile_bounds(&self,id:TileId)->Option<[f64;4]>{
+        if let Some(t)=self.tile(id){return Some(t.r#box);}let d=self.dynamic.as_ref()?;let s=&d.setup;let partial=id.0>=0&&id.1>=0&&i64::from(id.0)<i64::from(s.cols)&&i64::from(id.1)<i64::from(s.rows)&&((i64::from(id.0)==i64::from(s.cols)-1&&s.size[0]<f64::from(s.cols)*s.tile-0.5)||(i64::from(id.1)==i64::from(s.rows)-1&&s.size[1]<f64::from(s.rows)*s.tile-0.5));(partial||self.contains_tile(id)).then(||self.full_bounds(id))
+    }
+    pub fn grid_limits(&self)->Option<[[i32;2];2]>{let d=self.dynamic.as_ref()?;let s=&d.setup;Some([std::array::from_fn(|a|((d.domain[a]+s.origin[a])/s.tile).ceil()as i32),std::array::from_fn(|a|((d.domain[a+2]+s.origin[a])/s.tile).floor()as i32-1)])}
     pub fn check_index(&self,raw:&[u8],index:&MapIndex)->Result<()>{
         ensure!(index.area==self.recipe.base.area&&raw.len()==self.recipe.base.index_bytes&&hex(asset_hash::sha256(raw))==self.recipe.base.index_sha256,"actual countryside base map identity differs");Ok(())
     }

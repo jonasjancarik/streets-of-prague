@@ -1,3 +1,4 @@
+mod native_country_places;
 mod native_gamepad;
 mod native_overhead_zoom;
 mod native_photo;
@@ -351,10 +352,19 @@ struct Options {
     #[arg(long)]
     stream: bool,
     /// Authenticated Source-generated country corridor on the original map domain.
-    #[arg(long, requires="stream", requires="countryside_archive")]
+    #[arg(long, requires="stream", requires="countryside_archive", conflicts_with="dynamic_countryside")]
     countryside_cache:Option<String>,
-    #[arg(long, requires="countryside_cache")]
+    #[arg(long, requires="stream")]
     countryside_archive:Option<String>,
+    /// Generate real country tiles from the authenticated PMTiles archive as needed.
+    #[arg(long, requires="stream", requires="countryside_archive")]
+    dynamic_countryside:bool,
+    /// Optional local Terrarium root; missing cells use the canonical Source endpoint.
+    #[arg(long, requires="dynamic_countryside")]
+    countryside_elevation:Option<String>,
+    /// Source anywhere latitude,longitude on the same zero-grid map domain.
+    #[arg(long, num_args=2, value_delimiter=',', requires="dynamic_countryside", conflicts_with="resume")]
+    anywhere:Vec<f64>,
     /// Optional offline source facade cache directory or URL; missing tiles keep coarse buildings.
     #[arg(long, requires = "stream")]
     facade_cache: Option<String>,
@@ -576,6 +586,7 @@ enum Event {
     StreamFootShade(Box<native_foot_shade::Finished<sop_world::streaming::TemporaryCpu>>),
     StreamFootShadeFailed(native_foot_shade::Key,String),
     CloseFacade(Box<native_close_facades::Finished>),
+    CountryPlaces(Box<native_country_places::Finished>),
     NavigationMetadata(Box<navigation::MetadataFinished>),
     NavigationMetadataFailed(navigation::MetadataKey, String),
     SignalsReady(native_signals_io::Completed),
@@ -7364,7 +7375,8 @@ impl App {
             return;
         }
         if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,self.camera.unwrap(),tram_detail,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
-        if let (Some(bus),Some(traffic),Some((motion,_)),Some(gpu))=(&mut self.bus_service.owner,&self.city_traffic,&self.city_motion,&mut self.gpu)&&let Err(error)=bus.update_pictures(&mut gpu.renderer,traffic,motion,&world,self.camera.unwrap(),tram_detail,40.,self.progress.clock.night(),self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)).and_then(|id|self.player_vehicle.retained_transform(native_motion::Key::City(id)).map(|pose|(id,&self.game.car,pose,self.bus_service.driver.is_some()))),match self.cockpit.map(|c|c.body){Some(CockpitBody::Bus(id))=>Some(id),_=>None}){self.bus_service.gpu_error=Some(format!("{error:#}"));}
+        self.car_areas.begin();
+        if let (Some(bus),Some(traffic),Some((motion,_)),Some(gpu))=(&mut self.bus_service.owner,&self.city_traffic,&self.city_motion,&mut self.gpu)&&let Err(error)=bus.update_pictures(&mut gpu.renderer,traffic,motion,&world,self.camera.unwrap(),tram_detail,40.,self.progress.clock.night(),self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)).and_then(|id|self.player_vehicle.retained_transform(native_motion::Key::City(id)).map(|pose|(id,&self.game.car,pose,self.bus_service.driver.is_some()))),match self.cockpit.map(|c|c.body){Some(CockpitBody::Bus(id))=>Some(id),_=>None},&mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world)){self.bus_service.gpu_error=Some(format!("{error:#}"));}
         // Source main applies this horizontal jitter only to the overhead camera.
         // Its visual randomness is independent from gameplay/session draws.
         if camera_dt > 0. {
@@ -7547,7 +7559,6 @@ impl App {
             self.cycle_error = Some(format!("{error:#}"));
             return;
         }
-        self.car_areas.begin();
         let bodies = match self.foreground_body_frame(&world).and_then(|mut bodies| {
             // Source CarPool.areaOf for the Original Hatch and the driven city car.
             native_car_environment_main::pack_bodies(&mut self.car_areas, &mut bodies, &world)?;
@@ -7963,7 +7974,7 @@ impl App {
             let notice=fire_notice.or(notice);
             let rows = self.game_hud.picture_rows(Input {
                 lang: self.pause_menu.status().language,
-                area: &mvp.world.index.area,
+                area:self.streaming.as_ref().and_then(|s|s.country_place(if g.driving{[c.x,c.y]}else{[g.walker.x,g.walker.y]})).unwrap_or(&mvp.world.index.area),
                 phase,
                 actor,
                 flight: g.walker.flight.map(|f| f.open),
@@ -9316,7 +9327,7 @@ impl ApplicationHandler<Event> for App {
                         self.profiler.trace.clone(),
                         self.physics.requested(),
                         self.options.rapier_r2,
-                    ).and_then(|stream|stream.with_countryside(&self.options.data,self.options.countryside_cache.as_deref())) {
+                    ).and_then(|stream|if self.options.dynamic_countryside {stream.with_dynamic_country(&self.options.data,self.options.countryside_archive.as_deref().context("country archive absent")?,self.options.countryside_elevation.as_deref())}else{stream.with_countryside(&self.options.data,self.options.countryside_cache.as_deref())}) {
                         Ok(mut stream) => {
                             // Eight bounded1,024-row vectors grow256B each (2MiB);
                             // near/formed upload overlap adds512KiB. The remaining
@@ -9443,6 +9454,7 @@ impl ApplicationHandler<Event> for App {
                 self.traffic_signals
                     .complete(completed, self.streaming.as_ref().map(Streaming::index));
             }
+            Event::CountryPlaces(done)=>{if let Some(stream)=&mut self.streaming{stream.complete_country_places(*done);}}
             Event::NavigationMetadata(finished) => {
                 if let Some(stream) = &mut self.streaming {
                     stream.complete_navigation(*finished);
@@ -10502,11 +10514,16 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     );
 
     let runtime = tokio::runtime::Runtime::new()?;
-    let assets=match(&options.countryside_cache,&options.countryside_archive){
+    let assets=if options.dynamic_countryside {
+        let anywhere=if options.anywhere.is_empty(){None}else{Some([options.anywhere[0],options.anywhere[1]])};
+        runtime.block_on(assets::Assets::with_dynamic_country(&options.data,options.countryside_archive.as_deref().context("country archive absent")?,options.countryside_elevation.as_deref(),anywhere))?
+    }else{match(&options.countryside_cache,&options.countryside_archive){
         (Some(cache),Some(archive))=>runtime.block_on(assets::Assets::with_country(&options.data,cache,archive))?,
         (None,None)=>assets::Assets::new(&options.data)?,
-        _=>anyhow::bail!("country requires both prepared cache and actual archive"),
-    };
+        _=>anyhow::bail!("country requires prepared cache or dynamic generation and actual archive"),
+    }};
+    let source_anywhere=sop_world::AssetSource::countryside(&assets).is_some_and(|c|c.recipe().base.area=="anywhere");
+    anyhow::ensure!(!source_anywhere||options.resume.is_none(),"Source anywhere does not restore persistent slots");
     if options.inspect {
         let scene = runtime.block_on(sop_app::load_scene(&assets, i, j))?;
         println!(
@@ -10602,7 +10619,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let police=options.police;let police_r2=options.rapier_r2;
     let resume_input = options.resume.clone().zip(options.save_dir.clone());
     let standing_request=if streamed&&options.source_atmosphere{sop_world::standing_trees::Request::Requested}else{sop_world::standing_trees::Request::Unrequested};
-    let start = startup_position(&options.at, None).unwrap_or([2.7, -184.]);
+    let start = startup_position(&options.at, None).unwrap_or(if source_anywhere{[0.,0.]}else{[2.7,-184.]});
     // Source start screen on ordinary interactive launches; harnesses keep
     // their direct start unless they opt in with --start-screen on.
     let start_screen_wanted = native_start_screen::wanted(&options.start_screen, native_start_screen::Launch {
@@ -10666,7 +10683,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                     Some(native_metro_main::prepare(&assets, mvp.world.index.clone()).await
                         .map_err(|e| format!("{e:#}")))
                 } else { None };
-                let street_lamp_source=if streamed&&source_atmosphere{Some(async {let raw=assets.inner.read_bounded("lamps.bin.gz",sop_world::street_lamps::MAX_ENCODED).await?;let lit=match assets.inner.read_bounded("lit.bin.gz",sop_world::street_lamps::lit::MAX_ENCODED).await {Ok(bytes)=>Ok(Some(bytes)),Err(error) if error.chain().any(|cause|cause.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)||cause.downcast_ref::<reqwest::Error>().is_some_and(|e|e.status()==Some(reqwest::StatusCode::NOT_FOUND)))=>Ok(None),Err(error)=>Err(format!("{error:#}"))};native_street_lamps::Loaded::prepare(raw,lit,Arc::clone(&mvp.world.index)).await}.await.map_err(|e|format!("{e:#}")))}else{None};
+                let street_lamp_source=if streamed&&source_atmosphere{Some(async {let raw=if mvp.world.index.is_source_anywhere(){Vec::new()}else{assets.inner.read_bounded("lamps.bin.gz",sop_world::street_lamps::MAX_ENCODED).await?};let lit=match assets.inner.read_bounded("lit.bin.gz",sop_world::street_lamps::lit::MAX_ENCODED).await {Ok(bytes)=>Ok(Some(bytes)),Err(error) if error.chain().any(|cause|cause.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)||cause.downcast_ref::<reqwest::Error>().is_some_and(|e|e.status()==Some(reqwest::StatusCode::NOT_FOUND)))=>Ok(None),Err(error)=>Err(format!("{error:#}"))};native_street_lamps::Loaded::prepare(raw,lit,Arc::clone(&mvp.world.index)).await}.await.map_err(|e|format!("{e:#}")))}else{None};
                 let signal_head_source = streamed.then(|| {
                     sop_world::models::signal_heads::PreparedSignalHeads::prepare()
                         .map(Arc::new)
@@ -10794,7 +10811,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let civil_now = civil_clock.now()?;
     let progress =
         sop_app::progress::Progress::new(civil_now.time, f64::from(civil_now.season_day))?;
-    let saves = saves::Session::new(options.save_dir.clone());
+    let saves = saves::Session::new(if source_anywhere{None}else{options.save_dir.clone()});
     let audio_preferences = native_audio_preferences::Session::load(
         options.save_dir.as_deref(),
         options.mute,

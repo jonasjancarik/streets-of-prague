@@ -43,7 +43,7 @@ impl Coverage {
                     return None;
                 }
                 let id = TileId(i32::try_from(i).ok()?, i32::try_from(j).ok()?);
-                self.available.contains(&id).then_some(id)
+                self.contains_tile(id).then_some(id)
             })
         }))
     }

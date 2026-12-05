@@ -241,6 +241,7 @@ pub struct Finished<P> {
     result: Outcome,
 }
 impl<P> Work<P> {
+    pub fn permit(&self)->&P{&self.permit}
     pub fn completion_key(&self) -> CompletionKey {
         self.token.key
     }

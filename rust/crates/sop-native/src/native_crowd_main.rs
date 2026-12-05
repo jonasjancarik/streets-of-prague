@@ -89,6 +89,14 @@ impl App {
         let nav = &stream.navigation;
         if self.source_crowd.field.as_ref().is_some_and(|f| f.owns(stream.index(), &nav.walk)) { return; }
         self.source_crowd.field = None;
+        if stream.index().is_source_anywhere(){
+            match native_footfall::Prepared::source_anywhere_absent(stream.index().clone(),&nav.walk){
+                Ok(field)=>{self.source_crowd.field=Some(Arc::new(field));self.source_crowd.error=None;self.source_crowd.wait=None;},
+                Err(error)=>self.source_crowd.error=Some(format!("{error:#}")),
+            }
+            return;
+        }
+
         if let Some(p) = &self.metro_trip.prepared && p.footfall.owns(stream.index(), &nav.walk) {
             self.source_crowd.field = Some(p.footfall.clone()); return;
         }
@@ -165,7 +173,7 @@ impl App {
         if self.source_crowd.cold.is_none() {
             let memory = stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<Cold>() + 2 * std::mem::size_of::<usize>())?;
             let count = stream.navigation.world_walk_edges().count();
-            if count == 0 {return Ok(false);}
+            if count == 0 {anyhow::ensure!(!stream.index().is_source_anywhere(),"Source anywhere completed cohort has no walkable edges");return Ok(false);}
             // Source constructs synchronously against this accepted cohort.
             // Missing neighbors are solid, not new asynchronous tile requests.
             let mut support=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;

@@ -523,6 +523,7 @@ impl Coverage {
             size: index.size,
         }
     }
+    pub fn contains_tile(&self,id:TileId)->bool{self.available.contains(&id)||self.country.as_ref().is_some_and(|c|c.contains_tile(id))}
     pub fn at(&self, point: [f64; 2]) -> Option<TileId> {
         if point.iter().any(|p| !p.is_finite()) {
             return None;
@@ -537,12 +538,12 @@ impl Coverage {
             return None;
         }
         let id = TileId(i as i32, j as i32);
-        let bounds=self.country.as_ref().and_then(|c|c.tile(id)).map(|t|t.r#box).unwrap_or_else(||{
+        let bounds=self.country.as_ref().and_then(|c|c.tile_bounds(id)).unwrap_or_else(||{
             let x=i*self.tile-self.origin[0];let y=j*self.tile-self.origin[1];
             [x,y,(x+self.tile).min(self.size[0]-self.origin[0]),(y+self.tile).min(self.size[1]-self.origin[1])]
         });
         if (0..2).any(|a|point[a]<bounds[a]||point[a]>=bounds[a+2]){return None;}
-        self.available.contains(&id).then_some(id)
+        self.contains_tile(id).then_some(id)
     }
     /// Separate player/occupied-vehicle ground from camera-driven render demand.
     /// Supply prediction in metres; a distant orbit or teleport changes demand now.
@@ -578,7 +579,7 @@ impl Coverage {
                         continue;
                     }
                     let id = TileId(i as i32, j as i32);
-                    if self.available.contains(&id) {
+                    if self.contains_tile(id) {
                         out.push(Demand {
                             tile: id,
                             required,

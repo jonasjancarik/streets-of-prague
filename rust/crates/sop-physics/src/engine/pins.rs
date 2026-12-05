@@ -38,7 +38,7 @@ impl Pins {
         let count = (map.cols as usize)
             .checked_mul(map.rows as usize)
             .ok_or(Error::Limit)?;
-        if count == 0 || count > 1_048_576 || !map.tile.is_finite() || map.tile <= 0. {
+        if (count == 0 && !(map.is_source_anywhere()&&map.countryside.as_ref().is_some_and(|c|c.dynamic_source().is_some()))) || count > 1_048_576 || !map.tile.is_finite() || map.tile <= 0. {
             return Err(Error::Limit);
         }
         let mut available = vec![0; count];
@@ -134,7 +134,7 @@ impl Pins {
         let [i,j]=grid.map(|v|v as i32);let id=TileId(i,j);let bounds=self.map.tile_bounds(id)?;
         let city=i>=0&&j>=0&&i64::from(i)<i64::from(self.map.cols)&&i64::from(j)<i64::from(self.map.rows)
             &&self.available[j as usize*self.map.cols as usize+i as usize]!=0;
-        ((city||self.map.countryside.as_ref().is_some_and(|c|c.tile(id).is_some()))
+        ((city||self.map.countryside.as_ref().is_some_and(|c|c.contains_tile(id)))
             && (0..2).all(|a|p[a]>=bounds[a]&&p[a]<bounds[a+2]))
             .then_some(TileId(i, j))
     }

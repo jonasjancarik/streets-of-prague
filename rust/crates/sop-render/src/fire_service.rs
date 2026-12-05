@@ -11,6 +11,8 @@ use anyhow::{Context, Result, ensure};
 use sop_core::city_identity::CityActorId;
 use sop_world::models::{ModelIdentity, fire_service::PreparedFire};
 use std::{mem::size_of, ops::Range, sync::Arc};
+pub const POSE_BYTES:usize=464;
+pub const ENVIRONMENT_CPU_BYTES:usize=2*size_of::<Arc<()>>();
 pub const CAPACITY: usize = 1024;
 /// Cold actual GPU preparation: authored avatar upload64MiB, canonical
 /// 2048x1024 lossless livery decode/mip staging32MiB, role rows/wrappers32MiB.
@@ -48,13 +50,14 @@ struct Packed {
     control: [f32; 4],
     blows:crate::city_cars::near::dents::Dents,
 }
-const _: () = assert!(size_of::<Packed>() == 464);
+const _: () = assert!(size_of::<Packed>() == POSE_BYTES);
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Mounts {
     centres: [[f32; 4]; 8],
 }
 pub struct ReadyFireEngines {
+    environment:Arc<()>,
     asset: ModelIdentity,
     renderer: Arc<()>,
     generation: u64,
@@ -66,7 +69,7 @@ pub struct ReadyFireEngines {
     _mounts: wgpu::Buffer,
     _texture: wgpu::Texture,
     bind: wgpu::BindGroup,
-    empty: wgpu::BindGroup,
+    environment_bind: wgpu::BindGroup,
     opaque: crate::sun_shadows::Pipeline,
     glass: crate::sun_shadows::Pipeline,
     led: crate::sun_shadows::Pipeline,
@@ -84,6 +87,7 @@ pub struct ReadyFireEngines {
 impl ReadyFireEngines {
     pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(Arc::ptr_eq(&self.environment,&r.car_environment()?.token),"fire car environment owner replaced");
         let scene = r.source_scene.as_ref().context("fire Source scene")?;
         ensure!(
             Arc::ptr_eq(&self.renderer, &r.hatch_owner)
@@ -105,7 +109,7 @@ impl ReadyFireEngines {
         }
         stats.fire_engine_instances += self.ids.len() as u64;
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(2, &self.environment_bind, &[]);
         p.set_bind_group(3, shared, &[]);
         for material in 0..2 {
             p.set_pipeline(if material == 0 {
@@ -157,7 +161,7 @@ impl ReadyFireEngines {
         }
         stats.fire_engine_instances += self.ids.len() as u64;
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(2, &self.environment_bind, &[]);
         for material in 0..2 {
             p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if material == 0 {
                 &self.opaque
@@ -279,13 +283,14 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("fire Source shader seam")?;
     Ok(format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
         crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","fire_poses[instance].blows.rows"),
-        include_str!("fire_service.wgsl")
+        include_str!("fire_service.wgsl"),
+        crate::car_environment::frame::wgsl()
     ))
 }
 fn pipeline(
@@ -357,6 +362,9 @@ impl Renderer {
     pub fn fire_beacon_faces(&self)->usize{self.fire_service.as_ref().map_or(0,|p|p.beacons.iter().flat_map(|r|p.rows[r.start as usize..r.end as usize].iter()).map(|r|3*usize::from(r.control[2]>0.)+3*usize::from(r.control[3]>0.)).sum())}
 
     pub async fn prepare_fire_engines(&self, source: &PreparedFire) -> Result<ReadyFireEngines> {
+        let environment=self.car_environment()?;
+        let limits=self.device.limits();
+        ensure!(limits.max_inter_stage_shader_variables>=10&&limits.max_sampled_textures_per_shader_stage>=13&&limits.max_samplers_per_shader_stage>=6,"fire shared environment adapter limits");
         let scene = self
             .source_scene
             .as_ref()
@@ -572,17 +580,7 @@ impl Renderer {
                 },
             ],
         });
-        let empty_layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("fire empty"),
-                entries: &[],
-            });
-        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("fire empty"),
-            layout: &empty_layout,
-            entries: &[],
-        });
+        let environment_bind=environment.bind.clone();
         let shared = &self
             .shared_atmosphere
             .as_ref()
@@ -595,7 +593,7 @@ impl Renderer {
                 bind_group_layouts: &[
                     Some(&self.camera_layout),
                     Some(&bind_layout),
-                    Some(&empty_layout),
+                    Some(&environment.layout),
                     Some(shared),
                 ],
                 immediate_size: 0,
@@ -621,6 +619,7 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         Ok(ReadyFireEngines {
+            environment:environment.token.clone(),
             asset: source.identity(),
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
@@ -632,7 +631,7 @@ impl Renderer {
             _mounts: mounts,
             _texture: texture,
             bind,
-            empty,
+            environment_bind,
             opaque,
             glass,
             led,

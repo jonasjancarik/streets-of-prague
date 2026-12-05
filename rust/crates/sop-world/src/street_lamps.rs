@@ -61,6 +61,13 @@ fn cell(x: f64, y: f64) -> i64 {
     ((x / 100.).floor() as i64 + 2048) * 4096 + (y / 100.).floor() as i64 + 2048
 }
 impl Source {
+    /// Source's missing optional lamp survey on the genuine anywhere map.
+    pub fn source_anywhere_absent(index:&Arc<MapIndex>,budget:&GraphBudget)->Result<Self>{
+        ensure!(index.is_source_anywhere()&&index.countryside.as_ref().is_some_and(|c|c.dynamic_source().is_some()),"lamp absence requires Source anywhere domain");
+        let bytes=size_of::<Self>()+32;let charge=budget.reserve_memory(bytes)?;
+        Ok(Self{index:Arc::downgrade(index),rows:Vec::new(),relocated:0,suppressed:0,cells:Vec::new(),hash:crate::asset_hash::sha256(b"Source anywhere: no lamp survey file"),work:0,preparation:bytes,bytes,budget:budget.clone(),_charge:charge})
+    }
+
     pub fn decode(index: &Arc<MapIndex>, encoded: &[u8], budget: &GraphBudget) -> Result<Self> {
         ensure!(encoded.len() <= MAX_ENCODED, "lamp survey encoded cap");
         let mut decoder = flate2::read::GzDecoder::new(encoded);

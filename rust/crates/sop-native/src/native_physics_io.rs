@@ -19,6 +19,15 @@ pub async fn load_seed(
     standing:sop_world::standing_trees::Request,
     shell:sop_world::building_shell::Request,
 ) -> Result<(sop_app::mvp::Mvp, PreparedTile)> {
+    if data.inner.dynamic_country().is_some(){
+        let index=Arc::new(sop_world::MapIndex::fetch(data).await?);
+        let home=sop_world::streaming::Coverage::new(&index).at(at).ok_or_else(||anyhow::anyhow!("initial position outside actual country domain"))?;
+        // This is the existing one-home cold Source worker recipe, before
+        // Streaming/actors exist; its32MiB generation phase is not a new pool.
+        let scope=data.inner.scoped_country(index,home,Arc::new(std::sync::atomic::AtomicBool::new(false)),crate::assets::dynamic_country::Credit::Initial(sop_world::tile_job::physics_budget::WorkerBudget::Maximum))?;
+        let bounded=CountryCapped{scope:&scope,trace:&data.trace};
+        return sop_app::mvp::load_streamed_with_native_shell(&bounded,assets,at,facades,true,requested,standing,shell).await;
+    }
     if requested {
         sop_app::mvp::load_streamed_with_native_shell(
             &Capped(data),
@@ -158,6 +167,17 @@ fn publish_with_permit<T>(
     accepted
 }
 pub type Cancel = Arc<std::sync::atomic::AtomicBool>;
+/// Same actual R1 plain-input caps over a borrowed country generation scope.
+pub struct CountryCapped<'a>{pub scope:&'a crate::assets::dynamic_country::Scoped<'a>,pub trace:&'a crate::profiling::Trace}
+impl AssetSource for CountryCapped<'_>{
+ fn countryside(&self)->Option<Arc<sop_world::countryside::Extent>>{self.scope.countryside()}
+ async fn read(&self,path:&str)->Result<Vec<u8>>{
+  let begin=Instant::now();let json=path.starts_with("tiles/")&&path.ends_with(".json");let result=self.scope.read_bounded(path,if json{sop_world::tile_job::physics_budget::METADATA}else{sop_world::tile_job::physics_budget::READ_BYTES}).await;
+  self.trace.span(format!("country-source:{path}"),begin,result.as_ref().ok().map(Vec::len));let b=result?;anyhow::ensure!(!json||!b.starts_with(&[31,139,8]),"country Source metadata plain JSON");Ok(b)
+ }
+ async fn read_optional(&self,path:&str)->Result<Option<Vec<u8>>>{match self.read(path).await{Ok(b)=>Ok(Some(b)),Err(e)if e.chain().any(|e|e.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)||e.downcast_ref::<reqwest::Error>().is_some_and(|e|e.status()==Some(reqwest::StatusCode::NOT_FOUND)))=>Ok(None),Err(e)=>Err(e)}}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

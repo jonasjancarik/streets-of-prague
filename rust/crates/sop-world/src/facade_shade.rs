@@ -411,8 +411,9 @@ fn needed_geometry_work(
         }
     }
     for id in &ids {
-        let mut found = false;
+        let mut found = index.countryside.as_ref().is_some_and(|c|c.contains_tile(*id));
         for v in index.tile_ids() {
+            if found{break;}
             meter.tick(1)?;
             if v == *id {
                 found = true;

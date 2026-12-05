@@ -20,11 +20,12 @@ impl AssetSource for Capped<'_> {
 
 // Same immutable manifest owner as the pending Source job. All encoded bytes
 // still live inside that job's existing worker permit and input accounting.
-pub(super) struct DataCapped<'a>{source:&'a TrackedAssets,context:&'a sop_world::tile_sources::TileSources}
-impl<'a> DataCapped<'a>{pub(super) fn new(source:&'a TrackedAssets,context:&'a sop_world::tile_sources::TileSources)->Self{Self{source,context}}}
+pub(super) struct DataCapped<'a>{source:&'a TrackedAssets,context:&'a sop_world::tile_sources::TileSources,country:Option<&'a crate::assets::dynamic_country::Scoped<'a>>}
+impl<'a> DataCapped<'a>{pub(super) fn new(source:&'a TrackedAssets,context:&'a sop_world::tile_sources::TileSources)->Self{Self{source,context,country:None}}pub(super) fn with_country(mut self,country:Option<&'a crate::assets::dynamic_country::Scoped<'a>>)->Self{self.country=country;self}}
 impl AssetSource for DataCapped<'_>{
     async fn read(&self,path:&str)->Result<Vec<u8>>{
         if !sop_world::landmarks::authenticated_data_asset(self.context,path)?{
+            if let Some(scope)=self.country{return crate::native_physics_io::CountryCapped{scope,trace:&self.source.trace}.read(path).await;}
             return crate::native_physics_io::Capped(self.source).read(path).await;
         }
         let began=std::time::Instant::now();let result=self.source.inner.read_bounded(path,16*1024*1024).await;

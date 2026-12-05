@@ -63,7 +63,7 @@ impl Coverage {
                     continue;
                 }
                 let id = TileId(i as i32, j as i32);
-                if !self.available.contains(&id) {
+                if !self.contains_tile(id) {
                     continue;
                 }
                 let cx = (i as f64 + 0.5) * self.tile - self.origin[0];

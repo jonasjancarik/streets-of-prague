@@ -51,13 +51,14 @@ export function deriveSeed(seed,vehicle='sedan',area='ujezd',sourceName=SOURCE_N
   return deriveCarFields(seed,vehicle,sourceName);
 }
 // Browser fixtures derive only car identity/heading from the same authentic
-// Source descriptor. The actual live map, position, clock and opaque fields
+// Source descriptor, facing north along the existing2_1 ->2_2 route.
+// The actual live map, position, clock and opaque fields
 // remain untouched; native noon-seed qualification above remains unchanged.
 export function deriveBrowserVan(seed){
   sourceVariant('van',null);assert.equal(seed.v,2);assert.equal(seed.area,'ujezd');assert.equal(seed.car,null);
   assert(Number.isFinite(seed.clock)&&seed.clock>=0&&seed.clock<604800);
   assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
-  return deriveCarFields(seed,'van',null);
+  return deriveCarFields(seed,'van',null,0);
 }
 // Same actual descriptor factory for the already prepared ordinary browser kit.
 export const BROWSER_ORDINARY_NAMES=Object.freeze({hatch:'Nordwerk|Vento|1.6',suv:SOURCE_NAMES.suv,estate:SOURCE_NAMES.estate,pickup:SOURCE_NAMES.pickup,taxi:SOURCE_NAMES.taxi,sedan:SOURCE_NAMES.sedan,coupe:SOURCE_NAMES.coupe});
@@ -67,7 +68,7 @@ export function deriveBrowserOrdinary(seed,vehicle){
   assert.equal(seed.v,2);assert.equal(seed.area,'ujezd');assert.equal(seed.car,null);
   assert(Number.isFinite(seed.clock)&&seed.clock>=0&&seed.clock<604800);
   assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
-  return deriveCarFields(seed,vehicle,name);
+  return deriveCarFields(seed,vehicle,name,0);
 }
 export const SOURCE_BUS_PAINT='#c8102e';
 export function deriveBrowserBus(seed,vehicle){
@@ -75,10 +76,10 @@ export function deriveBrowserBus(seed,vehicle){
   assert.equal(seed.v,2);assert.equal(seed.area,'ujezd');assert.equal(seed.car,null);
   assert(Number.isFinite(seed.clock)&&seed.clock>=0&&seed.clock<604800);
   assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
-  const result=deriveCarFields(seed,vehicle,null);result.car.paint=SOURCE_BUS_PAINT;return result;
+  const result=deriveCarFields(seed,vehicle,null,0);result.car.paint=SOURCE_BUS_PAINT;return result;
 }
-function deriveCarFields(seed,vehicle,sourceName){
-  const result={...structuredClone(seed),car:{type:vehicle,paint:vehicle==='taxi'?TAXI_PAINT:vehicle==='garbage'?'#e8701e':'#12AbEF',variant:sourceName,damage:0,broken:0,blows:[],ram:false,radio:3},heading:180};
+function deriveCarFields(seed,vehicle,sourceName,heading=180){
+  const result={...structuredClone(seed),car:{type:vehicle,paint:vehicle==='taxi'?TAXI_PAINT:vehicle==='garbage'?'#e8701e':'#12AbEF',variant:sourceName,damage:0,broken:0,blows:[],ram:false,radio:3},heading};
   if(vehicle!=='sedan')delete result.car.ram;
   const unowned=s=>{const c=structuredClone(s);delete c.car;delete c.heading;return c;};
   assert.deepEqual(unowned(result),unowned(seed),'seed changed fields besides source car/heading');return result;
