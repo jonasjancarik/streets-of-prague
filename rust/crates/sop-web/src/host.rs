@@ -777,7 +777,8 @@ impl WebGame {
         // city namespace; failed/cancelled imports and GPU recovery retain it.
         if let Some(gpu)=self.gpu.as_mut(){gpu.renderer.reset_city_car_scene();gpu.renderer.clear_buses();}
         if let Some(areas)=self.car_areas.as_mut(){areas.reset_scene();}
-        if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();}
+        if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}
+        if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();}
         session.base_car=physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         self.session=session;self.game=game;self.detailed=detailed;self.post_picture.clear();
         if let Some(source)=self.source.as_mut(){if physics.is_some(){source.cancel();}source.physics=physics;if let Some(city)=next_city{source.traffic=Some(city);source.grounds=next_grounds;}}
