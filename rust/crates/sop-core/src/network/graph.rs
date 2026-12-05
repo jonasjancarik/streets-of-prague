@@ -55,6 +55,10 @@ pub struct GraphBudget(Arc<Budget>);
 pub struct GraphMemory {
     _lease: Lease,
 }
+impl GraphMemory{
+    /// Actual bytes retained by this non-clone reservation; no credit is moved.
+    pub fn bytes(&self)->usize{self._lease.bytes}
+}
 impl GraphBudget {
     /// Identity of the existing shared graph reservation owner, not its usage.
     pub fn same_owner(&self, other: &Self) -> bool {

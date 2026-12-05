@@ -17,6 +17,13 @@ pub struct Footfall {
     _memory: GraphMemory,
 }
 impl Footfall {
+    /// Genuine Source Footfall(null): no raster was supplied. The host must
+    /// authenticate that absence; this does not turn an unready map into one.
+    pub fn without_map(budget:&GraphBudget)->Result<Self,Error>{
+        let memory=budget.reserve_memory(size_of::<Self>())?;
+        Ok(Self{share:Vec::new(),width:0,height:0,x0:0.,y1:0.,cell:1.,budget:budget.clone(),_memory:memory})
+    }
+
     /// Red channel after genuine8-bit PNG expansion. Source stores (red/255)^2
     /// into a Float32Array; it does not apply image colour conversion or alpha.
     /// The native provider certifies the real MapIndex/graph/input provenance.
@@ -81,12 +88,12 @@ impl Footfall {
     pub fn same_budget(&self, budget: &GraphBudget) -> bool {
         self.budget.same_owner(budget)
     }
-    /// Source's no-country-extension profile: clamp actual map edge cells.
-    /// Missing input is not represented by this type or a fabricated quiet map.
+    /// Clamp actual raster edge cells, or use Source QUIET for Footfall(null).
     pub fn at(&self, x: f64, y: f64) -> Result<f64, Error> {
         if ![x, y].into_iter().all(|n| n.is_finite() && n.abs() <= 1e7) {
             return Err(Error::Invalid("footfall sample"));
         }
+        if self.share.is_empty(){return Ok(0.036);}
         let fx = (x - self.x0) / self.cell - 0.5;
         let fy = (self.y1 - y) / self.cell - 0.5;
         let i = fx.floor();
@@ -106,6 +113,7 @@ impl Footfall {
         if !radius.is_finite() || !(0. ..=10000.).contains(&radius) {
             return Err(Error::Invalid("footfall radius"));
         }
+        if self.share.is_empty(){return Ok(0.036);}
         let step = self.cell.max(radius / 12.);
         let mut sum = 0.;
         let mut count = 0;

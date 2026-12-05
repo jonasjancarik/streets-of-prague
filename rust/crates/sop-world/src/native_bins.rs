@@ -67,6 +67,13 @@ pub(crate) fn json_preflight(bytes: &[u8], cap: usize) -> Result<()> {
     Ok(())
 }
 impl Catalogue {
+    /// Source anywhere has no city furniture/survey files. This is a typed
+    /// absence receipt for that authenticated zero-grid owner, never a fallback.
+    pub fn source_anywhere_absent(index:Arc<MapIndex>)->Result<Self>{
+        ensure!(index.is_source_anywhere()&&index.countryside.as_ref().is_some_and(|c|c.dynamic_source().is_some()),"furniture absence requires Source anywhere domain");
+        Ok(Self{index,rows:Vec::new(),benches:Vec::new(),hash:sha256(b"Source anywhere: no furniture file"),survey_hash:sha256(b"Source anywhere: no survey file"),survey_rows:0})
+    }
+
     /// Both actual map-wide files are required by source furnitureEnabled. The
     /// survey is authenticated/validated once, not used as invented lamp geometry.
     pub fn decode(index: Arc<MapIndex>, json: &[u8], survey: &[u8]) -> Result<Self> {

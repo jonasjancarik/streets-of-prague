@@ -177,19 +177,22 @@ impl TileBytes {
     pub fn with_mapped_fences_request(mut self,request:crate::mapped_fences::Request)->Self{self.mapped_fences_request=request;self}
 
     pub async fn fetch(source: &impl AssetSource, index: &MapIndex, id: TileId) -> Result<Self> {
+        Self::fetch_parts(source,index,id,None).await
+    }
+    pub async fn fetch_generated(source:&impl AssetSource,index:&MapIndex,id:TileId,generated:crate::countryside::packet::GeneratedTile)->Result<Self>{
+        Self::fetch_parts(source,index,id,Some(generated.take(index,id)?)).await
+    }
+    async fn fetch_parts(source:&impl AssetSource,index:&MapIndex,id:TileId,generated:Option<(Vec<u8>,Option<Vec<u8>>)>) -> Result<Self> {
         ensure!(
             index.contains_tile(id),
             "requested tile is not in map index"
         );
         let key = format!("tiles/{}_{}", id.0, id.1);
-        let metadata = source
-            .read(&format!("{key}.json"))
-            .await
-            .with_context(|| key.clone())?;
+        let (metadata,generated_heights)=if let Some((metadata,heights))=generated{(metadata,heights)}else{(source.read(&format!("{key}.json")).await.with_context(||key.clone())?,None)};
         // Metadata controls optional file presence, never a failed optional read.
         let tile = TileMetadata::decode(&metadata, index, id.0, id.1)?;
         let suffix = if index.gzip { ".gz" } else { "" };
-        let heights = source.read(&format!("{key}.height.bin{suffix}")).await?;
+        let heights = if let Some(heights)=generated_heights{heights}else{source.read(&format!("{key}.height.bin{suffix}")).await?};
         let ipr = if tile.ipr.is_some() {
             Some(source.read(&format!("{key}.ipr.bin{suffix}")).await?)
         } else {
@@ -239,7 +242,7 @@ impl TileBytes {
         let passages=crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared);
         Ok(Self {
             landmarks:None,
-            source_ground_requested:false,
+            source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
             worker_budget:physics_budget::WorkerBudget::Maximum,
             passages,
             shell:Ok(None),shell_requested:false,

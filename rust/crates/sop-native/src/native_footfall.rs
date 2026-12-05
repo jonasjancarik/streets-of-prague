@@ -228,6 +228,14 @@ impl Finished {
     }
 }
 impl Prepared {
+    pub fn source_anywhere_absent(index:Arc<MapIndex>,graph:&WalkGraph)->Result<Self>{
+        ensure!(index.is_source_anywhere()&&index.countryside.as_ref().is_some_and(|c|c.dynamic_source().is_some()),"Footfall absence requires authenticated Source anywhere");
+        let index_bytes=index_pin_bytes(&index)?;
+        let memory=graph.budget().reserve_memory(size_of::<Self>()+4*size_of::<usize>()+index_bytes)?;
+        let field=Footfall::without_map(graph.budget())?;
+        Ok(Self{index,graph:graph.identity(),field,meta_hash:sha256(b"Source anywhere: no Footfall metadata"),png_hash:sha256(b"Source anywhere: no Footfall raster"),_memory:memory,index_bytes})
+    }
+
     pub fn owns(&self, index: &Arc<MapIndex>, graph: &WalkGraph) -> bool {
         Arc::ptr_eq(index, &self.index)
             && graph.owns_identity(&self.graph)

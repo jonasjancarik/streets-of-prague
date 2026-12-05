@@ -94,7 +94,8 @@ pub struct Streaming {
     route_interest_error: Option<crate::native_route_interest::Error>,
     index: Arc<MapIndex>,
     source: Arc<TrackedAssets>,
-    country_charge:Option<sop_world::streaming::TemporaryCpu>,
+    country_charge:Option<Arc<sop_world::streaming::TemporaryCpu>>,
+    country_places:crate::native_country_places::State,
     shell_request:sop_world::building_shell::Request,
     standing_request:sop_world::standing_trees::Request,
     land_use_request:sop_world::land_use::Request,
@@ -147,14 +148,23 @@ impl Streaming {
             (Some(extent),Some(location))=>{
                 let credit=self.cache.reserve_temporary_cpu(Assets::country_source_bytes()).ok_or_else(||anyhow::anyhow!("country source transport owner exceeds actual Cache"))?;
                 let source=Assets::from_prepared_country(base,location,extent.clone())?;
-                self.source=Arc::new(TrackedAssets{inner:source,trace:self.source.trace.clone(),kind:"country-stream"});self.country_charge=Some(credit);
+                self.source=Arc::new(TrackedAssets{inner:source,trace:self.source.trace.clone(),kind:"country-stream"});self.country_charge=Some(Arc::new(credit));
             }
             _=>anyhow::bail!("country source/seed receipt configuration differs"),
         }
         Ok(self)
     }
+    pub fn with_dynamic_country(mut self,base:&str,archive:&str,elevation:Option<&str>)->Result<Self>{
+        let extent=self.index.countryside.as_ref().ok_or_else(||anyhow::anyhow!("dynamic country seed receipt absent"))?.clone();
+        let credit=self.cache.reserve_temporary_cpu(Assets::country_source_bytes_dynamic()).ok_or_else(||anyhow::anyhow!("dynamic country transport owner exceeds actual Cache"))?;
+        let credit=Arc::new(credit);let source=Assets::from_dynamic_country(base,archive,elevation,extent,credit.clone())?;
+        self.source=Arc::new(TrackedAssets{inner:source,trace:self.source.trace.clone(),kind:"country-dynamic"});self.country_charge=Some(credit);
+        Ok(self)
+    }
+    pub fn country_place(&self,p:[f64;2])->Option<&str>{self.country_places.at(p)}
+    pub fn complete_country_places(&mut self,done:crate::native_country_places::Finished){self.country_places.complete(done,&self.index);}
     pub fn countryside_status(&self)->serde_json::Value{
-        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size()}))
+        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size(),"dynamic":c.dynamic_source().is_some(),"generation_phase_bytes":sop_world::countryside::memory::WORKING_BYTES,"places":self.country_places.status()}))
     }
     fn poles_cpu_wait(&self)->bool{
         #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()||self.lamp_posts.preparation_cpu_bytes().is_some()||self.lamp_posts.waiting_source()}
@@ -510,6 +520,7 @@ impl Streaming {
             route_interest_error: None,
             index,
             country_charge:None,
+            country_places:Default::default(),
             source: Arc::new(TrackedAssets {
                 inner: Assets::new(location)?,
                 trace: trace.clone(),
@@ -571,7 +582,7 @@ impl Streaming {
     pub(super) fn optional_source_jobs(&self) -> usize {
         self.close
             .pending_jobs()
-            .max(self.worker_pool.optional_jobs())
+            .max(self.worker_pool.optional_jobs())+self.country_places.pending()
     }
     fn r1_worker_lent(&self) -> bool {
         self.worker_pool.lent()
@@ -711,6 +722,18 @@ impl Streaming {
                 // must keep the same support ticket until reupload completes.
                 |tile| (self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
+            // Source anywhere loads its real initial380m cohort before Crowd,
+            // stock and Footfall may observe it. These are World demands only;
+            // actual physics capture still follows the existing actor demands.
+            if self.index.is_source_anywhere()&&let Some(target)=load_target{
+                let tile=self.index.tile;let origin=self.index.origin;
+                let lo=[((target[0]-380.+origin[0])/tile).floor() as i32,((target[1]-380.+origin[1])/tile).floor() as i32];
+                let hi=[((target[0]+380.+origin[0])/tile).floor() as i32,((target[1]+380.+origin[1])/tile).floor() as i32];
+                anyhow::ensure!(TileId(lo[0],lo[1]).cells_through(TileId(hi[0],hi[1])).unwrap_or(u64::MAX)<=64,"Source initial country cohort bound");
+                for i in lo[0]..=hi[0]{for j in lo[1]..=hi[1]{let tile=TileId(i,j);if !self.index.contains_tile(tile){continue;}
+                    if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;}else{demand.push(sop_world::streaming::Demand{tile,priority:1,required:true});}
+                }}
+            }
             for ticket in self.constructor_tickets.iter().flatten().filter(|_|self.constructor_required){
                 anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor held World ticket changed");
                 if let Some(row)=demand.iter_mut().find(|row|row.tile==ticket.tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile:ticket.tile,priority:0,required:true});}
@@ -818,7 +841,7 @@ impl Streaming {
         let optional_worker=self.worker_pool.optional_jobs()!=0;
         let tickets=self.cache.requests_admitted(external,|cache,ticket| {
             if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()) {return false;}
-            if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile)){
+            if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile){
                 if cache.resident(ticket.tile).is_none_or(|r|r.cpu_rejection.is_none()){return true;}
                 if retry_reserved==retry_permits.len(){return false;}
                 let Some(rejection)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)else{return false;};
@@ -842,28 +865,31 @@ impl Streaming {
         for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
+            let source_worker=capture||self.source.inner.needs_country_worker(ticket.tile);
             let shell_request=self.shell_request;let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
             let map_scope=self.map_scope.clone();
             let permit=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_)|*t==ticket)).and_then(Option::take).map(|(_,permit)|permit);
-            anyhow::ensure!(capture==permit.is_some(),"R1 capture reservation mismatch");
+            anyhow::ensure!(source_worker==permit.is_some(),"Source worker reservation mismatch");
             anyhow::ensure!(permit.as_ref().is_none_or(|p|p.bytes()>=worker_budget.bytes()),"R1 capture recipe not reserved");
             let retry_permit=retry_permits.iter_mut().find(|p|p.as_ref().is_some_and(|p|p.ticket()==ticket)).and_then(Option::take);
             let retry_scope=retry_permit.as_ref().map(|_|self._cpu_admission_charge.clone());
-            let cancel=capture.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            let cancel=source_worker.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
             if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
             runtime.spawn(async move {
                 let result=async {
-                    let mut bytes=if capture {TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
+                    let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?)}else{None};
+                    let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
                     bytes=bytes.with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request);
-                    if capture{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}else{bytes.fetch_shell(&*source,&index,shell_request).await;}
-                    if let Some(cache)=facades {bytes.fetch_facades(&*cache,&*source).await;}
+                    if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else if source_worker{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}else{bytes.fetch_shell(&*source,&index,shell_request).await;}
+                    if let Some(cache)=facades {if let Some(scope)=&country{bytes.fetch_facades(&*cache,&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}).await;}else{bytes.fetch_facades(&*cache,&*source).await;}}
+                    drop(country);if source_worker{bytes=bytes.with_worker_budget(worker_budget);}
                     let trace=source.trace.clone();
                     let build_scope=map_scope.clone();
                     let (result,_build_scope)=tokio::task::spawn_blocking(move|| {
                         let begin=Instant::now();
-                        let result=if capture {bytes.with_worker_budget(worker_budget).build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||false)};
+                        let result=if capture {bytes.with_worker_budget(worker_budget).build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))};
                         trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));(result,build_scope)
                     }).await?;
                     result
@@ -877,6 +903,10 @@ impl Streaming {
         self.start_foot_shade(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs())?;
         self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
         self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
+        if external==0&&self.cache.counts().pending_jobs==0&&self.physics_jobs.is_empty()&&!self.upgrades.active()&&self.navigation.pending_metadata_jobs()==0&&physics.as_deref().is_none_or(|p|p.pending_jobs()==0){
+            let point=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
+            if let Err(error)=self.country_places.start(self.index.clone(),self.source.clone(),self.navigation.drive.budget(),crate::native_country_places::Query{epoch:self.source_epoch,at:point},runtime,proxy){tracing::debug!(%error,"country place names await shared Graph credit");}
+        }
         let mut ready: Vec<_> = self
             .cache
             .residents()
@@ -1046,7 +1076,7 @@ impl Streaming {
         let Some(plan) = self.wires.plan(&self.cache)? else {
             return Ok(());
         };
-        let Some(permit) = self.cache.reserve_temporary_cpu(plan.temporary_bytes()) else {
+        let Some(permit) = self.cache.reserve_temporary_cpu(plan.temporary_bytes().checked_add(if self.source.inner.dynamic_country().is_some(){sop_world::countryside::memory::WORKING_BYTES}else{0}).ok_or_else(||anyhow::anyhow!("fine-wire country phase invoice overflow"))?) else {
             self.wires.budget_refused(plan.ticket());
             self.wire_backpressure = Some("shared CPU budget");
             return Ok(());
@@ -1059,12 +1089,13 @@ impl Streaming {
         runtime.spawn(async move {
             let fetched = async {
                 anyhow::ensure!(!work.cancelled(), "fine-wire fetch cancelled");
+                let country=if source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(work.index(),work.ticket().tile,work.cancel_flag(),crate::assets::dynamic_country::Credit::Worker(work.permit()))?)}else{None};
                 let bounded = crate::native_wire_assets::Bounded::new(
                     &source,
                     work.ticket().tile,
                     work.expected_encoded_limit(),
                     work.cancel_flag(),
-                )?;
+                )?.with_country(country.as_ref());
                 TileBytes::fetch(&bounded, &work.index(), work.ticket().tile).await
             }
             .await;
