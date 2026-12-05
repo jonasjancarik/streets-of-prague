@@ -381,10 +381,7 @@ pub(crate) fn prepare_limited(
     );
     let f = w.input[0].facade.map(f64::from);
     let style = f[3].floor() as usize;
-    ensure!(
-        style <= 2 || style == 4,
-        "close current supported complete older, functionalist and family houses; panel profiles remain coarse"
-    );
+    ensure!(style <= 4, "Source facade style domain");
     let look = (((f[3] - style as f64) * 32768.).floor() as usize) % 16;
     let interwar = look == 13;
     let width = f[2] % 1024.;
@@ -484,7 +481,7 @@ pub(crate) fn prepare_limited(
                     ],
                     -1,
                     1.,
-                    1,
+                    if style == 3 { 0 } else { 1 },
                     None,
                     None,
                     bay,
@@ -498,7 +495,7 @@ pub(crate) fn prepare_limited(
                     ],
                     -1,
                     1.,
-                    1,
+                    if style == 3 { 0 } else { 1 },
                     None,
                     None,
                     bay,
@@ -507,7 +504,13 @@ pub(crate) fn prepare_limited(
             Ok(())
         };
         band(&mut out, miny, 0f64.min(maxy))?;
-        let upper_rows = if interwar { 8 } else { 3 };
+        let upper_rows = if style == 3 {
+            12
+        } else if interwar {
+            8
+        } else {
+            3
+        };
         band(
             &mut out,
             (ground + upper_rows as f64 * storey).max(miny),
@@ -530,10 +533,11 @@ pub(crate) fn prepare_limited(
                 let fits = *eligibility
                     .entry((j, row))
                     .or_insert_with(|| fits(w, layer, j, bottom, h, bay));
-                if !fits || (row > 3 && layer != 113) {
-                    // This family uses Source's high-floor masonry and clipped
-                    // infill. Retain the already-published older/house contract.
-                    let infill = if style == 2 {
+                if !fits || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
+                    // Source keeps high loggias, but plain windows above row3
+                    // and clipped cells use masonry/infill in the new families.
+                    // Retain the already-published older/house contract.
+                    let infill = if style == 2 || style == 3 {
                         if fits { 0 } else { 10 }
                     } else {
                         16
