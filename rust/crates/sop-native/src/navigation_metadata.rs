@@ -1,7 +1,7 @@
 //! Metadata-only ownership over the SAME Navigation graphs. Root owns IO and
 //! scheduling; no terrain, renderer, actor, route or source RNG lives here.
 use super::*;
-use anyhow::{Result, ensure};
+use anyhow::{Result, ensure,Context};
 use sop_core::network::GraphMemory;
 use sop_world::{MapIndex, navigation::Input};
 use std::{
@@ -15,6 +15,9 @@ pub const MAX_TILES: usize = 128;
 pub const WORKER_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const FINGERPRINT_STAGING: usize = 16 * 1024 * 1024;
 const TABLE_BYTES: usize = 512 * 1024;
+// Existing paid table covers all current World/metadata records, bounded error
+// text and queue/map-node storage, including the scalar receipt.
+const _:()=assert!((MAX_TILES+CITY_WORLD_RECEIPTS)*(std::mem::size_of::<TileReceipt>()+160)+MAX_TILES*(1024+160)+65536<=TABLE_BYTES);
 static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct MetadataKey {
@@ -74,7 +77,7 @@ pub struct MetadataWork {
 }
 pub struct MetadataFinished {
     work: MetadataWork,
-    result: Result<(Input, [u8; 32]), String>,
+    result: Result<(Input, [u8; 32],Option<sop_world::built_up::Receipt>), String>,
 }
 impl MetadataFinished {
     pub fn key(&self) -> MetadataKey {
@@ -155,12 +158,14 @@ impl MetadataWork {
                 input.retained_bytes() <= 16 * 1024 * 1024,
                 "navigation metadata retained inputs limit"
             );
+            let available=WORKER_BYTES.checked_sub(encoded.capacity()+input.retained_bytes()).context("built-up metadata remaining worker credit")?;
+            let built_up=sop_world::built_up::Receipt::decode_metadata(&self.index,self.key.tile,&encoded,available)?;
             let digest = fingerprint(&input)?;
             ensure!(
                 !self.cancel.load(Ordering::Acquire),
                 "navigation metadata cancelled"
             );
-            Ok((input, digest))
+            Ok((input, digest,built_up))
         })()
         .map_err(bounded_message);
         MetadataFinished { work: self, result }
@@ -410,7 +415,7 @@ impl Navigation {
         let result = if result.is_err() && self.metadata_has_world(key.tile) {
             Ok(())
         } else {
-            result.and_then(|(input, fingerprint)| {
+            result.and_then(|(input, fingerprint,built_up)| {
                 if let Some(error) = self.metadata.errors.get(&key.tile) {
                     return Err(error.clone());
                 }
@@ -418,12 +423,14 @@ impl Navigation {
                     if t.fingerprint != fingerprint || !Arc::ptr_eq(&t.index, &work.index) {
                         return Err("World/metadata navigation source mismatch".into());
                     }
+                    if t.built_up!=built_up{return Err("World/metadata built-up source mismatch".into());}
                     t.metadata = true;
                 } else {
                     let batches = self.add_input(input).map_err(bounded_message)?;
                     self.tiles.insert(
                         key.tile,
                         TileReceipt {
+                            built_up,
                             batches,
                             fingerprint,
                             index: work.index.clone(),

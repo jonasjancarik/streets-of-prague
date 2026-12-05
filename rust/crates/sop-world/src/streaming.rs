@@ -172,6 +172,8 @@ impl<T> Cache<T> {
         })
     }
     /// Immutable declared admission limit, independent of concurrent loans.
+    pub fn job_limit(&self)->usize { self.budget.jobs }
+    pub fn tile_limit(&self)->usize { self.budget.tiles }
     pub fn cpu_limit(&self)->usize { self.budget.cpu_bytes }
     pub fn gpu_limit(&self)->usize { self.budget.gpu_bytes }
     /// Charge additional retained fine CPU data under the SAME cache budget.

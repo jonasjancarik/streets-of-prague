@@ -1,7 +1,7 @@
 //! Native ownership of qualified source ambience inputs and optional recordings.
 //! World/cache readiness is explicit; no pending input becomes a guessed value.
 use crate::{audio, profiling::TrackedAssets, streaming::Streaming};
-use sop_world::ambience_spatial::{Beyond, FootfallMap, FootfallMeta, RefreshCadence, road_noise};
+use sop_world::ambience_spatial::{FootfallMap, FootfallMeta, RefreshCadence, road_noise};
 use sop_world::streaming::NearbyTiles;
 
 pub struct Prepared {
@@ -11,13 +11,11 @@ pub struct Prepared {
 }
 /// Runs on a dedicated blocking preparation job via the runtime's I/O handle.
 /// Errors disable this optional producer, not the playable world/foreground audio.
-pub async fn prepare(data: &TrackedAssets, samples: &TrackedAssets) -> Result<Prepared, String> {
-    let raster = audio::load_density_raster(data, FootfallMeta::decode)
-        .await
-        .map_err(|e| e.to_string())?;
-    let (meta, size, red) = raster.into_parts();
-    let density = FootfallMap::from_red(meta, size, &red).map_err(|e| e.to_string())?;
-    drop(red);
+pub async fn prepare(data: &TrackedAssets, samples: &TrackedAssets, source_anywhere:bool) -> Result<Prepared, String> {
+    let density=if source_anywhere {FootfallMap::source_failed_load()}else{
+        let raster=audio::load_density_raster(data,FootfallMeta::decode).await.map_err(|e|e.to_string())?;
+        let(meta,size,red)=raster.into_parts();FootfallMap::from_red(meta,size,&red).map_err(|e|e.to_string())?
+    };
     let bank = std::sync::Arc::new(
         audio::ambience_bank(samples)
             .await
@@ -125,6 +123,7 @@ impl State {
             self.queries = self.queries.saturating_add(1);
             let result = (|| {
                 let stream = stream.ok_or(InputError::MissingWorld)?;
+                if !stream.built_up_ready(){return Err(InputError::Pending);}
                 if stream.coverage.at(actor).is_none() {
                     return Err(InputError::Coverage);
                 }
@@ -138,7 +137,7 @@ impl State {
                     .near(tiles)
                     .map_err(|_| InputError::Graph)?;
                 let busy = density
-                    .busy_150(actor[0], actor[1], |_, _| Beyond::Missing)
+                    .busy_150(actor[0], actor[1], |x,y| stream.built_up_at(x,y))
                     .map_err(|_| InputError::Spatial)?;
                 let road = road_noise(near.drive(), actor[0], actor[1])
                     .map_err(|_| InputError::Spatial)?;
