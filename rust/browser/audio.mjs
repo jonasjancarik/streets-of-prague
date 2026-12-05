@@ -1,6 +1,6 @@
 // Web Audio adapter only. Rust owns every event, rule, recipe and DSP: the
 // Source engine/drivetrain/tyre/crash, WeatherSound, passing traffic and
-// traffic horn/bell (toot) graphs (the same native files) rendered into blocks, the city Ambience targets, inputs and start
+// traffic horn/bell (toot) and player Horn graphs (the same native files) rendered into blocks, the city Ambience targets, inputs and start
 // offsets, the stored Settings > Sound values. This file decodes the actual
 // Source recordings, builds the Source Sound.start output graph (nine bus
 // gains from the stored mix, ANC shelf on the noisy buses, the shared duck on
@@ -79,7 +79,8 @@ export class BrowserAudio {
   // weather, then Source passing traffic L and R (each car already panned by
   // Rust, as Source PassingVoice's StereoPanner into the traffic bus), then
   // Source traffic horns/bicycle bells L and R (each toot panned by Rust, as
-  // Source toot's StereoPanner into the horns bus: no ANC shelf, no duck).
+  // Source toot's StereoPanner into the horns bus: no ANC shelf, no duck),
+  // with your own mono Horn/bell added equally to both by Rust.
   this.splitter=ctx.createChannelSplitter(CHANNELS);const crash=ctx.createChannelMerger(2),traffic=ctx.createChannelMerger(2),horns=ctx.createChannelMerger(2);
   this.splitter.connect(this.bus.engine,0);this.splitter.connect(this.bus.tyres,1);
   this.splitter.connect(crash,2,0);this.splitter.connect(crash,3,1);crash.connect(this.bus.bangs);

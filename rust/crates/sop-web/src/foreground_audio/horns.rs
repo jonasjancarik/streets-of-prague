@@ -29,13 +29,20 @@
 //! toot has reserved its tail and queue slot; a bell draws nothing. Clock:
 //! the synth's rendered-frame counter (hold freezes it; mute keeps it).
 //!
+//! The player's own held horn and bicycle bell (Source `Sound.horn`, the
+//! `Horn` graph) is `Player` below: the SAME native `horn.rs` Control and
+//! retained DSP, fed by `player_horn` from the ordinary Q / controller Y /
+//! touch Horn input. Mono, as Source's `Horn` into the bus: the host adds it
+//! to BOTH horns channels 8 and 9 (native `Voice` adds it to the same bus).
+//! It draws no randomness; its clock is the same rendered frames.
+//!
 //! Sirens are not here: the "Horns and sirens" group is only partly fed.
 use super::Synth;
 use sop_app::sound::{EventStamp, Gate};
 
 #[allow(
     dead_code,
-    reason = "shared native module; the browser toots with its Kind (the foreground horn has no browser producer)"
+    reason = "shared native module; the browser uses its Kind, Control, Dsp, Submit and Stats"
 )]
 #[path = "../../../sop-native/src/audio/horn.rs"]
 mod horn;
@@ -59,7 +66,82 @@ use super::wave;
 use crate::traffic_audio::mixer;
 
 pub(crate) use honk::{Ear, Index, Receipt};
+pub(crate) use horn::{Kind as HornKind, Submit as HornSubmit};
 pub(crate) use toot::{Input as TootInput, Submit as TootSubmit};
+
+/// The player's own Source `Horn` (native horn.rs Control and Dsp), owned by
+/// the synth so it renders on its audio clock. Created with the synth (no
+/// random draw); the source graph itself starts on the first admitted press.
+pub(crate) struct Player {
+    control: horn::Control,
+    dsp: horn::Dsp,
+    calls: u64,
+    last: Option<HornSubmit>,
+    frames: u64,
+    sounding: u64,
+    peak: f32,
+}
+impl Default for Player {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Player {
+    /// horn.rs's own static heap bound (both Arc blocks from the actual
+    /// types, the sine table, the saw bank from its range, both bell tables at
+    /// their exact lengths). The inline control and DSP are part of
+    /// `size_of::<Synth>()`.
+    pub fn retained_bytes_bound() -> usize {
+        horn::Control::retained_bytes_bound()
+    }
+    /// What horn.rs actually retains (same parts, actual capacities).
+    pub fn retained_bytes(&self) -> usize {
+        self.control.retained_bytes()
+    }
+    pub fn new() -> Self {
+        let (control, dsp) = horn::Control::new();
+        Self {
+            control,
+            dsp,
+            calls: 0,
+            last: None,
+            frames: 0,
+            sounding: 0,
+            peak: 0.,
+        }
+    }
+    pub fn set_state(&self, gate: Gate) {
+        self.control.set_state(gate);
+    }
+    /// Native Sound::begin_epoch: forget the model and retire the graph.
+    pub fn begin_epoch(&mut self, epoch: u64) {
+        self.control.begin_epoch(epoch);
+    }
+    /// One Source `Horn.set(on, kind)` (inactive context: release only).
+    pub fn set(&mut self, on: bool, kind: HornKind) -> HornSubmit {
+        let s = self.control.set(on, kind);
+        self.calls += 1;
+        self.last = Some(s);
+        s
+    }
+    /// One mono frame on the synth clock.
+    pub fn sample(&mut self) -> f32 {
+        let out = self.dsp.sample();
+        self.frames += 1;
+        if out != 0. {
+            self.sounding += 1;
+            self.peak = self.peak.max(out.abs());
+        }
+        out
+    }
+    pub fn status(&self) -> serde_json::Value {
+        let s = self.control.stats();
+        serde_json::json!({"calls":self.calls,"last":self.last.map(|v|format!("{v:?}")),
+            "dsp_frames":self.frames,"horn_frames":self.dsp.frames,"sounding_frames":self.sounding,"peak":self.peak,
+            "retained_bytes":self.retained_bytes(),"bound_bytes":Self::retained_bytes_bound(),
+            "stats":{"queue_full":s.queue_full,"bell_full":s.bell_full,"retired":s.retired}})
+    }
+}
 
 /// The shared Source toot tails (16) and their DSP, owned by the synth so
 /// they render on its audio clock.

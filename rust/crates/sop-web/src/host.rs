@@ -229,6 +229,8 @@ impl WebGame {
         if paused {self.pad.focus_lost();} else {self.pad.suspend();}
         self.jump_pending = false;
         self.touch = Default::default();
+        // Native pause/focus transitions release the held horn.
+        self.audio.horn(false, &self.game);
     }
 
     /// Browser device sampling is an adapter; the native host uses this same
@@ -253,6 +255,11 @@ impl WebGame {
         }
         if focused && !self.game.paused && self.overhead() {
             self.overhead_zoom.pad(frame.zoom).map_err(js_error)?;
+        }
+        // Source gamepad.ts dispatches button 3 (Y) as KeyQ down/up: the
+        // same honk edges as the keyboard (audio only).
+        for c in frame.changes().filter(|c| c.key == sop_app::gamepad::KeyCode::KeyQ) {
+            self.audio.horn(c.down, &self.game);
         }
         let changes: Vec<_> = frame
             .changes()
@@ -280,6 +287,7 @@ impl WebGame {
         self.pad.focus_lost();
         self.jump_pending = false;
         self.touch = Default::default();
+        self.audio.horn(false, &self.game);
     }
 
     pub fn touch_state(&mut self, x:f64, y:f64, pedal:f64, brake:bool, stick_only:bool) -> Result<(),JsValue> {
@@ -300,6 +308,13 @@ impl WebGame {
         if !self.game.paused && !self.game.driving {
             self.jump_pending = true;
         }
+    }
+
+    /// Source `honk(on)`: one press (`true`) or release edge of the ordinary
+    /// Q key or the touch Horn button. Your own horn, or a bicycle's bell,
+    /// for the actual controlled body; on foot only a release. Audio only.
+    pub fn horn(&mut self, on: bool) {
+        self.audio.horn(on, &self.game);
     }
 
     /// Page context state: running context with play not held, the Source
@@ -1281,6 +1296,10 @@ impl WebGame {
         let shelter_sample=self.eye.shelter_sample(&self.game).then(||{let w=&self.game.walker;sop_world::sound_surface::PassageSample{x:w.x,y:w.y,mesh_y:sop_core::play::Ground::height(&self.game.walker_support.view(&ground),w.x,w.y)+w.visual_offset(),joined:crate::audio::roof_revision(&ground)}});
         self.audio.refresh_shelter(shelter_sample,|x,y|crate::audio::passage(&ground,x,y),|x,y|crate::audio::roof(&ground,x,y));
         let car_key=owner.as_ref().and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
+        // Source honk per-frame rule (a horn held after leaving the vehicle
+        // stops), then Settings > Sound's player-horn readiness. Audio only.
+        self.audio.horn_frame(&self.game);
+        if let Some(s)=self.settings.as_mut(){s.set_player_horn(self.audio.player_horn_ready());}
         // Source surfaceT/surfaceUnder at the occupied car from the resident
         // tiles' own street receipts (shared TyreLatch), then the one update.
         self.audio.tyre_material(&ground,&self.game,dt);

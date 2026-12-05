@@ -14,6 +14,11 @@ const CREATE: u64 = 1;
 const FREQUENCY: u64 = 2;
 const LEVEL: u64 = 4;
 const BELL: u64 = 8;
+/// `Prepared::new` exact-size bell table length (two delay variants) and its
+/// saw bank's frequency range (minimum, maximum, step), named once so the
+/// static invoice reads them.
+const BELL_LEN: usize = 44100;
+const SAW: [f64; 3] = [256.0, 800.0, 0.25];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Kind {
@@ -164,6 +169,46 @@ impl Control {
             retired: self.shared.retired.load(Ordering::Relaxed),
         }
     }
+    /// Upper bound of the heap `new` allocates and the Control/Dsp pair
+    /// retains, before construction: the two `Arc::new` blocks (`Shared` with
+    /// its 64 command slots and counters, `Prepared`) sized as std's ArcInner,
+    /// the sine table, the saw bank from its actual range and both bell tables
+    /// at their exact-size range lengths. Hosts prepay this. The inline
+    /// Control and Dsp (16 bell cursors) belong to their owner's size.
+    pub fn retained_bytes_bound() -> usize {
+        arc_block::<Shared>()
+            .saturating_add(arc_block::<Prepared>())
+            .saturating_add(TABLE.saturating_mul(std::mem::size_of::<f32>()))
+            .saturating_add(super::wave::WaveBank::<7>::heap_bytes_bound(
+                SAW[0], SAW[1], SAW[2],
+            ))
+            .saturating_add(
+                BELL_LEN
+                    .saturating_mul(2)
+                    .saturating_mul(std::mem::size_of::<f32>()),
+            )
+    }
+    /// What this Control actually retains (same parts, actual capacities).
+    pub fn retained_bytes(&self) -> usize {
+        let p = &*self._prepared;
+        arc_block::<Shared>()
+            .saturating_add(arc_block::<Prepared>())
+            .saturating_add(p.sine.capacity() * std::mem::size_of::<f32>())
+            .saturating_add(p.saw.retained_heap_bytes())
+            .saturating_add(
+                p.bell
+                    .iter()
+                    .map(|b| b.capacity() * std::mem::size_of::<f32>())
+                    .sum::<usize>(),
+            )
+    }
+}
+/// One `Arc::new::<T>` block: the two counters then `T`, padded (std's
+/// ArcInner layout, as `toot.rs`). Overflow saturates so an invoice refuses.
+fn arc_block<T>() -> usize {
+    std::alloc::Layout::new::<[usize; 2]>()
+        .extend(std::alloc::Layout::new::<T>())
+        .map_or(usize::MAX, |(l, _)| l.pad_to_align().size())
 }
 struct Prepared {
     sine: Vec<f32>,
@@ -181,9 +226,9 @@ impl Prepared {
         let sine: Vec<f32> = (0..TABLE)
             .map(|i| (2.0 * std::f64::consts::PI * i as f64 / TABLE as f64).sin() as f32)
             .collect();
-        let saw = super::wave::WaveBank::new(super::wave::Shape::Saw, 14, 256.0, 800.0, 0.25);
+        let saw = super::wave::WaveBank::new(super::wave::Shape::Saw, 14, SAW[0], SAW[1], SAW[2]);
         let bell = std::array::from_fn(|delay| {
-            (0usize..44100)
+            (0usize..BELL_LEN)
                 .map(|i| {
                     let t = i as f64 / RATE;
                     let gain = if t < 0.004 {
@@ -537,6 +582,11 @@ mod tests {
         }
         eprintln!("horn sparse max sample error {worst}");
         assert!(worst < 0.03, "source horn DSP drift {worst}");
+    }
+    #[test]
+    fn static_heap_invoice_equals_actual_construction() {
+        let (c, _d) = Control::new();
+        assert_eq!(c.retained_bytes(), Control::retained_bytes_bound());
     }
     #[test]
     fn retained_bells_overload_epochs_and_callbacks_are_bounded() {

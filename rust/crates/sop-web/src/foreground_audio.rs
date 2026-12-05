@@ -8,7 +8,9 @@
 //! compiled here unchanged through #[path], plus the Source passing traffic
 //! voices (`traffic_audio`, native `audio/passing.rs` on the same noise) and
 //! the Source traffic horns and bicycle bells (`horns`, native `audio/toot.rs`
-//! fed once per accepted step by the shared native honk policy).
+//! fed once per accepted step by the shared native honk policy) and the
+//! player's own held horn/bicycle bell (`horns::Player`, native `audio/horn.rs`,
+//! fed by `player_horn` from the ordinary horn input).
 //! Rust renders fixed planar PCM
 //! blocks; WebAudio only plays them through the Source bus graph (bus
 //! volumes, ANC shelf, duck, master and compressor nodes).
@@ -49,9 +51,13 @@ mod weather;
 /// The native command slots weather.rs pushes to (`audio/mixer/queue.rs`).
 #[path = "foreground_audio/mixer.rs"]
 pub(crate) mod mixer;
-/// Source traffic horns and bicycle bells (native toot.rs + honk.rs).
+/// Source traffic horns and bicycle bells (native toot.rs + honk.rs), and
+/// the player's own horn voice (native horn.rs).
 #[path = "foreground_audio/horns.rs"]
 pub(crate) mod horns;
+/// The player's horn input adapter (Source `honk(on)`, native Events::horn).
+#[path = "foreground_audio/player_horn.rs"]
+pub(crate) mod player_horn;
 /// weather.rs's context rate (native `audio::CONTEXT_SAMPLE_RATE`).
 const CONTEXT_SAMPLE_RATE: u32 = 44_100;
 pub use weather::{Frame as WeatherFrame, Submit as WeatherSubmit};
@@ -74,8 +80,10 @@ pub const BLOCK: usize = 1024;
 /// shared Source duck as an offset (duck - 1) for the ducked bus gain, the
 /// weather bus (Source WeatherSound is mono into its bus), then the Source
 /// passing traffic left and right (`traffic_audio`, panned per car) for the
-/// traffic bus, then the Source traffic horns/bells left and right (`horns`,
-/// panned per toot) for the horns bus. The page pins this exact layout.
+/// traffic bus, then the Source horns bus left and right: the traffic
+/// horns/bells (`horns`, panned per toot) plus the player's own mono horn or
+/// bell (`horns::Player`, equal in both, as Source's unpanned `Horn` into the
+/// bus). The page pins this exact layout.
 pub const CHANNELS: usize = 10;
 /// Source shared-duck time constants and recovery delay (Sound.duck).
 const DUCK_DIP_TAU: f64 = 0.03;
@@ -172,6 +180,8 @@ pub struct Synth {
     traffic: crate::traffic_audio::Voices,
     /// Source traffic horn/bell tails and DSP (native toot.rs).
     horns: horns::Voices,
+    /// The player's own Source Horn and DSP (native horn.rs).
+    player_horn: horns::Player,
 }
 impl Synth {
     /// Everything a Synth retains, from the actual included types (no
@@ -187,6 +197,7 @@ impl Synth {
             .and_then(|n| n.checked_add(weather::Control::retained_bytes_bound()))
             .and_then(|n| n.checked_add(crate::traffic_audio::Voices::retained_bytes_bound()))
             .and_then(|n| n.checked_add(horns::Voices::retained_bytes_bound()))
+            .and_then(|n| n.checked_add(horns::Player::retained_bytes_bound()))
             .context("browser foreground synth invoice overflow")
     }
     /// Builds the shared Source tables once: the engine graph from an
@@ -202,6 +213,8 @@ impl Synth {
         let traffic = crate::traffic_audio::Voices::new(control.noise())?;
         // Source toot tails: their own tables, no noise and no random draw.
         let horns = horns::Voices::new();
+        // Source Horn: its own tables, no noise and no random draw.
+        let player_horn = horns::Player::new();
         let mut out = Vec::new();
         out.try_reserve_exact(CHANNELS * BLOCK)?;
         out.resize(CHANNELS * BLOCK, 0.0);
@@ -228,6 +241,7 @@ impl Synth {
             weather_unrendered: 0,
             traffic,
             horns,
+            player_horn,
         };
         synth.set_state(synth.gate, true);
         Ok(synth)
@@ -244,6 +258,7 @@ impl Synth {
         self.weather.set_state(gate);
         self.traffic.set_state(gate);
         self.horns.set_state(gate);
+        self.player_horn.set_state(gate);
     }
     /// A Source save load or new scene: forget the old car and its graph.
     /// Crash cooldown/voice state belongs to actual lifetimes (native).
@@ -256,6 +271,8 @@ impl Synth {
         self.traffic.begin_epoch(epoch);
         // Source toot tails belong to the context: an admitted horn finishes.
         self.horns.begin_epoch(epoch);
+        // The player's Horn is the scene's car: forget and retire (native).
+        self.player_horn.begin_epoch(epoch);
     }
     /// The Source passing traffic voices (`traffic_audio::State::update`
     /// submits through this, once per render frame).
@@ -271,6 +288,12 @@ impl Synth {
         random: impl FnMut() -> f64,
     ) -> horns::TootSubmit {
         self.horns.submit(input, self.frame, random)
+    }
+    /// Source Sound.horn(on, kind) for the player's own horn or bicycle bell
+    /// (`player_horn` calls this on input edges only). No clock or random
+    /// read: the DSP starts on the next rendered frame.
+    pub fn horn(&mut self, on: bool, kind: horns::HornKind) -> horns::HornSubmit {
+        self.player_horn.set(on, kind)
     }
     /// Exactly one Source Sound.update per render frame.
     pub fn foreground(&mut self, frame: Frame) -> Submission {
@@ -339,6 +362,7 @@ impl Synth {
             let weather = self.weather_dsp.sample();
             let traffic = self.traffic.frame();
             let horns = self.horns.frame();
+            let player = self.player_horn.sample();
             self.out[i] = engine as f32;
             self.out[BLOCK + i] = tyres as f32;
             self.out[2 * BLOCK + i] = crash[0];
@@ -347,8 +371,9 @@ impl Synth {
             self.out[5 * BLOCK + i] = weather;
             self.out[6 * BLOCK + i] = traffic[0];
             self.out[7 * BLOCK + i] = traffic[1];
-            self.out[8 * BLOCK + i] = horns[0];
-            self.out[9 * BLOCK + i] = horns[1];
+            // Native Voice order on the one horns bus: the Horn, then toots.
+            self.out[8 * BLOCK + i] = player + horns[0];
+            self.out[9 * BLOCK + i] = player + horns[1];
             self.frame += 1;
         }
         self.blocks += 1;
@@ -367,6 +392,7 @@ impl Synth {
             + self.weather.retained_bytes()
             + self.traffic.retained_bytes()
             + self.horns.retained_bytes()
+            + self.player_horn.retained_bytes()
     }
     fn weather_status(&self) -> serde_json::Value {
         let w = self.weather.stats();
@@ -386,6 +412,7 @@ impl Synth {
             "weather":(self.weather_status()),
             "traffic":self.traffic.status(),
             "horns":self.horns.status(),
+            "player_horn":self.player_horn.status(),
             "channels":CHANNELS,
             "retained_bytes":self.retained_bytes()})
     }
