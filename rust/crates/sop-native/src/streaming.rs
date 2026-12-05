@@ -214,6 +214,7 @@ impl Streaming {
     }
     pub(crate) fn parking_should_yield(&self)->bool{self.required_source_cpu_wait()||self.worker_pool.priority()}
     pub(crate) fn parking_source(&self)->Assets{self.source.inner.clone()}
+    pub(crate) fn service_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn parking_credit(&mut self,bytes:usize)->Option<Arc<sop_world::streaming::TemporaryCpu>>{self.worker_pool.reserve_parking(&self.cache,bytes)}
     pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))

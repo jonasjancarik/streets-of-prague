@@ -128,6 +128,9 @@ mod native_lane_assist;
 mod native_satnav;
 mod native_satnav_main;
 mod native_navigation_map;
+mod native_map_search;
+mod native_map_search_main;
+mod native_map_search_clipboard;
 mod native_navigation_line;
 mod native_metro_main;
 mod native_navigation_io;
@@ -340,6 +343,9 @@ use winit::{
 struct Options {
     #[arg(long, default_value = "../public/data/ujezd_now")]
     data: String,
+    /// Existing explicit address lookup provider; switchable without a rebuild.
+    #[arg(long,value_parser=native_map_search::endpoint)]
+    geocoding_endpoint:Option<String>,
     #[arg(long, default_value = "2_1")]
     tile: String,
     /// tile, top (normal 100 m overhead), or eye (1.6 m pedestrian)
@@ -557,6 +563,7 @@ fn startup_position(at: &[f64], saved: Option<[f64; 2]>) -> Option<[f64; 2]> {
     saved.or_else(|| at.try_into().ok())
 }
 enum Event {
+    MapSearch(Box<native_map_search::Finished>),
     ParkingPlacement(Box<native_parking_main::PlacementFinished>),
     ParkingReady(Box<native_parking_job::ResultKind>),
     LiveWeather(native_live_weather::Completed),
@@ -996,6 +1003,7 @@ struct App {
     lane_assist: native_lane_assist::State,
     satnav:native_satnav::State,
     navigation_map:native_navigation_map::State,
+    map_search_rate:Option<Arc<native_map_search::Rate>>,
     navigation_line:native_navigation_line::State,
     navigation_line_error:Option<String>,
     signal_head_source_error: Option<String>,
@@ -8636,6 +8644,7 @@ impl App {
         {
             return serde_json::json!({"error":"saved game is restoring"});
         }
+        if let Command::MapSearch{input}=command{let error=self.map_search_action(input).err().map(|e|format!("{e:#}"));let mut value=self.execute_command(Command::Status,event_loop);if let Some(error)=error{value["error"]=error.into();}return value;}
         if let Command::Map{action}=command{let error=self.map_action(action).err().map(|e|format!("{e:#}"));let mut value=self.execute_command(Command::Status,event_loop);if let Some(error)=error{value["error"]=error.into();}return value;}
         if let Command::MapPointer{x,y}=command{let result=self.map_pointer(x,y);let mut value=self.execute_command(Command::Status,event_loop);match result{Ok(accepted)=>value["map_pointer_accepted"]=accepted.into(),Err(error)=>value["error"]=format!("{error:#}").into()}return value;}
         if self.navigation_map.active()&&!matches!(command,Command::Status|Command::Metrics|Command::Surface{..}|Command::Capture{..}|Command::Wheel{..}|Command::GpuDestroy|Command::Step{..}|Command::Save{..}|Command::StartScreen{..}){return serde_json::json!({"error":"Close the map to resume gameplay"});}
@@ -8965,7 +8974,7 @@ impl App {
             }
             Command::Tram {..}|Command::Bus {..}|Command::Funicular{..}|Command::Ferry{..}|Command::Boat{..}=>unreachable!("handled before ordinary commands"),
             Command::Metro {..} => unreachable!("handled before ordinary commands"),
-            Command::Photo {..} |Command::Map{..}|Command::MapPointer{..} => unreachable!("handled before ordinary commands"),
+            Command::Photo {..} |Command::Map{..}|Command::MapPointer{..}|Command::MapSearch{..} => unreachable!("handled before ordinary commands"),
             Command::PadStep {..}|Command::Pointer{..} => unreachable!("handled before ordinary commands"),
             Command::Wheel { delta_y } => {
                 if !self.options.scripted { error = Some("wheel harness requires scripted mode".into()); }
@@ -9300,6 +9309,7 @@ impl ApplicationHandler<Event> for App {
                 if let Some(window) = &self.window { window.request_redraw(); }
             }
             Event::StartContinueRead(serial, result) => self.start_continue_read(serial, result),
+            Event::MapSearch(done)=>{if let Some(search)=self.navigation_map.search_mut(){search.finish(*done);}self.refresh(0.);if let Some(window)=&self.window{window.request_redraw();}},
             Event::CharacterPrepared(serial, result) => self.character_prepared(serial, result),
             Event::PortraitsDecoded(decoded) => self.portraits_decoded(*decoded),
             Event::MenuLoadRead(serial, result) => {
@@ -9835,6 +9845,7 @@ impl ApplicationHandler<Event> for App {
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if self.pointer_window(&event,event_loop){return;}
+        if self.map_search_window(&event){return;}
         if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
         match &event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -11192,6 +11203,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         lane_assist: Default::default(),
         satnav:Default::default(),
         navigation_map:Default::default(),
+        map_search_rate:None,
         navigation_line:Default::default(),
         navigation_line_error:None,
         signal_head_source_error: None,
