@@ -1033,11 +1033,13 @@ impl WebGame {
             owner.motion.advance_loose_doors(presentation_dt,&mut record).map_err(|e|anyhow::anyhow!("same parked Van doors: {e:?}"))?;
         }
         // Source render-clock audio (native update_audio_frame): the shelter
-        // latch for the next contacts (roofs stay Missing until the shared
-        // roof provider exists, as native), then exactly ONE Sound.update with
-        // the actual occupied car, render dt and the latest step's throttle.
-        let shelter_sample=self.eye.shelter_sample(&self.game).then(||{let w=&self.game.walker;sop_world::sound_surface::PassageSample{x:w.x,y:w.y,mesh_y:sop_core::play::Ground::height(&self.game.walker_support.view(&ground),w.x,w.y)+w.visual_offset(),joined:sop_core::play::Ground::revision(&ground,w.x,w.y)}});
-        self.audio.refresh_shelter(shelter_sample,|x,y|crate::audio::passage(&ground,x,y),|_,_|Err(sop_world::sound_surface::Error::Missing(sop_world::sound_surface::Missing::RoofCoverage)));
+        // latch for the next contacts (Source sound-receipt passages, roofs
+        // from the authenticated Source 3x3 roof cohort; the latch key is the
+        // resident roof owners' revision, as native `joined`), then exactly
+        // ONE Sound.update with the actual occupied car, render dt and the
+        // latest step's throttle.
+        let shelter_sample=self.eye.shelter_sample(&self.game).then(||{let w=&self.game.walker;sop_world::sound_surface::PassageSample{x:w.x,y:w.y,mesh_y:sop_core::play::Ground::height(&self.game.walker_support.view(&ground),w.x,w.y)+w.visual_offset(),joined:crate::audio::roof_revision(&ground)}});
+        self.audio.refresh_shelter(shelter_sample,|x,y|crate::audio::passage(&ground,x,y),|x,y|crate::audio::roof(&ground,x,y));
         let car_key=owner.as_ref().and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
         // Source surfaceT/surfaceUnder at the occupied car from the resident
         // tiles' own street receipts (shared TyreLatch), then the one update.
