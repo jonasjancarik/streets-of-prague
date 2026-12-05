@@ -259,7 +259,8 @@ export async function checkSettings({call,step,shot,mark,profile}) {
 
 const GRAPHICS_KEYS=['graphics','graphicsCustom','reflections','water'];
 // Settings > Graphics (Source Display rows) under the same held pause. The
-// level and Water are gates; Glow and AO are Source setCustom through
+// level remains gated; ready Water edits its independent Source key, while
+// Glow and AO are Source setCustom through
 // App::set_post_state; Wet streets is setReflections through
 // App::set_reflections. Each change must reach its owner, or be refused with
 // everything kept and nothing written, while gameplay, clock and body stay
@@ -289,15 +290,36 @@ async function checkGraphics({call,held,shot,profile,state}) {
   assert.deepEqual(stored(),before,'graphics level gate wrote a preference');
   assert.equal(state.settings.page,'Graphics');
   await select('Water');
-  for(const a of ['left','right','activate'])await act(a);
-  assert.deepEqual(stored(),before,'water gate wrote a preference');
+  const water=view().water,waterOwner=state.mapped_water?.requested&&state.mapped_water.ready&&state.mapped_water.error===null;
+  if(waterOwner){
+    const refusals=g().refusals;
+    await act('activate');
+    if(g().refusals>refusals){
+      assert.equal(view().refused,'Water');assert.equal(view().water,water);
+      assert.deepEqual(stored(),before,'refused Water edit wrote a preference');
+      assert(g().last_error,'Water refusal lacks its owner error');
+    }else{
+      assert.equal(view().water,!water,'ready Water row did not edit');
+      assert.equal(state.mapped_water.water_preference,!water,'Water did not reach its actual preference owner');
+      assert.equal(readSettings(profile,'water'),water?'off':'on');
+      for(const key of GRAPHICS_KEYS.filter(k=>k!=='water'))assert.equal(stored()[key],before[key],`Water changed ${key}`);
+      await act('activate');
+      assert.equal(view().water,water,'Water did not restore its starting value');
+      assert.equal(state.mapped_water.water_preference,water);
+      assert.equal(readSettings(profile,'water'),water?'on':'off');
+    }
+  }else{
+    for(const a of ['left','right','activate'])await act(a);
+    assert.deepEqual(stored(),before,'unavailable Water owner wrote a preference');
+  }
+  const afterWater=stored();
   await shot('settings-graphics-page');
   if(!live) {
     for(const row of ['Glow','Ambient','WetStreets','MotionBlur']) {
       await select(row);
       for(const a of ['left','right','activate'])await act(a);
     }
-    assert.deepEqual(stored(),before,'gated graphics rows wrote a preference');
+    assert.deepEqual(stored(),afterWater,'gated graphics rows wrote a preference');
     await act('back');
     assert.equal(state.settings.page,'Main');
     return {state,receipt:{...stored(),live:false,drawn:g().stored.drawn}};
