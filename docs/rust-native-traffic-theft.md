@@ -77,3 +77,37 @@ representation/lifetime savings; then complete parked-car census/provenance and
 capacity design before producer admission; then the remaining authentic rider/
 driver donor banks and optional detailed DriverExit presentation. The present
 driver uses the established real shared FigureKit/GetIn/knock/flee path.
+
+## Partial Population presentation (2026-12-05)
+
+The genuine Praha Foot+Police launch in receipt `1796458208597-23536`
+retired Sedan `1:g1` and created patrol `40:g1` before Source's first Crowd
+place/life continuation completed. Published Traffic pictures still contained
+`1:g1` and had no `40:g1`. Combining those pictures with the partially updated
+body roster caused `actual police Traffic pose` and `headlight same city body absent`.
+The earlier no-Police Foot pass remains separate evidence.
+
+The retained opaque Population owner, original positive dt/current Traffic
+sequence, Main epoch/scope and actual R2 step receipt now authenticate a
+presentation-only hold. The R2 receipt may already have been acknowledged at
+this late phase. Police reclassifies its previous immutable full-ID car inputs
+for the current camera without advancing wheels, doors or skin. The whole
+accepted lamp base/vehicle tail/spray/shadow kit is retained together. Completion
+publishes the new Traffic/Motion poses through the existing tail; missing-body
+and missing-pose checks remain strict outside this hold. No actor, body, RNG,
+clock, capacity or retained-allocation changes are involved.
+
+Focused filter: `held_population_keeps_the_accepted_picture_until_actual_retire_and_patrol_publish`
+in the existing `native_traffic` integration target. It uses the real shared
+Traffic fixture, ordinary construction, explicit Police admission, Source
+surplus retirement and the existing held Population callback. It checks full
+keys, old/new picture membership, foreign owner/wrong-dt refusal and constructor
+RNG stability. Feature/default Native and affected external-test metadata passed
+against the exact immutable R70 release invocation/externs; execution is pending
+the integration owner's combined batch. Local source/args/logs are retained at
+`.codex-attachments/held-pictures/` in `rust-held-vehicle-pictures`.
+
+The existing ordinary `scripts/rust-traffic-theft-smoke.mjs` remains the practical
+replay: genuine default Praha Foot, full Source population and Police, then the
+real nearby occupied Traffic E/cancel/ejection/return/save path. This patch makes
+no claim that the previously blocked theft interaction has passed device acceptance.
