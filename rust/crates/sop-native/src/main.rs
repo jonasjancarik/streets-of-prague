@@ -5938,7 +5938,7 @@ impl App {
             (&mut self.car_areas,ground.as_ref()),
         )?;
         self.refresh_umbrella_picture()?;
-        self.update_vehicle_lights()?;self.refresh_car_shade_picture()?;self.refresh_spray_picture()?;self.update_lamp_shadows()?;
+        self.refresh_vehicle_light_picture()?;self.refresh_car_shade_picture()?;
         // Source streaks for exactly the camera this capture draws.
         self.refresh_streaks();
         self.refresh_car_environment();
