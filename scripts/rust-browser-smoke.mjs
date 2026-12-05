@@ -12,7 +12,7 @@ import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {observeSettings,observeDrivingPost} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
 import {observeTraffic,preflightPeople,approachSourceOriginal} from './rust-browser-traffic-check.mjs';
-import {observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
+import {umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
 assert(args.every(a=>a==='--traffic'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned)=.+$/.test(a)));
@@ -494,6 +494,7 @@ try{
   const held=await page.evaluate(()=>__rust.step(2));assert(!held.game.driving&&!held.game.boarding.play,'background-held controller X fired on resume');
   await pad();await page.evaluate(()=>__rust.step(1));await page.evaluate(()=>__rust.pause(true));result.controller_focus_latch=true;
  }
+ if(args.includes('--recovery')&&(await page.evaluate(()=>__rust.status())).umbrellas?.requested)result.umbrella_recovery_inputs=await preparePrecipitation(page,record);
  const before=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});const after=record('paused-held',await page.evaluate(()=>__rust.step(120,{throttle:1})));assert.deepEqual(after.game,before.game);
  assert.deepEqual(after.progress,before.progress,'pause changed Source clock/wallet/health');
  if(args.includes('--rapier'))assert.deepEqual(after.streaming.physics,before.streaming.physics,'pause advanced/replaced the CPU Scene');
@@ -506,6 +507,7 @@ try{
   const recreated=record('paused-device-recreated',await page.evaluate(()=>__rust.step(1)));
   assert(recreated.graphics.ready&&!recreated.graphics.lost);assert.equal(recreated.graphics.generation,before.graphics.generation+1);
   assert.deepEqual(recreated.game,before.game);assert.deepEqual(recreated.progress,before.progress);
+  if(before.umbrellas?.requested){const a=umbrellas(before,true),b=umbrellas(recreated,true);assert.equal(b.hash,a.hash);assert.equal(b.epoch,a.epoch);assert.equal(b.cpu,a.cpu);result.umbrellas_recovered=b;}
   if(args.includes('--rapier'))assert.deepEqual(recreated.streaming.physics,before.streaming.physics,'GPU recovery changed the actual CPU Scene/epoch/body');
   if(ordinary||args.includes('--owned-van')){assert(recreated.saved_road_gpu_ready,'same current road GPU bank absent after recovery');assert.equal(recreated.source_materials.road_transport,before.source_materials.road_transport);assert.equal(recreated.source_materials.road_pose_texture_bytes,before.source_materials.road_pose_texture_bytes);}
   if(['bus','minibus'].includes(ordinary))assert(recreated.source_materials.bus?.actors===1&&recreated.source_materials.bus.instances>0&&recreated.source_materials.bus.resident_caption_sets===0,'actual same empty bus picture absent after recovery');

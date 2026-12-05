@@ -10,13 +10,20 @@ use std::{
 pub const MAX_CAPACITY: usize = sop_core::crowd::population::PEOPLE
     * sop_core::crowd::population::MAX_FACTOR
     + sop_core::crowd::population::EXTRA_PICTURES;
-pub const GPU_ALLOWANCE_BYTES: u64 = (MAX_CAPACITY * 80 * 3 + source::GEOMETRY_BYTES) as u64;
-pub const CPU_ALLOWANCE_BYTES: usize = size_of::<Option<Ready>>()
-    + MAX_CAPACITY * 88
+pub const fn gpu_bytes(capacity:usize)->u64{(capacity*80*3+source::GEOMETRY_BYTES)as u64}
+pub const GPU_ALLOWANCE_BYTES:u64=gpu_bytes(MAX_CAPACITY);
+pub const PREPARATION_CPU_BYTES:usize=source::GEOMETRY_BYTES+64*1024;
+/// Portable creation also runs the existing shared depth/filter String adapter.
+/// Native already prepays this separate common shader allowance.
+pub const PORTABLE_PREPARATION_CPU_BYTES:usize=PREPARATION_CPU_BYTES+crate::shadow_quality::SHADER_CPU_BYTES;
+pub const fn retained_cpu_bytes(capacity:usize)->usize{cpu_bytes(capacity)-PREPARATION_CPU_BYTES}
+pub const fn cpu_bytes(capacity:usize)->usize{size_of::<Option<Ready>>()
+    + capacity * 88
     + source::GEOMETRY_BYTES
     + 64 * 1024
     + size_of::<MapIndex>()
-    + 16;
+    + 16}
+pub const CPU_ALLOWANCE_BYTES:usize=cpu_bytes(MAX_CAPACITY);
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Instance {
@@ -43,6 +50,7 @@ struct Upload {
 pub(crate) struct Ready {
     owner: Arc<()>,
     capacity: usize,
+    vertex_instances:bool,
     geometry: wgpu::Buffer,
     instances: [wgpu::Buffer; 2],
     binds: [wgpu::BindGroup; 2],
@@ -50,7 +58,7 @@ pub(crate) struct Ready {
     shadow: wgpu::RenderPipeline,
     upload: Mutex<Upload>,
 }
-fn shader() -> Result<String> {
+pub(crate) fn shader(vertex_instances:bool) -> Result<String> {
     let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
     let at = s
         .find("struct Camera")
@@ -64,6 +72,18 @@ fn shader() -> Result<String> {
         s.capacity() + result.capacity() <= 64 * 1024,
         "umbrella bounded shared shader assembly"
     );
+    drop(s);
+    if vertex_instances{
+        let storage="@group(1) @binding(0)var<storage,read> instances:array<Instance>;";
+        let entry="@builtin(instance_index)i:u32)->Out{let a=instances[i];";
+        let replacement="@location(3)m0:vec4<f32>,@location(4)m1:vec4<f32>,@location(5)m2:vec4<f32>,@location(6)m3:vec4<f32>,@location(7)colour:vec4<f32>)->Out{let a=Instance(mat4x4(m0,m1,m2,m3),colour);";
+        ensure!(result.matches(storage).count()==1&&result.matches(entry).count()==1,"umbrella vertex transport source contract");
+        let at=result.find(storage).unwrap();result.replace_range(at..at+storage.len(),"");
+        let target=result.len()-entry.len()+replacement.len();
+        ensure!(result.capacity()+target<=64*1024,"umbrella shader transport old/new cold bytes");
+        if target>result.capacity(){result.try_reserve_exact(target-result.len())?;}
+        let at=result.find(entry).unwrap();result.replace_range(at..at+entry.len(),replacement);
+    }
     Ok(result)
 }
 const CODE: &str = r#"
@@ -78,6 +98,7 @@ struct Out{@builtin(position)clip:vec4<f32>,@location(0)world:vec3<f32>,@locatio
 #[derive(serde::Serialize)]
 pub struct Status {
     pub ready: bool,
+    pub vertex_instances:bool,
     pub capacity: usize,
     pub count: usize,
     pub held_casters: usize,
@@ -99,8 +120,12 @@ impl Renderer {
             .shared_atmosphere
             .as_ref()
             .context("umbrella actual atmosphere")?;
+        let limits=self.device.limits();
+        let vertex_instances=limits.max_storage_buffers_per_shader_stage==0;
+        ensure!(limits.max_buffer_size>=(capacity*80)as u64,"umbrella instance buffer device limit");
+        ensure!(if vertex_instances{limits.max_vertex_attributes>=8&&limits.max_vertex_buffers>=2&&limits.max_vertex_buffer_array_stride>=80}else{limits.max_storage_buffer_binding_size>=(capacity*80)as u64},"umbrella actual storage/vertex transport limits");
         let geometry = source::geometry()?;
-        let code = shader()?;
+        let code = shader(vertex_instances)?;
         let mut data = Vec::new();
         data.try_reserve_exact(capacity)?;
         let mut ids = Vec::new();
@@ -123,7 +148,7 @@ impl Renderer {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Source umbrellas current/candidate instances"),
                 size: (capacity * 80) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                usage: (if vertex_instances{wgpu::BufferUsages::VERTEX}else{wgpu::BufferUsages::STORAGE}) | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
         });
@@ -131,7 +156,7 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Source umbrella matrix/linear palette"),
-                entries: &[wgpu::BindGroupLayoutEntry {
+                entries: if vertex_instances{&[]}else{&[wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::VERTEX,
                     ty: wgpu::BindingType::Buffer {
@@ -140,16 +165,16 @@ impl Renderer {
                         min_binding_size: wgpu::BufferSize::new(80),
                     },
                     count: None,
-                }],
+                }]},
             });
         let binds = std::array::from_fn(|i| {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Source umbrella current/candidate"),
                 layout: &layout,
-                entries: &[wgpu::BindGroupEntry {
+                entries: if vertex_instances{&[]}else{&[wgpu::BindGroupEntry {
                     binding: 0,
                     resource: instances[i].as_entire_binding(),
-                }],
+                }]},
             })
         });
         let empty = self
@@ -176,6 +201,10 @@ impl Renderer {
             },self.shadow_quality());
         const ATTR: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+        const INSTANCE_ATTR:[wgpu::VertexAttribute;5]=wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4];
+        let vertex=Some(wgpu::VertexBufferLayout{array_stride:36,step_mode:wgpu::VertexStepMode::Vertex,attributes:&ATTR});
+        let pose=Some(wgpu::VertexBufferLayout{array_stride:80,step_mode:wgpu::VertexStepMode::Instance,attributes:&INSTANCE_ATTR});
+        let storage_layouts=[vertex.clone()];let vertex_layouts=[vertex,pose];
         let pipeline = |shadow| {
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -189,11 +218,7 @@ impl Renderer {
                         module: &module,
                         entry_point: Some("vs_umbrella"),
                         compilation_options: Default::default(),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: 36,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &ATTR,
-                        })],
+                        buffers: if vertex_instances{&vertex_layouts}else{&storage_layouts},
                     },
                     fragment: if shadow {
                         None
@@ -230,7 +255,7 @@ impl Renderer {
         };
         let ready = Ready {
             owner: self.lighting_owner.clone(),
-            capacity,
+            capacity,vertex_instances,
             geometry: vertices,
             instances,
             binds,
@@ -247,8 +272,12 @@ impl Renderer {
                 rig_start: 0,
             }),
         };
+        #[cfg(target_arch="wasm32")]
+        let submission=self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
+        #[cfg(target_arch="wasm32")]
+        if let Err(error)=crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,std::time::Duration::from_secs(30),"Source umbrella preparation acknowledgement").await{self.device.destroy();drop(validation);drop(oom);return Err(error);}
         let validation = validation.await;
         let oom = oom.await;
         ensure!(
@@ -342,7 +371,7 @@ impl Renderer {
         self.umbrellas.as_ref().map(|b| {
             let u = b.upload.lock().unwrap();
             Status {
-                ready: true,
+                ready: true,vertex_instances:b.vertex_instances,
                 capacity: b.capacity,
                 count: u.data.len(),
                 held_casters: u.data.len() - u.rig_start as usize,
@@ -375,7 +404,7 @@ impl Ready {
         pass.set_pipeline(if shadow { &self.shadow } else { &self.pipeline });
         pass.set_bind_group(1, &self.binds[u.slot], &[]);
         pass.set_vertex_buffer(0, self.geometry.slice(..));
-        pass.draw(0..48, start..u.data.len() as u32);
+        if self.vertex_instances{pass.set_vertex_buffer(1,self.instances[u.slot].slice(u64::from(start)*80..u.data.len()as u64*80));pass.draw(0..48,0..u.data.len()as u32-start);}else{pass.draw(0..48, start..u.data.len() as u32);}
         if shadow {
             stats.actor_draws += 1;
         }

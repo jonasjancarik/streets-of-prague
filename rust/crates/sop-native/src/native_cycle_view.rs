@@ -581,6 +581,10 @@ impl CycleView {
         people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,
         pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     )->Result<()> {
+        self.update_with_people_areas_and_umbrella(model,poses,people,bags,dt,pack,None)
+    }
+    #[allow(clippy::too_many_arguments,reason="Same people/controller/area picture with the genuine umbrella target")]
+    pub fn update_with_people_areas_and_umbrella(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:Option<CityActorId>)->Result<()> {
         ensure!(
             self.claims_finished && self.assets.owns(model),
             "native cycle frame/figure owner mismatch"
@@ -789,6 +793,7 @@ impl CycleView {
                 let forward = (glam::DVec3::from_array(input.camera.target)
                     - glam::DVec3::from_array(input.camera.eye))
                 .normalize();
+                self.detailed.controller.set_umbrella(umbrella==Some(p.id));
                 self.detailed.controller.update_with_idle_choice(
                     &prepared.source,
                     &prepared.clips,
@@ -880,6 +885,16 @@ impl CycleView {
     pub fn consume_gameplay_elapsed(&mut self,elapsed:f64)->Result<f64>{
         ensure!(elapsed.is_finite()&&elapsed>=0.,"actual rider gameplay clock");
         let dt=self.gameplay_elapsed.map_or(0.,|old|(elapsed-old).max(0.));self.gameplay_elapsed=Some(elapsed);Ok(dt)
+    }
+    #[cfg(target_arch="wasm32")]
+    pub fn umbrella_candidate(&self,p:&crate::native_crowd::Pose)->bool{self.ejected_person==Some(p.id)&&p.rider_seed==Some(FIRST_SEED)&&p.appearance.choice==9}
+    #[cfg(target_arch="wasm32")]
+    pub fn umbrella_hand(&self,id:CityActorId)->Result<Option<[f64;3]>>{
+        if !self.detailed.visible||self.detailed.rebound.is_none_or(|(current,_,_)|current!=id){return Ok(None);}
+        let hand=self.detailed.prepared.source.rig.nodes.iter().position(|n|n.name=="Bip01_L_Hand").context("actual umbrella left hand absent")?;
+        let root=glam::DMat4::from_cols_array_2d(&self.detailed.packet.uniform().body.model.map(|c|c.map(f64::from)));
+        let at=(root*self.detailed.controller.evaluator().globals()[hand]).transform_point3(glam::DVec3::ZERO);
+        ensure!(at.is_finite(),"actual current umbrella hand nonfinite");Ok(Some(at.to_array()))
     }
     pub fn instances(&self)->impl Iterator<Item=sop_render::city_avatars::Instance<'_>> {
         self.ejected_instance().into_iter().chain(self.mounted_packets.iter().map(|(id,packet)|sop_render::city_avatars::Instance{id:*id,packet}))

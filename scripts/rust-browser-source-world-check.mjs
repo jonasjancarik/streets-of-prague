@@ -223,6 +223,13 @@ export async function preparePrecipitation(page,record){
  await chooseWeather(page,'rain');
  for(let n=0;n<3;n++)await page.evaluate(()=>__rust.step(600));
  const rain=await weatherReady(page,'rain',record);record('source-rain-cover-and-particles',rain);
+ if(rain.umbrellas?.requested){
+  await page.evaluate(()=>__rust.resume());
+  try{await page.waitForFunction(()=>{const s=__rust.status(),u=s.umbrellas;return u?.picture?.current_owner&&u.renderer?.count>0&&u.renderer.token===u.renderer.flushed&&s.source_materials.draws.umbrella_instances>0;},null,{timeout:30000});}
+  catch(error){record('source-rain-umbrella-readiness-timeout',await page.evaluate(()=>__rust.status()));throw error;}
+  record('source-rain-umbrellas-ready',await page.evaluate(()=>{__rust.pause(true);return __rust.step(1);}));
+ }
+
  const held=rain.weather.precipitation;
  const after=await page.evaluate(()=>__rust.step(30));
  assert.equal(after.weather.precipitation.time,held.time,'paused visual phase advanced');
@@ -230,17 +237,28 @@ export async function preparePrecipitation(page,record){
  await page.evaluate(()=>__rust.pause(false));
  return {kind:'rain',cover:held,roof_donors:rain.streaming.precipitation_roofs,cpu:rain.cpu_ledger};
 }
+export function umbrellas(state,positive=false){
+ const u=state.umbrellas;if(!u?.requested)return null;
+ const r=u.renderer,p=u.picture;assert(r?.ready&&p?.current_owner&&r.current_owner,'actual Source umbrella owner not published');
+ assert.equal(r.token,r.flushed,'actual umbrella Queue not acknowledged by draw boundary');assert.equal(r.count,p.count);assert.equal(r.capacity,p.capacity);
+ assert.equal(r.gpu_retained,r.capacity*160+1728);assert(p.cpu_bytes>0&&state.cpu_ledger.owners.umbrellas===p.cpu_bytes);
+ if(positive)assert(r.count>0&&state.source_materials.draws.umbrella_instances>0,'genuine current Crowd rain umbrellas absent');
+ return {hash:p.rows_hash,count:p.count,capacity:p.capacity,epoch:p.epoch,cpu:p.cpu_bytes,rendered:state.source_materials.draws.umbrella_instances,held_casters:p.held_casters};
+}
 export async function observePrecipitation(page,out,record){
  assert(!(await page.evaluate(()=>__rust.status())).game.driving,'weather views use the ordinary exited pedestrian');
  const rain=await weatherReady(page,'rain',record);record('source-boundary-rain-ready',rain);
+ if(rain.umbrellas?.requested)umbrellas(rain,true);
+
  for(const view of ['third','eye','overhead']){
   await page.evaluate(view=>{__rust.view(view);__rust.step(1);},view);
-  const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.rain_instances>0);
+  const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.rain_instances>0);umbrellas(s,true);
   await page.screenshot({path:join(out,'source-rain-'+view+'.png')});
  }
  await chooseWeather(page,'snow');
  for(let n=0;n<3;n++)await page.evaluate(()=>__rust.step(600));
  const snow=await weatherReady(page,'snow',record);record('source-snow-cover-and-particles',snow);
+ if(snow.umbrellas?.requested){umbrellas(snow);if(snow.progress.weather.conditions.rain<=0.2)assert.equal(snow.umbrellas.renderer.count,0,"Source does not raise umbrellas from snow alone");}
  const exported=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000012)));
  assert.equal(exported.weather.kind,'snow');assert.equal(exported.weather.fixed,true);
  for(const view of ['third','eye','overhead']){
@@ -248,7 +266,8 @@ export async function observePrecipitation(page,out,record){
   const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.snow_instances>0);
   await page.screenshot({path:join(out,'source-snow-'+view+'.png')});
  }
+
  // Weather screenshots intentionally hold play; release that ordinary pause before the next gameplay phase.
  await page.evaluate(()=>{__rust.view('third');__rust.pause(false);__rust.step(1);});
- return {rain:rain.weather.precipitation,snow:snow.weather.precipitation,roof_donors:snow.streaming.precipitation_roofs,cpu:snow.cpu_ledger,views:['third','eye','overhead'],remaining_mist_umbrellas_spray:true,appearance_review_required:true};
+ return {rain:rain.weather.precipitation,snow:snow.weather.precipitation,roof_donors:snow.streaming.precipitation_roofs,cpu:snow.cpu_ledger,views:['third','eye','overhead'],remaining_mist_umbrellas_spray:true,umbrella_source_family_requested:!!rain.umbrellas?.requested,remaining_mist_spray_and_guide_override:true,appearance_review_required:true};
 }

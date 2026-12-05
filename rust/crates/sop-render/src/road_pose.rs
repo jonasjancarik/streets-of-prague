@@ -390,6 +390,7 @@ mod tests {
             avatar::shader(crate::city_avatars::shader(Some(profile)).unwrap(),Mode::UintTexture).unwrap(),
         ];
         for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow", "M013"].into_iter().zip(sources).chain([
+            ("umbrellas vertex",crate::umbrellas::shader(true).unwrap()),
             ("post glow high",crate::source_post::module_source(crate::source_post::Module::HighGlow,1,crate::grade::WGSL).unwrap()),
             ("post glow output",crate::source_post::module_source(crate::source_post::Module::OutputGlow,1,crate::grade::WGSL).unwrap()),
             ("post motion high",crate::source_post::module_source(crate::source_post::Module::High,1,crate::grade::WGSL).unwrap()),
@@ -406,7 +407,7 @@ mod tests {
                 assert!(source.contains("dyed(diffuse.rgb,in.uv,city_top,city_bottom)"),"Source dye calculation must receive those same words");
             }
             assert!(!source.contains("var<storage"));
-            let pose = !matches!(family,"mist sheets"|"rain snow")&&!family.starts_with("post ");
+            let pose = !matches!(family,"mist sheets"|"rain snow"|"umbrellas vertex")&&!family.starts_with("post ");
             if pose { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }
             if family.starts_with("post ")&&!family.starts_with("post motion ")&&!family.starts_with("post ambient ")&&family!="post GTAO"{assert!(!source.contains("texture_depth"),"{family}: no unrequested motion/AO dependency");}
             assert!(!source.contains("textureLoad(lamp_close"),"{family}: posed depth load must lower");
