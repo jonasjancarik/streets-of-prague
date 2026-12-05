@@ -54,6 +54,16 @@ impl State {
             sequence: 0,
         })
     }
+    pub(super) fn paid_by<T>(&self,cache:&Cache<T>)->bool {cache.owns_temporary_cpu(&self.memory)}
+    pub(super) fn can_rebind(&self,map:&Arc<MapIndex>,old:u32,next:u32)->bool {
+        old.checked_add(1)==Some(next)&&(!self.accepted
+            ||self.epoch==old&&self.map.ptr_eq(&Arc::downgrade(map)))
+    }
+    pub(super) fn rebind(&mut self,map:&Arc<MapIndex>,old:u32,next:u32)->Result<()> {
+        ensure!(self.can_rebind(map,old,next),"actual retained LightFx stopped namespace");
+        if self.accepted { self.epoch=next; }
+        Ok(())
+    }
     pub(crate) fn tram(&mut self, e: Emitter) -> Result<()> {
         if self.trams.len() < light_fx::BEAMS {
             self.trams.push(e);
@@ -274,17 +284,17 @@ impl App {
     }
     pub(super) fn light_fx_edit_available(&self) -> bool {
         self.shadow_edit_available()
-            && self
-                .streaming
-                .as_ref()
-                .and_then(|stream| stream.light_fx.as_ref())
-                .is_some_and(|s| s.accepted && !s.pending && s.error.is_none())
+            && self.streaming.as_ref().is_some_and(|stream| {
+                stream.light_fx.as_ref().is_some_and(|s|s.accepted&&!s.pending&&s.error.is_none()
+                    &&s.epoch==self.scene_epoch&&s.map.ptr_eq(&Arc::downgrade(stream.index()))
+                    &&stream.cache.owns_temporary_cpu(&s.memory))
+            })
             && self
                 .gpu
                 .as_ref()
                 .is_some_and(|g| g.renderer.light_fx_ready())
     }
     pub(super) fn light_fx_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ready":self.streaming.as_ref().and_then(|stream|stream.light_fx.as_ref()).is_some_and(|s|s.accepted&&!s.pending&&s.error.is_none()),"enabled":self.graphics_settings.inputs().lights,"cpu_allowance_bytes":CPU_BYTES,"renderer_cpu_allowance_bytes":light_fx::CPU_ALLOWANCE_BYTES,"state":self.streaming.as_ref().and_then(|stream|stream.light_fx.as_ref()).map(|s|serde_json::json!({"epoch":s.epoch,"accepted":s.accepted,"pending":s.pending,"sequence":s.sequence,"source_beam_truncated":s.current.source_truncated,"lamps":s.current.lamps.len(),"roofs":s.current.roofs.len(),"cpu_credit":s.memory.bytes(),"error":s.error})),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.light_fx_status()),"audio":"Source LightFx has no audio event"})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ready":self.light_fx_edit_available(),"enabled":self.graphics_settings.inputs().lights,"cpu_allowance_bytes":CPU_BYTES,"renderer_cpu_allowance_bytes":light_fx::CPU_ALLOWANCE_BYTES,"state":self.streaming.as_ref().and_then(|stream|stream.light_fx.as_ref()).map(|s|serde_json::json!({"epoch":s.epoch,"accepted":s.accepted,"pending":s.pending,"sequence":s.sequence,"source_beam_truncated":s.current.source_truncated,"lamps":s.current.lamps.len(),"roofs":s.current.roofs.len(),"cpu_credit":s.memory.bytes(),"error":s.error})),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.light_fx_status()),"audio":"Source LightFx has no audio event"})
     }
 }

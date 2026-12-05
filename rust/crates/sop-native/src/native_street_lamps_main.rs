@@ -614,13 +614,13 @@ impl App {
             .lighting_state
             .context("actual headlight sky frame unavailable")?
             .dark;
-        lights.finish(
-            on,
-            street,
-            self.street_lamps.pools.len(),
-            self.street_lamps.glows.len(),
-        )?;
-        gpu.renderer
+        // End the physical-body borrows, then append dormant Source rows in
+        // the SAME accepted shade traversal before any lamp-grid publication.
+        self.gather_car_shades()?;
+        let source=self.street_lamp_source.as_ref().context("accepted lamp model owner")?;
+        let lights=&mut self.street_lamps.vehicles;
+        lights.finish(on,street,self.street_lamps.pools.len(),self.street_lamps.glows.len())?;
+        self.gpu.as_mut().context("accepted lamp device")?.renderer
             .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)?;
         self.update_tram_lights()
     }
