@@ -72,7 +72,7 @@ impl App {
             .or_else(|| self.cycle_visuals.as_ref().map(|p| &p.assets.figures))
             .context("actual inspector figures unavailable")?;
         let world = GroundView::new(&mvp.world, Some(stream));
-        let bodies = self.player_vehicle.bodies(&mut self.game);
+        let bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
         let environment = native_police_main::Environment {
             world: &world,
             stream,
@@ -111,7 +111,7 @@ impl App {
             &mut || self.random.draw(),
             &mut self.progress.wallet,
             pay,
-            native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active(),suppress_foot:self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:bodies.game().driving||self.boats.active()},
+            native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active(),suppress_foot:self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:bodies.game().driving||self.bus_service.active()||self.boats.active()||self.player_air.active(),air:self.player_air.inspector_observer(&world)?},
             run_now,
         )?;
         inspector.forgive_debt_if_clear(owner.wanted.stars());

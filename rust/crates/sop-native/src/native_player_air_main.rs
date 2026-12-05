@@ -118,6 +118,13 @@ impl State {
         target.validate()?;
         Ok(Some(target))
     }
+    /// Inspector me is the real aircraft; Source still uses Walker.h unless
+    /// inside a car (main.ts inspector.update), so no aircraft yaw is copied.
+    pub fn inspector_observer(&self,world:&impl sop_core::play::Ground)->Result<Option<native_police::inspector::AirObserver>>{
+        let Some((key,_))=self.current()else{return Ok(None);};
+        let target=self.target(world)?.context("actual inspector aircraft target")?;
+        Ok(Some(native_police::inspector::AirObserver::new(key,target)?))
+    }
     pub fn rows(&mut self, world: &impl sop_core::play::Ground, hp: f64) -> Option<&[String]> {
         use std::fmt::Write;
         let (_, s) = self.current()?;

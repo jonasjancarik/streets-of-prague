@@ -1,10 +1,10 @@
 # Native Metro inspectors
 
-This bounded profile connects Source `src/inspector.ts` to actual no-ticket Metro journeys when `--police` is installed. Paid Metro keeps its existing path. The default Native police mover remains interim; R2 police/inspectors stay explicitly unavailable until authenticated external-person consumers exist.
+This module connects Source `src/inspector.ts` to actual no-ticket Metro journeys when `--police` is installed. Paid Metro keeps its existing path. Current R2 uses the existing authenticated external-person/contact consumer and the same Police/player transition owner; the historical checks below retain their original scope.
 
 Ordinary E opens the real entrance. The fifth ticket choice enters without a ticket after actual same-model FigureParts/GPU/cohort capacity and one CityIds count reservation are certified. No actor is allocated there. Each completed no-ticket arrival consumes exactly one existing ambient random draw; Source chance is15%. Missed inspections are normal. A real check gives five seconds to press B/pay1200Kč (or all the actual Wallet balance), or move more than3m. Vehicle entry alone does not start the street chase.
 
-Actual run consumes the retained ID credit and five shared actor-RNG Look draws, constructs one independent plain-clothes person and uses Source steer/locomote/fall/getup, current real grid/support and the existing person/body contact phase. Crowd remains8. The inspector follows civilian/officer snapshots, uses a full independent City ID and the retained actual model certificate, and joins the same aggregate simple-person update. No figure clone, second solver, artificial police uniform or actor eviction is introduced.
+Actual run consumes the retained ID credit and five shared actor-RNG Look draws, constructs one independent plain-clothes person and uses Source steer/locomote/fall/getup, current real grid/support and the existing person/body contact phase. Its independent prepaid City lease does not consume a civilian or mounted-person slot. The inspector follows civilian/officer snapshots, uses the retained actual model certificate, and joins the same aggregate person presentation. No figure clone, second solver, artificial police uniform or actor eviction is introduced.
 
 The Source call after10s or vehicle entry reports FareDodge through genuine witnesses/police, sets owed1500, and gives up after30s/60m or called+vehicle. Catch distance remains1.1m. Heat is never forced. Actual arrest collects owed after Source leave/kept callbacks; death clears it; teleport resets the actual person while retaining owed; stars0 clears owed at the normal contact tail. The existing actual Wallet callback supplies feedback. Inspector state/owed do not enter Source saves. Successful whole-scene load drops the old owner and clears its renderer cohort; failed load retains it. Presentation-only R rebinds the same police/inspector epoch without forgiving heat, rebuilding actors or resetting clocks.
 
@@ -85,3 +85,69 @@ receipt `1796204409533-27364`: natural trips/chance, Source payment and Wallet,
 pause/GPU and F5/menu/fresh reload, two clean native exits. 889 fixed steps
 complete 12.82 simulation seconds in 3.74 command seconds. This does not
 qualify refusing the fine, calling police, owed credit or resulting arrest.
+
+## Current observer context and remaining escalation acceptance, 5 December
+
+The ordinary runtime chain was already connected: Core's real run boundary and
+call invoke Native `Police.report(FareDodge)` with actual witnesses/LOS; the
+existing arrest transition calls `Inspector::busted` once, collects at most the
+outstanding 1500 Kč from the same Wallet, drops the actual inspector owner, and
+clears owed. This change does not add a crime, debt, payment, arrest or save rule.
+The accepted natural catch/1200 payment and B-payment receipts above stay valid.
+Escalation/arrest device acceptance is still separate and pending.
+
+The actual missing context was airborne `me`: Native's inspector could overwrite
+Police's real aircraft target with the parked Walker point/support/velocity.
+Both the normal city phase and standalone inspector action now use a temporary
+`AirObserver` from the existing occupied PlayerAir owner. Its full epoch/serial,
+point and flags must match the same HostBodies before any inspector mutation.
+The actual aircraft target supplies height/velocity; no synthetic ground is
+created. Source `main.ts` deliberately still uses `walker.h` for inspector side
+selection outside a car, even aboard a helicopter. That heading is preserved.
+Actual Bus passengers also set `inVehicle`, matching Source's `passenger()`;
+tram/funicular/ferry suppress on-foot interaction without inventing car context.
+Post-landing callbacks keep their existing genuine on-foot context. No retained
+owner fields, model banks, City credits, GPU buffers or Graph reservations grow.
+
+Focused existing Native-police carrier filters:
+
+- `aircraft_observer_requires_the_same_full_owner_and_epoch`: actual player
+  HostBodies validates key/epoch/point/flags and refuses stale or missing owners;
+  the parked Walker and its heading stay unchanged.
+- `actual_busted_boundary_collects_late_debt_once_and_releases_only_its_owner`:
+  the actual Native collection boundary tests full and short Wallet balances,
+  releases its capacity, and makes a repeated call charge zero. Core's existing
+  `real_run_boundary_needs_readiness_before_look_and_calls_once_without_forced_heat`
+  separately covers the real call producer.
+
+Parser/JS checks pass. Native declaration compilation and these CPU executions
+are pending the next Root compatible batch; this lane does not link a new game
+or borrow SOP artifacts while R65 release is mutating them.
+
+The existing runner adds an ordinary acceptance branch:
+
+```
+node scripts/rust-inspector-smoke.mjs --rapier-r2 --binary=PATH --data=DATA --near-traffic-cache=FILE --foot-checkpoint=docs/evidence/rust-metro-trip-smoke/1796166852761-29704 --inspect-action=escalate
+```
+
+It keeps the same natural Metro chance/person/close views, follows a genuine
+90–130 m authored walk target through the current WalkingWay with ordinary full
+run input, and requires the actual FareDodge notice, wanted state and retained
+debt. Then it stands for the existing officer/arrest lifecycle and verifies one
+1500 Kč (or actual short balance) debit, no extra ordinary fine, and no repeated
+charge after completion. F5/menu/fresh then reuse the existing Source-save checks.
+Read-only Source preflight finds targets at Staroměstská (128.20 m,
+`54_64`, edge `1548825734>11388501507>0`) and Malostranská (100.96 m,
+`52_65`, edge `340237503>340237505>0`), with respectively 118900/171581 bytes
+read. Actual arrival choice, route accessibility, witnesses and officer arrival
+remain device acceptance requirements. A missing call/report or forgiven debt
+fails explicitly; the observer never forces heat, moves an actor, alters a
+random roll, or promotes the accepted catch branch into escalation evidence.
+Source may defer an unseen witness report while its normal stars-zero tail
+clears owed; that Source behavior is preserved.
+
+Ordered follow-on queue: first qualify this ordinary escalation/arrest branch;
+then exercise the genuine Bus/boat/air observer contexts through their existing
+boarding owners; then preflight remaining higher Police response/car-shooting
+rules against the same established authorities. These are not claimed complete
+by the adapter or by the historical natural fine receipts.

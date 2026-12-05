@@ -11,8 +11,55 @@ use sop_world::models::{
 };
 use std::cell::RefCell;
 /// Source Police.riding and Inspector.inVehicle are different for small boats.
-#[derive(Clone,Copy)]
-pub struct PlayerContext {pub riding:bool,pub suppress_foot:bool,pub in_vehicle:bool}
+#[derive(Clone, Copy)]
+pub struct PlayerContext {
+    pub riding: bool,
+    pub suppress_foot: bool,
+    pub in_vehicle: bool,
+    pub air: Option<AirObserver>,
+}
+/// Read-only observation from the existing occupied aircraft, never a mover.
+#[derive(Clone, Copy)]
+pub struct AirObserver {
+    key: sop_core::helicopter::Key,
+    target: Target,
+}
+impl AirObserver {
+    pub(crate) fn new(
+        key: sop_core::helicopter::Key,
+        target: Target,
+    ) -> Result<Self, NetworkError> {
+        target.validate()?;
+        if target.in_car || target.riding || target.level != 0 {
+            return Err(NetworkError::Invalid("inspector aircraft target context"));
+        }
+        Ok(Self { key, target })
+    }
+}
+impl PlayerContext {
+    fn air_target(
+        self,
+        epoch: u64,
+        host: &impl HostBodies,
+    ) -> Result<Option<Target>, NetworkError> {
+        let Some(air) = self.air else {
+            return Ok(None);
+        };
+        if u64::from(air.key.epoch()) != epoch
+            || host.player_air() != Some((air.key, air.target.point))
+            || host.game().driving
+            || !self.suppress_foot
+            || !self.in_vehicle
+            || self.riding
+        {
+            return Err(NetworkError::Invalid(
+                "inspector actual aircraft owner/epoch",
+            ));
+        }
+        air.target.validate()?;
+        Ok(Some(air.target))
+    }
+}
 pub struct Visual {
     pub id: CityActorId,
     pub look: Look,
@@ -352,7 +399,7 @@ impl Inspector {
         suppress_foot:bool,
         run_now: bool,
     ) -> Result<(), NetworkError> {
-        let context=PlayerContext{riding,suppress_foot,in_vehicle:host.game().driving};
+        let context=PlayerContext{riding,suppress_foot,in_vehicle:host.game().driving,air:None};
         self.update_with_context(epoch,dt,host,police,traffic,crowd,nav,coverage,env,dim,wardrobe,model,figures,random,wallet,pay,context,run_now)
     }
     #[allow(clippy::too_many_arguments)]
@@ -390,7 +437,8 @@ impl Inspector {
             return Err(NetworkError::Invalid("inspector actual epoch"));
         }
         let game = host.game();
-        let point = if game.driving {
+        let air_target=context.air_target(epoch,host)?;
+        let point = if let Some(target)=air_target {target.point} else if game.driving {
             [game.car.x, game.car.y]
         } else {
             [game.walker.x, game.walker.y]
@@ -404,6 +452,7 @@ impl Inspector {
             return Err(NetworkError::Limit("inspector fine receipt capacity"));
         }
         if self.core.phase != Phase::Off {
+            let target=if let Some(target)=air_target {target} else {
             let support = if game.driving {
                 &game.car_support
             } else {
@@ -414,7 +463,7 @@ impl Inspector {
                     "inspector current observer support unavailable",
                 ));
             }
-            let target = Target {
+            Target {
                 point,
                 z: support.view(env.world()).height(point[0], point[1]),
                 level: support
@@ -435,7 +484,7 @@ impl Inspector {
                     || support.level == Some(sop_core::support::ROOFTOP),
                 riding,
                 duty: false,
-            };
+            }};
             target.validate()?;
             police.target = Some(target);
         }
@@ -603,6 +652,129 @@ impl<E: Environment> inspector::Host for Frame<'_, E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn aircraft_observer_requires_the_same_full_owner_and_epoch() {
+        let key = sop_core::helicopter::Key::new(7, 3).unwrap();
+        let target = Target {
+            point: [124., 256.],
+            z: 90.,
+            level: 0,
+            velocity: [8., -3.],
+            speed: 8f64.hypot(3.),
+            in_car: false,
+            air: true,
+            riding: false,
+            duty: false,
+        };
+        let observation = AirObserver::new(key, target).unwrap();
+        let context = PlayerContext {
+            riding: false,
+            suppress_foot: true,
+            in_vehicle: true,
+            air: Some(observation),
+        };
+        let mut player = crate::native_player_vehicle::NativePlayerVehicle::default();
+        let mut game = sop_core::play::Game::default();
+        game.walker.h = 1.25;
+        {
+            let bodies = player
+                .bodies(&mut game)
+                .with_player_air(Some((key, target.point)));
+            let actual = context.air_target(7, &bodies).unwrap().unwrap();
+            assert_eq!(actual.point, target.point);
+            assert_eq!(actual.z, 90.);
+            assert_eq!(actual.velocity, target.velocity);
+            assert_ne!(
+                actual.point,
+                [bodies.game().walker.x, bodies.game().walker.y]
+            );
+            assert_eq!(
+                bodies.game().walker.h,
+                1.25,
+                "Source keeps Walker.h for Inspector even in air"
+            );
+            assert!(context.air_target(8, &bodies).is_err());
+            for invalid in [
+                PlayerContext {
+                    in_vehicle: false,
+                    ..context
+                },
+                PlayerContext {
+                    suppress_foot: false,
+                    ..context
+                },
+                PlayerContext {
+                    riding: true,
+                    ..context
+                },
+            ] {
+                assert!(invalid.air_target(7, &bodies).is_err());
+            }
+        }
+        for owner in [
+            None,
+            Some((sop_core::helicopter::Key::new(7, 4).unwrap(), target.point)),
+            Some((key, [124., 257.])),
+        ] {
+            let bodies = player.bodies(&mut game).with_player_air(owner);
+            assert!(context.air_target(7, &bodies).is_err());
+        }
+        assert!(
+            AirObserver::new(
+                key,
+                Target {
+                    in_car: true,
+                    ..target
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            AirObserver::new(
+                key,
+                Target {
+                    z: f64::NAN,
+                    ..target
+                }
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn actual_busted_boundary_collects_late_debt_once_and_releases_only_its_owner() {
+        let budget = sop_core::network::GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget, 32).unwrap();
+        let unrelated = ids.allocate().unwrap();
+        for balance in [3000., 70.] {
+            let mut owner = Inspector::new(ids.clone(), &budget, 1).unwrap();
+            owner
+                .core
+                .start(inspector::Where::Street, [1., 2.])
+                .unwrap();
+            // Core's real_run_boundary test covers the actual FareDodge callback;
+            // this boundary test isolates its outstanding debt and lease cleanup.
+            owner.core.owed = sop_core::money::FINE_LATE;
+            let mut credit = ids.reserve_capacity(1).unwrap();
+            owner.lease = Some(ids.allocate_reserved(&mut credit).unwrap());
+            let retired = owner.id().unwrap();
+            owner.credit = Some(credit);
+            let mut wallet = Wallet::new(Some(balance));
+            let paid = balance.min(1500.);
+            assert_eq!(owner.busted(&mut wallet), paid);
+            assert_eq!(wallet.balance, balance - paid);
+            assert_eq!(owner.core.owed, 0.);
+            assert_eq!(owner.core.phase, Phase::Off);
+            assert_eq!(ids.available(), 31);
+            assert!(!ids.is_live(retired));
+            assert!(ids.is_live(unrelated.id()));
+            assert_eq!(
+                owner.fines, 0,
+                "arrest debt is not a second ordinary 1200 fine"
+            );
+            assert_eq!(owner.busted(&mut wallet), 0.);
+            assert_eq!(wallet.balance, balance - paid);
+        }
+    }
     #[test]
     fn count_only_credit_cannot_forge_model_admission_and_failed_arrival_keeps_exact_owner() {
         let budget = sop_core::network::GraphBudget::new(Default::default());
