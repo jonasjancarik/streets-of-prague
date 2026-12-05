@@ -19,7 +19,10 @@ impl GroundPicture {
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn surface(self,world:&World,p:[[f64;2];3],lift:f64,cut:&mut Option<crate::terrain_cut::Index>,_cancel:Option<&dyn Fn()->bool>,_work:&mut u64,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<()>{
-        if matches!(self,Self::Quality{..}){return emit(p.map(|p|[p[0],p[1],0.]));}
+        if let Self::Quality{bytes,..}=self{
+            let remaining=SOURCE_GROUND_WORK.checked_sub(*_work).context("ground coarse seed remaining work")?;
+            let n=seed(world,p,bytes,remaining,_cancel,emit)?;*_work=_work.checked_add(n).context("ground coarse seed work")?;return Ok(());
+        }
         world.surface_source(p,lift,cut,emit)
 
     }
@@ -55,6 +58,21 @@ fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
         if !found{grouped.push((key,b));}
     }
     let mut out=Vec::new();out.try_reserve_exact(grouped.len())?;out.extend(grouped.into_iter().map(|(_,b)|b));Ok((out,work))
+}
+// Source's existing default flat8 partition is only a local mask traversal
+// seed, never a floor/physical/render publication. Actual requested2/4 finish
+// still runs afterwards using the genuine page height/grade/step provider.
+fn seed(world:&World,mut p:[[f64;2];3],available:usize,work_budget:u64,cancel:Option<&dyn Fn()->bool>,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<u64>{
+    ensure!(!cancel.is_some_and(|f|f()),"ground coarse seed cancelled");
+    ensure!(available>=std::mem::size_of::<g::Geometry>()+3*(24+std::mem::size_of::<usize>()),"ground coarse seed input phase");
+    if cross(p[0],p[1],p[2])<0.{p.swap(1,2);}
+    let mut geometry=g::Geometry::default();geometry.positions.try_reserve_exact(3)?;geometry.indices.try_reserve_exact(3)?;
+    geometry.positions.extend(p.map(|[x,y]|[x,0.,-y]));geometry.indices.extend([0,1,2]);
+    let mut source=Source{world,sides:None,cancel};let coarse=Spacing::default().flat;
+    let limits=g::Limits{vertices:131_072,indices:786_432,bytes:available.min(g::Limits::default().bytes),work:work_budget.min(g::Limits::default().work)};
+    let prepared=kernel(g::prepare_refined(geometry,g::RefinementSettings{bend:g::BendSettings{fine:coarse,flat:coarse,road_boxes:None,has_sides:false},afloat:false,raster:None},&mut source,limits))?;
+    let work=prepared.work.checked_add(prepared.geometry.indices.len() as u64).context("ground coarse seed emitted work")?;ensure!(work<=work_budget,"ground coarse seed aggregate work");
+    let g=prepared.geometry;for ids in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground coarse seed cancelled");emit(ids.map(|i|{let p=g.positions[i];[p[0],-p[2],0.]}))?;}Ok(work)
 }
 #[allow(clippy::too_many_arguments)]
 fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<u64>{

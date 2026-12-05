@@ -101,6 +101,12 @@ impl Mask {
         self.select_source(input, cancel, true, emit)
     }
     fn select_source(
+        &mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,inside:bool,
+        emit:impl FnMut([[f64;3];3])->Result<()>,
+    )->Result<()>{
+        self.select_source_inner(input,cancel,inside,emit).with_context(||format!("source mask phase input_triangles={} input_corners={} input_bytes={} footprints={}/{} work={}/{} peak_bytes={}/{} input_limit={} output_limit={} inside={}",input.len(),input.len()*3,std::mem::size_of_val(input),self.footprints.len(),self.limits.footprints,self.budget.work,self.limits.work,self.budget.peak,self.limits.bytes,self.limits.input_vertices,self.limits.output_vertices,inside))
+    }
+    fn select_source_inner(
         &mut self,
         input: &[[[f64; 3]; 3]],
         cancel: Option<&dyn Fn() -> bool>,
