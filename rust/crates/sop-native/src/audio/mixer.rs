@@ -112,11 +112,9 @@ mod traffic_environment_tests {
 use sop_app::sound::{EventStamp, Gate};
 use std::sync::{
     Arc,
-    atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicU32, AtomicU64, Ordering},
 };
 const RATE: f64 = 44100.0;
-const CAP: usize = 64;
-const WORDS: usize = 12;
 const RUN: u32 = 1;
 const ON: u32 = 2;
 const QUIET: u32 = 4;
@@ -189,77 +187,10 @@ pub struct Stats {
     pub ducked: u64,
     pub duck_guard: u64,
 }
-struct Slot {
-    sequence: AtomicUsize,
-    words: [AtomicU64; WORDS],
-}
-pub(super) struct Queue {
-    slots: [Slot; CAP],
-    head: AtomicUsize,
-    tail: AtomicUsize,
-}
-impl Queue {
-    pub(super) fn new() -> Self {
-        Self::at(0)
-    }
-    fn at(start: usize) -> Self {
-        Self {
-            slots: std::array::from_fn(|i| {
-                let offset = i.wrapping_sub(start % CAP) % CAP;
-                Slot {
-                    sequence: AtomicUsize::new(start.wrapping_add(offset)),
-                    words: std::array::from_fn(|_| AtomicU64::new(0)),
-                }
-            }),
-            head: AtomicUsize::new(start),
-            tail: AtomicUsize::new(start),
-        }
-    }
-    pub(super) fn push(&self, words: [u64; WORDS]) -> bool {
-        self.push_with(|| words)
-    }
-    /// Reserve before preparing event randomness. The infallible producer must
-    /// publish an inert packet if validation of injected randomness fails.
-    pub(super) fn push_with(&self, prepare: impl FnOnce() -> [u64; WORDS]) -> bool {
-        // Bounded CAS attempts. A stalled producer cannot make the callback wait.
-        for _ in 0..CAP {
-            let at = self.tail.load(Ordering::Relaxed);
-            let slot = &self.slots[at % CAP];
-            let seq = slot.sequence.load(Ordering::Acquire);
-            let diff = seq.wrapping_sub(at) as isize;
-            if diff < 0 {
-                return false;
-            }
-            if diff != 0 {
-                continue;
-            }
-            if self
-                .tail
-                .compare_exchange_weak(at, at.wrapping_add(1), Ordering::Relaxed, Ordering::Relaxed)
-                .is_err()
-            {
-                continue;
-            }
-            for (p, w) in slot.words.iter().zip(prepare()) {
-                p.store(w, Ordering::Relaxed);
-            }
-            slot.sequence.store(at.wrapping_add(1), Ordering::Release);
-            return true;
-        }
-        false
-    }
-    pub(super) fn pop(&self) -> Option<[u64; WORDS]> {
-        let at = self.head.load(Ordering::Relaxed);
-        let slot = &self.slots[at % CAP];
-        if slot.sequence.load(Ordering::Acquire) != at.wrapping_add(1) {
-            return None;
-        }
-        let out = slot.words.each_ref().map(|v| v.load(Ordering::Relaxed));
-        slot.sequence.store(at.wrapping_add(CAP), Ordering::Release);
-        self.head.store(at.wrapping_add(1), Ordering::Relaxed);
-        Some(out)
-    }
-}
+#[path = "mixer/queue.rs"]
+mod queue;
+pub(super) use queue::Queue;
+use queue::{CAP, WORDS};
 pub(super) struct Shared {
     queue: Queue,
     state: AtomicU32,

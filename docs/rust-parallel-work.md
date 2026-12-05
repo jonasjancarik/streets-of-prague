@@ -1,5 +1,36 @@
 # Rust parallel implementation
 
+## Current critical path, 5 December at 10:17 CET
+
+1. Integration owns R72b: one combined Native/browser check/build for held-spray
+   recovery, sheds, surface sheen, foreground audio and browser admission. Next
+   observable finish is ordinary Police/theft through paused recovery, followed
+   by affected world/settings views and a matching new browser package/Bus route.
+   Reuse unchanged accepted lifecycles; preserve failed compile/runtime receipts.
+2. Vehicles, codex/rust-ambient-parking: complete actual parked-car placement,
+   Source constructors including Moto, paid full parking metadata, same-ticket
+   support/post/stop provenance, runtime/UI/save wiring and ordinary interaction.
+   Stripped movement metadata cannot substitute for required parking fields.
+3. World, codex/rust-standing-traffic-signs: authentic Source sign plate atlas,
+   real placement/mount heights, paged dispatch and existing post-knock path.
+   Sheds and road paint are integrated; their actual acceptance belongs to the
+   shared candidate. Vehicles own cars, World owns paint/signs/solid provenance.
+4. Presentation, codex/rust-native-ground-spacing-20261205: genuine Source fine
+   ground setting with unchanged authoritative physics and paid prepared-page
+   replacement, cancellation, settings/save/recovery. Also correct the existing
+   litter observer to a real deciduous footway station; do not alter production
+   season/tree rules to manufacture readiness. Full presets remain required.
+5. Claude Opus high world/weather audio runs in rust-ui-accessibility-native on
+   codex/rust-browser-world-audio, actual process7776. Specific private-source
+   sharing was approved. Admission30efee36 and foreground audio9b476ef1 returned
+   and are merged, not live workers. Root owns all shared wiring review, Cargo,
+   immutable candidates and serialized GPU/device/performance acceptance.
+
+Keep full end-to-end feature ownership and short follow-on queues. Focused checks
+during implementation; compatible complete slices share one build and meaningful
+scenario batch. No per-helper lifecycle/freezing or precision-corpus expansion.
+Future configured limit8 does not change this session's4 actual Codex slots.
+
 ## Current runnable batch and follow-on owners, 5 December at 08:37 CET
 
 1. Integration corrects actual primary-vs-civilian ID protection and batches it

@@ -13,7 +13,7 @@ function lifecycle(){
   if(l){assert.equal(l.unattributed_cpu,0,'Source CPU ledger not closed by named owners: '+JSON.stringify({owners:l.owners,temporary:l.temporary_cpu}));assert(l.used<=l.limit);life.min_headroom=Math.min(life.min_headroom,l.headroom);}
   // Foreground audio stays available and billed by its own loans.
   const a=state.audio;
-  if(l&&a){assert.equal(l.owners.foreground_audio,a.synth?.cpu_charge??0,'ledger foreground audio loan');assert.equal(l.owners.tyre_query,a.tyre?.cpu_charge??0,'ledger tyre query loan');}
+  if(l&&a){assert.equal(l.owners.foreground_audio,a.synth?.cpu_charge??0,'ledger foreground audio loan');assert.equal(l.owners.tyre_query,a.tyre?.cpu_charge??0,'ledger tyre query loan');assert.equal(l.owners.ambience_density,a.ledger?.density??0,'ledger ambience density loan');if(a.ledger)assert.equal(l.owners.foreground_audio+l.owners.tyre_query+l.owners.ambience_density,a.ledger.total,'all audio loans counted once');}
   if(a?.synth){assert(!a.synth_error,'foreground audio failed on the route: '+a.synth_error);life.audio=true;}
   // GPU: pages + every same-cache loan within the cap; the bus caption arrays
   // owe no Queue copy only while no caption slot was ever filled.

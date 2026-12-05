@@ -46,6 +46,27 @@ fn actual_source_shrub_and_conifer_rules_keep_counted_grid_and_retained_pose() {
         };
         let tile = prepare();
         let standing = tile.world.standing.as_ref().unwrap();
+        if area=="ujezd_now" {
+            // Same actual Home/service-road pair as the ordinary shrub route.
+            // Raw Source kind1 offers are conifers, never litter evidence.
+            let south=ready(TileBytes::fetch(&files,&index,TileId(2,0))).unwrap().with_standing_request(Request::Requested)
+                .build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();
+            let worlds=[&*tile.world,&*south.world];
+            let candidates=|eye| {let mut rows=Vec::new();for world in worlds {let t=world.standing.as_ref().unwrap();let n=t.instances.count()-t.instances.shrubs-t.instances.conifers;for i in 0..n {if let Some(row)=crate::street_vegetation::litter::Tree::from_source(t.instances.matrices[i],t.instances.yearly[i],eye){rows.push(row);}}}rows};
+            let endpoint=[-52.52480296788832,-257.1651926468101];let service=[-48.76794289083743,-307.1704054051474];
+            let end=candidates(endpoint);let list=candidates(service);
+            eprintln!("actual Home litter: shrub endpoint eligible={}, service approach eligible={}",end.len(),list.len());
+            assert!(!list.is_empty(),"actual service approach needs genuine grouped deciduous sources");
+            struct Floor<'a>{worlds:[&'a World;2]}
+            impl Floor<'_>{fn tile(&self,p:[f64;2])->Option<&World>{self.worlds.into_iter().find(|w|p[0]>=w.bounds[0]&&p[1]>=w.bounds[1]&&p[0]<w.bounds[2]&&p[1]<w.bounds[3])}}
+            impl crate::street_vegetation::Ground for Floor<'_>{
+                fn grass(&mut self,_:[f64;2])->Result<bool>{Ok(false)}
+                fn open(&mut self,p:[f64;2])->Result<bool>{Ok(self.tile(p).is_some_and(|w|w.cell_at(p[0],p[1],0,0.)!=255&&w.water_at(p[0],p[1])==Some(false)))}
+                fn height(&mut self,p:[f64;2])->Result<Option<f64>>{Ok(self.tile(p).map(|w|w.ground(p[0],p[1])))}
+            }
+            let mut floor=Floor{worlds};let mut build=crate::street_vegetation::litter::Builder::new(list,service).unwrap();while !build.step(&mut floor,24).unwrap(){}let leaves=build.finish().unwrap().leaves();
+            eprintln!("actual service approach accepted litter={leaves}");assert!(leaves>0,"actual Source floor/open/curvature must admit genuine service-road leaves");
+        }
         assert_eq!(standing.source_kind(ordinal), Some(kind));
         let original = standing.instances.matrices[ordinal];
         let x = f64::from(original[12]);
