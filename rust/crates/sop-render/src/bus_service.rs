@@ -14,6 +14,7 @@ use sop_world::models::{
 use std::{mem::size_of, ops::Range, sync::Arc};
 
 pub const MAX_INSTANCES: usize = 1024 * 7;
+pub const POSE_BYTES:usize=368;
 const DRAWS: usize = 8;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,7 +38,7 @@ struct Packed {
     driver_dent:[f32;4],
     blows:crate::city_cars::near::dents::Dents,
 }
-const _:()=assert!(size_of::<Packed>()==368);
+const _:()=assert!(size_of::<Packed>()==POSE_BYTES);
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Fittings {
