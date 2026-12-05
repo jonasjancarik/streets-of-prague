@@ -34,6 +34,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
+        roof_quality:false,canopy:false,
         first_person: true,
         motion_blur: false,
         minimap,
@@ -381,7 +382,7 @@ impl<S: Storage> Settings<S> {
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
                 Edit::MotionBlur(_) | Edit::Glow(_) | Edit::Ambient(_)
-                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_),
+                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -460,6 +461,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Graphics => "Graphics",
                 sop_app::settings::Page::Shadows => "Shadows",
                 sop_app::settings::Page::Materials => "Materials",
+                sop_app::settings::Page::Roofs => "Roofs",
             } },
             "graphics": self.graphics(),
             "lang": self.prefs.lang.as_str(),

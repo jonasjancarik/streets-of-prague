@@ -343,6 +343,8 @@ where
         self.persistence(outcome)
     }
     pub fn set_street_detail(&mut self,on:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::StreetDetail(on),&mut self.store);self.persistence(outcome)}
+    pub fn set_canopy(&mut self,on:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::Canopy(on),&mut self.store);self.persistence(outcome)}
+    pub fn set_roof(&mut self,change:sop_app::persistence::graphics::RoofEdit)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::Roof(change),&mut self.store);self.persistence(outcome)}
     pub fn set_ground_fine(&mut self,fine:u8)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::GroundFine(fine),&mut self.store);self.persistence(outcome)}
     pub fn set_look(&mut self,on:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::Look(on),&mut self.store);self.persistence(outcome)}
     pub fn set_close_relief(&mut self,on:bool)->Persistence{

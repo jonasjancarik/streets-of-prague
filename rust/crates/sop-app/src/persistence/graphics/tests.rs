@@ -408,7 +408,25 @@ fn ground_spacing_preview_and_commit_preserve_source_members_and_flat_policy(){
     saved.map.insert("graphicsCustom".into(),o.encode());prefs=GraphicsPrefs::load(&saved);
     assert_eq!(prefs.edit_ground_fine(2,&mut saved),PersistenceOutcome::Stored);
     assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);
+    assert_eq!(prefs.edit_ground_fine(1,&mut saved),PersistenceOutcome::Stored);
+    assert_eq!(member(prefs.custom().unwrap(),"ground"),"1");
+    assert_eq!(prefs.effective().unwrap().ground_flat,8.);
+    assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);
+    let loaded=GraphicsPrefs::load(&saved);assert_eq!(loaded.effective().unwrap().ground_fine,1.);
+    assert_eq!(GROUND_FINE_CHIPS,[4,2,1]);
     let before=prefs.clone();let writes=saved.log.len();
     assert_eq!(prefs.edit_ground_fine(3,&mut saved),PersistenceOutcome::Failed);
     assert_eq!(prefs,before);assert_eq!(saved.log.len(),writes);
+}
+
+#[test]
+fn roof_source_preview_and_commit_preserve_other_consumers_and_opaque_fields(){
+ let mut saved=store(&[("graphics","high")]);let mut prefs=GraphicsPrefs::load(&saved);let old=prefs.effective().unwrap();
+ let next=prefs.with_roof(RoofEdit::Detail(false));assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),old);let mut expected=old;expected.tier=Tier::Ultra;expected.roofs=false;assert_eq!(next.effective().unwrap(),expected);
+ assert_eq!(prefs.edit_roof(RoofEdit::Detail(false),&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"roofs"),"false");
+ let mut o=object(prefs.custom().unwrap()).unwrap();o.set("future",raw(r#"{"keep":[1,2]}"#)).unwrap();saved.map.insert("graphicsCustom".into(),o.encode());prefs=GraphicsPrefs::load(&saved);
+ assert_eq!(prefs.edit_roof(RoofEdit::Clutter(false),&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"clutter"),"false");assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);
+ let before=prefs.effective().unwrap();let preview=prefs.with_canopy(false);let mut expected=before;expected.canopy=false;assert_eq!(preview.effective().unwrap(),expected);assert_eq!(prefs.effective().unwrap(),before);
+ assert_eq!(prefs.edit_canopy(false,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);assert!(!GraphicsPrefs::load(&saved).effective().unwrap().canopy);
+ let loaded=GraphicsPrefs::load(&saved);assert!(!loaded.effective().unwrap().roofs&&!loaded.effective().unwrap().clutter);assert_eq!(loaded.effective().unwrap().ground_flat,8.);
 }

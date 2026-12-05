@@ -2888,7 +2888,7 @@ impl App {
         let key = match action {
             // Graphics page -> Settings; Settings -> the pause menu.
             SettingsAction::Back => {
-                if self.settings_panel.page()==sop_app::settings::Page::Materials{self.graphics_settings.cancel_ground();}
+                if matches!(self.settings_panel.page(),sop_app::settings::Page::Materials|sop_app::settings::Page::Roofs){self.graphics_settings.cancel_ground();}
                 if !self.settings_panel.back() {
                     self.graphics_settings.closed();
                 }
@@ -2904,7 +2904,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -2953,6 +2953,8 @@ impl App {
             crash_slow_mo: prefs.crash_slow_mo(),
             graphics: self.graphics_view(),
             supports: Supports {
+                roof_quality:self.roof_edit_available(),
+                canopy:self.canopy_edit_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5067,6 +5069,9 @@ impl App {
         let umbrella_capacity=self.options.crowd.then(||self.source_crowd_settings().capacity());
         let shadow_quality=self.effective_shadow_quality();
         let material_controls=self.graphics_settings.ground();
+        // Owned accepted descriptor: the Send task must not borrow the App.
+        // Keep roof/clutter/canopy from the same candidate snapshot.
+        let roof_quality={let q=self.graphics_settings.inputs();(q.roofs,q.clutter,q.canopy)};
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
@@ -5337,7 +5342,7 @@ impl App {
                     } else {
                         lighting::frame(&state)?
                     };
-                    let packet=packet.with_ground_materials(material_controls);
+                    let packet=packet.with_ground_materials(material_controls).with_native_roof_quality(roof_quality.0,roof_quality.1);
                     let profile = if source_atmosphere {
                         if sky_source.is_none() {
                             sky_source = Some(Arc::new(
@@ -6014,7 +6019,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
-            let packet=packet.with_ground_materials(self.graphics_settings.ground());
+            let packet=packet.with_ground_materials(self.graphics_settings.ground()).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
             let packet=self.charles_arches_packet(packet)?;
             let packet=self.charles_statues_packet(packet)?;
             let packet=self.charles_stone_packet(packet)?;
@@ -6513,12 +6518,16 @@ impl App {
         let Some(gpu) = self.gpu.as_mut() else {
             return Ok(());
         };
+        // Independent source-family pressure must not skip the final-camera
+        // bin prefix / retained bench projection. Preserve authority order and
+        // return the first real refusal after both camera consumers ran.
+        let mut source_error=None;
         if let Some(stream)=&mut self.streaming&&stream.signs_requested(){
             let runtime=&self.runtime;
-            stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street)?;
+            source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street).err();
         }else{gpu.renderer.hide_road_signs();}
         if !gpu.renderer.furniture_bins_ready() {
-            return Ok(());
+            return source_error.map_or(Ok(()),Err);
         }
         let tiles = self
             .streaming
@@ -6547,14 +6556,14 @@ impl App {
         ))??;
 
         #[cfg(feature="rapier-physics")]
-        if let Some(stream)=&mut self.streaming{stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker)?;}
+        if let Some(stream)=&mut self.streaming{let result=stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker);if source_error.is_none(){source_error=result.err();}}
         if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
             self.physics.enable_benches(true);
             let result=stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()));
             self.physics.hold_benches(result.is_err());
-            stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));result?;
+            stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));if source_error.is_none(){source_error=result.err();}
         }
-        Ok(())
+        source_error.map_or(Ok(()),Err)
     }
     fn near_traffic_status(&self) -> serde_json::Value {
         serde_json::json!({"requested":self.options.near_traffic_cache.is_some(),"cache_error":self.near_traffic_error,

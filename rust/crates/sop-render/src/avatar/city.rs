@@ -576,8 +576,9 @@ impl Renderer {
         self.prepare_role_avatars(source,usize::from(capacity)).await
     }
     pub async fn prepare_source_civilian_people(&self,source:&PreparedAvatar,capacity:usize)->Result<ReadyCityAvatars>{
-        source_people_gpu_bytes(source,&self.device.limits(),capacity)?;
-        self.prepare_role_avatars(source,capacity).await
+        let mode=crate::road_pose::Mode::for_renderer(self);
+        if mode==crate::road_pose::Mode::Storage{source_people_gpu_bytes(source,&self.device.limits(),capacity)?;}else{source_people_portable_gpu_bytes(source,&self.device.limits(),capacity)?;}
+        self.prepare_role_avatars_mode(source,capacity,mode).await
     }
     pub(crate) async fn prepare_role_avatars(&self,source:&PreparedAvatar,capacity:usize)->Result<ReadyCityAvatars>{
         self.prepare_role_avatars_mode(source,capacity,crate::road_pose::Mode::Storage).await

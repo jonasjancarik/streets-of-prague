@@ -20,7 +20,7 @@ pub fn sun_shader()->String{
 pub const FRAME_UPLOAD_BYTES: u64 = 48;
 pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32;
 pub const ROOF_CPU_ALLOWANCE_BYTES:usize=256*1024+std::mem::size_of::<wgpu::RenderPipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
-pub fn roof_shader()->Result<String>{let s=sun_shader();let tail=include_str!("../../../shaders/native_roof_clutter.wgsl");ensure!(s.len()+tail.len()<128*1024,"roof clutter material assembly allowance");Ok(format!("{s}\n{tail}"))}
+pub fn roof_shader()->Result<String>{let s=sun_shader();let tail=include_str!("../../../shaders/native_roof_clutter.wgsl");ensure!(3*(s.len()+tail.len()+1)<=256*1024,"roof clutter material assembly allowance");Ok(format!("{s}\n{tail}"))}
 #[derive(Clone, Copy, Debug)]
 pub struct NativeWindowFrame {
     roof_weather:[f32;4],
@@ -55,6 +55,7 @@ impl NativeWindowFrame {
     pub(crate) fn with_ground_controls(mut self,c:sop_world::ground_quality::Controls)->Self{
         self.stone=self.stone.with_look(c.look);self.uniform=self.uniform.with_ground_controls(c);self
     }
+    pub(crate) fn set_roof_quality(&mut self,detail:bool,clutter:bool){self.uniform.parameters[2]=f32::from((self.uniform.parameters[2] as u8&2)|u8::from(detail));self.roof_weather[1]=f32::from(!detail);self.roof_weather[2]=f32::from(!clutter);}
     pub(crate) fn set_roof_snow(&mut self,snow:f64)->Result<()>{ensure!((0. ..=1.).contains(&snow),"actual Source roof snow");self.roof_weather[0]=snow as f32;Ok(())}
     pub(crate) fn with_bare(mut self, input: crate::native_paint::NativePaintInput) -> Self {
         self.uniform.parameters[3] = input.bare();
@@ -152,7 +153,7 @@ pub(crate) struct ReadyNativeWindow {
     shell_pipeline:wgpu::RenderPipeline,
     roof_pipeline:wgpu::RenderPipeline,
     roof_material:wgpu::BindGroup,
-    roof_weather:wgpu::Buffer,
+    pub(crate) roof_weather:wgpu::Buffer,
     _texture: wgpu::Texture,
     _tables: wgpu::Buffer,
 }

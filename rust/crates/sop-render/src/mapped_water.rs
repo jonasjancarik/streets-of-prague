@@ -14,7 +14,7 @@ pub fn shader() -> Result<String> {
     let mut s = source[..at].to_owned();
     let o = s.find("struct Output").context("water output")?;
     let end = o + s[o..].find("};").context("water output end")?;
-    s.insert_str(end, "@location(4) scalar:f32,");
+    s.insert_str(end, "@location(6) scalar:f32,");
     s.push_str(crate::sky_textures::WGSL);
     s.push_str(crate::sky_composition::WGSL);
     let dome = include_str!("../../../shaders/source_dome.wgsl");
@@ -294,6 +294,7 @@ impl crate::Renderer {
         source: &Arc<assets::Prepared>,
         samples: u32,
     ) -> Result<()> {
+        crate::source_shaders::require_world_extension(&self.device)?;
         ensure!(self.mapped_water.is_none(), "water already prepared");
         let shared = self
             .shared_atmosphere

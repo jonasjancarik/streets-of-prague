@@ -6,6 +6,19 @@ pub const WGSL:&str=include_str!("source_wear.wgsl");
 // string plus its two cold transformed copies; adapter text is bounded below.
 pub const CPU_BYTES:usize=3*(18*WGSL.len()+16*1024);
 pub(crate) const ORIGINAL_LOCATION:u32=12;
+/// A custom non-traffic vertex replaces the World vertex/helper region. Its
+/// actual pipelines use fs_main, so the inherited far-car entry must not remain
+/// as an invalid reference to the removed car-only helper. Real World traffic
+/// never calls this adapter and retains the complete Source wear closure.
+pub(crate) fn remove_far_entry(s:&mut String)->Result<()> {
+ let marker="@fragment fn fs_traffic(";
+ ensure!(s.matches(marker).count()==1,"nontraffic actual far fragment seam");
+ let start=s.find(marker).unwrap();
+ let body=start+s[start..].find('{').context("nontraffic far fragment body")?;
+ let end=body+s[body..].find('}').context("nontraffic far fragment end")?+1;
+ ensure!(s[body..end].matches('{').count()==1&&s[body..end].contains("source_world_color(in)"),"nontraffic genuine World car fragment");
+ s.replace_range(start..end,"");Ok(())
+}
 fn replace(s:&mut String,old:&str,new:&str)->Result<()>{ensure!(s.matches(old).count()==1,"Source car wear shader seam moved: {old}");*s=s.replacen(old,new,1);Ok(())}
 pub(crate) fn hatch(code:&str)->Result<String>{
  let mut s=code.to_owned();

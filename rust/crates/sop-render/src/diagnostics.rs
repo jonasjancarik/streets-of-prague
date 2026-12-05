@@ -20,6 +20,8 @@ pub struct DrawStats {
     pub river_mirror_stone_draws:u64,
     pub charles_setts_draws:u64,
     pub charles_setts_triangles:u64,
+    pub roof_surface_draws:u64,
+    pub roof_surface_triangles:u64,
     pub roof_clutter_draws:u64,
     pub roof_clutter_triangles:u64,
     /// Source post: passes encoded (bloom, GTAO), output through post (0/1), motion blur

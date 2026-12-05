@@ -1272,6 +1272,7 @@ impl Renderer {
         self.check_native_wires_source()
             .expect("native wire bank must belong to this renderer and scene");
         self.flush_native_wire_poles().expect("current Source post draw upload");
+        {let(bytes,calls)=self.flush_standing_trees().expect("current standing tree draw upload");let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         self.check_cockpit_visibility(false)
             .expect("cockpit visibility must match actual renderer path");
         let draw_start = profile.then(Instant::now);
@@ -1423,7 +1424,7 @@ impl Renderer {
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::Paint {
                             stats.world_paint_draws += 1;
                             stats.world_paint_fallback_draws += 1;
-                        } else if matches!(chunk.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding) {
+                        } else if matches!(chunk.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding|sop_world::facade_route::FacadeFamily::RoofSurface) {
                             stats.world_shell_draws+=1;stats.world_shell_fallback_draws+=1;
                         } else {
                             stats.world_atlas_draws += 1;

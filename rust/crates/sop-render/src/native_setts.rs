@@ -12,7 +12,7 @@ pub fn shader() -> Result<String> {
     let mut s = full[..at].to_owned();
     let start = s.find("struct Output").context("setts vertexOutput seam")?;
     let end = start + s[start..].find("};").context("setts vertexOutput end")?;
-    s.insert_str(end, "@location(4) lay:f32,");
+    s.insert_str(end, "@location(6) lay:f32,");
     ensure!(
         s.matches("@location(2) color: vec3<f32>)").count() == 1,
         "setts vertexinput seam"
@@ -65,6 +65,7 @@ impl crate::Renderer {
         source: &assets::Prepared,
         samples: u32,
     ) -> Result<()> {
+        crate::source_shaders::require_world_extension(&self.device)?;
         let generation = self.next_source_generation()?;
         ensure!(self.native_setts.is_none(), "setts already prepared");
         self.ensure_ground_mirror().await?;
