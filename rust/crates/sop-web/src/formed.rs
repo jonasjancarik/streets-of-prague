@@ -53,6 +53,8 @@ impl Family{
         ensure!(r.retained_near_city_car_cpu_bytes()+r.retained_formed_sedan_cpu_bytes()+r.retained_formed_coupe_cpu_bytes()<=sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES+PICTURE_CPU,"formed actual complete picture CPU recipe");
         ensure!(self.ready(r),"formed complete current source not ready");Ok(())
     }
+    /// The selected formed Sedan, whose cabin the native in-cab eye reads.
+    pub fn sedan(&self)->Option<&PreparedFormedSedan>{match &self.source{Source::Sedan(s)=>Some(s.as_ref()),Source::Coupe(_)=>None}}
     pub fn ready(&self,r:&Renderer)->bool{match &self.source{Source::Sedan(s)=>r.formed_sedan_owns(s),Source::Coupe(s)=>r.formed_coupe_owns(s)}}
     pub fn status(&self)->serde_json::Value{serde_json::json!({"class":match self.source{Source::Sedan(_)=>"sedan",Source::Coupe(_)=>"coupe"},"retained_cpu":self._retained.bytes(),"gpu":self.gpu_bytes(),"cold_child":COLD,"near_substitute":false,"portable_requested":true})}
 }

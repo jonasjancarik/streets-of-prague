@@ -1,30 +1,44 @@
 //! Browser adapter for the shared Source Settings rows (sop_app::settings).
 //! Source main.ts: Escape pauses the game by opening Settings. This host applies
-//! Camera view (persisted as Source `playerView`) and shows every other row the
-//! shared panel lists with its stored value and an explicit gate: the browser
-//! has no first-person controls panel, driving motion blur, minimap, post
-//! chain (glow, AO) or wet-street reflections yet; its Graphics page shows the
-//! stored Source graphics keys read-only and never writes them.
+//! Camera view (Source `playerView`), the First-person controls (Source
+//! `firstPersonOptions`, a nested page with the shared sop_app::first_person
+//! rows) and, where it draws a minimap, Minimap (Source `minimap`). Every other
+//! row the shared panel lists shows its stored value and an explicit gate: the
+//! browser has no driving motion blur, post chain (glow, AO) or wet-street
+//! reflections yet; its Graphics page shows the stored Source graphics keys
+//! read-only and never writes them.
 //! Preferences are never part of the opaque Source save data.
+use sop_app::first_person::{self, Row as FirstPersonRow};
 use sop_app::persistence::{
     Storage,
     graphics::AUTO_TIER,
     preferences::{
-        LoadContext, PersistenceOutcome, PreferenceEdit, Preferences, SourceView, ViewFlags,
+        FirstPersonPrefs, LoadContext, PersistenceOutcome, PreferenceEdit, Preferences, SourceView,
+        ViewFlags,
     },
 };
-use sop_app::settings::{Action, Edit, Graphics, Items, Key, Panel, Save, Snapshot, Supports};
+use sop_app::settings::{Action, Edit, Graphics, Key, Panel, Row, Save, Snapshot, Supports};
 use sop_core::play::View;
 
-/// What the browser host can apply today.
-pub const SUPPORTS: Supports = Supports {
-    first_person: false,
-    motion_blur: false,
-    minimap: false,
-    glow: false,
-    ambient: false,
-    reflections: false,
-};
+/// What the browser host can apply. `minimap`: the host draws a minimap
+/// (the streamed Source world with the renderer's minimap capability).
+pub fn supports(minimap: bool) -> Supports {
+    Supports {
+        first_person: true,
+        motion_blur: false,
+        minimap,
+        glow: false,
+        ambient: false,
+        reflections: false,
+    }
+}
+
+/// What a Settings input changed for the host to apply.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Applied {
+    /// The camera to present (Source V/Camera view).
+    pub view: Option<View>,
+}
 
 pub struct Settings<S> {
     store: S,
@@ -32,6 +46,10 @@ pub struct Settings<S> {
     persistent: bool,
     prefs: Preferences,
     panel: Panel,
+    first_person: first_person::Panel,
+    /// Platform reduce-motion request read by the page (`prefers-reduced-motion`);
+    /// None where the browser reports no such setting.
+    reduced_motion: Option<bool>,
     last: Option<PersistenceOutcome>,
 }
 
@@ -42,6 +60,14 @@ pub fn key(name: &str) -> Option<Key> {
         "left" => Key::Left,
         "right" => Key::Right,
         "activate" => Key::Activate,
+        _ => return None,
+    })
+}
+pub fn first_person_row(name: &str) -> Option<FirstPersonRow> {
+    Some(match name {
+        "fov" => FirstPersonRow::FieldOfView,
+        "sensitivity" => FirstPersonRow::LookSensitivity,
+        "motion" => FirstPersonRow::WalkingCamera,
         _ => return None,
     })
 }
@@ -66,11 +92,15 @@ impl<S: Storage> Settings<S> {
         );
         let mut panel = Panel::default();
         panel.set_language(prefs.lang);
+        let mut first_person = first_person::Panel::default();
+        first_person.set_language(prefs.lang);
         Self {
             store,
             persistent,
             prefs,
             panel,
+            first_person,
+            reduced_motion: None,
             last: None,
         }
     }
@@ -78,16 +108,55 @@ impl<S: Storage> Settings<S> {
     pub fn startup_view(&self) -> Option<View> {
         self.prefs.startup_view()
     }
+    /// The stored Source first-person values the camera and look input read.
+    pub fn first_person(&self) -> &FirstPersonPrefs {
+        &self.prefs.first_person
+    }
+    /// Source minimapOn().
+    pub fn minimap(&self) -> bool {
+        self.prefs.minimap
+    }
+    pub fn set_reduced_motion(&mut self, reduced: Option<bool>) {
+        self.reduced_motion = reduced;
+    }
+    /// Source main.ts: gait sway/rise only when the walking camera allows it.
+    pub fn walking_motion(&self) -> bool {
+        self.prefs
+            .first_person
+            .motion
+            .walking_motion(self.reduced_motion == Some(true))
+    }
     pub fn is_open(&self) -> bool {
         self.panel.is_open()
     }
     pub fn open(&mut self) {
+        self.first_person.close();
         self.panel.open();
     }
+    /// Leave Settings entirely (resume, scene change, headset).
     pub fn close(&mut self) -> bool {
+        self.first_person.close();
         self.panel.close()
     }
-    pub fn snapshot(&self, view: View, view_available: bool) -> Snapshot {
+    /// Escape/B: the first-person or Graphics page goes back to the main page;
+    /// the main page closes. Returns whether Settings are still open.
+    pub fn back(&mut self) -> bool {
+        if self.first_person.close() {
+            return self.panel.is_open();
+        }
+        self.panel.back()
+    }
+    fn save(&self) -> Save {
+        if !self.persistent {
+            return Save::SessionOnly;
+        }
+        match self.last {
+            Some(PersistenceOutcome::Stored) => Save::Stored,
+            Some(PersistenceOutcome::Failed) => Save::Failed,
+            _ => Save::Automatic,
+        }
+    }
+    pub fn snapshot(&self, view: View, view_available: bool, minimap: bool) -> Snapshot {
         Snapshot {
             view: SourceView::from_native(view),
             view_available,
@@ -95,40 +164,62 @@ impl<S: Storage> Settings<S> {
             minimap: self.prefs.minimap,
             crash_slow_mo: self.prefs.crash_slow_mo,
             graphics: self.graphics(),
-            supports: SUPPORTS,
-            save: if !self.persistent {
-                Save::SessionOnly
-            } else {
-                match self.last {
-                    Some(PersistenceOutcome::Stored) => Save::Stored,
-                    Some(PersistenceOutcome::Failed) => Save::Failed,
-                    _ => Save::Automatic,
-                }
-            },
+            supports: supports(minimap),
+            save: self.save(),
         }
     }
-    /// Returns the camera the host must present when the key changed it. The
-    /// write is Source's caught memory-first `playerView` write.
-    pub fn input(&mut self, key: Key, view: View, view_available: bool) -> Option<View> {
-        let snapshot = self.snapshot(view, view_available);
+    /// Keyboard/controller/tap-to-choose input on the open page. Every write
+    /// is Source's caught memory-first write for that key.
+    pub fn input(&mut self, key: Key, view: View, view_available: bool, minimap: bool) -> Applied {
+        if self.first_person.is_open() {
+            if let Some(edit) = self.first_person.input(key, &self.prefs.first_person) {
+                self.edit(PreferenceEdit::FirstPerson(edit));
+            }
+            return Applied::default();
+        }
+        let snapshot = self.snapshot(view, view_available, minimap);
         match self.panel.input(key, snapshot) {
             Action::Edit(Edit::View(v)) => {
-                let native = v.native_view()?;
-                self.last = Some(self.prefs.edit(PreferenceEdit::View(v), &mut self.store));
-                Some(native)
+                let Some(native) = v.native_view() else {
+                    return Applied::default();
+                };
+                self.edit(PreferenceEdit::View(v));
+                Applied { view: Some(native) }
             }
-            // SUPPORTS gates these rows, so the shared panel never emits them here.
+            // Source setMinimap; the next frame's minimap.update reads it.
+            Action::Edit(Edit::Minimap(on)) => {
+                self.edit(PreferenceEdit::Minimap(on));
+                Applied::default()
+            }
+            Action::OpenFirstPerson => {
+                self.first_person.open();
+                Applied::default()
+            }
+            // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::MotionBlur(_)
-                | Edit::Minimap(_)
-                | Edit::Glow(_)
-                | Edit::Ambient(_)
-                | Edit::Reflections(_),
+                Edit::MotionBlur(_) | Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_),
             )
-            | Action::OpenFirstPerson
             | Action::Consumed
-            | Action::Ignored => None,
+            | Action::Ignored => Applied::default(),
         }
+    }
+    /// Pointer/touch on a first-person control: Source slider `oninput` /
+    /// select `onchange`. Also selects that row. Returns whether it changed.
+    pub fn set_first_person(&mut self, row: FirstPersonRow, value: &str) -> bool {
+        if !self.panel.is_open() || !self.first_person.is_open() {
+            return false;
+        }
+        self.first_person.focus(row);
+        match first_person::set(row, value, &self.prefs.first_person) {
+            Some(edit) => {
+                self.edit(PreferenceEdit::FirstPerson(edit));
+                true
+            }
+            None => false,
+        }
+    }
+    fn edit(&mut self, edit: PreferenceEdit) {
+        self.last = Some(self.prefs.edit(edit, &mut self.store));
     }
     /// The stored Source graphics keys as Source would read them. Nothing is
     /// drawn from them here, so readiness is not claimed beyond the values.
@@ -145,22 +236,52 @@ impl<S: Storage> Settings<S> {
             ..Graphics::default()
         }
     }
-    /// Localized structured rows for the page's accessible listbox.
-    pub fn items(&self, view: View, view_available: bool) -> Items {
-        self.panel.items(self.snapshot(view, view_available))
+    /// Localized structured rows of the open page, for the accessible panel.
+    pub fn items(&self, view: View, view_available: bool, minimap: bool) -> serde_json::Value {
+        if self.first_person.is_open() {
+            return serde_json::json!(self.first_person.items(
+                &self.prefs.first_person,
+                self.reduced_motion,
+                self.save()
+            ));
+        }
+        let mut items = self
+            .panel
+            .items(self.snapshot(view, view_available, minimap));
+        // The native "F11" shortcut is not a browser key: the row opens its page.
+        for row in &mut items.rows {
+            if row.row == Row::FirstPerson {
+                row.value = "";
+            }
+        }
+        serde_json::json!(items)
     }
-    pub fn status(&self) -> serde_json::Value {
+    pub fn status(&self, minimap: bool) -> serde_json::Value {
+        let fp = &self.prefs.first_person;
         serde_json::json!({
             "open": self.panel.is_open(),
             "selected": self.panel.selected(),
-            "page": self.panel.page(),
+            "page": if self.first_person.is_open() { "FirstPerson" } else { match self.panel.page() {
+                sop_app::settings::Page::Main => "Main",
+                sop_app::settings::Page::Graphics => "Graphics",
+            } },
             "graphics": self.graphics(),
             "lang": self.prefs.lang.as_str(),
             "stored_view": self.prefs.view.as_str(),
+            "first_person": {
+                "fov": fp.fov,
+                "sensitivity": fp.sensitivity,
+                "motion": fp.motion.as_str(),
+                // VR-only Source row: kept as stored, no Rust host draws it.
+                "vr_short_view": fp.vr_short_view,
+                "selected": self.first_person.is_open().then(|| self.first_person.selected()),
+                "reduced_motion": self.reduced_motion,
+                "walking_motion": self.walking_motion(),
+            },
             "motion_blur": self.prefs.motion_blur,
             "minimap": self.prefs.minimap,
             "crash_slow_mo": self.prefs.crash_slow_mo,
-            "supports": SUPPORTS,
+            "supports": supports(minimap),
             "persistent": self.persistent,
             "last": self.last.map(|o| format!("{o:?}")),
             "handling": "physical",

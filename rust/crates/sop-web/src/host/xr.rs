@@ -87,6 +87,7 @@ impl WebGame {
             source.reset_render();
         }
         let mut gpu=crate::gpu::BrowserGpu::prepare_world(canvas,&self.mvp,"webgl2",self.source.is_some(),false,None,None).await?;
+        if self.source.is_some(){crate::minimap::check_renderer(&gpu.renderer)?;}
         if let Some(source)=self.source.as_mut(){source.restore_pages(&mut gpu.renderer).await?;}
         let heading=if self.game.driving{self.game.car.h}else{self.game.walker.h+self.game.orbit_yaw};
         let forward=head.transform_vector3(-DVec3::Z);
