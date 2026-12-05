@@ -86,6 +86,7 @@ impl State {
         }
         None
     }
+    pub fn last_destination(&self)->Option<Destination>{self.opened}
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"last_opened":self.opened,"launch_failed":self.failed,
             "destination":self.opened.map(Destination::url),"page_availability_qualified":false})

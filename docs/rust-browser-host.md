@@ -603,7 +603,8 @@ browser, as in Source (`Traffic.onHonk` -> `Sound.toot`).
 - **Settings > Sound.** "Horns and sirens" stays unfed as a group
   (`supports.fed[3]` is false), because the browser has no siren voice. While
   horns and bells are fed, its note says "HORNS AND BICYCLE BELLS PLAY HERE -
-  NO SIRENS YET" instead of "nothing plays". Fed means the last accepted step
+  NO SIRENS YET" instead of "nothing plays" (with your own horn installed it
+  also names it; see the player horn section). Fed means the last accepted step
   reached the tails and the current frame's traffic is known on a synth.
   `settings_state().sound.horns` reports `producer` (`partial` or
   `unavailable`), `horns_and_bells`, `sirens: "required"`, `last` and `muted`.
@@ -623,7 +624,8 @@ browser, as in Source (`Traffic.onHonk` -> `Sound.toot`).
 
 A natural honk is not forced, so a run without one records
 `silent_because_no_natural_honk`. The Settings check requires the partial
-note and `producer: partial` together. Sirens stay required.
+note and `producer: partial` together (now also with `player_horn`).
+Sirens stay required.
 
 Still required:
 
@@ -631,6 +633,73 @@ Still required:
 - Running these checks: the combined build and the browser and device
   checks for horns are still pending with Root. Until then, device loudness,
   CPU cost per block and listening checks are also unconfirmed.
+
+### Browser player horn and bicycle bell, 5 December
+
+Your own horn now sounds in the browser for as long as you hold Q (controller
+Y, touch Horn). On a bicycle you get one bell ring per press. This is Source
+`Sound.horn` and its `Horn` graph.
+
+- **Shared code.** `horns::Player` wraps the SAME native `audio/horn.rs`
+  `Control` and retained `Dsp`. It is already compiled by `horns.rs`, so it
+  reuses the one `wave.rs` bank, the one queue shim and the shared lowpass.
+  There is no DSP, pitch or gain change. The traffic toots are unchanged.
+- **Input.** `player_horn::State` follows native `Events::horn`. In a vehicle
+  it sends `set(on && driving, kind)`; on foot it sends a release as Car. A
+  per-frame rule releases a horn still held after leaving the vehicle. For
+  input paths see `rust-browser-input.md`.
+- **Kind.** The actual controlled body decides it, as Source `hornKind`:
+  - Bike rings the bell and Moto has its own notes;
+  - Source `spec.heavy` bodies (truck, artic, bus, minibus, fire, garbage)
+    use the Heavy notes;
+  - every other four-wheel class uses the Car notes.
+
+  Native maps four-wheel bodies to Car because native drives only ordinary
+  classes; native is unchanged.
+- **Gate, hold and epochs.** A muted, held or not yet running context only
+  releases (`Unchanged`/`Inactive`), as Source does. Hold freezes the DSP with
+  the synth clock. A Source load resets held state, and the synth epoch
+  retires the graph (native `begin_epoch`). Nothing exists before the first
+  trusted gesture (`no_device`).
+- **Randomness and clock.** There is no draw, so the audio random stream and
+  the toots' reserve-then-draw order are untouched. The DSP renders on the
+  same rendered frames.
+- **Output.** The output is mono and is added equally to the existing horns
+  channels 8 and 9. This matches Source's unpanned `Horn` into the same bus
+  and native `Voice`, which adds the Horn first and then the toots. The layout
+  stays at 10 channels.
+- **Resources.** These come out of the same single audio loan, paid before
+  creation:
+  - `horn::Control::retained_bytes_bound()`: two Arc blocks from the actual
+    types, the 4,096-entry sine table, the saw bank from its range and two
+    44,100-sample bell tables. A native test checks it against
+    `retained_bytes()`. It is about 552 KB on wasm32: 352,800 B of bells,
+    175,644 B of saw bank, 16,384 B of sine, plus the two Arc blocks read by
+    `size_of`;
+  - the inline `Control`/`Dsp`, inside the boxed `Synth`'s `size_of`.
+
+  Rendering and input never allocate.
+- **Settings > Sound.** "Horns and sirens" stays unfed as a group, because
+  there are still no sirens. Its note names exactly what plays:
+  - "YOUR HORN AND BICYCLE BELL PLAY HERE - NO TRAFFIC HORNS OR SIRENS YET";
+  - or "YOUR HORN, TRAFFIC HORNS AND BICYCLE BELLS PLAY HERE - NO SIRENS YET".
+
+  `sound.horns.player_horn` is `installed` while the synth exists, and
+  `producer` is then `partial`.
+- **Status.** `status().audio.player_horn` gives ready, held, presses,
+  releases, no_device, kind and last. `status().audio.synth.player_horn` gives
+  calls, DSP and sounding frames, peak, retained and bound bytes, and stats.
+
+`--audio --source-world` holds the real Q key for 0.5 s on real frames while
+driving. It checks press and release edges, one `Horn.set` per edge, DSP and
+page horn-bus PCM, no queue or bell overflow, and retained bytes equal to the
+invoice. It also checks that a muted press is `Unchanged`. The bell is checked
+only when the controlled body really is a Bike; otherwise it is recorded as
+not available.
+
+Still required: sirens, the tram bell, crowd scare-ahead and the `tick`
+haptic. The build, browser and device runs for this slice are pending with
+Root, so loudness and listening checks are unconfirmed.
 
 ### Browser roof exposure and shelter
 

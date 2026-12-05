@@ -24,10 +24,13 @@ pub struct Context {
     pub jobs: bool,
     pub radio: bool,
 }
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Page { Controls, Credits, Services }
+const _:()=assert!(std::mem::size_of::<Page>()==std::mem::size_of::<bool>());
 pub struct Panel {
     open: bool,
     prior_pause: bool,
-    credits: bool,
+    page: Page,
     context: Option<Context>,
     lines: [String; ROWS],
 }
@@ -36,7 +39,7 @@ impl Default for Panel {
         Self {
             open: false,
             prior_pause: false,
-            credits: false,
+            page: Page::Controls,
             context: None,
             lines: std::array::from_fn(|_| String::with_capacity(96)),
         }
@@ -48,14 +51,14 @@ impl Panel {
     }
     pub fn open(&mut self, paused: bool, context: Context) {
         self.prior_pause = paused;
-        self.credits = false;
+        self.page = Page::Controls;
         self.context = Some(context);
         self.open = true;
         let t = |en, cs| if context.lang == Lang::Cs { cs } else { en };
         for line in &mut self.lines {
             line.clear();
         }
-        self.lines[1].push_str(t("C CREDITS AND SOURCE CODE", "C ZDROJE A ZDROJOVÝ KÓD"));
+        self.lines[1].push_str(t("C CREDITS AND SOURCE    W WEB SERVICES", "C ZDROJE A KÓD    W WEBOVÉ SLUŽBY"));
         let mode = match context.mode {
             Mode::Foot => t("ON FOOT", "PĚŠKY"),
             Mode::Car | Mode::Fire => t("DRIVING", "V AUTĚ"),
@@ -200,17 +203,17 @@ impl Panel {
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= 64));
     }
     pub fn credits_open(&self) -> bool {
-        self.open && self.credits
+        self.open && self.page == Page::Credits
     }
     pub fn toggle_credits(&mut self) {
         let Some(context) = self.context else {
             return;
         };
-        if self.credits {
+        if self.page == Page::Credits {
             self.open(self.prior_pause, context);
             return;
         }
-        self.credits = true;
+        self.page = Page::Credits;
         for (line, text) in self
             .lines
             .iter_mut()
@@ -219,6 +222,18 @@ impl Panel {
             line.clear();
             line.push_str(text);
         }
+    }
+    pub fn services_open(&self)->bool {self.open&&self.page==Page::Services}
+    pub fn toggle_services(&mut self){
+        let Some(context)=self.context else{return;};
+        if self.page==Page::Services {self.open(self.prior_pause,context);return;}
+        self.page=Page::Services;
+        for (line,text) in self.lines.iter_mut().zip(crate::native_web_services::rows(context.lang)){line.clear();line.push_str(text);}
+    }
+    pub fn show_controls(&mut self){if let Some(context)=self.context{self.open(self.prior_pause,context);}}
+    pub fn accepts_link(&self,destination:Option<sop_app::credits::Destination>)->bool {
+        use sop_app::credits::Destination;
+        match destination {Some(Destination::Newsletter)=>self.services_open(),Some(Destination::Credits|Destination::Source|Destination::Audio)=>self.credits_open(),None=>false}
     }
     pub fn report_link(&mut self, opened: bool) {
         let cs = self.context.is_some_and(|c| c.lang == Lang::Cs);
@@ -241,13 +256,13 @@ impl Panel {
         self.open = false;
     }
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (self.open&&if self.credits{matches!(row,11|12|14)}else{matches!(row,1|14)}).then(||self.lines[row].as_str())
+        (self.open&&match self.page{Page::Credits=>matches!(row,11|12|14),Page::Services=>matches!(row,2|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
     }
     pub fn rows(&self) -> &[String] {
         &self.lines
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"open":self.open,"credits":self.credits_open(),"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
+        serde_json::json!({"open":self.open,"credits":self.credits_open(),"services":self.services_open(),"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
     }
 }
 
@@ -259,9 +274,21 @@ impl crate::App {
         self.pointer.invalidate();
         use sop_app::mvp::ControlsHelpAction;
         match action {
+            ControlsHelpAction::Services => {
+                anyhow::ensure!(self.controls_help.is_open(), "open help first");
+                self.controls_help.toggle_services();
+                self.clear_play_input();
+                return Ok(());
+            }
+            ControlsHelpAction::OpenNewsletter => {
+                anyhow::ensure!(self.controls_help.services_open(), "open web services first");
+                let result=self.source_links.open(sop_app::credits::Destination::Newsletter);
+                self.controls_help.report_link(result.is_ok());
+                return result;
+            }
             ControlsHelpAction::Credits => {
                 anyhow::ensure!(self.controls_help.is_open(), "open help first");
-                self.controls_help.toggle_credits();
+                if self.controls_help.services_open(){self.controls_help.show_controls();}else{self.controls_help.toggle_credits();}
                 self.clear_play_input();
                 return Ok(());
             }
@@ -338,5 +365,30 @@ impl crate::App {
         self.clear_play_input();
         self.sync_audio_state();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+    #[test]
+    fn service_page_preserves_the_original_pause_and_owns_only_its_shortcuts(){
+        for prior in [false,true] {for lang in [Lang::En,Lang::Cs] {
+            let mut panel=Panel::default();
+            panel.open(prior,Context{mode:Mode::Foot,lang,streaming:true,photo:true,jobs:true,radio:false});
+            let retained=panel.lines.iter().map(String::capacity).sum::<usize>();
+            assert!(panel.pointer_footer(1).unwrap().contains("W "));
+            panel.toggle_services();assert!(panel.services_open());assert!(!panel.credits_open());
+            assert!(panel.accepts_link(Some(sop_app::credits::Destination::Newsletter)));
+            assert!(!panel.accepts_link(Some(sop_app::credits::Destination::Source)));
+            assert_eq!(panel.pointer_footer(2),Some(panel.lines[2].as_str()));assert!(panel.pointer_footer(13).is_none());
+            panel.report_link(false);assert!(panel.lines[10].contains(if lang==Lang::Cs{"NELZE"}else{"COULD NOT"}));
+            assert_eq!(panel.lines[13],sop_app::credits::Destination::Newsletter.url());
+            panel.toggle_credits();assert!(panel.credits_open());assert!(!panel.services_open());
+            panel.toggle_services();assert!(panel.services_open());
+            panel.show_controls();assert!(!panel.services_open()&&!panel.credits_open());
+            assert_eq!(panel.lines.iter().map(String::capacity).sum::<usize>(),retained,"same prepaid panel rows; no new form owner");
+            assert_eq!(panel.close(),Some(prior));assert!(!panel.is_open());
+        }}
     }
 }

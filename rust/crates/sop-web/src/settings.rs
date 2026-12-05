@@ -51,9 +51,10 @@ pub fn supports(minimap: bool) -> Supports {
 /// producer on Engine, Tyres, City and birds, Rain and wind, and Bangs.
 /// Traffic around you only while the last passing update actually fed it
 /// (`traffic_audio::fed`). Horns and sirens is NOT complete: traffic horns
-/// and bicycle bells may play (`horns::fed`, shown by the row's partial note
-/// and `status().sound.horns`), but there is no siren voice, so the whole
-/// group stays unfed here. Trams have no browser producer.
+/// and bicycle bells may play (`horns::fed`) and so may your own horn or
+/// bell (`player_horn`, while the synth exists), shown by the row's partial
+/// note and `status().sound.horns`, but there is no siren voice, so the
+/// whole group stays unfed here. Trams have no browser producer.
 pub fn sound_supports(traffic: Option<crate::traffic_audio::Outcome>) -> sound::Supports {
     let traffic = crate::traffic_audio::fed(traffic);
     let fed = |b: Bus| match b {
@@ -66,14 +67,25 @@ pub fn sound_supports(traffic: Option<crate::traffic_audio::Outcome>) -> sound::
         fed: sop_app::persistence::preferences::BUSES.map(fed),
     }
 }
-/// The Horns and sirens row note while horns and bells are fed: the Source
-/// group label stays; the note says exactly which part plays.
-fn horns_note(lang: sop_app::persistence::preferences::Lang) -> &'static str {
-    if lang == sop_app::persistence::preferences::Lang::En {
-        "HORNS AND BICYCLE BELLS PLAY HERE - NO SIRENS YET"
-    } else {
-        "Klaksony a zvonky kol tu hrají - sirény zatím ne"
-    }
+/// The Horns and sirens row note while any horn part plays: the Source
+/// group label stays; the note says exactly which parts play (`player` is
+/// your own horn/bell, `traffic` the traffic horns and bells). None while
+/// neither plays (the panel's own "nothing plays" note stays).
+fn horns_note(
+    lang: sop_app::persistence::preferences::Lang,
+    player: bool,
+    traffic: bool,
+) -> Option<&'static str> {
+    let en = lang == sop_app::persistence::preferences::Lang::En;
+    Some(match (player, traffic, en) {
+        (true, true, true) => "YOUR HORN, TRAFFIC HORNS AND BICYCLE BELLS PLAY HERE - NO SIRENS YET",
+        (true, true, false) => "Váš klakson, klaksony provozu a zvonky kol tu hrají - sirény zatím ne",
+        (true, false, true) => "YOUR HORN AND BICYCLE BELL PLAY HERE - NO TRAFFIC HORNS OR SIRENS YET",
+        (true, false, false) => "Váš klakson a zvonek kola tu hrají - klaksony provozu a sirény zatím ne",
+        (false, true, true) => "HORNS AND BICYCLE BELLS PLAY HERE - NO SIRENS YET",
+        (false, true, false) => "Klaksony a zvonky kol tu hrají - sirény zatím ne",
+        (false, false, _) => return None,
+    })
 }
 
 /// What a Settings input changed for the host to apply.
@@ -134,6 +146,9 @@ pub struct Settings<S> {
     /// The last accepted-step horn consumption (None before the first): with
     /// `traffic`, whether horns and bells play (never sirens).
     horns: Option<crate::foreground_audio::horns::Outcome>,
+    /// The player's own horn/bell voice exists and its input is wired
+    /// (`Audio::player_horn_ready`, set by the host each render frame).
+    player_horn: bool,
 }
 
 pub fn key(name: &str) -> Option<Key> {
@@ -192,6 +207,7 @@ impl<S: Storage> Settings<S> {
             last: None,
             traffic: None,
             horns: None,
+            player_horn: false,
         }
     }
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
@@ -217,6 +233,10 @@ impl<S: Storage> Settings<S> {
     }
     fn horns_fed(&self) -> bool {
         crate::foreground_audio::horns::fed(self.horns, self.traffic)
+    }
+    /// The host's player-horn readiness this render frame. Display only.
+    pub fn set_player_horn(&mut self, ready: bool) {
+        self.player_horn = ready;
     }
     /// Same shared start rule as native: only a stored choice replaces TPV.
     pub fn startup_view(&self) -> Option<View> {
@@ -500,12 +520,15 @@ impl<S: Storage> Settings<S> {
     ) -> serde_json::Value {
         if self.sound.is_open() {
             let mut items = self.sound.items(self.sound_snapshot(output));
-            // Horns and sirens stays unfed as a group (no sirens); while horns
-            // and bells play, its note says so instead of "nothing plays".
-            if self.horns_fed() {
+            // Horns and sirens stays unfed as a group (no sirens); while your
+            // horn or traffic horns and bells play, its note says which
+            // instead of "nothing plays".
+            if let Some(note) =
+                horns_note(self.prefs.lang, self.player_horn, self.horns_fed())
+            {
                 for row in &mut items.rows {
                     if row.row == sound::Row::Mix(Bus::Horns) {
-                        row.note = Some(horns_note(self.prefs.lang));
+                        row.note = Some(note);
                     }
                 }
             }
@@ -571,11 +594,13 @@ impl<S: Storage> Settings<S> {
                     "muted": !self.prefs.audio.on || self.prefs.audio.volume(Bus::Traffic) == 0.,
                 },
                 // Horns and sirens: `partial` while traffic horns and bicycle
-                // bells are fed (sirens still required), else `unavailable`.
-                // The group's `supports.fed` entry stays false either way.
+                // bells are fed or your own horn/bell is installed (sirens
+                // still required), else `unavailable`. The group's
+                // `supports.fed` entry stays false either way.
                 "horns": {
-                    "producer": if self.horns_fed() { "partial" } else { "unavailable" },
+                    "producer": if self.horns_fed() || self.player_horn { "partial" } else { "unavailable" },
                     "horns_and_bells": if self.horns_fed() { "installed" } else { "unavailable" },
+                    "player_horn": if self.player_horn { "installed" } else { "unavailable" },
                     "sirens": "required",
                     "last": self.horns.map_or_else(|| "NotConsumed".to_owned(), |o| format!("{o:?}")),
                     "muted": !self.prefs.audio.on || self.prefs.audio.volume(Bus::Horns) == 0.,

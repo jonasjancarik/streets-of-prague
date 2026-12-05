@@ -215,7 +215,6 @@ impl State {
             self.bodies.len() < MAX_BODIES && self.bodies.len() < self.bodies.capacity(),
             "vehicle light body cap"
         );
-        self.ids.push(self.bodies.len() as u16);
         self.bodies.push(b);
         Ok(())
     }
@@ -226,8 +225,8 @@ impl State {
     pub fn finish_shades(&mut self)->Result<()>{
         if self.shade_pending{return Ok(());}
         ensure!(self.shade_next_sum.is_finite(),"Source under-car complete sum");
-        // Reuse the already paid ordinal scratch AFTER lamp/pool publication;
-        // pool_owner resolves its own placed ordinals, not this sorting table.
+        // Rebuild this scratch for the shade namespace. Light publication
+        // rebuilds it independently; the two accepted cohorts can differ.
         self.ids.clear();self.ids.extend((0..self.shade_next.len()).map(|i|i as u16));
         self.ids.sort_unstable_by_key(|i|match self.shade_next[usize::from(*i)].key{Key::Original=>2,Key::City(id)=>id.encoded()});
         ensure!(self.ids.windows(2).all(|p|self.shade_next[usize::from(p[0])].key!=self.shade_next[usize::from(p[1])].key),"duplicate actual Source under-car owner");
@@ -239,7 +238,7 @@ impl State {
     }
     pub fn pending_shade(&mut self){self.shade_pending=true;}
     pub fn shade_pending(&self)->bool{self.shade_pending}
-    pub fn push_shade(&mut self,key:Key,picture:sop_render::car_shade::Instance,sum:f64)->Result<()>{ensure!(self.shade_next.len()<sop_render::car_shade::MAX,"complete Source under-car picture exceeds1500");ensure!(sum.is_finite(),"Source under-car update sum");self.shade_next_sum+=sum;self.shade_next.push(Shade{key,picture});Ok(())}
+    pub fn push_shade(&mut self,key:Key,picture:sop_render::car_shade::Instance,sum:f64)->Result<()>{ensure!(self.shade_next.len()<sop_render::car_shade::MAX&&self.shade_next.len()<self.shade_next.capacity(),"complete Source under-car picture exceeds funded capacity");ensure!(sum.is_finite(),"Source under-car update sum");self.shade_next_sum+=sum;self.shade_next.push(Shade{key,picture});Ok(())}
     pub fn shade_sequence(&self)->u64{self.shade_sequence}
     pub fn shade_picture(&self)->&[Shade]{&self.shade_current}
     pub fn pool_owner(&self,index:usize)->Result<Key>{ensure!(self.status.frame>0&&self.pool_owners.len()==self.pools.len(),"Source pool owner current finished frame");let ordinal=*self.pool_owners.get(index).context("Source pool ordinal absent")?;Ok(self.bodies.get(usize::from(ordinal)).context("Source pool actual body absent")?.key)}
@@ -280,6 +279,10 @@ impl State {
                 && static_glows <= MAX_GLOWS,
             "vehicle light whole base frame"
         );
+        // Shades may publish first and use a larger cohort. Never interpret
+        // their ordinals as light-body indices, or append beyond paid scratch.
+        ensure!(self.bodies.len()<=self.ids.capacity(),"funded vehicle light ordinal scratch");
+        self.ids.clear();self.ids.extend((0..self.bodies.len()).map(|i|i as u16));
         self.ids.sort_unstable_by_key(|i|match self.bodies[usize::from(*i)].key{Key::Original=>2,Key::City(id)=>id.encoded()});
         ensure!(
             self.ids.windows(2).all(|p| self.bodies[usize::from(p[0])].key != self.bodies[usize::from(p[1])].key),
@@ -491,6 +494,16 @@ mod tests {
         let lease=ids.allocate().unwrap();let second=lease.id();assert_eq!(first.slot(),second.slot());assert_ne!(first,second);
         b.key=Key::City(second);s.push(b).unwrap();s.finish(1.,false,0,0).unwrap();
         assert_eq!(s.pool_owner(0).unwrap(),Key::City(second));
+        // Real cold publication can finish more shade rows than light bodies
+        // before filling lights. Both keep their own full-ID/ordinal meaning.
+        let bytes=s.status.cpu_bytes;let capacity=s.ids.capacity();
+        let d=c.dimensions();let picture=sop_render::car_shade::Instance::from_ground(Transform{origin:[10.,20.,12.],axes:c.axes},d.length,d.width).unwrap();
+        s.begin_source(1);s.begin_shades(1);
+        s.push_shade(Key::Original,picture,41.).unwrap();s.push_shade(Key::City(second),picture,42.).unwrap();s.finish_shades().unwrap();
+        s.push(b).unwrap();s.finish(1.,false,0,0).unwrap();
+        assert_eq!(s.shade_picture().len(),2);assert_eq!(s.status.bodies,1);
+        for i in 0..s.pools.len(){assert_eq!(s.pool_owner(i).unwrap(),Key::City(second));}
+        assert_eq!(s.ids.len(),1);assert_eq!(s.ids.capacity(),capacity);assert_eq!(s.status.cpu_bytes,bytes);
     }
     #[test]
     fn source_broken_sides_braking_and_real_mount_projection() {

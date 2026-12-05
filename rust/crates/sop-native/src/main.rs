@@ -21,6 +21,7 @@ mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
 mod native_controls_help;
+mod native_web_services;
 mod native_pointer;
 mod native_links;
 mod native_first_person_settings;
@@ -6827,7 +6828,7 @@ impl App {
         }
         if key==KeyCode::F1 || self.controls_help.is_open() {
             if state==ElementState::Pressed&&!repeat {
-                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::KeyC=>Some(sop_app::mvp::ControlsHelpAction::Credits),KeyCode::Enter if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenCredits),KeyCode::KeyS if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenSource),KeyCode::KeyA if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenAudio),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
+                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::KeyC=>Some(sop_app::mvp::ControlsHelpAction::Credits),KeyCode::KeyW=>Some(sop_app::mvp::ControlsHelpAction::Services),KeyCode::KeyN if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenNewsletter),KeyCode::Enter if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenCredits),KeyCode::KeyS if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenSource),KeyCode::KeyA if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenAudio),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
                 if let Some(action)=action&&let Err(error)=self.controls_help_action(action){tracing::warn!(%error,"controls help unavailable");}
             }
             self.window.as_ref().unwrap().request_redraw();return;
@@ -7343,7 +7344,7 @@ impl App {
     fn refresh(&mut self, dt: f64) {
         if let Err(error)=self.finish_stopped_picture(){tracing::error!(%error,"stopped picture completion");}
         if self.scene_stop.pending_reset&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading&&let Err(error)=self.reset_game_when_ready(){self.scene_stop.pending_reset=false;tracing::warn!(%error,"deferred native reset refused");}
-        if let Some(opened)=self.source_links.poll()&&self.controls_help.credits_open(){self.controls_help.report_link(opened);}
+        if let Some(opened)=self.source_links.poll()&&self.controls_help.accepts_link(self.source_links.last_destination()){self.controls_help.report_link(opened);}
         self.poll_live_weather();
         // A normal support hold may return after computing a new camera but
         // before refreshing all retained draw packets. Keep the last presented
