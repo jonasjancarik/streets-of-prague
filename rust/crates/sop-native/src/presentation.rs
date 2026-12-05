@@ -99,6 +99,20 @@ pub struct HatchInput {
 impl HatchInput {
     pub fn with_source_paint(mut self,paint:Option<&str>)->Result<Self>{self.source_paint=paint.map(|p|HatchAppearance::from_hex(p,self.lamps).map(|p|p.linear)).transpose()?;Ok(self)}
     pub fn damage_picture(self)->sop_render::near_city_cars::dents::Dents{self.dents}
+    /// Where the Original Hatch is and its lamp flags (Source CarPool.areaOf input).
+    pub fn area_input(self) -> ([f64; 2], u32) {
+        (self.position, self.lamps)
+    }
+    /// The same flags with the body's kind of area packed above them.
+    pub fn with_packed_lamps(mut self, packed: u32) -> Result<Self> {
+        let (flags, _) = sop_render::car_environment::frame::unpack_area(packed);
+        anyhow::ensure!(
+            packed < sop_render::car_environment::frame::PACKED_LIMIT && flags == self.lamps % sop_render::car_environment::frame::AREA_STEP,
+            "Original Hatch area packing"
+        );
+        self.lamps = packed;
+        Ok(self)
+    }
     fn appearance(self,mvp:&Mvp)->Result<HatchAppearance>{Ok(match self.source_paint{Some(linear)=>HatchAppearance{linear,lamps:self.lamps},None=>HatchAppearance::from_hex(&mvp.car_paint,self.lamps)?})}
 
     pub fn from_game(game: &sop_core::play::Game, night: bool) -> Self {

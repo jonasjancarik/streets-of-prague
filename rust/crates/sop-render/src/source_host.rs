@@ -43,6 +43,16 @@ impl Input {
         )?;
         Ok((state, LightingUniform::from_snapshot(&state)?))
     }
+    /// What the car materials hear (car.ts CAR_STREET, uWet, uSnow) on a
+    /// portable Source host. Strips are wanted: the Source profile is High.
+    pub fn car_environment(self) -> crate::car_environment::EnvironmentFrame {
+        crate::car_environment::EnvironmentFrame {
+            strips_wanted: true,
+            street_view: self.street,
+            wet: self.weather.wet.clamp(0., 1.) as f32,
+            snow: self.weather.cover.clamp(0., 1.) as f32,
+        }
+    }
     pub fn sky(self, camera: sop_core::Camera) -> Result<crate::atmosphere::SourceSkyFrame> {
         crate::atmosphere::source_sky(
             crate::atmosphere::SourceAtmosphereInput {

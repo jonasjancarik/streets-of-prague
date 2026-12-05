@@ -69,6 +69,7 @@ impl View {
             _memory: memory,
         })
     }
+    #[allow(clippy::too_many_arguments)]
     fn car(
         &mut self,
         assets: &Assets,
@@ -76,12 +77,14 @@ impl View {
         transform: Transform,
         occupied: bool,
         night: bool,
+        areas: &mut crate::native_car_environment_main::CarAreas,
+        ground: &impl Ground,
     ) -> Result<()> {
         let Some(key)=v.police_body_key()else{return Ok(())};
-        self.car_parts(assets,v.id(),&v.car,key,transform,occupied,night,false,false)
+        self.car_parts(assets,v.id(),&v.car,key,transform,occupied,night,false,false,areas,ground)
     }
     #[allow(clippy::too_many_arguments)]
-    fn car_parts(&mut self,assets:&Assets,id:CityActorId,car:&sop_core::driving::Car,key:sop_core::police::BodyKey,transform:Transform,occupied:bool,night:bool,self_owned:bool,cockpit:bool)->Result<()>{
+    fn car_parts(&mut self,assets:&Assets,id:CityActorId,car:&sop_core::driving::Car,key:sop_core::police::BodyKey,transform:Transform,occupied:bool,night:bool,self_owned:bool,cockpit:bool,areas:&mut crate::native_car_environment_main::CarAreas,ground:&impl Ground)->Result<()>{
         ensure!(
             self.input.len() < police_cars::MAX_INSTANCES
                 && !self.input.iter().any(|i| i.id == id),
@@ -147,6 +150,8 @@ impl View {
             } else {
                 0
             };
+        // Source CarPool.areaOf: the police body's kind of area rides in paint.w.
+        let lamps = areas.pack(id.encoded(), [car.x, car.y], lamps, ground)?;
         self.input.push(police_cars::Instance {
             id,
             key,
@@ -184,6 +189,7 @@ impl View {
         motion: &NativeMotion,
         controlled:Option<(CityActorId,&sop_core::driving::Car,&sop_core::support::Support,bool,bool)>,
         ground: &impl Ground,
+        areas: &mut crate::native_car_environment_main::CarAreas,
         renderer: &mut Renderer,
         camera: Camera,
         aspect: f32,
@@ -213,11 +219,11 @@ impl View {
                     .find(|p| p.id == v.id())
                     .context("actual police Traffic pose")?
                     .transform;
-                self.car(&assets, v, transform, true, night)?;
+                self.car(&assets, v, transform, true, night, areas, ground)?;
             }
         }
         for c in police.cars() {
-            self.car(&assets, &c.vehicle, c.transform, c.crew, night)?;
+            self.car(&assets, &c.vehicle, c.transform, c.crew, night, areas, ground)?;
             if !c.calm&&!c.wrecked&&c.vehicle.car.burnt!=Some(true){self.input.last_mut().unwrap().flash=flash(time);}
         }
         for l in motion.loose() {
@@ -229,13 +235,15 @@ impl View {
                         .context("actual loose police transform")?,
                     false,
                     night,
+                    areas,
+                    ground,
                 )?;
             }
         }
         if let Some((id,car,support,driving,cockpit))=controlled{
             let key=CityVehicle::police_body_key_for(car,if car.four_wheel().is_some_and(|c|c.body_style==sop_core::vehicle::BodyStyle::PoliceCity){sop_core::police::Livery::City.paint()}else{sop_core::police::Livery::Silver.paint()}).context("actual controlled Police body key")?;
             let pose=sop_core::presentation::car_transform(car,support,ground).map_err(|e|anyhow::anyhow!("Police owned pose: {e:?}"))?;
-            self.car_parts(&assets,id,car,key,pose,driving,night,true,cockpit)?;
+            self.car_parts(&assets,id,car,key,pose,driving,night,true,cockpit,areas,ground)?;
             if driving&&car.burnt!=Some(true)&&car.beacon!=Some(sop_core::driving::Beacon::Off){self.input.last_mut().unwrap().flash=flash(time);}
         }
         renderer.update_police_cars(&assets.bodies, camera, aspect, &self.input)?;

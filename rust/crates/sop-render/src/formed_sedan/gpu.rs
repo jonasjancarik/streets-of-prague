@@ -339,15 +339,17 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("formed shared genuine plate/instrument/weave"),
-                    entries: &[
+                    entries: &crate::car_environment::with_entries(&[
                         texture_entry(0),
                         sampler_entry(1),
                         texture_entry(2),
                         sampler_entry(3),
                         texture_entry(4),
                         sampler_entry(5),
-                    ],
+                    ]),
                 });
+        let environment = self.car_environment()?;
+        let [e0, e1, e2] = environment.entries();
         let plate_view = registration.create_view(&Default::default());
         let instrument_view = instrument.create_view(&Default::default());
         let weave_view = weave.create_view(&Default::default());
@@ -381,6 +383,9 @@ impl Renderer {
                     binding: 5,
                     resource: wgpu::BindingResource::Sampler(&weave_sampler),
                 },
+                e0,
+                e1,
+                e2,
             ],
         });
         let shader = self
@@ -493,6 +498,7 @@ impl Renderer {
             count: 0,
             camera: None,
             cockpit: None,
+            environment: environment.token.clone(),
         };
         ensure!(
             ready.retained_gpu_bytes() == OWNED_GPU_BYTES,
