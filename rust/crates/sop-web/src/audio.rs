@@ -2,7 +2,8 @@
 //! events. One owner for the browser's Source sound: door shuts and
 //! footfalls/landings are shared Source recipes the page plays as recorded
 //! one-shots; engine/drivetrain/tyres, crashes and the weather (rain, snow
-//! wind, thunder) are the shared native Source graphs (`foreground_audio`)
+//! wind, thunder) and the passing traffic (`traffic_audio`, the actual
+//! Traffic agents) are the shared native Source graphs (`foreground_audio`)
 //! rendered here into bounded PCM blocks; the city ambience is the shared
 //! Source rules and inputs (`world_audio`) whose recorded loops the page
 //! plays. All events carry one epoch/sequence stamp; status reads never
@@ -80,8 +81,9 @@ impl<T: Copy, const N: usize> Ring<T, N> {
     }
 }
 
-/// The synth, the Source tyre and ambience query scratch and the one
-/// Source-cache loan that paid for all three (dropped after them).
+/// The synth, the Source tyre and ambience query scratch, the Source passing
+/// traffic input scratch and the one Source-cache loan that paid for all of
+/// them (dropped after them).
 ///
 /// The Synth struct itself (52,288 B on wasm32) is heap-owned. That box is
 /// the `size_of::<Synth>()` term of `Synth::retained_bytes_bound`, so the
@@ -95,22 +97,29 @@ struct Paid {
     synth: Box<Synth>,
     tyre_tiles: NearbyTiles,
     world_tiles: NearbyTiles,
+    traffic_inputs: Vec<crate::traffic_audio::Input>,
     charge: TemporaryCpu,
 }
 impl Paid {
-    /// The whole permanent audio invoice: the shared synth (engine, crash and
-    /// weather graphs) plus the fixed `around` scratch of the Source tyre
-    /// (20 m) and ambience (150 m) queries.
+    /// The whole permanent audio invoice: the shared synth (engine, crash,
+    /// weather and passing traffic graphs) plus the fixed `around` scratch of
+    /// the Source tyre (20 m) and ambience (150 m) queries and the passing
+    /// traffic input scratch (one entry per possible agent).
     fn invoice() -> Result<usize> {
         Synth::retained_bytes_bound()?
             .checked_add(NearbyTiles::retained_bytes_bound(TYRE_TILES)?)
             .and_then(|n| n.checked_add(NearbyTiles::retained_bytes_bound(world::TILES).ok()?))
+            .and_then(|n| n.checked_add(crate::traffic_audio::scratch_bytes()))
             .context("audio invoice overflow")
     }
     fn retained_bytes(&self) -> usize {
         self.synth.retained_bytes()
             + self.tyre_tiles.retained_bytes()
             + self.world_tiles.retained_bytes()
+            + self.traffic_bytes()
+    }
+    fn traffic_bytes(&self) -> usize {
+        self.traffic_inputs.capacity() * std::mem::size_of::<crate::traffic_audio::Input>()
     }
 }
 
@@ -143,6 +152,8 @@ pub struct Audio {
     world: World,
     weather_calls: u64,
     weather_error: Option<&'static str>,
+    /// Source passing traffic adapter (actual Traffic agents; counters only).
+    traffic: crate::traffic_audio::State,
     /// The page's output readiness (sop_app::sound_settings::Output).
     output: sop_app::sound_settings::Output,
 }
@@ -174,6 +185,7 @@ impl Default for Audio {
             world: World::default(),
             weather_calls: 0,
             weather_error: None,
+            traffic: crate::traffic_audio::State::default(),
             output: sop_app::sound_settings::Output::AwaitingGesture,
         }
     }
@@ -272,6 +284,7 @@ impl Audio {
                 synth: Box::new(Synth::new(seed, || random.draw())?),
                 tyre_tiles: NearbyTiles::new(TYRE_TILES)?,
                 world_tiles: NearbyTiles::new(world::TILES)?,
+                traffic_inputs: crate::traffic_audio::scratch()?,
                 charge,
             };
             ensure!(
@@ -567,6 +580,21 @@ impl Audio {
     pub fn ambience_detach(&mut self) {
         self.world.detach();
     }
+    /// Source passing traffic, once per render frame after the Ambience
+    /// (Source Sound.update order). `sources` borrows the actual Traffic
+    /// agents, or says why they are unknown. Before the synth exists the
+    /// agents are still read and checked, and the update is NoDevice.
+    pub(crate) fn traffic(
+        &mut self,
+        sources: crate::traffic_audio::Sources<'_>,
+        listener: crate::traffic_audio::Listener,
+    ) -> crate::traffic_audio::Outcome {
+        let device = self
+            .synth
+            .as_mut()
+            .map(|p| (&mut p.traffic_inputs, p.synth.traffic()));
+        self.traffic.update(sources, listener, device)
+    }
     pub fn ambience_targets(&self, out: &mut [f64; world::TARGET_WORDS]) {
         self.world.write_targets(out);
     }
@@ -679,9 +707,11 @@ impl Audio {
             "synth":self.synth.as_ref().map(|p|{let mut s=p.synth.status();
                 s["synth_retained_bytes"]=s["retained_bytes"].take();s["retained_bytes"]=p.retained_bytes().into();
                 s["tyre_query_bytes"]=p.tyre_tiles.retained_bytes().into();s["world_query_bytes"]=p.world_tiles.retained_bytes().into();
+                s["traffic_scratch_bytes"]=p.traffic_bytes().into();
                 s["cpu_charge"]=p.charge.bytes().into();s["invoice"]=Paid::invoice().ok().into();s}),
             "weather":{"calls":self.weather_calls,"input_error":self.weather_error,"source":"progress.weather+shelter"},
             "world":self.world.status(),
+            "traffic":self.traffic.status(self.synth.as_ref().map(Paid::traffic_bytes)),
             "ledger":{"synth":self.synth.as_ref().map(|p|p.charge.bytes()),"density":self.world.density_bytes(),
                 "total":self.synth.as_ref().map_or(0,|p|p.charge.bytes())+self.world.density_bytes()},
             "output":format!("{:?}",self.output),
@@ -689,7 +719,7 @@ impl Audio {
             "tyre":{"surface":self.tyre.last().and_then(Result::ok),"error":self.tyre.last().and_then(Result::err).map(|e|format!("{e:?}")),
                 "refresh_in":self.tyre.refresh_in(),"revision":self.tyre.revision(),"queries":self.tyre_queries,
                 "tiles":self.synth.as_ref().map(|p|p.tyre_tiles.entries().len()),"source":"tile_street_receipts"},
-            "scope":"shared_source_doors_footfalls_engine_tyres_crashes_weather_city_ambience"})
+            "scope":"shared_source_doors_footfalls_engine_tyres_crashes_weather_city_ambience_passing_traffic"})
     }
 }
 

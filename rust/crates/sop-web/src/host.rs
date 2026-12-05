@@ -1143,6 +1143,20 @@ impl WebGame {
         // then the ambience inputs from the resident Source tiles.
         if matches!(ground,crate::source::View::Source(_)) {self.audio.weather(self.session.progress.weather.conditions());}
         self.audio.ambience(dt,&self.game,&self.session.progress,&ground);
+        // Source passing traffic (same Sound.update, after the Ambience): the
+        // actual Traffic agents borrowed for this call, never detached loose
+        // cars; unknown (nothing submitted) until the City's genuine
+        // constructors finish. The occupied car is excluded by car_key.
+        {
+            use crate::traffic_audio::{Sources,Unknown};
+            let sources=match (&ground,city.as_deref()){
+                (crate::source::View::Legacy(_),_)=>Sources::Unavailable(Unknown::LegacyWorld),
+                (_,None)=>Sources::Unavailable(Unknown::NoCity),
+                (_,Some(c)) if !c.runtime.initialized()=>Sources::Unavailable(Unknown::Initializing),
+                (_,Some(c))=>Sources::Known(c.runtime.traffic.agents()),
+            };
+            self.audio.traffic(sources,crate::traffic_audio::listener(&self.game,self.last_camera,car_key));
+        }
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
         let immersive=self.xr_graphics.is_some();
