@@ -134,6 +134,18 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
             .is_err()
     );
     assert_eq!(f.status.visible, previous.visible);
+    let fixed_pose=pose.model();
+    let changed=Camera{eye:[at[0]+16.,at[1]+4.,at[2]],target:[at[0],at[1]+0.4,at[2]],..c};
+    let old_camera=*f.camera.as_ref().unwrap();
+    let (fresh,visible,opts)=f.prepare_with_rigid(changed,1.25,true,1.,BOUNDS,[],|_|false,&[pose]).unwrap();
+    assert_ne!(bytemuck::bytes_of(&fresh),bytemuck::bytes_of(&old_camera));
+    assert_eq!((visible.rigid_candidates,visible.rigid_visible),(1,1));
+    assert_eq!(f.next,[tilted.to_cols_array_2d().map(|p|p.map(|v|v as f32))]);
+    assert_eq!(pose.model(),fixed_pose);f.publish(fresh,visible,opts);
+    assert_eq!(bytemuck::bytes_of(f.camera.as_ref().unwrap()),bytemuck::bytes_of(&CameraUniform::new(changed,1.25)));
+    let away=Camera{target:[changed.eye[0]+10.,changed.eye[1],changed.eye[2]],..changed};
+    let (fresh,hidden,opts)=f.prepare_with_rigid(away,1.25,true,1.,BOUNDS,[],|_|false,&[pose]).unwrap();
+    assert_eq!((hidden.rigid_candidates,hidden.rigid_visible,hidden.culled),(1,0,1));assert!(f.next.is_empty());f.publish(fresh,hidden,opts);
     let retained = f.bytes();
     crate::city_cars::tests::ALLOCS.set(Some(0));
     for _ in 0..16 {

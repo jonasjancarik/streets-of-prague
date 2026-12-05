@@ -6484,12 +6484,16 @@ impl App {
         let Some(gpu) = self.gpu.as_mut() else {
             return Ok(());
         };
+        // Independent source-family pressure must not skip the final-camera
+        // bin prefix / retained bench projection. Preserve authority order and
+        // return the first real refusal after both camera consumers ran.
+        let mut source_error=None;
         if let Some(stream)=&mut self.streaming&&stream.signs_requested(){
             let runtime=&self.runtime;
-            stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street)?;
+            source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street).err();
         }else{gpu.renderer.hide_road_signs();}
         if !gpu.renderer.furniture_bins_ready() {
-            return Ok(());
+            return source_error.map_or(Ok(()),Err);
         }
         let tiles = self
             .streaming
@@ -6518,14 +6522,14 @@ impl App {
         ))??;
 
         #[cfg(feature="rapier-physics")]
-        if let Some(stream)=&mut self.streaming{stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker)?;}
+        if let Some(stream)=&mut self.streaming{let result=stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker);if source_error.is_none(){source_error=result.err();}}
         if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
             self.physics.enable_benches(true);
             let result=stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()));
             self.physics.hold_benches(result.is_err());
-            stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));result?;
+            stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));if source_error.is_none(){source_error=result.err();}
         }
-        Ok(())
+        source_error.map_or(Ok(()),Err)
     }
     fn near_traffic_status(&self) -> serde_json::Value {
         serde_json::json!({"requested":self.options.near_traffic_cache.is_some(),"cache_error":self.near_traffic_error,
