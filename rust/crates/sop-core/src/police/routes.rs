@@ -14,6 +14,16 @@ use std::{
     collections::HashMap,
     sync::Arc,
 };
+// Every candidate is already owned by this immutable Network, whose complete
+// edge union is checked below at65,536. Keep repeated callbacks/order exactly;
+// a scratch index needs no second strong edge reference.
+type CandidateIndex = u16;
+const CANDIDATE_LIMIT:usize=250_000;
+const NETWORK_EDGE_LIMIT:usize=CandidateIndex::MAX as usize+1;
+// Replace only the old250k Arc scratch payload. All other retained/build-peak
+// allowance remains intact; no route/nearby/edge limit is reduced.
+const NETWORK_BASE_BYTES:usize=4_004_096-CANDIDATE_LIMIT*
+    (std::mem::size_of::<Arc<WalkEdge>>()-std::mem::size_of::<CandidateIndex>());
 
 /// Candidate order is the Source tile/edge order, including repeated receipts.
 /// Callbacks borrow graph-owned edges and cannot fabricate an admitted edge.
@@ -143,7 +153,7 @@ pub struct Network {
     bytes: usize,
     next_order: u64,
     work: Cell<usize>,
-    candidates: RefCell<Vec<Arc<WalkEdge>>>,
+    candidates: RefCell<Vec<CandidateIndex>>,
     _memory: GraphMemory,
 }
 #[derive(Debug)]
@@ -218,7 +228,7 @@ impl Network {
             .edges()
             .len()
             .checked_add(walk.edges().iter().filter(|e| drivable(e.raw())).count())
-            .filter(|n| *n <= 65_536)
+            .filter(|n| *n <= NETWORK_EDGE_LIMIT)
             .ok_or(NetworkError::Limit("police network edges"))?;
         // Two node keys, two ordered links and hash-table slack per edge, raw-mid
         // points/cumulative distances, all retained Vec capacities and build peak.
@@ -232,7 +242,7 @@ impl Network {
                     .filter(|e| drivable(e.raw()))
                     .map(|e| e.raw()),
             )
-            .try_fold(4_004_096usize, |n, e| {
+            .try_fold(NETWORK_BASE_BYTES, |n, e| {
                 n.checked_add(2048)?
                     .checked_add(e.u.len().checked_add(e.v.len())?.checked_mul(4)?)?
                     .checked_add(e.pts.len().checked_mul(64)?)
@@ -252,7 +262,7 @@ impl Network {
             bytes,
             next_order: previous.map_or(0, |p| p.next_order),
             work: Cell::new(0),
-            candidates: RefCell::new(Vec::with_capacity(250_000)),
+            candidates: RefCell::new(Vec::with_capacity(CANDIDATE_LIMIT)),
             _memory: memory,
         };
         for e in drive.edges() {
@@ -387,6 +397,11 @@ impl Network {
     pub fn retained_bytes(&self) -> usize {
         self.bytes
     }
+    /// Full ordered scratch capacity, independent of the current query length.
+    /// Network owns the actual checked WalkEdge Arcs behind these private indices.
+    pub const fn candidate_storage_bytes()->usize{
+        CANDIDATE_LIMIT*std::mem::size_of::<CandidateIndex>()
+    }
     pub fn valid(&self, drive: &DriveGraph, walk: &WalkGraph) -> bool {
         drive.owns_identity(&self.drive)
             && walk.owns_identity(&self.walk)
@@ -408,7 +423,7 @@ impl Network {
         let mut count = 0;
         near.drive(at, radius, &mut |e| {
             count += 1;
-            if count > 250_000 {
+            if count > CANDIDATE_LIMIT {
                 error = Some(NetworkError::Limit("police nearby edges"));
                 return;
             }
@@ -448,9 +463,9 @@ impl Network {
                 .try_borrow_mut()
                 .map_err(|_| NetworkError::Invalid("reentrant police nearby query"))?;
             candidates.clear();
-            near.walk(at, radius, &mut |e| {
+            let scanned=near.walk(at, radius, &mut |e| {
                 count += 1;
-                if count > 250_000 {
+                if count > CANDIDATE_LIMIT {
                     error = Some(NetworkError::Limit("police nearby edges"));
                     return;
                 }
@@ -468,13 +483,18 @@ impl Network {
                     error = Some(NetworkError::Invalid("foreign police nearby path"));
                     return;
                 }
-                candidates.push(e.clone());
-            })?;
+                match CandidateIndex::try_from(i){
+                    Ok(i)=>candidates.push(i),
+                    Err(_)=>error=Some(NetworkError::Limit("police network candidate index")),
+                }
+            });
+            if let Err(e)=scanned{candidates.clear();return Err(e);}
             if let Some(e) = error.take() {
                 candidates.clear();
                 return Err(e);
             }
-            for e in candidates.iter() {
+            let evaluated=(||{for &i in candidates.iter() {
+                let Owner::Walk(e)=&self.edges[usize::from(i)].owner else{unreachable!("checked walk candidate")};
                 if self.pavement(e, near)? {
                     continue;
                 }
@@ -483,13 +503,14 @@ impl Network {
                 let d = p.d + 15.;
                 if p.d < radius && best.is_none_or(|b| d < b.d) {
                     best = Some(Hit {
-                        edge: self.index[&Key::Walk(e.serial())],
+                        edge: usize::from(i),
                         s: p.s,
                         d,
                     })
                 }
-            }
+            }Ok::<(),NetworkError>(())})();
             candidates.clear();
+            evaluated?;
         }
         if let Some(e) = error {
             return Err(e);
@@ -533,7 +554,7 @@ impl Network {
         let mut count = 0;
         near.drive(at, 80., &mut |e| {
             count += 1;
-            if count > 250_000 {
+            if count > CANDIDATE_LIMIT {
                 error = Some(NetworkError::Limit("police roadside edges"));
                 return;
             }
@@ -559,9 +580,9 @@ impl Network {
                 .try_borrow_mut()
                 .map_err(|_| NetworkError::Invalid("reentrant police roadside query"))?;
             candidates.clear();
-            near.walk(at, 80., &mut |e| {
+            let scanned=near.walk(at, 80., &mut |e| {
                 count += 1;
-                if count > 250_000 {
+                if count > CANDIDATE_LIMIT {
                     error = Some(NetworkError::Limit("police roadside edges"));
                     return;
                 }
@@ -570,14 +591,25 @@ impl Network {
                     return;
                 }
                 if drivable(e.raw()) {
-                    candidates.push(e.clone());
+                    let Some(&i)=self.index.get(&Key::Walk(e.serial()))else{
+                        error=Some(NetworkError::Invalid("foreign police roadside path"));return;
+                    };
+                    if !matches!(&self.edges[i].owner,Owner::Walk(own) if Arc::ptr_eq(own,e)){
+                        error=Some(NetworkError::Invalid("foreign police roadside path"));return;
+                    }
+                    match CandidateIndex::try_from(i){
+                        Ok(i)=>candidates.push(i),
+                        Err(_)=>error=Some(NetworkError::Limit("police network candidate index")),
+                    }
                 }
-            })?;
+            });
+            if let Err(e)=scanned{candidates.clear();return Err(e);}
             if let Some(e) = error.take() {
                 candidates.clear();
                 return Err(e);
             }
-            for e in candidates.iter() {
+            let evaluated=(||{for &i in candidates.iter() {
+                let Owner::Walk(e)=&self.edges[usize::from(i)].owner else{unreachable!("checked walk candidate")};
                 self.charge(e.path().pts().len())?;
                 let p = project(e.path(), at[0], at[1], 0., e.path().length());
                 if p.d + 15. < best_d && !self.pavement(e, near)? {
@@ -585,8 +617,9 @@ impl Network {
                     best = Some([q.x, q.y]);
                     best_d = p.d + 15.;
                 }
-            }
+            }Ok::<(),NetworkError>(())})();
             candidates.clear();
+            evaluated?;
         }
         if let Some(e) = error {
             return Err(e);
