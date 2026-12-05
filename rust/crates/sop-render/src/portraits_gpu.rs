@@ -1,18 +1,31 @@
 //! GPU residency for the Source picker portraits (see `portraits`). Created only
 //! while the native start screen holds; dropped with it. Nothing here reads
 //! files or decides what is shown.
+//!
+//! One bank (atlas, large slot, instance buffer, bind group) is drawn by
+//! whichever pass presents the frame: a pipeline per target format
+//! (`portraits::pipeline_formats`), all made at preparation. Draw counters
+//! advance only once the frame holding the draw is submitted.
 use crate::portraits::{
     ATLAS, ATLAS_LEVELS, GPU_BYTES, HEAD, INSTANCE_BYTES, Instance, Kind, LARGE_HEIGHT,
-    LARGE_WIDTH, Quad, Rgba, SLOTS, Status, pack,
+    LARGE_WIDTH, Output, Quad, Rgba, SLOTS, Status, format_name, pack, pipeline_formats,
+    srgb_output_constant,
 };
 use anyhow::{Result, ensure};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct Gpu {
     atlas: wgpu::Texture,
     large: wgpu::Texture,
     instances: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    /// (target format, pipeline): the renderer's own, then the Source outputs.
+    pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    /// Submitted frames that drew portraits: [HUD pass, Source display pass].
+    drawn: [AtomicU64; 2],
+    refused_format: AtomicU64,
+    /// Index into `pipelines` + 1 of the last submitted draw (0 = none).
+    last_format: AtomicU64,
     count: u32,
     /// Last published quads and extent: unchanged frames upload nothing.
     quads: Vec<Quad>,
@@ -158,49 +171,61 @@ impl Gpu {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Source picker portraits"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Instance>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32, 4 => Float32, 5 => Float32
-                    ],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[("srgb_output", if format.is_srgb() { 1. } else { 0. })],
-                    ..Default::default()
-                },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        // sRGB targets encode on write; the Source UNORM outputs get the
+        // shader's own OETF, so each target sees exactly one encode. On UNORM
+        // the blend happens on encoded values, as the browser composites.
+        let pipelines = pipeline_formats(format)
+            .into_iter()
+            .map(|format| {
+                let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Source picker portraits"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_main"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: std::mem::size_of::<Instance>() as u64,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &wgpu::vertex_attr_array![
+                                0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32, 4 => Float32, 5 => Float32
+                            ],
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_main"),
+                        compilation_options: wgpu::PipelineCompilationOptions {
+                            constants: &[("srgb_output", srgb_output_constant(format))],
+                            ..Default::default()
+                        },
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleStrip,
+                        ..Default::default()
+                    },
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
+                (format, pipeline)
+            })
+            .collect();
         Ok(Self {
             atlas,
             large,
             instances,
             bind,
-            pipeline,
+            pipelines,
+            drawn: Default::default(),
+            refused_format: AtomicU64::new(0),
+            last_format: AtomicU64::new(0),
             count: 0,
             quads: Vec::with_capacity(crate::portraits::MAX_QUADS),
             extent: (0, 0),
@@ -292,17 +317,42 @@ impl Gpu {
     pub fn visible(&self) -> bool {
         self.count > 0
     }
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> u64 {
+    /// Encode this frame's quads into `pass`, whose colour attachment is
+    /// `format`. Returns the record to hand to `submitted` once the encoder
+    /// holding the pass is submitted; None if nothing was encoded (no quads,
+    /// or no pipeline for that format, which is counted and drawn nowhere).
+    #[must_use]
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        format: wgpu::TextureFormat,
+        output: Output,
+    ) -> Option<Drawn> {
         if self.count == 0 {
-            return 0;
+            return None;
         }
-        pass.set_pipeline(&self.pipeline);
+        let Some(index) = self.pipelines.iter().position(|(f, _)| *f == format) else {
+            self.refused_format.fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
+        pass.set_pipeline(&self.pipelines[index].1);
         pass.set_bind_group(0, &self.bind, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         pass.draw(0..4, 0..self.count);
-        1
+        Some(Drawn { output, index })
+    }
+    /// The frame holding `drawn` reached the queue.
+    pub fn submitted(&self, drawn: Drawn) {
+        let i = match drawn.output {
+            Output::Hud => 0,
+            Output::Source => 1,
+        };
+        self.drawn[i].fetch_add(1, Ordering::Relaxed);
+        self.last_format
+            .store(drawn.index as u64 + 1, Ordering::Relaxed);
     }
     pub fn status(&self) -> Status {
+        let last = self.last_format.load(Ordering::Relaxed) as usize;
         Status {
             heads: self.heads,
             large: self.large_resident,
@@ -312,6 +362,14 @@ impl Gpu {
             rebuilds: self.rebuilds,
             texture_bytes: self.texture_bytes(),
             buffer_bytes: self.instances.size(),
+            pipelines: self.pipelines.len() as u32,
+            drawn_hud: self.drawn[0].load(Ordering::Relaxed),
+            drawn_source: self.drawn[1].load(Ordering::Relaxed),
+            refused_format: self.refused_format.load(Ordering::Relaxed),
+            last_format: last
+                .checked_sub(1)
+                .and_then(|i| self.pipelines.get(i))
+                .map(|(f, _)| format_name(*f)),
         }
     }
     /// From the live descriptors (one level, four bytes per texel each), so
@@ -325,5 +383,11 @@ impl Gpu {
         debug_assert_eq!(total + self.instances.size(), GPU_BYTES);
         total
     }
+}
+/// An encoded, not yet submitted, portrait draw.
+#[must_use]
+pub struct Drawn {
+    output: Output,
+    index: usize,
 }
 pub const WGSL: &str = include_str!("../../../shaders/portraits.wgsl");

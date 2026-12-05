@@ -2259,6 +2259,7 @@ impl Renderer {
             stats.post_motion_blur = u64::from(frame.blurring);
         }
         let display_start = self.profiling.then(Instant::now);
+        let mut portraits_drawn = None;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("source grade one OETF then display HUD"),
@@ -2293,6 +2294,19 @@ impl Renderer {
             if packet.navigation_map && packet.overlays.hud() && let Some(map)=&self.navigation_map {
                 stats.navigation_map_draws+=map.draw(&mut pass,output.format.format());
             }
+            // Start-screen picker portraits (portraits_gpu): the same bank as
+            // the legacy HUD pass, through this UNORM output's own pipeline
+            // (shader OETF once), under the text panel.
+            if packet.overlays.hud()
+                && let Some(portraits) = &self.portraits
+            {
+                portraits_drawn = portraits.draw(
+                    &mut pass,
+                    output.format.format(),
+                    crate::portraits::Output::Source,
+                );
+                stats.hud_draws += u64::from(portraits_drawn.is_some());
+            }
             if packet.overlays.hud()
                 && let Some(hud) = &self.hud
             {
@@ -2312,6 +2326,9 @@ impl Renderer {
         stats.encode_ms = elapsed(start);
         let submit = self.profiling.then(Instant::now);
         self.queue.submit([encoder.finish()]);
+        if let (Some(portraits), Some(drawn)) = (&self.portraits, portraits_drawn) {
+            portraits.submitted(drawn);
+        }
         stats.submit_ms = elapsed(submit);
         if let Some(i) = slot {
             timer

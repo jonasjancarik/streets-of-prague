@@ -6,8 +6,9 @@
 // (src/characters.ts): the picker's Esc/pick/take, the stored exact AVATARS
 // name, the actual body prepared and installed on the player before play,
 // kept for the next launch, then Random (key removed). Picker pictures: the
-// fourteen authored heads and the focused one's large portrait on the native
-// HUD within the exact 6,362,496 B GPU invoice, latest preview wins, released
+// fourteen authored heads and the focused one's large portrait within the
+// exact 6,362,496 B GPU invoice, actually submitted by the pass presenting the
+// window (Source HDR display or legacy HUD), latest preview wins, released
 // with the screen, never allocated when the picker stays closed. Place
 // (startscreen.ts/startmap.ts/main.ts STARTS): the launch loads at its random
 // street; the new game picks a spot on the map with the panel keys, the held
@@ -104,10 +105,35 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
         assert.equal(p.invoice.gpu_bytes, 6362496);
         assert(p.tile >= 40, `${label}: heads ${p.tile}px are not readable`);
         assert(p.quads > 14 && p.quads <= 128 && p.renderer.quads === p.quads, `${label}: quads ${p.quads}`);
-        return {s, shown};
+        return {s: await onScreen(label), shown};
       }
       assert(Date.now() < until, `${label}: portraits timeout ${JSON.stringify(p)}`);
       await sleep(50);
+    }
+  }
+  // Uploaded is not visible: the pass that presents this window (the Source
+  // HDR display pass, or the legacy HUD pass) must keep SUBMITTING the poster,
+  // through a pipeline for its own attachment format, never refused.
+  async function onScreen(label) {
+    let s = await call({op: 'status'});
+    const first = s.start_screen.portraits;
+    assert(first.output === 'source' || first.output === 'hud', `${label}: output ${first.output}`);
+    const key = first.output === 'source' ? 'drawn_source' : 'drawn_hud';
+    const until = Date.now() + 15000;
+    for (;;) {
+      const p = s.start_screen.portraits, r = p.renderer;
+      assert(s.start_screen.screen.picker, `${label}: picker closed`);
+      assert.equal(r.refused_format, 0, `${label}: portraits refused by an output format`);
+      assert(r.pipelines >= 2 && r.pipelines <= 3, `${label}: portrait pipelines ${r.pipelines}`);
+      if (r[key] >= first.renderer[key] + 3) {
+        if (p.output === 'source') {
+          assert(['Bgra8Unorm', 'Rgba8Unorm'].includes(r.last_format), `${label}: Source output ${r.last_format}`);
+        }
+        return s;
+      }
+      assert(Date.now() < until, `${label}: portraits uploaded but not drawn on the ${p.output} pass ${JSON.stringify(r)}`);
+      await sleep(50);
+      s = await call({op: 'status'});
     }
   }
 
@@ -196,6 +222,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   assert(p.renderer.uploads - uploadsBefore <= 16, `re-uploaded heads: ${p.renderer.uploads - uploadsBefore}`);
   receipt.portraits = {tile: p.tile, quads: p.quads, gpu_bytes: p.invoice.gpu_bytes,
     uploads: p.renderer.uploads, upload_bytes: p.renderer.upload_bytes,
+    output: p.output, pipelines: p.renderer.pipelines, drawn_hud: p.renderer.drawn_hud,
+    drawn_source: p.renderer.drawn_source, last_format: p.renderer.last_format,
     max_frame_upload_bytes: p.invoice.max_frame_upload_bytes,
     capture_samples: (await shot('start-screen-picker')).capture_samples ?? null};
   s = await act('activate');
