@@ -38,6 +38,7 @@ impl Ground {
             && Arc::ptr_eq(&self.chunks, &p.chunks)
     }
 }
+const LEAF_TRIANGLES: usize = 8;
 #[derive(Clone, Copy)]
 struct Tri {
     owner: u32,
@@ -160,14 +161,13 @@ impl<'a> GroundIndex<'a> {
         if count == 0 {
             return Err(Error::MissingGround);
         }
-        let node_cap = count
-            .div_ceil(4)
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(1))
-            .ok_or(Error::Limit)?;
+        let node_cap = Self::node_capacity(count, &mut meter)?;
         let mut nodes = Vec::new();
         meter.reserve(&mut nodes, node_cap)?;
         Self::build(&mut triangles, &mut nodes, 0, count, &mut meter)?;
+        if nodes.len() != node_cap {
+            return Err(Error::Invalid);
+        }
         Ok(Self {
             owners,
             triangles,
@@ -176,6 +176,34 @@ impl<'a> GroundIndex<'a> {
             bytes: meter.bytes,
             limits,
         })
+    }
+    /// Count the SAME balanced median tree before allocating it. At the first
+    /// level whose floor-sized spans fit a leaf, spans have size q or q+1.
+    /// All earlier levels split completely; only q==8 can leave nine-face
+    /// spans, each producing exactly two additional leaf nodes.
+    fn node_capacity(count: usize, meter: &mut Meter<'_>) -> Result<usize> {
+        if count == 0 {
+            return Err(Error::MissingGround);
+        }
+        let mut spans = 1usize;
+        loop {
+            meter.tick(1)?;
+            if count / spans <= LEAF_TRIANGLES {
+                break;
+            }
+            spans = spans.checked_mul(2).ok_or(Error::Limit)?;
+        }
+        meter.tick(6)?;
+        let split = if count / spans == LEAF_TRIANGLES {
+            count % spans
+        } else {
+            0
+        };
+        spans
+            .checked_mul(2)
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|n| split.checked_mul(2).and_then(|s| n.checked_add(s)))
+            .ok_or(Error::Limit)
     }
     fn build(
         t: &mut [Tri],
@@ -208,7 +236,7 @@ impl<'a> GroundIndex<'a> {
             left: u32::MAX,
             right: u32::MAX,
         });
-        if end - start > 8 {
+        if end - start > LEAF_TRIANGLES {
             let axis = usize::from(b[3] - b[1] > b[2] - b[0]);
             let n = end - start;
             let mid = start + n / 2;
@@ -260,6 +288,10 @@ impl<'a> GroundIndex<'a> {
     }
     pub fn work(&self) -> u64 {
         self.work
+    }
+    /// Actual nodes and paid capacity, for the existing resource receipt.
+    pub fn tree_nodes(&self) -> (usize, usize) {
+        (self.nodes.len(), self.nodes.capacity())
     }
     pub fn triangles(&self) -> usize {
         self.triangles.len()
