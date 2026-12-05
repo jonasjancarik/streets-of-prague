@@ -76,7 +76,9 @@ export async function observeRoadReturn(page,out,record,kind){
  const id=o.id,handle=body(parked),epoch=p.epoch;
  // A door-side re-entry can start directly in its uninterruptible open phase.
  // Ordinary left strafe creates a genuine walking approach before cancel.
- const apart=record('saved-'+kind+'-walked-away-for-approach',await page.evaluate(()=>{__rust.view('third');__rust.step(45,{steer:1,strafe:true});return __rust.step(20);}));
+ // Keep inside Source's 1.8 m capsule selection reach: 45 steps put the real
+ // 12 m Bus at gap 1.856 m after the streamed route, outside ordinary E reach.
+ const apart=record('saved-'+kind+'-walked-away-for-approach',await page.evaluate(()=>{__rust.view('third');__rust.step(36,{steer:1,strafe:true});return __rust.step(20);}));
  assert(!apart.game.driving&&!apart.game.boarding.play);
  assert(Math.hypot(apart.game.walker.x-parked.game.walker.x,apart.game.walker.y-parked.game.walker.y)>1,'ordinary strafe did not leave the real door');
  // A real E approach cancellation returns the exact same parked body/lease.

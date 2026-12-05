@@ -359,37 +359,10 @@ impl OneShots {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct Filter {
-    b: [f64; 3],
-    a: [f64; 2],
-    z: [f64; 2],
-}
-impl Filter {
-    pub(super) fn lowpass(hz: f64, q_db: f64) -> Self {
-        // Web Audio low/highpass interpret Q in decibels, not linear Q.
-        // https://www.w3.org/TR/webaudio/#filters-characteristics
-        let w = 2.0 * std::f64::consts::PI * hz.clamp(0.0, RATE / 2.0) / RATE;
-        let alpha = w.sin() / (2.0 * 10.0f64.powf(q_db / 20.0));
-        let a0 = 1.0 + alpha;
-        let b = (1.0 - w.cos()) / 2.0 / a0;
-        Self {
-            b: [b, 2.0 * b, b],
-            a: [-2.0 * w.cos() / a0, (1.0 - alpha) / a0],
-            z: [0.0; 2],
-        }
-    }
-    pub(super) fn retune_lowpass(&mut self,hz:f64,q_db:f64){let f=Self::lowpass(hz,q_db);self.b=f.b;self.a=f.a;}
-    pub(super) fn clear(&mut self) {
-        self.z = [0.0; 2];
-    }
-    pub(super) fn sample(&mut self, x: f64) -> f64 {
-        let y = self.b[0] * x + self.z[0];
-        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
-        self.z[1] = self.b[2] * x - self.a[1] * y;
-        y
-    }
-}
+// The shared Web Audio lowpass, moved verbatim to its own file (no DSP or
+// tuning change) so the browser toot DSP can compile it alone.
+mod filter;
+pub(super) use filter::Filter;
 #[derive(Clone, Copy)]
 struct Playing {
     recipe: Recipe,

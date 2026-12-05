@@ -1,5 +1,38 @@
 # Rust parallel implementation
 
+## Current critical path and owners, 5 December at 20:46 CET
+
+1. Integration: qualify one compatible native/browser candidate, reusing accepted
+   unchanged lifecycles. Current browser Bus route/saves/Rain/Snow work; correct
+   the real return approach and run affected settings/recovery after shared post
+   and native startup changes join the candidate. Root owns Cargo/lock/application
+   integration and serialized GPU runs. Fine1 CPU/reference checks now pass.
+2. Vehicles (`sedan_recovery`, `codex/rust-cold-post-order`): finish native startup
+   with genuine Scene-epoch post ordering plus CPU-required/GPU-requested page
+   lifetimes. Next observable behavior: all249 genuine parked vehicles prepared,
+   first actual step, ordinary parked entry/drive/save/return and natural departure.
+   No budget or actor cuts. Independent Scene-order0ede is returned; residency
+   correction remains active. Boats/air fallback corrections are integrated.
+3. World (`bus_recovery`, `codex/rust-browser-pedestrian-arrival`): finish authentic
+   audio-independent Footfall/cold Crowd/arrival/scatter and atomic menu publication
+   using existing shared leases/RNG/Scene and actual supported cohorts. Owner
+   delivers runtime, wiring and affected existing route checks together.
+4. Presentation (`lighting_recovery`): browser shared Source GTAO/denoise consumer,
+   exact current/candidate/Queue funding and transactional settings/recovery.
+   Motion/raw-depth return is integrated; actual shader/backend checks are Root's
+   batch. Fine1 producer correction passes CPU/reference; device scope stays open.
+5. Claude Opus high: prior passing/world-weather/horns returns are integrated;
+   no CLI worker is currently running. Latest explicit approval covers private
+   world/weather audio source/docs/metadata. The separately prepared player-horn
+   payload was rejected by automatic approval review and remains unlaunched;
+   do not infer that the world/weather reply approves a different payload.
+
+Actual Codex capacity is4 including Root, all3 independent feature owners active.
+Configured8 is for future sessions. Keep all features, Physical-only Rapier and
+secondary browser/platform scope; batch compatible builds/checks, retain failures
+and use focused checks during development. Do not expand observer infrastructure
+or repeat the entire lifecycle for isolated material/helper changes.
+
 ## Current critical path and owners, 5 December at 18:52 CET
 
 1. Integration: frozen8a82986d combined parking/Traffic/passing-audio/LightFx/roof/fine1/canopy/M013/camera candidate. Strict Native feature/default and Wasm production pass, common test graph compiled once, affected ownership/save/geometry/shader checks pass except named failures below. One current4m/storage Native candidate and matching package continue; actual accepted parking census and selected main/shadow/reflection union, ordinary parked entry/drive/save/reset and night/affected recovery routes follow. Reuse unchanged evidence.

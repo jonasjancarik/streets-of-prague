@@ -530,6 +530,10 @@ impl Renderer {
     pub async fn prepare_source_glow(&self,samples:u32)->Result<ReadyPost>{
         self.prepare_source_post_dependencies(samples,false,false).await
     }
+    /// Source glow + driving motion only. No GTAO, denoise or AO resources.
+    pub async fn prepare_source_motion(&self,samples:u32)->Result<ReadyPost>{
+        self.prepare_source_post_dependencies(samples,false,true).await
+    }
     async fn prepare_source_post_dependencies(&self,samples:u32,ambient:bool,motion_blur:bool)->Result<ReadyPost>{
         let limits=self.device.limits();
         ensure!(limits.max_sampled_textures_per_shader_stage>=5&&limits.max_samplers_per_shader_stage>=1
@@ -723,6 +727,8 @@ impl Renderer {
     pub fn source_post_ready(&self) -> bool {
         self.source_post.is_some()
     }
+    /// Actual installed Source raw-depth motion dependency, separate from glow.
+    pub fn source_post_motion_ready(&self)->bool{self.source_post.as_ref().is_some_and(|p|p.motion_blur)}
     /// The installed post owner also owns Source GTAO + denoise pipelines.
     pub fn source_post_ambient_ready(&self) -> bool {
         self.source_post.as_ref().is_some_and(ReadyPost::ambient_ready)

@@ -1997,6 +1997,7 @@ impl App {
             let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(stream.navigation.drive.budget(),1024)?};
             
             let stock=self.startup_stock.as_mut().context("startup selection absent")?;
+            self.parking.initialize_departures(self.scene_epoch.checked_add(1).context("pavement startup epoch")?,random)?;
             startup_player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target),&mut game,&world,random)?;
             native_startup_stock_main::prepare_starter(stock,&stream.navigation,&ids,&world,random)?
         }else{None};
@@ -4594,11 +4595,13 @@ impl App {
                     sources.retire_actual(vehicle,fires,referenced,driven)
                 }else{drop(vehicle);Ok(())}
             };
+            let departure_context=native_parking_context::DepartureContext{loose_original:bodies.body(native_motion::Key::Foreground).filter(|_|!(bodies.game().driving&&bodies.controlled_key()==native_motion::Key::Foreground)).map(|b|b.car),epoch:self.scene_epoch,stream,ground:&world,lamps:&self.street_lamps,signals:self.signal_head_placement.as_ref(),physics:&self.physics,stops:self.departures.prepared.as_ref()};
+            let mut pavement=|life:&native_traffic::CityLife,rng:&mut dyn FnMut()->f64,motion:&mut native_motion::NativeMotion,actual:&mut sop_core::traffic::Traffic,available:usize|self.parking.on_pavement_life(life,actual,motion,graph,&world,at,available,rng,&mut|x,y|(x-camera.eye[0]).hypot(y+camera.eye[2])<=radius,&departure_context).map_err(|error|{tracing::error!(%error,"actual pavement departure");sop_core::network::NetworkError::Invalid("actual pavement departure")});
             let pending=if let Some(bus)=&mut self.bus_service.owner {
                 let edges=stream.navigation.traffic_edges(&stream.coverage,at,&mut sop_world::streaming::NearbyTiles::new(128)?)?;
                 let mut refill=|t:&mut sop_core::traffic::Traffic,rng:&mut dyn FnMut()->f64,avoid:&mut dyn FnMut(f64,f64)->bool,protected:usize|bus.refill(t,&stream.navigation,&stream.coverage,&world,&gpu.renderer,&edges,rng,avoid,protected).map_err(|error|{tracing::error!(%error,"actual source bus refill");sop_core::network::NetworkError::Invalid("actual source bus refill failed")});
-                bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,Some(&mut refill),&mut retired)
-            }else{bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,None,&mut retired)}.map_err(|e|anyhow::anyhow!("deferred city population: {e:?}"))?;
+                bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,Some(&mut refill),&mut retired,&mut pavement)
+            }else{bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,None,&mut retired,&mut pavement)}.map_err(|e|anyhow::anyhow!("deferred city population: {e:?}"))?;
             if let Some(population)=pending {
                 let scope=if let Some(f)=contact_frame{f.scope}else{
                     #[cfg(feature="rapier-physics")]{self.physics.r2_contacts_stamp()?}

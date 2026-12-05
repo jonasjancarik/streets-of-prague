@@ -397,7 +397,9 @@ Settings > Sound, with one shared implementation of every rule.
   sliders. Every edit is the Source key write: `sound`, `mix`, `anc` and
   `settingsTab`. Car radio is read-only, keeping its stored value, until a
   browser radio exists. Mixer groups with no browser producer (traffic, horns,
-  trams, radio) keep working sliders, with a note saying so. A status line
+  trams, radio) keep working sliders, with a note saying so. (Traffic and,
+  in part, horns now have producers: see the passing traffic and horns
+  sections below.) A status line
   shows whether output is off, waiting for a key or tap, loading, ready or
   failed.
 - **Resources.** The one permanent audio loan now also pays for WeatherSound
@@ -526,18 +528,109 @@ traffic bus. It also checks that mute holds the update. When no car comes
 within 60 m it records `silent_because_far`. The Settings > Sound checks
 cover the Traffic row. Its note, `supports.fed`, and
 `sound.traffic.producer` must all agree with the last outcome, and with
-`--traffic` the producer must be installed. Horns and Trams must stay unfed.
+`--traffic` the producer must be installed. The Horns and sirens and Trams
+groups must stay unfed (Horns only partly fed, see below).
 Sound off must mark Traffic muted without dropping its producer.
+
+## Browser traffic horns and bicycle bells, 5 December
+
+A waiting driver now sounds the horn and a cyclist rings the bell in the
+browser, as in Source (`Traffic.onHonk` -> `Sound.toot`).
+
+- **Shared code.** `sop-web/src/foreground_audio/horns.rs` compiles these
+  native files unchanged through `#[path]`:
+  - `audio/honk.rs`: the honk transport native `consume_vehicle_honks` now
+    uses (kinds, origin index, caps, stamp dedupe, receipts);
+  - `audio/toot.rs`: Source toot control, 16 tails, the queue reserved before
+    the clock and pitch draws, and the retained DSP;
+  - its `horn.rs` `Kind`;
+  - the shared lowpass `audio/oneshot/filter.rs`, moved verbatim out of
+    `oneshot.rs` and re-exported, with no DSP or tuning change.
+
+  The module sits under `foreground_audio`, so it reuses the one compiled
+  `wave.rs` bank. It also reuses the existing `traffic_audio::mixer` words
+  shim, which now passes `push_with` through, over the one shared queue.
+- **Input, once per accepted step.** The insertion is audio-only and comes
+  right after `source.traffic_step(..)` returns accepted, before the clock,
+  Weather and `finish_tail`. The host borrows
+  `city.runtime.traffic.{events, honk_origins, cycle_honk_origins}` before
+  the next step replaces them. It stamps the step with
+  `EventStamp { epoch: city.epoch, sequence: step_sequence() }`, as native
+  uses the scene epoch. The listener is the accepted pose with the cached ear
+  right; the occupied identity is the same `city_id` or hatch key.
+  - Native's once-only phase (`receipt.updated`): the host reads the City's
+    `(epoch, step_sequence())` before `traffic_step` and calls the consumer
+    only if the same City's sequence advanced. An accepted call that ran no
+    controller step still holds the previous step's events; it is not
+    offered and counts no step or duplicate.
+  - A held or retried step returns earlier and never reaches the consumer.
+  - A repeated or older stamp is a duplicate: no toot, no clock read, no draw.
+  - A Source load starts a new City epoch, so its steps are never duplicates.
+  - There are no new actors, population, clock, event registry or gameplay
+    RNG.
+- **Kinds (native policy, not copied).** Buses and minibuses are Heavy. The
+  eight ordinary classes are Car. A Bike rings the Source bell; a Moto has
+  its own notes. Any other class (police, truck, …) is counted `unsupported`,
+  with no horn invented. A honk whose origin is missing is `missing_origin`.
+  A step with more than 1,024 origins, more than 2,048 events or a doubled
+  slot is refused whole. Origins are keyed by full `CityActorId`, so an
+  adopted parked car's Parked-pool id (slot past 1,024) is accepted.
+- **Randomness and clock.** A horn's two pitch draws come from the audio
+  random stream (`Audio::random`). They are drawn only after toot.rs has
+  reserved its tail and queue slot. A bell draws nothing. The toot clock is
+  the synth's next rendered frame (native `mix.clock_frames()`).
+- **Output.** `Synth` renders the tails as block channels 8 and 9, so blocks
+  now have 10 channels. The pinned layout is: engine, tyres, crash L/R,
+  duck-1, weather, traffic L/R, horns L/R. The page refuses any other count
+  and merges 8 and 9 into the Source `horns` bus, which has volume, master
+  and compressor but no ANC shelf or duck, as Source.
+- **Hold, mute and epochs.** Hold freezes the tails with the clock. Mute and
+  hold make new toots `Inactive`; they are consumed once and never replayed.
+  A Source load leaves admitted tails to finish, because they belong to the
+  context, as native. Before the first gesture, accepted steps are consumed
+  as `NoDevice`, with the same caps and no index.
+- **Resources.** These come out of the existing single audio loan, paid
+  before creation:
+  - `toot::Control::retained_bytes_bound()`: the static heap invoice
+    described in `docs/rust-traffic-audio.md`, checked against the actual
+    `retained_bytes()` by a native test;
+  - two more block channels (8,192 B);
+  - the inline control and 16 tails, inside the boxed `Synth`'s `size_of`;
+  - the 1,024-row honk origin index (`Index::bytes_bound()`,
+    `1,024 * size_of::<Origin>()`).
+
+  The existing `retained <= charge` guard still applies. No noise is added.
+- **Settings > Sound.** "Horns and sirens" stays unfed as a group
+  (`supports.fed[3]` is false), because the browser has no siren voice. While
+  horns and bells are fed, its note says "HORNS AND BICYCLE BELLS PLAY HERE -
+  NO SIRENS YET" instead of "nothing plays". Fed means the last accepted step
+  reached the tails and the current frame's traffic is known on a synth.
+  `settings_state().sound.horns` reports `producer` (`partial` or
+  `unavailable`), `horns_and_bells`, `sirens: "required"`, `last` and `muted`.
+- **Status.** `status().audio.horns` gives steps, outcome, stamp, receipts,
+  duplicate and refused steps, and index bytes. `status().audio.synth.horns`
+  gives toot submissions, DSP frames, peak, retained and bound bytes, and
+  stats. `audioStatus().foreground.hornBlocks/hornPeak` show the PCM reaching
+  the page.
+
+`--audio --traffic` runs 30 accepted steps and checks:
+
+- the steps were consumed on the synth with the paid index;
+- nothing was refused, and every observed honk has one receipt;
+- toot reported no queue-full or invalid packets;
+- retained bytes equal the static invoice;
+- rendered toots reach the horns bus.
+
+A natural honk is not forced, so a run without one records
+`silent_because_no_natural_honk`. The Settings check requires the partial
+note and `producer: partial` together. Sirens stay required.
 
 Still required:
 
-- **Traffic horns.** The shared Traffic already exposes what native consumes
-  (`events`, `honk_origins`, `cycle_honk_origins`, `step_sequence`). It still
-  needs a once-per-accepted-step consumer inside the fixed-step loop (the
-  traffic lane), because a render frame can hold two steps. It also needs the
-  toot DSP (`audio/toot.rs` with `horn.rs` and `oneshot.rs`) on a horns block
-  channel.
-- Device loudness, CPU cost per block, and listening checks.
+- Sirens (Source `Sound.siren`) and Trams in the browser.
+- Running these checks: the combined build and the browser and device
+  checks for horns are still pending with Root. Until then, device loudness,
+  CPU cost per block and listening checks are also unconfirmed.
 
 ### Browser roof exposure and shelter
 

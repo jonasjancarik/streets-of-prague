@@ -424,6 +424,20 @@ fn unwinding_provider_publishes_inert_queue_slot_and_releases_tail_before_resumi
     assert_eq!(c.stats().retired, 1);
 }
 #[test]
+fn static_invoice_equals_the_actual_retained_heap_before_any_submission() {
+    // Browser hosts prepay this bound before construction; it must name the
+    // same Arc blocks, banks and tables the Control actually retains.
+    let (mut c, mut d) = Control::new();
+    assert_eq!(c.retained_bytes(), Control::retained_bytes_bound());
+    c.set_state(gate());
+    assert_eq!(c.submit(input(), || 0, || 0.5), Submit::Queued);
+    for _ in 0..44100 {
+        d.frame();
+    }
+    assert_eq!(c.retained_bytes(), Control::retained_bytes_bound());
+    assert!(Control::retained_bytes_bound() < 1024 * 1024);
+}
+#[test]
 fn fixed_prepared_tables_queue_and_callback_voice_owners_fit_declared_bound() {
     let (c, d) = Control::new();
     // Both frequency banks, the prepared bell, envelopes and complete owner

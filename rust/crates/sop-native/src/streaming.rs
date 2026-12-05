@@ -327,7 +327,7 @@ impl Streaming {
     pub fn road_signs_status(&self,renderer:Option<&Renderer>)->serde_json::Value{self.road_signs.status(&self.cache,renderer)}
     pub fn update_road_signs(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,walker:Option<[f64;2]>,street:bool)->Result<()>{
         let result=self.road_signs.update(epoch,&self.cache,renderer,runtime,physics,walker,street);
-        #[cfg(feature="rapier-physics")] physics.hold_sign_posts(!matches!(result,Ok(true)));
+        #[cfg(feature="rapier-physics")] physics.hold_sign_posts(!matches!(result,Ok(true))||!physics.post_sources_initialized(epoch)?);
         self.road_signs.error=result.as_ref().err().map(|e|format!("{e:#}"));
         anyhow::ensure!(result?,"Source standing signs actual page/support preparation pending");Ok(())
     }
@@ -1246,7 +1246,7 @@ impl Streaming {
     #[cfg(feature="rapier-physics")]
     pub fn update_wire_poles(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,walker:Option<[f64;2]>)->Result<()>{
         let result=self.wire_poles.update(epoch,&self.cache,&self.wires,physics,renderer,walker);
-        physics.hold_wire_poles(result.is_err());self.wire_poles.error=result.as_ref().err().map(|e|format!("{e:#}"));result
+        physics.hold_wire_poles(result.is_err()||!physics.post_sources_initialized(epoch)?);self.wire_poles.error=result.as_ref().err().map(|e|format!("{e:#}"));result
     }
     fn upload_wires(&mut self, renderer: &mut Renderer, bytes_left: &mut usize) -> Result<()> {
         if !renderer.native_wires_ready() {

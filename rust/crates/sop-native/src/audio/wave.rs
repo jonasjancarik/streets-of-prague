@@ -44,6 +44,16 @@ impl<const N: usize> WaveBank<N> {
             .sum::<usize>()
             + self.weights.capacity() * std::mem::size_of::<[f32; N]>()
     }
+    /// What `new(_, _, minimum, maximum, step)` allocates, before it runs: its
+    /// exact-size `tables` (N x SIZE f32) and `weights` (`0..=count` rows)
+    /// collects. Hosts prepay this; `retained_heap_bytes` reports the same
+    /// parts afterwards. Overflow saturates so an invoice refuses, never shrinks.
+    pub fn heap_bytes_bound(minimum: f64, maximum: f64, step: f64) -> usize {
+        let rows = (((maximum - minimum) / step).round() as usize).saturating_add(1);
+        N.saturating_mul(SIZE)
+            .saturating_mul(std::mem::size_of::<f32>())
+            .saturating_add(rows.saturating_mul(std::mem::size_of::<[f32; N]>()))
+    }
     pub fn new(shape: Shape, first: usize, minimum: f64, maximum: f64, step: f64) -> Self {
         assert!(N >= 2 && maximum > minimum && step > 0.0);
         let peak_index = match shape {

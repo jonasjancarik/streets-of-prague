@@ -325,7 +325,8 @@ try{
  resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceTraffic?WebGame.create_source_traffic:sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus)):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed)):sourceOrdinary?WebGame.create_source_ordinary:sourceVan?WebGame.create_source_van:sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed)):sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,DATA,'/',query.get('backend')||'webgpu',...civil());
  // Source preferences (language, stored camera choice) before the first frame.
  renderSettings(game.settings_start(query.get('lang'),navigator.language||'en',query.has('vr'),query.has('tps'),query.has('fps')));
- game.source_post_override(query.get('post')); // Same Source one-visit override; no stored write.
+ game.source_post_override(query.get('post'));
+ game.source_motion_override(query.get('motionblur')); // Same Source one-visit override; no stored write.
  // Stored Source sound/mix/anc become the output graph's initial values.
  audio.configure(JSON.parse(game.audio_preferences()));
  syncDevice();

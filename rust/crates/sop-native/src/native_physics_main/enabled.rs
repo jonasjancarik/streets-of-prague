@@ -971,7 +971,7 @@ impl State {
         self.bin_support = None;
         self.landmark_required.fill(None);
         self.air_required.fill(None);
-        self.lamp_required.fill(None);self.lamp_wait=false;self.sign_wait=false;
+        self.lamp_required.fill(None); // Preserve requested post barriers until their new-Scene publication.
         self.scene = Some(scene);
         self.assets = Some(assets);
         self.map = Some(index);

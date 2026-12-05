@@ -128,7 +128,7 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     // Source tileWorker ignores fine on a lattice; only a genuine TIN reads it.
     let fine=spacing.fine_for_tin(world.relief_has_tin());
     #[cfg(test)] let seed_count=geometry.positions.len();
-    let refined=kernel(g::prepare_refined(geometry,g::RefinementSettings{bend:g::BendSettings{fine,flat:spacing.flat,road_boxes:(!boxes.is_empty()).then_some(boxes.as_slice()),has_sides:source.sides.is_some()},afloat:false,raster:None},&mut source,limits))?;
+    let refined=kernel(g::prepare_refined_render(geometry,g::RefinementSettings{bend:g::BendSettings{fine,flat:spacing.flat,road_boxes:(!boxes.is_empty()).then_some(boxes.as_slice()),has_sides:source.sides.is_some()},afloat:false,raster:None},&mut source,limits))?;
     #[cfg(test)] let refinement_work=refined.work;
     let (refined,sides)=if let Some(s)=&source.sides {let copied=s.outlines().map(|(_,p)|p.clone()).collect();let cut=kernel(g::prepare_cut(refined,copied,&mut source,limits))?;(cut.prepared,Some(cut.sides))}else{(refined,None)};
     #[cfg(test)] let cut_work=refined.work;

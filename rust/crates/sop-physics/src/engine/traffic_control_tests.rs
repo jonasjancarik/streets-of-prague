@@ -15,7 +15,14 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
         .unwrap()
         .build_r1(index.clone(), Some(context), None, || false)
         .unwrap();
-    for (kind, wet) in [("hatch", 0.), ("hatch", 1.), ("bike", 0.), ("moto", 1.)] {
+    for (kind, wet, pavement) in [
+        ("hatch", 0., false),
+        ("hatch", 1., false),
+        ("bike", 0., false),
+        ("moto", 1., false),
+        ("hatch", 0., true),
+        ("hatch", 1., true),
+    ] {
         let mut graph = DriveGraph::default();
         let _roads = graph
             .add_batch(serde_json::from_value(raw["drive"].clone()).unwrap())
@@ -27,8 +34,13 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
             .unwrap()
             .clone();
         let sampler =
-            SpawnSampler::new(&graph, vec![edge], SpawnKind::Explicit(kind.into())).unwrap();
-        let ids = CityIds::new(graph.budget(), 1024).unwrap();
+            SpawnSampler::new(&graph, vec![edge.clone()], SpawnKind::Explicit(kind.into()))
+                .unwrap();
+        let ids = if pavement {
+            CityIds::new_with_parked_pool(graph.budget(), 1024, 2416, 1).unwrap()
+        } else {
+            CityIds::new(graph.budget(), 1024).unwrap()
+        };
         let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
         traffic
             .prepare_controller(&graph, ControllerLimits::default())
@@ -36,22 +48,67 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
         // Fixed constructor inputs exercise the actual Source constructors.
         // They are not a private movement RNG or a recorded trajectory.
         let mut random = || 0.25;
-        let candidate = traffic
-            .prepare_candidate(&graph, &sampler, &mut random, &mut |_, _, _| true)
-            .unwrap()
-            .unwrap();
-        let actor = match traffic
-            .admit_vehicle(
-                &graph,
-                candidate,
-                &mut |_| true,
+        let actor = if pavement {
+            let pool = ids.parked_pool().unwrap();
+            let station = 4. + 0.25 * (edge.path().length() - 8.);
+            let p = edge.path().at(station);
+            let (profile, paint) = sop_core::traffic::source_constructor_profile(
+                sop_core::vehicle::FourWheelClass::Hatch,
                 &mut random,
-                Default::default(),
+            )
+            .unwrap();
+            let car = sop_core::driving::Car::from_profile(
+                profile,
+                p.x + p.ang.sin() * 1.5,
+                p.y - p.ang.cos() * 1.5,
+                p.ang,
+            )
+            .unwrap();
+            let mut support = sop_core::support::Support::default();
+            support.track(tile.world.as_ref(), car.x, car.y);
+            let mut count = pool.reserve_capacity(1).unwrap();
+            let parked =
+                sop_core::traffic::ParkedCar::from_prepared(&pool, &mut count, car, support, paint)
+                    .unwrap();
+            let id = parked.id();
+            let run = sop_core::traffic::PavementRun::choose(
+                parked.car(),
+                edge.clone(),
+                station,
+                &mut random,
             )
             .unwrap()
-        {
-            SpawnOutcome::Spawned(id) => id,
-            other => panic!("actual road constructor: {other:?}"),
+            .expect("actual captured Drtinova has a full Source pavement run");
+            let activation = parked.prepare_activation(graph.budget()).unwrap();
+            let adoption = traffic
+                .prepare_pavement(&graph, &pool, id, parked.car(), &run, &mut random)
+                .unwrap();
+            let vehicle = parked
+                .activate(activation)
+                .unwrap_or_else(|_| panic!("actual parked activation"));
+            traffic.adopt_pavement(vehicle, adoption).unwrap();
+            assert!(traffic.agents()[0].on_pavement());
+            assert!(traffic.agents()[0].vehicle().pavement_driver());
+            assert!(id.slot() >= 3440);
+            id
+        } else {
+            let candidate = traffic
+                .prepare_candidate(&graph, &sampler, &mut random, &mut |_, _, _| true)
+                .unwrap()
+                .unwrap();
+            match traffic
+                .admit_vehicle(
+                    &graph,
+                    candidate,
+                    &mut |_| true,
+                    &mut random,
+                    Default::default(),
+                )
+                .unwrap()
+            {
+                SpawnOutcome::Spawned(id) => id,
+                other => panic!("actual road constructor: {other:?}"),
+            }
         };
         traffic.track_support(tile.world.as_ref()).unwrap();
         let assets = Arc::new(
@@ -210,7 +267,8 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
             };
             let mut source = ControllerInputs {
                 near: &mut near,
-                parked_cars:None, external_cars: &[],
+                parked_cars: None,
+                external_cars: &[],
                 emergencies: &[],
                 signals: SignalProvider::Query(&mut signal),
             };

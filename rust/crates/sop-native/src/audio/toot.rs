@@ -11,6 +11,14 @@ const TAILS: usize = 16;
 const RUN: u32 = 1;
 const ON: u32 = 2;
 const FILTER_TAIL: u64 = 1024;
+/// `Prepared::new` exact-size table lengths (bell `0..44100`, attack
+/// `0..=40000`, release `0..=19000`) and its two saw banks' frequency ranges
+/// (minimum, maximum, step), named once so the static invoice reads them.
+const BELL: usize = 44100;
+const ATTACK: usize = 40000 + 1;
+const RELEASE: usize = 19000 + 1;
+const SAW: [f64; 3] = [400., 550., 0.25];
+const OTHER_SAW: [f64; 3] = [250., 820., 0.25];
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     pub distance: f64,
@@ -259,6 +267,41 @@ impl Control {
             reserved: s.slots.load(Ordering::Acquire).count_ones(),
         }
     }
+    /// Upper bound of the heap `new` allocates and the Control/Dsp pair
+    /// retains, before construction: the two `Arc::new` blocks (`Shared` with
+    /// its 64 command slots and counters, `Prepared`) sized as std's ArcInner,
+    /// both saw banks from their actual ranges, and the bell, attack and
+    /// release tables at their exact-size range lengths. Hosts prepay this.
+    /// The inline Control and Dsp (16 tails) belong to their owner's size.
+    pub fn retained_bytes_bound() -> usize {
+        arc_block::<Shared>()
+            .saturating_add(arc_block::<Prepared>())
+            .saturating_add(wave::WaveBank::<7>::heap_bytes_bound(SAW[0], SAW[1], SAW[2]))
+            .saturating_add(wave::WaveBank::<7>::heap_bytes_bound(
+                OTHER_SAW[0],
+                OTHER_SAW[1],
+                OTHER_SAW[2],
+            ))
+            .saturating_add(BELL.saturating_mul(std::mem::size_of::<f32>()))
+            .saturating_add((ATTACK + RELEASE).saturating_mul(std::mem::size_of::<f64>()))
+    }
+    /// What this Control actually retains (same parts, actual capacities).
+    pub fn retained_bytes(&self) -> usize {
+        let p = &*self._prepared;
+        arc_block::<Shared>()
+            .saturating_add(arc_block::<Prepared>())
+            .saturating_add(p.saw.retained_heap_bytes())
+            .saturating_add(p.other_saw.retained_heap_bytes())
+            .saturating_add(p.bell.capacity() * std::mem::size_of::<f32>())
+            .saturating_add((p.attack.capacity() + p.release.capacity()) * std::mem::size_of::<f64>())
+    }
+}
+/// One `Arc::new::<T>` block: the two counters then `T`, padded (std's
+/// ArcInner layout, as `passing.rs`). Overflow saturates so an invoice refuses.
+fn arc_block<T>() -> usize {
+    std::alloc::Layout::new::<[usize; 2]>()
+        .extend(std::alloc::Layout::new::<T>())
+        .map_or(usize::MAX, |(l, _)| l.pad_to_align().size())
 }
 struct Prepared {
     saw: wave::WaveBank<7>,
@@ -271,9 +314,15 @@ struct Prepared {
 impl Prepared {
     fn new() -> Self {
         Self {
-            saw: wave::WaveBank::new(wave::Shape::Saw, 14, 400., 550., 0.25),
-            other_saw: wave::WaveBank::new(wave::Shape::Saw, 14, 250., 820., 0.25),
-            bell: (0..44100)
+            saw: wave::WaveBank::new(wave::Shape::Saw, 14, SAW[0], SAW[1], SAW[2]),
+            other_saw: wave::WaveBank::new(
+                wave::Shape::Saw,
+                14,
+                OTHER_SAW[0],
+                OTHER_SAW[1],
+                OTHER_SAW[2],
+            ),
+            bell: (0..BELL)
                 .map(|i| {
                     let t = i as f64 / RATE;
                     let gain = if t < 0.004 {
@@ -290,10 +339,10 @@ impl Prepared {
                 })
                 .collect(),
             filter: Filter::lowpass(2600., 0.7),
-            attack: (0..=40000)
+            attack: (0..ATTACK)
                 .map(|n| 1. - (-(n as f64) / (RATE * 0.012)).exp())
                 .collect(),
-            release: (0..=19000)
+            release: (0..RELEASE)
                 .map(|n| (-(n as f64) / (RATE * 0.04)).exp())
                 .collect(),
         }

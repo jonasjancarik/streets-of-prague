@@ -126,11 +126,7 @@ impl NativeTraffic {
     fn cancel_refuse_birth(&mut self, id: CityActorId) {
         if self.current_refuse_birth(id) {
             self.refuse_birth = None;
-            if let Some(slot) = self.held_mask.get_mut(id.slot() as usize)
-                && *slot == Some(id)
-            {
-                *slot = None;
-            }
+            self.held_mask.retain(|held|*held!=Some(id));
             self.held_actors.retain(|held| *held != id);
         }
     }
@@ -185,11 +181,7 @@ impl NativeTraffic {
             .as_ref()
             .is_some_and(|guard| guard.holds(id))
         {
-            if let Some(slot) = self.held_mask.get_mut(id.slot() as usize)
-                && *slot == Some(id)
-            {
-                *slot = None;
-            }
+            self.held_mask.retain(|held|*held!=Some(id));
             self.held_actors.retain(|held| *held != id);
         }
         self.refuse_birth = None;

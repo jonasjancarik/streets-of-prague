@@ -169,9 +169,10 @@ fn held_population_keeps_the_accepted_picture_until_actual_retire_and_patrol_pub
     assert!(traffic.check_population_picture(&population,0.).is_err());
     assert!(traffic.check_population_picture(&population,f.dt*2.).is_err());
     assert!(foreign.check_population_picture(&population,f.dt).is_err());
+    let before_calls=Cell::new(0);let mut before=|_:&CityLife,actual:&mut sop_core::traffic::Traffic,_:&mut dyn FnMut()->f64,_:usize|{before_calls.set(before_calls.get()+1);assert!(actual.agents().iter().any(|a|a.vehicle().id()==retired),"pavement phase precedes actual Source retirement");Ok(true)};
     let callbacks=Cell::new(0);
     let mut life=|_:&CityLife,_:&mut dyn FnMut()->f64|{callbacks.set(callbacks.get()+1);Ok(false)};
-    let population=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut life,None,&mut |v|{drop(v);Ok(())}).unwrap().unwrap();
+    let population=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut life,None,&mut |v|{drop(v);Ok(())},&mut Some(&mut before)).unwrap().unwrap();
     assert!(traffic.vehicle(retired).is_none());assert!(!ids.is_live(retired));
     assert!(traffic.vehicle(patrol).is_some());assert!(ids.is_live(patrol));
     // The full old key stays in an accepted PICTURE, never in the current body
@@ -183,8 +184,8 @@ fn held_population_keeps_the_accepted_picture_until_actual_retire_and_patrol_pub
         assert_eq!(draws.get(),held_draws);
         assert_eq!(serde_json::to_value(traffic.poses()).unwrap(),picture);
     }
-    let completed=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut |_,_|Ok(true),None,&mut |v|{drop(v);Ok(())}).unwrap();
-    assert!(completed.is_none());assert_eq!(callbacks.get(),1);
+    let completed=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut |_,_|Ok(true),None,&mut |v|{drop(v);Ok(())},&mut Some(&mut before)).unwrap();
+    assert!(completed.is_none());assert_eq!(callbacks.get(),1);assert_eq!(before_calls.get(),1,"held later Crowd phase must not replay pavement cadence or selection");
     assert_eq!(draws.get(),held_draws,"resume must not repeat retire, patrol construction or RNG");
     traffic.refresh_poses(&world).unwrap();
     assert!(traffic.poses().iter().all(|p|p.id!=retired));

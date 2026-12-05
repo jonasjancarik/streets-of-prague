@@ -64,10 +64,28 @@ origins and ordered events, actual `PassingListener`, and an `EventStamp` made
 from scene epoch and `NativeTraffic::step_sequence()`. The stamp is native
 transport deduplication, separate from source Sound behavior. No-device, held,
 full and invalid events are consumed once, never played later. The child retains
-a1024-slot generation-checked origin index, accepts at most2048 events per step,
-and reports refusals/missing origins/unsupported classes separately. Per-event
+a 1,024-row origin index keyed by full `CityActorId` (slot and generation), not
+by raw slot: Primary and Parked pools share one issuer, and a natural parked
+departure adopted into Traffic keeps its Parked-pool id, whose slot is past
+1,024. Rows are sorted in place by (slot, generation) each step and found by
+slot, then accepted only on whole-id equality, so a stale generation is a
+missing origin; two rows sharing a slot refuse the step. Packed `encoded()`
+bits are never compared, and the id carries no issuer: the origins and events
+come from one `NativeTraffic` step, whose leases its City issuer owns. Row order
+never reaches the callback; toots follow event order. It accepts at most 2,048
+events per step and reports refusals/missing origins/unsupported classes separately. Per-event
 toot admission is independent; no batch atomicity is claimed. Existing tails
 survive epoch changes. Rendering a post-step pose is not an event origin.
+This transport policy (kinds, origin index, caps, stamp dedupe and receipts)
+lives in `audio/honk.rs`. `State::consume_vehicle_honks` calls it with
+`Sound::toot` as a narrow callback. The browser compiles the same file through
+`#[path]`, so neither host keeps its own copy. Native behaviour and receipts
+are unchanged. The Web Audio lowpass that toot, horn, boom, gun and
+reflections share now lives in `audio/oneshot/filter.rs`, moved verbatim and
+re-exported from `oneshot.rs`. `toot::Control::retained_bytes_bound()` is the
+static heap invoice. It covers both Arc blocks as std's ArcInner, both saw
+banks (`WaveBank::heap_bytes_bound`) and the bell, attack and release tables,
+and a native test checks it against the actual `retained_bytes()`.
 Actual native scene/device observation
 is integration-owned; no complete city population, globally identical RNG,
 collision-transfer, or full audio parity is claimed here.

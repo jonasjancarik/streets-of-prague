@@ -9,7 +9,7 @@ import {checkIn} from './game-lock.mjs';
 import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
-import {observeSettings} from './rust-browser-settings-check.mjs';
+import {observeSettings,observeDrivingPost} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
 import {observeTraffic,preflightPeople} from './rust-browser-traffic-check.mjs';
 import {observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
@@ -38,14 +38,15 @@ const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pi
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
 if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
-if(args.includes('--materials'))pinned.push('rust/crates/sop-render/src/source_post.rs','rust/crates/sop-render/src/source_post/frame.rs','rust/shaders/source_post.wgsl','rust/crates/sop-web/src/gpu.rs','rust/crates/sop-web/src/settings.rs','scripts/rust-browser-settings-check.mjs');
+if(args.includes('--materials'))pinned.push('rust/crates/sop-render/src/source_post.rs','rust/crates/sop-render/src/source_post/frame.rs','rust/shaders/source_post.wgsl','rust/crates/sop-web/src/gpu.rs','rust/crates/sop-web/src/post.rs','rust/crates/sop-web/src/settings.rs','scripts/rust-browser-settings-check.mjs');
 if(args.includes('--precipitation'))pinned.push('scripts/rust-browser-source-world-check.mjs','rust/crates/sop-app/src/precipitation_cover.rs','rust/crates/sop-render/src/precipitation.rs','rust/shaders/precipitation.wgsl','rust/crates/sop-web/src/weather.rs','rust/crates/sop-web/src/roof.rs','rust/crates/sop-web/src/source/roofs.rs');
 if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs','rust/crates/sop-render/src/road_pose.rs','rust/crates/sop-render/src/capabilities.rs','rust/crates/sop-render/src/lib.rs','rust/crates/sop-render/src/city_cars/near.rs');
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a','public/audio/footfalls.wav',...['crash-car-1','crash-car-2','crash-car-3','crash-mid','crash-heavy','crash-metal','crash-plastic','bump-1','bump-2','bump-3','body-1','body-2'].map(n=>'public/audio/'+n+'.m4a'),'rust/crates/sop-web/src/audio.rs','rust/crates/sop-web/src/foreground_audio.rs','rust/crates/sop-web/src/foreground_audio/crash.rs','rust/crates/sop-web/src/foreground_audio/recordings.rs','rust/crates/sop-native/src/audio/foreground.rs','rust/crates/sop-native/src/audio/crash/control.rs','rust/crates/sop-native/src/audio/crash/dsp.rs','rust/crates/sop-native/src/audio/crash/recipe.rs','rust/crates/sop-world/src/sound_surface/tyre.rs',
  ...['crowd','crowd2','traffic','night','blackbird','garden','morning'].map(n=>'public/audio/amb-'+n+'.m4a'),'rust/crates/sop-web/src/world_audio.rs','rust/crates/sop-web/src/settings.rs','rust/crates/sop-web/src/foreground_audio/mixer.rs','rust/crates/sop-native/src/audio/weather.rs','rust/crates/sop-native/src/audio/mixer/queue.rs',
  'rust/crates/sop-native/src/audio/ambience/targets.rs','rust/crates/sop-world/src/ambience_spatial.rs','rust/crates/sop-app/src/sound_settings.rs',
  'rust/crates/sop-app/src/weather_settings.rs','rust/crates/sop-core/src/weather.rs','rust/crates/sop-web/src/session.rs');
-if(args.includes('--audio')&&args.includes('--traffic'))pinned.push('rust/crates/sop-web/src/traffic_audio.rs','rust/crates/sop-native/src/audio/passing.rs','rust/crates/sop-native/src/audio/wave.rs');
+if(args.includes('--audio')&&args.includes('--traffic'))pinned.push('rust/crates/sop-web/src/traffic_audio.rs','rust/crates/sop-native/src/audio/passing.rs','rust/crates/sop-native/src/audio/wave.rs',
+ 'rust/crates/sop-web/src/foreground_audio/horns.rs','rust/crates/sop-native/src/audio/honk.rs','rust/crates/sop-native/src/audio/toot.rs','rust/crates/sop-native/src/audio/horn.rs','rust/crates/sop-native/src/audio/oneshot/filter.rs');
 if(['sedan','coupe'].includes(ordinary))pinned.push('rust/assets/formed-road-v1.json','rust/assets/formed-'+ordinary+'-v1.bin.gz','rust/crates/sop-web/src/formed.rs','rust/crates/sop-world/src/models/formed_'+ordinary+'.rs');
 if(['bus','minibus'].includes(ordinary))pinned.push('rust/assets/bus-service-v1.json','rust/assets/bus-service-v1.bin.gz','public/car-drivers.glb','rust/crates/sop-web/src/owned_bus.rs','rust/crates/sop-world/src/models/bus_service.rs','rust/crates/sop-render/src/bus_service.rs','rust/crates/sop-render/src/bus_service.wgsl','rust/crates/sop-render/src/city_cars.rs','rust/crates/sop-render/src/city_cars/near.rs','rust/crates/sop-web/src/source.rs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -165,7 +166,7 @@ async function observeWorld(page,record){
  // Traffic agent and nothing else (no detached loose car), known only after
  // the genuine constructors; the nearest four within 60 m rendered by the
  // shared passing DSP into the traffic bus; bikes silent; mute holds it.
- let traffic=null;
+ let traffic=null,horns=null;
  if(args.includes('--traffic')){
   result.source_people_inputs=preflightPeople(root);
   const tb=await both(page);await page.waitForTimeout(1000);
@@ -181,11 +182,27 @@ async function observeWorld(page,record){
   assert(t.invalid===0&&t.scratch_bytes>0&&tl.s.audio.synth.traffic_scratch_bytes===t.scratch_bytes,JSON.stringify(t));
   const heard=t.max_heard>0;
   if(heard)assert(v.peak>0&&v.sounding_frames>0&&tl.a.foreground.trafficPeak>0&&tl.a.foreground.trafficBlocks>0,'heard cars must reach the traffic bus: '+JSON.stringify({v,page:tl.a.foreground}));
+  // Source traffic horns and bicycle bells: consumed once per ACCEPTED step
+  // (not per render frame) by the shared native honk policy with the paid
+  // origin index; every observed honk has exactly one receipt; admitted toots
+  // render on channels 8/9 into the horns bus. A natural honk is not forced:
+  // none is recorded as `silent_because_no_natural_honk`.
+  const hb=tl.s.audio.horns,hs=await page.evaluate(()=>__rust.step(30)),hp=await page.evaluate(()=>__rust.audioStatus());
+  const h=hs.audio.horns,hv=hs.audio.synth.horns,ht=h.honks.total;
+  assert(h.steps>hb.steps&&h.last==='Delivered'&&h.index_bytes===h.index_bound&&hs.audio.synth.honk_index_bytes===h.index_bytes,'horns consume accepted steps on the synth: '+JSON.stringify(h));
+  assert(h.stamp&&(!hb.stamp||h.stamp[0]>hb.stamp[0]||h.stamp[1]>hb.stamp[1]),'stamp advances with the actual City epoch/step sequence: '+JSON.stringify({before:hb.stamp,after:h.stamp}));
+  assert.equal(h.honks.refused_steps,0,'actual steps stay within the native origin/event bounds');
+  assert.equal(ht.observed,ht.queued+ht.inactive+ht.out_of_range+ht.unsupported+ht.missing_origin+ht.full+ht.invalid+ht.no_device,'every observed honk has exactly one receipt: '+JSON.stringify(ht));
+  for(const key of ['queue_full','invalid'])assert.equal(hv.stats[key],0,'toot '+key);
+  assert.equal(hv.retained_bytes,hv.bound_bytes,'toot retained storage equals its static invoice');
+  if(hv.sounding_frames>0)assert(hp.foreground.hornPeak>0&&hp.foreground.hornBlocks>0,'rendered toots must reach the horns bus: '+JSON.stringify({hv,page:hp.foreground}));
+  horns={steps:h.steps-hb.steps,honks:ht,duplicate_steps:h.honks.duplicate_steps,admitted:hv.stats.admitted,tails_full:hv.stats.tails_full,peak:hv.peak,
+   page:{blocks:hp.foreground.hornBlocks,peak:hp.foreground.hornPeak},retained_bytes:hv.retained_bytes,index_bytes:h.index_bytes,silent_because_no_natural_honk:ht.observed===0};
   await page.keyboard.press('m');const m=await page.evaluate(()=>__rust.step(2));
   assert.equal(m.audio.traffic.last,'Submitted(Held)','muted passing traffic must hold');
   await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);
   traffic={sources:t.sources,kinds:k,nearest_m:t.nearest_m,max_heard:t.max_heard,silent_because_far:!heard,submissions:v.submissions-tb.s.audio.synth.traffic.submissions,
-   deferred:v.deferred,peak:v.peak,page:{blocks:tl.a.foreground.trafficBlocks,peak:tl.a.foreground.trafficPeak},retained_bytes:v.retained_bytes,scratch_bytes:t.scratch_bytes,horns:t.horns};
+   deferred:v.deferred,peak:v.peak,page:{blocks:tl.a.foreground.trafficBlocks,peak:tl.a.foreground.trafficPeak},retained_bytes:v.retained_bytes,scratch_bytes:t.scratch_bytes,horns};
  }
  // Settings > Sound: keyboard rows, pointer chips, stored Source keys.
  await page.evaluate(()=>__rust.pause(true));let st=await page.evaluate(()=>__rust.settings.open());
@@ -200,7 +217,14 @@ async function observeWorld(page,record){
  assert.equal(tr.producer==='installed',/^Submitted\(/.test(tr.last),JSON.stringify(tr));
  assert.equal(fed[2],tr.producer==='installed');assert.equal(!st.items.rows[5].note,fed[2],'Traffic note follows the actual passing producer');
  if(args.includes('--traffic'))assert.equal(tr.producer,'installed','the passing voices feed Traffic around you: '+JSON.stringify(tr));
- assert(!fed[3]&&!fed[4]&&st.items.rows[6].note&&st.items.rows[7].note,'horns, sirens and trams stay unfed');
+ // Horns and sirens is never complete here (no siren voice): the group stays
+ // unfed; its note is the partial horns/bells note exactly while horns are fed.
+ const hn=st.sound.horns,partial=/^HORNS AND BICYCLE BELLS PLAY HERE/.test(st.items.rows[6].note||'');
+ assert(!fed[3]&&!fed[4]&&st.items.rows[6].note&&st.items.rows[7].note,'Horns and sirens and Trams stay unfed as groups');
+ assert.equal(hn.sirens,'required');assert.equal(hn.producer==='partial',hn.horns_and_bells==='installed');
+ assert.equal(partial,hn.producer==='partial','Horns note follows the actual horn producer: '+JSON.stringify({hn,note:st.items.rows[6].note}));
+ if(args.includes('--traffic'))assert.equal(hn.producer,'partial','accepted traffic steps feed horns and bells: '+JSON.stringify(hn));
+ assert.equal(hn.muted,!st.sound.on||st.sound.volumes[3]===0);
  assert.equal(tr.muted,st.sound.volumes[2]===0);
  for(let n=0;n<8;n++)st=await page.evaluate(()=>__rust.settings.key('down'));
  assert.equal(st.sound.selected,'mix.city');
@@ -330,7 +354,7 @@ try{
   const f=(await page.evaluate(()=>__rust.audioStatus())).foreground;
   // Source profiles prepay the shared graph from the tile cache; the base B1
   // profile has no such cache and reports the explicit gate.
-  if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===8,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
+  if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===10,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
   result.audio_prepare=f;
  }
  record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
@@ -353,6 +377,7 @@ try{
  if(args.includes('--owned-van'))result.saved_van=await beginSavedVan(page,out,record);
  if(ordinary)result.saved_ordinary=await beginSavedRoad(page,out,record,ordinary);
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
+ if(args.includes('--settings')&&args.includes('--materials')&&!ordinary&&!args.includes('--owned-van')&&!args.includes('--traffic'))result.motion_blur=await observeDrivingPost(page,out,record);
  if(args.includes('--audio')&&args.includes('--source-world'))result.audio_engine=await observeEngine(page,record);
  if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
  // Keep the existing Clear driving route as its own workload, then exercise

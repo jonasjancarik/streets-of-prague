@@ -1274,6 +1274,7 @@ impl World {
     }
     /// Source Boats.reachable's fence-only shoreline test. Walls/buildings are
     /// tested separately by its exact bank cell/height probes. No raster carve.
+    pub fn pavement_fences_blocked(&self,x:f64,y:f64,r:f64)->bool{self.boat_fences_blocked(x,y,r,0.)}
     pub(crate) fn boat_fences_blocked(&self,x:f64,y:f64,r:f64,up:f64)->bool {
         if ![x,y,r,up].into_iter().all(f64::is_finite)||r<0.{return true;}
         for tile in &self.tiles {

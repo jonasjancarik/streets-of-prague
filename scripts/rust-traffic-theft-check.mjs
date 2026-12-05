@@ -151,3 +151,19 @@ export async function observeParked(c,validator){
  await c.saved('hand:1');await c.menuReload('source-parked-foot-menu-reload');
  return{completed:true,branch:'ordinary_empty_source_tile_car',census,vehicle:id,body_handle:body,source_owned_slot:slot,queries,routes,driven_steps:driven,cancelled_entry:true,empty_car_no_crime:true,scene_reset:resetEpoch+1,untaken_reset_probe:probeId??null,scope:'actual accepted parked four-wheel E/cancel/remount/road/cab/GPU/Source-save/ordinary reset/menu/fresh; occupied theft remains separate; natural pavement departures and parked Moto device interaction remain pending',performance_qualified:false};
 }
+// Optional ordinary extension of the same city runner. It observes actual Source
+// cadence and current actors; no placement, timer edit, heat or NPC controls.
+export async function observePavement(c){
+ const{call,step,mark,shot}=c;let s=await call({op:'status'});check(s);
+ assert(s.parking?.live?.departures,'actual pavement scheduler absent');
+ for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);
+ if(s.game.driving){s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);}
+ assert(!s.game.driving&&!s.game.boarding.play);const before=s.parking.live.departures.departed,started=s.game.elapsed;mark('source-pavement-wait',s);
+ for(let n=0;n<180&&s.parking.live.departures.departed===before;n++){s=await step({},30);check(s);}
+ assert(s.parking.live.departures.departed===before+1,'no genuine eligible pavement car departed during bounded ordinary observation: '+JSON.stringify({elapsed:s.game.elapsed-started,pavement:s.parking.live.pavement,scheduler:s.parking.live.departures,wait:s.parking.live.wait}));
+ const id=structuredClone(s.parking.live.departures.last),profile=s.traffic.state.profiles.find(p=>same(p.id,id));assert(profile?.pavement_driver&&profile.on_pavement,'same parked ID did not become the real occupied pavement Traffic owner');assert(!s.parking.live.nearby.some(p=>same(p.id,id)),'departed car retained a logical parked picture');
+ let row=pose(s,id);assert(row,'actual departing Traffic picture absent');const start=[row.x,row.y];let handle;
+ for(let n=0;n<600;n++){s=await step({},1);check(s);const p=pose(s,id);assert(p,'departure lost its actual Traffic owner');const body=s.physics.r2.nearby_four_wheel.find(b=>same(b.id,id));assert(body?.body_handle,'natural departure must use finite Rapier authority');if(handle)assert.deepEqual(body.body_handle,handle,'departure replaced its finite chassis');else handle=structuredClone(body.body_handle);row=p;}
+ const distance=Math.hypot(row.x-start[0],row.y-start[1]);assert(distance>1,'Source departure did not progress under its real finite controller');assert.equal(s.parking.live.departures.departed,before+1,'one cadence produced more than one departure');mark('source-pavement-same-body-progress',s);for(const view of['third','eye','overhead'])await shot('source-pavement-'+view,view);
+ return{completed:true,vehicle:id,body_handle:handle,distance,ordinary_elapsed:s.game.elapsed-started,scope:'actual Source pavement cadence and same-ID finite Traffic movement; no forced actor, pose, timer, heat or control',performance_qualified:false};
+}

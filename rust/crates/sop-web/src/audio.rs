@@ -2,8 +2,9 @@
 //! events. One owner for the browser's Source sound: door shuts and
 //! footfalls/landings are shared Source recipes the page plays as recorded
 //! one-shots; engine/drivetrain/tyres, crashes and the weather (rain, snow
-//! wind, thunder) and the passing traffic (`traffic_audio`, the actual
-//! Traffic agents) are the shared native Source graphs (`foreground_audio`)
+//! wind, thunder), the passing traffic (`traffic_audio`, the actual Traffic
+//! agents) and the traffic horns and bicycle bells (`foreground_audio::horns`,
+//! once per accepted step) are the shared native Source graphs (`foreground_audio`)
 //! rendered here into bounded PCM blocks; the city ambience is the shared
 //! Source rules and inputs (`world_audio`) whose recorded loops the page
 //! plays. All events carry one epoch/sequence stamp; status reads never
@@ -82,34 +83,40 @@ impl<T: Copy, const N: usize> Ring<T, N> {
 }
 
 /// The synth, the Source tyre and ambience query scratch, the Source passing
-/// traffic input scratch and the one Source-cache loan that paid for all of
-/// them (dropped after them).
+/// traffic input scratch, the honk origin index and the one Source-cache loan
+/// that paid for all of them (dropped after them).
 ///
-/// The Synth struct itself (52,288 B on wasm32) is heap-owned. That box is
+/// The Synth struct itself (52,288 B on wasm32 before the inline toot tails;
+/// the invoice reads its actual `size_of`) is heap-owned. That box is
 /// the `size_of::<Synth>()` term of `Synth::retained_bytes_bound`, so the
 /// existing invoice pays for it before it is allocated. Inline, it would
 /// make `Option<Paid>`, and with it `Audio` and `WebGame`, 52 KB larger even
 /// while it is `None`. Every `WebGame` temporary in the async startup poll
 /// frames would then carry those bytes, and with them the R78 Bus startup
-/// overran the 1 MiB Wasm stack. Only the pointer, the two scratch headers
-/// and the loan stay inline.
+/// overran the 1 MiB Wasm stack. Only the pointer, the scratch and honk
+/// index headers and the loan stay inline.
 struct Paid {
     synth: Box<Synth>,
     tyre_tiles: NearbyTiles,
     world_tiles: NearbyTiles,
     traffic_inputs: Vec<crate::traffic_audio::Input>,
+    /// The native 1,024-row honk origin index (`fg::horns`), keyed by full
+    /// City id, rebuilt in place each accepted step.
+    honk_index: fg::horns::Index,
     charge: TemporaryCpu,
 }
 impl Paid {
     /// The whole permanent audio invoice: the shared synth (engine, crash,
-    /// weather and passing traffic graphs) plus the fixed `around` scratch of
-    /// the Source tyre (20 m) and ambience (150 m) queries and the passing
-    /// traffic input scratch (one entry per possible agent).
+    /// weather, passing traffic and toot graphs, all ten block channels) plus
+    /// the fixed `around` scratch of the Source tyre (20 m) and ambience
+    /// (150 m) queries, the passing traffic input scratch (one entry per
+    /// possible agent) and the honk origin index (one row per possible origin).
     fn invoice() -> Result<usize> {
         Synth::retained_bytes_bound()?
             .checked_add(NearbyTiles::retained_bytes_bound(TYRE_TILES)?)
             .and_then(|n| n.checked_add(NearbyTiles::retained_bytes_bound(world::TILES).ok()?))
             .and_then(|n| n.checked_add(crate::traffic_audio::scratch_bytes()))
+            .and_then(|n| n.checked_add(fg::horns::Index::bytes_bound()))
             .context("audio invoice overflow")
     }
     fn retained_bytes(&self) -> usize {
@@ -117,6 +124,7 @@ impl Paid {
             + self.tyre_tiles.retained_bytes()
             + self.world_tiles.retained_bytes()
             + self.traffic_bytes()
+            + self.honk_index.bytes()
     }
     fn traffic_bytes(&self) -> usize {
         self.traffic_inputs.capacity() * std::mem::size_of::<crate::traffic_audio::Input>()
@@ -154,6 +162,8 @@ pub struct Audio {
     weather_error: Option<&'static str>,
     /// Source passing traffic adapter (actual Traffic agents; counters only).
     traffic: crate::traffic_audio::State,
+    /// Source traffic horns/bells adapter (accepted steps; counters only).
+    horns: fg::horns::State,
     /// The page's output readiness (sop_app::sound_settings::Output).
     output: sop_app::sound_settings::Output,
 }
@@ -186,6 +196,7 @@ impl Default for Audio {
             weather_calls: 0,
             weather_error: None,
             traffic: crate::traffic_audio::State::default(),
+            horns: fg::horns::State::default(),
             output: sop_app::sound_settings::Output::AwaitingGesture,
         }
     }
@@ -285,6 +296,7 @@ impl Audio {
                 tyre_tiles: NearbyTiles::new(TYRE_TILES)?,
                 world_tiles: NearbyTiles::new(world::TILES)?,
                 traffic_inputs: crate::traffic_audio::scratch()?,
+                honk_index: fg::horns::Index::new(),
                 charge,
             };
             ensure!(
@@ -596,6 +608,35 @@ impl Audio {
             .map(|p| (&mut p.traffic_inputs, p.synth.traffic()));
         self.traffic.update(sources, listener, device)
     }
+    /// Source `Traffic.onHonk` -> `Sound.toot` for ONE accepted traffic step
+    /// (native order: right after the step, before the next replaces its
+    /// events): the step's ordered events, its exact pre-controller origins,
+    /// the stamp (City scene epoch, `step_sequence`) and the accepted pose's
+    /// listener. Consumed once, synth or not; a horn's two pitch draws come
+    /// from this audio stream only after its tail is reserved. Returns the
+    /// latest non-duplicate outcome for Settings > Sound.
+    pub(crate) fn honks(
+        &mut self,
+        step: EventStamp,
+        events: &[crate::native_traffic::Event],
+        origins: &[crate::native_traffic::HonkOrigin],
+        cycles: &[crate::native_traffic::CycleHonkOrigin],
+        listener: crate::traffic_audio::Listener,
+    ) -> Option<fg::horns::Outcome> {
+        let ear = fg::horns::Ear {
+            x: listener.x,
+            y: listener.y,
+            right: listener.right,
+        };
+        let random = &mut self.random;
+        let device = self
+            .synth
+            .as_mut()
+            .map(|p| (&mut p.honk_index, &mut *p.synth));
+        self.horns
+            .consume(step, events, origins, cycles, ear, device, || random.draw());
+        self.horns.outcome()
+    }
     pub fn ambience_targets(&self, out: &mut [f64; world::TARGET_WORDS]) {
         self.world.write_targets(out);
     }
@@ -708,11 +749,12 @@ impl Audio {
             "synth":self.synth.as_ref().map(|p|{let mut s=p.synth.status();
                 s["synth_retained_bytes"]=s["retained_bytes"].take();s["retained_bytes"]=p.retained_bytes().into();
                 s["tyre_query_bytes"]=p.tyre_tiles.retained_bytes().into();s["world_query_bytes"]=p.world_tiles.retained_bytes().into();
-                s["traffic_scratch_bytes"]=p.traffic_bytes().into();
+                s["traffic_scratch_bytes"]=p.traffic_bytes().into();s["honk_index_bytes"]=p.honk_index.bytes().into();
                 s["cpu_charge"]=p.charge.bytes().into();s["invoice"]=Paid::invoice().ok().into();s}),
             "weather":{"calls":self.weather_calls,"input_error":self.weather_error,"source":"progress.weather+shelter"},
             "world":self.world.status(),
             "traffic":self.traffic.status(self.synth.as_ref().map(Paid::traffic_bytes)),
+            "horns":self.horns.status(self.synth.as_ref().map(|p|p.honk_index.bytes())),
             "ledger":{"synth":self.synth.as_ref().map(|p|p.charge.bytes()),"density":self.world.density_bytes(),
                 "total":self.synth.as_ref().map_or(0,|p|p.charge.bytes())+self.world.density_bytes()},
             "output":format!("{:?}",self.output),
@@ -720,7 +762,7 @@ impl Audio {
             "tyre":{"surface":self.tyre.last().and_then(Result::ok),"error":self.tyre.last().and_then(Result::err).map(|e|format!("{e:?}")),
                 "refresh_in":self.tyre.refresh_in(),"revision":self.tyre.revision(),"queries":self.tyre_queries,
                 "tiles":self.synth.as_ref().map(|p|p.tyre_tiles.entries().len()),"source":"tile_street_receipts"},
-            "scope":"shared_source_doors_footfalls_engine_tyres_crashes_weather_city_ambience_passing_traffic"})
+            "scope":"shared_source_doors_footfalls_engine_tyres_crashes_weather_city_ambience_passing_traffic_horns_bells"})
     }
 }
 

@@ -586,6 +586,7 @@ impl NativeMotionBridge {
         ) -> Result<bool, NetworkError>,
         on_bus_refill:Option<&mut native_traffic::BusRefillFn<'_>>,
         on_retired:&mut dyn FnMut(sop_core::traffic::CityVehicle)->Result<(),NetworkError>,
+        mut before_life:impl FnMut(&native_traffic::CityLife,&mut dyn FnMut()->f64,&mut NativeMotion,&mut sop_core::traffic::Traffic,usize)->Result<bool,NetworkError>,
     ) -> Result<Option<native_traffic::Population>, Error> {
         if let Some(e) = self.fault {
             return Err(e);
@@ -593,6 +594,8 @@ impl NativeMotionBridge {
         if self.pending.is_some() || motion.frame_pending() {
             return Err(Error::Sequence);
         }
+        let motion=std::cell::RefCell::new(motion);
+        let mut before=|life:&native_traffic::CityLife,traffic:&mut sop_core::traffic::Traffic,random:&mut dyn FnMut()->f64,available:usize|before_life(life,random,&mut motion.borrow_mut(),traffic,available);
         let result = traffic
             .finish_population_polling(
                 population,
@@ -602,9 +605,10 @@ impl NativeMotionBridge {
                 random,
                 admission,
                 ready,
-                &mut |life, random| on_city_life(life, random, motion),
+                &mut |life, random| on_city_life(life, random, &mut motion.borrow_mut()),
                 on_bus_refill,
                 on_retired,
+                &mut Some(&mut before),
             )
             .map_err(Error::Traffic);
         self.latch(result)

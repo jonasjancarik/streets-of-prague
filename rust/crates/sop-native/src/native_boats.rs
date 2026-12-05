@@ -546,6 +546,10 @@ impl App {
                 return Ok(true);
             };
             let h = o.list[id.0].h;
+            // Source main.ts assigns the actual bank terrain/gz before sync.
+            // Normal sync still tracks from that height, not stale water support.
+            let floor = boats::Waters::terrain_at(&waters,bank[0],bank[1],false);
+            let support = bank_support(&self.game.walker_support,bank,floor,&world)?;
             o.leave();
             self.boats.attached = false;
             self.boats.needed = None;
@@ -554,8 +558,7 @@ impl App {
             self.game.walker.h = h;
             self.game.walker.vx = 0.;
             self.game.walker.vy = 0.;
-            self.game.walker_support.level = Some(0);
-            self.game.walker_support.track(&world, bank[0], bank[1]);
+            self.game.walker_support = support;
         } else {
             if self.game.walker.flight.is_some() || self.game.walker_support.level != Some(0) {
                 return Ok(false);
@@ -639,5 +642,35 @@ impl App {
             ));
         }
         status
+    }
+}
+
+// Seed the actual Source level/gz before the ordinary sync/track, retaining the
+// previous position so genuine nearby deck transitions remain unchanged.
+fn bank_support(current:&sop_core::support::Support,bank:[f64;2],floor:f64,world:&impl sop_core::play::Ground)->Result<sop_core::support::Support>{
+    ensure!([bank[0],bank[1],floor].into_iter().all(f64::is_finite),"actual boat bank terrain support");
+    let mut support=current.clone();
+    support.level=Some(0);support.height=Some(floor);support.track(world,bank[0],bank[1]);
+    Ok(support)
+}
+
+#[cfg(test)]
+mod bank_exit_tests{
+    use super::*;
+    struct BankUnderDeck(f64);
+    impl sop_core::play::Ground for BankUnderDeck{
+        fn height(&self,x:f64,_:f64)->f64{if x<0.5{6.}else{5.8}}
+        fn solid(&self,_:f64,_:f64)->bool{false}
+        fn has_levels(&self,_:f64,_:f64)->bool{true}
+        fn each_level(&self,_:f64,_:f64,visit:&mut dyn FnMut(i32,f64)){visit(1,self.0);}
+        fn level_height(&self,x:f64,y:f64,level:i32)->f64{if level==1{self.0}else{sop_core::play::Ground::height(self,x,y)}}
+    }
+    #[test]
+    fn source_boat_bank_exit_seeds_actual_terrain_before_deck_tracking(){
+        let world=BankUnderDeck(7.4);let mut current=sop_core::support::Support::default();current.place(&world,0.,0.,0);
+        let mut old=current.clone();old.level=Some(0);old.track(&world,1.,0.);assert_eq!(old.level,Some(1),"stale water height selected an unreachable deck");
+        let mut accepted=bank_support(&current,[1.,0.],5.8,&world).unwrap();assert_eq!(accepted.level,Some(0));assert_eq!(accepted.height,Some(5.8));assert_eq!(accepted.track(&world,1.,0.),0);
+        let nearby=bank_support(&current,[1.,0.],5.8,&BankUnderDeck(7.2)).unwrap();assert_eq!(nearby.level,Some(1),"genuine Source climb remains available");
+        assert_eq!(current.level,Some(0));assert_eq!(current.height,Some(6.));assert!(bank_support(&current,[1.,0.],f64::NAN,&world).is_err());assert!(bank_support(&current,[f64::NAN,0.],5.8,&world).is_err());
     }
 }

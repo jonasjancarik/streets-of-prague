@@ -33,10 +33,10 @@ export const scenario={
   profile:'r2',flags:['--rapier-r2','--traffic','--crowd','--cycles','--player-helicopters'],
   source_paths:['src/helicopter.ts','src/helipads.ts','public/helicopters.glb',
     'rust/crates/sop-core/src/helicopter.rs','rust/crates/sop-native/src/native_player_air_main.rs',
-    'rust/crates/sop-native/src/native_physics/player_air.rs','scripts/rust-player-helicopter-smoke.mjs'],
+    'rust/crates/sop-physics/src/engine/player_air.rs','rust/crates/sop-native/src/native_player_air_flight.rs','rust/crates/sop-core/src/flight.rs','src/people.ts','scripts/rust-player-helicopter-smoke.mjs'],
   check:guard,validate:guard,
   async observe(context){
-    const {call,step,shot,mark,ready,data,index,walkTo,recordWalkRoute,saved,menuReload}=context;
+    const {call,step,shot,mark,ready,data,index,walkTo,recordWalkRoute,saved,menuReload,bailout=false}=context;
     let s=await call({op:'status'});guard(s);
     const pad=proj4('EPSG:4326',projection(index),padGeo);
     const home=pad.map((v,i)=>Math.floor((v+index.origin[i])/index.tile));
@@ -74,18 +74,46 @@ export const scenario={
     await call({op:'gpu_destroy'});s=await ready('player-air-paused-recovery');
     assert.equal(s.graphics.generation,generation+1);assert.deepEqual({state:s.player_air.active,game:s.game,clock:s.progress.clock,steps:s.physics.scene.steps},held);
     await call({op:'pause',value:false});
-    for(let n=0;n<900&&!s.player_air.active.state.resting;n++)s=await step({run:true},1);
-    assert(s.player_air.active.state.resting&&!s.player_air.active.state.wrecked,'ordinary descent did not land');
-    s=await call({op:'interact'});assert.equal(s.player_air.active,null);assert(s.game.walker.flight===null);
-    await shot('player-air-landed-exit-eye','eye');s=await saved('hand:1');await menuReload('hand:1');
+    let departure;
+    if(bailout){
+      // Ordinary Source climb supplies room to open the existing canopy. No
+      // aircraft/Walker placement, timer edit or synthetic landing is used.
+      for(let n=0;n<600&&s.player_air.active.state.z<initial.z+16;n++)s=await step({handbrake:true},1);
+      assert(s.player_air.active.state.z>=initial.z+16&&s.canopy_ready,'actual bailout height/canopy unavailable');
+      for(let n=0;n<120&&s.player_air.active;n++){s=await call({op:'interact'});if(s.player_air.active)s=await step({},1);}
+      assert.equal(s.player_air.active,null,'ordinary airborne E did not release the aircraft');
+      const jump=s.game.walker.flight;assert(jump?.helicopter&&!jump.open,'E must use the real Source helicopter bailout');
+      assert.equal(jump.from_x,hidden.x);assert.equal(jump.from_y,hidden.y);
+      assert(s.player_air.entries.some(e=>e.key.epoch===key.epoch&&e.key.serial===key.serial),'bailout replaced the actual aircraft owner');
+      s=await step({jump:true},1);assert(s.game.walker.flight?.open&&s.game.walker.flight_pose.canopy_visible,'ordinary Space did not open the Source canopy');
+      await shot('player-air-bailout-canopy-third','third');await shot('player-air-bailout-canopy-top','overhead');s=await call({op:'status'});
+      assert(s.game.walker.flight?.open&&!s.player_air.active,'Source bailout ended before its save observation');
+      // Source settled() forbids saves aboard a Chopper, but permits the real
+      // visible Walker after bailout. Its existing schema stores Foot geography.
+      s=await saved('hand:1');const savedFlight={point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock};
+      for(let n=0;n<1800&&s.game.walker.flight;n+=6)s=await step({throttle:-1},6);
+      assert(!s.game.walker.flight&&!s.game.walker.flight_pose.canopy_visible&&!s.game.driving,'ordinary canopy flare did not return to standing');
+      assert(s.progress.health>0,'actual bailout landing was fatal');
+      const landed={point:[s.game.walker.x,s.game.walker.y],support:s.game.walker_support,health:s.progress.health};
+      await shot('player-air-bailout-landed-eye','eye');s=await menuReload('player-air-bailout-source-menu');
+      assert(!s.player_air.active&&!s.game.walker.flight&&!s.game.driving,'Source Foot reload retained an aircraft/parachute association');
+      departure={bailout:true,canopy:true,saved_while_flight:savedFlight,landed,boarding_fallback:[jump.from_x,jump.from_y]};
+    }else{
+      for(let n=0;n<900&&!s.player_air.active.state.resting;n++)s=await step({run:true},1);
+      assert(s.player_air.active.state.resting&&!s.player_air.active.state.wrecked,'ordinary descent did not land');
+      s=await call({op:'interact'});assert.equal(s.player_air.active,null);assert(s.game.walker.flight===null);
+      await shot('player-air-landed-exit-eye','eye');s=await saved('hand:1');s=await menuReload('player-air-landed-source-menu');
+      departure={landed_exit:true};
+    }
     mark('player-air-lifecycle-complete',s);
     return {ordinary_controls:true,pad:{name:'Zítkovy sady',point:pad,home,walking_edge:way.id},walking,key,
-      initial,flying:flying.player_air.active,source_save_forbidden_aboard:true,paused_gpu_recovery:true,landed_exit:true};
+      initial,flying:flying.player_air.active,source_save_forbidden_aboard:true,paused_gpu_recovery:true,...departure};
   },
 };
 export async function main(argv){
   const near=argv.find(a=>a.startsWith('--near-traffic-cache='));
   assert(near,'--near-traffic-cache=FILE required for real player-air crowd/cycle consumers');
-  return ownedMain(argv.filter(a=>a!==near),{...scenario,flags:[...scenario.flags,'--near-traffic-cache',resolve(near.slice('--near-traffic-cache='.length))]});
+  const bailout=argv.includes('--bailout');
+  return ownedMain(argv.filter(a=>a!==near&&a!=='--bailout'),{...scenario,observe:context=>scenario.observe({...context,bailout}),flags:[...scenario.flags,'--near-traffic-cache',resolve(near.slice('--near-traffic-cache='.length))]});
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)await main(process.argv.slice(2));

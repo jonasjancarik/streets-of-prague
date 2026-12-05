@@ -105,6 +105,7 @@ impl App {
         let trams =
             self.construct_tram_candidate(self.scene_epoch, &self.progress.clock, &mut random)?;
         let stock = self.startup_stock.as_mut().unwrap();
+        self.parking.initialize_departures(self.scene_epoch,&mut random)?;
         let mut player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch),target),&mut game,&world,&mut random)?;
         let starter = prepare_starter(stock, &stream.navigation, &ids, &world, &mut random)?;
         let mut motion = None;

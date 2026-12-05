@@ -18,7 +18,7 @@ The existing worker permit is the sole cold owner. Bounds precede normalization,
 
 The existing World filter `actual_ujezd_osm_no_ipr_shell_roofs_and_single_physical_authority` exercises actual fetch_shell/build_r1, those counts, same physical geometry with/without materials, roof readiness/empty point, foreign-map rejection and unchanged clear island footway. Root executes that full target; lane checks compile production and affected declarations only.
 
-`scripts/rust-building-shell-smoke.mjs --osm --binary=<candidate>` walks the actual Detsky ostrov edge12873356331>13162196675>0 from[165.98,-492.37] to[167.54,-502.25], captures third/eye/overhead and paused GPU recovery. Existing capture.facades and status.facades carry source_osm, source_roofs, source_shell_digest and the actual page owner. The route retains normal controls/collision/camera guards. No new save schema is needed: ordinary area/geography remain Source-owned. Root serializes device qualification; no visual, performance or all-city resource acceptance is inferred from lane metadata.
+`scripts/rust-building-shell-smoke.mjs --osm --binary=<candidate>` uses the reached shore service-way for third/eye/overhead and paused GPU recovery. The original island approach remains separately failed as described below. Existing capture.facades and status.facades carry source_osm, source_roofs, source_shell_digest and the actual page owner. The route retains normal controls/collision/camera guards. No new save schema is needed: ordinary area/geography remain Source-owned. Root serializes device qualification; no visual, performance or all-city resource acceptance is inferred from lane metadata.
 
 ## Return checks
 
@@ -33,3 +33,20 @@ local-ground +8m inequality was invalid. The same existing actual-data test
 now checks the real minimum-base/Float32-height rule, alongside complete roof
 readiness, genuine empty space, blocked footprint and unchanged physical
 capture. No roof, terrain, material, collision or Source input changed.
+
+The failed island approach `1796482730365-26856` is an original Source-data
+conflict, not an accepted bridge crossing. Bridge edge
+`288418407>12770927529>0` ends at `[166.33,-520.3]`; both endpoints of the next
+ordinary edge `288418423>12770927529>0` lie inside the ground-level footprint
+of `way/381228759`. Tile3_0 has no passages. Source `tileWorker.ts::tileGrid`
+stamps that house solid; `TileWorld.cellAt` opens the actual deck above it
+and refuses the house beyond the deck mask. Native preserves those rules.
+The existing Source producer check now records this exact input/provenance:
+terrain at the bridge node/captured walker/next node is
+`12.5/12.5/12.493251157m`, while unmasked deck height is
+`12.549003409/12.550000191/NaN`. There is no height gap warranting a support
+or geometry change. The original tile SHA remains
+`343087eaf960930bf9eeb9fd43d4fa98bf45aab6b607f7930c764ae664fb6022`.
+The observer now persists its existing bounded `courier_walk` summary so
+future refusals retain the genuine waypoint and last control. No alternate
+connector, collision exemption, new World build or device rerun was added.

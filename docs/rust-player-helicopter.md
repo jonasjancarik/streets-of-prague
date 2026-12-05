@@ -46,3 +46,45 @@ climb/turn/hover/descent, exit, F5/menu/fresh load and paused GPU recovery. Over
 third-person and pedestrian-eye captures remain to be reviewed. Airborne bailout,
 water, explosions and actual car-shunt gameplay are implemented but retain explicit
 device qualification gaps.
+
+## Bailout and Source Foot-save continuation
+
+The sole historical helicopter receipt1796404284409-21752 exited at CLI parsing
+with missing crowd/cycle prerequisites; it contains no flight/runtime evidence.
+The existing runner now forwards those dependencies and authenticates the current
+shared Physics player_air.rs path instead of its removed Native location.
+
+A genuine splash-fallback mismatch is corrected in the actual retained Native
+flight phase. Source people.ts searches nearestWalkable200 with dry.at requiring
+loaded dry terrain and cellAt(x,y,0,terrainAt(x,y))==0. It accepts the search
+result only if that SAME predicate remains clear; an exhausted search returns its
+input and can therefore return a blocked dry point. Native formerly used base
+cells during search and accepted the terminal point merely because it was dry.
+One private predicate now handles both samples and terminal acceptance. Wet,
+blocked, unloaded or nonfinite terrain preserves the genuine boarding point/deck
+fallback. The chosen bank stays in the same held Frame; no repeated search,
+clock/RNG draw, synthetic shore, body, solver or allocation is added.
+
+The focused Native semantic filter is
+`exhausted_aircraft_bank_search_requires_source_dry_cell_before_replacing_boarding_fallback`.
+Its synthetic provider distinguishes a dry-but-blocked Source cell from a clear
+base raster, and covers wet/unknown/unready/nonfinite refusal. Actual-world
+splash gameplay remains a device acceptance gap; the test does not claim it.
+
+For the existing ordinary pad scenario, add `--bailout` to
+`node scripts/rust-player-helicopter-smoke.mjs --binary=FROZEN --near-traffic-cache=FILE`.
+It uses the same authored Zítkovy sady pad, real walking, boarding, spin-up,
+flight and paused recovery. Normal Space climbs to leave room for ordinary E
+bailout, then Space deploys the existing canopy and ordinary flare lands the
+same Walker. The observer retains the real boarding fallback, shows canopy
+TPV/top and landed Eye, and saves while the visible Walker is under canopy.
+Source settled() forbids saves aboard a Chopper but allows them after bailout;
+the unchanged save document is Foot geography with no aircraft/parachute schema.
+Existing menu and fresh-process reconstruction must remove the transient flight
+association. The default landed-exit mode remains available. No NPC/aircraft
+placement, timer edit or altered outcome is used.
+
+Rust and JS parser checks and all current observer Source-path checks pass without
+launching a game. Current Native declarations, the focused semantic test and
+ordinary bailout/land/save/menu/fresh acceptance remain with Root's combined
+batch. State/Frame layouts, retained records and CPU/GPU loans are unchanged.
