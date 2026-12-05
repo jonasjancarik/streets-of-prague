@@ -1,15 +1,21 @@
 // Actual ordinary shared-Core route, not a second movement implementation.
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
+import {pursuit} from './rust-driving-controls.mjs';
 export async function observeSourceWorld(page,out,record){
  const first=await page.evaluate(()=>__rust.status());
  assert.equal(first.streaming?.profile,'source_ground_streaming');
  assert(first.game.driving,'Source boundary route starts after genuine E boarding');
  const until=Date.now()+90000;
  let state=first,calls=0;
+ const start=[first.game.car.x,first.game.car.y],points=[[start[0],-35]];
  while(state.game.car.y<=-45){
-  assert(Date.now()<until&&calls++<240&&state.fixed_steps-first.fixed_steps<2400,'bounded ordinary Source north route did not cross the real tile boundary');
-  state=await page.evaluate(()=>__rust.step(30,{throttle:.4}));
+  const bounded=Date.now()<until&&calls++<240&&state.fixed_steps-first.fixed_steps<2400;
+  if(!bounded)record('source-north-route-bound',state);
+  assert(bounded,'bounded ordinary Source north route did not cross the real tile boundary');
+  const driven=pursuit(state,0,start,points,{cruise:5,turnSpeed:3});
+  assert(!driven.reached,'north target completed before the real boundary');
+  state=await page.evaluate(input=>__rust.step(30,input),driven.input);
   assert.equal(state.streaming.counts.failed,0,JSON.stringify(state.streaming));
   await page.waitForTimeout(1); // Actual fetch/build completions can publish.
  }
