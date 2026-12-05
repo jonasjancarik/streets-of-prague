@@ -111,6 +111,7 @@ impl City {
         night: bool,
         weather: sop_render::formed_sedan::Weather,
         r: &mut Renderer,
+        umbrella:Option<crate::umbrellas::Input<'_>>,
     ) -> Result<bool> {
         ensure!(
             !self.held && self.pending.is_none(),
@@ -234,7 +235,8 @@ impl City {
             world,
             &mut self.contacts,
         )?;
-        view.update_with_people_and_areas(
+        let umbrella_rig=umbrella.as_ref().map(|u|u.rig(&self.crowd,view)).transpose()?.flatten();
+        view.update_with_people_areas_and_umbrella(
             &mvp.avatar,
             self.bridge
                 .merged_cycle_poses(&self.runtime.traffic)
@@ -253,6 +255,7 @@ impl City {
             self.contacts.bags(),
             dt,
             &mut |id, at, lamps| pictures.areas.pack(id.encoded(), at, lamps, world),
+            umbrella_rig,
         )?;
         {
             let mut roles = view.instances().peekable();

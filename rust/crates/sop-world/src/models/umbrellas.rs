@@ -28,6 +28,10 @@ pub fn up(serial: u64, rain: f64) -> Result<bool> {
     );
     Ok(chance(serial, 1) < 0.6 && rain > 0.2 + 0.35 * chance(serial, 2))
 }
+/// Exact Source walking states, serial/rain and published-cover policy.
+pub fn eligible(state:sop_core::crowd::State,serial:u64,rain:f64,street:bool,sheltered:impl FnOnce()->bool)->Result<bool>{
+    Ok(matches!(state,sop_core::crowd::State::Walk|sop_core::crowd::State::Rejoin|sop_core::crowd::State::Hold)&&up(serial,rain)?&&(!street||!sheltered()))
+}
 pub fn colour(serial: u64) -> [f32; 4] {
     let hex = PALETTE[(chance(serial, 6) * 18.).floor() as usize];
     let c = |shift: u32| {

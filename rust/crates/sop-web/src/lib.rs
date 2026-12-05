@@ -90,6 +90,11 @@ mod minimap;
 mod cockpit;
 #[cfg(target_arch = "wasm32")]
 mod car_environment;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_umbrella_picture.rs"]
+mod umbrella_picture;
+#[cfg(target_arch="wasm32")]
+mod umbrellas;
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use anyhow::{Result, anyhow, ensure};

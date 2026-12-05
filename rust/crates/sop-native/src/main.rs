@@ -161,6 +161,7 @@ mod native_motion_bridge;
 mod native_near_traffic;
 mod native_pause_menu;
 mod native_weather;
+mod native_umbrella_picture;
 mod native_umbrellas;
 mod native_spray;
 mod native_light_fx;
