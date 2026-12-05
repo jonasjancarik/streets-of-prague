@@ -533,7 +533,7 @@ impl Renderer {
     async fn prepare_source_post_dependencies(&self,samples:u32,ambient:bool,motion_blur:bool)->Result<ReadyPost>{
         let limits=self.device.limits();
         ensure!(limits.max_sampled_textures_per_shader_stage>=5&&limits.max_samplers_per_shader_stage>=1
-            &&limits.max_uniform_buffers_per_shader_stage>=2&&limits.max_uniform_buffer_binding_size>=UNIFORM_BYTES as u32,
+            &&limits.max_uniform_buffers_per_shader_stage>=2&&limits.max_uniform_buffer_binding_size>=UNIFORM_BYTES,
             "Source post hardware limits");
         let d = &self.device;
         if let Some(scene) = &self.source_scene {
