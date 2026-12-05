@@ -101,10 +101,12 @@ struct Source<'a> {
     sides: Option<crate::steps::Sides<'a>>,
     cancel: &'a dyn Fn() -> bool,
     street: bool,
+    level:Option<usize>,
 }
 impl Source<'_> {
     fn height(&self, x: f64, y: f64, s: Side) -> Result<f64> {
         ensure!(!(self.cancel)(), "sports cancelled");
+        if let Some(level)=self.level{let h=self.world.declared_level_sample(level,x,y).context("paint declared level absent")?+if self.world.tiles[0].metadata.structures[level].kind==crate::levels::Kind::Tunnel{0.05}else{0.};ensure!(h.is_finite(),"paint actual level height unavailable");return Ok(h);}
         let h = self.world.tram_ground(
             x,
             y,
@@ -125,8 +127,8 @@ impl g::BendSource for Source<'_> {
     fn heights(&mut self, x: f64, y: f64, s: Side) -> Result<[f64; 3]> {
         Ok([
             self.height(x, y, s)?,
-            self.world.tram_depth(x, y, true),
-            self.world.tram_depth(x, y, false),
+            if self.level.is_some(){0.}else{self.world.tram_depth(x, y, true)},
+            if self.level.is_some(){0.}else{self.world.tram_depth(x, y, false)},
         ])
     }
 }
@@ -147,7 +149,7 @@ impl g::DrapeSource for Source<'_> {
         Source::height(self, x, y, s)
     }
     fn depth(&mut self, x: f64, y: f64) -> Result<f64> {
-        Ok(self.world.tram_depth(x, y, self.street))
+        Ok(if self.level.is_some(){0.}else{self.world.tram_depth(x, y, self.street)})
     }
 }
 fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Result<T> {
@@ -213,6 +215,7 @@ pub(crate) fn prepare(
             work_limit: WORK,
             hold: Some((lines, WIDTH)),
             street: false,
+            level:None,
             family: MaterialFamily::CourtPaint,
             role: crate::render_roles::Role::GroundCourtPaint,
         },
@@ -229,6 +232,7 @@ pub(crate) struct Layer<'a> {
     pub work_limit: u64,
     pub hold: Option<(&'a [Vec<[f64; 2]>], f64)>,
     pub street: bool,
+    pub level:Option<usize>,
     pub family: MaterialFamily,
     pub role: crate::render_roles::Role,
 }
@@ -245,6 +249,7 @@ pub(crate) fn finish(
         work_limit,
         hold: lines,
         street,
+        level,
         family,
         role,
     } = layer;
@@ -275,11 +280,12 @@ pub(crate) fn finish(
         sides: crate::steps::Sides::new(
             world
                 .water_has_labels()
-                .then(|| d.terraces.as_deref().unwrap_or(&[])),
+                .then(|| d.terraces.as_deref().unwrap_or(&[])).filter(|_|level.is_none()),
             d.areas.get("water").map_or(&[], Vec::as_slice),
         ),
         cancel,
         street,
+        level,
     };
     let p = kernel(g::prepare_refined(
         mesh,

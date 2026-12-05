@@ -116,6 +116,8 @@ impl DecodedSource {
     pub fn points(&self) -> &[super::Point] {
         &self.points
     }
+    /// Transfer only the original ordered turn rows; all other decoded owners drop.
+    pub(crate) fn into_paint_turns(self) -> Vec<JunctionTurns> { self.turns }
     pub fn turns(&self) -> &[JunctionTurns] {
         &self.turns
     }

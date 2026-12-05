@@ -84,7 +84,7 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    pipeline: [wgpu::RenderPipeline; 16],
+    pipeline: [wgpu::RenderPipeline; 22],
     pub(crate) bind: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
@@ -120,7 +120,10 @@ impl Ready {
         pass.set_pipeline(
             &self.pipeline[usize::from(double)
                 + match family {
-                    sop_world::MaterialFamily::GraniteTread =>14,
+                    sop_world::MaterialFamily::GraniteTread=>20,
+                    sop_world::MaterialFamily::LanePaint=>14,
+                    sop_world::MaterialFamily::ParkingPaint=>16,
+                    sop_world::MaterialFamily::ArrowPaint=>18,
                     sop_world::MaterialFamily::ZebraPaint => 8,
                     sop_world::MaterialFamily::TactileStuds => 10,
                     sop_world::MaterialFamily::TactileRibs => 12,
@@ -322,9 +325,9 @@ impl crate::Renderer {
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         let court_attrs=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
-        let pipeline = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,14,15].map(|i| {
+        let pipeline = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,20,21].map(|i| {
             let double = i % 2 == 1;
-            let tread=i>=14;let court=i>=6&&!tread;
+            let tread=i>=20;let court=i>=6&&!tread;
             let area = i == 2 || i == 3 || court;
             let sheltered = i == 4 || i == 5;
             self.device
@@ -333,7 +336,7 @@ impl crate::Renderer {
                     layout: Some(&pl),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some(if tread{"vs_granite_tread"}else if i>=10{"vs_tactile"}else if i>=8{"vs_zebra"}else if court{"vs_court"}else{"vs_main"}),
+                        entry_point: Some(if tread{"vs_granite_tread"}else if i>=18{"vs_arrow"}else if i>=16{"vs_parking_paint"}else if i>=14{"vs_lane_paint"}else if i>=10{"vs_tactile"}else if i>=8{"vs_zebra"}else if court{"vs_court"}else{"vs_main"}),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: 44,
@@ -343,7 +346,7 @@ impl crate::Renderer {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some(if tread{"fs_granite_tread"}else if i>=12{"fs_tactile_ribs"}else if i>=10{"fs_tactile_studs"}else if court {"fs_court"}else if sheltered {
+                        entry_point: Some(if tread{"fs_granite_tread"}else if i>=14{"fs_court"}else if i>=12{"fs_tactile_ribs"}else if i>=10{"fs_tactile_studs"}else if court {"fs_court"}else if sheltered {
                             if double {
                                 "fs_asphalt_sheltered_double"
                             } else {
