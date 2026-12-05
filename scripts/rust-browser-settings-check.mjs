@@ -5,6 +5,7 @@
 // and explicit gates. No world edits; not a device/XR receipt.
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
+import {bloomBytes} from './rust-post-check.mjs';
 const STORED=['playerView','motionBlur','minimap','crashSlowMo','firstPersonOptions','graphics','graphicsCustom','reflections','water'];
 const LEVEL={auto:'Auto (high)',ultra:'Ultra',high:'High',medium:'Medium',low:'Low',lowest:'Lowest',custom:'Custom'};
 const WET={none:'No reflections',lights:'Lights reflect',mirror:'Full mirror (demanding)'};
@@ -20,7 +21,8 @@ export async function observeSettings(page,out,record){
  const minimap=st.minimap.supported;
  assert.equal(minimap,!!st.streaming&&st.minimap.capable,'minimap row must follow the actual streamed streets and renderer capability');
  assert(!s.open,'Settings open during play');assert.equal(s.handling,'physical');
- assert.deepEqual(s.supports,{first_person:true,motion_blur:false,minimap,glow:false,ambient:false,reflections:false},'browser claims an owner it lacks');
+ const glow=!!st.post?.ready&&!st.post.fixed;
+ assert.deepEqual(s.supports,{roof_quality:false,canopy:false,light_fx:false,first_person:true,motion_blur:false,minimap,glow,ambient:false,reflections:false,water:false,shadows:false,materials:false,street_detail:false},'browser claims an owner it lacks');
  if(minimap){
   // Source minimap.update with minimapOn(): drawn from the actual streamed streets.
   st=await page.evaluate(()=>__rust.step(30));
@@ -79,8 +81,8 @@ export async function observeSettings(page,out,record){
  await page.locator('#settings-row-0').click();s=await settings();assert(s.items.rows[0].selected);assert.equal(s.view,'third');
  await page.locator('#settings-row-0').click();s=await settings();assert.equal(s.view,'overhead');
  await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');s=await settings();assert.equal(s.view,'third');
- // Graphics page: the browser draws no post chain or reflections yet, so
- // every Source graphics row shows its stored value as a gate; nothing written.
+ // Graphics page: only genuine prepared Source glow is editable here.
+ // Every other missing owner retains its stored value and explicit gate.
  await page.keyboard.press('ArrowDown');await page.keyboard.press('ArrowDown');s=await settings();
  assert.equal(s.selected,'Graphics');
  await page.keyboard.press('Enter');s=await settings();
@@ -88,19 +90,33 @@ export async function observeSettings(page,out,record){
  assert.equal(await page.locator('#settings-rows [role=option]').count(),6);
  assert.deepEqual(s.items.rows.map(r=>r.row),['Quality','Glow','Ambient','WetStreets','Water','MotionBlur']);
  for(let i=0;i<6;i++){
-  s=await settings();const row=s.items.rows[i];assert(row.selected&&!row.editable,`${row.row} is editable without an owner`);
+  s=await settings();const row=s.items.rows[i];
+  if(row.row==='Glow'&&glow){
+   assert(row.selected&&row.editable);const original=row.value==='On',held=(await status()).game,clock=(await status()).progress.clock;
+   for(const wanted of [!original,original]){
+    await page.keyboard.press('Enter');s=await settings();assert.equal(s.graphics.glow,wanted);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('graphics')),'custom');
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('graphicsCustom')).post),wanted);
+    await page.waitForFunction(on=>{const s=__rust.status(),d=s.source_materials.draws;return s.post.ready&&s.post.glow===on&&d?.post_output===Number(on)&&d.post_passes===(on?12:0);},wanted,{timeout:15000});
+    const drawn=await status();assert.deepEqual(drawn.game,held);assert.equal(drawn.progress.clock,clock);
+    assert.equal(drawn.source_materials.draws.post_motion_blur,0);assert.equal(drawn.source_materials.draws.post_ambient,0);
+    await page.screenshot({path:join(out,'settings-source-glow-'+(wanted?'on':'off')+'.png')});
+   }
+   await page.keyboard.press('ArrowDown');continue;
+  }
+  assert(row.selected&&!row.editable,`${row.row} is editable without an owner`);
   for(const key of ['ArrowLeft','ArrowRight','Enter'])await page.keyboard.press(key);
   s=await settings();
-  assert.equal(s.items.message,row.row==='Quality'?'GRAPHICS LEVELS ARE NOT IN THIS GAME YET':'NOT AVAILABLE IN THIS GAME YET');
+  assert.equal(s.items.message,row.row==='Quality'?(s.graphics.choice==='custom'?'SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET':'GRAPHICS LEVELS ARE NOT IN THIS GAME YET'):'NOT AVAILABLE IN THIS GAME YET');
   await page.keyboard.press('ArrowDown');
  }
  s=await settings();
- assert.equal(s.items.rows[0].value,LEVEL[before.graphics]??LEVEL.auto);
+ assert.equal(s.items.rows[0].value,glow?LEVEL.custom:LEVEL[before.graphics]??LEVEL.auto);
  assert.equal(s.items.rows[3].value,WET[before.reflections]??WET.lights,'stored reflections not shown');
  assert.equal(s.items.rows[5].value,before.motionBlur==='off'?'Off':'On','stored motion blur not shown');
  await page.screenshot({path:join(out,'settings-graphics-gates.png')});
  const untouched=await stored();
- for(const k of STORED.filter(k=>!['playerView','firstPersonOptions','minimap'].includes(k)))assert.equal(untouched[k],before[k],`graphics gate wrote ${k}`);
+ for(const k of STORED.filter(k=>!['playerView','firstPersonOptions','minimap',...(glow?['graphics','graphicsCustom']:[])].includes(k)))assert.equal(untouched[k],before[k],`graphics gate wrote ${k}`);
  // Escape goes back: Graphics -> Settings (on the Graphics row) -> play.
  await page.keyboard.press('Escape');s=await settings();
  assert(s.open&&s.items.page==='Main'&&s.selected==='Graphics','Escape did not go back to the Settings rows');
@@ -117,8 +133,8 @@ export async function observeSettings(page,out,record){
  const applied=await firstPersonApplied(page,out,record);
  const kept=await reloadAndRecover(page,out,record,minimap,fp.values);
  await restoreFirstPerson(page,settings,fpStored);
- return {passed:true,stored_view:await page.evaluate(()=>localStorage.getItem('playerView')),lang:s.lang,first_person:{page:fp.receipt,applied,kept},minimap:map,
-  scope:'Real browser keyboard/pointer/select Settings through shared Rust rows: Escape pause/open/back/close, Camera view with Source playerView, First-person controls with Source firstPersonOptions applied to the on-foot eye lens and look, Minimap with Source minimap drawn from streamed streets (where supported), reload and device recovery; gated rows unchanged. Controller/screen reader/physical touch/device acceptance remain unqualified here.'};
+ return {passed:true,source_glow:glow,stored_view:await page.evaluate(()=>localStorage.getItem('playerView')),lang:s.lang,first_person:{page:fp.receipt,applied,kept},minimap:map,
+  scope:'Real browser keyboard/pointer/select Settings through shared Rust rows: Escape pause/open/back/close, Camera view with Source playerView, First-person controls with Source firstPersonOptions applied to the on-foot eye lens and look, Minimap with Source minimap drawn from streamed streets (where supported), reload and device recovery; genuine prepared Source glow on/off and Source preference, other gated rows unchanged. Controller/screen reader/physical touch/device acceptance remain unqualified here.'};
 }
 // Settings > First-person controls: keyboard rows, slider and select.
 async function firstPersonPage(page,out,settings,status,fpStored,held){
@@ -220,6 +236,8 @@ async function reloadAndRecover(page,out,record,minimap,values){
  assert.deepEqual({fov:st.settings.first_person.fov,sensitivity:st.settings.first_person.sensitivity,motion:st.settings.first_person.motion},{fov:values.fov,sensitivity:values.sensitivity,motion:values.motion});
  assert.equal(st.camera.fov,values.fov,'stored Field of view not applied after reload');
  if(minimap){st=await page.evaluate(()=>__rust.step(30));assert(st.minimap.enabled&&st.minimap.picture.render.visible,'stored minimap not drawn after reload');}
+ const post=st.post?.ready?{glow:st.post.glow,target:st.post.target_texture_bytes,custom:await page.evaluate(()=>localStorage.getItem('graphicsCustom'))}:null;
+ if(post){assert.equal(post.target,bloomBytes(st.width,st.height));assert.equal(st.post.renderer.motion_blur,false);assert.equal(st.post.renderer.ambient,null);}
  const backend=st.backend,generation=st.graphics.generation;
  await page.evaluate(()=>__rust.pause(true));
  await page.evaluate(()=>__rust.destroyDevice());
@@ -228,10 +246,13 @@ async function reloadAndRecover(page,out,record,minimap,values){
  st=record('settings-recovered',await page.evaluate(()=>__rust.step(1)));
  assert(st.graphics.ready&&st.graphics.generation===generation+1);
  assert.equal(st.camera.fov,values.fov,'Field of view lost on device recovery');
+ if(post){assert(st.post.ready);assert.equal(st.post.glow,post.glow);assert.equal(st.post.target_texture_bytes,post.target);
+  assert.equal(st.source_materials.draws.post_output,Number(post.glow));assert.equal(st.source_materials.draws.post_passes,post.glow?12:0);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('graphicsCustom')),post.custom,'Source glow preference changed during GPU recovery');}
  if(minimap){const p=st.minimap.picture;assert(p.render.visible&&p.render.segments===p.state.segments&&p.render.rebuilds>=1,'minimap masks not rebuilt from the retained picture');}
  await page.screenshot({path:join(out,'settings-recovered.png')});
  await page.evaluate(()=>{__rust.pause(false);__rust.view('third');__rust.step(1);});
- return {reload_fov:values.fov,recovered_generation:st.graphics.generation,minimap_redrawn:minimap};
+ return {reload_fov:values.fov,recovered_generation:st.graphics.generation,minimap_redrawn:minimap,source_glow:post};
 }
 // Leave Source defaults for later observers, through the same ordinary page.
 async function restoreFirstPerson(page,settings,fpStored){

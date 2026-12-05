@@ -389,14 +389,21 @@ mod tests {
             crate::precipitation::seed_shader(true).unwrap(),
             avatar::shader(crate::city_avatars::shader(Some(profile)).unwrap(),Mode::UintTexture).unwrap(),
         ];
-        for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow", "M013"].into_iter().zip(sources) {
+        for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow", "M013"].into_iter().zip(sources).chain([
+            ("post glow high",crate::source_post::module_source(crate::source_post::Module::HighGlow,1,crate::grade::WGSL).unwrap()),
+            ("post glow output",crate::source_post::module_source(crate::source_post::Module::OutputGlow,1,crate::grade::WGSL).unwrap()),
+            ("post blur",crate::source_post::module_source(crate::source_post::Module::Blur,1,crate::grade::WGSL).unwrap()),
+            ("post composite",crate::source_post::module_source(crate::source_post::Module::Composite,1,crate::grade::WGSL).unwrap()),
+        ]) {
             let source = crate::portable_depth::posed(source.into()).into_owned();
             if family=="M013"{
                 assert!(source.contains("city_top.w+city_bottom.w"),"Source dye-presence guard must read both original words");
                 assert!(source.contains("dyed(diffuse.rgb,in.uv,city_top,city_bottom)"),"Source dye calculation must receive those same words");
             }
             assert!(!source.contains("var<storage"));
-            if !matches!(family,"mist sheets"|"rain snow") { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }
+            let pose = !matches!(family,"mist sheets"|"rain snow")&&!family.starts_with("post ");
+            if pose { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }
+            if family.starts_with("post "){assert!(!source.contains("texture_depth"),"{family}: no unrequested motion/AO dependency");}
             assert!(!source.contains("textureLoad(lamp_close"),"{family}: posed depth load must lower");
             let module = naga::front::wgsl::parse_str(&source)
                 .unwrap_or_else(|e| panic!("{family}: {}", e.emit_to_string(&source)));
@@ -443,7 +450,7 @@ mod tests {
                     };
                     mappings.insert((binding(mapping.texture), mapping.sampler.map(binding)));
                 }
-                if entry.stage == naga::ShaderStage::Vertex && !matches!(family,"mist sheets"|"rain snow") {
+                if entry.stage == naga::ShaderStage::Vertex && pose {
                     assert!(output.contains("texelFetch"));
                     assert!(output.contains("uintBitsToFloat"));
                 }
