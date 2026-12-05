@@ -57,7 +57,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
                 &mut random,
             )
             .unwrap();
-            let car = Car::from_profile(
+            let car = sop_core::driving::Car::from_profile(
                 profile,
                 p.x + p.ang.sin() * 1.5,
                 p.y - p.ang.cos() * 1.5,
