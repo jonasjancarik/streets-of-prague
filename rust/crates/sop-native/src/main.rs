@@ -6,6 +6,7 @@ mod native_post_main;
 mod native_mirror_main;
 mod native_river_mirror_main;
 /// Source car environment atlas inputs (kinds of area, per-picture frame).
+mod native_car_environment;
 mod native_car_environment_main;
 mod assets;
 mod audio;

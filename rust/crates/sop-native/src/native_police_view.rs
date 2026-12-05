@@ -77,14 +77,14 @@ impl View {
         transform: Transform,
         occupied: bool,
         night: bool,
-        areas: &mut crate::native_car_environment_main::CarAreas,
+        areas: &mut crate::native_car_environment::CarAreas,
         ground: &impl Ground,
     ) -> Result<()> {
         let Some(key)=v.police_body_key()else{return Ok(())};
         self.car_parts(assets,v.id(),&v.car,key,transform,occupied,night,false,false,areas,ground)
     }
     #[allow(clippy::too_many_arguments)]
-    fn car_parts(&mut self,assets:&Assets,id:CityActorId,car:&sop_core::driving::Car,key:sop_core::police::BodyKey,transform:Transform,occupied:bool,night:bool,self_owned:bool,cockpit:bool,areas:&mut crate::native_car_environment_main::CarAreas,ground:&impl Ground)->Result<()>{
+    fn car_parts(&mut self,assets:&Assets,id:CityActorId,car:&sop_core::driving::Car,key:sop_core::police::BodyKey,transform:Transform,occupied:bool,night:bool,self_owned:bool,cockpit:bool,areas:&mut crate::native_car_environment::CarAreas,ground:&impl Ground)->Result<()>{
         ensure!(
             self.input.len() < police_cars::MAX_INSTANCES
                 && !self.input.iter().any(|i| i.id == id),
@@ -189,7 +189,7 @@ impl View {
         motion: &NativeMotion,
         controlled:Option<(CityActorId,&sop_core::driving::Car,&sop_core::support::Support,bool,bool)>,
         ground: &impl Ground,
-        areas: &mut crate::native_car_environment_main::CarAreas,
+        areas: &mut crate::native_car_environment::CarAreas,
         renderer: &mut Renderer,
         camera: Camera,
         aspect: f32,
