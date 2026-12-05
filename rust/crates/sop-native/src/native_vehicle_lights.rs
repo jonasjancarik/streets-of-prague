@@ -12,7 +12,7 @@ use sop_render::street_lamps::{Glow, Pool};
 use sop_world::models::headlights::Mount;
 use std::mem::size_of;
 pub const MAX_BODIES: usize = 2048;
-const _:()=assert!(MAX_BODIES<=u16::MAX as usize);
+const _:()=assert!(MAX_BODIES<=u16::MAX as usize&&sop_render::car_shade::MAX<=MAX_BODIES);
 const MAX_POOLS: usize = 6000;
 const MAX_GLOWS: usize = 8000;
 #[derive(Clone, Copy, Debug)]
@@ -194,7 +194,7 @@ impl State {
         self.bodies.clear();
         self.ids.clear();
         self.pools.clear();self.pool_owners.clear();
-        self.glows.clear();self.shade_next.clear();self.shade_pending=false;self.shade_next_sum=0.;
+        self.glows.clear();
         let bytes = self.status.cpu_bytes;
         let frame = self.status.frame;
         self.status = Status {
@@ -215,8 +215,26 @@ impl State {
         self.bodies.push(b);
         Ok(())
     }
+    pub fn begin_shades(&mut self,epoch:u32){
+        if self.shade_scope!=Some(epoch){self.shade_current.clear();self.shade_sum=f64::NAN;self.shade_sequence=0;self.shade_scope=Some(epoch);}
+        self.shade_next.clear();self.shade_pending=false;self.shade_next_sum=0.;
+    }
+    pub fn finish_shades(&mut self)->Result<()>{
+        if self.shade_pending{return Ok(());}
+        ensure!(self.shade_next_sum.is_finite(),"Source under-car complete sum");
+        // Reuse the already paid ordinal scratch AFTER lamp/pool publication;
+        // pool_owner resolves its own placed ordinals, not this sorting table.
+        self.ids.clear();self.ids.extend((0..self.shade_next.len()).map(|i|i as u16));
+        self.ids.sort_unstable_by_key(|i|match self.shade_next[usize::from(*i)].key{Key::Original=>2,Key::City(id)=>id.encoded()});
+        ensure!(self.ids.windows(2).all(|p|self.shade_next[usize::from(p[0])].key!=self.shade_next[usize::from(p[1])].key),"duplicate actual Source under-car owner");
+        if self.shade_sum!=self.shade_next_sum||self.shade_current.len()!=self.shade_next.len(){
+            self.shade_sequence=self.shade_sequence.checked_add(1).context("Source under-car picture sequence")?;
+            self.shade_sum=self.shade_next_sum;std::mem::swap(&mut self.shade_current,&mut self.shade_next);
+        }else{for(current,next)in self.shade_current.iter_mut().zip(&self.shade_next){current.key=next.key;}}
+        self.shade_next.clear();Ok(())
+    }
     pub fn pending_shade(&mut self){self.shade_pending=true;}
-    pub fn shade_pending(&self)->bool{self.shade_pending||self.status.pending>0}
+    pub fn shade_pending(&self)->bool{self.shade_pending}
     pub fn push_shade(&mut self,key:Key,picture:sop_render::car_shade::Instance,sum:f64)->Result<()>{ensure!(self.shade_next.len()<sop_render::car_shade::MAX,"complete Source under-car picture exceeds1500");ensure!(sum.is_finite(),"Source under-car update sum");self.shade_next_sum+=sum;self.shade_next.push(Shade{key,picture});Ok(())}
     pub fn shade_sequence(&self)->u64{self.shade_sequence}
     pub fn shade_picture(&self)->&[Shade]{&self.shade_current}
@@ -266,16 +284,6 @@ impl State {
             .frame
             .checked_add(1)
             .context("vehicle light frame exhausted")?;
-        // A pending body retains the previous complete shade picture. No half
-        // current/retired-ID mix; held Source prefixes skip begin/finish entirely.
-        if !self.shade_pending(){
-            // Source UNDER sends instances only on its actual sum/count change.
-            if self.shade_sum!=self.shade_next_sum||self.shade_current.len()!=self.shade_next.len(){
-                self.shade_sequence=self.shade_sequence.checked_add(1).context("Source under-car picture sequence")?;
-                self.shade_sum=self.shade_next_sum;std::mem::swap(&mut self.shade_current,&mut self.shade_next);
-            }else{for(current,next)in self.shade_current.iter_mut().zip(&self.shade_next){current.key=next.key;}}
-            self.shade_next.clear();
-        }
         if on <= 0.005 {
             return Ok(());
         }
@@ -443,13 +451,13 @@ mod tests {
         use sop_core::vehicle::{self,FourWheelClass};
         for class in [FourWheelClass::Truck,FourWheelClass::Artic,FourWheelClass::Garbage]{
             let c=Car::from_profile(vehicle::profile(class,None).unwrap(),10.,20.,0.).unwrap();let d=c.dimensions();
-            let mut s=State::new(true).unwrap();s.begin_source(1);s.push(body(&c,None,Mode::Driven,false)).unwrap();
+            let mut s=State::new(true).unwrap();s.begin_source(1);s.begin_shades(1);s.push(body(&c,None,Mode::Driven,false)).unwrap();
             let picture=sop_render::car_shade::Instance::from_ground(Transform{origin:[10.,20.,12.],axes:c.axes},d.length,d.width).unwrap();
-            s.push_shade(Key::Original,picture,41.).unwrap();s.finish(1.,false,0,0).unwrap();
+            s.push_shade(Key::Original,picture,41.).unwrap();s.finish(1.,false,0,0).unwrap();s.finish_shades().unwrap();
             assert_eq!(s.shade_picture().len(),1);let sequence=s.shade_sequence();let kept=s.shade_picture()[0].picture.model;
-            s.begin_source(1);s.push(body(&c,None,Mode::Driven,false)).unwrap();s.push_shade(Key::Original,picture,41.).unwrap();s.finish(1.,false,0,0).unwrap();
+            s.begin_source(1);s.begin_shades(1);s.push(body(&c,None,Mode::Driven,false)).unwrap();s.push_shade(Key::Original,picture,41.).unwrap();s.finish(1.,false,0,0).unwrap();s.finish_shades().unwrap();
             assert_eq!(s.shade_sequence(),sequence,"unchanged Source picture uploaded again");
-            s.begin_source(1);s.push(body(&c,None,Mode::Driven,false)).unwrap();s.pending_shade();s.finish(1.,false,0,0).unwrap();
+            s.begin_source(1);s.begin_shades(1);s.push(body(&c,None,Mode::Driven,false)).unwrap();s.pending_shade();s.finish(1.,false,0,0).unwrap();s.finish_shades().unwrap();
             assert_eq!(s.shade_sequence(),sequence);assert_eq!(s.shade_picture()[0].picture.model,kept,"held support erased accepted shade");
             assert_eq!((s.status.pools,s.status.glows),(3,4));
             assert!((f64::from(s.pools[0].at[0])-(10.+d.length/2.)).abs()<1e-5);

@@ -22,6 +22,8 @@ pub fn shader() -> String {
         "{}\n{}",
         &source[..at],
         include_str!("../../../shaders/native_masonry.wgsl")
+            .replace("frame.parameters.y>.5","frame.parameters.z<1.5")
+            .replace("(sample.gb-vec2(.5))*.41","(sample.gb-vec2(.5))*(frame.parameters.y*.41)")
     )
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {

@@ -513,13 +513,14 @@ export async function checkGlobalLook({call,shot,profile}) {
     }
   }
   // The actual Materials first row uses its existing Enter cycle.
+  async function picture(label,view,on){const c=await shot(label,view);assert.equal(c.settings.graphics.material_controls.look,on);assert.equal(c.capture_draw.car_shade_instances,on?controls().car_shade.accepted_rows:0,'actual Source under-car draw flag differs');assert.equal(c.capture_draw.car_shade_draws,on?1:0);return c;}
   await ui.item('settings',0);await settled(!start);
-  for(const view of ['eye','third','overhead'])await shot('source-look-'+(!start?'on':'off')+'-'+view,view);
+  for(const view of ['eye','third','overhead'])await picture('source-look-'+(!start?'on':'off')+'-'+view,view,!start);
   const generation=s.graphics.generation;await call({op:'gpu_destroy'});await settled(!start);
   assert(s.graphics.generation>generation,'actual Look GPU recreation absent');
-  await shot('source-look-recovered-eye','eye');
+  await picture('source-look-recovered-eye','eye',!start);
   await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',0);await settled(start);
-  for(const view of ['eye','third','overhead'])await shot('source-look-restored-'+view,view);
+  for(const view of ['eye','third','overhead'])await picture('source-look-restored-'+view,view,start);
   const receipt={look:start,accepted_shade_rows:shade.accepted_rows,source_keys:shade.accepted_keys,
     same_body_clock:true,same_source_picture:true,gpu_recreated:true,whole_presets_qualified:false,browser_qualified:false};
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);

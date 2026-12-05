@@ -364,6 +364,8 @@ mod tests {
             ("StandingFineLeaves",crate::standing_trees::shader().unwrap()),
         ] {
             if family=="Asphalt"{assert!(source.contains("fn fs_kerb_stone("));assert!(source.contains("fn surface_kerb_height("));}
+            if family=="Masonry"{assert!(source.contains("if(frame.parameters.z<1.5){wall=mix(wall,grime"));assert!(source.contains("(sample.gb-vec2(.5))*(frame.parameters.y*.41)"));}
+            if matches!(family,"NearCars"|"Coupe"|"Sedan"|"Bus"|"Heavy"|"Medical"|"Fire"){assert_eq!(source.matches("fn source_car_wear(").count(),1);assert!(source.contains("wear_local"));assert!(source.contains("light.sun.w>.5"));}
             if matches!(family,"Asphalt"|"StaticTram"){assert!(source.contains("max(roughness,.045)+geometry_rough"));assert!(source.contains("let valid=det*det>dot(area,area)*9.094947e-13"));}
             let installed=crate::shadow_quality::adapt(source.into(),true).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:#}"));
             let module=wgpu::naga::front::wgsl::parse_str(&installed).unwrap_or_else(|e|panic!("Source Ultra {family}: {}",e.emit_to_string(&installed)));

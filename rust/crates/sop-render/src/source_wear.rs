@@ -2,9 +2,9 @@
 //! Coupe closure is shared; no pose/buffer ABI, texture, clock or actor changes.
 use anyhow::{Context,Result,ensure};
 pub const WGSL:&str=include_str!("source_wear.wgsl");
-// Thirteen admitted assembled car variants, each with the actual retained
+// Eighteen concrete Source profile/family variants, each with the actual retained
 // string plus its two cold transformed copies; adapter text is bounded below.
-pub const CPU_BYTES:usize=3*(13*WGSL.len()+16*1024);
+pub const CPU_BYTES:usize=3*(18*WGSL.len()+16*1024);
 pub(crate) const ORIGINAL_LOCATION:u32=12;
 fn replace(s:&mut String,old:&str,new:&str)->Result<()>{ensure!(s.matches(old).count()==1,"Source car wear shader seam moved: {old}");*s=s.replacen(old,new,1);Ok(())}
 pub(crate) fn hatch(code:&str)->Result<String>{
