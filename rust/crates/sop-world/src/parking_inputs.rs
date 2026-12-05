@@ -12,6 +12,9 @@ pub mod pavement;
 pub mod placement;
 pub mod random;
 pub mod stops;
+pub mod neighbors;
+pub mod obstacles;
+pub mod producer;
 
 #[derive(Debug, Deserialize)]
 pub struct Lot {
@@ -365,44 +368,27 @@ fn validate(inputs: &Inputs) -> Result<usize> {
     }
     Ok(c.bytes)
 }
+impl Receipt {
+    /// Source parkingEdges/parkingBuildings load the ordered adjacent JSON,
+    /// not its geometry or terrain. This authenticated immutable input owner
+    /// is independent of whether that neighbor has a playable World yet.
+    pub fn prepare_metadata(index: Arc<MapIndex>, tile: TileId, decoded_json: &[u8]) -> Result<Self> {
+        preflight(decoded_json)?;
+        let inputs: Inputs = serde_json::from_slice(decoded_json)?;
+        ensure!(TileId(inputs.i, inputs.j)==tile && index.contains_tile(tile), "parking metadata canonical tile");
+        let bounds=index.tile_bounds(tile).ok_or_else(||anyhow::anyhow!("parking authenticated tile bounds"))?;
+        ensure!(inputs.r#box.iter().zip(bounds).all(|(a,b)|a.is_finite()&&(*a-b).abs()<0.02), "parking map revision/bounds mismatch");
+        let retained_bytes=validate(&inputs)?;
+        crate::streaming::checked_bytes([decoded_json.len()*16,retained_bytes])?;
+        Ok(Self(Arc::new(Snapshot{index,inputs,json_sha256:asset_hash::sha256(decoded_json),retained_bytes})))
+    }
+}
 impl TileMetadata {
     /// Decode from this cold job's original validated JSON. Geometry APIs and
     /// legacy tiles remain unchanged; callers record a separate parking error.
-    pub fn prepare_parking_inputs(
-        &self,
-        index: Arc<MapIndex>,
-        decoded_json: &[u8],
-    ) -> Result<Receipt> {
-        preflight(decoded_json)?;
-        let inputs: Inputs = serde_json::from_slice(decoded_json)?;
-        ensure!(
-            inputs.i == self.i && inputs.j == self.j && inputs.r#box == self.r#box,
-            "parking tile identity mismatch"
-        );
-        ensure!(
-            index.contains_tile(TileId(self.i, self.j)),
-            "parking tile absent from map"
-        );
-        ensure!(
-            inputs
-                .r#box
-                .iter()
-                .zip(
-                    index
-                        .tile_bounds(TileId(self.i, self.j))
-                        .ok_or_else(|| anyhow::anyhow!("parking authenticated tile bounds"))?
-                )
-                .all(|(a, b)| a.is_finite() && (*a - b).abs() < 0.02),
-            "parking map revision/bounds mismatch"
-        );
-        let retained_bytes = validate(&inputs)?;
-        // Include actual retained arrays alongside conservative parse staging.
-        crate::streaming::checked_bytes([decoded_json.len() * 16, retained_bytes])?;
-        Ok(Receipt(Arc::new(Snapshot {
-            index,
-            inputs,
-            json_sha256: asset_hash::sha256(decoded_json),
-            retained_bytes,
-        })))
+    pub fn prepare_parking_inputs(&self,index:Arc<MapIndex>,decoded_json:&[u8])->Result<Receipt>{
+        let receipt=Receipt::prepare_metadata(index,TileId(self.i,self.j),decoded_json)?;
+        ensure!(receipt.bounds()==self.r#box,"parking tile identity mismatch");
+        Ok(receipt)
     }
 }

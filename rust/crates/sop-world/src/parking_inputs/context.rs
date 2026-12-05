@@ -1,18 +1,16 @@
 //! Borrowed actual tile owners for Native parking preparation. There is no
 //! raster copy, ready-floor fallback, escaping Arc or actor allocation here.
-use super::{Building, Receipt};
-use crate::{
-    MapIndex,
-    streaming::{Ticket, TileId},
-    tile_job::PreparedTile,
-};
+use super::Receipt;
+use crate::{MapIndex, streaming::Ticket, tile_job::PreparedTile};
 use anyhow::{Context, Result, ensure};
 use sop_core::{network::RawStreetEdge, tree_escape::Shape};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub struct Page<'a> {
-    prepared: &'a PreparedTile,
+    world: &'a Arc<crate::bounded::World>,
+    navigation: &'a crate::navigation::Input,
+    source_digest: [u8; 32],
     receipt: &'a Receipt,
     ticket: Ticket,
     tree_revision: u64,
@@ -64,7 +62,12 @@ impl<'a> Page<'a> {
             .as_ref()
             .map_err(|e| anyhow::anyhow!("parking actual graph: {e}"))?;
         Ok(Self {
-            prepared,
+            world,
+            navigation: prepared
+                .navigation
+                .as_ref()
+                .expect("authenticated parking graph"),
+            source_digest: prepared.source_digest,
             receipt,
             ticket,
             tree_revision: standing.revision(),
@@ -74,17 +77,19 @@ impl<'a> Page<'a> {
         self.ticket
     }
     pub fn source_digest(self) -> [u8; 32] {
-        self.prepared.source_digest
+        self.source_digest
     }
     pub fn receipt(self) -> &'a Receipt {
         self.receipt
     }
-    pub fn prepared(self) -> &'a PreparedTile {
-        self.prepared
+    pub fn world(self) -> &'a Arc<crate::bounded::World> {
+        self.world
+    }
+    pub fn navigation(self) -> &'a crate::navigation::Input {
+        self.navigation
     }
     pub fn current(self) -> bool {
-        self.prepared
-            .world
+        self.world
             .standing
             .as_ref()
             .is_some_and(|s| s.revision() == self.tree_revision)
@@ -101,10 +106,15 @@ impl<'a> Page<'a> {
     /// Use the same accepted Native terrain, never the pre-kerb lamp sampler.
     pub fn height(self, point: [f64; 2]) -> Result<f64> {
         ensure!(
-            self.current() && self.contains(point),
+            self.current()
+                && point.into_iter().all(f64::is_finite)
+                && point[0] >= self.receipt.bounds()[0] - 5.
+                && point[0] <= self.receipt.bounds()[2] + 5.
+                && point[1] >= self.receipt.bounds()[1] - 5.
+                && point[1] <= self.receipt.bounds()[3] + 5.,
             "parking current terrain owner"
         );
-        let height = self.prepared.world.ground(point[0], point[1]);
+        let height = self.world.parking_source_height(point[0], point[1]);
         ensure!(height.is_finite(), "parking actual terrain preparing");
         Ok(height)
     }
@@ -115,23 +125,13 @@ impl<'a> Page<'a> {
             self.current() && point.into_iter().all(f64::is_finite),
             "parking current solid owner"
         );
-        Ok(self.contains(point) && self.prepared.world.blocked(point[0], point[1]))
+        Ok(self.contains(point) && self.world.blocked(point[0], point[1]))
     }
     pub fn drive(self) -> &'a [RawStreetEdge] {
-        &self
-            .prepared
-            .navigation
-            .as_ref()
-            .expect("authenticated parking graph")
-            .drive
+        &self.navigation.drive
     }
     pub fn walk(self) -> &'a [RawStreetEdge] {
-        &self
-            .prepared
-            .navigation
-            .as_ref()
-            .expect("authenticated parking graph")
-            .walk
+        &self.navigation.walk
     }
     /// Source stampTrunks' actual snapped obstacle circles, and only trees with
     /// an exclusively owned empty-base cell. Aliased trunkCells values are
@@ -139,7 +139,7 @@ impl<'a> Page<'a> {
     /// second raster or pairwise scan of all trees.
     pub fn visit_trunks(self, mut each: impl FnMut(Shape) -> Result<()>) -> Result<()> {
         ensure!(self.current(), "parking trunk revision changed");
-        let world = &self.prepared.world;
+        let world = &self.world;
         let standing = world
             .standing
             .as_ref()
@@ -195,72 +195,84 @@ impl<'a> Page<'a> {
     }
 }
 
-/// Fixed borrowed Source di-then-dj 3x3 context. Its owner is still the cache;
-/// callers retain paid actual tickets if a placement cursor survives this call.
-pub struct Neighborhood<'a> {
-    home: TileId,
-    pages: [Option<Page<'a>>; 9],
+/// Charged immutable worker pin. Native reserves pin_bytes BEFORE this
+/// clones any Arc/input, and retains that credit through publication/cancel.
+pub struct Home {
+    world: Arc<crate::bounded::World>,
+    navigation: crate::navigation::Input,
+    receipt: Receipt,
+    ticket: Ticket,
+    source_digest: [u8; 32],
+    tree_revision: u64,
+    shelter_revision: Option<u64>,
+    bytes: usize,
 }
-impl<'a> Neighborhood<'a> {
-    pub fn new(home: TileId) -> Self {
-        Self {
-            home,
-            pages: [None; 9],
+impl Home {
+    pub fn pin_bytes(prepared: &PreparedTile) -> Result<usize> {
+        let receipt = prepared
+            .parking
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("parking input: {e}"))?;
+        let navigation = prepared
+            .navigation
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("parking graph: {e}"))?;
+        crate::streaming::checked_bytes([
+            std::mem::size_of::<Self>(),
+            prepared.ground_world_pin_bytes(),
+            receipt.retained_bytes(),
+            navigation.retained_bytes(),
+        ])
+    }
+    pub fn pin(
+        index: &Arc<MapIndex>,
+        ticket: Ticket,
+        prepared: &PreparedTile,
+        available: usize,
+    ) -> Result<Self> {
+        let page = Page::from_prepared(index, ticket, prepared)?;
+        let bytes = Self::pin_bytes(prepared)?;
+        ensure!(bytes <= available, "parking prepaid home worker pin");
+        Ok(Self {
+            world: Arc::clone(page.world),
+            navigation: crate::navigation::Input {
+                drive: page.navigation.drive.clone(),
+                walk: page.navigation.walk.clone(),
+            },
+            receipt: Receipt(Arc::clone(&page.receipt.0)),
+            ticket,
+            source_digest: page.source_digest,
+            tree_revision: page.tree_revision,
+            shelter_revision: page.world.shelters.as_ref().map(|s| s.revision()),
+            bytes,
+        })
+    }
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+    pub fn page(&self) -> Page<'_> {
+        Page {
+            world: &self.world,
+            navigation: &self.navigation,
+            receipt: &self.receipt,
+            ticket: self.ticket,
+            source_digest: self.source_digest,
+            tree_revision: self.tree_revision,
         }
     }
-    pub fn insert(&mut self, page: Page<'a>) -> Result<()> {
-        let tile = page.ticket.tile;
-        let di = i64::from(tile.0) - i64::from(self.home.0);
-        let dj = i64::from(tile.1) - i64::from(self.home.1);
-        ensure!(
-            (-1..=1).contains(&di) && (-1..=1).contains(&dj),
-            "parking neighbor outside Source3x3"
-        );
-        let slot = ((di + 1) * 3 + dj + 1) as usize;
-        ensure!(self.pages[slot].is_none(), "duplicate parking neighbor");
-        if let Some(other) = self.pages.iter().flatten().next() {
-            ensure!(
-                Arc::ptr_eq(&page.prepared.world.index, &other.prepared.world.index),
-                "parking neighbor map owner"
-            );
-        }
-        self.pages[slot] = Some(page);
-        Ok(())
+    pub fn current(&self) -> bool {
+        self.page().current()
+            && self.shelter_revision == self.world.shelters.as_ref().map(|s| s.revision())
     }
-    pub fn complete(&self, index: &Arc<MapIndex>) -> bool {
-        let mut slot = 0;
-        for di in -1..=1 {
-            for dj in -1..=1 {
-                let Some(i) = self.home.0.checked_add(di) else {
-                    return false;
-                };
-                let Some(j) = self.home.1.checked_add(dj) else {
-                    return false;
-                };
-                let expected = index.contains_tile(TileId(i, j));
-                if expected != self.pages[slot].is_some() {
-                    return false;
-                }
-                if let Some(p) = self.pages[slot]
-                    && (!Arc::ptr_eq(index, &p.prepared.world.index) || !p.current())
-                {
-                    return false;
-                }
-                slot += 1;
-            }
-        }
-        self.pages[4].is_some()
-    }
-    pub fn pages(&self) -> impl Iterator<Item = Page<'a>> + Clone + '_ {
-        self.pages.iter().flatten().copied()
-    }
-    /// Tile order is the Source fetch order. The clearance graph consumer then
-    /// performs the Source stable ID sort before graph insertion.
-    pub fn drive_inputs(&self) -> impl Iterator<Item = &'a RawStreetEdge> + '_ {
-        self.pages().flat_map(|p| p.drive())
-    }
-    pub fn demand_buildings(&self) -> impl Iterator<Item = &'a Building> + Clone + '_ {
-        self.pages()
-            .flat_map(|p| p.receipt.inputs().demand_buildings())
+    pub fn matches(&self, index: &Arc<MapIndex>, ticket: Ticket, prepared: &PreparedTile) -> bool {
+        self.current()
+            && ticket == self.ticket
+            && self.source_digest == prepared.source_digest
+            && Arc::ptr_eq(index, &self.world.index)
+            && Arc::ptr_eq(&self.world, &prepared.world)
+            && prepared
+                .parking
+                .as_ref()
+                .is_ok_and(|r| self.receipt.same_owner(r))
     }
 }
