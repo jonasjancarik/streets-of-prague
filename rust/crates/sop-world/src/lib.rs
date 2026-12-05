@@ -474,8 +474,9 @@ pub enum MaterialFamily {
     ZebraPaint,
     TactileStuds,
     TactileRibs,
+    GraniteTread,
 }
-impl MaterialFamily{pub fn index(self)->usize{match self{Self::ZebraPaint=>22,Self::TactileStuds=>23,Self::TactileRibs=>24,Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
+impl MaterialFamily{pub fn index(self)->usize{match self{Self::GraniteTread=>28,Self::ZebraPaint=>22,Self::TactileStuds=>23,Self::TactileRibs=>24,Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
 
 #[derive(Debug)]
 pub struct MaterialRange {

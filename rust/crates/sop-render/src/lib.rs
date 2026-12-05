@@ -115,6 +115,7 @@ pub mod standing_trees;
 pub mod land_use;
 pub mod mapped_fences;
 pub mod street_vegetation;
+pub mod surface_sheen;
 pub mod static_tram;
 pub mod mapped_water;
 pub mod precipitation;
