@@ -93,13 +93,20 @@ impl Templates {
             125148 * size_of::<Vertex>() + BANK.len() * 2 + 65536 < PREPARATION_BYTES,
             "statue template preallocation"
         );
+        // The Source producer normalizes CRLF before parsing. Authenticate only
+        // these two known byte-identical JSON recipes under their Git EOLs;
+        // never normalize arbitrary source/data or relax coordinate ownership.
+        let recipe_hash = match RAW.len() {
+            15802 => asset_hash::digest(
+                b"bb1c5df198c6384c9d183d9104aa6631e2e166db7d4c102a7e800b54ee80508a",
+            ),
+            17138 => asset_hash::digest(
+                b"3f4e63f7e4edbc044dac1723ec1270504564ab1aea88a12c88bc91098cac9f12",
+            ),
+            _ => anyhow::bail!("Source Charles geographic recipe encoded size"),
+        };
         ensure!(
-            RAW.len() <= 32768
-                && asset_hash::sha256(RAW)
-                    == [
-                        63, 78, 99, 247, 228, 237, 188, 4, 77, 172, 23, 35, 236, 18, 112, 80, 69,
-                        100, 171, 26, 234, 136, 161, 44, 136, 188, 145, 9, 140, 172, 159, 18
-                    ],
+            asset_hash::sha256(RAW) == recipe_hash,
             "Source Charles geographic recipe matches template producer"
         );
         let raw: Raw = serde_json::from_slice(RAW)?;
