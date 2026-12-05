@@ -775,11 +775,10 @@ impl State {
                 else{grounds.wait=Some("same_cache_traffic_ground_cold_credit");return Ok(None);}
             }
         }
-        if selected.is_none()&&self.weather_requested&&!hold_optional{
-            if let Some(key)=self.roofs.next(&self.index,&self.sources,&self.cache)?{
+        if selected.is_none()&&self.weather_requested&&!hold_optional
+            &&let Some(key)=self.roofs.next(&self.index,&self.sources,&self.cache)?{
                 if let Some(permit)=self.cache.reserve_temporary_cpu(JOB){selected=Some((Key::Roof(key),permit,Work::Roof));}
                 else{self.roofs.wait=Some("same_cache_roof_cold_credit");return Ok(None);}
-            }
         }
         if selected.is_none()&&!hold_optional{
             let mut permit=None;let tickets=self.cache.requests_admitted(0,|cache,_|{permit=cache.reserve_temporary_cpu(JOB);permit.is_some()});

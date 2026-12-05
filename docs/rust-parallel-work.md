@@ -1,14 +1,18 @@
 # Rust parallel implementation
 
-## Current critical path and owners, 5 December at 13:47 CET
+## Current critical path and owners, 5 December at 15:18 CET
 
-1. Integration: R83 Nativebb7765c1 frozen; ordinary stairs/support/settings/persistence/paused GPU case passes. R84 actual53_61 ground and Home signs pass. Batch integrated signs, ground repair, capture records and relief fix with compatible ready OSM/Look/audio returns before the next release/Wasm build. Reuse unchanged lifecycles and worker-control evidence.
-2. World, codex/rust-osm-building-source: complete genuine3_0 non-IPR walls/roofs/facades/physical IR/Shell and allocation-free source_roof_readiness().is_ready(); standing signs are returned/integrated, not yet device-qualified. This unblocks the actual browser route and roof audio.
-3. Vehicles, codex/rust-ambient-parking: finish cold/live census and registry publication, original placement-only lamp receipt, same-ID pre-solve activation, logical pictures and ordinary E/save lifetime. Query/identity foundations are checkpointed, not playable parking acceptance.
-4. Presentation, codex/rust-native-global-look-20261205: finish complete Look/wear and all accepted-picture car shades, independent of lamp radius, coordinated with logical parked pictures. Ground53_61 repair passes. Relief edge fix53815917 needs the exact paused-view comparison in the next candidate, not a whole lifecycle replay.
-5. Claude Opus high roof-audio follow-through returned code0,5 uncommitted files in rust-ui-accessibility-native on codex/rust-browser-audio-roof-exposure, pending the realWorld readiness API. Distinct browser-traffic sharing approval remains pending; no Claude process is running.
+1. Integration: Combined source candidate needs shader repair and affected checks. Next observable finish: One compatible Native release and matching Wasm package, then shared affected settings/world/audio/recovery routes.
 
-Owners deliver complete runnable slices and application wiring including captured-owner receipts. Focused affected checks during development; compatible features share one build and scenario batch. Preserve strong data/save/money/order/collision/crash/ownership checks and existing failures. Actual Codex slots4, configured future8. Usage78% with ordinary work allowed; no reset consumed or handoff schedule warranted.
+2. World / bus_recovery: Browser ambient traffic needs genuine same-city Graph, paid support and picture/interaction wiring. Next observable finish: Real traffic visible and collidable on the ordinary browser Bus route; no actor cuts or second Scene.
+
+3. Vehicles / sedan_recovery: Full native parked cohort and same-body activation/handback/E/save remain private. Next observable finish: Actual authored parked cars publish, activate and retire with the same identity and accepted source pose.
+
+4. Presentation / lighting_recovery: LandUse shader output collision, then connected roof detail/clutter. Next observable finish: Repair actual Naga failure; current-page roof quality replacement preserves physical roofs and Source preferences.
+
+Root 945a2997 includes standing signs, actual OSM shells, Look/wear/shades, roof audio and browser precipitation. Current R85 strict Native/default and Wasm gates pass; actual roof test correction and LandUse shader repair need affected reruns. R83 Native stair/settings/recovery is the latest actual accepted route; there is no newer frozen executable. Fine1m53a57fc0 is a returned follow-on, not merged or qualified. Browser traffic shares SourceJob/roof/support contracts with presentation; no duplicate Scene, movement authority or actor truncation.
+
+Owners deliver runnable runtime/presentation/save/scenario/application wiring together. Batch compatible complete slices, reuse unchanged evidence, and preserve failed receipts. Focused affected checks during development; one build and meaningful combined route batch at integration. Essential data/save/money/order/collision/crash/ownership/resource checks remain; device/performance runs stay serialized. Actual Codex slots4 including Root; configured future8. Claude audio return is integrated and no CLI process is active. Native TPV/wgpu leads; Physical only; required Rapier R1/R2 and every remaining Stage4–10/browser/platform/release feature retained.
 
 ## Current owners, 5 December at 10:47 CET
 

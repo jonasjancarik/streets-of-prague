@@ -134,7 +134,17 @@ fn actual_ujezd_osm_no_ipr_shell_roofs_and_single_physical_authority() -> Result
     assert_eq!((osm.body_vertices,osm.stats.roof_detail_triangles,osm.stats.triangles),(339,72,185));
     assert!(osm.stats.retained_bytes>0&&osm.stats.retained_bytes<=osm.stats.phase_bytes);
     assert!(tile.world.source_roof_readiness().is_ready());
-    assert!(tile.world.rooftop_owned(170.,-516.)>tile.world.ground(170.,-516.)+8.);
+    // Source tiles.ts places the ENTIRE house at the lowest footprint corner,
+    // not the terrain beneath each queried roof point. Here the actual corner
+    // is ~7.28217m while the local ground is ~12.13888m: an 8m local clearance
+    // assertion rejects the authentic ~18.25841m flat roof.
+    let building=tile.world.tiles[0].metadata.buildings.iter().find(|b|b.id=="way/381228759").expect("actual flat building");
+    let base=building.rings[0].iter().map(|p|tile.world.capture_height(p[0],p[1])).fold(f64::INFINITY,f64::min);
+    let expected=f64::from((f64::from(building.h.expect("actual Source height") as f32)+base) as f32);
+    let roof=tile.world.rooftop_owned(170.,-516.);
+    let ground=tile.world.ground(170.,-516.);
+    assert!(base.is_finite()&&ground.is_finite()&&roof.is_finite());
+    assert!((roof-expected).abs()<0.0001,"Source min-footprint flat roof: base={base}, local_ground={ground}, roof={roof}, expected={expected}");
     assert_eq!(tile.world.rooftop_owned(350.,-350.),f64::NEG_INFINITY,"genuinely empty point remains empty");
     assert!(!tile.world.blocked(165.98,-492.37)&&!tile.world.blocked(167.54,-502.25),"ordinary authored island footway stays clear");
     assert!(tile.world.blocked(170.,-516.),"same canonical footprint blocks walking");

@@ -1,5 +1,6 @@
 // Actual no-IPR Source producer check; no renderer/device, generated snapshot or corpus.
 import assert from 'node:assert/strict';
+import {gunzipSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
 import {resolve,dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -14,4 +15,13 @@ const buildings=t.buildings.filter(b=>b.own),{mesh,stats,sites,flatSurfaces}=bui
 const body=mesh.geometry.getAttribute('position'),normal=mesh.geometry.getAttribute('normal'),details=sites.map(s=>partArrays(planDetails(s),s.z,()=>0)),nDetails=details.reduce((n,a)=>n+a.position.length/9,0);
 assert(body.count>0&&normal.count===body.count&&[...body.array].every(Number.isFinite));const box=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];for(let i=0;i<body.count;i++)for(let j=0;j<3;j++){const v=body.array[3*i+j];box[j]=Math.min(box[j],v);box[j+3]=Math.max(box[j+3],v);}
 assert.equal(stats.failed,0);assert.equal(stats.flat+stats.skeleton+stats.gabled,3);assert(flatSurfaces.length>0&&sites.length>0);
-const paths=['src/map/buildings.ts','src/map/skeleton.ts','src/map/roofRules.ts','src/map/roofDetails.ts','src/facades.ts'];console.log(JSON.stringify({profile:'actual_ujezd_no_ipr_3_0',tile:[3,0],source_sha256:Object.fromEntries(paths.map(p=>[p,hash(readFileSync(join(root,p),'utf8').replaceAll('\r\n','\n'))])),metadata_sha256:hash(raw),ids:buildings.map(b=>b.id),stats,body_vertices:body.count,body_triangles:body.count/3,roof_detail_triangles:nDetails,flat_surfaces:flatSurfaces,body_bounds_relative_ground:box,walk_edges:t.walk.length},null,2));
+// The actual accepted roof point uses tiles.ts's minimum-footprint ground,
+// not local ground + an assumed clearance. No game, renderer or new corpus.
+const index=JSON.parse(readFileSync(join(data,'index.json'))),terrain=load(join(root,'src/terrain.ts'));
+const h=gunzipSync(readFileSync(join(data,'tiles/3_0.height.bin.gz'))),buffer=h.buffer.slice(h.byteOffset,h.byteOffset+h.byteLength),n=index.terrain.n,ref=index.iprRef;
+const sample=terrain.heightSampler(terrain.decodeHeights(buffer,n,ref,index.terrain.unit),t.box,n,index.terrain.step,terrain.pointLabels(buffer,n),terrain.terraceAt(t.terraces),terrain.flatTerraces(t.terraces,ref),terrain.stepLineIndex(t.stepLines,ref,terrain.lineReach(index.terrain.step),index.terrain.unit));
+const building=buildings.find(b=>b.id==='way/381228759'),base=Math.min(...building.rings[0].map(p=>sample(...p))),point=[170,-516];
+const {roofLookup}=load(join(root,'src/roofSurface.ts'));mesh.updateMatrixWorld(true);
+const relative=roofLookup(mesh)(...point),roofRule={point,building:building.id,height:building.h,minimum_footprint_ground:base,local_ground:sample(...point),relative_roof:relative,expected_top:Math.fround(Math.fround(relative)+base)};
+assert.equal(relative,Math.fround(building.h));assert(base<sample(...point)-4&&roofRule.expected_top<sample(...point)+8);
+const paths=['src/map/buildings.ts','src/map/skeleton.ts','src/map/roofRules.ts','src/map/roofDetails.ts','src/facades.ts'];console.log(JSON.stringify({profile:'actual_ujezd_no_ipr_3_0',tile:[3,0],source_sha256:Object.fromEntries(paths.map(p=>[p,hash(readFileSync(join(root,p),'utf8').replaceAll('\r\n','\n'))])),metadata_sha256:hash(raw),ids:buildings.map(b=>b.id),stats,body_vertices:body.count,body_triangles:body.count/3,roof_detail_triangles:nDetails,flat_surfaces:flatSurfaces,body_bounds_relative_ground:box,walk_edges:t.walk.length,roof_rule:roofRule},null,2));
