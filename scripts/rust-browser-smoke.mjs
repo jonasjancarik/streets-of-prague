@@ -498,6 +498,10 @@ try{
  }
  assert(result.console_404_count<=result.optional_asset_misses.length,'unattributed HTTP404 console error');
  assert(!result.errors.length,result.errors.join('\n'));result.passed=true;result.server_log=log;
-}catch(error){result.error=error.stack;}
+}catch(error){result.error=error.stack;
+ // Preserve the actual host admission reason at a failure; the last drawn
+ // state can predate an asynchronous resize or context-recovery transaction.
+ try{result.failure_host=await browser?.contexts()[0]?.pages()[0]?.evaluate(()=>({context:globalThis.__rust?.contextStatus(),graphics:globalThis.__rust?.status()?.graphics,message:document.querySelector('#message')?.textContent}));}catch{/* Keep the original error if the page itself is gone. */}
+}
 finally{await browser?.close();if(server){server.kill();await sleep(100);}slot?.out();writeFileSync(join(out,'result.json'),JSON.stringify(result,null,2));}
 console.log(JSON.stringify({passed:result.passed,backend,out,error:result.error,adapter:result.adapter}));if(!result.passed)process.exitCode=1;
