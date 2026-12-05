@@ -1,6 +1,8 @@
 //! Actual Source stock -> named capture -> baseline Hatch lease/normal E.
 //! No device, near-traffic cache or ambient Traffic population is prepared.
 #![allow(dead_code, unused_imports)]
+#[path="../src/native_car_environment.rs"]
+pub mod native_car_environment;
 #[path = "../src/native_bag_placement.rs"]
 mod native_bag_placement;
 #[path = "../src/native_crowd.rs"]

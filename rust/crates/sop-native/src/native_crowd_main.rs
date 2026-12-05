@@ -71,7 +71,11 @@ impl State {
     }
 }
 impl App {
-    pub(super) fn source_crowd_status(&self)->serde_json::Value {serde_json::json!({"field_ready":self.source_crowd.field.is_some(),"field_bytes":self.source_crowd.field.as_ref().map(|f|f.retained_bytes()),"loading":self.source_crowd.pending.is_some(),"wait":self.source_crowd.wait,"error":self.source_crowd.error,"bootstrap_support":self.source_crowd.support.as_ref().map(|s|s.tickets()),"cold":self.source_crowd.cold.as_ref().map(|c|serde_json::json!({"epoch":c.epoch,"before":c.before,"draws":c.random.draws(),"constructor_tickets":self.source_crowd.support.as_ref().map(|s|s.tickets()),"population":c.crowd.source_population_status()}))})}
+    pub(super) fn source_crowd_status(&self)->serde_json::Value {
+        let world=self.mvp.as_ref().map(|m|GroundView::new(&m.world,self.streaming.as_ref()));
+        let candidate=self.menu_candidate.as_ref().map(|c|serde_json::json!({"epoch":c.epoch,"written":c.written,"write_started":c.write_started,"population":c.startup_contacts.as_ref().and_then(|v|v.0.source_population_status()),"traffic":c.traffic.as_ref().map(|t|t.population_status(world.as_ref()))}));
+        serde_json::json!({"field_ready":self.source_crowd.field.is_some(),"field_bytes":self.source_crowd.field.as_ref().map(|f|f.retained_bytes()),"loading":self.source_crowd.pending.is_some(),"wait":self.source_crowd.wait,"error":self.source_crowd.error,"bootstrap_support":self.source_crowd.support.as_ref().map(|s|s.tickets()),"cold":self.source_crowd.cold.as_ref().map(|c|serde_json::json!({"epoch":c.epoch,"before":c.before,"draws":c.random.draws(),"constructor_tickets":self.source_crowd.support.as_ref().map(|s|s.tickets()),"population":c.crowd.source_population_status(),"traffic":c.fresh.as_ref().map(|f|f.traffic.population_status(world.as_ref()))})),"candidate":candidate})
+    }
     pub(super) fn source_crowd_settings(&self) -> sop_core::crowd::population::Settings {
         sop_core::crowd::population::Settings::new(self.options.crowd_factor,self.options.crowd_room.or(Some(self.options.crowd_factor))).expect("validated Source crowd settings")
     }
@@ -140,6 +144,7 @@ impl App {
     }
 }
 impl Cold {
+    pub(super) fn support_region(&self)->Option<[[f64;2];2]>{self.fresh.as_ref().and_then(|f|f.traffic.population_support_region()).or_else(||self.crowd.source_support_region())}
     fn matches(&self, stream: &Streaming, epoch: u32, target: [f64; 2], kind: native_startup_stock::Kind) -> bool {
         self.epoch == epoch && self.target == target && self.kind == kind
             && self.map.upgrade().is_some_and(|m| Arc::ptr_eq(&m, stream.index()))
@@ -265,12 +270,13 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
     motion:&native_motion::NativeMotion,trams:Option<&mut native_tram_main::Candidate>,game:&Game,progress:&sop_app::progress::Progress,
     random:&mut sop_core::random::SessionRandom,stream:&Streaming,mvp:&Mvp,
     field:&native_footfall::Prepared,signals:&Arc<sop_world::signals::Source>,renderer:&sop_render::Renderer,
-    cycle_ready:bool,traffic_requested:bool,stop_waiting:bool,buses:bool,camera:Camera,radius:f64,pins:Option<&mut support::SupportPins>)->Result<bool> {
+    cycle_ready:bool,traffic_requested:bool,stop_waiting:bool,buses:bool,camera:Camera,radius:f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
     let graph=&stream.navigation.drive;let world=GroundView::new(&mvp.world,Some(stream));
     let at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
     let season=sop_core::season::Season::at(progress.season_day).context("Source initial Crowd season")?;
     let wardrobe=sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]};
     if !traffic.initial_complete(){
+        anyhow::ensure!(!crowd.source_population_enabled()||pins.is_some(),"Source initial Traffic support owner absent");
         if !renderer.city_cars_ready()||!renderer.simple_people_ready(){return Ok(false);}
         if !traffic.signal_status().requested{traffic.require_signals();}
         if !traffic.signal_status().ready{traffic.install_signals(signals.clone(),stream.index())?;}
@@ -284,7 +290,11 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
         let admission=native_traffic::VehicleAdmission{wardrobe,spare_ejections:crowd.shared_rider_admission(stop_waiting,buses,traffic.mounted_riders()+motion.mounted_riders())};
         let mut ready=|need:sop_core::traffic::VehicleNeed|match need.kind{sop_core::driving::VehicleKind::FourWheel(c)=>mvp.traffic_bodies.as_ref().is_some_and(|b|b.get(c).is_some()),sop_core::driving::VehicleKind::TwoWheel(_)=>cycle_ready};
         let mut rng=||random.draw();
-        if traffic.initialized(){traffic.resume_initial_vehicles(graph,&world,frame,&mut rng,admission,&mut ready)?;}else{traffic.initialize_vehicles(graph,&world,frame,&mut rng,admission,&mut ready)?;}
+        let mut support_error=None;
+        let mut support=|bounds|accepted_region(stream,&world,&mut pins,&mut support_error,bounds);
+        let readiness=native_traffic::InitialReadiness{admission,ready:&mut ready,support:&mut support};
+        if traffic.initialized(){traffic.resume_supported_initial_vehicles(graph,&world,frame,&mut rng,readiness)?;}else{traffic.initialize_supported_vehicles(graph,&world,frame,&mut rng,readiness)?;}
+        if let Some(error)=support_error{return Err(error);}
         if !traffic.initial_complete(){return Ok(false);}
     }
     if crowd.source_population_ready(){return Ok(true);}

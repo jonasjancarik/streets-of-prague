@@ -87,6 +87,7 @@ impl App {
         Ok(())
     }
     pub(super) fn weather_action(&mut self, action: native_weather::Action) -> Result<()> {
+        self.pointer.invalidate();
         ensure!(
             self.weather.borrow().open && self.pause_menu.is_open() && self.game.paused,
             "weather selector is not open"

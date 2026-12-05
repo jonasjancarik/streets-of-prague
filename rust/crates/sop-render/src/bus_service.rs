@@ -15,6 +15,7 @@ use std::{mem::size_of, ops::Range, sync::Arc};
 
 pub const MAX_INSTANCES: usize = 1024 * 7;
 pub const POSE_BYTES:usize=368;
+pub const PICTURE_CPU_BYTES:usize=MAX_INSTANCES*(POSE_BYTES+size_of::<Instance>())+64*1024;
 const DRAWS: usize = 8;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,6 +30,29 @@ pub struct Instance {
     pub doors: [f32; 4],
     pub dents: crate::city_cars::near::dents::Dents,
 }
+/// Same Source restored-bus picture in both hosts. Saved cars have no Car.line,
+/// caption lease, scheduled run or invented donor/passengers.
+pub struct RestoredInput<'a>{
+    pub id:sop_core::city_identity::CityActorId,pub car:&'a sop_core::driving::Car,
+    pub pose:sop_core::presentation::Transform,pub controlled:bool,pub driver:bool,
+    pub camera:sop_core::Camera,pub detail:bool,pub reach:f64,pub night:bool,
+    pub cockpit:Option<sop_core::city_identity::CityActorId>,
+}
+pub fn restored_picture(i:RestoredInput<'_>)->Result<[Option<Instance>;3]>{
+    let c=i.car;
+    ensure!(matches!(c.body_key(),"bus"|"minibus")&&i.reach.is_finite()&&i.reach>0.,"actual restored bus picture class/detail");
+    let close=c.burnt!=Some(true)&&(i.cockpit==Some(i.id)||i.detail&&(c.x-i.camera.eye[0]).hypot(c.y+i.camera.eye[2])<i.reach);
+    let on=c.burnt!=Some(true)&&i.night&&(i.controlled||c.speed()>=0.5);
+    let base=Instance{dents:crate::city_cars::near::dents::Dents::from_car(c),id:i.id.encoded(),kind:usize::from(c.body_key()=="minibus")as u32,surface:if close{1}else{0},slot:None,route:0,
+        lamps:if c.burnt==Some(true){128}else{0}+u32::from(c.damage_state().map_or(0,|d|d.broken()))+u32::from(on)*16+if c.braking{64}else{u32::from(on)*32},
+        model:i.pose.render_matrix_f64().to_cols_array_2d(),doors:c.door.map_or([0.;4],|d|d[..4].try_into().unwrap())};
+    Ok([Some(base),(close&&i.cockpit!=Some(i.id)).then_some(Instance{surface:2,..base}),(close&&i.driver).then_some(Instance{surface:3,..base})])
+}
+/// Exact immutable existing full-family allocation recipe, before GPU work.
+pub fn source_gpu_bytes(source:&PreparedBuses)->u64{
+    let geometry=source.pages.iter().chain(std::iter::once(&source.driver)).map(|m|m.vertices.len()*52+m.indices.len()*4).sum::<usize>()+4*52+6*4;
+    (geometry+MAX_INSTANCES*POSE_BYTES+size_of::<Fittings>())as u64+texture_bytes(512,64,RESIDENT_SETS*2)+texture_bytes(256,128,RESIDENT_SETS)
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Packed {
@@ -39,6 +63,7 @@ struct Packed {
     blows:crate::city_cars::near::dents::Dents,
 }
 const _:()=assert!(size_of::<Packed>()==POSE_BYTES);
+const _:()=assert!(std::mem::offset_of!(Packed,doors)==64&&std::mem::offset_of!(Packed,control)==80&&std::mem::offset_of!(Packed,driver_dent)==96&&std::mem::offset_of!(Packed,blows)==112);
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Fittings {
@@ -175,7 +200,7 @@ pub struct ReadyBuses {
     samples: u32,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    poses: wgpu::Buffer,
+    poses: crate::road_pose::Bank,
     _fittings: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
@@ -403,10 +428,14 @@ impl Renderer {
             scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
             "bus Source profile"
         );
+        let mode=crate::road_pose::Mode::for_renderer(self);
         let limits = self.device.limits();
         ensure!(
             limits.max_texture_array_layers >= RESIDENT_SETS as u32 * 2
-                && limits.max_texture_dimension_2d >= 512,
+                && limits.max_texture_dimension_2d >= 512
+                && (mode==crate::road_pose::Mode::UintTexture||limits.max_storage_buffers_per_shader_stage>=1
+                && limits.max_storage_buffer_binding_size>=(MAX_INSTANCES*POSE_BYTES)as u64)
+                && limits.max_uniform_buffer_binding_size>=size_of::<Fittings>()as u64,
             "actual adapter bus caption array capacity"
         );
         let mut vertices = Vec::new();
@@ -482,7 +511,7 @@ impl Renderer {
             retained + buffer_bytes + texture_bytes + upload <= GPU_LIMIT,
             "bus family actual measured GPU budget"
         );
-        let source_shader = shader()?;
+        let source_shader = crate::road_pose::bus(shader()?,mode)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let vertices = crate::buffer_upload::create(
@@ -497,12 +526,7 @@ impl Renderer {
             bytemuck::cast_slice(&indices),
             wgpu::BufferUsages::INDEX,
         )?;
-        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("retained actual bus poses"),
-            size: (MAX_INSTANCES * size_of::<Packed>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let poses=crate::road_pose::Bank::new(&self.device,"actual complete Source bus poses",(MAX_INSTANCES*POSE_BYTES)as u64,mode)?;
         let fitted = crate::buffer_upload::create(
             &self.device,
             "Source bus board/driver anchors",
@@ -532,18 +556,7 @@ impl Renderer {
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("shared bus poses/captions/fittings"),
                 entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(
-                                (MAX_INSTANCES * size_of::<Packed>()) as u64,
-                            ),
-                        },
-                        count: None,
-                    },
+                    mode.entry(0,(MAX_INSTANCES*POSE_BYTES)as u64),
                     wgpu::BindGroupLayoutEntry {
                         binding: 1,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -588,7 +601,7 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: poses.as_entire_binding(),
+                    resource: poses.binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -636,9 +649,7 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source bus body/doors/captions"),
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });
@@ -669,18 +680,15 @@ impl Renderer {
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submit),
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })?;
+        crate::gpu_ready::wait(&self.device,&self.queue,submit,&self.device_loss,&self.lighting_owner,std::time::Duration::from_secs(30),"complete Source bus GPU acknowledgement").await?;
         if let Some(e) = validation.await.or(oom.await) {
             anyhow::bail!("bus GPU preparation: {e}")
         }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let mut frame = Frame::new();
-        frame.status.buffer_bytes = buffer_bytes;
-        frame.status.texture_bytes = texture_bytes;
+        frame.status.buffer_bytes = buffer_bytes-poses.texture_bytes();
+        frame.status.texture_bytes = texture_bytes+poses.texture_bytes();
         Ok(ReadyBuses {
             asset: source.identity(),
             renderer: self.hatch_owner.clone(),
@@ -731,8 +739,7 @@ impl Renderer {
         );
         let b = self.bus_service.as_mut().unwrap();
         if b.frame.prepare(source, &b.slots, input,cockpit)? && !b.frame.rows.is_empty() {
-            self.queue
-                .write_buffer(&b.poses, 0, bytemuck::cast_slice(&b.frame.rows));
+            b.poses.write(&self.queue,bytemuck::cast_slice(&b.frame.rows));
         }
         Ok(())
     }
@@ -829,6 +836,7 @@ impl Renderer {
             .as_ref()
             .map_or(0, |b| b.frame.status.buffer_bytes)
     }
+    pub fn retained_bus_pose_texture_bytes(&self)->u64{self.bus_service.as_ref().map_or(0,|s|s.poses.texture_bytes())}
     pub fn retained_bus_texture_bytes(&self) -> u64 {
         self.bus_service
             .as_ref()
@@ -845,6 +853,24 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn restored_source_bus_picture_keeps_empty_line_roles_and_actual_pose(){
+        use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},vehicle::{FourWheelClass,profile}};
+        let budget=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&budget,1).unwrap();let lease=ids.allocate().unwrap();
+        for class in [FourWheelClass::Bus,FourWheelClass::Minibus]{
+            let car=sop_core::driving::Car::from_profile(profile(class,None).unwrap(),1.,2.,0.).unwrap();
+            let pose=sop_core::presentation::Transform{origin:[1.,2.,3.],axes:[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]};
+            let camera=sop_core::Camera{eye:[1.,5.,-2.],target:[1.,3.,-2.],up:[0.,0.,1.],fov:60.,near:0.1};
+            let make=|detail,cockpit,driver|super::restored_picture(super::RestoredInput{id:lease.id(),car:&car,pose,controlled:true,driver,camera,detail,reach:30.,night:true,cockpit}).unwrap();
+            let street=make(true,None,false);let body=street[0].unwrap();
+            assert_eq!(body.model,pose.render_matrix_f64().to_cols_array_2d());assert_eq!(body.id,lease.id().encoded());
+            assert_eq!(body.kind,usize::from(class==FourWheelClass::Minibus)as u32);assert_eq!(body.surface,1);assert_eq!(street[1].unwrap().surface,2);assert!(street[2].is_none());
+            assert!(street.iter().flatten().all(|p|p.slot.is_none()&&p.route==0));assert_eq!(body.lamps&16,16);
+            let far=make(false,None,false);assert_eq!(far[0].unwrap().surface,0);assert!(far[1..].iter().all(Option::is_none));
+            let native_cab=make(true,Some(lease.id()),false);assert!(native_cab[1..].iter().all(Option::is_none));
+            assert_eq!(make(true,None,true)[2].unwrap().surface,3);
+        }
+    }
     #[test]
     fn coherent_bus_shader_and_measured_caption_arrays() {
         let s = super::shader().unwrap();

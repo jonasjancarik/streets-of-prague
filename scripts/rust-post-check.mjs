@@ -123,6 +123,45 @@ export function riverPicture(s, label, {expect = null, slabs: wantSlabs = false}
   assert.equal(r.complete_family, false);
   return {label, view, passes, boats, ferries, lamps, slabs, slabs_culled: slabsCulled, arches, triangles, level: r.level ?? null, bank: r.bank ?? null, water_drawn: r.water_drawn, decided: r.decided, draws: r.draws, reuses: r.reuses};
 }
+// Source car environment atlas (reflections.ts strips read by car.ts/vehicles.ts
+// carCoat): STRIPS_ON = wantStrips(look) && loaded; the cars' 16 B frame is
+// [strips on, CAR_STREET (not overhead), uWet, uSnow (weather cover)], staged for
+// the picture drawn. The strips are the one canonical reflections.webp texture
+// (1024x896, 11 sRGB levels) the facade displays share. Each body's kind of
+// area (kindAt: district, water within 40 m, 8 km from the Old Town Square)
+// is kept until it moves 25 m.
+export const CAR_STRIP_BYTES = 4893340;
+export const CAR_KINDS = ['oldtown', 'tenements', 'estate', 'villas', 'river', 'park', 'country'];
+export function carEnvironmentPicture(s, label) {
+  const ce = s.shared_lighting?.car_environment, r = ce?.renderer, a = ce?.areas;
+  assert(ce && r && a, `capture lacks car environment status at ${label}`);
+  assert.equal(r.strips_loaded, true, `the cars' strips are in at ${label}`);
+  assert.equal(r.shared_with_displays, true, `one strips texture shared with the displays at ${label}`);
+  assert.equal(r.texture_bytes, CAR_STRIP_BYTES, `strips texture bytes at ${label}`);
+  assert.equal(r.buffer_bytes, 16);
+  assert(r.staged, `car environment staged for the picture at ${label}`);
+  assert.equal(a.stage_error ?? null, null, `car environment staging error at ${label}: ${a.stage_error}`);
+  assert.equal(a.error ?? null, null, `district reader error at ${label}: ${a.error}`);
+  const c = s.progress?.weather?.conditions, street = s.game?.view !== 'overhead';
+  assert(c, `weather conditions at ${label}`);
+  const [on, view, wet, snow] = r.control;
+  assert.equal(on, 1, `STRIPS_ON at ${label}`);
+  assert.equal(view, street ? 1 : 0, `CAR_STREET follows the view at ${label}`);
+  assert(Math.abs(wet - Math.min(1, Math.max(0, c.wet))) < 1e-6 && Math.abs(snow - Math.min(1, Math.max(0, c.cover))) < 1e-6, `car wet/snow follow the weather at ${label}`);
+  assert(Array.isArray(a.centre), `Old Town Square centre at ${label}`);
+  assert(['present', 'absent'].includes(a.districts_file), `districts.json read at ${label}: ${a.districts_file}`);
+  if (a.districts_file === 'absent') assert.equal(a.districts, 0);
+  else assert(a.districts > 0, `districts decoded at ${label}`);
+  const kinds = a.areas.kinds;
+  assert.equal(kinds.length, CAR_KINDS.length);
+  assert(a.original_hatch === null || CAR_KINDS.includes(a.original_hatch), `Original Hatch kind at ${label}`);
+  const asked = kinds.reduce((x, y) => x + y, 0);
+  assert(asked <= a.areas.bodies && a.areas.looked_up + a.areas.reused >= asked, `every body this picture has a kind at ${label}`);
+  // Without districts.json Source finds no district: only riverbank or country.
+  if (a.districts_file === 'absent') assert.equal(asked, kinds[4] + kinds[6], `no district kinds without districts.json at ${label}`);
+  return {label, street, wet, snow, uploads: r.uploads, districts: a.districts_file, original_hatch: a.original_hatch,
+    kinds: Object.fromEntries(CAR_KINDS.map((k, i) => [k, kinds[i]]).filter(([, n]) => n))};
+}
 // Source post.ts ?ao: on -> medium (2), 1|2|3 as given.
 export const aoLevelOf = (ao) => (ao == null ? 0 : ao === 'on' ? 2 : Number(ao));
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -173,16 +212,17 @@ export async function chooseRain({call, step, shot}) {
 
 // Wraps the scenario's capture so every picture is checked through the post chain.
 export function postShots(shot, {ao = null, mirror = false} = {}) {
-  const receipts = [], mirrors = [], streaks = [];
+  const receipts = [], mirrors = [], streaks = [], cars = [];
   const wrapped = async (label, view) => {
     const s = await shot(label, view);
     receipts.push(postPicture(s, label, ao));
     if (mirror) mirrors.push(mirrorPicture(s, label));
     else assert.equal(s.capture_draw?.mirror_passes ?? 0, 0, 'mirror drawn without the Full mirror setting');
     streaks.push(streakPicture(s, label, mirror));
+    cars.push(carEnvironmentPicture(s, label));
     return s;
   };
-  return {shot: wrapped, receipts, mirrors, streaks};
+  return {shot: wrapped, receipts, mirrors, streaks, cars};
 }
 
 export function selfTest() {
@@ -271,5 +311,17 @@ export function selfTest() {
   assert.throws(() => riverPicture({...quay, shared_lighting: {...quay.shared_lighting, river_mirror: {...riverState, renderer: {...riverState.renderer, texture_bytes: 1}}}}, 'owner bytes'));
   riverPicture({...quay, game: {...quay.game, view: 'overhead'}, capture_draw: draw}, 'self-river-top', {expect: false});
   riverPicture({...quay, shared_lighting: {...quay.shared_lighting, river_mirror: {reflections: 'none', wanted: false, complete_family: false}}, capture_draw: draw}, 'self-river-none');
-  return {bloom_960x640: bloomBytes(960, 640), ao_960x640: aoBytes(960, 640), mirror_960x640: mirrorBytes(960, 640), streak_bank: STREAK_BYTES, river_owner: riverOwnerBytes(), river_sink: RIVER_SINK_BYTES};
+  const carState = {renderer: {strips_loaded: true, shared_with_displays: true, texture_bytes: CAR_STRIP_BYTES, buffer_bytes: 16, staged: true, uploads: 3, control: [1, 1, 0.6000000238418579, 0]},
+    areas: {centre: [-740.2, -1047.9], districts: 112, districts_file: 'present', error: null, stage_error: null, original_hatch: 'oldtown',
+      areas: {bodies: 9, looked_up: 1, reused: 8, kinds: [5, 2, 0, 0, 1, 0, 0]}}};
+  const parked = {...s, game: {...s.game, view: 'third'}, progress: {weather: {conditions: {wet: 0.6, cover: 0}}}, shared_lighting: {...s.shared_lighting, car_environment: carState}};
+  assert.deepEqual(carEnvironmentPicture(parked, 'self-cars').kinds, {oldtown: 5, tenements: 2, river: 1});
+  assert.throws(() => carEnvironmentPicture({...parked, game: {...parked.game, view: 'overhead'}}, 'street flag from above'));
+  assert.throws(() => carEnvironmentPicture({...parked, progress: {weather: {conditions: {wet: 0.1, cover: 0}}}}, 'stale wet'));
+  assert.throws(() => carEnvironmentPicture({...parked, shared_lighting: {...parked.shared_lighting, car_environment: {...carState, renderer: {...carState.renderer, strips_loaded: false}}}}, 'no strips'));
+  assert.throws(() => carEnvironmentPicture({...parked, shared_lighting: {...parked.shared_lighting, car_environment: {...carState, renderer: {...carState.renderer, shared_with_displays: false}}}}, 'second strips copy'));
+  const country = {...carState, areas: {...carState.areas, districts: 0, districts_file: 'absent', original_hatch: 'country', areas: {bodies: 3, looked_up: 3, reused: 0, kinds: [0, 0, 0, 0, 1, 0, 2]}}};
+  carEnvironmentPicture({...parked, shared_lighting: {...parked.shared_lighting, car_environment: country}}, 'self-cars-no-districts');
+  assert.throws(() => carEnvironmentPicture({...parked, shared_lighting: {...parked.shared_lighting, car_environment: {...country, areas: {...country.areas, areas: {...country.areas.areas, kinds: [1, 0, 0, 0, 1, 0, 1]}}}}}, 'district kind without districts'));
+  return {car_strips: CAR_STRIP_BYTES, bloom_960x640: bloomBytes(960, 640), ao_960x640: aoBytes(960, 640), mirror_960x640: mirrorBytes(960, 640), streak_bank: STREAK_BYTES, river_owner: riverOwnerBytes(), river_sink: RIVER_SINK_BYTES};
 }

@@ -213,10 +213,16 @@ impl State {
         ensure!(self.materials_requested&&self.material.is_none(),"Source materials request/owner");
         ensure!(sop_render::source_material_assets::Prepared::cold_bound()<COLD,"Source material cold child envelope");
         sop_render::source_material_assets::Prepared::validate_tunnels(tunnels)?;
-        let cold=self.cache.reserve_temporary_cpu(COLD).context("Source material decode cold credit")?;
+        let mut cold=self.cache.reserve_temporary_cpu(COLD).context("Source material decode cold credit")?;
         let pixels=Arc::new(sop_render::source_material_assets::Prepared::fetch(assets,4096).await?);
-        let permit=self.cache.reserve_temporary_cpu(pixels.retained_bytes()+sop_render::source_material_assets::META_CPU_BYTES).context("Source material retained CPU credit")?;
-        self.material=Some(MaterialHold{pixels,_permit:permit});drop(cold);Ok(())
+        // fetch has returned only the completed pixels; all encoded inputs,
+        // decoder scratch and earlier scan futures have dropped. Those pixels
+        // are already owned by this SAME cold credit, so transfer it rather
+        // than charging a second copy while the384MiB loan is still held.
+        let retained=pixels.retained_bytes().checked_add(sop_render::source_material_assets::META_CPU_BYTES).context("Source material retained CPU invoice overflow")?;
+        ensure!(self.cache.owns_temporary_cpu(&cold)&&retained<=cold.bytes(),"Source completed material CPU invoice {retained} exceeds its same-cache cold owner {}",cold.bytes());
+        cold.shrink_to(retained)?;
+        self.material=Some(MaterialHold{pixels,_permit:cold});Ok(())
     }
     pub fn materials(&self)->Option<Arc<sop_render::source_material_assets::Prepared>>{self.material.as_ref().map(|m|m.pixels.clone())}
     pub fn actor_preparation_credit(&self)->Result<TemporaryCpu>{
@@ -224,10 +230,17 @@ impl State {
             .context("Source detailed GPU preparation CPU credit")
     }
     pub fn begin_material_gpu(&mut self,target_bytes:usize)->Result<TemporaryCpu>{
+        self.begin_material_gpu_deferred(target_bytes,0)
+    }
+    pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize)->Result<TemporaryCpu>{
+        let current=self.actor_gpu.checked_sub(deferred).context("deferred road GPU exceeds actual actor recipe")?;
         let charge=usize::try_from(sop_render::source_material_assets::Prepared::gpu_bound()+sop_render::source_material_assets::Prepared::upload_overlap_bound())?.checked_add(target_bytes).context("Source material GPU charge overflow")?;
-        ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+charge<=GPU,"Source whole material/target GPU cold admission");
+        ensure!(self.cache.counts().gpu_bytes+current*2+charge<=GPU,"Source whole current material/target GPU cold admission");
         let permit=self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("Source GPU preparation CPU credit")?;
         self.material_gpu_charge=charge;Ok(permit)
+    }
+    pub fn admit_actor_gpu(&self)->Result<()>{
+        ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+self.material_gpu_charge<=GPU,"Source complete actor/current-material/page GPU admission");Ok(())
     }
     pub fn material_ready(&mut self,target_bytes:usize){self.material_gpu_charge=sop_render::source_material_assets::Prepared::gpu_bound()as usize+target_bytes;}
     pub fn begin_target(&mut self,new_bytes:usize)->Result<usize>{

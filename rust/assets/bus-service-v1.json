@@ -1,0 +1,46 @@
+{
+  "format": "source-bus-service-lossless-v1",
+  "derivation": "Lossless gzip of existing authenticated Native complete bus bank; no geometry/caption regeneration.",
+  "raw_bytes": 13383676,
+  "raw_sha256": "69177968213e95b6c71a7bbf2cc0378904f59fea0c56c5e9ae4cbc3202eeddbd",
+  "gzip_bytes": 8873510,
+  "gzip_sha256": "b40a72c1ba7699bf34cf477ba6367d3c487896cc2963335f18521ee494d5f032",
+  "driver_sha256": "0b238f643c782bd9bc177718e4cdbd1ca3bd46185b086c277b697654045d1fdb",
+  "caption_lines_sha256": "9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9",
+  "caption_records": 1523,
+  "caption_routes": 602,
+  "model_bytes": 4288108,
+  "metadata_bytes": 759634,
+  "bodies": [
+    {
+      "kind": "bus",
+      "pages": [
+        {
+          "street": false,
+          "vertices": 10396,
+          "indices": 13542
+        },
+        {
+          "street": true,
+          "vertices": 27384,
+          "indices": 49890
+        }
+      ]
+    },
+    {
+      "kind": "minibus",
+      "pages": [
+        {
+          "street": false,
+          "vertices": 8324,
+          "indices": 10908
+        },
+        {
+          "street": true,
+          "vertices": 21433,
+          "indices": 41931
+        }
+      ]
+    }
+  ]
+}

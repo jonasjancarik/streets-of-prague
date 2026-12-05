@@ -9,6 +9,7 @@ pub const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const PREPARATION_PEAK_BYTES: usize = 128 * 1024 * 1024;
 pub const CAPTION_PEAK_BYTES: usize = 1024 * 1024;
 pub const RESIDENT_SETS: usize = 64;
+pub const PORTABLE_BYTES:&[u8]=include_bytes!("../../../../assets/bus-service-v1.bin.gz");
 const CANONICAL: &str = "69177968213e95b6c71a7bbf2cc0378904f59fea0c56c5e9ae4cbc3202eeddbd";
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -145,6 +146,15 @@ fn u32_at(b: &[u8], at: usize) -> usize {
     u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize
 }
 impl PreparedBuses {
+    /// Full original bank, including both real models and every compressed
+    /// caption. Call only under the same PREPARATION_PEAK_BYTES cold loan.
+    pub fn from_portable(drivers:&[u8])->Result<Self>{
+        ensure!(PORTABLE_BYTES.len()<=MAX_CACHE_BYTES,"bus portable encoded bound");
+        let mut raw=Vec::new();raw.try_reserve_exact(13_383_677)?;
+        flate2::read::GzDecoder::new(PORTABLE_BYTES).take(13_383_677).read_to_end(&mut raw)?;
+        ensure!(raw.len()==13_383_676&&hex(sha256(&raw))==CANONICAL,"complete bus portable bank authentication");
+        Self::decode(Arc::from(raw),drivers)
+    }
     /// The existing scene cache must hold PREPARATION_PEAK_BYTES through decode;
     /// compact it to retained_bytes only after this immutable owner is published.
     pub fn decode(cache: Arc<[u8]>, drivers: &[u8]) -> Result<Self> {

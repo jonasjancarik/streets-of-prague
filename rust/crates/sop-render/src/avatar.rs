@@ -589,9 +589,7 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("avatar.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
                     include_str!("../../../shaders/avatar.wgsl").into(),

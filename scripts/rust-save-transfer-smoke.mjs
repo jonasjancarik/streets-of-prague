@@ -1,6 +1,7 @@
 // Source-format native transfer correctness. Root owns serialized GPU execution.
 // Diagnostic explicit paths exercise the same adapters; no OS dialog/drop claim.
 import assert from 'node:assert/strict';
+import {pointer} from './rust-ui-pointer-check.mjs';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync} from 'node:fs';
@@ -177,7 +178,8 @@ async function main() {
     assert(validator.upgrade(structuredClone(data)) && data.car === null); return {state: s, slot: s.save.last_slot, raw, data};
   }
   async function cancel() {
-    await call({op: 'save_transfer', action: 'cancel'});
+    if(argv.includes('--pointer-ui'))await pointer(call).shortcut('transfer','Escape');
+    else await call({op: 'save_transfer', action: 'cancel'});
     const s = await wait(s => phase(s) === 'Closed' && !s.save_transfer.busy, 'cancel/close transfer');
     assert(s.saved_games.state.open && s.game.paused, 'overlay close lost parent pause'); return s;
   }
@@ -237,7 +239,8 @@ async function main() {
     await call({op: 'save_transfer', action: 'import', path: inputPath});
     s = await wait(s => phase(s) === 'Preview' && !s.save_transfer.busy, 'Czech import preview');
     unchanged(s, frozen, files); await shot('import-preview-cs');
-    await call({op: 'save_transfer', action: 'confirm'});
+    if(argv.includes('--pointer-ui'))await pointer(call).shortcut('transfer','Enter');
+    else await call({op: 'save_transfer', action: 'confirm'});
     s = await wait(s => phase(s) === 'Result' && !s.save_transfer.busy, 'confirmed manual import');
     assert(transfer(s).imported && transfer(s).error === null); importedSlot = s.save_transfer.last_imported_slot;
     assert(/^hand:\d+$/.test(importedSlot) && importedSlot !== 'hand:1' && importedSlot !== manualSlot);

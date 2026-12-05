@@ -169,6 +169,13 @@ impl State {
         }
         None
     }
+    pub fn pointer_item(&self,row:usize)->Option<usize>{
+        (self.open&&self.cache.is_some()).then_some(row.checked_sub(2)?).filter(|i|*i<8)
+    }
+    pub fn pointer_focus(&mut self,item:usize)->bool{
+        if !self.open||item>=8||self.selected==item{return false;}self.selected=item;self.cache=None;true
+    }
+    pub fn pointer_footer(&self,row:usize)->Option<&str>{(self.open&&self.cache.is_some()&&row==11).then(||self.lines[row].as_str())}
     pub fn rows(&mut self, lang: Lang, current: Kind, fixed: bool, live: bool) -> &[String] {
         let key = (lang, self.selected, current, self.pending, fixed, live);
         if self.cache == Some(key) {

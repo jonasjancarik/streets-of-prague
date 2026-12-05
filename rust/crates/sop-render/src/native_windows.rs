@@ -313,13 +313,13 @@ impl ReadyNativeWindow {
             ],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
             label: Some("source opaque display Lambert emissive"),
             source: wgpu::ShaderSource::Wgsl(sun_shader().into()),
         });
-        let roof_shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source roof clutter coverings"),source:wgpu::ShaderSource::Wgsl(roof_source.into())});
+        let roof_shader=crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor{label:Some("Source roof clutter coverings"),source:wgpu::ShaderSource::Wgsl(roof_source.into())});
         let shell_source=format!("{}\n{}",sun_shader(),include_str!("../../../shaders/native_shell.wgsl"));
-        let shell_shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source shell using Window owner"),source:wgpu::ShaderSource::Wgsl(shell_source.into())});
+        let shell_shader=crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor{label:Some("Source shell using Window owner"),source:wgpu::ShaderSource::Wgsl(shell_source.into())});
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -599,7 +599,7 @@ fn prepare_image(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let shader = device.create_shader_module( wgpu::ShaderModuleDescriptor {
         label: Some("literal Three187 mip shader"),
         source: wgpu::ShaderSource::Wgsl(crate::building_plaster_mips::WGSL.into()),
     });

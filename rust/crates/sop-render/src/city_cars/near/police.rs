@@ -106,7 +106,7 @@ impl PoliceFrame {
             ensure!(
                 p.paint[3].is_finite()
                     && p.paint[3].fract() == 0.
-                    && (0. ..256.).contains(&p.paint[3]),
+                    && (0. ..crate::car_environment::frame::PACKED_LIMIT as f32).contains(&p.paint[3]),
                 "police lamp flags"
             );
             ensure!(
@@ -167,6 +167,8 @@ pub struct ReadyPoliceCars {
     source: Option<[crate::sun_shadows::Pipeline; 2]>,
     frame: PoliceFrame,
     cabins: [Vec<f64>; 4],
+    /// The car environment whose views the material group embeds.
+    environment: Arc<()>,
 }
 impl ReadyPoliceCars {
     pub(super) fn driver_inputs(&self) -> impl Iterator<Item = (CityActorId, HatchPose, &[f64])> {
@@ -233,6 +235,10 @@ impl ReadyPoliceCars {
         ensure!(
             hatch.registration_resources().0 == &self.registration,
             "police car registration atlas replaced"
+        );
+        ensure!(
+            Arc::ptr_eq(&r.car_environment()?.token, &self.environment),
+            "police car environment replaced"
         );
         Ok(())
     }
@@ -396,7 +402,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("police shared existing registration atlas"),
-                    entries: &[
+                    entries: &crate::car_environment::with_entries(&[
                         wgpu::BindGroupLayoutEntry {
                             binding: 0,
                             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -413,8 +419,9 @@ impl Renderer {
                             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                             count: None,
                         },
-                    ],
+                    ]),
                 });
+        let environment = self.car_environment()?;
         let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("police retained actual poses"),
             size: (MAX_INSTANCES * INSTANCE_BYTES) as u64,
@@ -443,8 +450,9 @@ impl Renderer {
             },wgpu::BindGroupEntry{binding:2,resource:dents.as_entire_binding()},wgpu::BindGroupEntry{binding:3,resource:beacons.as_entire_binding()}],
         });
         let view = texture.create_view(&Default::default());
+        let [e0, e1, e2] = environment.entries();
         let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("one police plate binding"),
+            label: Some("one police plate + car environment binding"),
             layout: &material_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -455,6 +463,9 @@ impl Renderer {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
+                e0,
+                e1,
+                e2,
             ],
         });
         let bodies = s
@@ -538,6 +549,7 @@ impl Renderer {
             source,
             frame: PoliceFrame::new(),
             cabins: std::array::from_fn(|i| s.get(BodyKey::ALL[i]).cabin_layout.clone()),
+            environment: environment.token.clone(),
         };
         ready.check(self)?;
         Ok(ready)

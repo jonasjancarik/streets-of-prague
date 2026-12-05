@@ -60,6 +60,8 @@ pub struct Part {
     pub indices: Vec<u32>,
     pub bounds: [[f32; 3]; 2],
     pub kind: Kind,
+    /// Source finishBridgeStone walk indices precede the unchanged asphalt rest.
+    pub charles_setts:usize,
     pub level: i32,
     pub order: i32,
     pub top_only: bool,

@@ -181,6 +181,19 @@ impl Panel {
             self.dirty = true;
         }
     }
+    /// Shortcuts are hit only on the exact footer written by this panel.
+    pub fn pointer_footer(&self,row:usize)->Option<&str>{
+        (self.open&&!self.dirty&&(matches!(row,12|13))).then(||self.lines[row].as_str())
+    }
+    pub fn pointer_item(&self,row:usize)->Option<usize>{
+        let local=row.checked_sub(2)?/2;
+        let item=self.selected/PAGE*PAGE+local;
+        (self.open&&!self.dirty&&local<PAGE&&item<self.entries.len()).then_some(item)
+    }
+    pub fn pointer_focus(&mut self,item:usize)->bool{
+        if !self.open||item>=self.entries.len()||self.selected==item{return false;}
+        self.selected=item;self.confirm=None;self.notice=Notice::None;self.dirty=true;true
+    }
     pub fn input(&mut self, key: Key, snapshot: Snapshot, now: Duration) -> Action {
         self.expire(now);
         if !self.open {

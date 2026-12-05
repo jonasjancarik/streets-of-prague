@@ -74,7 +74,7 @@ impl State {
         (game, player): (&Game, &NativePlayerVehicle),
         motion: &NativeMotion,
         ground: &impl Ground,
-        renderer: &mut Renderer,
+        (renderer, areas): (&mut Renderer, &mut crate::native_car_environment::CarAreas),
     ) -> Result<()> {
         ensure!(
             self.epoch == epoch && model.model.owns(&self.model),
@@ -125,6 +125,8 @@ impl State {
             } else {
                 0
             };
+        // Source CarPool.areaOf: this body's kind of area rides in paint.w.
+        let lamps = areas.pack(self.id.encoded(), [car.x, car.y], lamps, ground)?;
         let pose = HatchPose::new(
             transform.render_matrix(),
             HatchAppearance::from_hex(paint, lamps)?,

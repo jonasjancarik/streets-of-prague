@@ -145,6 +145,18 @@ impl Menu {
     pub fn is_open(&self) -> bool {
         self.open
     }
+    /// Source row ownership beside the writer below (the first item is row4).
+    /// Shortcuts are hit only on the exact footer written by this panel.
+    pub fn pointer_footer(&self,row:usize)->Option<&str>{
+        (self.open&&self.cache.is_some()&&(matches!(row,12|13|14))).then(||self.lines[row].as_str())
+    }
+    pub fn pointer_item(&self,row:usize)->Option<usize>{
+        (self.open&&self.cache.is_some()).then_some(row.checked_sub(4)?).filter(|i|*i<usize::from(ITEMS))
+    }
+    pub fn pointer_focus(&mut self,item:usize)->bool{
+        if !self.open||item>=usize::from(ITEMS)||usize::from(self.selected)==item{return false;}
+        self.selected=item as u8;if matches!(self.notice,Notice::Unavailable(_)){self.notice=Notice::None;} self.cache=None; true
+    }
     pub fn status(&self) -> Status {
         Status {
             difficulty:self.difficulty,
@@ -329,6 +341,7 @@ impl Menu {
         };
         self.lines[11].push_str(text(self.lang, message));
         self.lines[12].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
+        self.lines[12].push_str(if self.lang==Lang::Cs{" | F1 NÁPOVĚDA"}else{" | F1 HELP"});
         self.lines[13].push_str(text(self.lang, "ESC RESUME - F10 SOUND - F11 CAMERA"));
         self.lines[13].push_str(if self.lang == Lang::En {
             " | L ČEŠTINA"

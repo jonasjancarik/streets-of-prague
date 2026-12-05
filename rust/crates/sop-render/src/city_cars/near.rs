@@ -221,7 +221,7 @@ impl Frame {
                 paint: i.paint,
             })?;
             ensure!(
-                i.lamps < 256
+                i.lamps < crate::car_environment::frame::PACKED_LIMIT
                     && i.position.iter().all(|v| v.is_finite() && v.abs() < 1e7)
                     && [i.heading, i.forward_speed, i.angular_velocity]
                         .iter()
@@ -454,6 +454,20 @@ impl Frame {
             h.near = false;
         }
     }
+    /// Called only when the host publishes a genuinely new actor namespace.
+    /// A far-only update in the same scene keeps its visual history instead.
+    fn reset_scene(&mut self) {
+        self.clear_draws();
+        self.formed_coupe_active = false;
+        self.history.clear();
+        self.next_history.clear();
+        self.ids.clear();
+        self.far.clear();
+        self.tagged.clear();
+        self.packed.clear();
+        self.external.clear();
+        self.dents.clear();
+    }
     fn cpu_bytes(&self) -> usize {
         size_of::<Self>()
             + (self.history.capacity() + self.next_history.capacity()) * size_of::<History>()
@@ -487,6 +501,10 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     s.push_str(dents::WGSL);
     replace(&mut s,"var p=position;var n=normal;var out:Output;","var p=position;var n=normal;var out:Output;\n if hinge.z>=0. {n=dent_normal(p,n,instance);p+=dent_move(p,instance);}")?;
     replace(&mut s,"p=axle+roll_wheel", "n=dent_normal(axle,n,instance);let bent=dent_wheel(axle,instance);\n  p=axle+bent+roll_wheel")?;
+    // Source profiles: car.ts carCoat with the car's kind of area (paint.w).
+    if profile.is_some() {
+        s = crate::car_environment::hatch_family(&s, "car.paint.w")?;
+    }
     Ok(s)
 }
 fn shader_without_dents(profile: Option<SourceProfile>) -> Result<String> {
@@ -570,17 +588,21 @@ fn validate_dent_limits(l:&wgpu::Limits)->Result<()> {
     ensure!(l.max_storage_buffers_per_shader_stage>=3 && l.max_storage_buffer_binding_size>=rows && l.max_buffer_size>=rows,"near Hatch Source blow storage limits");Ok(())
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
+    validate_limits_mode(l,crate::road_pose::Mode::Storage)
+}
+pub(crate) fn validate_limits_mode(l:&wgpu::Limits,mode:crate::road_pose::Mode)->Result<()>{
     ensure!(
-        l.max_storage_buffers_per_shader_stage >= 2
+        (mode==crate::road_pose::Mode::UintTexture||l.max_storage_buffers_per_shader_stage >= 2
             && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
-            && l.max_buffer_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
+            && l.max_buffer_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64)
             && l.max_vertex_attributes >= 7
             && l.max_vertex_buffers >= 1
             && l.max_vertex_buffer_array_stride >= 52
             && l.max_bind_groups >= 3
-            && l.max_sampled_textures_per_shader_stage >= 1
-            && l.max_samplers_per_shader_stage >= 1
-            && l.max_inter_stage_shader_variables >= 7,
+            && l.max_sampled_textures_per_shader_stage >= 2
+            && l.max_samplers_per_shader_stage >= 2
+            && l.max_inter_stage_shader_variables
+                > crate::car_environment::AREA_LOCATION,
         "near car storage/vertex limits"
     );
     Ok(())
@@ -605,9 +627,9 @@ pub struct ReadyNearCityCars {
     scene: Option<Scene>,
     bodies: Vec<Body>,
     mounts: [[f64; 16]; 8],
-    instances: wgpu::Buffer,
-    external:wgpu::Buffer,
-    dents:wgpu::Buffer,
+    instances: crate::road_pose::Bank,
+    external:crate::road_pose::Bank,
+    dents:crate::road_pose::Bank,
     pose_layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
     material: wgpu::BindGroup,
@@ -616,6 +638,8 @@ pub struct ReadyNearCityCars {
     legacy: [crate::sun_shadows::Pipeline; 2],
     source: Option<[crate::sun_shadows::Pipeline; 2]>,
     frame: Frame,
+    /// The car environment whose views the material group embeds.
+    environment: Arc<()>,
 }
 impl ReadyNearCityCars {
     /// Read-only shared pose resources for an additional complete source body.
@@ -662,13 +686,14 @@ impl ReadyNearCityCars {
         s.owns(&self.owner)
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.instances.size()+self.external.size()+self.dents.size()
+        self.instances.buffer_bytes()+self.external.buffer_bytes()+self.dents.buffer_bytes()
             + self
                 .bodies
                 .iter()
                 .map(|b| b.vertices.size() + b.indices.size())
                 .sum::<u64>()
     }
+    pub fn pose_texture_bytes(&self)->u64{self.instances.texture_bytes()+self.external.texture_bytes()+self.dents.texture_bytes()}
     pub fn retained_cpu_bytes(&self) -> usize {
         size_of::<Self>() - size_of::<Frame>()
             + self.frame.cpu_bytes()
@@ -701,6 +726,10 @@ impl ReadyNearCityCars {
         ensure!(
             hatch.registration_resources().0 == &self.registration,
             "near car registration atlas replaced"
+        );
+        ensure!(
+            Arc::ptr_eq(&r.car_environment()?.token, &self.environment),
+            "near car environment replaced"
         );
         Ok(())
     }
@@ -814,7 +843,7 @@ fn pipelines(
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-    let shader = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let shader = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
         label: Some("source near traffic instanced hatch material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
@@ -863,14 +892,36 @@ fn pipelines(
     })
 }
 impl Renderer {
+    /// Discard actor-ID and picture history at a committed scene replacement.
+    /// Model buffers and all prepaid vector capacities stay resident. Do not
+    /// call during candidate preparation/cancellation or same-scene recovery.
+    pub fn reset_city_car_scene(&mut self) {
+        if let Some(near) = &mut self.near_city_cars {
+            near.frame.reset_scene();
+        }
+        if let Some(far) = &mut self.city_cars {
+            far.frame.scratch.clear();
+            far.frame.packed.clear();
+            far.frame.ranges = std::array::from_fn(|_| 0..0);
+            far.frame.shadow_ranges = std::array::from_fn(|_| 0..0);
+            far.frame.camera = None;
+            far.frame.status = super::Status::default();
+        }
+        if let Some(drivers) = &mut self.near_city_drivers {
+            drivers.clear_draws();
+        }
+        self.clear_formed_sedan_draws();
+        self.clear_formed_coupe_draws();
+    }
     pub async fn prepare_near_city_cars(
         &self,
         s: &PreparedNearTraffic,
     ) -> Result<ReadyNearCityCars> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        validate_limits(&self.device.limits())?;
-        validate_dent_limits(&self.device.limits())?;
+        let mode=crate::road_pose::Mode::for_renderer(self);
+        validate_limits_mode(&self.device.limits(),mode)?;
+        if mode==crate::road_pose::Mode::Storage{validate_dent_limits(&self.device.limits())?;}
         ensure!(
             self.city_cars.is_some() && s.bodies().len() == 8,
             "near car original far bank/all classes required"
@@ -919,10 +970,10 @@ impl Renderer {
             .as_ref()
             .context("near car actual registration atlas not prepared")?;
         let (texture, sampler, registration_bytes) = hatch.registration_resources();
-        let legacy_code = shader(None)?;
+        let legacy_code = crate::road_pose::near(shader(None)?,mode)?;
         let source_code = scene
             .as_ref()
-            .map(|s| shader(Some(s.profile)))
+            .map(|s| crate::road_pose::near(shader(Some(s.profile))?,mode))
             .transpose()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -930,13 +981,13 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("near traffic shared source pose storage"),
-                entries: &{let mut entries=pose_layout_entries(MAX_INSTANCES).to_vec();entries.push(wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((MAX_INSTANCES*size_of::<dents::Dents>())as u64)},count:None});entries},
+                entries: &{let mut entries=if mode==crate::road_pose::Mode::Storage{pose_layout_entries(MAX_INSTANCES).to_vec()}else{vec![mode.entry(0,(MAX_INSTANCES*INSTANCE_BYTES)as u64),mode.entry(1,(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64)]};entries.push(mode.entry(2,(MAX_INSTANCES*size_of::<dents::Dents>())as u64));entries},
             });
         let material_layout =
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("near traffic shared existing registration atlas"),
-                    entries: &[
+                    entries: &crate::car_environment::with_entries(&[
                         wgpu::BindGroupLayoutEntry {
                             binding: 0,
                             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -953,27 +1004,25 @@ impl Renderer {
                             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                             count: None,
                         },
-                    ],
+                    ]),
                 });
-        let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("near traffic retained 1024 poses"),
-            size: (MAX_INSTANCES * INSTANCE_BYTES) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let external=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("near actual four-wheel readback"),size:(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-        let dents=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("near actual Hatch Source blow rows"),size:(MAX_INSTANCES*size_of::<dents::Dents>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+        let environment = self.car_environment()?;
+        let instances=crate::road_pose::Bank::new(&self.device,"near actual source poses",(MAX_INSTANCES*INSTANCE_BYTES)as u64,mode)?;
+        let external=crate::road_pose::Bank::new(&self.device,"near actual four-wheel readback",(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64,mode)?;
+        let dents=crate::road_pose::Bank::new(&self.device,"near actual blow rows",(MAX_INSTANCES*size_of::<dents::Dents>())as u64,mode)?;
+
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one near traffic pose binding"),
             layout: &pose_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: instances.as_entire_binding(),
-            },wgpu::BindGroupEntry{binding:1,resource:external.as_entire_binding()},wgpu::BindGroupEntry{binding:2,resource:dents.as_entire_binding()}],
+                resource: instances.binding(),
+            },wgpu::BindGroupEntry{binding:1,resource:external.binding()},wgpu::BindGroupEntry{binding:2,resource:dents.binding()}],
         });
         let view = texture.create_view(&Default::default());
+        let [e0, e1, e2] = environment.entries();
         let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("one near traffic plate binding"),
+            label: Some("one near traffic plate + car environment binding"),
             layout: &material_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -984,6 +1033,9 @@ impl Renderer {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
+                e0,
+                e1,
+                e2,
             ],
         });
         let bodies = s
@@ -1064,6 +1116,7 @@ impl Renderer {
             legacy,
             source,
             frame: Frame::new(),
+            environment: environment.token.clone(),
         };
         ready.check(self)?;
         Ok(ready)
@@ -1142,7 +1195,7 @@ impl Renderer {
     /// Shared source atlas is already charged to foreground while it owns it.
     pub fn retained_near_city_car_texture_bytes(&self) -> u64 {
         self.near_city_cars.as_ref().map_or(0, |c| {
-            if self
+            c.pose_texture_bytes()+if self
                 .hatch
                 .as_ref()
                 .is_some_and(|h| h.registration_resources().0 == &c.registration)
@@ -1153,6 +1206,7 @@ impl Renderer {
             }
         })
     }
+    pub fn retained_near_city_car_pose_texture_bytes(&self)->u64{self.near_city_cars.as_ref().map_or(0,|c|c.pose_texture_bytes())}
     pub fn retained_near_city_car_cpu_bytes(&self) -> usize {
         self.near_city_cars
             .as_ref()
@@ -1283,19 +1337,16 @@ impl Renderer {
         }
         self.device_loss.check_owner(&self.lighting_owner)?;
         // Every old/far/new cohort is complete before the first GPU write.
-        if !near.frame.packed.is_empty() {
-            self.queue
-                .write_buffer(&near.instances, 0, bytemuck::cast_slice(&near.frame.packed));
-            self.queue.write_buffer(&near.external,0,bytemuck::cast_slice(&near.frame.external));
-            self.queue.write_buffer(&near.dents,0,bytemuck::cast_slice(&near.frame.dents));
-        }
+        let near_calls=near.instances.write(&self.queue,bytemuck::cast_slice(&near.frame.packed))
+            +near.external.write(&self.queue,bytemuck::cast_slice(&near.frame.external))
+            +near.dents.write(&self.queue,bytemuck::cast_slice(&near.frame.dents));
         if !far.frame.packed.is_empty() {
             self.queue
                 .write_buffer(&far.instances, 0, bytemuck::cast_slice(&far.frame.packed));
         }
-        if let (Some(installed), Some(frame)) = (&mut self.formed_sedan, formed_frame) {
-            installed.ready.publish(&self.queue, frame);
-        }
+        let formed_calls=if let (Some(installed), Some(frame)) = (&mut self.formed_sedan, formed_frame) {
+            installed.ready.publish(&self.queue, frame)
+        }else{0};
         let coupe_upload =
             if let (Some(installed), Some(frame)) = (&mut self.formed_coupe, coupe_frame) {
                 installed.ready.publish(&self.queue, &frame)
@@ -1307,10 +1358,10 @@ impl Renderer {
             u.0 += (near.frame.packed.len() * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>())
                 + far.frame.packed.len() * super::INSTANCE_BYTES) as u64;
             u.1 +=
-                3*u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
+                near_calls + u64::from(!far.frame.packed.is_empty());
             if formed_frame.is_some() {
                 u.0 += (near.frame.formed.len() * crate::formed_sedan::POSE_BYTES) as u64 + 16;
-                u.1 += 1 + u64::from(!near.frame.formed.is_empty());
+                u.1 += formed_calls;
             }
             u.0 += coupe_upload;
             u.1 += u64::from(coupe_upload > 0);
@@ -1754,7 +1805,7 @@ mod tests {
         let old_history = f.history[0].motion.unwrap().registration();
         let old_ranges = f.ranges.clone();
         let mut invalid = car;
-        invalid.lamps = 256;
+        invalid.lamps = crate::car_environment::frame::PACKED_LIMIT;
         assert!(f.prepare(camera(), view, &mounts(), &[invalid]).is_err());
         assert!(f.prepare(camera(), view, &mounts(), &[car, car]).is_err());
         let mut wrong = car;
@@ -1772,6 +1823,17 @@ mod tests {
         assert_eq!(f.status.near, status.near);
         assert_eq!(f.ranges, old_ranges);
         assert_eq!(f.history[0].motion.unwrap().registration(), old_history);
+        // A new namespace may reuse the exact same full ID for another class.
+        // Clear only at commit: the strict same-scene class check above remains.
+        let bytes = f.cpu_bytes();
+        let fresh_ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 1).unwrap();
+        let fresh = fresh_ids.allocate().unwrap();
+        assert_eq!(fresh.id(), car.id);
+        f.reset_scene();
+        wrong.id = fresh.id();
+        commit(&mut f, &[wrong], view);
+        assert_eq!(f.history[0].class, FourWheelClass::Suv);
+        assert_eq!(f.cpu_bytes(), bytes);
         drop(a);
         let b = ids.allocate().unwrap();
         car.id = b.id();

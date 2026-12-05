@@ -168,10 +168,10 @@ mod native_cycle_view {
             assert_eq!(v.frames.len(), MAX_CYCLES - 1);
         }
         #[test]
-        fn five_real_mounted_and_three_civilian_roles_share_existing_eight_person_owner(){
+        fn five_real_mounted_and_three_civilian_roles_share_the_source_person_owner(){
             let a=assets();let mut v=view();
-            let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),10).unwrap();
-            let leases:Vec<_>=(0..10).map(|_|ids.allocate().unwrap()).collect();
+            let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),MAX_COHORT+1).unwrap();
+            let leases:Vec<_>=(0..MAX_COHORT+1).map(|_|ids.allocate().unwrap()).collect();
             let mut cars:Vec<_>=(0usize..5).map(|i|car(if i.is_multiple_of(2){Kind::Bike}else{Kind::Moto},3.+i as f64,None)).collect();
             let poses=|cars:&[Car]|cars.iter().enumerate().map(|(i,c)|pose(leases[i].id(),c)).collect::<Vec<_>>();
             v.plan_claims(poses(&cars),input(),ready()).unwrap();
@@ -182,10 +182,21 @@ mod native_cycle_view {
                 group:1,person:1+i,choice:13,look:cars[i].rider.unwrap()},rider_seed:None,
                 animation:sop_core::player::AnimationState::default(),transform:Transform{origin:[5.+i as f64,1.,5.5],axes:[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]},held:false}).collect();
             let capacity=v.retained_bytes();let tables=(v.people.capacity(),v.pending.capacity(),v.simple.capacity());
-            assert_eq!(tables,(8,7,10));assert_eq!(MAX_MOUNTED,7);
+            assert_eq!(tables,(MAX_COHORT,MAX_MOUNTED,MAX_COHORT+2));assert_eq!(v.people_capacity(),MAX_COHORT);
             for street in [true,false]{let mut tier=input();tier.street=street;
                 v.plan_claims(poses(&cars),tier,ready()).unwrap();v.finish_claims().unwrap();
-                v.update_with_people(&a.model,poses(&cars),people.iter().copied(),&[],1./60.).unwrap();
+                let mut queried=Vec::new();
+                v.update_with_people_and_areas(&a.model,poses(&cars),people.iter().copied(),&[],1./60.,&mut |id,at,lamps|{
+                    queried.push((id,at,lamps));
+                    sop_render::car_environment::frame::pack_area(lamps,6)
+                }).unwrap();
+                assert_eq!(queried.len(),cars.len());
+                for(id,at,lamps)in queried{
+                    let n=leases.iter().position(|l|l.id()==id).unwrap();
+                    assert_eq!(at,[cars[n].x,cars[n].y]);
+                    let packet=v.frames.iter().find(|p|p.id==id).unwrap();
+                    assert_eq!(sop_render::car_environment::frame::unpack_area(packet.lamps),(lamps,6));
+                }
                 assert_eq!(v.status().extra_people,3);assert_eq!(v.simple.len()+usize::from(v.instance().is_some()),8);
                 assert_eq!(v.retained_bytes(),capacity);assert_eq!((v.people.capacity(),v.pending.capacity(),v.simple.capacity()),tables);
                 let expected:std::collections::BTreeSet<_>=leases[..8].iter().map(|l|l.id().encoded()).collect();
@@ -194,7 +205,12 @@ mod native_cycle_view {
             let duplicate=PersonPose{id:leases[0].id(),..people[0]};
             assert!(v.update_with_people(&a.model,poses(&cars),[duplicate],&[],0.).is_err());
             let ninth=PersonPose{id:leases[8].id(),..people[0]};
-            assert!(v.update_with_people(&a.model,poses(&cars),people.iter().copied().chain([ninth]),&[],0.).is_err());
+            v.update_with_people(&a.model,poses(&cars),people.iter().copied().chain([ninth]),&[],0.).unwrap();
+            assert_eq!(v.status().extra_people,4);
+            assert_eq!(v.simple.len()+usize::from(v.instance().is_some()),9);
+            assert_eq!(v.retained_bytes(),capacity);
+            let overflow=leases[5..].iter().map(|l|PersonPose{id:l.id(),..people[0]});
+            assert!(v.update_with_people(&a.model,poses(&cars),overflow,&[],0.).is_err());
         }
         fn input() -> Input {
             Input {

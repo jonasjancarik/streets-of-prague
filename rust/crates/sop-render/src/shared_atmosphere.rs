@@ -241,10 +241,10 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<AtmosphereBytes> {
     crate::shared_lighting::validate_limits(l)?;
     ensure!(
         l.max_texture_dimension_2d >= BANK_WIDTH
-            && l.max_bindings_per_bind_group >= 18
+            && l.max_bindings_per_bind_group >= 19
             && l.max_uniform_buffers_per_shader_stage >= 7
             && l.max_sampled_textures_per_shader_stage >= 15
-            && l.max_samplers_per_shader_stage >= 9
+            && l.max_samplers_per_shader_stage >= 10
             && l.max_buffers_and_acceleration_structures_per_shader_stage >= 7
             && l.max_non_sampler_bindings >= 15
             && l.max_uniform_buffer_binding_size >= crate::street_lamps::UNIFORM_BYTES
@@ -268,10 +268,10 @@ pub fn validate_formats(
     }
     Ok(())
 }
-pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 18] {
+pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 19] {
     let old = crate::shared_lighting::layout_entries();
     std::array::from_fn(|i| {
-        if i==17 {wgpu::BindGroupLayoutEntry{binding:17,visibility:wgpu::ShaderStages::VERTEX_FRAGMENT,count:None,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}}}else if i>=15 {wgpu::BindGroupLayoutEntry{binding:i as u32,visibility:wgpu::ShaderStages::VERTEX_FRAGMENT,count:None,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}}}else if i>=12 {wgpu::BindGroupLayoutEntry{binding:i as u32,visibility:wgpu::ShaderStages::FRAGMENT,count:None,ty:match i{12=>wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(80)},13=>wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},_=>wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)}}}else if i >= 8 {
+        if i==18 {wgpu::BindGroupLayoutEntry{binding:18,visibility:wgpu::ShaderStages::VERTEX_FRAGMENT,count:None,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)}}else if i==17 {wgpu::BindGroupLayoutEntry{binding:17,visibility:wgpu::ShaderStages::VERTEX_FRAGMENT,count:None,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}}}else if i>=15 {wgpu::BindGroupLayoutEntry{binding:i as u32,visibility:wgpu::ShaderStages::VERTEX_FRAGMENT,count:None,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}}}else if i>=12 {wgpu::BindGroupLayoutEntry{binding:i as u32,visibility:wgpu::ShaderStages::FRAGMENT,count:None,ty:match i{12=>wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(80)},13=>wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},_=>wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)}}}else if i >= 8 {
             wgpu::BindGroupLayoutEntry { binding:i as u32,visibility:wgpu::ShaderStages::VERTEX_FRAGMENT,count:None,ty:match i {8=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(crate::street_lamps::UNIFORM_BYTES)},11=>wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),_=>wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}} }
         } else if i < 5 {
             old[i]
@@ -308,6 +308,7 @@ pub struct ReadyAtmosphere {
     _textures: [wgpu::Texture; 2],
     pub(crate) lamps:crate::street_lamps::Maps,
     pub(crate) sun_shadows:crate::sun_shadows::Maps,
+    _point_sampler: Option<wgpu::Sampler>,
 }
 impl ReadyAtmosphere {
     pub const fn bytes(&self) -> AtmosphereBytes {
@@ -414,6 +415,13 @@ impl Renderer {
         );
         let lamps=crate::street_lamps::Maps::new(self)?;
         let sun_shadows=crate::sun_shadows::Maps::new(self)?;
+        // Only GLES needs another sampler object; Native/WebGPU alias the existing
+        // comparison sampler in the otherwise unused additive binding.
+        let point_sampler=crate::portable_depth::is_gl(&self.device).then(|| self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label:Some("Source posed-lamp exact texel comparison (GLES)"),
+            mag_filter:wgpu::FilterMode::Nearest,min_filter:wgpu::FilterMode::Nearest,
+            compare:Some(wgpu::CompareFunction::LessEqual),..Default::default()
+        }));
         let sun_view=sun_shadows.texture.create_view(&Default::default());
         let lamp_views=lamps.textures.each_ref().map(|t|t.create_view(&Default::default()));
         let views = [
@@ -466,6 +474,7 @@ impl Renderer {
                 wgpu::BindGroupEntry{binding:13,resource:wgpu::BindingResource::TextureView(sun_view)},
                 wgpu::BindGroupEntry{binding:14,resource:wgpu::BindingResource::Sampler(&sun_shadows.sampler)},
                 wgpu::BindGroupEntry{binding:17,resource:wgpu::BindingResource::TextureView(close_view)},
+                wgpu::BindGroupEntry{binding:18,resource:wgpu::BindingResource::Sampler(point_sampler.as_ref().unwrap_or(&sun_shadows.sampler))},
             ],
         });
         let bind=make_bind(&sun_view,&close_view);
@@ -485,7 +494,7 @@ impl Renderer {
             uniform,
             layout,
             bind,shadow_bind,
-            _textures: [bank, noise],lamps,sun_shadows,
+            _textures: [bank, noise],lamps,sun_shadows,_point_sampler:point_sampler,
         })
     }
     pub fn install_atmosphere(&mut self, ready: ReadyAtmosphere) -> Result<()> {

@@ -177,6 +177,7 @@ pub(super) fn append(
         indices: arrays.indices,
         bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
         kind,
+        charles_setts:0,
         level: deck.map_or(0, |d| t.structures[d].level),
         order,
         top_only: false,
@@ -211,6 +212,58 @@ pub(super) fn append(
         part.indices.iter().all(|i| (*i as usize) < n),
         "static tram actual indices"
     );
+    if kind == Kind::DeckAsphalt
+        && order == -599
+        && let Some(deck) = deck
+    {
+        m.phase(
+            out.retained_bytes()
+                + part.retained_bytes()
+                + arrays.normals.capacity() * 12
+                + arrays.alpha.as_ref().map_or(0, |v| v.capacity() * 4)
+                + crate::bridge_stone::PREPARATION_BYTES
+                + part.indices.len() * 4
+                + part.indices.len() / 3,
+        )?;
+        if let Some(recipe) = crate::bridge_stone::Recipe::prepare(&world.index, t)? {
+            let rails = crate::bridge_stone::rails(world, deck, &recipe.bridge)?;
+            if !rails.is_empty() {
+                let mut flags = Vec::new();
+                flags.try_reserve_exact(part.indices.len() / 3)?;
+                let mut selected = 0usize;
+                for tri in part.indices.as_chunks::<3>().0 {
+                    let p = tri.map(|i| part.vertices[i as usize].position);
+                    let point = [
+                        p.iter().map(|p| f64::from(p[0])).sum::<f64>() / 3.,
+                        -p.iter().map(|p| f64::from(p[2])).sum::<f64>() / 3.,
+                    ];
+                    let walk = crate::bridge_stone::belongs(point, &rails, || m.work(1))?;
+                    selected += usize::from(walk) * 3;
+                    flags.push(walk);
+                }
+                if selected > 0 {
+                    let mut indices = Vec::new();
+                    indices.try_reserve_exact(part.indices.len())?;
+                    indices.resize(part.indices.len(), 0);
+                    let (mut walk, mut other) = (0, selected);
+                    for (tri, selected) in part.indices.as_chunks::<3>().0.iter().zip(flags) {
+                        let at = if selected {
+                            let p = walk;
+                            walk += 3;
+                            p
+                        } else {
+                            let p = other;
+                            other += 3;
+                            p
+                        };
+                        indices[at..at + 3].copy_from_slice(tri);
+                    }
+                    part.indices = indices;
+                    part.charles_setts = selected;
+                }
+            }
+        }
+    }
     m.stats.vertices += n;
     m.stats.indices += part.indices.len();
     out.parts.push(part);

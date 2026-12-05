@@ -87,11 +87,7 @@ mod van_tests;
 #[path="four_wheel/bus_tests.rs"]
 mod bus_tests;
 
-pub(super) fn bus_capture_baseline(data:&SaveData,descriptor:sop_app::persistence::live::QualifiedCarDescriptor<'_>)->Result<SaveData>{
-    ensure!(matches!(descriptor.type_key,"bus"|"minibus")&&descriptor.paint==CityVehicle::SOURCE_BUS_PAINT&&descriptor.model.is_none(),"actual Bus descriptor is not qualified");
-    ensure!(data.field_raw(&["car","type"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v==descriptor.type_key)),"Bus normalization cannot repair a foreign baseline");
-    Ok(data.patched([SavePatch::set(&["car","paint"],serde_json::json!(CityVehicle::SOURCE_BUS_PAINT)),SavePatch::set(&["car","variant"],serde_json::json!(null))])?)
-}
+pub(super) use sop_app::persistence::four_wheel::bus_capture_baseline;
 pub(super) fn ambulance_capture_baseline(data:&SaveData,descriptor:sop_app::persistence::live::QualifiedCarDescriptor<'_>)->Result<SaveData>{
     ensure!(descriptor.type_key=="ambulance"&&descriptor.paint==CityVehicle::SOURCE_AMBULANCE_PAINT&&descriptor.model.is_none(),"actual ambulance descriptor is not qualified");
     ensure!(data.field_raw(&["car","type"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v=="ambulance")),"ambulance normalization cannot repair a foreign baseline");

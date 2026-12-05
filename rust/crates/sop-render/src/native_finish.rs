@@ -52,7 +52,7 @@ impl ReadyNativeFinish {
             ],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
             label: Some("source finish Lambert relief"),
             source: wgpu::ShaderSource::Wgsl(shader().into()),
         });

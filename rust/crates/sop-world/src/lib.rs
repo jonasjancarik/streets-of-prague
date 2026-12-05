@@ -7,6 +7,7 @@ pub mod asset_hash;
 pub mod bounded;
 pub mod bridge_walk;
 pub mod bridges;
+pub mod bridge_stone;
 pub mod building_stone;
 pub mod building_shell;
 pub mod building_close;
@@ -438,6 +439,7 @@ pub struct Mesh {
 pub enum MaterialFamily {
     #[default]
     FlatLit,
+    CharlesStone,
     TunnelWall,
     TunnelSoffit,
     Asphalt,
@@ -450,7 +452,7 @@ pub enum MaterialFamily {
     /// Actual Source passage finish0..8;9 is the lit portal surround.
     Passage(u8),
 }
-impl MaterialFamily{pub fn index(self)->usize{match self{Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
+impl MaterialFamily{pub fn index(self)->usize{match self{Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
 
 #[derive(Debug)]
 pub struct MaterialRange {

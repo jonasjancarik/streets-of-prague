@@ -24,7 +24,7 @@ assert(!args.includes('--materials')||args.includes('--source-world'),'Source ma
 assert(!args.includes('--materials')||!args.includes('--xr'),'off-axis Source material XR remains a required separate consumer');
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
-const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
+const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe','bus','minibus'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
 assert(!ordinary||!args.includes('--owned-van'),'select one saved road scenario');
 assert(!ordinary||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'ordinary road bodies require joint Source profile');
 assert(!ordinary||!['--gamepad','--touch','--xr','--haptics'].some(a=>args.includes(a)),'selected road observer uses bounded ordinary keyboard flow');
@@ -34,9 +34,10 @@ const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
-if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs');
+if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs','rust/crates/sop-render/src/road_pose.rs','rust/crates/sop-render/src/capabilities.rs','rust/crates/sop-render/src/lib.rs','rust/crates/sop-render/src/city_cars/near.rs');
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a');
 if(['sedan','coupe'].includes(ordinary))pinned.push('rust/assets/formed-road-v1.json','rust/assets/formed-'+ordinary+'-v1.bin.gz','rust/crates/sop-web/src/formed.rs','rust/crates/sop-world/src/models/formed_'+ordinary+'.rs');
+if(['bus','minibus'].includes(ordinary))pinned.push('rust/assets/bus-service-v1.json','rust/assets/bus-service-v1.bin.gz','public/car-drivers.glb','rust/crates/sop-web/src/owned_bus.rs','rust/crates/sop-world/src/models/bus_service.rs','rust/crates/sop-render/src/bus_service.rs','rust/crates/sop-render/src/bus_service.wgsl','rust/crates/sop-render/src/city_cars.rs','rust/crates/sop-render/src/city_cars/near.rs','rust/crates/sop-web/src/source.rs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));let slot,server,browser;
@@ -55,7 +56,7 @@ try{
  if(args.includes('--xr'))await installXRProbe(page);
  result.optional_asset_misses=[];result.console_404_count=0;
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error'){if(m.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')result.console_404_count++;else result.errors.push(m.text());}});
- const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
+ const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
  await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
@@ -64,6 +65,7 @@ try{
   const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return null;const e=gl.getExtension('WEBGL_debug_renderer_info');const info={vendor:gl.getParameter(e?e.UNMASKED_VENDOR_WEBGL:gl.VENDOR),renderer:gl.getParameter(e?e.UNMASKED_RENDERER_WEBGL:gl.RENDERER)};gl.getExtension('WEBGL_lose_context')?.loseContext();return info;},backend);
  const record=(label,state)=>{result.trace.push({label,state});return state;};
  const first=record('cold',await page.evaluate(()=>__rust.step(1)));if(args.includes('--rapier')){assert(first.streaming.physics?.requested&&first.streaming.physics.r2.original_present,'actual shared Original Hatch Scene absent');assert.equal(first.streaming.physics.r2.pending_contacts,false);}if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
+ if(ordinary||args.includes('--owned-van')){assert.equal(first.source_materials.road_transport,backend==='webgl2'?'rgba32uint':'storage');assert.equal(first.source_materials.road_pose_texture_bytes>0,backend==='webgl2');}
  const pad=async(buttons=0,triggers=[0,0])=>page.evaluate(({buttons,triggers})=>{globalThis.__padProbe={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},(_,i)=>({pressed:!!(buttons&(1<<i)),value:i===6?triggers[0]:i===7?triggers[1]:Number(!!(buttons&(1<<i)))}))};},{buttons,triggers});
  if(args.includes('--gamepad')){
   // Substitute only the device's ordinary input readings, never Game/world state.
@@ -145,6 +147,7 @@ try{
  if((ordinary||args.includes('--owned-van'))&&args.includes('--recovery')){
   const live=await page.evaluate(()=>{__rust.view('third');return __rust.step(1);});
   assert(live.streaming.physics.owned?.live&&live.streaming.physics.r2.owned_four_wheel,'road recovery requires actual current owner/body');
+  if(['bus','minibus'].includes(ordinary))assert(live.source_materials.bus?.actors===1&&live.source_materials.bus.instances>0,'actual bus recovery picture missing');
   if(['sedan','coupe'].includes(ordinary))assert(live.source_materials.formed[ordinary].ready&&live.source_materials.formed[ordinary].instances>0,'formed recovery must begin with the actual current picture');
  }
  if(args.includes('--gamepad')){
@@ -166,7 +169,8 @@ try{
   assert(recreated.graphics.ready&&!recreated.graphics.lost);assert.equal(recreated.graphics.generation,before.graphics.generation+1);
   assert.deepEqual(recreated.game,before.game);assert.deepEqual(recreated.progress,before.progress);
   if(args.includes('--rapier'))assert.deepEqual(recreated.streaming.physics,before.streaming.physics,'GPU recovery changed the actual CPU Scene/epoch/body');
-  if(ordinary||args.includes('--owned-van'))assert(recreated.saved_road_gpu_ready,'same current road GPU bank absent after recovery');
+  if(ordinary||args.includes('--owned-van')){assert(recreated.saved_road_gpu_ready,'same current road GPU bank absent after recovery');assert.equal(recreated.source_materials.road_transport,before.source_materials.road_transport);assert.equal(recreated.source_materials.road_pose_texture_bytes,before.source_materials.road_pose_texture_bytes);}
+  if(['bus','minibus'].includes(ordinary))assert(recreated.source_materials.bus?.actors===1&&recreated.source_materials.bus.instances>0&&recreated.source_materials.bus.resident_caption_sets===0,'actual same empty bus picture absent after recovery');
   if(['sedan','coupe'].includes(ordinary))assert(recreated.source_materials.formed[ordinary].ready&&recreated.source_materials.formed[ordinary].instances>0,'same actual formed picture absent after recovery');
   assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000007)),savedBefore,'GPU recovery changed authoritative Source capture');
   await page.screenshot({path:join(out,'paused-recovered.png')});result.device_destroy_recovery=true;

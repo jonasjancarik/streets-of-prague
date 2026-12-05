@@ -520,6 +520,15 @@ impl CycleView {
         bags: &[Bag],
         dt: f64,
     ) -> Result<()> {
+        self.update_with_people_and_areas(model,poses,people,bags,dt,&mut|_,_,lamps|Ok(lamps))
+    }
+    /// Real Source CarPool area before upload, using the same full ID and
+    /// f64 body centre; no pose, rider clock or ownership copy is retained.
+    pub fn update_with_people_and_areas(
+        &mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,
+        people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,
+        pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
+    )->Result<()> {
         ensure!(
             self.claims_finished && self.assets.owns(model),
             "native cycle frame/figure owner mismatch"
@@ -601,12 +610,12 @@ impl CycleView {
                 key: selected.key,
                 frame: frame.as_mat4().to_cols_array_2d(),
                 paint: p.paint,
-                lamps: if p.paint[3]==2.{128}else{lamp_flags(
+                lamps: pack(p.id,[p.x,p.y],if p.paint[3]==2.{128}else{lamp_flags(
                     input.night,
                     p.loose,
                     p.braking,
                     sop_core::interaction::distance(p.vx, p.vy),
-                )},
+                )})?,
                 figure_size: size,
                 cranks,
             });

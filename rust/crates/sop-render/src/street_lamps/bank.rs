@@ -440,9 +440,7 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source lamp worn/standard/panes/glows"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             });
@@ -519,9 +517,7 @@ impl Renderer {
                 bind_group_layouts: &[Some(&pool_layout)],
                 immediate_size: 0,
             });
-        let pool_module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let pool_module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source authored pool occlusion0..3"),
                 source: wgpu::ShaderSource::Wgsl(pool_shader().into()),
             });

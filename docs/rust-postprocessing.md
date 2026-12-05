@@ -401,6 +401,65 @@ chunk with other double-sided plain-material triangles in the same 64 m cell,
 so a few more chunks may exist. The vertex bytes are the same, apart from
 fewer shared vertices at those splits.
 
+## Car environment atlas (the cars' mirrored street)
+
+Source: `src/reflections.ts` (`KINDS`, `kindAt`, `STRIPS`, `STRIPS_ON`),
+`src/main.ts` (`setCentre`, `NEAR_WATER`, `carPool.area`), `src/car.ts`
+(`CarPool.areaOf`, `AREA_STEP`, `CAR_GLOSS`, `CAR_REFLECT`, `CAR_STRIPS`,
+`CAR_STREET`) and `src/webgpu/vehicles.ts` (`carStreet`, `carCoat`).
+
+What players see: every nearby car's paint and glass mirrors a street. Above
+the horizon it is the sky; along it, the strip of `public/reflections.webp` for
+the kind of area the car is in (old town, tenements, estate, villas, river,
+park or country); below it, the road. A slanted panel mirrors more than one
+facing the camera, glass 3.5 times as much as paint, and everything more when
+wet, when the paint is also a little darker. Snow settles on roofs and
+bonnets. At street level the reflection is softer (three mip levels down)
+and weaker, as in Source. Lamps add their light to the gloss at night.
+
+- **Families:** the Original Hatch (and the restored Source Hatch body), the
+  near bank (every ordinary class, including the driven city car), the police
+  bank, the formed Coupe and the formed Sedan, in the scene and in the
+  wet-street mirror. Each uses its Source weight: close bodies ×
+  `vWheelCoat`, passenger glass × 1, the Sedan's coachwork by finish (.018,
+  .065, .085 or `vWheelCoat`) and its coach glass × 1.
+- **Kind of area per body** (`kindAt`): open water within 40 m (the five
+  `NEAR_WATER` points through the same `GroundView.water_at` the boats use)
+  gives the riverbank. Otherwise the cadastral area from `districts.json`
+  decides, and an unlisted area within 8 km of the Old Town Square gives
+  villas. No area at all (or no `districts.json`, as for `ujezd_now`) gives the
+  countryside. A body keeps its kind until it has moved 25 m. The kind rides in
+  the lamp flags at `AREA_STEP` 256 (`paint.w` in Source), so no new varying,
+  buffer or upload carries it. Gameplay, saves and physics never read it.
+- **No vehicle mirror camera.** Source has no render-to-texture side or rear
+  mirror. Door mirrors and mirror glass are ordinary car parts lit by this
+  same gloss; nothing else is drawn for them.
+- **Strips on:** `wantStrips(look) && loaded`. Native renders High, so the
+  strips are wanted; until they are in, or if they fail, the cars keep the
+  made-up street (Source's stand-in).
+
+Resources (exact; nothing per frame, per target or per car):
+
+| Resource | Owner, lifetime | Bytes |
+| --- | --- | --- |
+| Strips: `reflections.webp`, 1024 × 896 sRGB, 11 levels | car environment, prepared once before any car family (startup, GPU recovery); the facade displays adopt the same texture | 4,893,340 B, moved from the display owner's line (which drops to 5,592,404 B) |
+| Stand-in texel (1 × 1) | from `Renderer::new` until the strips are in | 4 B |
+| Car frame uniform `[strips on, street view, wet, snow]` | car environment | 16 B, written only when it changes |
+| Sampler (repeat across, clamp down, trilinear) | car environment | — |
+| CPU: kinds kept per body, districts | native `CarAreas` | 81,920 B of rows (2,048 × 40 B, reserved once) + the districts (≤ 4 MiB; `praha_now` decodes once, off the frame thread); status `cpu_bytes` is exact |
+
+Bindings: every car family reads group 2, bindings 8 (uniform), 9 (texture)
+and 10 (sampler). The Original Hatch had an empty group 2 and binds the
+environment's own group. The near, police, Coupe and Sedan material groups
+gain the three entries. Each of their fragment stages gains one uniform, one
+sampled texture and one sampler; the varyings gain one flat `u32` (location
+10 in the Hatch family, 13 in the Sedan).
+
+Status: `shared_lighting.car_environment` reports the renderer (strips
+loaded and shared, staged frame, uploads, bytes) and the areas (centre,
+districts file, per-picture kinds, the Original Hatch's kind, lookups and
+reuses).
+
 ## Checks
 
 - `node .codex-attachments/check-post.cjs all` (lane-local) runs rustc metadata
@@ -452,6 +511,16 @@ fewer shared vertices at those splits.
     none from above.
   - `node scripts/rust-boat-smoke.mjs` records each picture's river mirror and
     requires a street picture on the river that reflects boat hulls.
+- Car environment atlas: the carrier pins every constant to the Source text
+  (`CAR_GLOSS`, `CAR_REFLECT`, `CAR_STRIPS`, `AREA_STEP`, the 25 m reuse,
+  `KINDS`, every `BY_DISTRICT` name, `CITY_KM`, the centre and `NEAR_WATER`)
+  and the `carStreet` strip formulas. It validates the Hatch-family transform
+  on the actual family source (LF and CRLF) and the verbatim Sedan assembly,
+  and checks `kindAt`, the packing and its shader decode, the 25 m reuse and
+  the capacity rule. Sop-render's own test validates the production near,
+  police, Coupe, Sedan and Original Hatch shaders. Every `postShots` picture
+  (`rust-street-lamp-smoke.mjs --headlights --post`) checks the shared strips,
+  the staged frame against the picture's view and weather, and the kinds.
 - The carrier also validates the assembled streak shader (records 48/16 B as in
   Rust). It checks the streak geometry against `streaks.ts` (mirror point,
   width, length, way, skips, cap, and the quad equal to three's instance matrix
@@ -460,9 +529,10 @@ fewer shared vertices at those splits.
   with one lamp read and the `LAMP_MIRROR` term, and that every ground still
   validates.
 
-This does not include device, performance or browser acceptance. The browser host
-still uses the legacy direct draw, which has no Source HDR scene, so browser post
-follows once that path exists. The shared CPU contract and WGSL support the
+This does not include device, performance or browser acceptance. The browser
+host's Source materials path prepares the cars' strips before its displays and
+stages the car frame each material picture; browser post follows once that
+path carries the post chain. The shared CPU contract and WGSL support the
 1× depth variant a WebGL2/WebGPU browser scene would need. The wet-street
 mirror's CPU contract (`source_mirror/frame.rs`) and its ground hook are
 backend-neutral as well. The other reflection families listed above remain

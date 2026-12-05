@@ -1,20 +1,31 @@
 //! Shared view-model for the Source Settings rows a Rust host actually applies.
-//! It holds no storage, clock, camera or gameplay authority: the host reports the
-//! current values and what it can apply, then applies returned edits through the
-//! canonical preference owner. Labels are the Source settings.ts/cs.ts strings;
-//! native-only status and keyboard hints are listed beside them. A Source row a
-//! host cannot apply stays visible with its stored value and an explicit gate,
-//! never an editable control without effect.
+//! It holds no storage, clock, camera, renderer or gameplay authority: the host
+//! reports the current values and what it can apply, then applies returned
+//! edits through the canonical owners and preference store. Labels are the
+//! Source settings.ts/cs.ts strings; native-only status and keyboard hints are
+//! listed beside them. A Source row a host cannot apply stays visible with its
+//! stored value and an explicit gate, never an editable control without effect.
+//!
+//! Two pages: the main one (Source Controls rows, Minimap and the gates) and
+//! Graphics, Source's Display-tab graphics rows (Graphics, Custom's glow and
+//! AO, Wet streets, Water, Motion blur when driving), opened from its row.
+use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier};
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
 
 pub const ROWS: usize = 12;
-pub const WIDTH: usize = 48;
+/// Widest page line (Graphics): 3 + GRAPHICS_LABEL + 1 + "Plné zrcadlení (náročné)".
+pub const WIDTH: usize = 64;
+/// Widest main-page line.
+pub const MAIN_WIDTH: usize = 48;
 const ITEMS: u8 = 6;
 const FIRST_ROW: usize = 3;
 const MESSAGE_ROW: usize = FIRST_ROW + ITEMS as usize;
-/// Widest Source label: Czech "Rozmazání pohybem při jízdě" (27).
+/// Widest main label: Czech "Rozmazání pohybem při jízdě" (27).
 const LABEL: usize = 28;
+/// Widest Graphics label: "AO (shade in corners and under cars)" (36; Source
+/// cs.ts has no Czech for it).
+const GRAPHICS_LABEL: usize = 36;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -24,33 +35,64 @@ pub enum Key {
     Right,
     Activate,
 }
-/// Rows in panel order: Source Controls camera rows, the Source Display pair
-/// (Motion blur when driving, Minimap), then the Controls rows that are gates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Page {
+    Main,
+    Graphics,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
+    // Main page.
     CameraView,
     FirstPerson,
-    MotionBlur,
+    /// Opens the Graphics page; shows the Source graphics choice.
+    Graphics,
     Minimap,
     CarHandling,
     CrashSlowMo,
+    // Graphics page, Source Display order.
+    /// Source 'Graphics' (Auto/Ultra/.../Custom).
+    Quality,
+    /// Custom 'Glow round bright lights'.
+    Glow,
+    /// Custom 'AO (shade in corners and under cars)'.
+    Ambient,
+    WetStreets,
+    Water,
+    MotionBlur,
 }
 pub const ORDER: [Row; ITEMS as usize] = [
     Row::CameraView,
     Row::FirstPerson,
-    Row::MotionBlur,
+    Row::Graphics,
     Row::Minimap,
     Row::CarHandling,
     Row::CrashSlowMo,
 ];
+pub const GRAPHICS_ORDER: [Row; ITEMS as usize] = [
+    Row::Quality,
+    Row::Glow,
+    Row::Ambient,
+    Row::WetStreets,
+    Row::Water,
+    Row::MotionBlur,
+];
 /// Source chip order, without VR: no Rust host presents a headset view here.
 const VIEWS: [SourceView; 3] = [SourceView::Overhead, SourceView::First, SourceView::Third];
+/// settings.ts CUSTOM 'AO' options, ao 0..3.
+const AMBIENT: [&str; 4] = ["Off", "Light", "Medium", "Strong"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
     View(SourceView),
     MotionBlur(bool),
     Minimap(bool),
+    /// Source setCustom({ post }).
+    Glow(bool),
+    /// Source setCustom({ ao }), 0..3.
+    Ambient(u8),
+    /// Source setReflections.
+    Reflections(Reflections),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -68,7 +110,8 @@ pub enum Save {
     Failed,
 }
 /// Which Source settings this host can actually apply right now. A false flag
-/// keeps the row visible, read-only, with the stored value preserved.
+/// keeps the row visible, read-only, with the stored value preserved. Source
+/// graphics levels and Water have no Rust owner yet: those rows are always gates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Supports {
     /// The host has the first-person field of view/look/walking camera panel.
@@ -77,6 +120,61 @@ pub struct Supports {
     pub motion_blur: bool,
     /// The host draws a minimap that the preference shows or hides.
     pub minimap: bool,
+    /// The host draws Source's glow from the graphics choice.
+    pub glow: bool,
+    /// The host draws Source's ambient shading (AO) from the graphics choice.
+    pub ambient: bool,
+    /// The host draws the wet streets' reflections from the Source setting.
+    pub reflections: bool,
+}
+/// The graphics state the host reports for the Graphics page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Graphics {
+    /// The stored Source choice.
+    pub choice: Choice,
+    /// Auto's level ("Auto (high)").
+    pub auto_tier: Tier,
+    /// What the choice draws: Custom's own glow/AO, else the level's.
+    pub glow: bool,
+    pub ambient: u8,
+    pub reflections: Reflections,
+    pub water: bool,
+    /// A launch option fixes the effect for this run (Source ?post, ?ao).
+    pub glow_fixed: bool,
+    pub ambient_fixed: bool,
+    /// Source POST.on this run: the motion blur is part of the same pass.
+    pub post_on: bool,
+    /// The owners are prepared for what is chosen: the post chain, the AO,
+    /// and for Wet streets the street mirror (Full mirror) and the river's
+    /// mirror (any choice but No reflections).
+    pub post_ready: bool,
+    pub ambient_ready: bool,
+    pub reflections_ready: bool,
+    /// The streets are wet enough for their reflections to show.
+    pub wet: bool,
+    /// The host refused the last change of this row and kept the previous one.
+    pub refused: Option<Row>,
+}
+impl Default for Graphics {
+    /// Source defaults on a desktop: Auto (High), the glow, no AO, lights reflect.
+    fn default() -> Self {
+        Self {
+            choice: Choice::Auto,
+            auto_tier: Tier::High,
+            glow: true,
+            ambient: 0,
+            reflections: Reflections::Lights,
+            water: true,
+            glow_fixed: false,
+            ambient_fixed: false,
+            post_on: true,
+            post_ready: true,
+            ambient_ready: true,
+            reflections_ready: true,
+            wet: false,
+            refused: None,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Snapshot {
@@ -89,17 +187,20 @@ pub struct Snapshot {
     pub minimap: bool,
     /// Stored Source value; no Rust crash camera consumes it yet.
     pub crash_slow_mo: bool,
+    pub graphics: Graphics,
     pub supports: Supports,
     pub save: Save,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct DisplayKey {
     snapshot: Snapshot,
+    page: Page,
     selected: u8,
 }
 pub struct Panel {
     lang: Lang,
     open: bool,
+    page: Page,
     selected: u8,
     cache: Option<DisplayKey>,
     lines: [String; ROWS],
@@ -110,6 +211,7 @@ impl Default for Panel {
         Self {
             lang: Lang::En,
             open: false,
+            page: Page::Main,
             selected: 0,
             cache: None,
             lines: std::array::from_fn(|_| String::with_capacity(WIDTH * 4)),
@@ -127,12 +229,41 @@ fn on_off(current: bool, step: i8) -> Option<bool> {
     };
     (on != current).then_some(on)
 }
+/// A Source chip row: arrows stop at the ends, Enter cycles like a press.
+fn chip(at: usize, len: usize, step: i8) -> Option<usize> {
+    let next = match step {
+        0 => (at + 1) % len,
+        -1 => at.checked_sub(1)?,
+        _ => (at + 1 < len).then_some(at + 1)?,
+    };
+    (next != at).then_some(next)
+}
+fn order(page: Page) -> &'static [Row; ITEMS as usize] {
+    match page {
+        Page::Main => &ORDER,
+        Page::Graphics => &GRAPHICS_ORDER,
+    }
+}
 impl Panel {
     pub fn is_open(&self) -> bool {
         self.open
     }
+    pub fn page(&self) -> Page {
+        self.page
+    }
     pub fn selected(&self) -> Row {
-        ORDER[usize::from(self.selected)]
+        order(self.page)[usize::from(self.selected)]
+    }
+    /// Shortcuts are hit only on the exact footer written by this panel.
+    pub fn pointer_footer(&self,row:usize)->Option<&str>{
+        (self.open&&self.cache.is_some()&&(row==MESSAGE_ROW+2)).then(||self.lines[row].as_str())
+    }
+    pub fn pointer_item(&self,row:usize)->Option<usize>{
+        (self.open&&self.cache.is_some()).then_some(row.checked_sub(FIRST_ROW)?).filter(|i|*i<usize::from(ITEMS))
+    }
+    pub fn pointer_focus(&mut self,item:usize)->bool{
+        if !self.open||item>=usize::from(ITEMS)||usize::from(self.selected)==item{return false;}
+        self.selected=item as u8; self.cache=None; true
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -151,16 +282,36 @@ impl Panel {
         self.open = true;
         self.cache = None;
     }
-    /// Back to the pause menu; returns whether the panel was open.
+    /// Leave the whole panel; returns whether it was open. The next open
+    /// starts on the main page (on the Graphics row if that page was left).
     pub fn close(&mut self) -> bool {
         let was = self.open;
         self.open = false;
+        self.leave_graphics();
         self.cache = None;
         was
+    }
+    /// Escape/B: the Graphics page goes back to the main page; the main page
+    /// closes. Returns whether the panel is still open.
+    pub fn back(&mut self) -> bool {
+        if self.open && self.page == Page::Graphics {
+            self.leave_graphics();
+            self.cache = None;
+            return true;
+        }
+        self.close();
+        false
+    }
+    fn leave_graphics(&mut self) {
+        if self.page == Page::Graphics {
+            self.page = Page::Main;
+            self.selected = ORDER.iter().position(|r| *r == Row::Graphics).unwrap() as u8;
+        }
     }
     /// Whole scene replacement discards the menu stack.
     pub fn dismiss(&mut self) {
         self.open = false;
+        self.page = Page::Main;
         self.selected = 0;
         self.cache = None;
     }
@@ -181,27 +332,49 @@ impl Panel {
             Key::Right => 1,
             Key::Activate => 0,
         };
-        match self.selected() {
+        let g = s.graphics;
+        let row = self.selected();
+        if !editable(row, s) {
+            return Action::Consumed;
+        }
+        match row {
             Row::CameraView => {
-                if !s.view_available {
-                    return Action::Consumed;
-                }
                 let at = VIEWS.iter().position(|v| *v == s.view);
                 let next = match (at, step) {
                     // Enter cycles like a chip press; arrows stop at the ends.
-                    (Some(i), 0) => (i + 1) % VIEWS.len(),
-                    (Some(i), -1) if i > 0 => i - 1,
-                    (Some(i), 1) if i + 1 < VIEWS.len() => i + 1,
-                    (Some(_), _) => return Action::Consumed,
+                    (Some(i), _) => match chip(i, VIEWS.len(), step) {
+                        Some(next) => next,
+                        None => return Action::Consumed,
+                    },
                     // An imported VR intent: any press picks a supported view.
                     (None, _) => VIEWS.len() - 1,
                 };
                 Action::Edit(Edit::View(VIEWS[next]))
             }
-            Row::FirstPerson if s.supports.first_person && step == 0 => Action::OpenFirstPerson,
-            Row::MotionBlur if s.supports.motion_blur => on_off(s.motion_blur, step)
+            Row::FirstPerson if step == 0 => Action::OpenFirstPerson,
+            Row::Graphics if step == 0 => {
+                self.page = Page::Graphics;
+                self.selected = 0;
+                self.cache = None;
+                Action::Consumed
+            }
+            Row::Glow => {
+                on_off(g.glow, step).map_or(Action::Consumed, |on| Action::Edit(Edit::Glow(on)))
+            }
+            Row::Ambient => chip(usize::from(g.ambient.min(3)), AMBIENT.len(), step)
+                .map_or(Action::Consumed, |n| Action::Edit(Edit::Ambient(n as u8))),
+            Row::WetStreets => {
+                let at = REFLECTIONS
+                    .iter()
+                    .position(|r| *r == g.reflections)
+                    .unwrap_or(1);
+                chip(at, REFLECTIONS.len(), step).map_or(Action::Consumed, |n| {
+                    Action::Edit(Edit::Reflections(REFLECTIONS[n]))
+                })
+            }
+            Row::MotionBlur => on_off(s.motion_blur, step)
                 .map_or(Action::Consumed, |on| Action::Edit(Edit::MotionBlur(on))),
-            Row::Minimap if s.supports.minimap => on_off(s.minimap, step)
+            Row::Minimap => on_off(s.minimap, step)
                 .map_or(Action::Consumed, |on| Action::Edit(Edit::Minimap(on))),
             _ => Action::Consumed,
         }
@@ -211,6 +384,7 @@ impl Panel {
     pub fn rows(&mut self, snapshot: Snapshot) -> &[String] {
         let key = DisplayKey {
             snapshot,
+            page: self.page,
             selected: self.selected,
         };
         if self.cache == Some(key) {
@@ -222,10 +396,14 @@ impl Panel {
             line.clear();
         }
         let t = |en| text(self.lang, en);
+        let (title, width) = match self.page {
+            Page::Main => (TITLE[1], LABEL),
+            Page::Graphics => (GRAPHICS_TITLE, GRAPHICS_LABEL),
+        };
         self.lines[0].push_str(t(TITLE[0]));
-        self.lines[1].push_str(t(TITLE[1]));
-        for (i, row) in ORDER.into_iter().enumerate() {
-            let (label, value) = cell(row, snapshot);
+        self.lines[1].push_str(t(title));
+        for (i, row) in order(self.page).iter().enumerate() {
+            let (label, value) = cell(*row, snapshot);
             let line = &mut self.lines[FIRST_ROW + i];
             line.push_str(if i == usize::from(self.selected) {
                 " - "
@@ -234,7 +412,7 @@ impl Panel {
             });
             let label = t(label);
             line.push_str(label);
-            for _ in label.chars().count()..LABEL {
+            for _ in label.chars().count()..width {
                 line.push(' ');
             }
             let _ = write!(line, " {}", t(value));
@@ -250,10 +428,15 @@ impl Panel {
     /// as accessible widgets (browser listbox) instead of HUD text.
     pub fn items(&self, snapshot: Snapshot) -> Items {
         let t = |en| text(self.lang, en);
+        let title = match self.page {
+            Page::Main => TITLE[1],
+            Page::Graphics => GRAPHICS_TITLE,
+        };
         Items {
-            title: TITLE.map(t),
+            page: self.page,
+            title: [t(TITLE[0]), t(title)],
             rows: std::array::from_fn(|i| {
-                let row = ORDER[i];
+                let row = order(self.page)[i];
                 let (label, value) = cell(row, snapshot);
                 Item {
                     row,
@@ -279,19 +462,40 @@ pub struct Item {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Items {
+    pub page: Page,
     pub title: [&'static str; 2],
     pub rows: [Item; ITEMS as usize],
     pub message: &'static str,
     pub hints: [&'static str; 2],
 }
 const TITLE: [&str; 2] = ["SETTINGS - GAME PAUSED", "DISPLAY AND CONTROLS"];
+const GRAPHICS_TITLE: &str = "DISPLAY - GRAPHICS";
 const HINTS: [&str; 2] = [
     "UP DOWN SELECT - LEFT RIGHT CHANGE",
     "ENTER CHOOSE - ESC BACK",
 ];
+/// settings.ts GRAPHICS labels; Auto shows its level ('Auto ({tier})').
+fn choice_label(g: Graphics) -> &'static str {
+    match g.choice {
+        Choice::Auto => match g.auto_tier {
+            Tier::Ultra => "Auto (ultra)",
+            Tier::High => "Auto (high)",
+            Tier::Medium => "Auto (medium)",
+            Tier::Low => "Auto (low)",
+            Tier::Lowest => "Auto (lowest)",
+        },
+        Choice::Ultra => "Ultra",
+        Choice::High => "High",
+        Choice::Medium => "Medium",
+        Choice::Low => "Low",
+        Choice::Lowest => "Lowest",
+        Choice::Custom => "Custom",
+    }
+}
 /// English label and value keys for one row.
 fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
     let on = |v: bool| if v { "On" } else { "Off" };
+    let g = s.graphics;
     match row {
         Row::CameraView => (
             "Camera view",
@@ -306,10 +510,32 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
             "First-person controls",
             if s.supports.first_person { "F11" } else { "-" },
         ),
-        Row::MotionBlur => ("Motion blur when driving", on(s.motion_blur)),
+        Row::Graphics | Row::Quality => ("Graphics", choice_label(g)),
         Row::Minimap => ("Minimap", on(s.minimap)),
         Row::CarHandling => ("Car handling", "Physical"),
         Row::CrashSlowMo => ("Crash slow motion", on(s.crash_slow_mo)),
+        Row::Glow => ("Glow round bright lights", on(g.glow)),
+        Row::Ambient => (
+            "AO (shade in corners and under cars)",
+            AMBIENT[usize::from(g.ambient.min(3))],
+        ),
+        Row::WetStreets => (
+            "Wet streets",
+            match g.reflections {
+                Reflections::None => "No reflections",
+                Reflections::Lights => "Lights reflect",
+                Reflections::Mirror => "Full mirror (demanding)",
+            },
+        ),
+        Row::Water => (
+            "Water",
+            if g.water {
+                "Waves and reflections"
+            } else {
+                "Plain"
+            },
+        ),
+        Row::MotionBlur => ("Motion blur when driving", on(s.motion_blur)),
     }
 }
 /// Whether `Panel::input` can produce an edit or action for this row now.
@@ -317,20 +543,48 @@ fn editable(row: Row, s: Snapshot) -> bool {
     match row {
         Row::CameraView => s.view_available,
         Row::FirstPerson => s.supports.first_person,
-        Row::MotionBlur => s.supports.motion_blur,
+        Row::Graphics => true,
         Row::Minimap => s.supports.minimap,
-        Row::CarHandling | Row::CrashSlowMo => false,
+        Row::Glow => s.supports.glow,
+        Row::Ambient => s.supports.ambient,
+        Row::WetStreets => s.supports.reflections,
+        Row::MotionBlur => s.supports.motion_blur,
+        Row::CarHandling | Row::CrashSlowMo | Row::Quality | Row::Water => false,
     }
 }
 fn message(selected: Row, s: Snapshot) -> &'static str {
-    let gated = "NOT AVAILABLE IN THIS GAME YET";
+    let g = s.graphics;
+    let waiting = "SHOWS ONCE THE GRAPHICS ARE READY";
+    let custom = "CHANGING THIS CHOOSES CUSTOM GRAPHICS";
+    let fixed = "SET FOR THIS RUN BY A LAUNCH OPTION";
     match selected {
         Row::CameraView if !s.view_available => "CAMERA CANNOT CHANGE RIGHT NOW",
         Row::FirstPerson if s.supports.first_person => {
             "ENTER OPENS FIELD OF VIEW AND WALKING CAMERA"
         }
+        Row::Graphics => "ENTER OPENS GRAPHICS",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
-        row if !editable(row, s) => gated,
+        Row::Quality if g.choice == Choice::Custom => "ONLY GLOW AND AO OF CUSTOM APPLY HERE YET",
+        Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
+        row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",
+        Row::Glow if g.refused == Some(Row::Glow) => "COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::Ambient if g.refused == Some(Row::Ambient) => {
+            "AO COULD NOT BE PREPARED - KEPT AS BEFORE"
+        }
+        Row::WetStreets if g.refused == Some(Row::WetStreets) => {
+            "REFLECTIONS COULD NOT BE PREPARED - KEPT AS BEFORE"
+        }
+        Row::Glow if g.glow_fixed => fixed,
+        Row::Ambient if g.ambient_fixed => fixed,
+        Row::Glow if g.glow && !g.post_ready => waiting,
+        Row::Ambient if g.ambient > 0 && !g.ambient_ready => waiting,
+        Row::Glow | Row::Ambient if g.choice != Choice::Custom => custom,
+        Row::WetStreets if !g.reflections_ready => waiting,
+        Row::WetStreets if g.reflections != Reflections::None && !g.wet => {
+            "REFLECTIONS SHOW ON WET STREETS"
+        }
+        Row::MotionBlur if !g.post_on => "MOTION BLUR SHOWS WITH GLOW OR AO ON",
+        Row::MotionBlur if s.motion_blur && !g.post_ready => waiting,
         _ => match s.save {
             Save::Automatic => "SETTINGS SAVE AUTOMATICALLY",
             Save::Stored => "CHANGES SAVED",
@@ -340,6 +594,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
     }
 }
 /// Source cs.ts strings for Source labels; native status/hints beside them.
+/// A Source label cs.ts leaves untranslated stays English, as Source shows it.
 pub fn text(lang: Lang, en: &'static str) -> &'static str {
     if lang == Lang::En {
         return en;
@@ -358,15 +613,54 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Car handling" => "Jízdní model",
         "Physical" => "Fyzikální",
         "Crash slow motion" => "Zpomalení při nehodě",
+        "Graphics" => "Grafika",
+        // 'Auto ({tier})' with t(cap(tier)).toLowerCase().
+        "Auto (ultra)" => "Auto (nejvyšší)",
+        "Auto (high)" => "Auto (vysoká)",
+        "Auto (medium)" => "Auto (střední)",
+        "Auto (low)" => "Auto (nízká)",
+        "Auto (lowest)" => "Auto (nejnižší)",
+        "Ultra" => "Nejvyšší",
+        "High" => "Vysoká",
+        "Medium" => "Střední",
+        "Low" => "Nízká",
+        "Lowest" => "Nejnižší",
+        "Custom" => "Vlastní",
+        "Glow round bright lights" => "Záře kolem jasných světel",
+        "Wet streets" => "Mokré ulice",
+        "No reflections" => "Bez odlesků",
+        "Lights reflect" => "Odlesky světel",
+        "Full mirror (demanding)" => "Plné zrcadlení (náročné)",
+        "Water" => "Voda",
+        "Waves and reflections" => "Vlny a odlesky",
+        "Plain" => "Jednoduchá",
         // Native panel status and keyboard hints.
         "SETTINGS - GAME PAUSED" => "Nastavení - hra pozastavena",
         "DISPLAY AND CONTROLS" => "Obraz a ovládání",
+        "DISPLAY - GRAPHICS" => "Obraz - grafika",
         "CAMERA CANNOT CHANGE RIGHT NOW" => "Kameru teď nelze změnit",
         "ENTER OPENS FIELD OF VIEW AND WALKING CAMERA" => {
             "ENTER otevře zorné pole a kameru při chůzi"
         }
+        "ENTER OPENS GRAPHICS" => "ENTER otevře grafiku",
         "PHYSICAL IS THE ONLY HANDLING" => "Jediný jízdní model je fyzikální",
         "NOT AVAILABLE IN THIS GAME YET" => "V této hře zatím nedostupné",
+        "GRAPHICS LEVELS ARE NOT IN THIS GAME YET" => "Úrovně grafiky v této hře zatím nejsou",
+        "ONLY GLOW AND AO OF CUSTOM APPLY HERE YET" => {
+            "Z vlastní grafiky tu zatím platí jen záře a AO"
+        }
+        "CHANGING THIS CHOOSES CUSTOM GRAPHICS" => "Změna zvolí vlastní grafiku",
+        "SET FOR THIS RUN BY A LAUNCH OPTION" => "Pro toto spuštění dáno parametrem",
+        "SHOWS ONCE THE GRAPHICS ARE READY" => "Projeví se, až bude grafika připravena",
+        "COULD NOT CHANGE THIS - KEPT AS BEFORE" => "Nelze změnit - ponecháno jako dříve",
+        "AO COULD NOT BE PREPARED - KEPT AS BEFORE" => {
+            "AO se nepodařilo připravit - ponecháno jako dříve"
+        }
+        "REFLECTIONS COULD NOT BE PREPARED - KEPT AS BEFORE" => {
+            "Odlesky se nepodařilo připravit - ponecháno jako dříve"
+        }
+        "REFLECTIONS SHOW ON WET STREETS" => "Odlesky jsou vidět na mokrých ulicích",
+        "MOTION BLUR SHOWS WITH GLOW OR AO ON" => "Rozmazání je vidět se zapnutou září nebo AO",
         "SETTINGS SAVE AUTOMATICALLY" => "Nastavení se ukládá automaticky",
         "CHANGES SAVED" => "Změny uloženy",
         "CHANGES LAST THIS SESSION" => "Změny platí jen pro tuto hru",

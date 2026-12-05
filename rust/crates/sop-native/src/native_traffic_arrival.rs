@@ -42,7 +42,7 @@ impl NativeTraffic {
         self.arrival_population_cancelled = self.batch.take().map(|b| PopulationCancellation {
             initial: matches!(b.kind, BatchKind::Initial),
             remaining: b.remaining,
-            pending: self.pending.is_some(),
+            pending: self.pending.is_some() || b.selection.is_some(),
             bus_refill:self.bus_refill_pending,
         });
         if self.arrival_population_cancelled.is_some_and(|c| c.initial) {

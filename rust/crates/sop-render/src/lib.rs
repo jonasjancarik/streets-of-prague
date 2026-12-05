@@ -29,7 +29,7 @@ mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{HudRejection, HudStatus};
+pub use hud::{HudLayout, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
@@ -45,10 +45,14 @@ pub mod source_scene;
 pub mod source_host;
 pub mod source_material_assets;
 mod gpu_ready;
+mod road_pose;
+mod portable_depth;
 pub mod source_post;
 pub mod source_mirror;
 pub mod source_river_mirror;
 pub mod source_streaks;
+/// Source car environment atlas (reflections.ts strips, car paint/glass gloss).
+pub mod car_environment;
 mod shelter_chips;
 mod source_shaders;
 use actors::{Actor, Pose};
@@ -103,6 +107,7 @@ pub mod native_passages;
 pub mod native_landmarks;
 pub mod charles_arches;
 pub mod charles_statues;
+pub mod charles_stone;
 pub mod native_setts;
 pub mod standing_trees;
 pub mod land_use;
@@ -189,6 +194,8 @@ pub struct Renderer {
     source_river: Option<source_river_mirror::ReadyRiver>,
     /// Source "Lights reflect" streak bank (streaks.ts, the default).
     source_streaks: Option<source_streaks::Ready>,
+    /// Source car environment (strips + 16 B frame) shared by every car family.
+    car_environment: Option<car_environment::CarEnvironment>,
     shelter_chips:Option<shelter_chips::Ready>,
     native_stone: Option<native_stone::ReadyNativeStone>,
     native_display: Option<native_display::ReadyNativeDisplay>,
@@ -203,6 +210,7 @@ pub struct Renderer {
     native_landmarks:Option<native_landmarks::Ready>,
     charles_arches:Option<charles_arches::Ready>,
     charles_statues:Option<charles_statues::Ready>,
+    charles_stone:Option<charles_stone::Ready>,
     native_setts:Option<native_setts::Ready>,
     standing_trees:Option<standing_trees::Ready>,
     land_use:Option<land_use::Ready>,
@@ -283,7 +291,7 @@ fn world_pipeline(
         bind_group_layouts: &[Some(layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let shader = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
         label: Some("mesh.wgsl"),
         source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/mesh.wgsl").into()),
     });
@@ -328,8 +336,15 @@ impl Renderer {
             enabled_features=?capabilities.enabled_features(),
             "GPU capability profile"
         );
-        let descriptor=capabilities.device_descriptor();
-        anyhow::ensure!(profile!=Profile::PortableSourceRoad||descriptor.required_limits.check_limits(&adapter.limits()),"Source road GPU storage/binding limits unavailable");
+        let mut descriptor=capabilities.device_descriptor();
+        if profile==Profile::PortableSourceRoad{
+            if !road_pose::Mode::storage_available(&adapter.limits())||!adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE){
+                road_pose::validate_adapter(&adapter)?;
+                descriptor.required_limits.max_storage_buffers_per_shader_stage=0;
+                descriptor.required_limits.max_storage_buffer_binding_size=0;
+            }
+            anyhow::ensure!(descriptor.required_limits.check_limits(&adapter.limits()),"Source road GPU transport/binding limits unavailable");
+        }
         let (device, queue) = adapter
             .request_device(&descriptor)
             .await
@@ -389,6 +404,8 @@ impl Renderer {
                 | wgpu::TextureFormatFeatureFlags::FILTERABLE,
         ))
         .then(|| minimap::Gpu::new(&device, format));
+        let car_environment =
+            car_environment::CarEnvironment::stand_in(&device, &queue, &lighting_owner);
         if let Some(error) = scope.pop().await {
             anyhow::bail!("mesh pipeline validation: {error}");
         }
@@ -477,6 +494,7 @@ impl Renderer {
             source_mirror: None,
             source_river: None,
             source_streaks: None,
+            car_environment: Some(car_environment),
             shelter_chips:None,
             native_stone: None,
             native_display: None,
@@ -491,6 +509,7 @@ impl Renderer {
             native_landmarks:None,
             charles_arches:None,
             charles_statues:None,
+            charles_stone:None,
             native_setts:None,
             standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,chimney_smoke:None,
             native_paint: None,
@@ -807,9 +826,7 @@ impl Renderer {
                 bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
                 immediate_size: 0,
             });
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("actor.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
                     include_str!("../../../shaders/actor.wgsl").into(),
@@ -858,9 +875,7 @@ impl Renderer {
         ];
         self.actor_layout = Some(layout);
         self.source_generation = generation;
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("HUD"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
             });
@@ -917,12 +932,15 @@ impl Renderer {
         self.avatar_visible = visible;
     }
     pub fn hud(&mut self, lines: &[String], width: u32, height: u32) {
-        let Some(hud) = &mut self.hud else {
-            return;
-        };
-        if !matches!(hud.state.update(lines, width, height), Ok(true)) {
-            return;
-        }
+        let _ = self.update_hud(lines,width,height);
+    }
+    pub fn hud_with_layout(&mut self, lines: &[String], width:u32,height:u32)->Option<HudLayout> {
+        self.update_hud(lines,width,height)?;
+        self.hud.as_ref()?.state.layout()
+    }
+    fn update_hud(&mut self,lines:&[String],width:u32,height:u32)->Option<()> {
+        let hud = self.hud.as_mut()?;
+        if !hud.state.update(lines,width,height).ok()? {return Some(());}
         let vertices = hud.state.vertices();
         self.queue
             .write_buffer(&hud.vertices, 0, bytemuck::cast_slice(vertices));
@@ -932,6 +950,7 @@ impl Renderer {
             u.1 += 1;
         }
         hud.count = vertices.len() as u32;
+        Some(())
     }
     /// Logical retained CPU staging/cache/handle bytes, not allocator or driver RSS.
     pub fn retained_hud_cpu_bytes(&self) -> usize {
@@ -940,6 +959,8 @@ impl Renderer {
                 + h.state.retained_bytes()
         })
     }
+    pub fn hud_lines(&self)->Option<&[String]>{self.hud.as_ref().and_then(|h|h.state.lines())}
+    pub fn hud_layout(&self)->Option<HudLayout>{self.hud.as_ref().and_then(|h|h.state.layout())}
     pub fn hud_status(&self) -> Option<HudStatus> {
         self.hud.as_ref().map(|h| h.state.status())
     }
@@ -1121,6 +1142,7 @@ impl Renderer {
             + self.retained_source_mirror_buffer_bytes()
             + self.retained_source_river_buffer_bytes()
             + self.retained_source_streak_buffer_bytes()
+            + self.retained_car_environment_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
@@ -1181,6 +1203,7 @@ impl Renderer {
             + self.retained_source_post_texture_bytes()
             + self.retained_source_mirror_texture_bytes()
             + self.retained_source_river_texture_bytes()
+            + self.retained_car_environment_texture_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_TEXTURE_BYTES)
             + if self.local_mist_ready(){sop_world::local_mist::NOISE_BYTES as u64}else{0}
             + self.retained_native_pavement_gpu_bytes()
@@ -1311,7 +1334,7 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
-                            if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
+                            if matches!(chunk.material,sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
                                 let pipeline = if chunk.double_sided {
                                     self.double_sided_pipeline
                                         .as_ref()
@@ -1412,7 +1435,7 @@ impl Renderer {
                 drivers.draw(&mut pass, &mut stats, false);
             }
             if let Some(cycles) = &self.city_cycles {
-                cycles.draw(&mut pass, &mut stats, false);
+                cycles.draw(&mut pass, &mut stats, false,None);
             }
             if let Some(people) = &self.simple_people {
                 people.draw(&mut pass, &mut stats, false);

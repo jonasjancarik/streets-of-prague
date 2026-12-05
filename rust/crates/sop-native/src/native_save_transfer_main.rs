@@ -85,6 +85,7 @@ impl App {
         Ok(())
     }
     pub(super) fn transfer_key(&mut self, key: native_save_transfer::Key) -> Result<()> {
+        self.pointer.invalidate();
         let profile = self
             .options
             .save_dir

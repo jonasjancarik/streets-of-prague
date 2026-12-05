@@ -12,6 +12,10 @@ use sop_world::models::cycles::{Detail, Key, PreparedCycles, PreparedParts, Ridd
 use std::{mem::size_of, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 1024;
+/// Old/new retained handles borrow the single existing atlas owner.
+pub const ENVIRONMENT_CPU_BYTES:usize=2*size_of::<Option<Arc<()>>>();
+/// Existing model matrix and paint/lamp packet; area uses spare lamp bits.
+pub const POSE_BYTES:usize=80;
 const BODY_KEYS:usize=20;
 const DRAW_KEYS:usize=BODY_KEYS*4;
 const RIDDEN_CAPACITY:usize=41;
@@ -35,7 +39,7 @@ struct Packed {
     model: [[f32; 4]; 4],
     paint: [f32; 4],
 }
-const _: () = assert!(size_of::<Packed>() == 80);
+const _: () = assert!(size_of::<Packed>() == POSE_BYTES);
 #[derive(Clone, Copy)]
 struct Tagged {
     key: usize,
@@ -177,7 +181,7 @@ mod tests {
                 1 => bad.frame[0][0] *= 2.,
                 2 => bad.cranks = None,
                 3 => bad.figure_size = 0.,
-                4 => bad.lamps = 256,
+                4 => bad.lamps = crate::car_environment::frame::PACKED_LIMIT,
                 _ => bad.paint[3] = 0.5,
             };
             assert!(f.prepare(&[bad]).is_err());
@@ -188,6 +192,28 @@ mod tests {
         let (s, r) = f.prepare(&[]).unwrap();
         assert_eq!(s.frames, 0);
         assert!(r.iter().all(Range::is_empty));
+    }
+    #[test]
+    fn source_area_preserves_real_lamps_wheel_packets_and_lambert_cranks() {
+        let parts=PreparedParts::prepare().unwrap();
+        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),1).unwrap();
+        let lease=ids.allocate().unwrap();
+        let mut i=instance(lease.id(),Key{kind:Kind::Bike,courier:None,detail:Detail::Fitted});
+        i.wheels=Some(sop_core::driving::CycleWheels{rotation:[1.2,0.8],steering:[0.2,0.],travel:[0.01,-0.01]});
+        let mut f=Frame::new(&parts);
+        for area in 0..7 {
+            i.lamps=crate::car_environment::frame::pack_area(80,area).unwrap();
+            let(s,_)=f.prepare(&[i]).unwrap();
+            assert_eq!((s.frames,s.wheel_parts,s.crank_parts),(1,2,4));
+            for p in &f.packed {assert_eq!(crate::car_environment::frame::unpack_area(p.paint[3] as u32),(80,area));}
+            for(p,color)in f.cranks.iter().zip(f.crank_colours){assert_eq!(p.paint,color);}
+        }
+        let before=bytemuck::cast_slice::<_,u8>(&f.packed).to_vec();
+        i.lamps=crate::car_environment::frame::PACKED_LIMIT;
+        assert!(f.prepare(&[i]).is_err());
+        assert_eq!(bytemuck::cast_slice::<_,u8>(&f.packed),before);
+        assert_eq!(POSE_BYTES,80);
+        assert_eq!(ENVIRONMENT_CPU_BYTES,16);
     }
     #[test]
     fn both_cycle_and_crank_shaders_validate_for_legacy_and_both_source_profiles() {
@@ -298,7 +324,7 @@ impl Frame {
                     .iter()
                     .all(|v| v.is_finite() && (0.0..=1.).contains(v))
                     && matches!(i.paint[3],1.|2.)
-                    && i.lamps < 256
+                    && i.lamps < crate::car_environment::frame::PACKED_LIMIT
                     && i.figure_size.is_finite()
                     && i.figure_size > 0.
                     && f64::from(i.figure_size) <= SOURCE_SCALE + 1e-6,
@@ -373,7 +399,9 @@ impl Frame {
         self.tagged.sort_unstable_by_key(|v| v.key);
         self.packed.clear();
         let ranges = std::array::from_fn(|key| {
-            if key>=if self.wheel_capacity>1{64}else{40}{return 0..0;}
+            // Same genuine body pages as the prepared mesh bank, plus three
+            // split parts per admitted wheel page (including Parcel pages).
+            if key>=BODY_KEYS+3*if self.wheel_capacity>1{BODY_KEYS}else{2}{return 0..0;}
             let start = self.packed.len() as u32;
             for t in &self.tagged {
                 if t.key == key {
@@ -448,6 +476,7 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
         value
     };
     code.replace_range(begin..end,&format!("@fragment fn fs_opaque(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{return {value};}}\n"));
+    if profile.is_some(){code=crate::car_environment::hatch_family(&code,"paint.w")?;}
     Ok(code)
 }
 struct Mesh {
@@ -461,6 +490,7 @@ struct Scene {
     samples: u32,
 }
 pub struct ReadyCityCycles {
+    environment:Option<Arc<()>>,
     external_bike:bool,
     ridden_wheels:Option<Arc<RiddenWheels>>,
     source: PreparedCycles,
@@ -503,6 +533,7 @@ impl ReadyCityCycles {
             Arc::ptr_eq(&self.renderer, &r.hatch_owner) && self.generation == r.source_generation,
             "cycle renderer/generation mismatch"
         );
+        if let Some(owner)=&self.environment{ensure!(Arc::ptr_eq(owner,&r.car_environment()?.token),"cycle car environment owner replaced");}
         match (&self.scene, &r.source_scene) {
             (Some(a), Some(b)) => {
                 r.check_source_owner(b)?;
@@ -523,6 +554,7 @@ impl ReadyCityCycles {
         p: &mut wgpu::RenderPass<'a>,
         stats: &mut DrawStats,
         source: bool,
+        environment:Option<&'a wgpu::BindGroup>,
     ) {
         if self.frame.status.frames == 0 {
             return;
@@ -534,7 +566,7 @@ impl ReadyCityCycles {
         };
         if source {
             p.set_bind_group(1, &self.empty, &[]);
-            p.set_bind_group(2, &self.empty, &[]);
+            p.set_bind_group(2, environment.expect("checked cycle environment"), &[]);
         }
         p.set_pipeline(&pipelines[0]);
         p.set_vertex_buffer(1, self.frames.slice(..));
@@ -547,9 +579,10 @@ impl ReadyCityCycles {
             p.draw_indexed(0..m.count, 0, range.clone());
             stats.actor_draws += 1;
             stats.city_cycle_draws += 1;
-            if key>=16&&(key-16)%3!=0{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
+            if key>=BODY_KEYS&&!(key-BODY_KEYS).is_multiple_of(3){stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
             stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
         }
+        if source{p.set_bind_group(2,&self.empty,&[]);}
         if self.frame.status.crank_parts > 0 {
             p.set_pipeline(&pipelines[1]);
             p.set_vertex_buffer(0, self.crank.vertices.slice(..));
@@ -573,6 +606,7 @@ impl ReadyCityCycles {
         p: &mut wgpu::RenderPass<'a>,
         stats: &mut DrawStats,
         source: bool,
+        environment:Option<&'a wgpu::BindGroup>,
     ) {
         if self.frame.status.frames == 0 {
             return;
@@ -584,7 +618,7 @@ impl ReadyCityCycles {
         };
         if source {
             p.set_bind_group(1, &self.empty, &[]);
-            p.set_bind_group(2, &self.empty, &[]);
+            p.set_bind_group(2, environment.expect("checked cycle environment"), &[]);
         }
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[0]));
         p.set_vertex_buffer(1, self.frames.slice(..));
@@ -597,9 +631,10 @@ impl ReadyCityCycles {
             p.draw_indexed(0..m.count, 0, range.clone());
             stats.actor_draws += 1;
             stats.city_cycle_draws += 1;
-            if key>=16&&(key-16)%3!=0{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
+            if key>=BODY_KEYS&&!(key-BODY_KEYS).is_multiple_of(3){stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
             stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
         }
+        if source{p.set_bind_group(2,&self.empty,&[]);}
         if self.frame.status.crank_parts > 0 {
             p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[1]));
             p.set_vertex_buffer(0, self.crank.vertices.slice(..));
@@ -624,12 +659,13 @@ fn pipeline(
     code: String,
     empty: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
+    environment:Option<&wgpu::BindGroupLayout>,
     samples: u32,
     crank: bool,
 ) -> crate::sun_shadows::Pipeline {
     let mut groups = vec![Some(&r.camera_layout)];
     if let Some(s) = shared {
-        groups.extend([Some(empty), Some(empty), Some(s)]);
+        groups.extend([Some(empty), Some(environment.unwrap_or(empty)), Some(s)]);
     }
     let layout = r
         .device
@@ -638,7 +674,7 @@ fn pipeline(
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-    let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
         label: Some("source cycle/crank material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
@@ -741,6 +777,8 @@ impl Renderer {
         } else {
             None
         };
+        ensure!(scene.is_none()||l.max_inter_stage_shader_variables>crate::car_environment::AREA_LOCATION,"cycle Source environment varying limit");
+        let environment=scene.as_ref().map(|_|self.car_environment()).transpose()?;
         let code = shader(None)?;
         let source_code = scene
             .as_ref()
@@ -832,11 +870,12 @@ impl Renderer {
             entries: &[],
         });
         let legacy = [
-            pipeline(self, code, &empty_layout, None, 1, false),
+            pipeline(self, code, &empty_layout, None, None, 1, false),
             pipeline(
                 self,
                 crate::city_cars::legacy_shader(),
                 &empty_layout,
+                None,
                 None,
                 1,
                 true,
@@ -849,6 +888,7 @@ impl Renderer {
                     code,
                     &empty_layout,
                     shared,
+                    environment.map(|e|&e.layout),
                     scene.as_ref().unwrap().samples,
                     false,
                 ),
@@ -857,6 +897,7 @@ impl Renderer {
                     crank_source.unwrap(),
                     &empty_layout,
                     shared,
+                    None,
                     scene.as_ref().unwrap().samples,
                     true,
                 ),
@@ -877,6 +918,7 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let ready = ReadyCityCycles {
+            environment:environment.map(|e|e.token.clone()),
             external_bike,
             ridden_wheels:ridden.cloned(),
             source: source.clone(),
@@ -956,6 +998,9 @@ impl Renderer {
     }
     pub fn city_cycle_status(&self) -> Option<Status> {
         self.city_cycles.as_ref().map(|c| c.frame.status)
+    }
+    pub fn city_cycle_environment_ready(&self)->bool{
+        self.city_cycles.as_ref().is_some_and(|c|c.environment.is_some()&&c.pipelines.is_some()&&c.check(self).is_ok())
     }
     pub fn retained_city_cycle_buffer_bytes(&self) -> u64 {
         self.city_cycles

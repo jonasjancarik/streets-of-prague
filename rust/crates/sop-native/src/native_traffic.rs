@@ -126,6 +126,13 @@ pub struct VehicleAdmission {
     pub wardrobe: Wardrobe,
     pub spare_ejections: usize,
 }
+/// A chosen initial body keeps its real support before constructor/admission
+/// draws or a new lease. The callback borrows the same bootstrap pin owner.
+pub(crate) struct InitialReadiness<'a>{
+    pub admission:VehicleAdmission,
+    pub ready:&'a mut dyn FnMut(VehicleNeed)->bool,
+    pub support:&'a mut dyn FnMut([[f64;2];2])->bool,
+}
 enum Readiness<'a> {
     Legacy(&'a mut dyn FnMut(FourWheelClass) -> bool),
     #[allow(
@@ -135,6 +142,7 @@ enum Readiness<'a> {
     Vehicles {
         admission: VehicleAdmission,
         ready: &'a mut dyn FnMut(VehicleNeed) -> bool,
+        support:Option<&'a mut dyn FnMut([[f64;2];2])->bool>,
     },
 }
 impl Readiness<'_> {
@@ -393,7 +401,12 @@ enum BatchKind {
 struct Batch {
     kind: BatchKind,
     remaining: usize,
+    selection: Option<Box<Selection>>,
 }
+/// Same Source sampler/cursor while its actual avoid query waits for Ground.
+/// SpawnSampler's existing paid512-byte record allowance covers this wrapper.
+struct Selection { sampler: SpawnSampler, cursor: traffic::SpawnCursor, point: Option<[f64;2]> }
+const _:()=assert!(std::mem::size_of::<Selection>()+2*std::mem::size_of::<usize>()+64<=512);
 #[derive(Clone, Copy)]
 struct Circle {
     cell: [i32; 2],
@@ -708,7 +721,7 @@ impl NativeTraffic {
         // Full CPU people are independent of the primary car-slot tables.
         let people_capacity = ids.namespace_capacity();
         let people_memory = graph.budget().reserve_memory(
-            people_capacity * std::mem::size_of::<PersonObstacle>() + 64,
+            people_capacity * std::mem::size_of::<PersonObstacle>() + 64 + std::mem::size_of::<Option<Box<Selection>>>(),
         )?;
         let mut traffic = Traffic::new(
             graph,
@@ -1122,18 +1135,30 @@ impl NativeTraffic {
             world,
             frame,
             random,
-            &mut Readiness::Vehicles { admission, ready },
+            &mut Readiness::Vehicles { admission, ready, support:None },
         )
     }
     pub(crate) fn initial_complete(&self)->bool {self.initialized&&!self.initial_cancelled&&!self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial))}
+    pub(crate) fn initialize_supported_vehicles(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,readiness:InitialReadiness<'_>)->Result<Receipt,NetworkError>{
+        self.initialize_impl(graph,world,frame,random,&mut Readiness::Vehicles{admission:readiness.admission,ready:readiness.ready,support:Some(readiness.support)})
+    }
+    pub(crate) fn population_support_region(&self)->Option<[[f64;2];2]>{
+        let p=self.batch.as_ref().and_then(|b|b.selection.as_ref()).and_then(|s|s.point).or_else(||self.pending.as_ref().map(|p|{let v=p.candidate.edge().path().at(p.candidate.station());[v.x,v.y]}))?;
+        Some([[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]])
+    }
+    pub(crate) fn population_status(&self,world:Option<&impl Ground>)->serde_json::Value{
+        let region=self.population_support_region();let point=region.map(|b|[(b[0][0]+b[1][0])*0.5,(b[0][1]+b[1][1])*0.5]);
+        serde_json::json!({"initialized":self.initialized,"complete":self.initial_complete(),"active":self.agents().len(),"remaining":self.batch.as_ref().map(|b|b.remaining),"point":point,"selection_wait":self.batch.as_ref().is_some_and(|b|b.selection.is_some()),"gate":self.pending.as_ref().map(|p|p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}"))),"ground_ready":point.zip(world).map(|(p,w)|traffic_footprint_ready_at(w,p)),"base":point.zip(world).filter(|(p,w)|w.ready(p[0],p[1])).map(|(p,w)|w.base_cell(p[0],p[1]))})
+    }
     /// Resume ONLY the already-drawn initial constructor batch. No mover, timer,
     /// contact, life/refill or world credit is replayed.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn resume_initial_vehicles(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,admission:VehicleAdmission,ready:&mut impl FnMut(VehicleNeed)->bool)->Result<Receipt,NetworkError>{
+    pub(crate) fn resume_supported_initial_vehicles(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,readiness:InitialReadiness<'_>)->Result<Receipt,NetworkError>{
+        self.resume_initial_impl(graph,world,frame,random,&mut Readiness::Vehicles{admission:readiness.admission,ready:readiness.ready,support:Some(readiness.support)})
+    }
+    fn resume_initial_impl(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,readiness:&mut Readiness<'_>)->Result<Receipt,NetworkError>{
         self.check(frame)?;let mut r=Receipt::default();
         if !self.initialized||self.initial_cancelled||self.pending_population.is_some()||self.batch.as_ref().is_some_and(|b|!matches!(b.kind,BatchKind::Initial)){return Err(NetworkError::Invalid("actual initial population cursor"));}
-        let mut readiness=Readiness::Vehicles{admission,ready};readiness.validate()?;
-        self.continue_batch(graph,world,frame,random,&mut readiness,&mut r)?;self.traffic.track_support(world)?;self.extract(world)?;Ok(r)
+        readiness.validate()?;self.continue_batch(graph,world,frame,random,readiness,&mut r)?;self.traffic.track_support(world)?;self.extract(world)?;Ok(r)
     }
     fn initialize_impl(
         &mut self,
@@ -1185,6 +1210,7 @@ impl NativeTraffic {
         self.batch = Some(Batch {
             kind: BatchKind::Initial,
             remaining: initial,
+            selection: None,
         });
         self.initialized = true;
         let result = (|| {
@@ -1315,7 +1341,7 @@ impl NativeTraffic {
             bodies,
             people,
             random,
-            &mut Readiness::Vehicles { admission, ready },
+            &mut Readiness::Vehicles { admission, ready, support:None },
             true,
             None,
         )
@@ -1340,7 +1366,7 @@ impl NativeTraffic {
             bodies,
             people,
             random,
-            &mut Readiness::Vehicles { admission, ready },
+            &mut Readiness::Vehicles { admission, ready, support:None },
             true,
             Some(hosts),
         )
@@ -1770,7 +1796,6 @@ impl NativeTraffic {
             return Ok(());
         };
         let [x, y] = actor(frame.game);
-        let mut sampler = None;
         while batch.remaining > 0 {
             if matches!(batch.kind, BatchKind::Refill)
                 && self.agents().len() >= self.wanted
@@ -1781,50 +1806,59 @@ impl NativeTraffic {
             let candidate = if let Some(pending) = self.pending.take() {
                 pending.candidate
             } else {
-                if sampler.is_none() {
-                    sampler = Some(SpawnSampler::new(
+                if batch.selection.is_none() {
+                    let sampler=SpawnSampler::new(
                         graph,
                         frame.edges.load(graph.budget().limits().candidates)?,
                         SpawnKind::Ordinary,
-                    )?);
+                    )?;
+                    let cursor=traffic::SpawnCursor::new(graph,&sampler);
+                    batch.selection=Some(Box::new(Selection{sampler,cursor,point:None}));
                 }
                 let mut avoid = |p: [f64; 2], _: &DriveEdge, _| {
                     if matches!(batch.kind, BatchKind::Refill) && !(frame.offscreen)(p[0], p[1]) {
-                        return false;
+                        return Ok(Some(false));
                     }
                     let d = distance(p[0] - x, p[1] - y);
-                    d > if matches!(batch.kind, BatchKind::Initial) {
+                    if d <= if matches!(batch.kind, BatchKind::Initial) {
                         25.
                     } else {
                         40.
-                    } && d < LIFE_RADIUS
-                        // Missing ground is a retained readiness gate below,
-                        // never an invented clear cell or a selection reroll.
-                        && (!world.ready(p[0], p[1]) || world.base_cell(p[0], p[1]) != 255)
+                    } || d >= LIFE_RADIUS {return Ok(Some(false));}
+                    if !world.ready(p[0],p[1]) {return Ok(None);}
+                    // This is a genuine Source avoid=false, within this same
+                    // forty-attempt cursor. It is not perpetual IO readiness.
+                    if world.base_cell(p[0],p[1])==255{return Ok(Some(false));}
+                    Ok(traffic_footprint_ready_at(world,p).then_some(true))
                 };
-                let Some(candidate) = self.traffic.prepare_candidate(
-                    graph,
-                    sampler.as_ref().unwrap(),
-                    random,
-                    &mut avoid,
-                )?
-                else {
-                    batch.remaining -= 1;
-                    if matches!(batch.kind, BatchKind::Refill) {
-                        break;
+                let selection=batch.selection.as_mut().unwrap();
+                match self.traffic.advance_candidate(graph,&selection.sampler,&mut selection.cursor,random,&mut avoid)? {
+                    traffic::SpawnProgress::Ready(candidate)=>{batch.selection=None;candidate},
+                    traffic::SpawnProgress::Waiting(point)=>{selection.point=Some(point);self.batch=Some(batch);return Ok(());},
+                    traffic::SpawnProgress::Empty=>{
+                        batch.selection=None;
+                        batch.remaining -= 1;
+                        if matches!(batch.kind, BatchKind::Refill) {break;}
+                        continue;
                     }
-                    continue;
-                };
-                candidate
+                }
             };
             let p = candidate.edge().path().at(candidate.station());
-            if !traffic_footprint_ready_at(world, [p.x, p.y]) || world.base_cell(p.x, p.y) == 255 {
+            if !traffic_footprint_ready_at(world, [p.x, p.y]) {
                 self.pending = Some(Pending {
                     candidate,
                     gate: None,
                 });
                 self.batch = Some(batch);
                 return Ok(());
+            }
+            if world.base_cell(p.x,p.y)==255 {
+                return Err(NetworkError::Invalid("selected traffic Source avoidance changed after readiness"));
+            }
+            if let Readiness::Vehicles{support:Some(support),..}=ready
+                && !support([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]){
+                self.pending=Some(Pending{candidate,gate:None});
+                self.batch=Some(batch);return Ok(());
             }
             let mounted = self.mounted_riders()
                 + self
@@ -1848,7 +1882,7 @@ impl NativeTraffic {
                     Readiness::Legacy(ready) => {
                         self.traffic.admit(graph, candidate, ready, random)?
                     }
-                    Readiness::Vehicles { admission, ready } => {
+                    Readiness::Vehicles { admission, ready, .. } => {
                         if admission.spare_ejections > 7 {
                             return Err(NetworkError::Limit("native ejection preview reserve"));
                         }

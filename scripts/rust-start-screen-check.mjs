@@ -14,6 +14,7 @@
 // street; the new game picks a spot on the map with the panel keys, the held
 // unpublished start moves there, and the game begins at that spot's kerb.
 import assert from 'node:assert/strict';
+import {pointer} from './rust-ui-pointer-check.mjs';
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -56,10 +57,10 @@ const PLACE = {
 };
 const near = (a, b, m) => !!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1]) <= m;
 
-export async function checkStartScreen({call, start, stop, out, profile, exited}) {
+export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false}) {
   assert(existsSync(autoPath(profile)), 'the exit save wrote no Source auto slot');
   const autoBefore = readFileSync(autoPath(profile), 'utf8');
-  const receipt = {};
+  const receipt = {pointer_input:pointerInput};const ui=pointer(call);
   async function act(action) {
     const s = await call({op: 'start_screen', action});
     assert(!s.error, `start_screen ${action}: ${s.error}`);
@@ -173,7 +174,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   assert(s.game.paused);
   // Language: the same Source toggle as the pause menu; every label follows.
   const other = lang === 'en' ? 'cs' : 'en';
-  s = await act('language');
+  s = pointerInput?await ui.shortcut('start','KeyL'):await act('language');
   assert.equal(s.pause_menu.state.language, other);
   assert.equal(s.start_screen.screen.items[0].value, LABELS[other].go);
   assert.equal(s.start_screen.screen.card[0], LABELS[other].saved);
@@ -241,10 +242,11 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
     drawn_source: p.renderer.drawn_source, last_format: p.renderer.last_format,
     max_frame_upload_bytes: p.invoice.max_frame_upload_bytes,
     capture_samples: (await shot('start-screen-picker')).capture_samples ?? null};
-  s = await act('activate');
-  assert.equal(s.start_screen.screen.picker.tiles.find(t => t.checked)?.id, target, 'first Enter picks');
-  s = await act('activate');
-  assert(!s.start_screen.screen.picker, 'second Enter takes it');
+  const pointerTile=s.start_screen.screen.picker.tiles.findIndex(t=>t.id===target);
+  s = pointerInput?await ui.portrait(pointerTile):await act('activate');
+  assert.equal(s.start_screen.screen.picker.tiles.find(t => t.checked)?.id, target, 'first activation picks');
+  s = pointerInput?await ui.portrait(pointerTile):await act('activate');
+  assert(!s.start_screen.screen.picker, 'second activation takes it');
   assert.equal(s.start_screen.screen.items.find(i => i.item === 'character').value, LOOKS[target][lang]);
   assert.equal(stored(characterPath(profile)), target, 'Source saveCharacter stores the exact AVATARS name');
   // The actual body is prepared and installed while the screen keeps the pause.

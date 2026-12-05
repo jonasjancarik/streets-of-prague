@@ -6,6 +6,9 @@ mod native_photo_main;
 mod native_post_main;
 mod native_mirror_main;
 mod native_river_mirror_main;
+/// Source car environment atlas inputs (kinds of area, per-picture frame).
+mod native_car_environment;
+mod native_car_environment_main;
 mod assets;
 mod audio;
 mod benchmark;
@@ -16,10 +19,12 @@ mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
 mod native_controls_help;
+mod native_pointer;
 mod native_links;
 mod native_first_person_settings;
 mod native_reduced_motion;
 mod native_settings_post;
+mod native_graphics_settings;
 mod native_bin_assets;
 mod native_benches;
 #[cfg(feature="rapier-physics")]
@@ -212,6 +217,7 @@ mod native_player_air;
 mod native_player_air_main;
 mod native_charles_arches;
 mod native_charles_statues;
+mod native_charles_stone;
 mod native_police_routes;
 mod native_police_view;
 mod native_police_interact;
@@ -542,6 +548,7 @@ enum Event {
     PlayerAirAssetsReady(native_player_air_main::Completed),
     CharlesArchesReady(native_charles_arches::Completed),
     CharlesStatuesReady(native_charles_statues::Completed),
+    CharlesStoneReady(native_charles_stone::Completed),
     Loaded(Arc<Scene>),
     LoadedMvp(
         Arc<Mvp>,
@@ -667,6 +674,9 @@ struct Cockpit {
     frame: native_vehicle_eye::Frame,
 }
 struct CityView<'a> {
+    /// Source CarPool.areaOf (reflections.ts kindAt) and the ground it reads.
+    areas: &'a mut native_car_environment_main::CarAreas,
+    ground: Option<&'a GroundView<'a>>,
     camera: Option<Camera>,
     width: u32,
     height: u32,
@@ -793,6 +803,7 @@ struct App {
     player_air:native_player_air_main::State,
     charles_arches:native_charles_arches::State,
     charles_statues:native_charles_statues::State,
+    charles_stone:native_charles_stone::State,
     medical:native_medical_main::State,
     refuse:native_refuse_main::State,
     heavy_roads:native_heavy_road_main::State,
@@ -819,6 +830,7 @@ struct App {
     photo_error: Option<String>,
     overhead_zoom: native_overhead_zoom::State,
     overhead_zoom_error: Option<native_overhead_zoom::Error>,
+    pointer:native_pointer::State,
     pad_hints: native_gamepad::Hints,
     pad_device: native_gamepad::Device,
     keyboard_keys: std::collections::HashSet<KeyCode>,
@@ -866,6 +878,8 @@ struct App {
     /// Source motionBlurOn() as applied to the driving motion-blur owner; None
     /// while no such owner exists this run (the Settings row is then a gate).
     settings_motion_blur: Option<bool>,
+    /// Settings > Graphics: refusals and counts (owners keep the effect).
+    graphics_settings: native_graphics_settings::State,
     /// Platform reduce-motion request for Source "Use device setting".
     reduced_motion: Option<bool>,
     /// Walking-camera gate consumed by the latest on-foot Eye frame (observer).
@@ -916,6 +930,8 @@ struct App {
     controlled_view: native_controlled_view::State,
     source_hatch: Option<Box<native_source_hatch::State>>,
     foreground_bodies: Option<presentation::BodyFrame>,
+    /// Source CarPool.areaOf: each body's kind of area (reflections.ts).
+    car_areas: native_car_environment_main::CarAreas,
     original_hatch_pose: Option<(u32, sop_core::presentation::Transform)>,
     city_ids: Option<sop_core::city_identity::CityIds>,
     near_traffic_source: Option<Arc<sop_world::models::near_traffic::PreparedNearTraffic>>,
@@ -1669,6 +1685,7 @@ impl App {
         action: PauseMenuAction,
         event_loop: &ActiveEventLoop,
     ) -> Result<()> {
+        self.pointer.invalidate();
         use native_pause_menu::{Action, Key, Notice, Transition};
         if self.controls_help.is_open() {return match action {PauseMenuAction::Toggle|PauseMenuAction::Close=>self.controls_help_action(sop_app::mvp::ControlsHelpAction::Close),_=>Ok(())};}
         if self.weather.borrow().open {return self.weather_action(match action {PauseMenuAction::Toggle|PauseMenuAction::Close=>native_weather::Action::Close,PauseMenuAction::Up=>native_weather::Action::Up,PauseMenuAction::Down=>native_weather::Action::Down,PauseMenuAction::Activate=>native_weather::Action::Activate,_=>return Ok(())});}
@@ -1810,6 +1827,7 @@ impl App {
         Ok(())
     }
     fn saved_action(&mut self, action: SavedGamesAction) -> Result<()> {
+        self.pointer.invalidate();
         use native_saved_games::{Action, Key, Operation};
         if self.transfer.is_open() {
             return match action {
@@ -2346,7 +2364,7 @@ impl App {
         self.radio_remembered = car_key
             .zip(prepared.remembered_station.source_value())
             .map(|(key, station)| (key, station, radio_data));
-        if let Some(gpu)=&mut self.gpu{if gpu.renderer.simple_people_ready()&&let Some(mvp)=&self.mvp{gpu.renderer.update_simple_people(&mvp.avatar,&[])?;}gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_trams();gpu.renderer.clear_buses();gpu.renderer.clear_heavy_roads();gpu.renderer.clear_ambulances();gpu.renderer.clear_medical_people();gpu.renderer.clear_refuse_people();gpu.renderer.clear_refuse_bins();}
+        if let Some(gpu)=&mut self.gpu{if gpu.renderer.simple_people_ready()&&let Some(mvp)=&self.mvp{gpu.renderer.update_simple_people(&mvp.avatar,&[])?;}gpu.renderer.reset_city_car_scene();gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_trams();gpu.renderer.clear_buses();gpu.renderer.clear_heavy_roads();gpu.renderer.clear_ambulances();gpu.renderer.clear_medical_people();gpu.renderer.clear_refuse_people();gpu.renderer.clear_refuse_bins();}
         self.police.reset_scene(prepared.police_heat);self.player_air=Default::default();
         self.progress = prepared.progress;
         self.poses = Some(poses);
@@ -2726,6 +2744,7 @@ impl App {
             "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
     }
     fn settings_action(&mut self, action: AudioSettingsAction) -> Result<()> {
+        self.pointer.invalidate();
         anyhow::ensure!(!self.controls_help.is_open(),"controls help is open");
         anyhow::ensure!(!self.weather.borrow().open,"weather selector is open");
         anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
@@ -2787,6 +2806,7 @@ impl App {
         Ok(())
     }
     fn first_person_settings_action(&mut self, action: FirstPersonSettingsAction) -> Result<()> {
+        self.pointer.invalidate();
         anyhow::ensure!(!self.controls_help.is_open(),"controls help is open");
         anyhow::ensure!(!self.weather.borrow().open,"weather selector is open");
         use native_first_person_settings::{Action, Key, Transition};
@@ -2849,6 +2869,7 @@ impl App {
     }
     /// Pause-menu Settings: Back returns to the menu, which keeps the pause.
     fn settings_panel_action(&mut self, action: SettingsAction) -> Result<()> {
+        self.pointer.invalidate();
         use sop_app::settings::{Action, Edit, Key};
         anyhow::ensure!(self.settings_panel.is_open() && self.pause_menu.is_open(), "settings are not open");
         anyhow::ensure!(
@@ -2858,8 +2879,11 @@ impl App {
             "another panel is open over the settings"
         );
         let key = match action {
+            // Graphics page -> Settings; Settings -> the pause menu.
             SettingsAction::Back => {
-                self.settings_panel.close();
+                if !self.settings_panel.back() {
+                    self.graphics_settings.closed();
+                }
                 return Ok(());
             }
             SettingsAction::Up => Key::Up,
@@ -2868,14 +2892,15 @@ impl App {
             SettingsAction::Right => Key::Right,
             SettingsAction::Activate => Key::Activate,
         };
-        let snapshot = settings_snapshot(
-            self.game.view,
-            self.settings_view_available(),
-            self.settings_motion_blur,
-            &self.audio_preferences,
-            self.settings_receipt,
-        );
+        let snapshot = self.settings_snapshot();
         match self.settings_panel.input(key, snapshot) {
+            // Settings > Graphics: applied by the post/mirror owners first,
+            // written only once accepted (a refusal keeps everything as before).
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_))) => {
+                if let Some(receipt) = self.graphics_edit(edit) {
+                    self.settings_receipt = Some(receipt);
+                }
+            }
             Action::Edit(Edit::View(view)) => {
                 let native = view.native_view().context("settings offered an unsupported view")?;
                 // Same camera change as the native view keys, then Source's
@@ -2905,9 +2930,45 @@ impl App {
         !self.metro_trip.active() && !self.navigation_map.active()
             && !self.player_air.active() && !self.player_air.pending()
     }
+    /// Field-level Settings snapshot (also built for the HUD before its GPU borrow).
+    fn settings_snapshot(&self) -> sop_app::settings::Snapshot {
+        use native_audio_preferences::{Persistence, ProfileMode};
+        use sop_app::settings::{Save, Supports};
+        let prefs = &self.audio_preferences;
+        let atmosphere = self.options.source_atmosphere;
+        sop_app::settings::Snapshot {
+            view: sop_app::persistence::preferences::SourceView::from_native(self.game.view),
+            view_available: self.settings_view_available(),
+            // Gated: the stored value is shown unchanged until an owner applies it.
+            motion_blur: self.settings_motion_blur.unwrap_or(prefs.motion_blur()),
+            minimap: prefs.minimap(),
+            crash_slow_mo: prefs.crash_slow_mo(),
+            graphics: self.graphics_view(),
+            supports: Supports {
+                first_person: true,
+                motion_blur: self.settings_motion_blur.is_some(),
+                minimap: true,
+                // The post and mirror owners exist on the Source atmosphere profile.
+                glow: atmosphere,
+                ambient: atmosphere,
+                reflections: atmosphere,
+            },
+            save: match prefs.profile_mode() {
+                ProfileMode::Disabled => Save::SessionOnly,
+                ProfileMode::Unavailable => Save::Failed,
+                ProfileMode::Ready => match self.settings_receipt {
+                    Some(Persistence::Stored) => Save::Stored,
+                    Some(Persistence::Failed) => Save::Failed,
+                    _ => Save::Automatic,
+                },
+            },
+        }
+    }
     fn settings_status(&self) -> serde_json::Value {
         serde_json::json!({"open":self.settings_panel.is_open(),
             "selected":self.settings_panel.selected(),
+            "page":self.settings_panel.page(),
+            "graphics":self.graphics_status(),
             "view":sop_app::persistence::preferences::SourceView::from_native(self.game.view).as_str(),
             "view_available":self.settings_view_available(),
             "minimap":self.audio_preferences.minimap(),
@@ -5120,6 +5181,31 @@ impl App {
                     let ready = renderer.prepare_lighting(uniform).await?;
                     renderer.install_lighting(ready)?;
                 }
+                let mut display_source = cached_displays;
+                // Source loadStrips(): the cars' street strips (reflections.ts),
+                // prepared before any car family; the facade displays adopt the
+                // same texture. Without them the cars keep the made-up street.
+                if source_lighting {
+                    let strips = async {
+                        if display_source.is_none() {
+                            let assets = assets::Assets::new(&material_assets)?;
+                            let (shops, strips) = tokio::try_join!(
+                                assets.read("shop-displays.webp"),
+                                assets.read("reflections.webp"),
+                            )?;
+                            display_source = Some(Arc::new(
+                                sop_render::display_textures::CanonicalDisplayTextures::decode(
+                                    &shops, &strips, renderer.device.limits().max_texture_dimension_2d,
+                                )?,
+                            ));
+                        }
+                        renderer.prepare_car_environment(display_source.as_deref()).await
+                    }
+                    .await;
+                    if let Err(error) = strips {
+                        tracing::warn!(%error, "car environment strips unavailable; cars keep the made-up street");
+                    }
+                }
                 if let Some(mvp) = &mvp {
                     if let Some([wall, soffit]) = &mvp.tunnel_finishes {
                         renderer.prepare_tunnel_finishes(wall, soffit).await?;
@@ -5155,7 +5241,6 @@ impl App {
                     .context("surface capabilities")?;
                 config.format = renderer.format;
                 let mut sky_source = cached_sky;
-                let mut display_source = cached_displays;
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
                 let mut asphalt_source=cached_asphalt;
@@ -5622,6 +5707,7 @@ impl App {
         driver_roles: &mut Vec<sop_render::near_city_drivers::DriverInstance>,
         view: CityView<'_>,
     ) -> Result<()> {
+        let CityView { areas, ground, .. } = view;
         let Some(gpu) = gpu else {
             return Ok(());
         };
@@ -5667,6 +5753,10 @@ impl App {
                     } else {
                         0
                     };
+                let lamps = match ground {
+                    Some(g) => areas.pack(p.id.encoded(), [p.x, p.y], lamps, g)?,
+                    None => lamps,
+                };
                 scratch.push(sop_render::near_city_cars::Instance {
                     id: p.id,
                     class: p.class,
@@ -5766,6 +5856,7 @@ impl App {
             .as_ref()
             .map(|g| (g.config.width, g.config.height))
             .context("GPU not ready")?;
+        let ground = self.mvp.as_ref().map(|m| GroundView::new(&m.world, self.streaming.as_ref()));
         Self::update_city_view(
             self.gpu.as_deref_mut(),
             self.city_traffic.as_ref(),
@@ -5773,6 +5864,8 @@ impl App {
             &mut self.near_instances,
             &mut self.traffic_driver_roles,
             CityView {
+                areas: &mut self.car_areas,
+                ground: ground.as_ref(),
                 cockpit: self.cockpit.map(|c| c.body),
                 weather: self.progress.weather.conditions(),
                 player: self.controlled_view.packet(),
@@ -5796,11 +5889,13 @@ impl App {
             render_detail, life_size,
             self.lighting_state
                 .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
+            (&mut self.car_areas,ground.as_ref()),
         )?;
         self.refresh_umbrella_picture()?;
         self.update_vehicle_lights()?;self.refresh_spray_picture()?;self.update_lamp_shadows()?;
         // Source streaks for exactly the camera this capture draws.
         self.refresh_streaks();
+        self.refresh_car_environment();
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -5845,6 +5940,7 @@ impl App {
             };
             let packet=self.charles_arches_packet(packet)?;
             let packet=self.charles_statues_packet(packet)?;
+            let packet=self.charles_stone_packet(packet)?;
             let packet=self.street_lamp_packet(packet)?;
             let packet=self.land_use_packet(packet)?;
             let packet=self.mapped_fence_packet(packet)?;
@@ -6058,6 +6154,7 @@ impl App {
         record["hatch_pose_ready"] = r.hatch_pose_ready().into();
         record["charles_arches"]=self.charles_arches_status();
         record["charles_statues"]=self.charles_statues_status();
+        record["charles_stone"]=self.charles_stone_status();
         record["source_hatch"] = serde_json::json!({"id":r.source_hatch_id(),"binding_ready":r.source_hatch_ready(),"extra_gpu_bytes":sop_render::hatch::HATCH_INSTANCE_GPU_BYTES,"extra_cpu_invoice":sop_render::hatch::hatch_instance_cpu_bytes(),"view_bytes":self.source_hatch.as_ref().map(|_|native_source_hatch::State::bytes())});
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["game_hud"] = self.game_hud_status();
@@ -6065,6 +6162,7 @@ impl App {
         record["buses"] = self.bus_status();
         record["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();
         record["controls_help"] = self.controls_help.status();
+        record["pointer_ui"]=self.pointer_status();
         record["source_links"]=self.source_links.status();
         record["shared_bikes"]=self.shared_bikes_status();
         record["cockpit"] = self.cockpit_status();
@@ -6147,6 +6245,7 @@ impl App {
         status["mirror"]=self.mirror_status();
         status["river_mirror"]=self.river_status();
         status["streaks"]=self.streak_status();
+        status["car_environment"]=self.car_environment_status();
         status
     }
     fn detailed_avatar_status(&self) -> serde_json::Value {
@@ -6516,6 +6615,7 @@ impl App {
         repeat: bool,
         from_pad: bool,
     ) {
+        self.pointer.invalidate();
         // Source L3 is radio only. Native keyboard R also has an interim reset
         // action, which must not accidentally become a controller action.
         if from_pad
@@ -7086,6 +7186,7 @@ impl App {
             "ready":renderer.is_some_and(|r|native_cycle_view::Ready::from_renderer(r).basic()),"error":self.cycle_error,
             "view":self.cycle_visuals.as_ref().map(|v|v.status()),"contacts":self.cycle_contacts.as_ref().map(|c|c.status()),
             "render":renderer.and_then(|r|r.city_cycle_status()),"simple_people":renderer.and_then(|r|r.simple_people_status()),
+            "environment_ready":renderer.is_some_and(|r|r.city_cycle_environment_ready()),
             "ground_bags":renderer.and_then(|r|r.ground_bag_status()),
             "carried_bag":{"carried":self.carried_bag.carried(),"parcel":self.carried_bag.parcel(),
                 "back":self.carried_bag.back(),"interaction_ready":self.cycle_contacts.as_ref().is_some_and(|c|c.bag_interaction_ready())},
@@ -7125,6 +7226,7 @@ impl App {
         if let Err(error)=self.refresh_navigation_map(){tracing::debug!(%error,"map picture is preparing");}
         if let Err(error)=self.prepare_charles_arches(){self.charles_arches.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_charles_statues(){self.charles_statues.error=Some(format!("{error:#}"));}
+        if let Err(error)=self.prepare_charles_stone(){self.charles_stone.error=Some(format!("{error:#}"));}
         self.prepare_source_footfall();self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();self.prepare_player_air();self.prepare_police_air();self.prepare_police_tracks();
         if let Err(error)=self.prepare_heavy_roads(){self.heavy_roads.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_medical(){self.medical.error=Some(format!("{error:#}"));}
@@ -7453,7 +7555,12 @@ impl App {
             self.cycle_error = Some(format!("{error:#}"));
             return;
         }
-        let bodies = match self.foreground_body_frame(&world) {
+        self.car_areas.begin();
+        let bodies = match self.foreground_body_frame(&world).and_then(|mut bodies| {
+            // Source CarPool.areaOf for the Original Hatch and the driven city car.
+            native_car_environment_main::pack_bodies(&mut self.car_areas, &mut bodies, &world)?;
+            Ok(bodies)
+        }) {
             Ok(frame) => frame,
             Err(error) => {
                 if self.player_vehicle.city_id().is_some() {
@@ -7487,7 +7594,7 @@ impl App {
             return;
         }
         if let Some(view)=&mut self.source_hatch {
-            let result=(||->Result<()>{view.picture((self.scene_epoch,self.progress.clock.night()),mvp.formed_hatch.as_ref().context("Source Hatch model")?,(&self.game,&self.player_vehicle),&self.city_motion.as_ref().context("Source Hatch Motion")?.0,&world,&mut self.gpu.as_mut().context("Source Hatch GPU")?.renderer)})();
+            let result=(||->Result<()>{view.picture((self.scene_epoch,self.progress.clock.night()),mvp.formed_hatch.as_ref().context("Source Hatch model")?,(&self.game,&self.player_vehicle),&self.city_motion.as_ref().context("Source Hatch Motion")?.0,&world,(&mut self.gpu.as_mut().context("Source Hatch GPU")?.renderer,&mut self.car_areas))})();
             if let Err(e)=result{self.cycle_error=Some(format!("Source Hatch picture: {e:#}"));return;}
         }
         if self.controlled_view.id().is_some() || self.controlled_view.has_external_history() || bodies.city_four_wheel.is_some_and(|b|!self.source_hatch.as_ref().is_some_and(|v|v.owns(self.scene_epoch,b.id))) {
@@ -7559,6 +7666,10 @@ impl App {
                 && self.cycle_contacts.as_ref().is_some_and(|contacts|contacts.bag_interaction_ready())
                 && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.ground_bags_ready())
         });
+        // Settings rows read the owners' readiness; built only while open.
+        let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
+        let pointer_panel=self.pointer_panel();
+        let mut pointer_layout=None;
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -7715,21 +7826,21 @@ impl App {
             // Source startmap.ts over the screen: the map picture is drawn by
             // the existing navigation-map pass; these are its words and keys.
             let rows = native_start_place_main::map_rows(&mut self.start.place, &self.navigation_map, self.pause_menu.status().language, self.pad.using_pad());
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.start.screen.is_open() {
             let ready = self.mvp.is_some() && self.started.is_some();
             let rows = self.start.screen.rows(ready);
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
             native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
         } else if self.controls_help.is_open() {
-            gpu.renderer.hud(self.controls_help.rows(),gpu.config.width,gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.controls_help.rows(),gpu.config.width,gpu.config.height);
         } else if self.navigation_map.active() {
-            let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+            let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving);pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.photo.active() {
             let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.photo_error.as_deref());
-            gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.transfer.is_open() {
-            gpu.renderer.hud(self.pad_hints.rows(self.transfer.rows(),self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(self.transfer.rows(),self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.first_person_settings.is_open() {
             let rows = self.first_person_settings.rows(native_first_person_settings::Snapshot {
                 prefs: self.audio_preferences.first_person(),
@@ -7737,7 +7848,7 @@ impl App {
                 last: self.first_person_receipt,
                 reduced_motion: self.reduced_motion,
             });
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.audio_settings.is_open() {
             use native_audio_settings::{Output, Snapshot};
             let output = if self.audio_error.is_some() {
@@ -7756,23 +7867,20 @@ impl App {
                 profile: self.audio_preferences.profile_mode(),
                 last: self.audio_preference_receipt,
             });
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
-        } else if self.settings_panel.is_open() {
-            let view_available = !self.metro_trip.active() && !self.navigation_map.active()
-                && !self.player_air.active() && !self.player_air.pending();
-            let snapshot = settings_snapshot(g.view, view_available, self.settings_motion_blur, &self.audio_preferences, self.settings_receipt);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+        } else if let Some(snapshot) = settings_now {
             let rows = self.settings_panel.rows(snapshot);
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.saved_games.is_open() {
             let rows = self
                 .saved_games
                 .rows(saved_snapshot, self.launched.elapsed());
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.weather.borrow().open {
-            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
-            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.metro_trip.active() {
             match self.metro_trip.rows(self.pause_menu.status().language) {
                 Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
@@ -7889,6 +7997,7 @@ impl App {
             let rows=self.pad_hints.rows(rows,self.pad.using_pad());let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language,self.progress.weather.conditions());let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         }
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_detail();
+        self.pointer.publish(pointer_panel,pointer_layout);
         if let Err(error)=native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),self.camera,0.,inspector_life_size,inspector_detail){self.cycle_error=Some(format!("inspector presentation: {error:#}"));}
         if let Some(view)=&mut self.crowd_visuals && let Err(error)=view.picture_scale(if self.photo.active(){1.35}else{1.}) {
             self.cycle_error=Some(format!("civilian picture scale: {error:#}"));
@@ -8017,7 +8126,7 @@ impl App {
                 contacts,
             )
             .map_err(|e| anyhow::anyhow!("cycle post-claim poses: {e:?}"))?;
-        view.update_with_people(
+        view.update_with_people_and_areas(
             &mvp.avatar,
             bridge.merged_cycle_poses(traffic).copied(),
             self.city_crowd
@@ -8033,6 +8142,7 @@ impl App {
                 }),
             contacts.bags(),
             dt,
+            &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
         )?;
         Ok(())
     }
@@ -8052,6 +8162,7 @@ impl App {
         street: bool,
         life_size: bool,
         night: bool,
+        environment:(&mut native_car_environment::CarAreas,Option<&GroundView<'_>>),
     ) -> Result<()> {
         if let Some(error) = error {
             anyhow::bail!("cycle presentation: {error}");
@@ -8066,7 +8177,8 @@ impl App {
         if let Some(view) = cycles {
             let mvp = mvp.context("cycle model absent")?;
             let cycle = bodies.and_then(|b| b.cycle);
-            let cycle_packet = cycle.map(|c| c.cycle_instance_with_policy(street, life_size, night)).transpose()?;
+            let mut cycle_packet = cycle.map(|c| c.cycle_instance_with_policy(street, life_size, night)).transpose()?;
+            if let Some(packet)=&mut cycle_packet{let c=cycle.unwrap();let world=environment.1.context("actual SELF cycle environment ground")?;packet.lamps=environment.0.pack(c.id.encoded(),[c.frame.origin[0],c.frame.origin[1]],packet.lamps,world)?;}
             let simple_packet = cycle
                 .filter(|_| !life_size || mvp.detailed_avatar.is_none())
                 .map(|c| c.simple_instance(&mvp.avatar, life_size))
@@ -8122,6 +8234,7 @@ impl App {
             value["settings"] = self.settings_status();
             value["start_screen"] = self.start_screen_status();
             value["controls_help"] = self.controls_help.status();
+            value["pointer_ui"]=self.pointer_status();
             value["source_links"]=self.source_links.status();
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
@@ -8301,6 +8414,13 @@ impl App {
         command: Command,
         event_loop: &ActiveEventLoop,
     ) -> serde_json::Value {
+        if let Command::Pointer{input}=command{
+            if !self.options.scripted{return serde_json::json!({"error":"pointer harness requires scripted mode"});}
+            let result=self.pointer_input(input,event_loop);
+            let mut value=self.execute_command(Command::Status,event_loop);
+            match result{Ok(consumed)=>value["pointer_consumed"]=consumed.into(),Err(error)=>value["error"]=format!("{error:#}").into()}
+            return value;
+        }
         if self.controls_help.is_open()&&!matches!(command,Command::Status|Command::Metrics|Command::Step{..}|Command::Capture{..}|Command::GpuDestroy|Command::ControlsHelp{..}|Command::PauseMenu{..}|Command::PadStep{..}|Command::Shutdown) {
             return serde_json::json!({"error":"Close controls help first"});
         }
@@ -8664,7 +8784,7 @@ impl App {
             Command::Tram {..}|Command::Bus {..}|Command::Funicular{..}|Command::Ferry{..}|Command::Boat{..}=>unreachable!("handled before ordinary commands"),
             Command::Metro {..} => unreachable!("handled before ordinary commands"),
             Command::Photo {..} |Command::Map{..}|Command::MapPointer{..} => unreachable!("handled before ordinary commands"),
-            Command::PadStep {..} => unreachable!("handled before ordinary commands"),
+            Command::PadStep {..}|Command::Pointer{..} => unreachable!("handled before ordinary commands"),
             Command::Wheel { delta_y } => {
                 if !self.options.scripted { error = Some("wheel harness requires scripted mode".into()); }
                 else if let Err(e) = self.overhead_wheel(delta_y) { error = Some(e.to_string()); }
@@ -9081,6 +9201,7 @@ impl ApplicationHandler<Event> for App {
             Event::PoliceAssetsReady(result)=>{self.police.complete(result);if let Some(window)=&self.window{window.request_redraw();}}
             Event::CharlesArchesReady(done)=>{self.complete_charles_arches(done);},
             Event::CharlesStatuesReady(done)=>{self.complete_charles_statues(done);},
+            Event::CharlesStoneReady(done)=>{self.complete_charles_stone(done);},
             Event::PlayerAirAssetsReady(done)=>{self.player_air.complete(done,self.streaming.as_ref());if let Some(window)=&self.window{window.request_redraw();}}
             Event::MissionSightsReady(result)=>{match result {Ok(sights)=>self.mission_sights=Some(sights),Err(error)=>self.mission_sights_error=Some(error)}}
             Event::SharedBikesPrepared(result)=>{
@@ -9292,6 +9413,14 @@ impl ApplicationHandler<Event> for App {
                     );
                 }
                 self.mvp = Some(mvp);
+                // Source main.ts: setCentre(Old Town Square), then the area's
+                // districts for the cars' kinds of area (reflections.ts kindAt).
+                if let Some(m) = &self.mvp
+                    && let Err(error) = self.car_areas.set_centre(&m.world.index)
+                {
+                    tracing::warn!(%error, "car environment centre unavailable");
+                }
+                self.car_areas.load(&self.runtime, &self.options.data);
                 // Initial progress was seeded before async loading. Bind only
                 // the real paid catalogue now, without replaying that seed.
                 if let Some(runtime)=self.missions.as_mut()&&let Some(done)=runtime.ambulance_done(){
@@ -9512,6 +9641,7 @@ impl ApplicationHandler<Event> for App {
         }
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.pointer_window(&event,event_loop){return;}
         if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
         match &event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -9846,7 +9976,9 @@ impl ApplicationHandler<Event> for App {
                     let tram_region=self.tram_service.takeover.as_ref().and_then(|t|t.support_region()).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
-                    let population_region=self.source_crowd.cold.as_ref().and_then(|c|c.crowd.source_support_region())
+                    let population_region=self.source_crowd.cold.as_ref().and_then(|c|c.support_region())
+                        .or_else(||self.menu_candidate.as_ref().and_then(|c|c.traffic.as_ref()).and_then(|t|t.population_support_region()))
+                        .or_else(||self.city_traffic.as_ref().and_then(|t|t.population_support_region()))
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.startup_contacts.as_ref()).and_then(|c|c.0.source_support_region()))
                         .or_else(||self.city_crowd.as_ref().and_then(|c|c.source_support_region()));
                     let constructor_required=true; // Current accepted constructor cohort, then real scatter support.
@@ -9980,6 +10112,7 @@ impl ApplicationHandler<Event> for App {
                     .map(|g| (g.config.width, g.config.height))
                     .expect("checked GPU");
                 let photo_detail=self.render_detail();let photo_life_size=self.render_life_size();
+                let ground = self.mvp.as_ref().map(|m| GroundView::new(&m.world, self.streaming.as_ref()));
                 if let Err(error) = Self::update_city_view(
                     self.gpu.as_deref_mut(),
                     self.city_traffic.as_ref(),
@@ -9987,6 +10120,8 @@ impl ApplicationHandler<Event> for App {
                     &mut self.near_instances,
                     &mut self.traffic_driver_roles,
                     CityView {
+                        areas: &mut self.car_areas,
+                        ground: ground.as_ref(),
                         cockpit: self.cockpit.map(|c| c.body),
                         weather: self.progress.weather.conditions(),
                         player: self.controlled_view.packet(),
@@ -10013,6 +10148,7 @@ impl ApplicationHandler<Event> for App {
                     photo_detail, photo_life_size,
                     self.lighting_state
                         .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
+            (&mut self.car_areas,ground.as_ref()),
                 ) {
                     self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
@@ -10021,6 +10157,8 @@ impl ApplicationHandler<Event> for App {
                 if let Err(error)=self.update_vehicle_lights().and_then(|_|self.refresh_spray_picture()).and_then(|_|self.update_lamp_shadows()){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 // Source streaks.update after the lights as drawn, for this frame's camera.
                 self.refresh_streaks();
+                // Source car environment frame (strips on, street view, wet, snow).
+                self.refresh_car_environment();
                 let source_packet = if self.options.source_lighting {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
@@ -10040,7 +10178,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -10698,6 +10836,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         player_air:Default::default(),
         charles_arches:Default::default(),
         charles_statues:Default::default(),
+        charles_stone:Default::default(),
         medical:Default::default(),
         refuse:Default::default(),
         heavy_roads:Default::default(),
@@ -10724,6 +10863,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         photo_error: None,
         overhead_zoom: Default::default(),
         overhead_zoom_error: None,
+        pointer:Default::default(),
         pad_hints: Default::default(),
         pad_device,
         keyboard_keys: Default::default(),
@@ -10767,6 +10907,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         character_ready: None,
         settings_receipt: None,
         settings_motion_blur: None,
+        graphics_settings: Default::default(),
         reduced_motion: native_reduced_motion::read(),
         eye_motion: None,
         pause_menu: native_pause_menu::Menu::default(),
@@ -10813,6 +10954,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         controlled_view: Default::default(),
         source_hatch:None,
         foreground_bodies: None,
+        car_areas: native_car_environment_main::CarAreas::new()?,
         original_hatch_pose: None,
         city_ids: None,
         near_traffic_source: None,
@@ -10945,8 +11087,10 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         app.game.view = view;
         app.game.camera.fresh = true;
     }
-    // Source post.ts reads motionBlur once at start; the owner gets it before play.
-    app.apply_motion_blur();
+    // Source graphics.ts/post.ts read graphics, graphicsCustom, reflections and
+    // motionBlur once at start; the owners get them before the device, so
+    // initialize() and every GPU recovery prepare what was chosen.
+    app.apply_graphics_preferences().context("Source graphics preferences")?;
     // Source savedCharacter() and this launch's `anyone` (never the game stream).
     app.character_launch();
     // Source Place: this launch's random-street draw (decided above, before the
@@ -10961,39 +11105,6 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             .context("mission startup")?;
     }
     Ok(Some((event_loop, Box::new(app))))
-}
-/// Field-level snapshot so the HUD draw can build it beside a live GPU borrow.
-fn settings_snapshot(
-    view: View,
-    view_available: bool,
-    motion_blur: Option<bool>,
-    prefs: &native_audio_preferences::Session,
-    last: Option<native_audio_preferences::Persistence>,
-) -> sop_app::settings::Snapshot {
-    use native_audio_preferences::{Persistence, ProfileMode};
-    use sop_app::settings::{Save, Supports};
-    sop_app::settings::Snapshot {
-        view: sop_app::persistence::preferences::SourceView::from_native(view),
-        view_available,
-        // Gated: the stored value is shown unchanged until an owner applies it.
-        motion_blur: motion_blur.unwrap_or(prefs.motion_blur()),
-        minimap: prefs.minimap(),
-        crash_slow_mo: prefs.crash_slow_mo(),
-        supports: Supports {
-            first_person: true,
-            motion_blur: motion_blur.is_some(),
-            minimap: true,
-        },
-        save: match prefs.profile_mode() {
-            ProfileMode::Disabled => Save::SessionOnly,
-            ProfileMode::Unavailable => Save::Failed,
-            ProfileMode::Ready => match last {
-                Some(Persistence::Stored) => Save::Stored,
-                Some(Persistence::Failed) => Save::Failed,
-                _ => Save::Automatic,
-            },
-        },
-    }
 }
 fn main() -> Result<()> {
     let Some((event_loop, mut app)) = prepare_app()? else { return Ok(()); };

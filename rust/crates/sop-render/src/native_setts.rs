@@ -40,7 +40,8 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     pipeline: [wgpu::RenderPipeline; 4],
-    bind: wgpu::BindGroup,
+    pub(crate) bind: wgpu::BindGroup,
+    pub(crate) layout:wgpu::BindGroupLayout,
     _texture: wgpu::Texture,
 }
 impl Ready {
@@ -225,9 +226,7 @@ impl crate::Renderer {
                 immediate_size: 0,
             });
         let code = crate::source_mirror::ground_shader(&shader()?)?;
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source setts Lambert scan/weather"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             });
@@ -312,6 +311,7 @@ impl crate::Renderer {
             samples,
             pipeline,
             bind,
+            layout,
             _texture: scan,
         });
         self.source_generation = generation;

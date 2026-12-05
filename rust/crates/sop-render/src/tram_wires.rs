@@ -397,7 +397,7 @@ fn pipeline(
         bind_group_layouts: groups,
         immediate_size: 0,
     });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
         label: Some("source wires.ts materials"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });

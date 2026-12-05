@@ -696,9 +696,7 @@ impl Renderer {
                     bind_group_layouts: &groups,
                     immediate_size: 0,
                 });
-            let module = self
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
+            let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                     label: Some("actual StopSign material families"),
                     source: wgpu::ShaderSource::Wgsl(code.into()),
                 });

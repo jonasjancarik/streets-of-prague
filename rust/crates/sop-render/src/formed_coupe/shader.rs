@@ -39,15 +39,34 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
         s.find("fn lighting(")
             .context("Coupe source lighting moved")?,
     );
-    let fragment = include_str!("fragment.wgsl").replace(
-        "COUPE_FOG",
-        if profile == SourceProfile::BaseLightingAtmosphereNoPost {
-            "return source_apply_fog(c,depth);"
-        } else {
-            "return c;"
-        },
-    );
+    let fragment = include_str!("fragment.wgsl")
+        .replace(
+            "COUPE_FOG",
+            if profile == SourceProfile::BaseLightingAtmosphereNoPost {
+                "return source_apply_fog(c,depth);"
+            } else {
+                "return c;"
+            },
+        )
+        .replace(
+            "COUPE_SUN",
+            if s.contains("fn source_sun_visibility(") {
+                "source_sun_visibility(i.world,n)"
+            } else {
+                "1."
+            },
+        )
+        .replace(
+            "CAR_LAMP",
+            if s.contains("fn source_lamp_light(") {
+                "source_lamp_light(i.world,n,false)"
+            } else {
+                "vec3(0.)"
+            },
+        );
     s.push_str(&fragment);
+    // car.ts carCoat (the near shader's copy went with its lighting above).
+    s.push_str(&crate::car_environment::frame::wgsl());
     s.push_str(crate::city_cars::near::dents::WGSL);
     Ok(s)
 }

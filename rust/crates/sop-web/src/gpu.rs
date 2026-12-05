@@ -96,6 +96,8 @@ impl BrowserGpu {
         let ready=self.renderer.prepare_lighting(&lighting).await?;self.renderer.install_lighting(ready)?;
         let ready=self.renderer.prepare_atmosphere(&pixels.sky,&packet).await?;self.renderer.install_atmosphere(ready)?;
         self.renderer.prepare_native_stone(&pixels.plaster,packet.native_stone_frame().context("Source stone frame")?).await?;
+        // Source loadStrips(): the cars' street strips, before the displays adopt them.
+        self.renderer.prepare_car_environment(Some(&pixels.displays)).await?;
         self.renderer.prepare_native_displays(&pixels.displays,packet.native_display_frame().context("Source display frame")?).await?;
         self.renderer.prepare_native_windows(&pixels.atlas,packet.native_window_frame().context("Source window frame")?).await?;
         self.renderer.prepare_native_asphalt(&pixels.asphalt,1).await?;

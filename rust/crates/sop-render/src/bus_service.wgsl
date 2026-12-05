@@ -16,6 +16,8 @@ fn bus_swing(p:vec2<f32>,tag:f32,doors:vec4<f32>)->vec2<f32>{if tag<.5||tag>4.5{
  let world=pose.model*vec4(p,1.);var o:BusOutput;o.clip=camera.view_projection*world;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.world=world.xyz;o.depth=o.clip.w;o.uv=position.xy+vec2(.5);o.lit=lit;o.surface=surface;o.caption=u32(pose.control.z);return o;
 }
 @fragment fn fs_bus(i:BusOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
- if i.surface>=4u{var tex:vec4<f32>;let uv=vec2(i.uv.x,1.-i.uv.y);if i.surface==6u{tex=textureSample(bus_roofs,bus_sampler,uv,i32(i.caption));}else{tex=textureSample(bus_labels,bus_sampler,uv,i32(i.caption*2u+select(0u,1u,i.surface==5u)));}return source_apply_fog(tex,i.depth);}
+ // Derivatives belong to uniform entry flow; surface/caption select each draw.
+ let uv=vec2(i.uv.x,1.-i.uv.y);let label_dx=dpdx(uv);let label_dy=dpdy(uv);
+ if i.surface>=4u{var tex:vec4<f32>;if i.surface==6u{tex=textureSampleGrad(bus_roofs,bus_sampler,uv,i32(i.caption),label_dx,label_dy);}else{tex=textureSampleGrad(bus_labels,bus_sampler,uv,i32(i.caption*2u+select(0u,1u,i.surface==5u)),label_dx,label_dy);}return source_apply_fog(tex,i.depth);}
  var n=normalize(i.n);if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var lit=source_lambert(i.c,n,i.world);if i.surface!=3u{lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,source_cloud(i.world));}lit+=i.c*max(i.lit,0.)*1.6;var alpha=1.;if i.surface==2u{let grazing=pow(1.-abs(dot(n,v)),2.);alpha=.7;lit+=light.sky_ref.rgb*(.25+.7*grazing);}return source_apply_fog(vec4(lit,alpha),i.depth);
 }

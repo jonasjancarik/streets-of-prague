@@ -99,6 +99,8 @@ pub(crate) struct ReadyNativeDisplay {
     material: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
     _textures: [wgpu::Texture; 2],
+    /// The strips are the car environment's texture (charged there).
+    strips_shared: bool,
 }
 impl ReadyNativeDisplay {
     #[allow(clippy::too_many_arguments)]
@@ -114,6 +116,7 @@ impl ReadyNativeDisplay {
         stone: &ReadyNativeStone,
         assets: &CanonicalDisplayTextures,
         initial: &NativeDisplayFrame,
+        shared_strips: Option<&wgpu::Texture>,
     ) -> Result<Self> {
         validate_limits(&device.limits())?;
         stone.check(owner, shared)?;
@@ -126,7 +129,11 @@ impl ReadyNativeDisplay {
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shops = prepare_image(device, queue, assets.shops(), 1024, 1024);
-        let strips = prepare_image(device, queue, assets.strips(), 1024, 896);
+        // One canonical strips texture: the car environment's when it has it.
+        let strips = match shared_strips {
+            Some(t) => t.clone(),
+            None => prepare_image(device, queue, assets.strips(), 1024, 896),
+        };
         let frame = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("display frame32"),
             contents: initial.uniform_bytes(),
@@ -193,7 +200,7 @@ impl ReadyNativeDisplay {
             ],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
             label: Some("source opaque display Lambert emissive"),
             source: wgpu::ShaderSource::Wgsl(sun_shader().into()),
         });
@@ -269,6 +276,7 @@ impl ReadyNativeDisplay {
             material,
             pipeline,
             _textures: [shops, strips],
+            strips_shared: shared_strips.is_some(),
         })
     }
     pub(crate) fn check(
@@ -303,7 +311,7 @@ impl ReadyNativeDisplay {
 
 // Same source TexturePassUtils array-layer shader, now rendered to sRGB as
 // source getFormat(RGBAFormat,UnsignedByteType,SRGBColorSpace) specifies.
-fn prepare_image(
+pub(crate) fn prepare_image(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     rgba: &[u8],
@@ -353,7 +361,7 @@ fn prepare_image(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let shader = device.create_shader_module( wgpu::ShaderModuleDescriptor {
         label: Some("literal Three187 mip shader"),
         source: wgpu::ShaderSource::Wgsl(crate::building_plaster_mips::WGSL.into()),
     });
@@ -485,9 +493,16 @@ impl crate::Renderer {
             stone,
             assets,
             initial,
+            self.car_environment
+                .as_ref()
+                .and_then(crate::car_environment::CarEnvironment::strips_texture),
         )
         .await?;
+        let shared = ready.strips_shared;
         self.native_display = Some(ready);
+        if shared {
+            self.mark_car_strips_shared();
+        }
         self.source_generation = generation;
         Ok(())
     }
@@ -498,10 +513,13 @@ impl crate::Renderer {
         if self.native_display.is_some() { 32 } else { 0 }
     }
     pub fn retained_native_display_texture_bytes(&self) -> u64 {
-        if self.native_display.is_some() {
-            crate::display_textures::GPU_TEXTURE_BYTES
-        } else {
-            0
+        match &self.native_display {
+            Some(d) if d.strips_shared => {
+                crate::display_textures::GPU_TEXTURE_BYTES
+                    - crate::car_environment::STRIP_TEXTURE_BYTES
+            }
+            Some(_) => crate::display_textures::GPU_TEXTURE_BYTES,
+            None => 0,
         }
     }
     pub fn retained_native_display_bytes(&self) -> u64 {

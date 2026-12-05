@@ -111,7 +111,7 @@ impl State {
             return Ok(());
         }
         let seat = if game.driving && let Some((owner,assets))=owned && owner.player.city_id().is_some() {
-            owner.draw.as_ref().context("actual same-frame owned Van picture absent")?.seat(&assets.near,mvp.driver_seats.as_ref().context("owned SELF donor seats")?)?
+            owner.avatar_seat(assets,mvp.driver_seats.as_ref().context("owned SELF donor seats")?)?
         } else if game.driving {
             let l = &formed.fittings.cabin_layout;
             Some(AvatarSeat {

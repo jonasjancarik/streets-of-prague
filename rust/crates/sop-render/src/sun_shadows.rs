@@ -102,7 +102,7 @@ pub(crate) fn vertex_pipeline(device:&wgpu::Device,module:&wgpu::ShaderModule,la
 pub(crate) struct Static {world:[wgpu::RenderPipeline;2],stone:[wgpu::RenderPipeline;2],landmark:[wgpu::RenderPipeline;2]}
 impl Static{
  pub fn new(r:&crate::Renderer)->Self{
- let module=r.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source static world-position shadow caster"),source:wgpu::ShaderSource::Wgsl("struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>};@group(0) @binding(0) var<uniform> camera:Camera;@vertex fn vs_main(@location(0)position:vec3<f32>)->@builtin(position) vec4<f32>{return camera.view_projection*vec4(position,1.);}".into())});
+ let module=crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor{label:Some("Source static world-position shadow caster"),source:wgpu::ShaderSource::Wgsl("struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>};@group(0) @binding(0) var<uniform> camera:Camera;@vertex fn vs_main(@location(0)position:vec3<f32>)->@builtin(position) vec4<f32>{return camera.view_projection*vec4(position,1.);}".into())});
  const ATTR:[wgpu::VertexAttribute;1]=wgpu::vertex_attr_array![0=>Float32x3];
  let make=|stride|[false,true].map(|double|vertex_pipeline(&r.device,&module,&[Some(&r.camera_layout)],"vs_main",&[Some(wgpu::VertexBufferLayout{array_stride:stride,step_mode:wgpu::VertexStepMode::Vertex,attributes:&ATTR})],if double{None}else{Some(wgpu::Face::Back)},None));
  Self{world:make(44),stone:make(44),landmark:make(32)}

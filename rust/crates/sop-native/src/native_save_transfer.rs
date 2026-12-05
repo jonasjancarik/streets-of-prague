@@ -128,6 +128,9 @@ impl Panel {
         }
         self.dirty = true;
     }
+    pub fn pointer_footer(&self,row:usize)->Option<&str>{
+        (!self.dirty&&((row==12&&self.phase==Phase::Preview)||(row==13&&matches!(self.phase,Phase::Reading|Phase::Preview|Phase::Result)))).then(||self.lines[row].as_str())
+    }
     pub fn input(&mut self, key: Key) -> Action {
         if self.phase == Phase::Closed || self.phase == Phase::Writing {
             return Action::Consumed;
@@ -240,6 +243,9 @@ impl Panel {
             },
         };
         lines[12].push_str(self.t(en, cs));
+        if self.phase == Phase::Reading || self.phase == Phase::Preview {
+            lines[13].push_str(self.t("ESC CANCEL", "Esc zrušit"));
+        }
         if self.phase == Phase::Result {
             lines[13].push_str(self.t("ENTER OR ESC BACK", "Enter nebo Esc zpět"));
         }

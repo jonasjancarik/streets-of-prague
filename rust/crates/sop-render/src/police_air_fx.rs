@@ -101,7 +101,7 @@ impl Effects {
                 ],
                 immediate_size: 0,
             });
-        let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source guns/LightFx"),
             source: wgpu::ShaderSource::Wgsl(shader()?.into()),
         });

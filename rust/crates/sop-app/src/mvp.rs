@@ -233,6 +233,9 @@ pub async fn finish_prepared_home_with_foreground<A: AssetSource>(assets:&A,tile
     };
     Ok((mvp, tile))
 }
+#[derive(Clone,Copy,Debug,Deserialize)]
+#[serde(tag="kind",rename_all="snake_case")]
+pub enum PointerInput {Move{x:f64,y:f64},Press,Release,Wheel{delta_y:f64},Leave,Cancel}
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum SaveTransferAction {
@@ -261,6 +264,8 @@ pub enum Command {
     Status,
     Map{action:MapAction},
     MapPointer{x:f64,y:f64},
+    /// Ordinary physical-pixel UI input; no game/UI state or action injection.
+    Pointer { #[serde(flatten)] input: PointerInput },
     /// Same active Metro menu W/S/A/D/E/Escape/number key path; never remote travel.
     Metro { key:sop_core::metro_trip::Key, #[serde(default)] repeat:bool },
     /// Same ordinary tram E/B/W/S/number-key handler; no remote travel.

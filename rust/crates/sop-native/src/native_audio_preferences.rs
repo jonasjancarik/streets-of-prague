@@ -325,6 +325,23 @@ where
         let outcome = self.prefs.edit(PreferenceEdit::MotionBlur(on), &mut self.store);
         self.persistence(outcome)
     }
+    /// Stored Source graphics keys (`graphics`, `graphicsCustom`,
+    /// `reflections`, `water`) as Source reads them.
+    pub fn graphics(&self) -> &sop_app::persistence::graphics::GraphicsPrefs {
+        &self.prefs.graphics
+    }
+    /// Source setCustom: memory first, then its caught writes (`graphics`
+    /// when Custom is newly chosen, then `graphicsCustom`). The host applies
+    /// the effect through its owners before calling this.
+    pub fn set_graphics_custom(&mut self, change: sop_app::persistence::graphics::CustomEdit) -> Persistence {
+        let outcome = self.prefs.edit(PreferenceEdit::GraphicsCustom(change), &mut self.store);
+        self.persistence(outcome)
+    }
+    /// Source setReflections: memory first, then its caught write.
+    pub fn set_reflections(&mut self, r: sop_app::persistence::graphics::Reflections) -> Persistence {
+        let outcome = self.prefs.edit(PreferenceEdit::Reflections(r), &mut self.store);
+        self.persistence(outcome)
+    }
     /// Source savedCharacter() as loaded (an unknown stored name reads None).
     pub fn character(&self) -> sop_app::character::Character {
         self.prefs.character

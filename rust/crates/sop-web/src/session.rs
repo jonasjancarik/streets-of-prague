@@ -69,7 +69,7 @@ impl Session {
             let baseline_foot = base
                 .field_raw(&["car"])?
                 .is_some_and(|r| r.get().trim() == "null");
-            let normalized=if game.driving&&!baseline_foot&&descriptor.type_key=="taxi"{Some(persistence::four_wheel::taxi_capture_baseline(base,descriptor)?)}else{None};
+            let normalized=if game.driving&&!baseline_foot{match descriptor.type_key{"taxi"=>Some(persistence::four_wheel::taxi_capture_baseline(base,descriptor)?),"bus"|"minibus"=>Some(persistence::four_wheel::bus_capture_baseline(base,descriptor)?),_=>None}}else{None};
             let base=normalized.as_ref().unwrap_or(base);
             let input = live::CaptureInput {
                 at,

@@ -1,6 +1,7 @@
 // Source car.ts + webgpu/vehicles.ts coachwork/coachglass material semantics.
-// NativeSunHemi: actual shared sun/hemi/cloud/fog, no fabricated environment,
-// probe/local lamps/shadows/coat reflection or damage resource. HDR, no OETF.
+// NativeSunHemi: actual shared sun/hemi/cloud/fog, and the Source car
+// environment atlas (car.ts carCoat: coachPaint x finish, coachGlass x 1).
+// No probe (High) or local lamp light. HDR, no OETF.
 // Three187 GGX/clearcoat portions MIT: rust/licenses/three-LICENSE.txt.
 struct Camera {view_projection:mat4x4<f32>,eye:vec4<f32>};
 struct Pose {model:mat4x4<f32>,paint:vec4<f32>,doors:vec4<f32>,roll:vec4<f32>,level:vec4<f32>,shift:vec4<f32>,controls:vec4<f32>,blows:DentRows};
@@ -42,6 +43,7 @@ struct Out{
  @location(2) color:vec3<f32>,@location(3) plate:vec2<f32>,@location(4) lit:f32,
  @location(5) finish:f32,@location(6) dial:vec3<f32>,@location(7) engine:f32,
  @location(8) local_y:f32,@location(9) geometry_normal:vec3<f32>,@location(10) @interpolate(flat) glass_hidden:u32,@location(11) depth:f32,
+ @location(12) coat:f32,@location(13) @interpolate(flat) car_area:u32,
 };
 @vertex fn vs_main(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(5) hinge:vec3<f32>,@location(6) painted:f32,@builtin(instance_index) index:u32)->Out{
  let car=cars[index];var o:Out;var p=position;var n=normal;
@@ -50,6 +52,10 @@ struct Out{
  o.color=color*mix(vec3(1.),car.paint.rgb,own-2.*lamp);o.lit=0.;
  if(lamp>.5){let flags=u32(car.paint.w);let tail=f32((flags/32u)%4u);o.lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if((flags/u32(exp2(lamp-1.)))%2u>0u){o.lit=-1.;}}
  let brightness=dot(color,vec3(.3,.59,.11));o.glass_hidden=u32(car.controls.w);
+ // car.ts vWheelCoat (trim, wheels, hinge 12+) and the kind of area (paint.w).
+ let glazed=brightness<.04&&color.b>color.r*1.25;o.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness)),own==0.&&!glazed);
+ if(hinge.z<0.){o.coat=mix(.045,.45,smoothstep(.045,.24,brightness));}if(hinge.z>11.5){o.coat=.065;}
+ o.car_area=(u32(car.paint.w)/256u)%8u;
  o.finish=round(fract(painted)*16.);o.plate=vec2(-1.);o.dial=hinge;o.engine=length(car.roll.xy*select(1.,car.controls.y,car.controls.x>.5));o.local_y=position.y;
  if(hinge.z>4.5&&hinge.z<11.5){let slot=hinge.z-5.;let digit=select(f32(u32(floor(abs(car.roll.w)/pow(10.,clamp(6.-slot,0.,5.))))%10u),10.,slot==1.);o.plate=vec2((digit+.02+.96*hinge.x)/16.,.02+.96*hinge.y);}
  if(hinge.z<0.){
@@ -98,9 +104,13 @@ fn shade(i:Out,front:bool,glass:bool)->vec4<f32>{
  if(i.lit<-.5){c=vec3(.05,.05,.055);}
  let snow=smoothstep(.75,.95,n.y)*smoothstep(.1,.6,weather.y)*.6;c=mix(c,vec3(.8,.82,.86),snow);
  c*=mix(1.,.85,weather.x*smoothstep(.35,.9,n.y));
+ // carCoat before the glass/paint branch (uniform control flow for its mips).
+ let code=round(i.finish);
+ let finish=select(select(select(select(i.coat,.085,code==6.),.065,code==4.),.018,code==3.),1.,glass);
+ let mirrored=finish*car_coat(c,n,v,vec3(0.),f32(i.car_area));
  var lit:vec3<f32>;var alpha=1.;
  if(glass){lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud_at(i.world),1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud_at(i.world));let code=round(i.finish);let cover=step(7.5,code);let rear=select(0.,.18,code==7.);let grazing=pow(1.-abs(dot(n,v)),3.);alpha=mix(.39+smoothstep(1.22,1.41,i.local_y)*.15+rear,.085,cover)+grazing*mix(.32,.26,cover);}else{lit=physical(c,n,v,i.world,round(i.finish),geometry_rough);}
- lit+=i.color*max(i.lit,0.)*1.6;return formed_fog(vec4(lit,alpha),i.depth);
+ lit+=i.color*max(i.lit,0.)*1.6+mirrored;return formed_fog(vec4(lit,alpha),i.depth);
 }
 @fragment fn fs_opaque(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return shade(i,front,false);}
 @fragment fn fs_glazing(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let color=shade(i,front,true);if(i.glass_hidden!=0u){discard;}return color;}

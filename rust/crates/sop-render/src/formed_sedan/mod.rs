@@ -122,6 +122,7 @@ pub struct FormedPose {
     blows:crate::city_cars::near::dents::Dents,
 }
 const _:()=assert!(size_of::<FormedPose>()==POSE_BYTES);
+const _:()=assert!(std::mem::offset_of!(FormedPose,source)==0&&std::mem::offset_of!(FormedPose,controls)==144&&std::mem::offset_of!(FormedPose,blows)==160);
 impl Instance {
     pub fn packed(self) -> Result<FormedPose> {
         self.dents.validate()?;
@@ -218,7 +219,7 @@ pub struct ReadyFormedSedan {
     samples: u32,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    poses: wgpu::Buffer,
+    poses: crate::road_pose::Bank,
     weather: wgpu::Buffer,
     pose_bind: wgpu::BindGroup,
     material_bind: wgpu::BindGroup,
@@ -232,6 +233,8 @@ pub struct ReadyFormedSedan {
     count: u32,
     camera: Option<CameraUniform>,
     cockpit: Option<CityActorId>,
+    /// The car environment whose views the material group embeds.
+    environment: Arc<()>,
 }
 impl ReadyFormedSedan {
     pub fn cockpit_id(&self) -> Option<CityActorId> {
@@ -250,11 +253,12 @@ impl ReadyFormedSedan {
         self.count
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.size() + self.poses.size() + self.weather.size()
+        self.vertices.size() + self.indices.size() + self.poses.buffer_bytes() + self.weather.size()
     }
     pub fn texture_bytes(&self) -> u64 {
-        textures::GPU_BYTES
+        textures::GPU_BYTES+self.poses.texture_bytes()
     }
+    pub fn pose_texture_bytes(&self)->u64{self.poses.texture_bytes()}
     pub fn retained_gpu_bytes(&self) -> u64 {
         self.buffer_bytes() + self.texture_bytes()
     }
@@ -301,6 +305,10 @@ impl ReadyFormedSedan {
                 == &self.registration,
             "formed registration owner replaced"
         );
+        ensure!(
+            Arc::ptr_eq(&r.car_environment()?.token, &self.environment),
+            "formed car environment replaced"
+        );
         Ok(())
     }
     pub fn check_camera(&self, camera: &CameraUniform) -> Result<()> {
@@ -312,7 +320,7 @@ impl ReadyFormedSedan {
         );
         Ok(())
     }
-    /// Two bounded writes after complete immutable preflight, no resources,
+    /// Bounded existing staging writes after complete immutable preflight, no resources,
     /// bindings, clocks or heap growth. Error keeps published count/camera.
     pub fn update(
         &mut self,
@@ -337,14 +345,13 @@ impl ReadyFormedSedan {
     ) -> Result<()> {
         self.staging.prepare_cockpit(instances, id)
     }
-    pub(crate) fn publish(&mut self, queue: &wgpu::Queue, frame: Frame) {
-        if !self.staging.poses.is_empty() {
-            queue.write_buffer(&self.poses, 0, bytemuck::cast_slice(&self.staging.poses));
-        }
+    pub(crate) fn publish(&mut self, queue: &wgpu::Queue, frame: Frame)->u64 {
+        let calls=self.poses.write(queue,bytemuck::cast_slice(&self.staging.poses));
         queue.write_buffer(&self.weather, 0, bytemuck::cast_slice(&frame.weather));
         self.count = self.staging.poses.len() as u32;
         self.camera = Some(frame.camera);
         self.cockpit = self.staging.cockpit;
+        calls+1
     }
     pub(crate) fn clear(&mut self) {
         self.count = 0;
@@ -403,16 +410,18 @@ pub fn shader(profile: SourceProfile) -> String {
     };
     let sun=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::sun_shadows::WGSL}else{"fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}"};
     format!(
-        "{sun}\n{}\n{}\n{}\n{}\n{atmosphere}",
+        "{sun}\n{}\n{}\n{}\n{}\n{atmosphere}\n{}",
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
-        include_str!("formed.wgsl").replace("*cloud_at(world)","*cloud_at(world)*source_sun_visibility(world,n)").replace("cloud_at(i.world)","(cloud_at(i.world)*source_sun_visibility(i.world,n))"),crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","cars[instance].blows.rows")
+        include_str!("formed.wgsl").replace("*cloud_at(world)","*cloud_at(world)*source_sun_visibility(world,n)").replace("cloud_at(i.world)","(cloud_at(i.world)*source_sun_visibility(i.world,n))"),crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","cars[instance].blows.rows"),
+        crate::car_environment::frame::wgsl()
     )
 }
-pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
+pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {validate_limits_mode(l,crate::road_pose::Mode::Storage)}
+pub(super) fn validate_limits_mode(l:&wgpu::Limits,mode:crate::road_pose::Mode)->Result<()>{
     ensure!(
-        l.max_storage_buffers_per_shader_stage >= 1
-            && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * POSE_BYTES) as u64
+        (mode==crate::road_pose::Mode::UintTexture||l.max_storage_buffers_per_shader_stage >= 1
+            && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * POSE_BYTES) as u64)
             && l.max_buffer_size >= 5_000_000
             && l.max_vertex_buffer_array_stride >= 52
             && l.max_vertex_buffers >= 1
@@ -420,8 +429,9 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
             && l.max_bind_groups >= 4
             && l.max_bind_groups_plus_vertex_buffers >= 5
             && l.max_bindings_per_bind_group >= 8
-            && l.max_sampled_textures_per_shader_stage >= 7
-            && l.max_samplers_per_shader_stage >= 5
+            && l.max_sampled_textures_per_shader_stage >= 8
+            && l.max_samplers_per_shader_stage >= 6
+            && l.max_inter_stage_shader_variables >= 14
             && l.max_uniform_buffers_per_shader_stage >= 3
             && l.max_uniform_buffer_binding_size >= 304
             && l.max_texture_dimension_2d >= 512
@@ -511,7 +521,14 @@ mod tests {
             assert!(code.contains(
                 "let color=shade(i,front,true);if(i.glass_hidden!=0u){discard;}return color;"
             ));
-            assert!(!code.contains("o.coat"));
+            let (_,output)=module.types.iter().find(|(_,t)|t.name.as_deref()==Some("Out")).unwrap();
+            let wgpu::naga::TypeInner::Struct{members,..}=&output.inner else{panic!("formed output ABI");};
+            for(name,location)in[("coat",12),("car_area",13)]{
+                let field=members.iter().find(|m|m.name.as_deref()==Some(name)).unwrap();
+                assert!(matches!(field.binding,Some(wgpu::naga::Binding::Location{location:actual,..}) if actual==location));
+            }
+            assert!(code.contains("o.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness))"));
+            assert!(code.contains("finish*car_coat(c,n,v,"));
         }
         fn send<T: Send>(_: T) {}
         fn future(r: &Renderer, s: &PreparedFormedSedan) {

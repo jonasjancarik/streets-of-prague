@@ -99,6 +99,8 @@ pub struct Portraits<C> {
     error: Option<String>,
     /// Tile size the last layout found room for (0: text-only fallback).
     tile: f32,
+    pointer_tiles:[Option<[f32;4]>;15],
+    pointer_published:bool,
     /// Workers running and the credit they hold, of any generation: a release
     /// does not reset these, so a cancelled job's credit stays counted (old
     /// beside new) until its late result arrives and drops it.
@@ -125,10 +127,17 @@ impl<C> Default for Portraits<C> {
             deferred: 0,
             error: None,
             tile: 0.,
+            pointer_tiles:[None;15],pointer_published:false,
         }
     }
 }
 impl<C> Portraits<C> {
+    pub fn pointer_presented(&mut self,accepted:bool){self.pointer_published=accepted;}
+    pub fn pointer_rects(&self)->[Option<[f32;4]>;15]{if self.pointer_published{self.pointer_tiles}else{[None;15]}}
+    pub fn pointer_tile(&self,x:f64,y:f64)->Option<usize>{
+        if !self.pointer_published||!x.is_finite()||!y.is_finite(){return None;}
+        self.pointer_tiles.iter().enumerate().rev().find_map(|(i,r)|r.filter(|r|x>=f64::from(r[0])&&y>=f64::from(r[1])&&x<f64::from(r[2])&&y<f64::from(r[3])).map(|_|i))
+    }
     pub fn prepared(&self) -> bool {
         self.prepared
     }
@@ -359,6 +368,7 @@ impl<C> Portraits<C> {
                 "worker_credit_bytes": self.worker_bytes,
                 "held_credit_bytes": self.held_credit_bytes(),
                 "max_frame_upload_bytes": MAX_FRAME_UPLOAD_BYTES,
+                "pointer_metadata_bytes_bound":320,
             },
         })
     }
@@ -377,6 +387,7 @@ impl<C> Portraits<C> {
         out: &mut Vec<Quad>,
     ) {
         out.clear();
+        self.pointer_tiles=[None;15];self.pointer_published=false;
         self.tile = 0.;
         if !self.prepared || width == 0 || height == 0 {
             return;
@@ -503,7 +514,9 @@ impl<C> Portraits<C> {
             } else {
                 with(PAPER, 0.3)
             };
-            out.push(Quad::solid([x, y, x + t, y + t], border));
+            let rect=[x,y,x+t,y+t];
+            self.pointer_tiles[i]=Some(rect);
+            out.push(Quad::solid(rect, border));
             let inner = [x + b, y + b, x + t - b, y + t - b];
             match c {
                 None => {

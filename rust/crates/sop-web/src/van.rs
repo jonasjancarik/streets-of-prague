@@ -20,6 +20,7 @@ use sop_render::{
     hatch::HatchAppearance,
     near_city_cars::{
         self, NearView,
+        dents::Dents,
         player::{ControlledMotion, DrivenInput, DrivenInstance},
     },
 };
@@ -34,9 +35,10 @@ const ASSET_COLD: usize = 32 * 1024 * 1024;
 const FAR_PICTURE_CPU: usize = 256 * 1024;
 const GRAPH_BYTES: usize = 1024 * 1024;
 #[path="formed.rs"] mod formed;
+#[path="owned_bus.rs"] mod bus;
 /// Requested browser capability, not a Source save schema or a model fallback.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Request { None, Van, Ordinary, Sedan, Coupe }
+pub enum Request { None, Van, Ordinary, Sedan, Coupe, Bus, Minibus }
 impl Request {
     pub fn admits(self,car:&Car)->bool{
         let Some(p)=car.four_wheel()else{return false;};
@@ -46,6 +48,8 @@ impl Request {
             Self::Ordinary=>matches!(p.class,FourWheelClass::Hatch|FourWheelClass::Van|FourWheelClass::Suv|FourWheelClass::Estate|FourWheelClass::Pickup|FourWheelClass::Taxi),
             Self::Sedan=>p.class==FourWheelClass::Sedan&&p.variant.is_some(),
             Self::Coupe=>p.class==FourWheelClass::Coupe&&p.variant.is_some(),
+            Self::Bus=>p.class==FourWheelClass::Bus&&p.variant.is_none(),
+            Self::Minibus=>p.class==FourWheelClass::Minibus&&p.variant.is_none(),
         }
     }
 }
@@ -55,6 +59,7 @@ pub struct Assets {
     gpu: usize,
     request:Request,
     formed:Option<Box<formed::Family>>,
+    bus:Option<Box<bus::Family>>,
     _retained: TemporaryCpu,
 }
 impl Assets {
@@ -92,7 +97,7 @@ impl Assets {
                     + include_bytes!("../../../assets/near-traffic-v1.bin.gz").len()
                     + size_of::<Self>()
                     + near_city_cars::BODY_PICTURE_CPU_BYTES
-                    + FAR_PICTURE_CPU + formed::EMBEDDED,
+                    + FAR_PICTURE_CPU + formed::EMBEDDED + sop_world::models::bus_service::PORTABLE_BYTES.len(),
             )
             .context("saved Van catalogue/current-picture retained CPU credit")?;
         // raw + expanded cache + decoded complete geometry/metadata all coexist
@@ -104,17 +109,26 @@ impl Assets {
         drop(raw);
         drop(cold);
         let formed=formed::Family::prepare(cache,source,request).await?.map(Box::new);
-        let gpu=gpu+formed.as_ref().map_or(0,|f|f.gpu_bytes());
+        let bus=bus::Family::prepare(cache,source,request).await?.map(Box::new);
+        let gpu=gpu+formed.as_ref().map_or(0,|f|f.gpu_bytes())+bus.as_ref().map_or(0,|b|b.gpu_bytes());
         Ok(Self {
             near,
             far,
-            gpu,request,formed,
+            gpu,request,formed,bus,
             _retained: retained,
         })
     }
     pub fn request(&self)->Request{self.request}
     pub fn gpu_bytes(&self) -> usize {
         self.gpu
+    }
+    /// Only the actual far bank exists before the material upload phase. The
+    /// complete near/selected banks are still required by the following phase.
+    pub fn deferred_gpu_bytes(&self,r:&Renderer)->Result<usize>{
+        ensure!(r.city_cars_ready()&&r.retained_near_city_car_buffer_bytes()==0&&r.retained_formed_sedan_bytes()==0&&r.retained_formed_coupe_bytes()==0&&r.retained_bus_buffer_bytes()==0&&r.retained_bus_texture_bytes()==0,"deferred road banks were already allocated");
+        let far=self.far.bodies().iter().map(|b|b.vertices.len()*40+b.indices.len()*4).sum::<usize>()+sop_render::city_cars::MAX_INSTANCES*sop_render::city_cars::INSTANCE_BYTES;
+        ensure!(r.retained_city_car_buffer_bytes()as usize==far,"actual prepared far bank differs from deferred road proof");
+        self.gpu.checked_sub(far).context("deferred actual road GPU recipe")
     }
     pub async fn prepare_far(&self, r: &mut Renderer) -> Result<()> {
         r.prepare_city_cars(&self.far).await
@@ -123,7 +137,7 @@ impl Assets {
         let cold=cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("near body GPU preparation cold credit")?;
         let ready = r.prepare_near_city_cars(&self.near).await?;
         ensure!(
-            ready.buffer_bytes() as usize + r.retained_city_car_buffer_bytes() as usize <= self.gpu,
+            (ready.buffer_bytes()+ready.pose_texture_bytes())as usize + r.retained_city_car_buffer_bytes() as usize <= self.gpu,
             "saved Van actual GPU buffers exceed prepaid family"
         );
         ensure!(
@@ -134,18 +148,19 @@ impl Assets {
         r.install_near_city_cars(ready, &self.near)?;
         // Registration atlas aliases the existing detailed Hatch owner.
         ensure!(
-            r.retained_near_city_car_texture_bytes() == 0,
+            r.retained_near_city_car_texture_bytes() == r.retained_near_city_car_pose_texture_bytes(),
             "saved Van unexpected duplicate atlas owner"
         );
         drop(cold);
         if let Some(formed)=&self.formed{formed.prepare_gpu(cache,r).await?;}
+        if let Some(bus)=&self.bus{bus.prepare_gpu(cache,r).await?;}
         Ok(())
     }
     pub fn ready(&self, r: &Renderer) -> bool {
-        r.city_cars_ready() && r.near_city_cars_owns(&self.near)&&self.formed.as_ref().is_none_or(|f|f.ready(r))
+        r.city_cars_ready() && r.near_city_cars_owns(&self.near)&&self.formed.as_ref().is_none_or(|f|f.ready(r))&&self.bus.as_ref().is_none_or(|b|b.ready(r))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"request":format!("{:?}",self.request),"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true,"formed":self.formed.as_ref().map(|f|f.status())})
+        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"request":format!("{:?}",self.request),"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true,"formed":self.formed.as_ref().map(|f|f.status()),"bus":self.bus.as_ref().map(|b|b.status())})
     }
 }
 
@@ -159,7 +174,8 @@ pub struct Owner {
     variant:Option<String>,
     ids: CityIds,
     graph: GraphBudget,
-    picture: ControlledMotion,
+    picture: Option<ControlledMotion>,
+    bus_draw:Option<bus::Picture>,
     pub draw: Option<DrivenInstance>,
     pub outcome: Option<sop_app::road_player::PlayerOutcome>,
     carrier: Option<people::Carrier>,
@@ -221,14 +237,14 @@ impl Owner {
         let pose = sop_core::presentation::car_transform(&vehicle.car, &vehicle.support, ground)
             .map_err(player_error)?
             .render_matrix_f64();
-        near_city_cars::player::preflight_seat(
+        if let Some(bus)=&assets.bus{bus.preflight_seat(class,pose,Dents::from_car(&vehicle.car),mvp.driver_seats.as_ref().context("Bus real SELF donor seat")?)?;}else{near_city_cars::player::preflight_seat(
             &assets.near,
             mvp.driver_seats
                 .as_ref()
                 .context("Van real SELF seat donor absent")?,
             class,
             pose,
-        )?;
+        )?;}
         let transfer = motion
             .reserve_control_return(vehicle)
             .map_err(|r| player_error(r.error))?;
@@ -241,7 +257,7 @@ impl Owner {
                 sop_core::crowd::Look::SOURCE_SELF,
             )
             .map_err(|r| player_error(r.error))?;
-        let picture = ControlledMotion::new(&assets.near, id, class)?;
+        let picture = if assets.bus.is_some(){None}else{Some(ControlledMotion::new(&assets.near, id, class)?)};
         ensure!(
             motion.scratch_bytes()
                 + size_of::<NativeMotion>()
@@ -260,6 +276,7 @@ impl Owner {
             ids,
             graph,
             picture,
+            bus_draw:None,
             draw: None,
             outcome: None,
             carrier: None,
@@ -293,9 +310,12 @@ impl Owner {
         night: bool,
     ) -> Result<()> {
         let (car, support) = self.body(game)?;
-        let pose = sop_core::presentation::car_transform(car, support, ground)
-            .map_err(player_error)?
-            .render_matrix_f64();
+        let transform = sop_core::presentation::car_transform(car, support, ground).map_err(player_error)?;
+        if let Some(bus)=&assets.bus{
+            let picture=bus.picture(self.id,car,transform,self.player.city_id()==Some(self.id),camera,game.view!=View::Overhead,night)?;
+            self.bus_draw=Some(picture);self.draw=None;return Ok(());
+        }
+        let pose=transform.render_matrix_f64();
         let on = night
             && car.burnt != Some(true)
             && (self.player.city_id() == Some(self.id) && game.driving || car.speed() >= 0.5);
@@ -331,7 +351,7 @@ impl Owner {
         };
         let view = self.view(game);
         self.draw = Some(
-            self.picture
+            self.picture.as_mut().context("actual ordinary source picture absent")?
                 .prepare(&assets.near, camera, aspect, view, input)?,
         );
         Ok(())
@@ -356,11 +376,16 @@ impl Owner {
         weather:sop_render::formed_sedan::Weather,
     ) -> Result<()> {
         ensure!(assets.ready(r), "saved Van real GPU banks unavailable");
+        if let Some(bus)=&assets.bus{return bus.publish(r,self.bus_draw.as_ref().context("actual current Bus picture absent")?);}
         r.update_city_cars_with_player_and_weather(camera, aspect, self.view(game), &[], self.draw.as_ref(),weather)?;
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"id":self.id,"epoch":self.epoch,"class":self.class,"variant":self.variant,"paint":self.paint,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|v.vehicle().id()==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.ids.is_live(self.id),"registration":self.picture.registration(),"external_wheels":self.picture.external_history()})
+        serde_json::json!({"id":self.id,"epoch":self.epoch,"class":self.class,"variant":self.variant,"paint":self.paint,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|v.vehicle().id()==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.ids.is_live(self.id),"registration":self.picture.as_ref().and_then(|p|p.registration()),"external_wheels":self.picture.as_ref().is_some_and(|p|p.external_history()),"source_bus_picture":self.bus_draw.is_some()})
+    }
+    pub fn avatar_seat(&self,assets:&Assets,seats:&sop_world::models::avatar::AvatarDriverSeats)->Result<Option<sop_world::models::avatar::AvatarSeat>>{
+        if let Some(bus)=&assets.bus{return bus.seat(self.bus_draw.as_ref().context("actual same-frame Bus picture absent")?,seats);}
+        self.draw.as_ref().context("actual same-frame owned road picture absent")?.seat(&assets.near,seats)
     }
 }
 

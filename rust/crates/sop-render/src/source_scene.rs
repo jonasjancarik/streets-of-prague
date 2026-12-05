@@ -118,6 +118,7 @@ pub struct SourceFramePacket {
     mirror:Option<crate::source_mirror::MirrorFrame>,
     charles_arches:bool,
     charles_statues:(u64,bool),
+    charles_stone:Option<crate::charles_stone::Input>,
     /// Source river model mirror (mirror.ts renderRiverMirror) for this frame.
     river_mirror:Option<crate::source_river_mirror::RiverRequest>,
 }
@@ -145,6 +146,7 @@ pub(crate) struct AtmosphericFrame {
     pub view: AtmosphereView,
 }
 impl SourceFramePacket {
+    pub fn with_charles_stone(mut self,street:bool)->Result<Self>{let cut=self.native_windows.as_ref().context("Charles actual Source cut frame")?.source_cut();self.charles_stone=Some(crate::charles_stone::Input{street,cut});Ok(self)}
     pub fn with_charles_statues(mut self,mask:u64,detail:bool)->Self{self.charles_statues=(mask,detail);self}
     pub fn with_charles_arches(mut self,visible:bool)->Self{self.charles_arches=visible;self}
     pub fn with_native_asphalt(mut self, input: crate::native_asphalt::Input) -> Result<Self> {
@@ -197,6 +199,7 @@ impl SourceFramePacket {
             mirror:None,
             charles_arches:false,
             charles_statues:(0,false),
+            charles_stone:None,
             river_mirror:None,
         })
     }
@@ -809,6 +812,8 @@ impl Renderer {
             None
         };
         let shared_layout = atmosphere.map_or_else(|| light.layout(), |a| &a.layout);
+        // Group 2 of the Original Hatch: the shared car environment.
+        let environment = self.car_environment()?;
         let (hatch,avatar)=match actors {
             SourceActors::NativeDetailed=>(Some(self.hatch.as_ref().context("source formed Phong hatch not installed")?),Some(self.detailed_avatar.as_ref().context("source detailed avatar/phone not installed")?)),
             SourceActors::PortableCanonical=>{
@@ -857,7 +862,7 @@ impl Renderer {
                 } else {
                     source_shaders::shader(f)
                 }?;
-                if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source)}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
+                if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source).and_then(|s|crate::car_environment::hatch_family(&s,"car.paint.w"))}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
         let chip_shader=crate::shelter_chips::shader(atmosphere.is_some())?;
@@ -877,8 +882,7 @@ impl Renderer {
         let modules: Vec<_> = modules
             .into_iter()
             .map(|source| {
-                self.device
-                    .create_shader_module(wgpu::ShaderModuleDescriptor {
+                crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                         label: Some(if atmosphere.is_some() {
                             "BaseLightingAtmosphereNoPost source family"
                         } else {
@@ -947,7 +951,7 @@ impl Renderer {
         // Native forward adaptation for zero-lift, disjoint authored ground
         // layers: preserve base depth for later genuine contact shade/actors.
         let area_world=[false,true].map(|double|pipeline(&self.device,&modules[0],&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:if double{"fs_double_sided"}else{"fs_main"},buffers:&[Some(mesh_buffer())],format:SCENE_FORMAT,topology:triangles,cull:if double{None}else{Some(wgpu::Face::Back)},depth:Some((false,le)),bias:wgpu::DepthBiasState{constant:-8,slope_scale:-2.,clamp:0.},blend:None}));
-        let chip_module=self.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source lit alpha chips"),source:wgpu::ShaderSource::Wgsl(chip_shader.into())});
+        let chip_module=crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor{label:Some("Source lit alpha chips"),source:wgpu::ShaderSource::Wgsl(chip_shader.into())});
         let chip_pipeline=pipeline(&self.device,&chip_module,&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:"fs_double_sided",buffers:&[Some(wgpu::VertexBufferLayout{array_stride:40,step_mode:wgpu::VertexStepMode::Vertex,attributes:&CHIP_ATTR})],format:SCENE_FORMAT,topology:triangles,cull:None,depth:Some((true,wgpu::CompareFunction::Less)),bias:Default::default(),blend:Some(wgpu::BlendState::ALPHA_BLENDING)});
         let chip_vertices=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source900 cosmetic chip vertices"),size:crate::shelter_chips::BUFFER_BYTES,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let actor = build(
@@ -1012,7 +1016,7 @@ impl Renderer {
             build(
                 4,
                 &hatch.layout,
-                &empty_layout,
+                &environment.layout,
                 "vs_main",
                 if glass { "fs_glazing" } else { "fs_opaque" },
                 &crate::hatch::vertex_layouts().map(Some),
@@ -1401,6 +1405,7 @@ impl Renderer {
         self.check_ferry_service_source()?;
         if let Some(air)=&self.police_air{air.check(self)?;}
         if packet.charles_arches{self.charles_arches.as_ref().context("Charles frame requires ready asset")?.check(self)?;}
+        if packet.charles_stone.is_some(){self.charles_stone.as_ref().context("Charles stone source owner")?.check(self)?;}
         if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statue frame requires ready current owner")?.check(self)?;packet.native_windows.as_ref().context("statue actual furniture cut frame")?.check(&camera,&packet.lighting)?;}
         self.check_river_boats_source()?;
         self.check_stop_signs_source(&camera)?;
@@ -1641,7 +1646,7 @@ impl Renderer {
         };
         // Every Source ground material binds the ground hook at group 2: this
         // target's drawn mirror, or the "off" binding (Source MIRROR = 0).
-        let ground_bind = if asphalt.is_some() || land_use.is_some() {
+        let ground_bind = if asphalt.is_some() || land_use.is_some() || packet.charles_stone.is_some() {
             let g = self.ground_mirror.as_ref().context("Source ground materials without their mirror hook")?;
             Some(mirror.map_or(&g.off, |(_, t, _, _)| &t.ground))
         } else {
@@ -1656,6 +1661,7 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
+        if let Some(input)=packet.charles_stone{self.charles_stone.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=16;stats.upload_calls+=1;}
         if packet.charles_statues.0!=0{let f=packet.native_windows.as_ref().context("statue actual furniture cut frame")?;self.charles_statues.as_ref().unwrap().upload_cut(&self.queue,f.source_cut());stats.upload_bytes+=16;stats.upload_calls+=1;}
         if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
 
@@ -1732,7 +1738,7 @@ impl Renderer {
         // main.ts: the river mirror, then the wet-street mirror, then the view.
         match river {
             Some((r, kit, request, true)) => {
-                self.encode_river_mirror(&mut encoder, source, r, kit.river(), &request.frame, packet.street_lamps.is_some(), packet.charles_arches, packet.charles_statues, &mut stats)?;
+                self.encode_river_mirror(&mut encoder, source, r, kit.river(), &request.frame, packet.street_lamps.is_some(), packet.charles_arches, packet.charles_statues,packet.charles_stone.is_some_and(|i|i.street), &mut stats)?;
                 kit.river().set_serial(request.serial);
             }
             Some((_, _, _, false)) => stats.river_mirror_reused = 1,
@@ -1865,11 +1871,12 @@ impl Renderer {
                         let state = (chunk.material, double);
                         if state != material_state {
                             if let sop_world::MaterialFamily::Passage(finish)=chunk.material{passages.context("passage material frame unavailable")?.bind(&mut pass,finish);}
+                            else if chunk.material==sop_world::MaterialFamily::CharlesStone&&packet.charles_stone.is_some_and(|i|i.street){self.charles_stone.as_ref().unwrap().bind(&mut pass,double,source.samples,ground_bind.context("Charles actual ground hook")?);}
                             else if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,double);}
                             else if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&let Some(kit)=setts{kit.bind(&mut pass,double,chunk.material==sop_world::MaterialFamily::AreaSetts);}
                             else if matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt) && let Some((kit,_))=asphalt{
                                 kit.bind_for(&mut pass,double,chunk.material);
-                            } else if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
+                            } else if matches!(chunk.material,sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
                                 pass.set_pipeline(if matches!(chunk.material,sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::AreaFlatLit){&source.area_world[usize::from(double)]}else{&source.world[usize::from(double)]});
                                 pass.set_bind_group(1, &source.empty, &[]);
                             } else {
@@ -1882,7 +1889,7 @@ impl Renderer {
                             }
                             // Source ground materials read the wet mirror at group 2; every
                             // other family here keeps its empty group 2.
-                            let ground_kit=(chunk.material==sop_world::MaterialFamily::Pavement&&pavement.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&setts.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt)&&asphalt.is_some());
+                            let ground_kit=(chunk.material==sop_world::MaterialFamily::CharlesStone&&packet.charles_stone.is_some_and(|i|i.street))||(chunk.material==sop_world::MaterialFamily::Pavement&&pavement.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&setts.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt)&&asphalt.is_some());
                             match (ground_kit,ground_bind) {(true,Some(g))=>{pass.set_bind_group(2,g,&[]);stats.ground_mirror_binds+=u64::from(mirror.is_some());}_=>pass.set_bind_group(2,&source.empty,&[])}
                             material_state = state;
                         }
@@ -1890,6 +1897,7 @@ impl Renderer {
                         pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
+                        if chunk.material==sop_world::MaterialFamily::CharlesStone{if packet.charles_stone.is_some_and(|i|i.street){stats.charles_stone_draws+=1;stats.charles_stone_triangles+=u64::from(chunk.count/3);}else{stats.charles_stone_fallback_draws+=1;}}
                         if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
                         if chunk.role==sop_world::render_roles::Role::MappedFence{stats.mapped_fence_fallback_draws+=1;}
                         if matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt){if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
@@ -2007,7 +2015,7 @@ impl Renderer {
                 if packet.charles_statues.0!=0{self.charles_statues.as_ref().unwrap().draw(&mut pass,crate::charles_statues::Pass{camera:&self.bind,atmosphere:&self.shared_atmosphere.as_ref().unwrap().bind,matrix:camera.view_projection,samples:source.samples,mask:packet.charles_statues.0,detail:packet.charles_statues.1},&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.charles_arches{self.charles_arches.as_ref().unwrap().draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,camera.view_projection,source.samples,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
-                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,camera.view_projection,&mut stats);}
+                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{camera:camera.view_projection,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some())},&mut stats);}
                 if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.ready).flat_map(|p|&p.landmarks),camera.view_projection,&mut stats);}
                 // Every other family retains its original exact group layouts.
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -2094,7 +2102,7 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(cycles) = &self.city_cycles {
-                cycles.draw(&mut pass, &mut stats, true);
+                cycles.draw(&mut pass, &mut stats, true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
@@ -2167,10 +2175,12 @@ impl Renderer {
             if self.original_hatch_visible {
                 if source.actors==SourceActors::PortableCanonical {
                     let actor=&self.actors[1];pass.set_pipeline(&source.actor);pass.set_bind_group(1,&actor.bind,&[]);pass.set_vertex_buffer(0,actor.vertices.slice(..));pass.set_index_buffer(actor.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..actor.count,0,0..1);stats.actor_draws+=1;stats.triangles+=u64::from(actor.count)/3;
-                }else{self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_with(&mut pass,false,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[0]);}
+                }else{pass.set_bind_group(2,&self.car_environment()?.bind,&[]);self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_with(&mut pass,false,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[0]);}
             }
             if source.actors==SourceActors::NativeDetailed {
+                pass.set_bind_group(2,&self.car_environment()?.bind,&[]);
                 self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_secondary_with(&mut pass,false,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[0]);
+                pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, true, true);
@@ -2191,10 +2201,12 @@ impl Renderer {
             if source.actors==SourceActors::NativeDetailed {
                 let hatch=self.hatch.as_ref().context("Source formed Hatch owner absent")?;
                 let pipelines=source.hatch.as_ref().context("Source formed Hatch pipeline absent")?;
+                pass.set_bind_group(2,&self.car_environment()?.bind,&[]);
                 if hatch.secondary_glazing_visible(){hatch.draw_secondary_with(&mut pass,true,&mut stats,&pipelines[1]);}
-            }
-            if self.original_hatch_visible && !self.original_hatch_cockpit && source.actors==SourceActors::NativeDetailed {
-                self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_with(&mut pass,true,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[1]);
+                if self.original_hatch_visible && !self.original_hatch_cockpit {
+                    hatch.draw_with(&mut pass,true,&mut stats,&pipelines[1]);
+                }
+                pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(markers) = &self.metro_markers {
                 markers.draw(&mut pass, &mut stats, true, true);
@@ -2494,7 +2506,7 @@ impl Renderer {
   if let Some(p)=&self.fire_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(p)=&self.tram_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Two-wheelers (CarPool's bikes/motorbikes and their parcels) and cycleCranks.
-  if let Some(cycles)=&self.city_cycles{cycles.draw(&mut pass,&mut d,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(cycles)=&self.city_cycles{cycles.draw(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_mirror_hatch(&mut pass,source,false,&mut d)?{pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Trees (vegetation.ts).
   if let Some(trees)=&self.standing_trees{trees.draw(&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
@@ -2520,8 +2532,10 @@ impl Renderer {
   }else{
    let hatch=self.hatch.as_ref().context("mirror formed Hatch owner absent")?;
    let pipelines=source.hatch.as_ref().context("mirror formed Hatch pipelines absent")?;
+   pass.set_bind_group(2,&self.car_environment()?.bind,&[]);
    if !glass||hatch.secondary_glazing_visible(){hatch.draw_secondary_with(pass,glass,d,&pipelines[usize::from(glass)]);}
    if self.original_hatch_visible&&(!glass||!self.original_hatch_cockpit){hatch.draw_with(pass,glass,d,&pipelines[usize::from(glass)]);}
+   pass.set_bind_group(2,&source.empty,&[]);
   }
   Ok(d.actor_draws>before)
  }
@@ -2585,7 +2599,7 @@ impl Renderer {
   if let Some(p)=&self.ambulance_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let (Some(p),Some(n))=(&self.formed_coupe,&self.near_city_cars)&&n.formed_coupe_active(){for glass in [false,true]{let counts=p.ready.draw_sun_shadow(&mut pass,n,glass);d.actor_draws+=counts.draws;d.triangles+=counts.triangles;}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.near_city_drivers{p.draw_sun_shadow(&mut pass,&mut d,true);}
-  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.city_cycles{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.city_cycles{p.draw_sun_shadow(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.simple_people{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.ground_bags{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_bins{p.draw_sun_shadow(&mut pass,&mut d);}
