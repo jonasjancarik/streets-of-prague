@@ -254,6 +254,16 @@ pub fn prepare_refined<P: RefinementSource>(
     source: &mut P,
     limits: Limits,
 ) -> Result<Prepared, Error<P::Error>> {
+    prepare_refined_mode(g,settings,source,limits,false)
+}
+/// Render-only adapter over the same Source kernel. Memoizes only all-false
+/// faces whose endpoint/provider caches are immutable; cut/conform are separate
+/// and must still process every face. Default/physical callers keep their path.
+#[doc(hidden)]
+pub fn prepare_refined_render<P:RefinementSource>(g:Geometry,settings:RefinementSettings<'_>,source:&mut P,limits:Limits)->Result<Prepared,Error<P::Error>>{
+    prepare_refined_mode(g,settings,source,limits,true)
+}
+fn prepare_refined_mode<P:RefinementSource>(g:Geometry,settings:RefinementSettings<'_>,source:&mut P,limits:Limits,cache_settled:bool)->Result<Prepared,Error<P::Error>>{
     let s = settings.bend;
     if !s.fine.is_finite()
         || s.fine <= 0.
@@ -312,5 +322,6 @@ pub fn prepare_refined<P: RefinementSource>(
         limits,
         extra_bytes,
         boxes.len() + 1,
+        cache_settled,
     )
 }

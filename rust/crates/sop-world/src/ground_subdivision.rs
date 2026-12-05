@@ -15,7 +15,7 @@ pub use bending::{BendSettings, BendSource, prepare_bent};
 pub use conform::{Conformed, conform};
 pub use cutting::{Cut, CutSource, prepare_cut, prepare_cut_controlled};
 pub use packing::{Arrays, DrapeSource, pack_draped};
-pub use refinement::{Raster, RefinementSettings, RefinementSource, prepare_refined};
+pub use refinement::{Raster, RefinementSettings, RefinementSource, prepare_refined, prepare_refined_render};
 pub use step_index::{IndexLimits, NearSteps, StepIndex, StepSegment};
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -272,6 +272,7 @@ fn prepare_with<E>(
         limits,
         extra_bytes,
         extra_work,
+        false,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -286,6 +287,7 @@ fn prepare_state<S, E>(
     limits: Limits,
     extra_bytes: usize,
     extra_work: usize,
+    cache_settled:bool,
 ) -> Result<Prepared, Error<E>> {
     let hard = Limits::default();
     if limits.vertices > hard.vertices
@@ -320,7 +322,8 @@ fn prepare_state<S, E>(
             + size_of::<Budget>()
             + size_of::<Midpoints>()
             + size_of::<Vec<usize>>()
-            + extra_bytes,
+            + extra_bytes
+            + if cache_settled{2*size_of::<Vec<u8>>()}else{0},
     )?;
     b.take(g.positions.len() + g.indices.len() + extra_work)?;
     if !g
@@ -333,6 +336,9 @@ fn prepare_state<S, E>(
         return Err(Error::Invalid);
     }
     initialize(state, &mut b)?;
+    #[cfg(test)] let(mut settled_hits,initial_faces)=(0usize,g.indices.len()/3);
+    let mut settled=Vec::<u8>::new();
+    if cache_settled{let n=g.indices.len()/3;b.reserve(&mut settled,n,limits.indices/3)?;b.take(n)?;settled.resize(n,0);}
     let max2 = max * max;
     let mut passes = 0;
     for _ in 0..12 {
@@ -342,10 +348,27 @@ fn prepare_state<S, E>(
             len: 0,
         };
         let mut out = Vec::new();
+        let mut next_settled=Vec::<u8>::new();
         let mut split = false;
         for t in (0..g.indices.len()).step_by(3) {
             let [a, c, d] = [g.indices[t], g.indices[t + 1], g.indices[t + 2]];
             b.take(1)?;
+            if cache_settled{
+                b.take(1)?;
+                if settled[t/3]!=0{
+                    #[cfg(test)] {settled_hits+=1;}
+                    // Existing endpoints never change; every provider value
+                    // read by this all-false decision is already cached in the
+                    // same Refinement. No new neighbor/midpoint lookup exists
+                    // on this source branch. Later cut/conform still see all
+                    // faces, in their original order.
+                    let needed=out.len().checked_add(3).ok_or(Error::Limit)?;
+                    b.reserve(&mut out,needed,limits.indices)?;b.take(3)?;
+                    out.extend_from_slice(&[a,c,d]);
+                    let needed=next_settled.len().checked_add(1).ok_or(Error::Limit)?;b.reserve(&mut next_settled,needed,limits.indices/3)?;b.take(1)?;next_settled.push(1);
+                    continue;
+                }
+            }
             let mut s = [false; 3];
             for (slot, (i, j)) in [(a, c), (c, d), (d, a)].into_iter().enumerate() {
                 b.take(1)?;
@@ -392,10 +415,19 @@ fn prepare_state<S, E>(
             b.reserve(&mut out, needed, limits.indices)?;
             b.take(n)?;
             out.extend_from_slice(&face[..n]);
+            if cache_settled{
+                let count=n/3;let needed=next_settled.len().checked_add(count).ok_or(Error::Limit)?;
+                b.reserve(&mut next_settled,needed,limits.indices/3)?;b.take(count)?;
+                // Split children always recompute; only this exact unchanged
+                // all-false face can carry its immutable result forward.
+                next_settled.resize(needed,u8::from(!s.into_iter().any(|v|v)));
+            }
         }
         let old = std::mem::replace(&mut g.indices, out);
+        let old_settled=std::mem::replace(&mut settled,next_settled);
         let bytes =
-            old.capacity() * size_of::<usize>() + mids.entries.capacity() * size_of::<Entry>();
+            old.capacity() * size_of::<usize>() + mids.entries.capacity() * size_of::<Entry>()+old_settled.capacity();
+        drop(old_settled);
         drop(old);
         drop(mids);
         b.release(bytes);
@@ -403,6 +435,7 @@ fn prepare_state<S, E>(
             break;
         }
     }
+    #[cfg(test)] if cache_settled{eprintln!("ground settled refinement input_faces={initial_faces},passes={passes},skipped_faces={settled_hits},work={},peak={}",b.work,b.peak);}
     Ok(Prepared {
         geometry: g,
         work: b.work,
