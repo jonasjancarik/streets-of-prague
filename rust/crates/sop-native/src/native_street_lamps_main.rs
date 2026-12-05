@@ -271,6 +271,7 @@ impl App {
 )]
 fn light_body(
     env: &Env<'_>,
+    source_ground:&impl crate::Ground,
     state: &mut crate::native_vehicle_lights::State,
     key: crate::native_vehicle_lights::Key,
     car: &sop_core::driving::Car,
@@ -311,9 +312,14 @@ fn light_body(
         state.pending();
         return Ok(());
     }
+    // Actual Source springGround precedes the solver/body and spring offsets.
+    // Only physical rows lacked this existing plain placement result. This runs
+    // once per actual accepted redraw/capture, never in the simulation step.
+    let shade=if car.two_wheel().is_none(){let pose=if car.physical.is_some()||car.external_motion.is_some(){match sop_core::presentation::car_ground_transform(car,support,source_ground){Ok(p)=>Some(p),Err(sop_core::presentation::ExtractError::Unready)=>{state.pending_shade();None},Err(e)=>anyhow::bail!("actual under-car ground pose: {e:?}")}}else{Some(transform)};if let Some(pose)=pose{let d=car.dimensions();Some(sop_render::car_shade::Instance::from_ground(pose,d.length,d.width)?)}else{None}}else{None};
     state.push(crate::native_vehicle_lights::Body::from_car(
         key, car, mode, ground, below, transform, mount, fitted,
-    )?)
+    )?)?;
+    if let Some(shade)=shade{state.push_shade(key,shade,car.x*1.37+car.y*0.73+car.h*11.+transform.origin[2]*3.1)?;}Ok(())
 }
 impl App {
     /// Keep the whole light/spray/shadow picture during an authenticated partial
@@ -367,8 +373,9 @@ impl App {
             stream: self.streaming.as_ref().map(|s| &s.cache),
             navigation: None,
         };
+        let ground=crate::GroundView::new(&mvp.world,self.streaming.as_ref());
         let lights = &mut self.street_lamps.vehicles;
-        lights.begin();
+        lights.begin_source(self.scene_epoch);
         let near = |car: &sop_core::driving::Car| {
             (car.x - view.point[0]).abs() < view.radius + 2.
                 && (car.y - view.point[1]).abs() < view.radius + 2.
@@ -385,7 +392,7 @@ impl App {
                     if b.frame.actors[1].visible {
                         if let Some(mount) = gpu.renderer.original_hatch_light_mount(formed)? {
                             light_body(
-                                &env,
+                                &env,&ground,
                                 lights,
                                 Key::Original,
                                 car,
@@ -415,7 +422,7 @@ impl App {
                     let picture = gpu.renderer.cycle_light_picture(id)?;
                     if let Some(cycle) = b.cycle.filter(|_| picture) {
                         light_body(
-                            &env,
+                            &env,&ground,
                             lights,
                             Key::City(id),
                             c,
@@ -435,12 +442,12 @@ impl App {
                 } else if crate::native_heavy_road_view::source_body(c){
                     if gpu.renderer.heavy_road_draw_dents(id.encoded()).is_some(){
                         let pose=sop_core::presentation::car_transform(c,&self.game.car_support,&crate::GroundView::new(&mvp.world,self.streaming.as_ref())).map_err(|e|anyhow::anyhow!("actual owned heavy lights pose: {e:?}"))?;
-                        light_body(&env,lights,Key::City(id),c,&self.game.car_support,if self.game.driving{Mode::Driven}else{Mode::Loose},pose,None,false)?;
+                        light_body(&env,&ground,lights,Key::City(id),c,&self.game.car_support,if self.game.driving{Mode::Driven}else{Mode::Loose},pose,None,false)?;
                     }else{lights.pending();}
                 } else if sop_core::traffic::CityVehicle::supported_police_body(c){
                     if gpu.renderer.police_light_picture(id)?{
                         let pose=sop_core::presentation::car_transform(c,&self.game.car_support,&crate::GroundView::new(&mvp.world,self.streaming.as_ref())).map_err(|e|anyhow::anyhow!("actual owned Police lights pose: {e:?}"))?;
-                        light_body(&env,lights,Key::City(id),c,&self.game.car_support,if self.game.driving{Mode::Driven}else{Mode::Loose},pose,models.headlamp_body(c.body_key()),false)?;
+                        light_body(&env,&ground,lights,Key::City(id),c,&self.game.car_support,if self.game.driving{Mode::Driven}else{Mode::Loose},pose,models.headlamp_body(c.body_key()),false)?;
                     }else{lights.pending();}
                 } else if let Some(body) = b.city_four_wheel.filter(|b| b.id == id) {
                     let picture = if crate::native_medical::source_body(id,c) {
@@ -456,7 +463,7 @@ impl App {
                     };
                     if let Some((fitted, overridden)) = picture {
                         light_body(
-                            &env,
+                            &env,&ground,
                             lights,
                             Key::City(id),
                             c,
@@ -518,7 +525,7 @@ impl App {
                 };
                 if let Some((fitted, overridden)) = picture {
                     light_body(
-                        &env,
+                        &env,&ground,
                         lights,
                         Key::City(p.id),
                         c,
@@ -549,7 +556,7 @@ impl App {
                     continue;
                 }
                 light_body(
-                    &env,
+                    &env,&ground,
                     lights,
                     Key::City(p.id),
                     c,
@@ -573,7 +580,7 @@ impl App {
                     continue;
                 }
                 light_body(
-                    &env,
+                    &env,&ground,
                     lights,
                     Key::City(v.id()),
                     c,
@@ -594,7 +601,7 @@ impl App {
                     lights.pending();
                     continue;
                 }
-                light_body(&env, lights, Key::City(v.id()), c, &v.support,
+                light_body(&env,&ground, lights, Key::City(v.id()), c, &v.support,
                     if rig.policy.wrecked { Mode::Loose } else { Mode::Driven },
                     rig.transform, Some(medical.assets().body.headlamp()), false)?;
             }
@@ -603,7 +610,7 @@ impl App {
             for rig in fire.rigs(){let v=&rig.vehicle;let c=&v.car;
                 if !near(c){continue;}
                 if !gpu.renderer.fire_engine_light_picture(v.id())?{lights.pending();continue;}
-                light_body(&env,lights,Key::City(v.id()),c,&v.support,
+                light_body(&env,&ground,lights,Key::City(v.id()),c,&v.support,
                     if rig.policy.wrecked{Mode::Loose}else{Mode::Driven},rig.transform,Some(fire.assets().body.headlamp()),false)?;
             }
         }

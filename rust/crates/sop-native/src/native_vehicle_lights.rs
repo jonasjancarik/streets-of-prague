@@ -141,6 +141,8 @@ pub struct Sample {
     pub mount: Option<Mount>,
     pub fitted: bool,
 }
+#[derive(Clone,Copy)]
+pub struct Shade{pub key:Key,pub picture:sop_render::car_shade::Instance}
 #[derive(Default)]
 pub struct State {
     colours: [[f32; 3]; 2],
@@ -149,6 +151,7 @@ pub struct State {
     pub pools: Vec<Pool>,
     pub glows: Vec<Glow>,
     pool_owners:Vec<u16>,
+    shade_current:Vec<Shade>,shade_next:Vec<Shade>,shade_pending:bool,shade_sum:f64,shade_next_sum:f64,shade_sequence:u64,shade_scope:Option<u32>,
     pub status: Status,
 }
 fn reserve<T>(n: usize) -> Result<Vec<T>> {
@@ -169,24 +172,29 @@ impl State {
             pools: reserve(MAX_POOLS)?,
             glows: reserve(MAX_GLOWS)?,
             pool_owners:reserve(MAX_POOLS)?,
+            shade_current:reserve(sop_render::car_shade::MAX)?,shade_next:reserve(sop_render::car_shade::MAX)?,shade_pending:false,shade_sum:f64::NAN,shade_next_sum:0.,shade_sequence:0,shade_scope:None,
             status: Status::default(),
         };
         s.status.cpu_bytes = size_of::<Self>()
             + s.bodies.capacity() * size_of::<Body>()
             + s.ids.capacity() * size_of::<u16>()
             + s.pools.capacity() * 48
-            + s.glows.capacity() * 32+s.pool_owners.capacity()*size_of::<u16>();
+            + s.glows.capacity() * 32+s.pool_owners.capacity()*size_of::<u16>()+(s.shade_current.capacity()+s.shade_next.capacity())*size_of::<Shade>();
         ensure!(
             s.status.cpu_bytes <= 2 * 1024 * 1024,
             "vehicle light fixed CPU kit"
         );
         Ok(s)
     }
+    pub fn begin_source(&mut self,epoch:u32){
+        if self.shade_scope!=Some(epoch){self.shade_current.clear();self.shade_next.clear();self.shade_sum=f64::NAN;self.shade_sequence=0;self.shade_scope=Some(epoch);}
+        self.begin();
+    }
     pub fn begin(&mut self) {
         self.bodies.clear();
         self.ids.clear();
         self.pools.clear();self.pool_owners.clear();
-        self.glows.clear();
+        self.glows.clear();self.shade_next.clear();self.shade_pending=false;self.shade_next_sum=0.;
         let bytes = self.status.cpu_bytes;
         let frame = self.status.frame;
         self.status = Status {
@@ -207,6 +215,11 @@ impl State {
         self.bodies.push(b);
         Ok(())
     }
+    pub fn pending_shade(&mut self){self.shade_pending=true;}
+    pub fn shade_pending(&self)->bool{self.shade_pending||self.status.pending>0}
+    pub fn push_shade(&mut self,key:Key,picture:sop_render::car_shade::Instance,sum:f64)->Result<()>{ensure!(self.shade_next.len()<sop_render::car_shade::MAX,"complete Source under-car picture exceeds1500");ensure!(sum.is_finite(),"Source under-car update sum");self.shade_next_sum+=sum;self.shade_next.push(Shade{key,picture});Ok(())}
+    pub fn shade_sequence(&self)->u64{self.shade_sequence}
+    pub fn shade_picture(&self)->&[Shade]{&self.shade_current}
     pub fn pool_owner(&self,index:usize)->Result<Key>{ensure!(self.status.frame>0&&self.pool_owners.len()==self.pools.len(),"Source pool owner current finished frame");let ordinal=*self.pool_owners.get(index).context("Source pool ordinal absent")?;Ok(self.bodies.get(usize::from(ordinal)).context("Source pool actual body absent")?.key)}
     pub fn spray_bodies(&self,mut visit:impl FnMut(Key,f64,bool)){for b in &self.bodies{visit(b.key,b.ground,b.loose);}}
     pub fn shadow_bodies(&self,mut visit:impl FnMut(Key,[f64;2],f64,[f64;2],f64,f64,bool)){for b in &self.bodies{let halves=if b.two{[-0.38*b.length,-0.1*b.width]}else{[b.length*0.5*if b.shaped{-1.}else{1.},b.width*0.5]};visit(b.key,b.point,b.heading,halves,b.ground,if b.two{1.1f64.min(b.height*0.7)}else{b.height},b.two&&!b.loose);}}
@@ -253,6 +266,16 @@ impl State {
             .frame
             .checked_add(1)
             .context("vehicle light frame exhausted")?;
+        // A pending body retains the previous complete shade picture. No half
+        // current/retired-ID mix; held Source prefixes skip begin/finish entirely.
+        if !self.shade_pending(){
+            // Source UNDER sends instances only on its actual sum/count change.
+            if self.shade_sum!=self.shade_next_sum||self.shade_current.len()!=self.shade_next.len(){
+                self.shade_sequence=self.shade_sequence.checked_add(1).context("Source under-car picture sequence")?;
+                self.shade_sum=self.shade_next_sum;std::mem::swap(&mut self.shade_current,&mut self.shade_next);
+            }else{for(current,next)in self.shade_current.iter_mut().zip(&self.shade_next){current.key=next.key;}}
+            self.shade_next.clear();
+        }
         if on <= 0.005 {
             return Ok(());
         }

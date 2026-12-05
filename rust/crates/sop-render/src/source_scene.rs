@@ -1741,6 +1741,7 @@ impl Renderer {
             });
         {let(bytes,calls)=self.flush_chimney_smoke(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_spray(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
+        if packet.lighting.look(){let(bytes,calls)=self.flush_car_shade(packet.static_tram.map_or([0.;4],crate::static_tram::Input::source_dig))?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         // Source streaks: only the list staged for exactly this camera, and
         // only with the lamps' frame (their LAMP_ON) in this packet.
         let streak_count=if source.atmosphere_token.is_some()&&self.shared_atmosphere.is_some(){let(n,bytes,calls)=self.flush_source_streaks(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;n}else{0};
@@ -2046,6 +2047,8 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            // Source UNDER is not on MIRROR_LAYER and casts no shadow.
+            if packet.lighting.look()&&let Some(shade)=&self.car_shade{shade.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(wires) = &self.native_wires {
                 wires.draw(&mut pass, true, camera.view_projection, &mut stats);
                 pass.set_bind_group(1, &source.empty, &[]);

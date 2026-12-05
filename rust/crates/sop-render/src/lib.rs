@@ -102,6 +102,7 @@ pub mod native_masonry;
 pub mod native_metals;
 pub mod native_finish;
 pub mod foot_shade;
+pub mod car_shade;
 pub mod native_asphalt;
 pub mod pavement_assets;
 pub mod native_pavement;
@@ -212,6 +213,7 @@ pub struct Renderer {
     native_metals: Option<native_metals::ReadyNativeMetals>,
     native_finish: Option<native_finish::ReadyNativeFinish>,
     foot_shade: Option<foot_shade::Ready>,
+    car_shade:Option<car_shade::Ready>,
     native_asphalt: Option<native_asphalt::Ready>,
     native_pavement:Option<native_pavement::Ready>,
     native_passages:Option<native_passages::Ready>,
@@ -514,6 +516,7 @@ impl Renderer {
             native_metals: None,
             native_finish: None,
             foot_shade: None,
+            car_shade:None,
             native_asphalt: None,
             native_pavement:None,
             native_passages:None,

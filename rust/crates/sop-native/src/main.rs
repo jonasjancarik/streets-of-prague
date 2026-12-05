@@ -9,6 +9,7 @@ mod native_river_mirror_main;
 /// Source car environment atlas inputs (kinds of area, per-picture frame).
 mod native_car_environment;
 mod native_car_environment_main;
+mod native_car_shade;
 mod assets;
 mod audio;
 mod benchmark;
@@ -5934,7 +5935,7 @@ impl App {
             (&mut self.car_areas,ground.as_ref()),
         )?;
         self.refresh_umbrella_picture()?;
-        self.update_vehicle_lights()?;self.refresh_spray_picture()?;self.update_lamp_shadows()?;
+        self.update_vehicle_lights()?;self.refresh_car_shade_picture()?;self.refresh_spray_picture()?;self.update_lamp_shadows()?;
         // Source streaks for exactly the camera this capture draws.
         self.refresh_streaks();
         self.refresh_car_environment();
@@ -10235,6 +10236,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
                 if let Err(error)=self.refresh_vehicle_light_picture(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                if let Err(error)=self.refresh_car_shade_picture(){self.fail(event_loop,format!("Source under-car picture: {error:#}"));return;}
                 // Source streaks.update after the lights as drawn, for this frame's camera.
                 self.refresh_streaks();
                 if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}

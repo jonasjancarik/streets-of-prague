@@ -896,6 +896,7 @@ impl Renderer {
     /// Model buffers and all prepaid vector capacities stay resident. Do not
     /// call during candidate preparation/cancellation or same-scene recovery.
     pub fn reset_city_car_scene(&mut self) {
+        self.clear_car_shade();
         if let Some(near) = &mut self.near_city_cars {
             near.frame.reset_scene();
         }
