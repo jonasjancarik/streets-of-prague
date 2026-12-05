@@ -3,7 +3,14 @@
 pub mod assets;
 mod frame;
 mod fine_leaves;
-pub const LOOK_CPU_BYTES:usize=fine_leaves::CPU_BYTES;
+pub const LOOK_CPU_BYTES:usize=fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
+/// Complete immutable model, images and pose bank, unchanged by the leaf chip.
+pub const GPU_RETAINED_BYTES:u64=assets::GPU_BYTES+699_708+(frame::MAX_PACKED*128+64) as u64;
+/// Cold image+geometry Queue staging (4,894,012B), including the temporary
+/// 32B mip uniforms, is smaller than the bounded once-per-render pose upload.
+pub const GPU_QUEUE_BYTES:u64=(frame::MAX_PACKED*128+64) as u64;
+pub const GPU_ALLOWANCE_BYTES:u64=GPU_RETAINED_BYTES+GPU_QUEUE_BYTES;
+const _:()=assert!(GPU_RETAINED_BYTES<=16*1024*1024&&GPU_ALLOWANCE_BYTES<512*1024*1024);
 use anyhow::{Context, Result, ensure};
 pub use frame::{Input, Status};
 use sop_world::models::standing_trees::PreparedTrees;
@@ -23,6 +30,7 @@ pub fn shader() -> Result<String> {
         actual
     ))
 }
+fn casts_shadow(kind:usize,street:bool)->bool{!matches!(kind,6|7|9)&&(kind!=8||street)}
 pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
@@ -37,6 +45,7 @@ pub(crate) struct Ready {
     uniform: wgpu::Buffer,
     _textures: [wgpu::Texture; 2],
     frame: frame::Frame,
+    upload: std::sync::Mutex<[bool;2]>,
 }
 impl Ready {
     fn check(&self, r: &crate::Renderer) -> Result<()> {
@@ -73,6 +82,8 @@ impl Ready {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for (part, instances) in self.source.parts().iter().zip(&self.frame.ranges) {
+            // Source streetMesh(..., false): only street shrub sprays cast.
+            if shadow && !casts_shadow(part.kind,self.frame.status.detail) { continue; }
             if instances.is_empty() {
                 continue;
             }
@@ -137,7 +148,7 @@ impl crate::Renderer {
                 + source.indices().len() * 4
                 + frame::MAX_PACKED * size_of::<frame::Packed>()
                 + 64) as u64;
-        ensure!(bytes <= 16 * 1024 * 1024, "standing retained GPU cap");
+        ensure!(bytes == GPU_RETAINED_BYTES && bytes <= 16 * 1024 * 1024, "standing retained GPU cap/invoice");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -383,6 +394,7 @@ impl crate::Renderer {
             uniform,
             _textures: [leaves, bark],
             frame: frame::Frame::new()?,
+            upload: std::sync::Mutex::new([false;2]),
         });
         Ok(())
     }
@@ -405,16 +417,20 @@ impl crate::Renderer {
                 return Err(e);
             }
         };
-        self.queue.write_buffer(
-            &ready.uniform,
-            0,
-            bytemuck::cast_slice(&ready.frame.uniform),
-        );
-        if changed && !ready.frame.packed.is_empty() {
-            self.queue
-                .write_buffer(&ready.poses, 0, bytemuck::cast_slice(&ready.frame.packed));
-        }
+        let dirty=ready.upload.get_mut().unwrap();
+        dirty[0]=true;dirty[1]|=changed;
         Ok(ready.frame.status)
+    }
+    pub fn check_standing_tree_canopy(&self,canopy:bool,detail:bool,mut worlds:impl FnMut(&mut dyn FnMut(&Arc<sop_world::bounded::World>)))->Result<()> {
+        let ready=self.standing_trees.as_ref().context("standing model/material bank unavailable")?;ready.check(self)?;ready.frame.check_canopy(canopy,detail,&mut worlds)
+    }
+    /// Before all shadow/reflection/main consumers, once per actual render.
+    pub(crate) fn flush_standing_trees(&self)->Result<(u64,u64)>{
+        let Some(ready)=&self.standing_trees else{return Ok((0,0));};ready.check(self)?;
+        let mut dirty=ready.upload.lock().unwrap();let mut bytes=0;let mut calls=0;
+        if dirty[0]{self.queue.write_buffer(&ready.uniform,0,bytemuck::cast_slice(&ready.frame.uniform));bytes+=64;calls+=1;}
+        if dirty[1]&&!ready.frame.packed.is_empty(){self.queue.write_buffer(&ready.poses,0,bytemuck::cast_slice(&ready.frame.packed));bytes+=(ready.frame.packed.len()*128) as u64;calls+=1;}
+        *dirty=[false;2];Ok((bytes,calls))
     }
     pub fn standing_tree_look_ready(&self)->bool{self.standing_trees.as_ref().is_some_and(|r|r.check(self).is_ok())}
     pub fn standing_tree_status(&self) -> Option<Status> {

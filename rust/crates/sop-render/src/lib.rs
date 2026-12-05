@@ -1272,6 +1272,7 @@ impl Renderer {
         self.check_native_wires_source()
             .expect("native wire bank must belong to this renderer and scene");
         self.flush_native_wire_poles().expect("current Source post draw upload");
+        {let(bytes,calls)=self.flush_standing_trees().expect("current standing tree draw upload");let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         self.check_cockpit_visibility(false)
             .expect("cockpit visibility must match actual renderer path");
         let draw_start = profile.then(Instant::now);

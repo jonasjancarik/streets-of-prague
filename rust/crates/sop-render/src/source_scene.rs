@@ -1431,6 +1431,7 @@ impl Renderer {
         self.check_native_wires_source()?;
         self.flush_native_wire_poles()?;
         self.flush_street_lamp_posts()?;
+        {let(bytes,calls)=self.flush_standing_trees()?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         packet.validate_profile(source.profile)?;
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;

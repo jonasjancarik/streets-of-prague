@@ -44,6 +44,9 @@ impl App {
     /// Cut must be the same actual Source DIG receipt used by an installed Metro
     /// ride. None certifies no active ride in the installed Metro state.
     pub(super) fn update_standing_trees(&mut self, cut: Option<[f32; 4]>) -> Result<()> {
+        self.update_standing_tree_canopy(cut,self.graphics_settings.inputs().canopy,false)
+    }
+    pub(super) fn update_standing_tree_canopy(&mut self,cut:Option<[f32;4]>,canopy:bool,live_edit:bool)->Result<()> {
         let detail = self.render_detail();
         let season = sop_core::season::Season::at(self.progress.season_day)
             .context("standing actual season unavailable")?;
@@ -60,6 +63,7 @@ impl App {
             camera,
             aspect: gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
             detail,
+            canopy,
             directional: !self.photo.active() && self.game.view == crate::View::Eye,
             season: [
                 season.turn as f32,
@@ -74,7 +78,7 @@ impl App {
             time: self.weather.borrow().time as f32,
             cut,
         };
-        gpu.renderer.update_standing_trees(input, |visit| {
+        let mut worlds=|visit:&mut dyn FnMut(&Arc<sop_world::bounded::World>)| {
             for r in stream.cache.residents() {
                 if !matches!(
                     r.readiness,
@@ -86,7 +90,9 @@ impl App {
                     visit(&tile.world);
                 }
             }
-        })?;
+        };
+        if live_edit{gpu.renderer.check_standing_tree_canopy(canopy,input.detail,&mut worlds)?;}
+        gpu.renderer.update_standing_trees(input,worlds)?;
         Ok(())
     }
     pub(super) fn standing_tree_status(&self) -> serde_json::Value {
@@ -152,6 +158,6 @@ impl App {
         }
         let layers=self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"source_digest":p.source_digest,"preparation":p.world.standing.as_ref().map(|s|s.stats),"error":p.world.standing_error,"native_known_static":p.world.standing.is_some(),"runtime":p.world.standing.as_ref().map(|s|serde_json::json!({"revision":s.revision(),"cache_bytes":s.runtime_bytes()})),"request":p.world.standing_request}))).collect::<Vec<_>>());
         let bytes = self.gpu.as_ref().map(|g| g.renderer.standing_tree_bytes());
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"bank_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.standing_tree_status().is_some()),"error":self.gpu.as_ref().and_then(|g|g.standing_error.as_deref()),"view_error":self.standing_view_error,"render":self.gpu.as_ref().and_then(|g|g.renderer.standing_tree_status()),"renderer_bytes":bytes,"model_cpu_bytes":self.standing_source.as_ref().map(|s|s.retained_bytes()),"image_cpu_bytes":self.standing_pixels.as_ref().map(|s|s.retained_bytes()),"layers":layers,"nearest":nearest,"source_tile_grid":false,"tree_falls":serde_json::json!({"small_broadleaf":self.options.rapier_r2,"shrubs":self.options.rapier_r2,"conifers":self.options.rapier_r2}),"rapier_trunks":self.physics.r2_trunks_active(),"dynamic_tree_shadows":false})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"bank_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.standing_tree_status().is_some()),"error":self.gpu.as_ref().and_then(|g|g.standing_error.as_deref()),"view_error":self.standing_view_error,"render":self.gpu.as_ref().and_then(|g|g.renderer.standing_tree_status()),"renderer_bytes":bytes,"model_cpu_bytes":self.standing_source.as_ref().map(|s|s.retained_bytes()),"image_cpu_bytes":self.standing_pixels.as_ref().map(|s|s.retained_bytes()),"layers":layers,"nearest":nearest,"source_tile_grid":false,"tree_falls":serde_json::json!({"small_broadleaf":self.options.rapier_r2,"shrubs":self.options.rapier_r2,"conifers":self.options.rapier_r2}),"rapier_trunks":self.physics.r2_trunks_active(),"dynamic_tree_shadows":false,"canopy_gpu_allowance_bytes":self.streaming.as_ref().map_or(0,|s|s.standing_gpu_allowance_bytes()),"canopy_edit_ready":self.canopy_edit_available(),"canopy_shadow_policy":"base crowns and street shrub sprays; overhead extra sprays are receivers"})
     }
 }

@@ -16,6 +16,8 @@ pub struct Input {
     pub camera: sop_core::Camera,
     pub aspect: f32,
     pub detail: bool,
+    /// Source CANOPY_LEAVES, separate from the street-model view.
+    pub canopy: bool,
     pub directional: bool,
     pub season: [f32; 4],
     pub bare: f32,
@@ -37,6 +39,8 @@ pub struct Status {
     pub tiles: usize,
     pub unavailable: usize,
     pub detail: bool,
+    pub canopy: bool,
+    pub canopy_shown: bool,
     pub rebuilds: u64,
     pub upload_bytes: usize,
 }
@@ -54,6 +58,7 @@ pub(super) struct Frame {
     last_eye: [f64; 3],
     last_direction: [f64; 3],
     last_detail: bool,
+    last_canopy: bool,
     last_half: f64,
     last_active: bool,
     pub uniform: [f32; 16],
@@ -72,6 +77,7 @@ impl Frame {
             last_eye: [f64::INFINITY; 3],
             last_direction: [0.; 3],
             last_detail: false,
+            last_canopy: false,
             last_half: 0.,
             last_active: false,
             uniform: [0.; 16],
@@ -83,6 +89,22 @@ impl Frame {
             + self.tiles.len() * (size_of::<sop_world::bounded::World>() + 2 * size_of::<usize>())
             + self.tiles.iter().map(|t| t.mask.capacity()).sum::<usize>()
             + self.packed.capacity() * size_of::<Packed>()
+    }
+    /// A live edit reuses only the exact accepted Source picture. Unknown,
+    /// revised or retired contributors refuse before changing retained rows.
+    pub fn check_canopy(&self, canopy: bool, detail: bool, visit: &mut impl FnMut(&mut dyn FnMut(&Arc<sop_world::bounded::World>))) -> Result<()> {
+        let mut worlds = 0usize;
+        let mut failure = false;
+        visit(&mut |world| {
+            let Some(data) = &world.standing else { failure |= world.standing_request == sop_world::standing_trees::Request::Requested; return; };
+            worlds += 1;
+            let weak = Arc::downgrade(world);
+            failure |= !self.tiles.iter().any(|t| Weak::ptr_eq(&t.world, &weak) && t.revision == data.revision() && t.mask.len() == data.instances.count());
+        });
+        ensure!(!failure && worlds == self.tiles.len() && self.status.tiles == worlds, "standing canopy source picture is preparing");
+        ensure!(self.status.rebuilds < u64::MAX, "standing rebuild counter");
+        ensure!(packed_count(self.status.trees, self.status.kinds[3], detail, canopy)? <= MAX_PACKED, "standing complete visible instance capacity");
+        Ok(())
     }
     pub fn prepare(
         &mut self,
@@ -143,8 +165,10 @@ impl Frame {
         let mut changed = moved
             || aimed
             || input.detail != self.last_detail
+            || input.canopy != self.last_canopy
             || (half - self.last_half).abs() >= 0.025
-            || active != self.last_active;
+            || active != self.last_active
+            || self.status.tiles != self.tiles.len();
         let mut count = 0;
         let mut map: Option<std::sync::Weak<sop_world::MapIndex>> = None;
         let mut failure = None;
@@ -248,7 +272,7 @@ impl Frame {
             input.bare,
             input.wet,
             input.snow,
-            f32::from(input.detail),
+            f32::from(input.canopy && !input.detail),
             input.time,
             0.3 + 0.7 * input.storm,
             wind[0] / blow,
@@ -265,9 +289,10 @@ impl Frame {
             self.status.upload_bytes = 64;
             return Ok(false);
         }
-        self.packed.clear();
         let mut status = Status {
             detail: input.detail,
+            canopy: input.canopy,
+            canopy_shown: input.canopy && !input.detail,
             tiles: count,
             rebuilds: self
                 .status
@@ -287,6 +312,12 @@ impl Frame {
                 status.unavailable += 1;
             }
         });
+        // Count the complete Source family before replacing the accepted rows.
+        // Overhead extras duplicate each base; street views replace shrub tufts
+        // and keep both the conifer base and its spray at every quality.
+        let complete = packed_count(status.trees, status.kinds[3], input.detail, input.canopy)?;
+        ensure!(complete <= MAX_PACKED, "standing complete visible instance capacity");
+        self.packed.clear();
         for part in 0..10 {
             let start = self.packed.len();
             visit(&mut |world| {
@@ -320,9 +351,9 @@ impl Frame {
                         2 => group == 2 && !input.detail,
                         3 => group == 3,
                         4 | 5 => group == part - 4 && near,
-                        6 | 7 => group == part - 6 && !input.detail,
-                        8 => group == 2,
-                        9 => group == 3,
+                        6 | 7 => group == part - 6 && !input.detail && input.canopy,
+                        8 => group == 2 && (input.canopy || input.detail),
+                        9 => group == 3 && (input.canopy || input.detail),
                         _ => false,
                     };
                     if !selected {
@@ -368,10 +399,16 @@ impl Frame {
         self.last_eye = input.camera.eye;
         self.last_direction = direction;
         self.last_detail = input.detail;
+        self.last_canopy = input.canopy;
         self.last_half = half;
         self.last_active = active;
         Ok(true)
     }
+}
+
+fn packed_count(trees: usize, conifers: usize, detail: bool, canopy: bool) -> Result<usize> {
+    (if detail { trees.checked_add(conifers) } else { trees.checked_mul(if canopy { 2 } else { 1 }) })
+        .context("standing complete visible instance count")
 }
 
 #[cfg(test)]
@@ -435,6 +472,7 @@ mod tests {
             },
             aspect: 1.5,
             detail: true,
+            canopy: true,
             directional: true,
             season: [0., 0., 0., 0.],
             bare: 0.,
@@ -466,6 +504,24 @@ mod tests {
                 && frame.status.parts[6] > 0
                 && frame.status.parts[7] > 0
         );
+        let count = frame.status.trees;
+        let kinds = frame.status.kinds;
+        let base = bytemuck::cast_slice::<Packed,u8>(&frame.packed[..frame.ranges[3].end as usize]).to_vec();
+        frame.check_canopy(false,input.detail,&mut |v|v(&world))?;
+        input.canopy=false;assert!(frame.prepare(input,&mut |v|v(&world))?);
+        assert_eq!(frame.status.trees,count);assert_eq!(frame.status.kinds,kinds);
+        assert_eq!(frame.status.packed,count);assert_eq!(frame.status.parts[6..],[0;4]);
+        assert!(!frame.status.canopy_shown);assert_eq!(frame.uniform[7],0.);
+        assert_eq!(bytemuck::cast_slice::<Packed,u8>(&frame.packed),base);
+        let accepted=frame.status.packed;assert!(frame.check_canopy(true,input.detail,&mut |_|{}).is_err());assert_eq!(frame.status.packed,accepted);
+        input.canopy=true;frame.check_canopy(true,input.detail,&mut |v|v(&world))?;
+        assert!(frame.prepare(input,&mut |v|v(&world))?);assert_eq!(frame.status.packed,count*2);assert!(frame.status.canopy_shown);assert_eq!(frame.uniform[7],1.);
+        input.detail=true;input.canopy=false;assert!(frame.prepare(input,&mut |v|v(&world))?);
+        let street=frame.status.parts;assert_eq!(street[8],kinds[2]);assert_eq!(street[9],kinds[3]);
+        input.canopy=true;assert!(frame.prepare(input,&mut |v|v(&world))?);assert_eq!(frame.status.parts,street);assert!(!frame.status.canopy_shown);
+        assert!(packed_count(MAX_PACKED/2+1,0,false,true)?>MAX_PACKED);
+        for kind in 0..10{assert_eq!(super::super::casts_shadow(kind,false),kind<6);assert_eq!(super::super::casts_shadow(kind,true),kind<6||kind==8);}
+        assert_eq!(Arc::strong_count(&world),owners,"quality keeps no World pins");
         drop(world);
         assert!(weak.upgrade().is_none());
         assert!(frame.prepare(input, &mut |_| {})?);

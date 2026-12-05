@@ -426,5 +426,7 @@ fn roof_source_preview_and_commit_preserve_other_consumers_and_opaque_fields(){
  assert_eq!(prefs.edit_roof(RoofEdit::Detail(false),&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"roofs"),"false");
  let mut o=object(prefs.custom().unwrap()).unwrap();o.set("future",raw(r#"{"keep":[1,2]}"#)).unwrap();saved.map.insert("graphicsCustom".into(),o.encode());prefs=GraphicsPrefs::load(&saved);
  assert_eq!(prefs.edit_roof(RoofEdit::Clutter(false),&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"clutter"),"false");assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);
+ let before=prefs.effective().unwrap();let preview=prefs.with_canopy(false);let mut expected=before;expected.canopy=false;assert_eq!(preview.effective().unwrap(),expected);assert_eq!(prefs.effective().unwrap(),before);
+ assert_eq!(prefs.edit_canopy(false,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);assert!(!GraphicsPrefs::load(&saved).effective().unwrap().canopy);
  let loaded=GraphicsPrefs::load(&saved);assert!(!loaded.effective().unwrap().roofs&&!loaded.effective().unwrap().clutter);assert_eq!(loaded.effective().unwrap().ground_flat,8.);
 }
