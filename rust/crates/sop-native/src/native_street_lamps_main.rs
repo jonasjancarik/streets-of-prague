@@ -320,7 +320,7 @@ impl App {
     /// Population tail. In particular spray must not resolve retained light IDs
     /// against a roster that has already retired/refilled some of those cars.
     pub(super) fn refresh_vehicle_light_picture(&mut self) -> Result<()> {
-        if self.population_picture_held()? { return Ok(()); }
+        if self.population_picture_held()? { return self.refresh_held_spray_picture(); }
         self.update_vehicle_lights()?;
         self.refresh_spray_picture()?;
         self.update_lamp_shadows()
