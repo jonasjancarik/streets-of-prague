@@ -33,6 +33,26 @@ impl City {
             !self.held && self.pending.is_none(),
             "cold traffic outside a sealed Source step"
         );
+        // A cold worker may retire optional render pages between constructor
+        // resumptions. The complete actor/cursor union already requests genuine
+        // CPU ground donors in Source::plan. Wait for those donors BEFORE any
+        // constructor/RNG work: track_support/extract must never see a retired
+        // page, nor may a retry replay part of the retained initial batch.
+        for agent in self.runtime.traffic.agents() {
+            let car = &agent.vehicle().car;
+            match sop_core::play::native_car::readiness(car, world, 0.) {
+                Ok(()) => {}
+                Err(sop_core::play::native_car::Error::Unready) => {
+                    self.wait = Some("actual_source_initial_actor_support");
+                    return Ok(false);
+                }
+                Err(error) => anyhow::bail!("actual initial actor support: {error:?}"),
+            }
+            if !shared::traffic_footprint_ready(world, car) {
+                self.wait = Some("actual_source_initial_actor_support");
+                return Ok(false);
+            }
+        }
         if self.roads.missing_radius(&self.coverage,self.stock.metadata_target(self.at),380.)?.is_some() {
             self.wait = Some("actual_source_streets");
             return Ok(false);

@@ -369,7 +369,8 @@ try{
  // The complete Source constructor/scatter can need several genuine tile jobs
  // before its first accepted picture. Keep the small-profile deadline, and use
  // the existing bounded cold-readiness window for the complete Traffic cohort.
- await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:args.includes('--traffic')?120000:15000});
+ await page.waitForFunction(()=>__rust.status().frames>0||!document.querySelector('#graphics').hidden,null,{timeout:args.includes('--traffic')?120000:15000});
+ assert(await page.evaluate(()=>__rust.status().frames>0),await page.locator('#message').textContent());
  result.cold_host_wall_ms=Date.now()-started;result.prepared_wasm_memory_bytes=await page.evaluate(()=>__rust.memoryBytes());
  result.adapter=await page.evaluate(async backend=>{if(backend==='webgpu'){const a=await navigator.gpu?.requestAdapter();return a?{vendor:a.info.vendor,architecture:a.info.architecture,device:a.info.device,description:a.info.description,isFallbackAdapter:a.info.isFallbackAdapter}:null;}
   const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return null;const e=gl.getExtension('WEBGL_debug_renderer_info');const info={vendor:gl.getParameter(e?e.UNMASKED_VENDOR_WEBGL:gl.VENDOR),renderer:gl.getParameter(e?e.UNMASKED_RENDERER_WEBGL:gl.RENDERER)};gl.getExtension('WEBGL_lose_context')?.loseContext();return info;},backend);
