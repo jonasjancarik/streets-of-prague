@@ -776,7 +776,7 @@ pub(crate) fn prepare_limited(
     let built = building_stone::prepare(
         input,
         SourceIdentity {
-            key: (u64::from(key.ticket.tile.0) << 32) | u64::from(key.wall),
+            key: (u64::from(key.ticket.tile.0 as u32) << 32) | u64::from(key.wall),
             generation: key.generation,
         },
         Limits {

@@ -41,7 +41,7 @@ impl Ground for CacheGround<'_> {
         };
         if hi.0 < lo.0
             || hi.1 < lo.1
-            || (u64::from(hi.0 - lo.0) + 1) * (u64::from(hi.1 - lo.1) + 1) > 16
+            || ((i64::from(hi.0) - i64::from(lo.0)) as u64 + 1) * ((i64::from(hi.1) - i64::from(lo.1)) as u64 + 1) > 16
         {
             return false;
         }

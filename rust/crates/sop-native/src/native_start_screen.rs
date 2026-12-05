@@ -2,8 +2,9 @@
 //! The screen is the pause/clock/input owner from launch until the chosen game
 //! is live: a fresh cold startup is held unpublished, Continue converts it into
 //! the established startup restore of the Source `auto` slot, and a new game
-//! applies its Source choices before the held scene publishes. No second Game,
-//! Scene, clock or save path exists here.
+//! applies its Source choices before the held scene publishes; its Place
+//! re-aims the held cold startup (native_start_place). No second Game, Scene,
+//! clock, map or save path exists here.
 use sop_app::start::{Choice, Screen};
 
 /// Ordinary interactive launches show the start screen. Scripted correctness,
@@ -60,6 +61,9 @@ pub struct Flow {
         crate::native_character_portraits_main::Credit,
     >,
     pub portrait_quads: Vec<sop_render::portraits::Quad>,
+    /// Source Place: this launch's random street, the link, the picked spot
+    /// and the start map's state (native_start_place).
+    pub place: crate::native_start_place::State,
 }
 impl Flow {
     /// The screen owns the pause and holds the unpublished startup scene.
@@ -136,6 +140,7 @@ mod tests {
                     weather: false,
                     view: true,
                     character: true,
+                    place: false,
                 },
             },
             sop_app::start::Saved::Off,

@@ -47,6 +47,7 @@ pub mod source_material_assets;
 mod gpu_ready;
 pub mod source_post;
 pub mod source_mirror;
+pub mod source_river_mirror;
 pub mod source_streaks;
 mod shelter_chips;
 mod source_shaders;
@@ -100,6 +101,7 @@ pub mod pavement_assets;
 pub mod native_pavement;
 pub mod native_passages;
 pub mod native_landmarks;
+pub mod charles_arches;
 pub mod native_setts;
 pub mod standing_trees;
 pub mod land_use;
@@ -181,6 +183,9 @@ pub struct Renderer {
     ground_mirror: Option<source_mirror::GroundMirror>,
     /// Source "Full mirror" owner (reflected camera); targets own textures.
     source_mirror: Option<source_mirror::ReadyMirror>,
+    /// Source river model mirror owner (river camera, attachments); the
+    /// mapped water owns the sink it resolves into.
+    source_river: Option<source_river_mirror::ReadyRiver>,
     /// Source "Lights reflect" streak bank (streaks.ts, the default).
     source_streaks: Option<source_streaks::Ready>,
     shelter_chips:Option<shelter_chips::Ready>,
@@ -195,6 +200,7 @@ pub struct Renderer {
     native_pavement:Option<native_pavement::Ready>,
     native_passages:Option<native_passages::Ready>,
     native_landmarks:Option<native_landmarks::Ready>,
+    charles_arches:Option<charles_arches::Ready>,
     native_setts:Option<native_setts::Ready>,
     standing_trees:Option<standing_trees::Ready>,
     land_use:Option<land_use::Ready>,
@@ -465,6 +471,7 @@ impl Renderer {
             source_post: None,
             ground_mirror: None,
             source_mirror: None,
+            source_river: None,
             source_streaks: None,
             shelter_chips:None,
             native_stone: None,
@@ -478,6 +485,7 @@ impl Renderer {
             native_pavement:None,
             native_passages:None,
             native_landmarks:None,
+            charles_arches:None,
             native_setts:None,
             standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,chimney_smoke:None,
             native_paint: None,
@@ -1104,6 +1112,7 @@ impl Renderer {
             + self.retained_source_scene_buffer_bytes()
             + self.retained_source_post_buffer_bytes()
             + self.retained_source_mirror_buffer_bytes()
+            + self.retained_source_river_buffer_bytes()
             + self.retained_source_streak_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
@@ -1164,6 +1173,7 @@ impl Renderer {
             + self.retained_native_asphalt_texture_bytes()
             + self.retained_source_post_texture_bytes()
             + self.retained_source_mirror_texture_bytes()
+            + self.retained_source_river_texture_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_TEXTURE_BYTES)
             + if self.local_mist_ready(){sop_world::local_mist::NOISE_BYTES as u64}else{0}
             + self.retained_native_pavement_gpu_bytes()

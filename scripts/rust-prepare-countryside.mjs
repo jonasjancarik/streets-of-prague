@@ -58,10 +58,11 @@ const whole=new Whole();whole.index=index;whole.tile=(i,j)=>land.tile(i,j);
 const edgeCode=method('src/tiles.ts','TileWorld','edgeHeight');
 const Edge=new Function('dataUrl','fetchBinary','edgeGrid','blendHeights',ts.transpileModule(`class Edge { ${edgeCode} };return Edge;`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText)((area,p)=>p,async(p,gzip)=>{const b=input(p),raw=gzip?zlib.gunzipSync(b):b;return raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.length);},join.edgeGrid,join.blendHeights);
 const edge=new Edge();Object.assign(edge,{index,ref:index.iprRef??180,area:index.area,T:index.tile,country:{heights:(i,j)=>land.heights(i,j)},edgeHeights:new Map()});
-const selected=[...Array.from({length:5},(_,j)=>[4,j]),...Array.from({length:2},(_,i)=>Array.from({length:4},(_,j)=>[5+i,1+j])).flat()];
+const extra=args.filter(a=>a.startsWith('--tile=')).map(a=>{const key=a.slice(7);if(!/^-?\d+_-?\d+$/.test(key))throw Error('Canonical signed Source tile required');return key.split('_').map(Number);});
+const selected=[...new Map([...Array.from({length:5},(_,j)=>[4,j]),...Array.from({length:2},(_,i)=>Array.from({length:4},(_,j)=>[5+i,1+j])).flat(),...extra].map(t=>[t.join('_'),t])).values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
 const records=[];
 try{for(const [i,j]of selected){
- const partial=i<index.cols&&j<index.rows,original=partial?await built(i,j):null;
+ const partial=i>=0&&j>=0&&i<index.cols&&j<index.rows,original=partial?await built(i,j):null;
  const tile=partial?await whole.whole(original):await land.tile(i,j);
  const height=partial?input(`tiles/${i}_${j}.height.bin${index.gzip?'.gz':''}`):Buffer.from(await edge.edgeHeight(i,j));
  const encodedHeight=partial?height:(index.gzip?zlib.gzipSync(height,{mtime:0}):height);

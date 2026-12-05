@@ -23,7 +23,7 @@ pub struct Lining {
 #[derive(Deserialize)]
 pub struct Prepared {
     #[serde(skip)]artifact:[u8;32],
-    format:String,source_digest:String,pub tile:[u32;2],pub r#box:[f64;4],
+    format:String,source_digest:String,pub tile:[i32;2],pub r#box:[f64;4],
     index_sha256:String,pub input_hashes:BTreeMap<String,String>,
     pub ipr_triangles:usize,pub raw_passages:Vec<Path>,pub edits:Vec<Edit>,
     pub ground_samples:Vec<[f64;3]>,pub lining:Option<Lining>,

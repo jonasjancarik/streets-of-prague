@@ -1,6 +1,16 @@
 # Rust parallel implementation
 
-## Current critical path, 5 December after midnight
+## Current critical path, 5 December 01:15 CET
+
+1. Main integrates one R61 candidate: real Source menu/place starts, Fire, ordinary browser road classes, country signed support, bridge arches and river models. Run affected ownership/actual assets/shaders, then strict/default/release/Wasm once; next observable finish is native city walk/menu/new start with real support. Reuse unchanged browser Rapier/wet-night/Hus evidence.
+2. World bus_recovery owns full dynamic PMTiles/MVT/Terrarium/joins/water/places and negative/all150km/anywhere. Signed sparse2834 return is integrated. Next actual walk uses generated negative country ground, preserving the Source city RNG domain.
+3. Bridge sedan_recovery owns complete authentic31statues/cutwaters/Nepomuk and real independent main/river/sun visibility. Arches24afd and shader correction010999 are integrated; native device acceptance remains open.
+4. Browser lighting_recovery owns authentic formed Sedan/Coupe through same shared Scene/linear owner/save/renderer and explicit selected family. Van/ordinary families are integrated, jointfit/device remains open.
+5. Private Claude Opus-high UI owns genuine Source-HDR portrait draws/formats and next custom looks; post owns narrow genuine bridge-slab render provenance and river integration. Both launched01:13CET in their existing private feature trees. Main retains Git, combined builds and serialized GPU/device runs.
+
+All features/stages remain required. Bounded complete returns, proportional focused checks and batch integration apply. No worker full Cargo/link/GPU/shared output writes; no source/HEAD changes during Root builds. Configured future8 Codex agents still means4 actual current slots; private Claude workers are additional real processes, not invented Codex slots.
+
+## Previous critical path, 5 December after midnight
 
 1. Integration/Main: one R60 candidate combines native menu/Fire/portraits/Source Lights, shared browser Van and authenticated country. Fix actual combined diagnostics, build once and run affected ordinary routes. Source Rapier already passes both WebGPU and WebGL2; wet-night AO/post/mirror passes on4e5df3b1. Native whole menu/start/van/country/activities and wider qualification remain open.
 2. Bridge owner (sedan_recovery, codex/rust-charles-arches): real4-group colored/textured Charles arches, exact Source transform/range, bounded async model/GPU lifetime, Standard lighting/fog/sun and complete Main wiring. Mirror consumers use each pass's actual camera and own culling. Menu and Fire returns are integrated; no duplicate implementation.

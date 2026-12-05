@@ -222,8 +222,8 @@ impl Key {
                 json,
             } => {
                 out[0] = 6;
-                out[1] = u64::from(tile.0);
-                out[2] = u64::from(tile.1);
+                out[1] = u64::from(tile.0 as u32);
+                out[2] = u64::from(tile.1 as u32);
                 out[3] = u64::from(ordinal);
                 for (i, c) in source
                     .as_chunks::<8>()

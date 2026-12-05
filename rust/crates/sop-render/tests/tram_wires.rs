@@ -36,7 +36,7 @@ static GLOBAL: Counting = Counting;
 
 fn ticket(i: u32, generation: u64) -> Ticket {
     Ticket {
-        tile: TileId(i, 0),
+        tile: TileId(i32::try_from(i).unwrap(), 0),
         generation,
     }
 }

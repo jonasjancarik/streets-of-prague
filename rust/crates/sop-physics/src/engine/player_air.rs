@@ -378,11 +378,12 @@ impl Scene {
         }
         for i in lo[0]..=hi[0] {
             for j in lo[1]..=hi[1] {
-                if i < 0 || j < 0 || i >= i64::from(self.map.cols) || j >= i64::from(self.map.rows)
+                if i<i64::from(i32::MIN)||j<i64::from(i32::MIN)||i>i64::from(i32::MAX)||j>i64::from(i32::MAX)
                 {
                     continue;
                 }
-                let tile = sop_world::streaming::TileId(i as u32, j as u32);
+                let tile = sop_world::streaming::TileId(i as i32, j as i32);
+                if !self.map.contains_tile(tile){continue;}
                 // Known absent/outside Source tiles contain no static body. Indexed
                 // missing geometry is a demand/hold, never evidence of clear sky.
                 let centre = [

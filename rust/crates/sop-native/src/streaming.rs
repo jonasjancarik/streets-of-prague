@@ -44,7 +44,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -456,7 +456,7 @@ impl Streaming {
             cpu_bytes: cpu_budget(r2),
             // Prepaid independent post actor buffers; tile GPU budget remains
             // a tile cache envelope, not an all-renderer memory guarantee.
-            gpu_bytes: 512 * 1024 * 1024 - sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize - sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize - sop_render::spray::GPU_ALLOWANCE_BYTES as usize - sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize - sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize - sop_render::lamp_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::sun_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize-sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize,
+            gpu_bytes: 512 * 1024 * 1024 - sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize - sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize - sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize - sop_render::spray::GPU_ALLOWANCE_BYTES as usize - sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize - sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize - sop_render::lamp_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::sun_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize-sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize,
         })?;
         let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
         let map_scope=if physics {
@@ -729,7 +729,7 @@ impl Streaming {
                 if let SupportRegion::Rider(bounds)=region {
                 let lo=self.coverage.at(bounds[0]).ok_or_else(||anyhow::anyhow!("actual rider support outside map"))?;
                 let hi=self.coverage.at(bounds[1]).ok_or_else(||anyhow::anyhow!("actual rider support outside map"))?;
-                anyhow::ensure!(u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=16,"actual chosen rider support envelope");
+                anyhow::ensure!(lo.cells_through(hi).unwrap_or(u64::MAX)<=16,"actual chosen rider support envelope");
                 for i in lo.0..=hi.0{for j in lo.1..=hi.1{
                     let tile=TileId(i,j);if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});}
                 }}
@@ -1568,7 +1568,7 @@ impl Ground for Streaming {
     fn ready_region(&self,bounds:[[f64;2];2])->bool {
         if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}
         let Some(lo)=self.coverage.at(bounds[0])else{return false;};let Some(hi)=self.coverage.at(bounds[1])else{return false;};
-        if u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)>16{return false;}
+        if lo.cells_through(hi).unwrap_or(u64::MAX)>16{return false;}
         (lo.0..=hi.0).all(|i|(lo.1..=hi.1).all(|j|self.cache.playable(TileId(i,j))&&self.landmark_tile_ready(TileId(i,j))))
     }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {

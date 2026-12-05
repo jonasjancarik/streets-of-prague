@@ -79,7 +79,7 @@ impl Scene {
         }
     }
 }
-pub async fn load_scene(source: &impl AssetSource, i: u32, j: u32) -> Result<Scene> {
+pub async fn load_scene(source: &impl AssetSource, i: i32, j: i32) -> Result<Scene> {
     let index = MapIndex::fetch(source).await.context("index.json")?;
     ensure!(
         index.contains_tile(sop_world::streaming::TileId(i,j)),

@@ -101,7 +101,7 @@ mod browser {
         }
     }
     #[wasm_bindgen]
-    pub async fn inspect_tile(base: String, i: u32, j: u32) -> Result<String, JsValue> {
+    pub async fn inspect_tile(base: String, i: i32, j: i32) -> Result<String, JsValue> {
         let scene = sop_app::load_scene(&FetchAssets(base), i, j)
             .await
             .map_err(|e| JsValue::from_str(&format!("{e:#}")))?;

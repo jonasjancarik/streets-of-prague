@@ -23,7 +23,7 @@ impl State {
                         .at([b[2] + 2., b[3] + 2.])
                         .context("lamp actual upper support outside map")?;
                     ensure!(
-                        u64::from(hi.0 - lo.0 + 1) * u64::from(hi.1 - lo.1 + 1) <= 9,
+                        lo.cells_through(hi).unwrap_or(u64::MAX) <= 9,
                         "lamp actual support envelope"
                     );
                     for x in lo.0..=hi.0 {

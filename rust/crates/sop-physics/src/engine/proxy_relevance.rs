@@ -126,15 +126,14 @@ impl Scene {
         if hi[0] - lo[0] > 2 || hi[1] - lo[1] > 2 {
             return Err(Error::Limit);
         }
-        if lo.into_iter().any(|n| n < 0)
-            || hi[0] >= i64::from(self.map.cols)
-            || hi[1] >= i64::from(self.map.rows)
+        if lo.into_iter().chain(hi).any(|n|n<i64::from(i32::MIN)||n>i64::from(i32::MAX))
         {
             return Err(Error::Outside(bounds[0]));
         }
         for i in lo[0]..=hi[0] {
             for j in lo[1]..=hi[1] {
-                let tile = sop_world::streaming::TileId(i as u32, j as u32);
+                let tile = sop_world::streaming::TileId(i as i32, j as i32);
+                if !self.map.contains_tile(tile){return Err(Error::Outside(bounds[0]));}
                 let centre = [
                     (i as f64 + 0.5) * self.map.tile - self.map.origin[0],
                     (j as f64 + 0.5) * self.map.tile - self.map.origin[1],

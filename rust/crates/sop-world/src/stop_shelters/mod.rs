@@ -29,8 +29,8 @@ pub const MAX_PANES: usize = crate::native_benches::MAX_INSTANCES;
 const MAX_WORK: u64 = 100_000_000;
 #[derive(Deserialize)]
 struct Raw {
-    i: u32,
-    j: u32,
+    i: i32,
+    j: i32,
     r#box: [f64; 4],
     #[serde(default)]
     buildings: Vec<source::Building>,

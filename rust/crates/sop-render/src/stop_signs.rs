@@ -12,7 +12,7 @@ use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
 mod mips;
 mod residency;
-mod shader;
+pub(crate) mod shader;
 pub use residency::ResidencyStatus;
 pub use shader::shader;
 pub const MAX_VISIBLE: usize = sop_world::models::stop_bank::LABEL_SLOTS;

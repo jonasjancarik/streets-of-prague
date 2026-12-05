@@ -615,7 +615,7 @@ pub(crate) mod tests {
         let mut around=NearbyTiles::new(16).unwrap();coverage.around([from.x,from.y],200.,&mut around).unwrap();
         for &(_,tile) in around.entries(){if nav.tiles.contains_key(&tile){continue}let bytes=std::fs::read(root.join(format!("tiles/{}_{}.json",tile.0,tile.1))).unwrap();let input=Input::prepare_metadata_bounded(&index,tile,&bytes,&||false,metadata::WORKER_BYTES).unwrap();let fingerprint=metadata::fingerprint(&input).unwrap();let batches=nav.add_input(input).unwrap();nav.tiles.insert(tile,TileReceipt{batches,fingerprint,index:index.clone(),worlds:0,metadata:true});}
         // Existing real retained consumers plus ONE actual metadata worker.
-        let other=index.tiles.iter().map(|t|TileId(t[0],t[1])).find(|t|!nav.tiles.contains_key(t)).unwrap();nav.reconcile_metadata(index,1,&[id,other]).unwrap();
+        let other=index.tiles.iter().map(|t|TileId(i32::try_from(t[0]).unwrap(),i32::try_from(t[1]).unwrap())).find(|t|!nav.tiles.contains_key(t)).unwrap();nav.reconcile_metadata(index,1,&[id,other]).unwrap();
         let work=nav.next_metadata_work().unwrap().unwrap();
         let existing=nav.budget.reserve_memory(nav.budget.limits().bytes-nav.budget.usage().bytes-34*1024*1024).unwrap();
         let extra=nav.budget.reserve_memory(32*1024*1024).unwrap();
@@ -817,7 +817,7 @@ pub(crate) mod tests {
     }
     fn demand(i: u32) -> Demand {
         Demand {
-            tile: TileId(i, 0),
+            tile: TileId(i32::try_from(i).unwrap(), 0),
             priority: i as u64,
             required: true,
         }

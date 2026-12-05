@@ -3,9 +3,13 @@
 //! before its first scene publishes. It holds no storage, clock, world or save
 //! authority: the host reports the saved-game card, applies the returned
 //! [`Choice`] through its own owners and tells the screen when play begins.
-//! Source rows a host cannot apply (map/random place, graphics, or a character
-//! it cannot dress) stay visible with an explicit gate, never an editable
-//! control without effect. Character opens the Source picker (crate::character).
+//! Source rows a host cannot apply (a place it cannot move its start to,
+//! graphics, or a character it cannot dress) stay visible with an explicit
+//! gate, never an editable control without effect. Character opens the Source
+//! picker (crate::character); Place offers the link, a random street (place.rs)
+//! and the host's map pick (Source startmap.ts pickStart).
+#[path = "start/place.rs"]
+pub mod place;
 use crate::{
     character::{self, Character, Picker},
     persistence::preferences::{Lang, SourceView},
@@ -112,15 +116,32 @@ pub fn season_start_day(name: Season, today: f64) -> f64 {
     }
 }
 
-/// Where a new game begins. Source also offers a random street and a map pick;
-/// a host without those keeps the row as a gate on its real start.
+/// Where a new game begins (Source startscreen.ts PlaceChoice). A host that
+/// cannot move its start keeps the row as a gate on Link or Default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Place {
     /// Source "Location from link" (native `--at`).
     Link,
+    /// Source "Random street": this launch's draw from main.ts STARTS.
+    Random,
+    /// Source "Pick on the map": the spot the host's map returned (its name
+    /// is the chip's label, Screen::spot).
+    Map,
     /// The host's own fixed start; no random street or map pick is claimed.
     Default,
+}
+/// Source Place chip presses the host applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceAction {
+    /// The link's location again (the spot is forgotten, as in Source).
+    Link,
+    /// This launch's random street again (the spot is forgotten).
+    Random,
+    /// Open the map over the screen; the place changes only when the host
+    /// reports a picked spot (Screen::set_spot).
+    OpenMap,
 }
 /// Host-formatted card for the saved game (Source save.ts describe), per language.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -164,6 +185,9 @@ pub struct Supports {
     /// The host persists the Source `character` pick and dresses its player
     /// in the chosen body before the game begins.
     pub character: bool,
+    /// The host moves its held, unpublished start to a random street or a
+    /// picked spot (on actual indexed ground) before the game begins.
+    pub place: bool,
 }
 /// Fixed inputs at the moment the screen opens (Source StartOptions).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,6 +215,8 @@ pub struct Choice {
     pub weather: Kind,
     pub view: SourceView,
     pub sound: bool,
+    /// Where the new game begins (a saved game keeps its own place).
+    pub place: Place,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -210,6 +236,8 @@ pub enum Action {
     /// Source `character.pick(c)`: the host stores it (saveCharacter) and
     /// dresses its player at once, as main.ts pickCharacter does.
     Character(Character),
+    /// Source Place chip: the host moves its held start or opens its map.
+    Place(PlaceAction),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DisplayKey {
@@ -231,6 +259,10 @@ pub struct Screen {
     day: f64,
     use_today: bool,
     place: Place,
+    /// Source `opts.linkedStart`: the Link chip exists.
+    linked: bool,
+    /// Source `spot.name`: the picked spot, the Map chip's label.
+    spot: Option<String>,
     time: Time,
     weather: Kind,
     view: SourceView,
@@ -258,6 +290,8 @@ impl Default for Screen {
             day: 1.,
             use_today: true,
             place: Place::Default,
+            linked: false,
+            spot: None,
             time: Time::Now,
             weather: Kind::Clear,
             view: SourceView::Third,
@@ -270,6 +304,7 @@ impl Default for Screen {
                 weather: false,
                 view: false,
                 character: false,
+                place: false,
             },
             state: 0,
             cache: None,
@@ -288,7 +323,14 @@ impl Screen {
             saved,
             now: o.now,
             day: o.today,
-            place: o.place,
+            // Source: the link when there is one, else a random street. A
+            // host that cannot move its start keeps its own (a gate).
+            place: match (o.place, o.supports.place) {
+                (Place::Link, _) => Place::Link,
+                (_, true) => Place::Random,
+                (_, false) => Place::Default,
+            },
+            linked: o.place == Place::Link,
             view: match o.view {
                 SourceView::Vr => SourceView::Third,
                 v => v,
@@ -332,6 +374,48 @@ impl Screen {
     }
     pub fn picker_open(&self) -> bool {
         self.picker.is_open()
+    }
+    /// The Place row's pick (Source `place`).
+    pub fn place(&self) -> Place {
+        self.place
+    }
+    /// Source `spot.name` while a picked spot exists.
+    pub fn spot(&self) -> Option<&str> {
+        self.spot.as_deref()
+    }
+    /// Source pickStart resolved with a spot: it is the place now, named.
+    /// Ignored once the button was pressed or when the host has no places.
+    pub fn set_spot(&mut self, name: &str) {
+        if !self.open || self.phase != Phase::Choosing || !self.supports.place {
+            return;
+        }
+        self.place = Place::Map;
+        self.spot = Some(name.to_owned());
+        self.touch();
+    }
+    /// The host found it cannot move its start after all (no map bounds):
+    /// the row becomes the gate on the start it really has.
+    pub fn withdraw_place(&mut self) {
+        if !self.supports.place {
+            return;
+        }
+        self.supports.place = false;
+        self.place = if self.linked {
+            Place::Link
+        } else {
+            Place::Default
+        };
+        self.spot = None;
+        self.touch();
+    }
+    /// Source Place chips, in order: the link (when there is one), Random
+    /// street, then Pick on the map (labelled with the spot once picked).
+    fn place_chips(&self) -> ([Place; 3], usize) {
+        if self.linked {
+            ([Place::Link, Place::Random, Place::Map], 3)
+        } else {
+            ([Place::Random, Place::Map, Place::Map], 2)
+        }
     }
     /// Source pickCharacter's dialog while it is over the screen, for hosts
     /// that draw its pictures.
@@ -419,7 +503,8 @@ impl Screen {
             Item::Weather => self.supports.weather,
             Item::View => self.supports.view,
             Item::Character => self.supports.character,
-            Item::Place | Item::Graphics => false,
+            Item::Place => self.supports.place,
+            Item::Graphics => false,
         }
     }
     /// One key. `today` is Prague's day of the year now (Source pragueToday()).
@@ -465,6 +550,31 @@ impl Screen {
         }
         match item {
             Item::Go if step == 0 => return Action::Start(self.press(today)),
+            // Source: pressing the map chip opens the map; Enter on the row
+            // does the same (the chip most worth a press). Arrows walk the
+            // chips; Link and Random apply at once and forget the spot.
+            Item::Place => {
+                let (chips, n) = self.place_chips();
+                let at = chips[..n].iter().position(|p| *p == self.place);
+                let next = match step {
+                    0 => Place::Map,
+                    _ => chips[cycle(at, step, n)],
+                };
+                if next == Place::Map {
+                    return Action::Place(PlaceAction::OpenMap);
+                }
+                if next == self.place {
+                    return Action::Consumed;
+                }
+                self.place = next;
+                self.spot = None;
+                self.touch();
+                return Action::Place(if next == Place::Link {
+                    PlaceAction::Link
+                } else {
+                    PlaceAction::Random
+                });
+            }
             Item::Fresh if step == 0 => {
                 // Source "New game": the choices come back, the button stays put.
                 self.resuming = false;
@@ -539,6 +649,7 @@ impl Screen {
             weather: self.weather,
             view: self.view,
             sound: self.sound,
+            place: self.place,
         }
     }
     fn go_label(&self) -> &'static str {
@@ -557,10 +668,13 @@ impl Screen {
             Item::Fresh => ("", Value::Text("New game")),
             Item::Place => (
                 "Place",
-                Value::Text(match self.place {
-                    Place::Link => "Location from link",
-                    Place::Default => "Default start",
-                }),
+                match self.place {
+                    Place::Link => Value::Text("Location from link"),
+                    Place::Random => Value::Text("Random street"),
+                    Place::Map if self.spot.is_some() => Value::Spot,
+                    Place::Map => Value::Text("Pick on the map"),
+                    Place::Default => Value::Text("Default start"),
+                },
             ),
             Item::Season => ("Season", Value::Text(season_label(season_of_day(self.day)))),
             Item::Time => (
@@ -632,7 +746,10 @@ impl Screen {
         let item = self.selected();
         match item {
             Item::Go if !self.can_go() => "GAME IS STILL GETTING READY",
-            Item::Place => "RANDOM STREET AND MAP PICK ARE NOT AVAILABLE YET",
+            Item::Place if !self.editable(item) => {
+                "RANDOM STREET AND MAP PICK ARE NOT AVAILABLE YET"
+            }
+            Item::Place => "ENTER PICK ON THE MAP",
             Item::Season
             | Item::Time
             | Item::Weather
@@ -667,7 +784,8 @@ impl Screen {
         if self.phase != Phase::Starting {
             return None;
         }
-        let place = t(self.cell(Item::Place).1.text(self.now).0).to_owned();
+        let (a, b) = self.value_text(self.cell(Item::Place).1);
+        let place = format!("{}{b}", t(a));
         let mut info = String::new();
         for (i, item) in [Item::Season, Item::Time, Item::Weather]
             .into_iter()
@@ -676,15 +794,22 @@ impl Screen {
             if i > 0 {
                 info.push_str(" · ");
             }
-            let (a, b) = self.cell(item).1.text(self.now);
+            let (a, b) = self.value_text(self.cell(item).1);
             let _ = write!(info, "{}{}", t(a), b);
         }
         Some([t("New game").into(), place, info])
     }
+    /// English key and formatted suffix; a picked spot is its own name.
+    fn value_text(&self, value: Value) -> (&'static str, String) {
+        match value {
+            Value::Spot => ("", self.spot.clone().unwrap_or_default()),
+            v => v.text(self.now),
+        }
+    }
     /// Localized label and value of one item, Source strings exactly.
     fn shown(&self, item: Item) -> (&'static str, String) {
         let (label, value) = self.cell(item);
-        let (a, b) = value.text(self.now);
+        let (a, b) = self.value_text(value);
         let label = if label.is_empty() {
             ""
         } else {
@@ -805,8 +930,51 @@ impl Screen {
             load: t(self.load(ready)),
             message: t(self.message()),
             picker: self.picker.is_open().then(|| self.picker.view(self.lang)),
+            place: self.place_view(),
         }
     }
+    /// Source Place chips (labels in the screen's language), for widget hosts.
+    fn place_view(&self) -> PlaceView {
+        let (chips, n) = if self.supports.place {
+            self.place_chips()
+        } else {
+            ([self.place; 3], 1)
+        };
+        PlaceView {
+            place: self.place,
+            spot: self.spot.clone(),
+            editable: self.supports.place,
+            chips: chips[..n]
+                .iter()
+                .map(|&p| ChipView {
+                    place: p,
+                    label: match p {
+                        Place::Map => self
+                            .spot
+                            .clone()
+                            .unwrap_or_else(|| text(self.lang, "Pick on the map").into()),
+                        Place::Link => text(self.lang, "Location from link").into(),
+                        Place::Random => text(self.lang, "Random street").into(),
+                        Place::Default => text(self.lang, "Default start").into(),
+                    },
+                    pressed: p == self.place,
+                })
+                .collect(),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ChipView {
+    pub place: Place,
+    pub label: String,
+    pub pressed: bool,
+}
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct PlaceView {
+    pub place: Place,
+    pub spot: Option<String>,
+    pub editable: bool,
+    pub chips: Vec<ChipView>,
 }
 #[derive(Clone, Copy, Debug)]
 enum Value {
@@ -814,12 +982,15 @@ enum Value {
     /// Source "Now {time}".
     Now,
     Weather(Kind),
+    /// Source `spot.name` (Screen::value_text).
+    Spot,
 }
 impl Value {
     /// English key to translate, then an already formatted suffix.
     fn text(self, now: [u8; 2]) -> (&'static str, String) {
         match self {
             Self::Text(s) => (s, String::new()),
+            Self::Spot => ("", String::new()),
             Self::Now => ("Now", format!(" {:02}:{:02}", now[0], now[1])),
             Self::Weather(k) => (
                 weather_label(k),
@@ -854,6 +1025,8 @@ pub struct Items {
     pub message: &'static str,
     /// Source pickCharacter's dialog, while open.
     pub picker: Option<character::PickerView>,
+    /// Source Place chips and the picked spot.
+    pub place: PlaceView,
 }
 fn cycle(at: Option<usize>, step: i8, len: usize) -> usize {
     match (at, step) {
@@ -914,10 +1087,30 @@ fn wrap(s: &str, width: usize) -> (&str, &str) {
 }
 /// Source cs.ts strings for Source labels; native status/hints beside them.
 pub fn text(lang: Lang, en: &'static str) -> &'static str {
-    if lang == Lang::En {
+    if lang == Lang::En || en.is_empty() {
         return en;
     }
     match en {
+        // Source startscreen.ts/startmap.ts Place strings, as cs.ts has them.
+        "Random street" => "Náhodná ulice",
+        "Pick on the map" => "Vybrat na mapě",
+        "Where do you want to start?" => "Kde chcete začít?",
+        "Close the map" => "Zavřít mapu",
+        "Start here" => "Začít tady",
+        "Tap a street anywhere in Prague." => "Ťukněte na kteroukoli ulici v Praze.",
+        "The game is set in Prague. Pick a spot inside the red line." => {
+            "Hra se odehrává v Praze. Vyberte místo uvnitř červené čáry."
+        }
+        "A spot in Prague" => "Místo v Praze",
+        "Loading the map…" => "Načítání mapy…",
+        // Native map hints (the satnav map's existing wording where it has one).
+        "ENTER PICK ON THE MAP" => "ENTER VYBRAT NA MAPĚ",
+        "Loading streets…" => "Načítání ulic…",
+        "ENTER START HERE - ESC CLOSE THE MAP" => "ENTER ZAČÍT TADY - ESC ZAVŘÍT MAPU",
+        "ENTER PICK THE MIDDLE - ESC CLOSE THE MAP" => "ENTER VYBRAT STŘED - ESC ZAVŘÍT MAPU",
+        "ARROWS PAN  +/- OR WHEEL ZOOM" => "ŠIPKY POSUN  +/- NEBO KOLEČKO PŘIBLÍŽENÍ",
+        "DPAD/LS PAN  LB/RB ZOOM" => "DPAD/LS POSUN  LB/RB PŘIBLÍŽENÍ",
+        "THE MAP CANNOT OPEN YET" => "Mapa se zatím nemůže otevřít",
         // Source startscreen.ts labels, exactly as cs.ts translates them.
         "Continue" => "Pokračovat",
         "Start game" => "Začít hru",

@@ -16,6 +16,7 @@ import {projection,checkSeed} from './rust-courier-smoke.mjs';
 import {routeSummary} from './rust-courier-route.mjs';
 import {observeBoats,selfTest,BOAT_START} from './rust-boat-check.mjs';
 import {checkStock,sourceRestoreData} from './rust-ferry-check.mjs';
+import {riverPicture} from './rust-post-check.mjs';
 const heldBody=car=>{const {door,...body}=car;return body;};
 const root=resolve(import.meta.dirname,'..'),hash=b=>createHash('sha256').update(b).digest('hex');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -69,7 +70,7 @@ export async function main(argv){
   async function retire(){const a=child;await call({op:'shutdown'});const until=Date.now()+20000;while(!a.exited&&Date.now()<until)await sleep(30);assert(a.exited,'ordinary quit/final-save timeout');assert.equal((await a.done).code,0,a.log);assert(!a.timeout&&!/panicked|uncaptured GPU error/i.test(a.log));clearTimeout(a.timer);a.cleanup={exited:true,exit:a.exit};child=null;}
   async function shot(label,view,{yaw=0,pitch=0,run=false}={}){await call({op:'view',view});await call({op:'orbit',yaw,pitch});await step({handbrake:last.game.driving,run},24);
     const s=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));valid(s);assert.deepEqual(draw.game,s.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);
-    assert.equal(draw.boat?.rider,s.boat.rider);assert.deepEqual(draw.boat.boats,s.boat.boats,'capture changed actual boat clock poses');assert(draw.boat.render);captures.push({label,view,camera:s.camera,draw:draw.capture_draw});mark(label,s);return s;}
+    assert.equal(draw.boat?.rider,s.boat.rider);assert.deepEqual(draw.boat.boats,s.boat.boats,'capture changed actual boat clock poses');assert(draw.boat.render);const river=riverPicture(draw,label);captures.push({label,view,camera:s.camera,draw:draw.capture_draw,river});mark(label,s);return s;}
 
   function record(list,prefix,reply){assert(list.length<256);const raw=JSON.stringify(reply);assert(Buffer.byteLength(raw)<=2*1024*1024);const file=`${prefix}-${list.length}.json`;writeFileSync(join(out,file),raw,{flag:'wx'});const r={file,bytes:Buffer.byteLength(raw),sha256:hash(raw),...routeSummary(reply)};list.push(r);return r;}
   async function recover(s){const state=s=>({clock:s.progress.clock,money:s.progress.money,car:heldBody(s.game.car),walker:s.game.walker,ride:s.boat.rider,boats:s.boat.boats,rng:s.boat.rng});const held=structuredClone(state(s));s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused);const check=s=>assert.deepEqual(state(s),held,'pause/recovery changed actual boat/deck/Clock/Wallet');s=await step({},120);check(s);const generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await ready('boat-paused-device-recreated',generation);assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');check(s);await shot('boat-paused-recovered','overhead');check(last);s=await call({op:'pause_menu',action:'close'});mark('boat-pause-gpu-same-owner',s);return s;}
@@ -86,7 +87,9 @@ export async function main(argv){
   }
   try{await lease.take();deadline=Date.now()+600000;let s=await start(seedSlot,'genuine-cold-foot');assert.equal(s.progress.clock,seed.clock);assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003);
     evidence=await observeBoats({call,step,mark,shot,pauseResume:recover,saveMidRide:async money=>{assert(!saved);saved=await save(money);},recordWalkRoute:r=>record(walks,'walk',r),kinds:swanOnly?['swan']:['pedal','swan']});
-    assert(saved);await menuLoad();await shot('boat-source-menu-third','third');await retire();s=await fresh(await start(saved.slot,'boat-fresh-source-resume'));await shot('boat-fresh-eye','eye');await shot('boat-fresh-top','overhead');await retire();passed=true;
+    assert(saved);await menuLoad();await shot('boat-source-menu-third','third');await retire();s=await fresh(await start(saved.slot,'boat-fresh-source-resume'));await shot('boat-fresh-eye','eye');await shot('boat-fresh-top','overhead');await retire();
+    // Source renderRiverMirror: the hulls meet their reflections on the river (default 'lights').
+    assert(captures.some(c=>c.river.passes===1&&c.river.boats>0),'no street picture on the river reflected a boat hull');passed=true;
   }catch(e){error=e;}finally{try{
     for(const a of runs)clearTimeout(a.timer);if(child&&!child.exited){if(child.confirmed)try{await send({op:'shutdown'},child.port);}catch{}await Promise.race([child.done,sleep(3000)]);if(!child.exited){child.process.kill();await Promise.race([child.done,sleep(3000)]);}}
     for(const a of runs)if(a.exited)a.cleanup??={exited:true,exit:a.exit??null};

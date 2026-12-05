@@ -33,15 +33,16 @@ impl Coverage {
                 .is_some_and(|n| (1..=16).contains(&n)),
             "Source chosen support envelope"
         );
+        let coverage=self.country.as_ref().map_or([-self.origin[0],-self.origin[1],self.size[0]-self.origin[0],self.size[1]-self.origin[1]],|c|c.bounds());
         let intersects = (0..2).all(|a| {
-            bounds[1][a] >= -self.origin[a] && bounds[0][a] < self.size[a] - self.origin[a]
+            bounds[1][a] >= coverage[a] && bounds[0][a] < coverage[a+2]
         });
         Ok((lo[0]..=hi[0]).flat_map(move |i| {
             (lo[1]..=hi[1]).filter_map(move |j| {
                 if !intersects {
                     return None;
                 }
-                let id = TileId(u32::try_from(i).ok()?, u32::try_from(j).ok()?);
+                let id = TileId(i32::try_from(i).ok()?, i32::try_from(j).ok()?);
                 self.available.contains(&id).then_some(id)
             })
         }))
