@@ -11,6 +11,7 @@ import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 import {pointer} from './rust-ui-pointer-check.mjs';
+import {fixedStepper} from './rust-fixed-steps.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const option=name=>process.argv.slice(2).find(v=>v.startsWith(`--${name}=`))?.slice(name.length+3);
@@ -48,10 +49,11 @@ function valid(s){
 }
 function mark(label,s=last){assert(trace.length<40);trace.push({label,frame:s.frames,walker:s.game.walker,support:s.game.walker_support,
   terrain:s.terrain,ground:s.ground,level:s.level,camera:s.camera,eye:s.eye_camera,stairs:s.stairs??null});}
-async function step(input={}){return valid(await call({op:'step',dt:1/60,input}));}
+const fixed=fixedStepper({call,validate:valid,fast:true});
+async function step(input={},count=1){return fixed.step(input,count);}
 async function shot(name,view,pitch=0,yaw=0){
   await call({op:'view',view});await call({op:'orbit',yaw,pitch});
-  for(let i=0;i<30;i++)await step();
+  await step({},30);
   await call({op:'capture',path:join(out,`${name}.png`)});
   const m=JSON.parse(readFileSync(join(out,`${name}.json`)));
   assert(m.capture_draw.world_draws>0,'captured scene omitted the world');
