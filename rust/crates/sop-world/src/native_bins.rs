@@ -166,8 +166,8 @@ impl Catalogue {
 }
 #[derive(Deserialize)]
 struct RawTile {
-    i: u32,
-    j: u32,
+    i: i32,
+    j: i32,
     r#box: [f64; 4],
     #[serde(default)]
     buildings: Vec<Building>,

@@ -178,16 +178,21 @@ impl MapIndex {
         if let Some(country)=source.countryside(){country.check_index(&raw,&index)?;index.countryside=Some(country);}
         Ok(index)
     }
-    pub fn contains_tile(&self,id:streaming::TileId)->bool{self.tiles.iter().any(|t|t[0]==id.0&&t[1]==id.1)||self.countryside.as_ref().is_some_and(|c|c.tile(id).is_some())}
+    pub fn contains_tile(&self,id:streaming::TileId)->bool{self.tiles.iter().any(|t|i64::from(t[0])==i64::from(id.0)&&i64::from(t[1])==i64::from(id.1))||self.countryside.as_ref().is_some_and(|c|c.tile(id).is_some())}
     pub fn tile_ids(&self)->impl Iterator<Item=streaming::TileId>+'_ {
-        self.tiles.iter().map(|t|streaming::TileId(t[0],t[1])).chain(self.countryside.iter().flat_map(|c|c.recipe().records.iter()).filter(|t|!t.partial).map(|t|streaming::TileId(t.tile[0],t.tile[1])))
+        self.tiles.iter().map(|t|streaming::TileId(t[0] as i32,t[1] as i32)).chain(self.countryside.iter().flat_map(|c|c.recipe().records.iter()).filter(|t|!t.partial).map(|t|streaming::TileId(t.tile[0],t.tile[1])))
     }
     pub fn effective_grid(&self)->[u32;2]{
-        self.countryside.iter().flat_map(|c|c.recipe().records.iter()).fold([self.cols,self.rows],|[x,y],t|[x.max(t.tile[0]+1),y.max(t.tile[1]+1)])
+        self.countryside.iter().flat_map(|c|c.recipe().records.iter()).fold([self.cols,self.rows],|[x,y],t|[x.max((i64::from(t.tile[0])+1).max(0) as u32),y.max((i64::from(t.tile[1])+1).max(0) as u32)])
+    }
+    pub fn grid_limits(&self)->[[i32;2];2]{
+        let mut lo=[0,0];let mut hi=[self.cols.saturating_sub(1)as i32,self.rows.saturating_sub(1)as i32];
+        for t in self.countryside.iter().flat_map(|c|c.recipe().records.iter()){for a in 0..2{lo[a]=lo[a].min(t.tile[a]);hi[a]=hi[a].max(t.tile[a]);}}
+        [lo,hi]
     }
     pub fn tile_bounds(&self,id:streaming::TileId)->Option<[f64;4]>{
         if let Some(t)=self.countryside.as_ref().and_then(|c|c.tile(id)){return Some(t.r#box);}
-        if id.0>=self.cols||id.1>=self.rows{return None;}
+        if id.0<0||id.1<0||i64::from(id.0)>=i64::from(self.cols)||i64::from(id.1)>=i64::from(self.rows){return None;}
         let x=f64::from(id.0)*self.tile-self.origin[0];let y=f64::from(id.1)*self.tile-self.origin[1];
         Some([x,y,(x+self.tile).min(self.size[0]-self.origin[0]),(y+self.tile).min(self.size[1]-self.origin[1])])
     }
@@ -291,8 +296,8 @@ pub struct TileMetadata {
     pub bridge_tracks:Option<Vec<static_tram::DeckRail>>,
     #[serde(default)]
     pub station:Option<static_tram::StationDeckTracks>,
-    pub i: u32,
-    pub j: u32,
+    pub i: i32,
+    pub j: i32,
     pub r#box: [f64; 4],
     pub ipr: Option<IprCounts>,
     #[serde(default)]
@@ -325,7 +330,7 @@ pub struct TileMetadata {
     pub weirs: Vec<Vec<[f64; 2]>>,
 }
 impl TileMetadata {
-    pub fn decode(bytes: &[u8], index: &MapIndex, i: u32, j: u32) -> Result<Self> {
+    pub fn decode(bytes: &[u8], index: &MapIndex, i: i32, j: i32) -> Result<Self> {
         let t: Self = serde_json::from_slice(&unpack(bytes)?).context("invalid tile JSON")?;
         ensure!(
             t.i == i && t.j == j,

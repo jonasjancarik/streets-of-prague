@@ -233,15 +233,15 @@ impl Streaming {
         let mut lo = [0; 2];
         let mut hi = [0; 2];
         for a in 0..2 {
-            let end = (i.size[a] / i.tile).ceil() as u32 - 1;
+            let limits = i.grid_limits();
             lo[a] = ((bounds[0][a] + i.origin[a]) / i.tile)
                 .floor()
-                .clamp(0., f64::from(end)) as u32;
+                .clamp(f64::from(limits[0][a]), f64::from(limits[1][a])) as i32;
             hi[a] = ((bounds[1][a] + i.origin[a]) / i.tile)
                 .floor()
-                .clamp(0., f64::from(end)) as u32;
+                .clamp(f64::from(limits[0][a]), f64::from(limits[1][a])) as i32;
         }
-        if u64::from(hi[0] - lo[0] + 1) * u64::from(hi[1] - lo[1] + 1) > 64 {
+        if !TileId(lo[0],lo[1]).cells_through(TileId(hi[0],hi[1])).is_some_and(|n|n<=64) {
             return;
         }
         for x in lo[0]..=hi[0] {

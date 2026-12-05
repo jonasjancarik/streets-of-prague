@@ -38,15 +38,15 @@ pub struct Input {
 }
 /// Actual Source board identity, disjoint from car/bin scalar cooldown keys.
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
-pub struct BoardKey {pub epoch:u32,pub tile:[u32;2],pub wall:u32,pub bay:u32,pub digest:[u8;32]}
+pub struct BoardKey {pub epoch:u32,pub tile:[i32;2],pub wall:u32,pub bay:u32,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct LampKey {pub epoch:u32,pub recipe:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
-pub struct PoleKey {pub epoch:u32,pub tile:[u32;2],pub ordinal:u32,pub digest:[u8;32]}
+pub struct PoleKey {pub epoch:u32,pub tile:[i32;2],pub ordinal:u32,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
-pub struct TreeKey {pub epoch:u32,pub tile:[u32;2],pub ordinal:usize,pub digest:[u8;32]}
+pub struct TreeKey {pub epoch:u32,pub tile:[i32;2],pub ordinal:usize,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
-pub struct ShelterKey{pub epoch:u32,pub tile:[u32;2],pub row:u32,pub digest:[u8;32]}
+pub struct ShelterKey{pub epoch:u32,pub tile:[i32;2],pub row:u32,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) enum SourceKey {Board(BoardKey),Tree(TreeKey),Pole(PoleKey),Lamp(LampKey),Shelter(ShelterKey)}
 #[derive(Clone,Copy,Debug)]

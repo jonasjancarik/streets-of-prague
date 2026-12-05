@@ -41,7 +41,7 @@ unsafe impl GlobalAlloc for Count {
 static COUNT: Count = Count;
 fn map(cols: u32, rows: u32, hole: Option<TileId>) -> Coverage {
     let tiles: Vec<_> = (0..cols)
-        .flat_map(|i| (0..rows).map(move |j| TileId(i, j)))
+        .flat_map(|i| (0..rows).map(move |j| TileId(i32::try_from(i).unwrap(), i32::try_from(j).unwrap())))
         .filter(|t| Some(*t) != hole)
         .map(|t| vec![t.0, t.1, 0])
         .collect();

@@ -72,7 +72,7 @@ fn ready_region(world:&GroundView<'_>,bounds:[[f64;2];2])->bool{
         GroundView::Stream(s)=>{
             let Some(lo)=s.coverage.at(bounds[0])else{return false;};
             let Some(hi)=s.coverage.at(bounds[1])else{return false;};
-            if u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)>16{return false;}
+            if lo.cells_through(hi).unwrap_or(u64::MAX)>16{return false;}
             let index=s.index();
             for x in lo.0..=hi.0{for y in lo.1..=hi.1{
                 let point=[f64::from(x)*index.tile-index.origin[0]+0.01,

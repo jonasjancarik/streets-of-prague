@@ -10,7 +10,7 @@ fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().
 pub(super) fn actual_source_helipad_cast_query_readback_and_car_effect_share_one_scene(){
     let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");let files=Files(root.join("data/praha_now"));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());let pad=air::pads::PADS[0];assert_eq!(pad.name,"Zítkovy sady");let point=index.projection().unwrap().to_local(pad.longitude,pad.latitude).unwrap();
-    let id=TileId(((point[0]+index.origin[0])/index.tile).floor()as u32,((point[1]+index.origin[1])/index.tile).floor()as u32);assert_eq!(id,TileId(54,57));
+    let id=TileId(((point[0]+index.origin[0])/index.tile).floor()as i32,((point[1]+index.origin[1])/index.tile).floor()as i32);assert_eq!(id,TileId(54,57));
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());let tile=ready(TileBytes::fetch(&files,&index,id)).unwrap().build_r1(index.clone(),Some(context),None,||false).unwrap();assert!(tile.world.ready(point[0],point[1]));
     let source=tile.physics.as_ref().unwrap().as_ref().unwrap();let cooked=Cooked::prepare(source,CookLimits::default(),||false).unwrap();
     let bytes=std::fs::read(root.join("helicopters.glb")).unwrap();let model=Arc::new(sop_world::models::police_air::PreparedPoliceAir::prepare(&bytes).unwrap());let body=Arc::new(model.body_source(&bytes).unwrap());assert_eq!(body.points().len(),7718);

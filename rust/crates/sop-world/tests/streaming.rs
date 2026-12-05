@@ -8,7 +8,7 @@ use std::{path::PathBuf, sync::Arc};
 
 fn demand(i: u32, required: bool) -> Demand {
     Demand {
-        tile: TileId(i, 0),
+        tile: TileId(i32::try_from(i).unwrap(), 0),
         priority: i as u64,
         required,
     }

@@ -42,8 +42,8 @@ pub struct Passage {
 }
 #[derive(Debug, Deserialize)]
 pub struct Inputs {
-    i: u32,
-    j: u32,
+    i: i32,
+    j: i32,
     r#box: [f64; 4],
     /// None means source fallback to areas.parking; Some(empty) disables it.
     pub lots: Option<Vec<Lot>>,

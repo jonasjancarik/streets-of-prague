@@ -92,7 +92,7 @@ impl App {
     pub(super) fn standing_tree_status(&self) -> serde_json::Value {
         #[derive(Clone, Copy, serde::Serialize)]
         struct Sample {
-            tile: [u32; 2],
+            tile: [i32; 2],
             ordinal: usize,
             root: [f32; 3],
             ground: f32,

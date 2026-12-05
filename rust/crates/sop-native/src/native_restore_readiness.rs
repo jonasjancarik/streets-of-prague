@@ -40,7 +40,7 @@ mod tests {
         cache
             .reconcile((0..3).map(|i| Demand {
                 tile: TileId(i, 0),
-                priority: u64::from(i),
+                priority: u64::try_from(i).unwrap(),
                 required: i == 0,
             }))
             .unwrap();
