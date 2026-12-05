@@ -51,5 +51,13 @@ export async function observeTraffic(page,out,record){
  await page.evaluate(raw=>__rust.importSource(raw),raw);
  await page.evaluate(()=>__rust.resume());await page.waitForFunction(()=>__rust.status().streaming?.traffic?.runtime.initial_complete,null,{timeout:120000});
  s=record('traffic-source-menu-fresh-namespace',await page.evaluate(()=>__rust.step(1)));assert(s.game.driving&&s.streaming.physics.owned.live);assert(s.streaming.physics.epoch>epoch);assert.equal(s.game.car.damage,saved.car.damage);assert.equal(city(s).wanted.heat,saved.heat);
- return {logical_traffic:count,same_ID_motion:true,actual_E_driver_cancel_return:true,Source_capture_restore:true,owned_cycle_E_restore:'required immediate follow-on',full_browser_parity:false};
+ const loadedType=saved.car.type;
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>globalThis.__rust,null,{timeout:120000});await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
+ const fresh=record('traffic-fresh-browser-before-Source-load',await page.evaluate(()=>__rust.status()));assert(fresh.streaming.traffic.runtime.initial_complete);
+ await page.evaluate(raw=>__rust.importSource(raw),raw);await page.evaluate(()=>__rust.resume());
+ await page.waitForFunction(()=>__rust.status().streaming?.traffic?.runtime.initial_complete,null,{timeout:120000});
+ s=record('traffic-fresh-browser-Source-owned-restored',await page.evaluate(()=>__rust.step(1)));assert(s.game.driving&&s.streaming.physics.owned.live);assert.equal(s.streaming.physics.r2.owned_four_wheel.class,loadedType);assert.equal(s.game.car.damage,saved.car.damage);
+ assert.equal(s.traffic_picture?.avatars.capacity,48,'actual same-bank Source rider capacity');assert(s.traffic_picture.avatars.visible<=48);
+ return {logical_traffic:count,same_ID_motion:true,actual_E_driver_cancel_return:true,Source_capture_restore:true,fresh_browser_reload:true,owned_cycle_E_restore:'required immediate follow-on',full_browser_parity:false};
 }

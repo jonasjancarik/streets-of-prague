@@ -56,7 +56,7 @@ pub(crate) struct City{
 }
 impl City{
     pub fn foot_before(&self)->Option<[f64;2]>{self.control.map(|(scope,_,_)|scope.foot_before)}
-    fn topology_sealed(&self)->bool{self.pending.as_ref().is_some_and(|p|p.started)}
+    fn topology_sealed(&self)->bool{self.pending.as_ref().is_some_and(|p|p.started)||self.take.preparing()}
     pub fn new(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64)->Result<Box<Self>>{
         let limits=shared::Limits::default();
         let wrapper=shared::NativeTraffic::wrapper_preparation_bytes(limits)?;
@@ -87,7 +87,7 @@ impl City{
     }
     pub fn receive_metadata(&mut self,index:&std::sync::Arc<sop_world::MapIndex>,key:super::source::grounds::Key,metadata:roads::Metadata,mut permit:sop_world::streaming::TemporaryCpu)->Result<()>{
         ensure!(self.metadata_current(key),"traffic metadata current linear request");
-        if self.held{
+        if self.topology_sealed(){
             ensure!(self.queued.is_none(),"one retained traffic metadata result");
             let bytes=metadata.bytes();ensure!(bytes<=permit.bytes(),"traffic metadata escaping credit");permit.shrink_to(bytes)?;
             self.queued=Some((key,metadata,permit));return Ok(());
