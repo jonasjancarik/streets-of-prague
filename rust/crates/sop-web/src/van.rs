@@ -38,13 +38,14 @@ const GRAPH_BYTES: usize = 1024 * 1024;
 #[path="owned_bus.rs"] mod bus;
 /// Requested browser capability, not a Source save schema or a model fallback.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Request { None, Van, Ordinary, Sedan, Coupe, Bus, Minibus }
+pub enum Request { None, Van, Ordinary, Sedan, Coupe, Bus, Minibus, Traffic }
 impl Request {
     pub fn admits(self,car:&Car)->bool{
         let Some(p)=car.four_wheel()else{return false;};
         match self {
             Self::None=>false,
             Self::Van=>p.class==FourWheelClass::Van&&p.variant.is_none(),
+            Self::Traffic=>p.class.ordinary(),
             Self::Ordinary=>matches!(p.class,FourWheelClass::Hatch|FourWheelClass::Van|FourWheelClass::Suv|FourWheelClass::Estate|FourWheelClass::Pickup|FourWheelClass::Taxi),
             Self::Sedan=>p.class==FourWheelClass::Sedan&&p.variant.is_some(),
             Self::Coupe=>p.class==FourWheelClass::Coupe&&p.variant.is_some(),
@@ -58,7 +59,7 @@ pub struct Assets {
     pub far: Arc<PreparedTrafficBodies>,
     gpu: usize,
     request:Request,
-    formed:Option<Box<formed::Family>>,
+    formed:[Option<Box<formed::Family>>;2],
     bus:Option<Box<bus::Family>>,
     _retained: TemporaryCpu,
 }
@@ -108,9 +109,11 @@ impl Assets {
         );
         drop(raw);
         drop(cold);
-        let formed=formed::Family::prepare(cache,source,request).await?.map(Box::new);
+        let formed=if request==Request::Traffic {
+            [formed::Family::prepare(cache,source,Request::Sedan).await?.map(Box::new),formed::Family::prepare(cache,source,Request::Coupe).await?.map(Box::new)]
+        }else{[formed::Family::prepare(cache,source,request).await?.map(Box::new),None]};
         let bus=bus::Family::prepare(cache,source,request).await?.map(Box::new);
-        let gpu=gpu+formed.as_ref().map_or(0,|f|f.gpu_bytes())+bus.as_ref().map_or(0,|b|b.gpu_bytes());
+        let gpu=gpu+formed.iter().flatten().map(|f|f.gpu_bytes()).sum::<usize>()+bus.as_ref().map_or(0,|b|b.gpu_bytes());
         Ok(Self {
             near,
             far,
@@ -157,15 +160,16 @@ impl Assets {
             "saved Van unexpected duplicate atlas owner"
         );
         drop(cold);
-        if let Some(formed)=&self.formed{formed.prepare_gpu(cache,r).await?;}
+        for formed in self.formed.iter().flatten(){formed.prepare_gpu(cache,r).await?;}
+        ensure!(r.retained_near_city_car_cpu_bytes()+r.retained_formed_sedan_cpu_bytes()+r.retained_formed_coupe_cpu_bytes()<=near_city_cars::BODY_PICTURE_CPU_BYTES+self.formed.iter().flatten().count()*formed::PICTURE_CPU,"all admitted road picture CPU owners");
         if let Some(bus)=&self.bus{bus.prepare_gpu(cache,r).await?;}
         Ok(())
     }
     pub fn ready(&self, r: &Renderer) -> bool {
-        r.city_cars_ready() && r.near_city_cars_owns(&self.near)&&self.formed.as_ref().is_none_or(|f|f.ready(r))&&self.bus.as_ref().is_none_or(|b|b.ready(r))
+        r.city_cars_ready() && r.near_city_cars_owns(&self.near)&&self.formed.iter().flatten().all(|f|f.ready(r))&&self.bus.as_ref().is_none_or(|b|b.ready(r))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"request":format!("{:?}",self.request),"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true,"formed":self.formed.as_ref().map(|f|f.status()),"bus":self.bus.as_ref().map(|b|b.status())})
+        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"request":format!("{:?}",self.request),"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true,"formed":if self.request==Request::Traffic{Some(serde_json::json!({"retained_cpu":self.formed.iter().flatten().map(|f|f.cpu_bytes()).sum::<usize>(),"families":self.formed.iter().flatten().map(|f|f.status()).collect::<Vec<_>>()}))}else{self.formed.iter().flatten().next().map(|f|f.status())},"bus":self.bus.as_ref().map(|b|b.status())})
     }
 }
 
@@ -409,7 +413,7 @@ impl Owner {
             let Some(hatch) = mvp.formed_hatch.as_ref().filter(|_| r.hatch_active()) else { return Ok(None) };
             (Body::City(self.id), Cabin::Hatch(hatch))
         } else if class == FourWheelClass::Sedan {
-            let Some(sedan) = assets.formed.as_deref().and_then(formed::Family::sedan).filter(|s| r.formed_sedan_owns(s)) else { return Ok(None) };
+            let Some(sedan) = assets.formed.iter().flatten().find_map(|f|f.sedan()).filter(|s| r.formed_sedan_owns(s)) else { return Ok(None) };
             (Body::City(self.id), Cabin::Sedan(sedan))
         } else {
             let Some(near) = Some(&assets.near).filter(|n| r.near_city_cars_owns(n)).and_then(|n| n.get(class)) else { return Ok(None) };

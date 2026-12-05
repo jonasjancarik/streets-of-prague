@@ -878,7 +878,7 @@ impl NativeTraffic {
     pub fn initialized(&self) -> bool {
         self.initialized
     }
-    #[cfg(feature="rapier-physics")]
+    #[cfg(any(feature="rapier-physics",target_arch="wasm32"))]
     pub(crate) fn actor_held(&self,id:CityActorId)->bool{held(&self.held_mask,id)}
     pub(crate) fn retired_before_contacts(&self,id:CityActorId)->bool{held(&self.retired_mask,id)}
     pub(crate) fn source_loose_retirement_ready(&self,vehicle:&CityVehicle)->Result<(),NetworkError>{

@@ -38,6 +38,7 @@ impl Family{
         drop(weave);drop(body);drop(cars);drop(cold);
         Ok(Some(Self{source,_retained:retained}))
     }
+    pub fn cpu_bytes(&self)->usize{self._retained.bytes()}
     pub fn gpu_bytes(&self)->usize{match self.source{Source::Sedan(_)=>formed_sedan::OWNED_GPU_BYTES as usize,Source::Coupe(_)=>sop_render::formed_coupe::OWNED_GPU_BYTES as usize}}
     pub async fn prepare_gpu(&self,cache:&Cache<PreparedTile>,r:&mut Renderer)->Result<()>{
         // Encoded source and CPU model are separately retained/charged. This
@@ -49,8 +50,9 @@ impl Family{
             Source::Coupe(s)=>{let ready=r.prepare_formed_coupe_portable(s).await?;ensure!(ready.profile()==formed_sedan::Profile::PortableSunHemi,"explicit Coupe portable profile");r.install_formed_coupe(s.clone(),ready)?;}
         }
         r.wait_source_preparation().await?;
-        ensure!(r.retained_formed_sedan_bytes()+r.retained_formed_coupe_bytes()==self.gpu_bytes()as u64,"formed actual GPU recipe");
-        ensure!(r.retained_near_city_car_cpu_bytes()+r.retained_formed_sedan_cpu_bytes()+r.retained_formed_coupe_cpu_bytes()<=sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES+PICTURE_CPU,"formed actual complete picture CPU recipe");
+        let actual=match self.source{Source::Sedan(_)=>r.retained_formed_sedan_bytes(),Source::Coupe(_)=>r.retained_formed_coupe_bytes()};
+        ensure!(actual==self.gpu_bytes()as u64,"formed actual GPU recipe");
+
         ensure!(self.ready(r),"formed complete current source not ready");Ok(())
     }
     /// The selected formed Sedan, whose cabin the native in-cab eye reads.
