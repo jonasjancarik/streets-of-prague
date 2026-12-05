@@ -8262,6 +8262,7 @@ impl App {
             value["countryside"] = self.streaming.as_ref().map(Streaming::countryside_status).into();
             let density_point=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
             value["road_markings"]=self.streaming.as_ref().map(Streaming::road_marking_status).into();
+            value["road_paint"]=self.streaming.as_ref().map(Streaming::road_paint_status).into();
             value["sports_ground"]=self.streaming.as_ref().map(Streaming::sports_status).into();
             value["utility_covers"]=self.streaming.as_ref().map(Streaming::utility_status).into();
             value["country_density"]=self.streaming.as_ref().map(|s|s.built_up_status(density_point)).into();

@@ -3542,3 +3542,11 @@ boundaries release partial state; native generation checks at publication remain
 required. The root also passes all5 local whole-atlas artifact tests; unknown
 runtime recipes, font release and native/GPU admission remain gated. See
 [terrain cuts](rust-ground-cut.md) and [local atlas binding](rust-sign-atlas-artifacts.md).
+
+Native Source lane/turn-arrow and parking paint follow-on: appended material
+indices 25..27 preserve every existing surface and the 44B ABI. Same map-owned
+turn reader, actual zone/crossing/road-mouth predicates and real declared
+bridge/tunnel heights feed the existing funded ground finish. Ordinary Home
+`--road-paint-check` and focused actual-data/metadata checks are supplied;
+World/Naga/device acceptance remains Root-batched. Actor parking remains owned
+separately. See `docs/rust-lanes-parking-paint.md` for exact resources and scope.

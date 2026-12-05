@@ -71,6 +71,7 @@ pub struct World {
     pub utility:crate::utility_covers::Stats,
     pub sports:crate::sports_ground::Stats,
     pub road_markings:crate::road_markings::Stats,
+    pub road_paint:crate::road_markings::RoadStats,
     pub built_up:Vec<crate::built_up::Receipt>,
     pub landmarks:crate::landmarks::Outcome,
     pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
@@ -392,6 +393,7 @@ impl World {
             utility:Default::default(),
             sports:Default::default(),
             road_markings:Default::default(),
+            road_paint:Default::default(),
             built_up,
             landmarks:surfaces.landmarks,
             shelters:None,
@@ -853,6 +855,11 @@ impl World {
             let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("crossing remaining worker credit")?;
             let (markings,mut stats)=crate::road_markings::prepare(&world,sources,available,&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("crossing whole held phase")?;world.surface_triangles+=stats.triangles;world.road_markings=stats;
             if !markings.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(markings,captured_bores.as_ref(),scope)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,markings,available)?;world.road_markings.phase_bytes=world.road_markings.phase_bytes.max(held.checked_add(peak).context("crossing append whole phase")?);}}
+        }
+        if !perimeter&&pavement_budget.is_some()&&markings_requested{
+            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("road paint actual worker credit")?;
+            let (paint,mut stats)=crate::road_markings::road::prepare(&world,marking_sources.as_deref().context("road paint source owner absent")?,available,&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("road paint whole phase")?;world.surface_triangles+=paint.vertices.len()/3;world.road_paint=stats;
+            if !paint.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(paint,captured_bores.as_ref(),scope)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,paint,available)?;world.road_paint.phase_bytes=world.road_paint.phase_bytes.max(held.checked_add(peak).context("road paint append phase")?);}}
         }
         ensure!(markings_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"crossing paint/tactile changed physical receipt");
         // Source utility covers are decoration on actual street height. They
