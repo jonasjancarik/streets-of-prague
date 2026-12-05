@@ -1,7 +1,12 @@
 //! One owned build/cook slot; no WebGame borrow across IO or cold work.
 use super::*;
 use sop_physics::Cooked;
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub(super) enum Key{Page(Ticket),Roof(super::roofs::Key)}
+impl Key{pub fn tile(self)->TileId{match self{Self::Page(t)=>t.tile,Self::Roof(k)=>k.tile}}}
+
 pub(super) enum Work {
+    Roof,
     Build {
         physics: bool,
         install: bool,
@@ -15,6 +20,7 @@ pub(super) enum Work {
 }
 #[allow(clippy::large_enum_variant, reason="One bounded owned worker result; embedding its PreparedTile avoids another allocation and preserves owner-before-credit drop order")]
 pub(super) enum Finished {
+    Roof{roof:sop_world::bounded::roof_projection::RoofProjection,input:[u8;32]},
     Build {
         tile: PreparedTile,
         bytes: usize,
@@ -27,7 +33,7 @@ pub(super) enum Finished {
 }
 #[wasm_bindgen]
 pub struct SourceJob {
-    pub(super) ticket: Ticket,
+    pub(super) ticket: Key,
     pub(super) index: Arc<MapIndex>,
     pub(super) sources: Arc<TileSources>,
     pub(super) scene: Weak<()>,
@@ -42,7 +48,7 @@ pub struct SourceJob {
 }
 #[wasm_bindgen]
 pub struct SourceResult {
-    pub(super) ticket: Ticket,
+    pub(super) ticket: Key,
     pub(super) scene: Weak<()>,
     pub(super) build: bool,
     pub(super) epoch: Option<u64>,
@@ -74,11 +80,32 @@ impl SourceJob {
         let result = async {
             ensure!(!cancelled(), "Source job cancelled");
             match work {
+                Work::Roof=>{
+                    ensure!(held==RECIPE.bytes(),"roof donor exact worker recipe");
+                    let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()).await?;
+                    bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
+                    ensure!(!cancelled(),"roof donor cancelled");
+                    let tile=bytes.with_source_ground().with_worker_budget(RECIPE)
+                        .build_with_sources_and_coverage_and_bins_and_physics(index,Some(sources),&[],None,false,cancelled)?;
+                    check_shell(&tile,&tile.world.index)?;
+                    let tail=held.checked_sub(tile.cpu_budget_bytes).context("roof packet exceeds worker credit")?;
+                    let input=tile.source_digest;
+                    // Destructure/drop ALL packet fields before retaining the
+                    // World alone, then consume that World. No IR/chunks/model
+                    // reference escapes into a roof-only resident.
+                    let world=Arc::clone(&tile.world);
+                    drop(tile);
+                    let world=Arc::try_unwrap(world).map_err(|_|anyhow::anyhow!("roof donor unexpected retained World alias"))?;
+                    let roof=world.into_roof_projection(tail)?;
+                    ensure!(!cancelled(),"roof donor cancelled");
+                    Ok(Finished::Roof{roof,input})
+                }
+
                 Work::Build { physics, install, recipe } => {
                     // Every World phase below is checked against `recipe`; the
                     // loan must be exactly that, never a different allowance.
                     ensure!(held == recipe.bytes(), "Source worker loan {held} differs from its recipe {recipe:?}");
-                    let mut bytes = TileBytes::fetch(&data, &index, ticket.tile).await?;
+                    let mut bytes = TileBytes::fetch(&data, &index, ticket.tile()).await?;
                     if materials {
                         bytes
                             .fetch_shell(

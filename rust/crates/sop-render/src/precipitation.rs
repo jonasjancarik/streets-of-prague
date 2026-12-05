@@ -16,8 +16,19 @@ pub const MIST_WGSL: &str = crate::mist_sheets::WGSL;
 pub const GPU_TEXTURE_BYTES: u64 = COVER_BYTES as u64;
 pub const WGSL: &str = include_str!("../../../shaders/precipitation.wgsl");
 /// Additional retained layout handle + one bounded actual shader-source assembly.
-pub const LAMP_CPU_BYTES:usize=std::mem::size_of::<wgpu::BindGroupLayout>()+2*(WGSL.len()+crate::street_lamps::WGSL.len()+1);
+pub const LAMP_CPU_BYTES:usize=std::mem::size_of::<wgpu::BindGroupLayout>()+4*(WGSL.len()+crate::street_lamps::WGSL.len()+1)+2048;
+/// Actual seed initialization bytes, current renderer metadata and both cover images.
+pub const PREPARATION_CPU_BYTES:usize=(RAIN+SNOW)as usize*16+LAMP_CPU_BYTES+16*1024;
 pub fn shader()->Result<String>{let bytes=WGSL.len()+crate::street_lamps::WGSL.len()+1;let mut out=String::new();out.try_reserve_exact(bytes)?;ensure!(out.capacity()<=2*bytes,"weather lamp shader finite assembly");out.push_str(crate::street_lamps::WGSL);out.push('\n');out.push_str(WGSL);Ok(out)}
+/// Native/WebGPU storage and GLES attributes use the same immutable records.
+pub(crate) fn seed_shader(vertex:bool)->Result<String>{
+    let source=shader()?;
+    if !vertex{return Ok(source);}
+    let source=source.replace("@group(1) @binding(1) var<storage,read> seeds:array<vec4<f32>>;","")
+        .replace("@builtin(instance_index) i:u32","@location(0) seed:vec4<f32>")
+        .replace("let seed=seeds[i];","").replace("let seed=seeds[13000u+i];","");
+    ensure!(!source.contains("seeds[")&&!source.contains("var<storage"),"rain/snow portable seed transport");Ok(source)
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     pub(crate) values: [[f32; 4]; 12],
@@ -40,6 +51,8 @@ pub struct View {
     pub cover: [f64; 4],
 }
 impl Input {
+    /// This family requests rain/snow only; mist has its own readiness contract.
+    pub fn rain_snow_only(mut self)->Result<Self>{self.mist.origin(None)?;self.volume=None;Ok(self)}
     pub fn with_local_mist(mut self,v:&View,amount:f64,sky:&crate::atmosphere::SourceSkyFrame,epoch:u32,bank:Option<(u64,u32)>)->Result<Self>{
         let camera=crate::CameraUniform::new(v.camera,v.extent[0]as f32/v.extent[1]as f32);
         ensure!(self.view_projection==camera.view_projection&&self.eye==camera.eye&&self.extent==v.extent&&self.values[5][3]==v.time as f32,"local mist same weather camera/extent/time");self.volume=bank.map(|(token,count)|crate::local_mist::Input::new(v,amount,sky,epoch,token,count)).transpose()?;Ok(self)}
@@ -196,6 +209,7 @@ pub(crate) struct Ready {
     bind: wgpu::BindGroup,
     uniform: wgpu::Buffer,
     _seeds: wgpu::Buffer,
+    seed_vertex: bool,
     cover: wgpu::Texture,
     generation: AtomicU64,
 }
@@ -227,12 +241,14 @@ impl Ready {
         p.set_bind_group(1, &self.bind, &[]);
         if input.rain > 0 {
             p.set_pipeline(&self.pipelines[0]);
+            if self.seed_vertex {p.set_vertex_buffer(0,self._seeds.slice(..u64::from(RAIN)*16));}
             p.draw(0..2, 0..input.rain);
             stats.rain_draws += 1;
             stats.rain_instances += u64::from(input.rain);
         }
         if input.snow > 0 {
             p.set_pipeline(&self.pipelines[1]);
+            if self.seed_vertex {p.set_vertex_buffer(0,self._seeds.slice(u64::from(RAIN)*16..));}
             p.draw(0..6, 0..input.snow);
             stats.snow_draws += 1;
             stats.snow_instances += u64::from(input.snow);
@@ -290,20 +306,24 @@ impl crate::Renderer {
         }
         Ok(())
     }
-    pub async fn prepare_precipitation(&mut self, samples: u32) -> Result<()> {
+    pub async fn prepare_precipitation(&mut self,samples:u32)->Result<()>{self.prepare_precipitation_family(samples,true).await}
+    /// Portable rain/snow bank: no local volume resource allocation.
+    pub async fn prepare_rain_snow(&mut self,samples:u32)->Result<()>{self.prepare_precipitation_family(samples,false).await}
+    async fn prepare_precipitation_family(&mut self, samples: u32, full_mist:bool) -> Result<()> {
         ensure!(
             self.precipitation.is_none(),
             "precipitation already prepared"
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        // GLES exposes no vertex storage. The records stay identical: a 16B
+        // instance attribute supplies the same seed indexed by the Source draw.
+        let seed_vertex=self.device.limits().max_storage_buffers_per_shader_stage==0;
+        ensure!(!seed_vertex||self.device.limits().max_vertex_attributes>=1,"precipitation seed vertex capability");
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Source precipitation"),
-                entries: &[
+        let mut entries=vec![
+
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
                         visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -334,8 +354,9 @@ impl crate::Renderer {
                         },
                         count: None,
                     },
-                ],
-            });
+];
+        if seed_vertex {entries.retain(|e|e.binding!=1);}
+        let layout=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source precipitation"),entries:&entries});
         let uniform = crate::buffer_upload::create(
             &self.device,
             "weather actual frame",
@@ -346,7 +367,7 @@ impl crate::Renderer {
             &self.device,
             "weather retained cosmetic seeds",
             bytemuck::cast_slice(&seeds()),
-            wgpu::BufferUsages::STORAGE,
+            if seed_vertex {wgpu::BufferUsages::VERTEX}else{wgpu::BufferUsages::STORAGE},
         )?;
         let cover = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Source complete precipitation cover"),
@@ -363,10 +384,8 @@ impl crate::Renderer {
             view_formats: &[],
         });
         let cover_view = cover.create_view(&Default::default());
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Source precipitation"),
-            layout: &layout,
-            entries: &[
+        let mut entries=vec![
+
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: uniform.as_entire_binding(),
@@ -379,9 +398,10 @@ impl crate::Renderer {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&cover_view),
                 },
-            ],
-        });
-        let shader=shader()?;let mist=crate::mist_sheets::Ready::new(self,samples)?;let volume=crate::local_mist::Ready::new(self,samples)?;
+];
+        if seed_vertex {entries.retain(|e|e.binding!=1);}
+        let bind=self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source precipitation"),layout:&layout,entries:&entries});
+        let shader=seed_shader(seed_vertex)?;let mist=crate::mist_sheets::Ready::new(self,samples)?;let volume=if full_mist{crate::local_mist::Ready::new(self,samples)?}else{None};
         let atmosphere=self.shared_atmosphere.as_ref().context("weather lamp atmosphere absent")?;
         let pipeline_layout = self
             .device
@@ -403,7 +423,7 @@ impl crate::Renderer {
                         module: &module,
                         entry_point: Some(if i == 0 { "rain_vertex" } else { "snow_vertex" }),
                         compilation_options: Default::default(),
-                        buffers: &[],
+                        buffers: if seed_vertex {&[Some(wgpu::VertexBufferLayout{array_stride:16,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![0=>Float32x4]})]}else{&[]},
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
@@ -446,10 +466,7 @@ impl crate::Renderer {
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(Duration::from_secs(30)),
-        })?;
+        crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,Duration::from_secs(30),"Source precipitation").await?;
         let v = validation.await;
         let o = oom.await;
         ensure!(
@@ -466,6 +483,7 @@ impl crate::Renderer {
             bind,
             uniform,
             _seeds: seeds,
+            seed_vertex,
             cover,
             generation: AtomicU64::new(u64::MAX),
         });

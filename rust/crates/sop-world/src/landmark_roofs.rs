@@ -251,6 +251,15 @@ impl LandmarkRoofs {
         }
         h
     }
+    pub(crate) fn projection_copy_bound(&self)->Result<usize>{
+        self.pieces.iter().try_fold(std::mem::size_of::<Self>()+self.pieces.len()*std::mem::size_of::<Piece>(),|n,p|n.checked_add(p.surface.projection_copy_bound()?).context("landmark roof projection overlap"))
+    }
+    pub(crate) fn projection_copy(&self,available:usize)->Result<Self>{
+        ensure!(self.projection_copy_bound()?<=available,"landmark roof projection copy credit");
+        let mut pieces=Vec::new();pieces.try_reserve_exact(self.pieces.len())?;
+        for p in &self.pieces{pieces.push(Piece{bounds:p.bounds,surface:p.surface.projection_copy(p.surface.projection_copy_bound()?)?});}
+        let out=Self{pieces,expanded_vertices:self.expanded_vertices};ensure!(out.retained_bytes()<=available,"landmark roof actual projection bytes");Ok(out)
+    }
     pub fn part_bounds(&self) -> impl Iterator<Item = [[f64; 3]; 2]> + '_ {
         self.pieces.iter().map(|p| p.bounds)
     }
