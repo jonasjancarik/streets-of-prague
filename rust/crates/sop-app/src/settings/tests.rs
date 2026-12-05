@@ -7,6 +7,7 @@ const NATIVE: Supports = Supports {
     glow: true,
     ambient: true,
     reflections: true,
+    water:false,
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
@@ -16,6 +17,7 @@ const BROWSER: Supports = Supports {
     glow: false,
     ambient: false,
     reflections: false,
+    water:false,
 };
 fn snap() -> Snapshot {
     Snapshot {
@@ -761,4 +763,14 @@ fn source_labels_cache_and_widths_in_both_languages() {
         rows.iter()
             .any(|r| r.contains("Rozmazání pohybem při jízdě") && r.ends_with("Zapnutý"))
     );
+}
+
+#[test]
+fn actual_water_capability_uses_same_chip_commands_and_late_hold(){
+    let mut p=Panel::default();graphics_page(&mut p);select(&mut p,Row::Water);
+    let ready=Snapshot{supports:Supports{water:true,..NATIVE},..snap()};
+    assert_eq!(p.input(Key::Activate,ready),Action::Edit(Edit::Water(false)));
+    assert_eq!(p.input(Key::Left,ready),Action::Edit(Edit::Water(false)));
+    assert_eq!(p.input(Key::Right,Snapshot{graphics:Graphics{water:false,..ready.graphics},..ready}),Action::Edit(Edit::Water(true)));
+    assert_eq!(p.input(Key::Activate,snap()),Action::Consumed);
 }

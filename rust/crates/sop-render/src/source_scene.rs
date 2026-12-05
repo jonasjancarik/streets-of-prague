@@ -1667,7 +1667,7 @@ impl Renderer {
 
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=64;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=crate::mapped_water::FRAME_BYTES;stats.upload_calls+=1;}
         // The water's RIVER_MIRROR uniform (this request's retained frame, or
         // "off" once), and the river camera only when it draws: its own buffer.
         let mut river_upload=(0u64,0u64);

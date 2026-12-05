@@ -681,6 +681,7 @@ struct CityView<'a> {
     width: u32,
     height: u32,
     street: bool,
+    car_reach: f32,
     lamps_on: bool,
     weather: sop_core::weather::Conditions,
     cockpit: Option<CockpitBody>,
@@ -1559,7 +1560,7 @@ impl App {
                 view: sop_render::near_city_cars::NearView {
                     cockpit: None,
                     street: self.game.view != View::Overhead,
-                    reach: 30.,
+                    reach: self.graphics_settings.inputs().street.car_reach as f32,
                 },
             })
     }
@@ -2896,7 +2897,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -2952,6 +2953,7 @@ impl App {
                 glow: atmosphere,
                 ambient: atmosphere,
                 reflections: atmosphere,
+                water:atmosphere&&self.gpu.as_ref().is_some_and(|g|g.renderer.mapped_water_ready()),
             },
             save: match prefs.profile_mode() {
                 ProfileMode::Disabled => Save::SessionOnly,
@@ -5785,7 +5787,7 @@ impl App {
                 aspect,
                 sop_render::near_city_cars::NearView {
                     street: view.street,
-                    reach: 30.,
+                    reach: view.car_reach,
                     cockpit: match view.cockpit {
                         Some(CockpitBody::City(id)) if source_id!=Some(id) => Some(id),
                         _ => None,
@@ -5873,6 +5875,7 @@ impl App {
                 width: dimensions.0,
                 height: dimensions.1,
                 street: render_detail,
+                car_reach: self.graphics_settings.inputs().street.car_reach as f32,
                 lamps_on: self
                     .lighting_state
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
@@ -7620,7 +7623,7 @@ impl App {
                                 _ => None,
                             },
                             street: self.photo.picture().map_or(self.game.view != View::Overhead,|p|p.detail()),
-                            reach: 30.,
+                            reach: self.graphics_settings.inputs().street.car_reach as f32,
                         },
                     })
             })();
@@ -8100,8 +8103,8 @@ impl App {
                 street: detail,
                 bag_life_size: self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
                     && gpu.renderer.detailed_avatar_active(),
-                car_reach: 30.,
-                avatar_reach: 36.,
+                car_reach: self.graphics_settings.inputs().street.car_reach,
+                avatar_reach: self.graphics_settings.inputs().street.avatar_reach,
                 night: self
                     .lighting_state
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
@@ -10129,6 +10132,7 @@ impl ApplicationHandler<Event> for App {
                         width: dimensions.0,
                         height: dimensions.1,
                         street: photo_detail,
+                        car_reach: self.graphics_settings.inputs().street.car_reach as f32,
                         lamps_on: self
                             .lighting_state
                             .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
