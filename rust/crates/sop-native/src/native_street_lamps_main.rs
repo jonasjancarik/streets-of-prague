@@ -261,7 +261,7 @@ impl App {
         #[cfg(not(feature="rapier-physics"))] let post_physics=false;
         #[cfg(feature="rapier-physics")] let posts=self.streaming.as_ref().map(|s|s.lamp_posts.status());
         #[cfg(not(feature="rapier-physics"))] let posts:Option<serde_json::Value>=None;
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"frame_input_ready":self.street_lamps.input.is_some(),"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"survey_lit_peak_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.survey_lit_peak_bytes),"survey_lit_retained_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.survey.retained_bytes()+s.lit.as_ref().map_or(0,|l|l.retained_bytes())),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"charles_query_sha256":sop_world::street_lamps::rails::canonical_hash(),"charles_queries":self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).filter(|p|sop_world::street_lamps::rails::requested(&p.world)).map(|p|serde_json::json!({"tile":[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j],"source_digest":p.source_digest,"ready":p.lamp_rails.as_ref().is_ok_and(|r|r.as_ref().is_some_and(|q|q.owns(&p.world,p.source_digest))),"error":p.lamp_rails.as_ref().err(),"bytes":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.retained_bytes()),"rails":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.rails().len())})).collect::<Vec<_>>()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"vehicles":self.street_lamps.vehicles.status,"vehicle_samples":self.street_lamps.vehicles.samples(),"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()).map(|sizes|sop_render::shadow_quality::lamp_texture_bytes(sizes[1])),"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":self.lamp_shadow_level(),"shadow_blocks":self.lamp_shadows.as_ref().map(|s|s.status()),"generated_fill":self.street_lamp_source.as_ref().is_some_and(|s|s.lit_error.is_none()),"generated":self.street_lamps.generated.status,"cables":self.street_lamps.cable_state.status,"cable_samples":self.street_lamps.cable_state.samples(),"generated_samples":self.street_lamps.generated_samples(),"generated_error":self.street_lamp_source.as_ref().and_then(|s|s.lit_error.as_ref()),"lit_source":self.street_lamp_source.as_ref().and_then(|s|s.lit.as_ref()).map(|l|serde_json::json!({"segments":l.segments(),"references":l.references(),"bytes":l.retained_bytes(),"preparation":l.preparation_bytes(),"sha256":l.source_hash()})),"dynamic_headlights":true,"dynamic_tram_lights":true,"tram_lights":self.street_lamps.trams.status,"tram_light_samples":self.street_lamps.trams.samples(),"post_physics":post_physics,"posts":posts,"post_actor_gpu_bytes":sop_render::street_lamps::POST_GPU_BYTES,"post_actor_upload_peak_bytes":sop_render::street_lamps::POST_PEAK_BYTES,"post_actor_cpu_bytes":sop_render::street_lamps::POST_CPU_BYTES,"banners":self.gpu.as_ref().and_then(|g|g.renderer.street_banner_status())})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"frame_input_ready":self.street_lamps.input.is_some(),"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"survey_lit_peak_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.survey_lit_peak_bytes),"survey_lit_retained_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.survey.retained_bytes()+s.lit.as_ref().map_or(0,|l|l.retained_bytes())),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"charles_query_sha256":sop_world::street_lamps::rails::canonical_hash(),"charles_queries":self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).filter(|p|sop_world::street_lamps::rails::requested(&p.world)).map(|p|serde_json::json!({"tile":[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j],"source_digest":p.source_digest,"ready":p.lamp_rails.as_ref().is_ok_and(|r|r.as_ref().is_some_and(|q|q.owns(&p.world,p.source_digest))),"error":p.lamp_rails.as_ref().err(),"bytes":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.retained_bytes()),"rails":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.rails().len())})).collect::<Vec<_>>()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"vehicles":self.street_lamps.vehicles.status,"vehicle_samples":self.street_lamps.vehicles.samples(),"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()).map(|sizes|sop_render::shadow_quality::lamp_texture_bytes(sizes[1])),"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":self.lamp_shadow_level(),"shadow_blocks":self.lamp_shadows.as_ref().map(|s|s.status()),"generated_fill":self.street_lamp_source.as_ref().is_some_and(|s|s.lit_error.is_none()),"generated":self.street_lamps.generated.status,"cables":self.street_lamps.cable_state.status,"cable_samples":self.street_lamps.cable_state.samples(),"generated_samples":self.street_lamps.generated_samples(),"generated_error":self.street_lamp_source.as_ref().and_then(|s|s.lit_error.as_ref()),"lit_source":self.street_lamp_source.as_ref().and_then(|s|s.lit.as_ref()).map(|l|serde_json::json!({"segments":l.segments(),"references":l.references(),"bytes":l.retained_bytes(),"preparation":l.preparation_bytes(),"sha256":l.source_hash()})),"dynamic_headlights":true,"dynamic_tram_lights":true,"tram_lights":self.street_lamps.trams.status,"tram_light_samples":self.street_lamps.trams.samples(),"post_physics":post_physics,"posts":posts,"light_fx":self.light_fx_status(),"post_actor_gpu_bytes":sop_render::street_lamps::POST_GPU_BYTES,"post_actor_upload_peak_bytes":sop_render::street_lamps::POST_PEAK_BYTES,"post_actor_cpu_bytes":sop_render::street_lamps::POST_CPU_BYTES,"banners":self.gpu.as_ref().and_then(|g|g.renderer.street_banner_status())})
     }
 }
 
@@ -321,10 +321,12 @@ impl App {
     /// Population tail. In particular spray must not resolve retained light IDs
     /// against a roster that has already retired/refilled some of those cars.
     pub(super) fn refresh_vehicle_light_picture(&mut self) -> Result<()> {
-        if self.population_picture_held()? { return self.refresh_held_spray_picture(); }
+        if self.population_picture_held()? {self.refresh_held_spray_picture()?;return self.refresh_light_fx_picture();}
+        self.begin_light_fx_picture()?;
         self.update_vehicle_lights()?;
         self.refresh_spray_picture()?;
-        self.update_lamp_shadows()
+        self.update_lamp_shadows()?;
+        self.accept_light_fx_picture()
     }
     /// Late current-picture composition. View spring/static gather still runs
     /// exactly once in refresh; this has no timer or gameplay/RNG mutation.
@@ -612,13 +614,13 @@ impl App {
             .lighting_state
             .context("actual headlight sky frame unavailable")?
             .dark;
-        lights.finish(
-            on,
-            street,
-            self.street_lamps.pools.len(),
-            self.street_lamps.glows.len(),
-        )?;
-        gpu.renderer
+        // End the physical-body borrows, then append dormant Source rows in
+        // the SAME accepted shade traversal before any lamp-grid publication.
+        self.gather_car_shades()?;
+        let source=self.street_lamp_source.as_ref().context("accepted lamp model owner")?;
+        let lights=&mut self.street_lamps.vehicles;
+        lights.finish(on,street,self.street_lamps.pools.len(),self.street_lamps.glows.len())?;
+        self.gpu.as_mut().context("accepted lamp device")?.renderer
             .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)?;
         self.update_tram_lights()
     }
@@ -659,11 +661,8 @@ impl App {
         )?;
         if let Some(owner) = self.tram_service.owner.as_ref() {
             let mvp = self.mvp.as_ref().context("tram actual World owner")?;
-            let env = Env {
-                world: &mvp.world,
-                stream: self.streaming.as_ref().map(|s| &s.cache),
-                navigation: None,
-            };
+            let (cache,mut light_fx)=self.streaming.as_mut().map_or((None,None),|s|(Some(&s.cache),s.light_fx.as_deref_mut()));
+            let env = Env {world:&mvp.world,stream:cache,navigation:None};
             for v in owner.service.actors().iter().filter(|v| v.pictured) {
                 if self.tram_service.gpu_error.is_some() || owner.pictures.missing().is_some() {
                     lights.pending();
@@ -698,7 +697,7 @@ impl App {
                     lights.pending();
                     continue;
                 }
-                lights.push(body)?;
+                if let Some(fx)=light_fx.as_deref_mut(){lights.push_with_light_fx(body,&mut |e|fx.tram(e))?;}else{lights.push(body)?;}
             }
         }
         gpu.renderer.append_tram_lights(&source.models,&lights.pools,&lights.glows)?;

@@ -1257,7 +1257,8 @@ impl Scene{
         Ok(!self.fault&&self.r2.as_ref().is_none_or(|r|!r.pending&&!r.prop_effects.pending()&&!r.npc_prop_effects.pending()&&r.riders.slots.iter().flatten().all(|v|v.birth.is_none()&&!v.bike.pending_landing())&&r.owned.as_ref().is_none_or(|v|v.birth.is_none()&&!v.hatch.pending_landing())))
     }
     pub fn external_car_stop_reference(&self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car)->Result<Option<f64>,Error>{
-        if !self.external_car_stop_ready(epoch,id,car)?{return Err(Error::ForeignSource);}if car.external_motion.is_none(){return Ok(None);}
+        if !self.external_car_stop_ready(epoch,id,car)?{return Err(Error::ForeignSource);}
+        if car.external_motion.is_none(){return Ok(None);}
         let r=self.r2.as_ref().ok_or(Error::ForeignSource)?;let up=if let Some(id)=id{r.riders.slots.iter().flatten().find(|r|r.id==id).map(|r|r.bike.stopped_reference_up()).or_else(||r.owned.as_ref().filter(|v|v.id==id).map(|v|v.hatch.stopped_reference_up()))}else{r.hatch.as_ref().map(|h|h.stopped_reference_up())};up.map(Some).ok_or(Error::ForeignSource)
     }
     pub fn external_car_stop_ready(&self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car)->Result<bool,Error>{

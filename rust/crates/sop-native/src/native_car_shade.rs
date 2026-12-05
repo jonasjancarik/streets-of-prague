@@ -29,9 +29,10 @@ fn pictured(r:&sop_render::Renderer,id:sop_core::city_identity::CityActorId,car:
  else{body.class.ordinary()&&r.city_cars_ready()})
 }
 impl App{
- fn gather_car_shades(&mut self)->Result<()>{
+ pub(super) fn gather_car_shades(&mut self)->Result<()>{
   let (Some(mvp),Some(gpu))=(self.mvp.as_ref(),self.gpu.as_ref())else{return Ok(());};
   let ground=crate::GroundView::new(&mvp.world,self.streaming.as_ref());let r=&gpu.renderer;
+  let lamp_view=self.street_lamps.view;
   let owned=self.player_vehicle.city_id();let out=&mut self.street_lamps.vehicles;out.begin_shades(self.scene_epoch);
   if self.player_vehicle.original_present()
    &&let (Some(b),Some(model))=(self.foreground_bodies.as_ref(),mvp.formed_hatch.as_ref())
@@ -62,13 +63,34 @@ impl App{
   if let Some(fire)=&self.fire.owner{for rig in fire.rigs(){let v=&rig.vehicle;
    if owned!=Some(v.id())&&r.fire_engine_light_picture(v.id())?{accepted_body(out,Key::City(v.id()),&v.car,&v.support,rig.transform,&ground)?;}
   }}
-  self.parking.visit_accepted_ground(&mut |id,car,ground,height|{if pictured(r,id,car)?{accepted_ground(out,Key::City(id),car,ground,height)}else{Ok(())}})?;
+  // ONE accepted logical traversal supplies shade and the same lamp/grid Body.
+  // These cached floor/below scalars are the accepted Source support proof;
+  // historical stopped readbacks are not a reason to query terrain again.
+  self.parking.visit_accepted_light(&mut |id,car,body,ground,floor,below|{
+   if !pictured(r,id,car)? { return Ok(()); }
+   accepted_ground(out,Key::City(id),car,ground,body.origin[2])?;
+   if let Some(view)=lamp_view
+    && (car.x-view.point[0]).abs()<view.radius+2.
+    && (car.y-view.point[1]).abs()<view.radius+2. {
+    let class=car.four_wheel().context("actual logical parked light class")?.class;
+    let picture=if r.near_city_cars_ready(){r.city_light_picture(id,class)?}
+     else{r.city_cars_ready().then_some((false,None))};
+    if let Some((fitted,overridden))=picture {
+     let models=mvp.traffic_bodies.as_ref().context("actual parked light source metadata")?;
+     out.push(crate::native_vehicle_lights::Body::from_car(Key::City(id),car,
+      crate::native_vehicle_lights::Mode::Loose,floor,below,body,
+      overridden.or_else(||models.headlamp_body(car.body_key())),fitted)?)?;
+    }else{out.pending();}
+   }
+   Ok(())
+  })?;
   out.finish_shades()
  }
 
  pub(super) fn refresh_car_shade_picture(&mut self)->Result<()>{
   if !self.options.stream||!self.options.source_atmosphere{return Ok(());}
-  if !self.population_picture_held()?{self.gather_car_shades()?;}
+  // Composition already gathered once before lamp/grid publication. Held
+  // Source prefixes only reproject these accepted shade rows.
   let (Some(stream),Some(gpu))=(self.streaming.as_ref(),self.gpu.as_mut())else{return Ok(());};
   let Some(credit)=stream.car_shade_gpu.as_ref()else{return Ok(());};
   ensure!(stream.cache.owns_temporary_gpu(credit)&&credit.bytes()>=sop_render::car_shade::GPU_BYTES,"actual same-Cache under-car region absent");

@@ -77,8 +77,7 @@ impl State {
             if let Some(live)=&mut self.live{live.follow_published(stream.index(),&stream.cache,replacement)?;}
         }Ok(())
     }
-    pub fn visit_accepted_light(&self,visit:&mut dyn FnMut(sop_core::city_identity::CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,sop_core::presentation::Transform,f64,f64)->Result<()>)->Result<()>{if let Some(live)=&self.live{live.visit_accepted_light(visit)?;}Ok(())}
-    pub fn visit_accepted_ground(&self,visit:&mut dyn FnMut(sop_core::city_identity::CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,f64)->Result<()>)->Result<()>{self.visit_accepted_light(&mut|id,car,body,ground,_,_|visit(id,car,ground,body.origin[2]))}
+    pub fn visit_accepted_light(&self,visit:&mut native_parking_registry::AcceptedLightVisitor<'_>)->Result<()>{if let Some(live)=&self.live{live.visit_accepted_light(visit)?;}Ok(())}
     pub fn status(&self,point:[f64;2],motion:Option<&native_motion::NativeMotion>) -> serde_json::Value {
         serde_json::json!({"wait":self.wait,"error":self.error,"placement_loading":self.placement_pending.is_some(),"picture_credit":self.picture_memory.as_ref().map(|p|p.bytes()),"cold":self.cold.as_ref().map(|c|c.status()),"candidate":self.candidate.as_ref().map(|c|c.registry.status(point,None)),"live":self.live.as_ref().map(|r|r.status(point,motion))})
     }
@@ -253,9 +252,8 @@ impl App {
             return self.prepare_parking_picture_capacity();
         }
         if let Some(bytes) = cohort.needed_cpu() {
-            if let Some(permit) = stream.cache.reserve_temporary_cpu(bytes) {
-                if let Some(work) = cohort.retry_cpu(permit)? { cohort.resume(&work, stream.index())?; self.launch_parking_work(work, false); }
-            }
+            if let Some(permit) = stream.cache.reserve_temporary_cpu(bytes)
+                && let Some(work) = cohort.retry_cpu(permit)? { cohort.resume(&work, stream.index())?; self.launch_parking_work(work, false); }
             return Ok(false);
         }
         if let Some(work) = cohort.retry_graph(stream.navigation.drive.budget()) {
@@ -312,6 +310,7 @@ impl App {
 }
 fn parking_credit_refusal(error:&anyhow::Error)->bool{error.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))}
 fn missing_source(error:&anyhow::Error)->bool { error.chain().any(|e|e.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)||e.downcast_ref::<reqwest::Error>().is_some_and(|e|e.status()==Some(reqwest::StatusCode::NOT_FOUND))) }
+#[allow(clippy::too_many_arguments,reason="Revalidates the same borrowed live owners against one paid parking job; no duplicate snapshot or owner")]
 fn parking_posts_current(lamps:&native_street_lamps::State,source:&native_street_lamps::Placement,signals:Option<&native_signal_placement::State>,#[cfg(feature="rapier-physics")]wires:&native_wire_poles::State,physics:&native_physics_main::State,stream:&Streaming,stops:Option<&native_departures::Prepared>,done:&native_parking_job::Completed)->Result<Option<bool>> {
     #[cfg(not(feature="rapier-physics"))]let _=physics;
     if !lamps.parking_recipe_ready(source,done.home.page().world()){return Ok(None);}

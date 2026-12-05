@@ -28,6 +28,8 @@ mod traffic;
 #[cfg(target_arch="wasm32")]
 mod native_motion{pub(crate) use sop_app::road_motion::*;}
 #[cfg(target_arch="wasm32")]
+mod native_player_vehicle{pub(crate) use sop_app::road_player::*;}
+#[cfg(target_arch="wasm32")]
 mod native_physics{pub(crate) use sop_physics::*;}
 #[cfg(target_arch="wasm32")]
 #[path="../../sop-native/src/native_rigid_person_effects.rs"]

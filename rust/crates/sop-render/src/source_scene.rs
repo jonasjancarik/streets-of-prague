@@ -1751,6 +1751,7 @@ impl Renderer {
         if packet.lighting.look(){let(bytes,calls)=self.flush_car_shade(packet.static_tram.map_or([0.;4],crate::static_tram::Input::source_dig))?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         // Source streaks: only the list staged for exactly this camera, and
         // only with the lamps' frame (their LAMP_ON) in this packet.
+        let(light_fx_counts,bytes,calls)=self.flush_light_fx(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;
         let streak_count=if source.atmosphere_token.is_some()&&self.shared_atmosphere.is_some(){let(n,bytes,calls)=self.flush_source_streaks(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;n}else{0};
         {let(bytes,calls)=self.flush_umbrellas();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
@@ -2272,6 +2273,8 @@ impl Renderer {
             if packet.metro_ride && let Some(ride)=&self.metro_ride {
                 ride.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
             }
+            // Source unmarked LightFx objects, additive renderOrder6.
+            if let Some(fx)=&self.light_fx{pass.set_bind_group(0,&self.bind,&[]);fx.draw(&mut pass,light_fx_counts,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
             if let Some(chips)=&self.shelter_chips&&chips.count>0{pass.set_pipeline(&source.chip_pipeline);pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);pass.set_vertex_buffer(0,source.chip_vertices.slice(..));pass.draw(0..chips.count,0..1);stats.shelter_crumb_draws+=1;stats.shelter_crumbs+=u64::from(chips.count)/18;stats.triangles+=u64::from(chips.count)/3;}
             if let Some(particles)=&self.fire_particles{pass.set_bind_group(0,&self.bind,&[]);particles.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
             if let Some(chimney)=&self.chimney_smoke{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);chimney.draw(&mut pass,&self.pages,&mut stats);}

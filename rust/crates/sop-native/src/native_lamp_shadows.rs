@@ -126,6 +126,7 @@ impl State {
             .sort_unstable_by_key(|i| keys[usize::from(*i)].order());
         self.lamps.sort_unstable_by_key(|p| p.0);
     }
+    pub(crate) fn vehicle_at(&self,ordinal:usize)->Option<crate::native_vehicle_lights::Key>{match self.keys.get(ordinal){Some(Key::Vehicle(key))=>Some(*key),_=>None}}
     pub fn owner(&self, key: Key) -> Option<u32> {
         self.order
             .binary_search_by(|i| self.keys[usize::from(*i)].order().cmp(&key.order()))

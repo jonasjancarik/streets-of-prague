@@ -464,7 +464,8 @@ impl State {
         Ok(())
     }
     pub fn can_rebind_source_epoch(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.block.as_ref().is_none_or(|b|b.can_rebind_epoch(old,next))&&self.cars.iter().all(|c|c.block.is_none_or(|k|k.epoch==old))&&self.air.as_ref().is_none_or(|a|a.can_rebind_epoch(old,next))}
-    pub fn rebind_source_epoch(&mut self,old:u32,next:u32)->Result<(),NetworkError>{if !self.can_rebind_source_epoch(old,next){return Err(NetworkError::Invalid("stopped Police block lifecycle"));}if let Some(b)=&mut self.block{b.rebind_epoch(old,next)?;}for c in &mut self.cars{if let Some(k)=&mut c.block{if k.epoch!=old{return Err(NetworkError::Invalid("stopped Police block member epoch"));}k.epoch=next;}}if let Some(a)=&mut self.air{a.rebind_epoch(old,next)?;}Ok(())}
+    pub fn rebind_source_epoch(&mut self,old:u32,next:u32)->Result<(),NetworkError>{if !self.can_rebind_source_epoch(old,next){return Err(NetworkError::Invalid("stopped Police block lifecycle"));}
+        if let Some(b)=&mut self.block{b.rebind_epoch(old,next)?;}for c in &mut self.cars{if let Some(k)=&mut c.block{if k.epoch!=old{return Err(NetworkError::Invalid("stopped Police block member epoch"));}k.epoch=next;}}if let Some(a)=&mut self.air{a.rebind_epoch(old,next)?;}Ok(())}
     pub fn cars_mut(&mut self) -> &mut [Chase] {
         &mut self.cars
     }

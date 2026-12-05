@@ -37,6 +37,7 @@ impl State{
         self.current.retain(|d|self.wanted.contains(&d.key.tile));
         Ok(())
     }
+    pub fn wanted(&self,tile:TileId)->bool{self.wanted.contains(&tile)}
     pub fn current(&self,key:Key)->bool{key.epoch==self.epoch&&self.wanted.contains(&key.tile)}
     pub fn next(&mut self,index:&Arc<MapIndex>,sources:&Arc<TileSources>,cache:&Cache<PreparedTile>)->Result<Option<Key>>{
         if self.error.is_some(){return Ok(None);}

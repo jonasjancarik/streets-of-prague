@@ -530,19 +530,6 @@ impl Snapshot {
         self.circles
             .sort_unstable_by_key(|c| (c.resting, c.cell, c.order));
     }
-    #[cfg(test)]
-    fn near(&self, p: [f64; 2], radius: f64, out: &mut ObstacleBuffer) -> Result<(), NetworkError> {
-        self.visit(p, radius, &mut |c| out.push(c.value))
-    }
-    #[cfg(any(test,feature="rapier-physics"))]
-    fn visit(
-        &self,
-        p: [f64; 2],
-        radius: f64,
-        visit: &mut impl FnMut(&Circle) -> Result<(), NetworkError>,
-    ) -> Result<(), NetworkError> {
-        self.visit_combined(&[],p,radius,visit)
-    }
     fn visit_combined(&self,parked:&[parked_queries::Frame],p:[f64;2],radius:f64,visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         if !radius.is_finite() || radius < 0. {
             return Err(NetworkError::Invalid("native traffic radius"));

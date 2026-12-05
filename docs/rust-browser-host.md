@@ -162,7 +162,10 @@ Source crash control, recipes and recordings. Doors keep their existing path.
   asphalt, setts, pavers or pavement, and the current Weather wetness goes with
   it. A tile that is not resident or has no receipt, a refused batch, a legacy
   world or a changed set of resident streets gives no material: squeal stays
-  silent and `tyres_ready` is false. Asphalt is never assumed. Source has no
+  silent and `tyres_ready` is false. A changed set forgets the material at
+  once, and the next scheduled query, at most 0.2 s later, restores it. This is
+  where the port differs from Source, which keeps the last material. Asphalt is
+  never assumed. Source has no
   gravel, grass or snow tyre material. Its wetness and `TYRE.level`/`rumble`
   are inaudible, and snow changes only Rapier road conditions.
 - **Resources.** One permanent loan pays for the synth and the tyre query
@@ -199,7 +202,17 @@ Still open:
 - an eye-view walk and jump on real frames with played footfall recipes;
 - a muted walk where the gait advances with no footfall calls;
 - Source tyre material refreshed on real frames from resident street
-  receipts (`Queued { tyres_ready: true }`), then a real keyboard handbrake
+  receipts (`Queued { tyres_ready: true }`). Status has three states: a known
+  material, a typed `error`, or unknown (`surface` and `error` both null).
+  Source has no empty result, because off-street is `pavement`. After a query,
+  unknown happens only when a change in the resident street receipts makes the
+  shared latch forget its value. The check then requires `tyres_ready: false`
+  and a pending refresh (`refresh_in` within 0.2 s). It waits up to 2 s of real
+  frames for the next query to give a known material, and records that wait as
+  `unknown_before_material`. An error or an unresolved unknown fails the
+  check. Example: receipt `1796487424643-12720` sampled that window with the
+  Ujezd bus on Zborovská (tile 2_1). The Source rule over that tile's receipt
+  gives asphalt there (1.2 m inside the carriageway). Then a real keyboard handbrake
   turn past the 2.5 m/s squeal threshold that must deliver squeal PCM on the
   tyre channel (`tyreBlocks`/`tyrePeak` in the page adapter);
 - the pause hold (no blocks in flight, audio clock unchanged);

@@ -8,6 +8,7 @@ use sop_world::{MapIndex,streaming::{Cache,TemporaryCpu},tile_job::PreparedTile}
 use sop_core::network::GraphBudget;
 use sop_core::play::Ground;
 use std::{mem::size_of,sync::{Arc,Weak}};
+pub(crate) type AcceptedLightVisitor<'a> = dyn FnMut(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,sop_core::presentation::Transform,f64,f64)->Result<()>+'a;
 #[derive(Clone,Copy)]
 pub(crate) struct AcceptedGround{pose:sop_core::presentation::Transform,floor:f64,below:f64}
 struct Entry { owner: Option<ParkedCar>, active: Option<CityActorId>, pavement: Option<(Arc<DriveEdge>,f64)>,pose:sop_core::presentation::Transform,paint:[f32;4],ground:AcceptedGround, #[cfg(feature="rapier-physics")] selected:bool }
@@ -128,7 +129,7 @@ impl Registry {
         self.homes.iter().flat_map(|h|h.cars.iter()).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let sop_core::driving::VehicleKind::TwoWheel(kind)=c.kind()else{return None};
             Some(crate::native_traffic::CyclePose{id:p.id(),kind,courier:c.courier,paint:[e.paint[0],e.paint[1],e.paint[2],if c.burnt==Some(true){2.}else{1.}],x:c.x,y:c.y,h:c.h,height:p.support().height?,level:p.support().level,vx:0.,vy:0.,angular_velocity:0.,loose:true,braking:false,transform:e.pose,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()})})
     }
-    pub fn visit_accepted_light(&self,visit:&mut dyn FnMut(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,sop_core::presentation::Transform,f64,f64)->Result<()>)->Result<()>{
+    pub fn visit_accepted_light(&self,visit:&mut AcceptedLightVisitor<'_>)->Result<()>{
         for e in self.homes.iter().flat_map(|h|&h.cars){if let Some(p)=&e.owner&&p.car().four_wheel().is_some(){visit(p.id(),p.car(),e.pose,e.ground.pose,e.ground.floor,e.ground.below)?;}}Ok(())
     }
     #[cfg(feature="rapier-physics")]

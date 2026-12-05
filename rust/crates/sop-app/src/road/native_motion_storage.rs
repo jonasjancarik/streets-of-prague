@@ -12,9 +12,7 @@ pub enum Storage {
 impl Storage {
     pub fn cache<T>(cache: &Cache<T>, limits: Limits) -> Result<Self, Error> {
         let bytes = NativeMotion::preparation_bytes(limits)?;
-        Ok(Self::Cache(Arc::new(
-            cache.reserve_temporary_cpu(bytes).ok_or(Error::Limit)?,
-        )))
+        Self::shared_cache(Arc::new(cache.reserve_temporary_cpu(bytes).ok_or(Error::Limit)?),limits)
     }
     pub fn shared_cache(credit: Arc<TemporaryCpu>, limits: Limits) -> Result<Self, Error> {
         if credit.bytes() < NativeMotion::preparation_bytes(limits)? {
