@@ -115,7 +115,7 @@ impl crate::Renderer {
             [1, 2, 4, 8].contains(&samples)
                 && l.max_vertex_attributes >= 9
                 && l.max_vertex_buffer_array_stride >= 108
-                && l.max_inter_stage_shader_variables >= 10
+                && l.max_inter_stage_shader_variables >= 13
                 && l.max_texture_dimension_2d >= 1536
                 && l.max_storage_buffers_per_shader_stage >= 1
                 && l.max_storage_buffer_binding_size
@@ -416,6 +416,7 @@ impl crate::Renderer {
         }
         Ok(ready.frame.status)
     }
+    pub fn standing_tree_look_ready(&self)->bool{self.standing_trees.as_ref().is_some_and(|r|r.check(self).is_ok())}
     pub fn standing_tree_status(&self) -> Option<Status> {
         self.standing_trees.as_ref().map(|r| r.frame.status)
     }

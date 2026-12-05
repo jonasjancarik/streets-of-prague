@@ -17,6 +17,7 @@
 pub mod frame;
 mod shader;
 pub use shader::{AREA_LOCATION, hatch_family};
+pub(crate) use shader::output_field;
 use crate::display_textures::CanonicalDisplayTextures;
 use anyhow::{Context, Result, ensure};
 pub use frame::{EnvironmentFrame, EnvironmentUniform};

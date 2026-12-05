@@ -22,7 +22,7 @@ fn worn(c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32)->vec3<f32>{
  let along=p.x*.83+p.z*1.07;let q=vec2(along,p.y);let m=wear_noise(q*1.6+3.1)*.65+mix(.5,wear_noise(q*4.3+7.7),fine)*.35;var c=c0*(1.+.12*(m-.5)*2.);
  let s=wear_noise(vec2(along*9.,p.y*.7+along*.3));c=mix(c,vec3(.1,.095,.085),.35*.6*(1.-abs(n.y))*fine*smoothstep(.5,.9,s)*(.5+m));
  let edge=(wear_noise(vec2(along*3.5,1.7))-.5)*.45*.6;let g=(1.-smoothstep(0.,.45,p.y-edge))*(1.-.7*smoothstep(.6,.95,n.y));c=mix(c,vec3(.15,.125,.09),g*.7*.85*(.7+.6*m));
- let d=smoothstep(.6,.92,n.y)*smoothstep(.3,.8,mix(.55,wear_noise(p.xz*1.9+5.3),fine));return mix(c,vec3(.27,.24,.195),d*.3*.5);
+ let d=smoothstep(.6,.92,n.y)*smoothstep(.3,.8,mix(.55,wear_noise(p.xz*1.9+5.3),fine));return mix(c0,(mix(c,vec3(.27,.24,.195),d*.3*.5)),select(1.,0.,light.sun.w>.5));
 }
 fn ggx(rough:f32,n:vec3<f32>,v:vec3<f32>,l:vec3<f32>)->vec3<f32>{let h=normalize(l+v);let nl=clamp(dot(n,l),0.,1.);let nv=clamp(dot(n,v),0.,1.);let nh=clamp(dot(n,h),0.,1.);let vh=clamp(dot(v,h),0.,1.);let a=rough*rough;let a2=a*a;let d=a2/(3.141592654*pow(1.-nh*nh*(1.-a2),2.));let gv=nl*sqrt(a2+(1.-a2)*nv*nv);let gl=nv*sqrt(a2+(1.-a2)*nl*nl);return source_fresnel(vec3(.04),1.,vh)*(.5/max(gv+gl,1e-6))*d;}
 fn view_normal(n:vec3<f32>)->vec3<f32>{let x=normalize(vec3(camera.view_projection[0][0],camera.view_projection[1][0],camera.view_projection[2][0]));let y=normalize(vec3(camera.view_projection[0][1],camera.view_projection[1][1],camera.view_projection[2][1]));return vec3(dot(x,n),dot(y,n),dot(normalize(cross(x,y)),n));}

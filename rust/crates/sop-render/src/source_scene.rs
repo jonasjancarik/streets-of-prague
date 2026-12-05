@@ -986,7 +986,7 @@ impl Renderer {
                 &empty_layout,
                 &empty_layout,
                 "vs_traffic",
-                "fs_main",
+                "fs_traffic",
                 &crate::city_cars::vertex_layouts().map(Some),
                 Some(wgpu::Face::Back),
                 (true, le),

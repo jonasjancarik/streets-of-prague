@@ -479,3 +479,49 @@ export async function checkGroundSpacing({call,shot,profile}) {
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return receipt;
 }
+
+// Same ordinary saved-Foot/Settings route. All actions hit actual published HUD
+// rectangles; no preferences, clock, source picture or camera are injected.
+export async function checkGlobalLook({call,shot,profile}) {
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),ui=pointer(call);
+  let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+  const held=freeze(s),physicsEpoch=s.physics.epoch;
+  const stored=()=>readSettings(profile,'graphicsCustom');
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
+  s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
+  const controls=()=>s.settings.graphics.material_controls;
+  assert(controls().global_look_consumers_ready&&controls().global_look_edit_ready,'actual complete Source Look owner unavailable');
+  const original=structuredClone(s.settings.graphics.source_inputs),start=controls().look;
+  const shade=structuredClone(controls().car_shade),water=s.settings.graphics.view.water;
+  assert(shade.renderer?.ready&&!shade.ground_pending&&shade.accepted_rows>0,'actual accepted under-car Source picture absent');
+  assert.equal(shade.credit,shade.renderer.gpu_allowance,'under-car region not prepaid exactly');
+  assert(shade.accepted_rows<=1500);assert.equal(shade.source_mover,false);
+  async function settled(on){
+    const until=Date.now()+90000;
+    for(;;){s=await call({op:'status'});const c=controls();
+      assert.deepEqual(freeze(s),held,'Look advanced paused body or Source clock');assert.equal(s.physics.epoch,physicsEpoch);
+      assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);
+      if(s.graphics.ready&&s.ground_ready&&s.physics.ready&&c.global_look_consumers_ready){
+        assert.equal(c.look,on);assert.equal(s.settings.graphics.view.water,water,'Look overwrote independent Water choice');
+        assert.equal(JSON.parse(stored()).look,on);
+        const changed=structuredClone(s.settings.graphics.source_inputs);changed.tier=original.tier;changed.look=original.look;
+        assert.deepEqual(changed,original,'Look changed another quality consumer');
+        assert.deepEqual(c.car_shade.accepted_keys,shade.accepted_keys,'Look/recovery changed accepted Source car owners');
+        assert.equal(c.car_shade.accepted_rows,shade.accepted_rows);return;
+      }
+      assert(Date.now()<until,'bounded same-state Source Look readiness');await sleep(30);
+    }
+  }
+  // The actual Materials first row uses its existing Enter cycle.
+  await ui.item('settings',0);await settled(!start);
+  for(const view of ['eye','third','overhead'])await shot('source-look-'+(!start?'on':'off')+'-'+view,view);
+  const generation=s.graphics.generation;await call({op:'gpu_destroy'});await settled(!start);
+  assert(s.graphics.generation>generation,'actual Look GPU recreation absent');
+  await shot('source-look-recovered-eye','eye');
+  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',0);await settled(start);
+  for(const view of ['eye','third','overhead'])await shot('source-look-restored-'+view,view);
+  const receipt={look:start,accepted_shade_rows:shade.accepted_rows,source_keys:shade.accepted_keys,
+    same_body_clock:true,same_source_picture:true,gpu_recreated:true,whole_presets_qualified:false,browser_qualified:false};
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  return receipt;
+}

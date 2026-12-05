@@ -283,7 +283,7 @@ fn validate_source_mode(s:&PreparedFormedCoupe,l:&wgpu::Limits,mode:crate::road_
             && l.max_uniform_buffer_binding_size >= 304
             && l.max_sampled_textures_per_shader_stage >= 5
             && l.max_samplers_per_shader_stage >= 3
-            && l.max_inter_stage_shader_variables >= 10,
+            && l.max_inter_stage_shader_variables >= 13,
         "formed Coupe source material limits unsupported"
     );
     Ok(())

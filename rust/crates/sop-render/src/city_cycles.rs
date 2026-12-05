@@ -690,11 +690,7 @@ fn pipeline(
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some(if crank {
-                    if shared.is_some() {
-                        "fs_main"
-                    } else {
-                        "fs_traffic"
-                    }
+                    "fs_traffic"
                 } else {
                     "fs_opaque"
                 }),
@@ -777,7 +773,7 @@ impl Renderer {
         } else {
             None
         };
-        ensure!(scene.is_none()||l.max_inter_stage_shader_variables>crate::car_environment::AREA_LOCATION,"cycle Source environment varying limit");
+        ensure!(scene.is_none()||l.max_inter_stage_shader_variables>crate::source_wear::ORIGINAL_LOCATION,"cycle Source environment varying limit");
         let environment=scene.as_ref().map(|_|self.car_environment()).transpose()?;
         let code = shader(None)?;
         let source_code = scene

@@ -443,7 +443,14 @@ mod tests {
         use sop_core::vehicle::{self,FourWheelClass};
         for class in [FourWheelClass::Truck,FourWheelClass::Artic,FourWheelClass::Garbage]{
             let c=Car::from_profile(vehicle::profile(class,None).unwrap(),10.,20.,0.).unwrap();let d=c.dimensions();
-            let mut s=State::new(true).unwrap();s.begin();s.push(body(&c,None,Mode::Driven,false)).unwrap();s.finish(1.,false,0,0).unwrap();
+            let mut s=State::new(true).unwrap();s.begin_source(1);s.push(body(&c,None,Mode::Driven,false)).unwrap();
+            let picture=sop_render::car_shade::Instance::from_ground(Transform{origin:[10.,20.,12.],axes:c.axes},d.length,d.width).unwrap();
+            s.push_shade(Key::Original,picture,41.).unwrap();s.finish(1.,false,0,0).unwrap();
+            assert_eq!(s.shade_picture().len(),1);let sequence=s.shade_sequence();let kept=s.shade_picture()[0].picture.model;
+            s.begin_source(1);s.push(body(&c,None,Mode::Driven,false)).unwrap();s.push_shade(Key::Original,picture,41.).unwrap();s.finish(1.,false,0,0).unwrap();
+            assert_eq!(s.shade_sequence(),sequence,"unchanged Source picture uploaded again");
+            s.begin_source(1);s.push(body(&c,None,Mode::Driven,false)).unwrap();s.pending_shade();s.finish(1.,false,0,0).unwrap();
+            assert_eq!(s.shade_sequence(),sequence);assert_eq!(s.shade_picture()[0].picture.model,kept,"held support erased accepted shade");
             assert_eq!((s.status.pools,s.status.glows),(3,4));
             assert!((f64::from(s.pools[0].at[0])-(10.+d.length/2.)).abs()<1e-5);
             assert!((f64::from(s.glows[0].at[0])-(10.+d.length/2.-0.05)).abs()<1e-5);

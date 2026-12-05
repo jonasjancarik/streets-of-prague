@@ -56,6 +56,7 @@ pub mod source_streaks;
 pub mod car_environment;
 mod shelter_chips;
 mod source_shaders;
+pub mod source_wear;
 use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
@@ -1160,6 +1161,7 @@ impl Renderer {
             + self.retained_source_river_buffer_bytes()
             + self.retained_source_streak_buffer_bytes()
             + self.retained_car_environment_buffer_bytes()
+            + self.retained_car_shade_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()

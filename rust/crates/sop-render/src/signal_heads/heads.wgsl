@@ -49,7 +49,7 @@ fn worn(c0:vec3<f32>,p:vec3<f32>,h:f32,k:vec4<f32>,mottle:f32)->vec3<f32>{
  let g=(1.-smoothstep(0.,max(k.x,1e-3),h-edge))*(1.-smoothstep(.6,.95,n.y)*.7);
  c=mix(c,vec3(.15,.125,.09),g*(k.y*.85)*(m*.6+.7));
  let d=smoothstep(.6,.92,n.y)*smoothstep(.3,.8,mix(.55,wear_noise(p.xz*1.9+vec2(5.3)),fine));
- c=mix(c,vec3(.27,.24,.195),d*(k.w*.5));return mix(c0,c,bitcast<f32>(view.controls.w));
+ c=mix(c,vec3(.27,.24,.195),d*(k.w*.5));return mix(c0,(mix(c0,c,bitcast<f32>(view.controls.w))),select(1.,0.,light.sun.w>.5));
 }
 @fragment fn fs_pole(in:Output)->@location(0) vec4<f32>{let c=worn(in.color,in.world,in.local_y,materials.wear[0],materials.mottle.x);return signal_fog(vec4(source_lambert(c,normalize(in.normal),in.world),1.),in.depth);}
 @fragment fn fs_head(in:Output)->@location(0) vec4<f32>{let c=worn(in.color,in.world,in.local_y,materials.wear[1],materials.mottle.y);return signal_fog(vec4(source_lambert(c,normalize(in.normal),in.world),1.),in.depth);}

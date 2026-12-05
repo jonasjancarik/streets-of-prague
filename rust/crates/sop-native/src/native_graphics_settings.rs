@@ -190,7 +190,8 @@ impl App {
                 self.graphics_settings.accepted();
                 Some(self.audio_preferences.set_water(on))
             }
-            Edit::Look(_) | Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) => None,
+            Edit::Look(on)=>self.graphics_look(on),
+            Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) => None,
         }
     }
     /// Source setCustom: Custom is chosen (from the level drawn, or the
@@ -277,6 +278,42 @@ impl App {
         if self.graphics_settings.pending_ground.is_some()||self.graphics_settings.input_error.is_some(){return;}
         let target=(self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Custom).then_some(self.graphics_settings.ground.spacing());
         if let Some(stream)=&mut self.streaming && let Err(error)=stream.sync_ground_spacing(target){self.graphics_settings.refuse(Row::GroundFine,&error);}
+    }
+    fn look_consumers_ready(&self)->bool{
+        self.options.stream&&self.options.source_atmosphere
+            && !self.street_lamps.vehicles.shade_pending()
+            && self.gpu.as_ref().is_some_and(|g|g.water_error.is_none()
+                &&g.renderer.mapped_water_ready()&&g.renderer.source_look_ready())
+            && self.streaming.as_ref().is_some_and(|s|s.car_shade_gpu.as_ref()
+                .is_some_and(|p|s.cache.owns_temporary_gpu(p)&&p.bytes()>=sop_render::car_shade::GPU_BYTES))
+    }
+    fn look_edit_available(&self)->bool{
+        self.material_edit_available()&&self.look_consumers_ready()
+            && self.graphics_settings.pending_ground.is_none()
+            && self.graphics_view_reflections_ready()
+    }
+    fn graphics_view_reflections_ready(&self)->bool{
+        let Some(gpu)=&self.gpu else{return false;};
+        let shown=self.reflections.reflections();
+        let mirror=!self.reflections.mirror_on()||(gpu.renderer.source_mirror_ready()
+            &&gpu.renderer.ground_mirror_ready()&&gpu.source_target.as_ref().is_some_and(ReadySourceTarget::mirror_ready));
+        let river=shown==sop_render::source_mirror::Reflections::None||gpu.renderer.source_river_mirror_installed();
+        mirror&&river
+    }
+    fn graphics_look(&mut self,on:bool)->Option<Persistence>{
+        let request=(||->Result<Effective>{
+            anyhow::ensure!(self.look_edit_available(),"actual Source Look consumers are busy or unavailable");
+            let next=self.audio_preferences.graphics().with_look(on).effective().map_err(anyhow::Error::msg)?;
+            let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.look=old.look;
+            anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current Look kept");
+            sop_app::ground_controls::from_effective(&next)?;Ok(next)
+        })();
+        match request{Ok(inputs)=>{
+            // Every immutable shader/texture bank is already current. This
+            // changes one same-frame flag; the old owners remain installed.
+            let receipt=self.audio_preferences.set_look(on);
+            self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)
+        },Err(error)=>{self.graphics_settings.refuse(Row::MaterialLook,&error);None}}
     }
     fn graphics_close_relief(&mut self,on:bool)->Option<Persistence>{
         let request=(||->Result<Effective>{
@@ -390,7 +427,7 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some(),
-            look_ready:false,
+            look_ready:self.look_edit_available(),
             materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:if c.ground_fine==2.{2}else if c.ground_fine==4.{4}else{0},ground_flat:if c.ground_flat==8.{8}else{0}}},
             shadows: {
                 let q=renderer.map_or_else(||self.effective_shadow_quality(),|r|r.shadow_quality());
@@ -432,7 +469,7 @@ impl App {
             },
             "source_inputs": s.inputs,
             "source_input_error": s.input_error,
-            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":false,"car_shade":self.car_shade_status()},
+            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":self.look_edit_available(),"global_look_consumers_ready":self.look_consumers_ready(),"car_shade":self.car_shade_status()},
             "shadow_request":s.shadows(),
             "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),
             "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),

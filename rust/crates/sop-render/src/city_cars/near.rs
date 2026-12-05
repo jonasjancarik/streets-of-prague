@@ -602,7 +602,7 @@ pub(crate) fn validate_limits_mode(l:&wgpu::Limits,mode:crate::road_pose::Mode)-
             && l.max_sampled_textures_per_shader_stage >= 2
             && l.max_samplers_per_shader_stage >= 2
             && l.max_inter_stage_shader_variables
-                > crate::car_environment::AREA_LOCATION,
+                > crate::source_wear::ORIGINAL_LOCATION,
         "near car storage/vertex limits"
     );
     Ok(())
