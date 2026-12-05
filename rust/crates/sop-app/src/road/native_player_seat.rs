@@ -217,6 +217,11 @@ pub(super) fn select_loose(
 }
 
 impl NativePlayerVehicle {
+    /// One ordinary Source E choice, before any specialized transfer. Hosts can
+    /// carry this same key through occupied-driver or existing loose admission.
+    pub fn interaction_selection(&self,game:&Game,motion:&NativeMotion,traffic:&(impl AsRef<[sop_core::traffic::Agent]>+?Sized),world:&impl Ground,bags:&[bags::Bag])->Result<Option<Key>,Error>{
+        select_loose(game,motion,traffic,world,bags,self.original_present())
+    }
     /// Resolve bag/vehicle priority through the very same source E selector.
     /// A carried bag suppresses ground pickup but never a reachable vehicle.
     pub fn bag_action(

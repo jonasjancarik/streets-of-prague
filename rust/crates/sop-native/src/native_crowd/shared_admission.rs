@@ -1,7 +1,7 @@
 //! Count-only admission over actual shared civilians. No ID, RNG or constructor.
 use super::*;
 #[derive(Clone,Copy,PartialEq,Eq)]
-pub(super) enum Role{Stop,BusDriver,TramDriver,TramAlighter,FireDriver}
+pub(super) enum Role{Stop,BusDriver,TramDriver,TramAlighter,FireDriver,OrdinaryDriver}
 #[derive(Clone,Copy,Default,serde::Serialize)]
 pub(super) struct Snapshot{
     spare_people:usize,protected_mounted:usize,stop_circulation:usize,bus_driver:usize,
@@ -48,6 +48,9 @@ impl NativeCrowd{
     }
     pub(super) fn bus_driver_protected(&self,mounted:usize,stop:bool)->usize{
         mounted.saturating_sub(self.r2_ejection_count())+self.stop_credit(stop)
+    }
+    pub(super) fn ordinary_driver_protected(&self,mounted:usize,stop:bool,buses:bool)->usize{
+        self.bus_driver_protected(mounted,stop)+self.driver_credit(buses)
     }
 }
 

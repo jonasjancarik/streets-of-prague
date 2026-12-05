@@ -1016,6 +1016,11 @@ impl NativeTraffic {
     pub fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle> {
         self.traffic.detach_after_body_contact(id)
     }
+    pub(crate) fn ordinary_driver_candidate(&self,id:CityActorId)->bool{self.fault.is_none()&&self.pending_population.is_none()&&self.traffic.ordinary_driver_candidate(id)}
+    pub(crate) fn take_ordinary_driver(&mut self,id:CityActorId)->Result<(CityVehicle,traffic::OrdinaryDriver),NetworkError>{
+        if self.fault.is_some()||self.pending_population.is_some(){return Err(NetworkError::Invalid("ordinary Traffic take Source phase"));}
+        self.traffic.detach_ordinary_driver(id)
+    }
     /// Retained pre-controller membership/order, source moving hash then resting
     /// hash. IDs actually retired by this NativeKnownActors step are excluded;
     /// a same-lease shunt is not a retirement and remains queryable.

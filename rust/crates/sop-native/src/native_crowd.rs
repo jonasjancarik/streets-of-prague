@@ -1121,4 +1121,4 @@ mod bus_driver;
 #[path="native_crowd/tram.rs"]
 mod tram;
 #[allow(unused_imports,reason="Lightweight path-imported Crowd carriers do not install the Main bus owner")]
-pub(crate) use bus_driver::{Driver,DriverExit};
+pub(crate) use bus_driver::{Driver,DriverExit,DriverPlacement};

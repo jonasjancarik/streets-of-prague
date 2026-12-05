@@ -15,6 +15,7 @@ pub(crate) struct DriverExit {
     pub shared: bool,
     pub pulled: bool,
 }
+pub(crate) enum DriverPlacement { Ready(DriverExit), Support([f64;2]) }
 impl DriverExit {
     pub fn source(
         car: &Car,
@@ -22,6 +23,12 @@ impl DriverExit {
         pulled: bool,
         world: &impl Ground,
     ) -> Result<Self, NetworkError> {
+        match Self::source_ready(car,door,pulled,world)? {
+            DriverPlacement::Ready(exit)=>Ok(exit),
+            DriverPlacement::Support(_)=>Err(NetworkError::Invalid("driver actual exit support preparing")),
+        }
+    }
+    pub fn source_ready(car:&Car,door:Door,pulled:bool,world:&impl Ground)->Result<DriverPlacement,NetworkError>{
         let mut side = [-car.h.sin(), car.h.cos()];
         let forward = [car.h.cos(), car.h.sin()];
         let own = car
@@ -40,9 +47,7 @@ impl DriverExit {
             car.y + forward[1] * back + side[1] * off,
         ];
         if !world.ready(point[0], point[1]) {
-            return Err(NetworkError::Invalid(
-                "bus driver actual exit support preparing",
-            ));
+            return Ok(DriverPlacement::Support(point));
         }
         if sop_core::play::foot_blocked(world, point[0], point[1]) {
             side = [-side[0], -side[1]];
@@ -55,25 +60,46 @@ impl DriverExit {
             ];
         }
         if !world.ready(point[0], point[1]) {
-            return Err(NetworkError::Invalid(
-                "bus driver flipped support preparing",
-            ));
+            return Ok(DriverPlacement::Support(point));
         }
         let original_side = if side[0] * (-car.h.sin()) + side[1] * car.h.cos() > 0. {
             1.
         } else {
             -1.
         };
-        Ok(Self {
+        Ok(DriverPlacement::Ready(Self {
             point,
             side,
             forward,
             shared: door.side == original_side,
             pulled,
-        })
+        }))
     }
 }
 impl NativeCrowd {
+    pub(crate) fn reserve_ordinary_driver(&mut self,graph:&WalkGraph,mounted:usize,stop_waiting:bool,buses:bool)->Result<Driver,NetworkError>{
+        if self.spare_ejections()<=self.ordinary_driver_protected(mounted,stop_waiting,buses){return Err(NetworkError::Limit("actual ordinary driver shared person capacity"));}
+        self.reserve_bus_driver(graph,mounted,stop_waiting)
+    }
+    /// Exact chosen Source spawnAt, resumed before the eviction callback can
+    /// publish a person/knock/crime. No speculative side/fallback preloading.
+    #[allow(clippy::too_many_arguments,reason="Actual linear driver, chosen cursor, support and picture providers")]
+    pub(crate) fn prepare_ordinary_driver(&mut self,d:&mut Driver,cursor:&mut Option<crowd::SpawnAtCursor>,region:&mut Option<[[f64;2];2]>,exit:DriverExit,graph:&WalkGraph,world:&impl Ground,wardrobe:Wardrobe,random:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Person)->bool)->Result<bool,NetworkError>{
+        if !self.driver_reserved||self.tram_driver_reserved||d.lease.is_none(){return Err(NetworkError::Invalid("ordinary driver reservation owner"));}
+        if d.parked.is_some(){self.core.restore_parked(&mut d.parked)?;}
+        if self.core.pending().is_none(){
+            let env=NativeEnvironment{ground:world,traffic:None,velocities:&[],foreground:None};
+            if cursor.is_none(){*cursor=Some(self.core.begin_spawn_at_cursor(graph,exit.point,None)?);}
+            match self.core.advance_spawn_at_cursor(cursor.as_mut().unwrap(),&env,wardrobe,random,&mut|b|world.ready_region(b))?{
+                crowd::SpawnProgress::Support(b)=>{*region=Some(b);return Ok(false);}
+                crowd::SpawnProgress::Ready=>{*cursor=None;*region=None;d.exit=Some(exit);}
+            }
+        }
+        let p=self.core.pending().ok_or(NetworkError::Invalid("actual ordinary driver constructor absent"))?;
+        let supported=support(world,p)?.is_some();let ok=supported&&ready(p);
+        if !supported{*region=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);}
+        d.parked=self.core.park_pending()?;Ok(ok)
+    }
     pub(crate) fn reserve_tram_driver(&mut self,graph:&WalkGraph)->Result<Driver,NetworkError>{
         if self.driver_reserved||self.pending().is_some()||self.tram_available()==0{return Err(NetworkError::Limit("actual tram driver circulation capacity"));}
         self.core.preflight_spawn_at(graph,&self.ids)?;let lease=self.ids.allocate()?;self.driver_reserved=true;self.tram_driver_reserved=true;
@@ -160,6 +186,13 @@ impl NativeCrowd {
         world: &impl Ground,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<(CityActorId, bool), NetworkError> {
+        let role=if self.tram_driver_reserved{super::shared_admission::Role::TramDriver}else{super::shared_admission::Role::BusDriver};
+        self.publish_driver(d,world,random,role)
+    }
+    pub(crate) fn publish_ordinary_driver(&mut self,d:&mut Driver,world:&impl Ground,random:&mut dyn FnMut()->f64)->Result<(CityActorId,bool),NetworkError>{
+        self.publish_driver(d,world,random,super::shared_admission::Role::OrdinaryDriver)
+    }
+    fn publish_driver(&mut self,d:&mut Driver,world:&impl Ground,random:&mut dyn FnMut()->f64,role:super::shared_admission::Role)->Result<(CityActorId,bool),NetworkError>{
         let exit = d
             .exit
             .ok_or(NetworkError::Invalid("actual driver phase not prepared"))?;
@@ -204,7 +237,7 @@ impl NativeCrowd {
             .unwrap();
         *self.core.people_mut()[i].support_mut() = support;
         self.held[i] = false;
-        self.note_shared_person(id,if self.tram_driver_reserved{super::shared_admission::Role::TramDriver}else{super::shared_admission::Role::BusDriver})?;self.tram_driver_reserved=false;
+        self.note_shared_person(id,role)?;self.tram_driver_reserved=false;
         self.driver_reserved = false;
         self.prepared = false;
         Ok((id, exit.shared))
