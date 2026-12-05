@@ -100,8 +100,8 @@ impl super::NativeTraffic{
     pub(crate) fn prepare_parked_count<T>(&mut self,cache:&Cache<T>,count:usize)->Result<(),NetworkError>{self.query.get_mut().grow(cache,count.checked_add(1024).ok_or(NetworkError::Limit("parked query count"))?)}
     pub(crate) fn install_parked_sources<T>(&mut self,cache:&Cache<T>,index:&Arc<MapIndex>,epoch:u32,banks:impl Iterator<Item=Arc<Bank>>)->Result<(),NetworkError>{
         if self.pending_population.is_some(){return Err(NetworkError::Invalid("parked query publication during Population hold"));}
-        let mut next:[Option<Arc<Bank>>;49]=std::array::from_fn(|_|None);let mut len=0;let mut total=1024usize;
-        for bank in banks{if len==49||!bank.owns(index,epoch,&self.ids){return Err(NetworkError::Invalid("parked query same scene/namespace/home envelope"));}total=total.checked_add(bank.count()).ok_or(NetworkError::Limit("parked query actual census sum"))?;next[len]=Some(bank);len+=1;}
+        let mut next:[Option<Arc<Bank>>;49]=std::array::from_fn(|_|None);let mut total=1024usize;
+        for (len,bank) in banks.enumerate(){if len==49||!bank.owns(index,epoch,&self.ids){return Err(NetworkError::Invalid("parked query same scene/namespace/home envelope"));}total=total.checked_add(bank.count()).ok_or(NetworkError::Limit("parked query actual census sum"))?;next[len]=Some(bank);}
         self.query.get_mut().grow(cache,total)?;
         self.parking_sources.clear();self.parking_sources.extend(next.into_iter().flatten());
         self.parking_frozen.clear();self.parking_frozen.extend(self.parking_sources.iter().map(|b|b.frame()));Ok(())
