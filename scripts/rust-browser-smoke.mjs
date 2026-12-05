@@ -269,7 +269,6 @@ try{
   if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===6,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
   result.audio_prepare=f;
  }
- if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
@@ -289,6 +288,9 @@ try{
  }
  if(args.includes('--owned-van'))result.saved_van=await beginSavedVan(page,out,record);
  if(ordinary)result.saved_ordinary=await beginSavedRoad(page,out,record,ordinary);
+ // Owned Source fixtures derive from their genuine Clear baseline. Select
+ // Rain through ordinary controls only after restoring that actual vehicle.
+ if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  if(args.includes('--audio')&&args.includes('--source-world'))result.audio_engine=await observeEngine(page,record);
  if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
