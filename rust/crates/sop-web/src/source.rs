@@ -566,6 +566,26 @@ impl State {
         }
         Ok(())
     }
+    /// Existing accepted AO kit owes only208B recurring Queue; noise creation
+    /// temporarily needs4096B. Same cache, returned only after real acknowledgement.
+    pub fn ambient_noise_credit(&self)->Result<TemporaryGpu>{reserve_gpu(&self.cache,usize::try_from(sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES-sop_render::source_post::AMBIENT_QUEUE_BYTES)?,"Source AO noise cold Queue")}
+    pub fn ambient_preparation_credit(&self)->Result<(TemporaryCpu,TemporaryGpu)>{
+        let cpu=self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("Source AO shader/target CPU credit")?;
+        let bytes=usize::try_from(sop_render::source_post::GLOW_GPU_BYTES+sop_render::source_post::AMBIENT_GPU_BYTES+sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES)?;
+        Ok((cpu,reserve_gpu(&self.cache,bytes,"Source AO current/candidate/noise Queue")?))
+    }
+    /// Both transfers validate while old/new resources are still funded. Their
+    /// infallible publication occurs only after the matching renderer swap.
+    pub fn prepare_ambient_publication<'a>(&'a mut self,bytes:usize,post:&'a mut TemporaryGpu)->Result<(sop_world::streaming::GpuTransfer<'a>,sop_world::streaming::GpuTransfer<'a>)>{
+        let shadow=self.material_shadow.context("Source AO material recipe")?;
+        let retained=material_bound(shadow)?.checked_add(bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source AO target invoice")?;
+        let target=self.target_candidate.as_mut().context("Source AO target reservation")?;
+        let material=self.material_gpu.as_mut().context("Source AO material reservation")?;
+        let presentation=self.presentation_gpu.as_mut().context("Source AO presentation reservation")?;
+        let extra=usize::try_from(sop_render::source_post::AMBIENT_GPU_BYTES+sop_render::source_post::AMBIENT_QUEUE_BYTES)?;
+        let total=presentation.bytes().checked_add(extra).context("Source AO retained invoice")?;
+        Ok((material.prepare_transfer(target,retained)?,presentation.prepare_transfer(post,total)?))
+    }
     /// A saved road/bus family's actual GPU, added to the actor recipe (x2)
     /// before the renderer creating it exists. `queue_free` of those bytes are
     /// resident only (never a browser Queue copy): their x2 half is not owed.

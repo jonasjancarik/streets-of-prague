@@ -81,9 +81,24 @@ pub const GLOW_CPU_RETAINED_BYTES:usize=std::mem::size_of::<ReadyPost>()+2*std::
 /// Gaussian Vec current/growth overlap. No queued texture pixels are involved.
 pub const GLOW_TARGET_CPU_COLD_BYTES:usize=BLUR_BUFFER_BYTES as usize
     +std::mem::size_of::<[BlurUniform;BLUR_PASSES]>()+(22+2*(8+16))*std::mem::size_of::<f64>()
-    +4*std::mem::size_of::<Vec<f64>>();
+    +4*std::mem::size_of::<Vec<f64>>()
+    +25*std::mem::size_of::<wgpu::BindGroupEntry<'static>>() +std::mem::size_of::<Vec<wgpu::BindGroupEntry<'static>>>();
 pub const GLOW_CPU_COLD_BYTES:usize=4*(SHADER.len()+crate::grade::WGSL.len())
     +4*std::mem::size_of::<String>()+GLOW_TARGET_CPU_COLD_BYTES;
+/// Actual Source AO retained kit and once-only noise Queue peak. The recurring
+/// frame writes only the208B matrix/control prefix; its constants stay mapped.
+pub const AMBIENT_GPU_BYTES:u64=AMBIENT_BYTES+DENOISE_NOISE_BYTES;
+pub const AMBIENT_QUEUE_BYTES:u64=AMBIENT_FRAME_BYTES;
+pub const AMBIENT_COLD_QUEUE_BYTES:u64=DENOISE_NOISE_BYTES;
+/// Three more shader sources, deterministic noise/permutations and mapped
+/// constants/layout entries. Current+candidate ReadyPost headers are explicit.
+pub const AMBIENT_CPU_COLD_BYTES:usize=GLOW_CPU_COLD_BYTES
+    +3*(SHADER.len()+crate::grade::WGSL.len())+3*std::mem::size_of::<String>()
+    +DENOISE_NOISE_BYTES as usize+768*std::mem::size_of::<usize>()
+    +3*std::mem::size_of::<Vec<usize>>()+2*AMBIENT_BYTES as usize
+    +18*std::mem::size_of::<wgpu::BindGroupEntry<'static>>()
+    +std::mem::size_of::<Vec<wgpu::BindGroupEntry<'static>>>()
+    +std::mem::size_of::<ReadyPost>()+2*std::mem::size_of::<usize>();
 /// Current frame uniform and its one actual rendered-frame Queue image.
 pub const GLOW_GPU_BYTES:u64=UNIFORM_BYTES;
 pub const GLOW_QUEUE_BYTES:u64=UNIFORM_BYTES;
@@ -537,8 +552,9 @@ impl Renderer {
     async fn prepare_source_post_dependencies(&self,samples:u32,ambient:bool,motion_blur:bool)->Result<ReadyPost>{
         let limits=self.device.limits();
         ensure!(limits.max_sampled_textures_per_shader_stage>=5&&limits.max_samplers_per_shader_stage>=1
-            &&limits.max_uniform_buffers_per_shader_stage>=2&&limits.max_uniform_buffer_binding_size>=UNIFORM_BYTES,
+            &&limits.max_uniform_buffers_per_shader_stage>=if ambient{3}else{2}&&limits.max_uniform_buffer_binding_size>=if ambient{AMBIENT_BYTES}else{UNIFORM_BYTES},
             "Source post hardware limits");
+        if ambient{let features=self.adapter.get_texture_format_features(AO_FORMAT);ensure!(features.allowed_usages.contains(wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_DST)&&features.flags.contains(wgpu::TextureFormatFeatureFlags::FILTERABLE),"Source AO R8 render/filter/noise capability");}
         let d = &self.device;
         if let Some(scene) = &self.source_scene {
             ensure!(scene.sample_count() == samples, "post/scene sample count mismatch");

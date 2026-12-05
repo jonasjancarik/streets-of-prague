@@ -4,10 +4,10 @@
 //! `firstPersonOptions`, a nested page with the shared sop_app::first_person
 //! rows) and, where it draws a minimap, Minimap (Source `minimap`). Every other
 //! row the shared panel lists shows its stored value and an explicit gate: the
-//! browser applies Source glow only with its current prepared HDR target. Driving
-//! motion blur, AO and wet-street
-//! reflections remain gated; their stored values stay opaque. The real Glow
-//! row writes only the existing graphics/graphicsCustom Source keys.
+//! browser applies glow and driving motion with the prepared HDR/depth kit.
+//! Ambient shading stages the genuine shared GTAO kit and replacement target
+//! before committing its existing graphics/graphicsCustom Source keys. Wet-street
+//! reflections remain gated; their stored values stay opaque.
 //! Sound (Source's Sound tab: Sound, Car radio, Noise cancelling, Mixer) is a
 //! sibling page of the main rows, as Source keeps it on its own tab, with the
 //! shared sop_app::sound_settings rows; Car radio stays read-only until a
@@ -125,6 +125,7 @@ pub struct Settings<S> {
     /// Cached only from the actual current renderer+target, never a stored claim.
     glow_ready: bool,
     motion_ready:bool,blur_asked_off:bool,
+    ambient_ready:bool,ambient_asked:Option<u8>,ambient_pending:Option<u8>,ambient_refused:bool,
     post_asked:Option<bool>,
     last: Option<PersistenceOutcome>,
     /// The last passing-traffic update the host ran (None before the first):
@@ -187,7 +188,7 @@ impl<S: Storage> Settings<S> {
             sound,
             game: false,
             reduced_motion: None,
-            glow_ready:false,post_asked:None,motion_ready:false,blur_asked_off:false,
+            glow_ready:false,post_asked:None,motion_ready:false,blur_asked_off:false,ambient_ready:false,ambient_asked:None,ambient_pending:None,ambient_refused:false,
             last: None,
             traffic: None,
             horns: None,
@@ -196,8 +197,15 @@ impl<S: Storage> Settings<S> {
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
     pub fn set_motion_ready(&mut self,ready:bool,asked_off:bool){self.motion_ready=ready;self.blur_asked_off=asked_off;}
     pub fn motion_blur(&self)->bool{self.prefs.motion_blur&&!self.blur_asked_off}
+    pub fn set_ambient_ready(&mut self,ready:bool,asked:Option<u8>){self.ambient_ready=ready;self.ambient_asked=asked;}
+    pub fn ambient(&self)->u8{self.ambient_asked.unwrap_or(self.prefs.graphics.drawn().ao)}
+    pub fn pending_ambient(&self)->Option<u8>{self.ambient_pending}
+    pub fn finish_ambient(&mut self,level:u8,accepted:bool){
+        if self.ambient_pending!=Some(level){return;}self.ambient_pending=None;self.ambient_refused=!accepted;
+        if accepted{self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:None,ao:Some(level)}));}
+    }
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
-    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s}
+    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none();s}
     /// The host's passing-traffic outcome of this render frame. Display
     /// support only: never stored, never an edit.
     pub fn set_traffic(&mut self, outcome: crate::traffic_audio::Outcome) {
@@ -431,10 +439,15 @@ impl<S: Storage> Settings<S> {
                 Applied::default()
             }
             Action::Edit(Edit::MotionBlur(on))=>{if self.motion_ready{self.edit(PreferenceEdit::MotionBlur(on));}Applied::default()}
+            Action::Edit(Edit::Ambient(level))=>{
+                self.ambient_refused=false;
+                if self.ambient_ready||level==0{self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:None,ao:Some(level)}));}
+                else{self.ambient_pending=Some(level);}
+                Applied::default()
+            }
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::Ambient(_)
-                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -462,14 +475,15 @@ impl<S: Storage> Settings<S> {
     /// Other unsupported effects remain explicit in Supports.
     fn graphics(&self) -> Graphics {
         let g = &self.prefs.graphics;
-        let drawn = g.drawn();
+
         Graphics {
             choice: g.choice,
             auto_tier: AUTO_TIER,
             glow: self.glow(),
             glow_fixed:self.post_asked.is_some(),
-            post_ready:self.glow_ready,post_on:self.glow(),
-            ambient: drawn.ao,
+            post_ready:self.glow_ready,post_on:self.glow()||self.ambient()>0,
+            ambient: self.ambient(),ambient_ready:self.ambient_ready,ambient_fixed:self.ambient_asked.is_some(),
+            refused:self.ambient_refused.then_some(Row::Ambient),
             reflections: g.reflections,
             water: g.water(),
             ..Graphics::default()
@@ -507,6 +521,7 @@ impl<S: Storage> Settings<S> {
         let mut items = self
             .panel
             .items(self.snapshot(view, view_available, minimap));
+        if self.ambient_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI STÍNOVÁNÍ"}else{"PREPARING SHADING"};}
         // The native "F11" shortcut is not a browser key: the row opens its page.
         for row in &mut items.rows {
             if row.row == Row::FirstPerson {
@@ -527,7 +542,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Materials => "Materials",
                 sop_app::settings::Page::Roofs => "Roofs",
             } },
-            "graphics": self.graphics(),
+            "graphics": self.graphics(),"ambient_pending":self.ambient_pending,
             "lang": self.prefs.lang.as_str(),
             "stored_view": self.prefs.view.as_str(),
             "first_person": {

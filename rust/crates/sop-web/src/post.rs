@@ -24,8 +24,19 @@ pub(crate) struct Picture {
 pub(crate) const CPU_BYTES: usize = size_of::<Picture>()
     + size_of::<Accepted>()
     + size_of::<NearestOthers>()
-    + size_of::<PostScene>();
+    + size_of::<PostScene>()+size_of::<Request>();
 const _: () = assert!(CPU_BYTES <= 4096);
+/// Canonical caught Source preferences/query, resolved before any GPU allocation.
+#[derive(Clone,Copy,Debug,Default,serde::Serialize)]
+pub(crate) struct Request{pub asked:Option<u8>,pub level:u8}
+impl Request{
+    pub fn from_source(store:&impl sop_app::persistence::Storage,query:Option<&str>)->Self{
+        let asked=query.map(|q|match q{"off"=>0,"1"=>1,"2"=>2,"3"=>3,_=>2});
+        let prefs=sop_app::persistence::graphics::GraphicsPrefs::load(store);
+        Self{asked,level:asked.unwrap_or(prefs.drawn().ao)}
+    }
+}
+
 pub(crate) struct Owners<'a> {
     pub owner: Option<&'a crate::van::Owner>,
     pub city: Option<&'a crate::traffic::City>,
@@ -148,4 +159,13 @@ impl Picture {
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"accepted":self.accepted,"waiting_for_ground":self.waiting,"cpu_bytes":CPU_BYTES})
     }
+}
+
+/// The existing JS AbortController owns this real signal. Read it through
+/// already-enabled js-sys rather than widening web-sys features or a scheduler.
+pub(crate) fn cancelled(signal:Option<&js_sys::Object>)->Result<bool>{
+    let Some(signal)=signal else{return Ok(false);};
+    let value=js_sys::Reflect::get(signal,&wasm_bindgen::JsValue::from_str("aborted"))
+        .map_err(|_|anyhow::anyhow!("Source shading cancellation signal unavailable"))?;
+    value.as_bool().ok_or_else(||anyhow::anyhow!("invalid Source shading cancellation signal"))
 }

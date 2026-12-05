@@ -104,6 +104,27 @@ async function resizeMaterials(){
  if(pendingSize){void resizeMaterials();return;}
  if(!stopped&&!xr.active)raf=requestAnimationFrame(frame);
 }
+// The same graphics hold/drain as recovery: first acknowledge the one owned
+// Source job, then take the mutable GPU borrow. No new scheduler or tile owner.
+async function prepareAmbient(){
+ if(!game||sizing||recovering||sourceDraining||contextLost||stopped||sourceRestoring)return;
+ sizingSnapshot=JSON.parse(game.status());sizingSnapshot.settings=JSON.parse(game.settings_state());
+ const cancel=new AbortController(),abort=e=>{if(e.type==='pagehide'||e.key==='Escape'){if(e.type==='keydown'){e.preventDefault();e.stopImmediatePropagation();}cancel.abort();}};
+ addEventListener('keydown',abort,true);addEventListener('pagehide',abort);
+ sourceDraining=true;cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();
+ try{
+  await acknowledgeSourceJob();
+  if(contextLost||stopped||cancel.signal.aborted)throw Error('Graphics changed before shading preparation');
+  sizing=true;sourceDraining=false;
+  await game.prepare_pending_ambient(cancel.signal);
+ }catch(error){game.cancel_pending_ambient();if(!contextLost&&!cancel.signal.aborted)notify(sizingSnapshot?.settings?.lang==='cs'?'Stínování se nepodařilo změnit. Původní nastavení zůstalo.':'Could not change shading. Kept the previous setting.');}
+ finally{removeEventListener('keydown',abort,true);removeEventListener('pagehide',abort);sourceDraining=false;sizing=false;sizingSnapshot=null;previous=undefined;}
+ if(contextLost)return;
+ if(pendingRecovery){pendingRecovery=false;void recover();return;}
+ renderSettings(game.settings_state());game.pause(paused);audioGate();
+ if(pendingSize){void resizeMaterials();return;}
+ if(!stopped&&!xr.active)raf=requestAnimationFrame(frame);
+}
 function civil(){const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Prague',weekday:'short',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric',hourCycle:'h23'}).formatToParts(new Date()).filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return [['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(p.weekday),Number(p.hour)*3600+Number(p.minute)*60+Number(p.second),[0,31,59,90,120,151,181,212,243,273,304,334][Number(p.month)-1]+Number(p.day)];}
 function notify(text){message.classList.add('toast');message.textContent=text;message.hidden=false;setTimeout(()=>{if(!stopped&&!contextLost)message.hidden=true;},3000);}
 function save(){if(recovering||sourceDraining||contextLost||xrPreparing||sizing)throw Error('Graphics are restoring');const slot='hand:'+Date.now();game.save_slot(slot,Date.now());try{localStorage.setItem('rust-browser:last-slot',slot);}catch{}notify('Saved');return slot;}
@@ -208,25 +229,27 @@ function renderSettings(raw){
   if(was==='FirstPerson'||was==='Sound')list.focus();
  }
  document.querySelector('#settings-message').textContent=it.message;document.querySelector('#settings-hints').textContent=it.hints.join(' · ');
+ if(s.ambient_pending!=null&&!sizing&&!sourceDraining&&!recovering)queueMicrotask(()=>void prepareAmbient());
  return s;
 }
 function openSettings(){if(!game||settingsShown||sourceRestoring||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||xr.active||xr.busy)return;pause(true);const s=renderSettings(game.settings_open());document.querySelector('#settings-rows').focus();return s;}
-function closeSettings(){if(!settingsShown)return;game.settings_close();renderSettings(game.settings_state());pause(false);canvas.focus?.();}
+function closeSettings(){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;game.settings_close();renderSettings(game.settings_state());pause(false);canvas.focus?.();}
 // Escape/B/the dialog's back button: a nested page returns to the main rows;
 // the main rows close Settings and resume play (Source main.ts Escape).
-function settingsBack(){if(!settingsShown)return;const s=renderSettings(game.settings_back());if(!s.open){pause(false);canvas.focus?.();}return s;}
-function settingsKey(name){return renderSettings(game.settings_input(name));}
-function settingsFirstPerson(name,value){if(!settingsShown)return;try{return renderSettings(game.settings_first_person(name,String(value)));}catch(error){fail(error);}}
-function settingsSound(name,value){if(!settingsShown)return;try{return renderSettings(game.settings_sound(name,String(value)));}catch(error){fail(error);}}
+function settingsBack(){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;const s=renderSettings(game.settings_back());if(!s.open){pause(false);canvas.focus?.();}return s;}
+function settingsRead(){if(sizing||recovering||sourceDraining){if(sizingSnapshot?.settings?.items)return sizingSnapshot.settings;throw Error('Graphics are preparing');}return JSON.parse(game.settings_state());}
+function settingsKey(name){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();return renderSettings(game.settings_input(name));}
+function settingsFirstPerson(name,value){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;try{return renderSettings(game.settings_first_person(name,String(value)));}catch(error){fail(error);}}
+function settingsSound(name,value){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;try{return renderSettings(game.settings_sound(name,String(value)));}catch(error){fail(error);}}
 // A tap on a Sound row selects it (same rows the keys move through).
-function settingsSoundFocus(name){let s=JSON.parse(game.settings_state());const at=()=>s.items.rows?.find(r=>r.selected)?.id;
+function settingsSoundFocus(name){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();let s=JSON.parse(game.settings_state());const at=()=>s.items.rows?.find(r=>r.selected)?.id;
  for(let n=0;n<s.items.rows.length&&at()!==name;n++)s=settingsKey('down');return s;}
-function settingsPage(page){if(!settingsShown)return;try{return renderSettings(game.settings_page(page));}catch(error){fail(error);}}
+function settingsPage(page){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;try{return renderSettings(game.settings_page(page));}catch(error){fail(error);}}
 // Source tab order from Rust (Game, Display and controls, Sound): step or jump, no wrap.
-function settingsTab(step,end){if(!settingsShown)return;const tabs=JSON.parse(game.settings_state()).tabs,at=tabs.findIndex(t=>t.selected);
+function settingsTab(step,end){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;const tabs=JSON.parse(game.settings_state()).tabs,at=tabs.findIndex(t=>t.selected);
  const to=end===undefined?Math.max(0,Math.min(tabs.length-1,at+step)):end<0?0:tabs.length-1;if(to===at)return;settingsPage(tabs[to].id);return tabs[to].id;}
 // Pointer/touch: a tap selects a row; a tap on the selected row chooses it.
-function settingsPick(index){let s=JSON.parse(game.settings_state());const at=()=>s.items.rows.findIndex(r=>r.selected);
+function settingsPick(index){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();let s=JSON.parse(game.settings_state());const at=()=>s.items.rows.findIndex(r=>r.selected);
  if(at()===index)return settingsKey('activate');for(let n=0;n<s.items.rows.length&&at()!==index;n++)s=settingsKey('down');return s;}
 // Source main.ts: Escape pauses by opening Settings and closes them again.
 function escape(){if(settingsShown)settingsBack();else if(paused)pause(false);else openSettings();}
@@ -310,7 +333,7 @@ try{
  if(query.has('owned')&&(!(sourceVan||sourceOrdinary||sourceFormed||sourceBus)||!sourceRapier||!sourceDetailed))throw Error('owned=van/ordinary/sedan/coupe/bus/minibus requires world=source&materials=source&actors=detailed&physics=rapier');
  if(query.has('physics')&&(!sourceWorld||query.get('physics')!=='rapier'))throw Error('physics=rapier requires world=source');
  if(query.get('actors')==='detailed'&&!sourceMaterials)throw Error('Detailed actors require world=source&materials=source');
- resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceTraffic?WebGame.create_source_traffic:sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus)):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed)):sourceOrdinary?WebGame.create_source_ordinary:sourceVan?WebGame.create_source_van:sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed)):sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,DATA,'/',query.get('backend')||'webgpu',...civil());
+ resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceTraffic?((...args)=>WebGame.create_source_traffic(...args,query.get('ao'))):sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus,query.get('ao'))):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed,query.get('ao'))):sourceOrdinary?((...args)=>WebGame.create_source_ordinary(...args,query.get('ao'))):sourceVan?((...args)=>WebGame.create_source_van(...args,query.get('ao'))):sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed,query.get('ao'))):sourceDetailed?((...args)=>WebGame.create_source_detailed(...args,query.get('ao'))):sourceMaterials?((...args)=>WebGame.create_source_materials(...args,query.get('ao'))):sourceWorld?WebGame.create_source:WebGame.create)(canvas,DATA,'/',query.get('backend')||'webgpu',...civil());
  // Source preferences (language, stored camera choice) before the first frame.
  renderSettings(game.settings_start(query.get('lang'),navigator.language||'en',query.has('vr'),query.has('tps'),query.has('fps')));
  game.source_post_override(query.get('post'));
@@ -322,7 +345,7 @@ try{
  if(document.hidden)pause(true);message.hidden=true;
  document.querySelector('#save').disabled=false;document.querySelector('#load').disabled=false;
  const opener=document.querySelector('#settings-open');opener.disabled=false;
- const guard=f=>(...a)=>{if(sizing)return;try{return f(...a);}catch(error){fail(error);}};
+ const guard=f=>(...a)=>{if(sizing||recovering||sourceDraining||contextLost)return;try{return f(...a);}catch(error){fail(error);}};
  opener.addEventListener('click',guard(()=>{opener.blur();openSettings();}));
  document.querySelector('#settings-close').addEventListener('click',guard(settingsBack));
  document.querySelector('#settings-rows').addEventListener('click',guard(e=>{const li=e.target.closest('li');if(li&&settingsShown)settingsPick(Number(li.dataset.index));}));
@@ -330,7 +353,7 @@ try{
  document.querySelector('#settings-tabs').addEventListener('keydown',guard(e=>{const move={ArrowRight:[1],End:[0,1],ArrowLeft:[-1],Home:[0,-1]}[e.key];if(!move||!settingsShown)return;e.preventDefault();e.stopPropagation();const to=settingsTab(...move);if(to)document.querySelector('#settings-tab-'+to)?.focus();}));
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
  globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
-  settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,escape,state:()=>JSON.parse(game.settings_state()),shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
+  settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
   step:(count,input={})=>{if(!Number.isInteger(count)||count<1||count>600)throw Error('bounded fixed-step count');cancelAnimationFrame(raf);previous=undefined;for(let i=0;i<count;i++){pollPad(1/60);advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);}return JSON.parse(game.status());},
