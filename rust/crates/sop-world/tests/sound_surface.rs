@@ -410,3 +410,46 @@ fn structural_spatial_and_query_budgets_are_explicit() {
         Err(Error::Limit)
     );
 }
+#[test]
+fn roof_cohort_known_empty_differs_from_missing_and_out_of_map() {
+    // A 2x2 Source map; members outside it are absence, not missing data.
+    let member = |missing: Option<[i32; 2]>, roof: f64| {
+        move |c: [i32; 2]| {
+            if !(0..2).contains(&c[0]) || !(0..2).contains(&c[1]) {
+                RoofMember::OutOfDomain
+            } else if Some(c) == missing {
+                RoofMember::Missing
+            } else {
+                RoofMember::Ready(if c == [1, 0] { roof } else { f64::NEG_INFINITY })
+            }
+        }
+    };
+    assert_eq!(roof_cohort([0, 0], member(None, f64::NEG_INFINITY)), Ok(f64::NEG_INFINITY));
+    assert_eq!(roof_cohort([0, 0], member(None, 9.)), Ok(9.));
+    assert_eq!(roof_cohort([-9, -9], member(Some([0, 0]), 9.)), Ok(f64::NEG_INFINITY));
+    // A roof already proven elsewhere never hides a missing member.
+    assert_eq!(
+        roof_cohort([0, 0], member(Some([1, 1]), 9.)),
+        Err(Error::Missing(Missing::RoofCoverage))
+    );
+    // A ready top is finite or -Infinity; NaN and +Infinity are refused.
+    for bad in [f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            roof_cohort([0, 0], member(None, bad)),
+            Err(Error::Missing(Missing::RoofCoverage))
+        );
+    }
+    // Order independent; these tile/generation/readiness changes alter the
+    // bounded key (a cache key, not a collision-free proof).
+    let a = [([0, 0], 1, true), ([1, 0], 2, true)];
+    let b = [([1, 0], 2, true), ([0, 0], 1, true)];
+    assert_eq!(cohort_revision(a), cohort_revision(b));
+    for changed in [
+        [([0, 0], 1, true), ([1, 0], 3, true)],
+        [([0, 0], 1, true), ([1, 0], 2, false)],
+        [([0, 0], 1, true), ([1, 1], 2, true)],
+    ] {
+        assert_ne!(cohort_revision(a), cohort_revision(changed));
+    }
+    assert_ne!(cohort_revision(a), cohort_revision([([0, 0], 1, true)]));
+}

@@ -17,9 +17,9 @@ use sop_app::sound::{
 use sop_core::{Camera, network::RawStreetEdge, play::Game, random::SessionRandom};
 use sop_world::{
     sound_surface::{
-        self as surface, Missing, PassageCache, PassageSample, TyreLatch, TyreSurface,
+        self as surface, Missing, PassageCache, PassageSample, RoofMember, TyreLatch, TyreSurface,
     },
-    streaming::{Cache, NearbyTiles, TemporaryCpu},
+    streaming::{Cache, NearbyTiles, TemporaryCpu, TileId},
     tile_job::PreparedTile,
 };
 
@@ -411,8 +411,8 @@ impl Audio {
         Ok(())
     }
     /// Native refresh_shelter on the render clock: an eye-view gait sample,
-    /// passage from the actual Source sound receipt, roofs from the (still
-    /// absent) shared roof provider. No sample means open air (0).
+    /// passage from the actual Source sound receipt, roofs from the Source
+    /// 3x3 roof cohort (`roof`). No sample means open air (0), as native.
     pub fn refresh_shelter(
         &mut self,
         sample: Option<PassageSample>,
@@ -674,7 +674,7 @@ impl Audio {
         serde_json::json!({"door_events":self.door_total,"recipes":self.played,"dropped":self.dropped,"pending":self.pending.len(),
             "running":self.running,"on":self.on,"playing":self.playing,"sample_ready":self.seconds.is_some(),"feet_ready":self.feet_seconds.is_some(),
             "epoch":self.epoch,"sequence":self.sequence,
-            "feet":{"calls":self.feet.total,"shelter":self.shelter,"shelter_error":self.shelter_error.map(|e|format!("{e:?}")),"recent":feet},
+            "feet":{"calls":self.feet.total,"shelter":self.shelter,"shelter_error":self.shelter_error.map(|e|format!("{e:?}")),"shelter_source":"sound_receipt_passage+source_roof_cohort","recent":feet},
             "crashes":{"observed":self.crashes.total,"recent":crashes},
             "synth":self.synth.as_ref().map(|p|{let mut s=p.synth.status();
                 s["synth_retained_bytes"]=s["retained_bytes"].take();s["retained_bytes"]=p.retained_bytes().into();
@@ -693,11 +693,161 @@ impl Audio {
     }
 }
 
+/// One Source roof cohort member (native precipitation_roof membership): a
+/// cell whose centre is not in the actual Source coverage is out of the map.
+/// An in-map cell counts only as the CURRENT resident whose CPU payload is
+/// admitted (Collision or later, so GPU recovery keeps it), whose World owns
+/// this cell of this very source map, whose requested Shell receipt (the
+/// no-IPR buildings) exists for that map, AND whose World certifies its
+/// canonical raw roof contributor set (OSM, IPR, requested landmark and
+/// shelter contributors) through `source_roof_readiness()`. A coarse or
+/// historical World without that certificate stays Missing even when it
+/// requested no Shell. Its top is the World's own `rooftop_owned` (prepared
+/// roofs, actual shelters, landmark replacement roofs); nothing here builds
+/// roofs. Allocation free.
+///
+/// PENDING (Root/World batch): `World::source_roof_readiness()` returning a
+/// Copy readiness value with `is_ready()` is the agreed World-owned API and
+/// does not exist on base 1989da4c; this call type-checks only once that
+/// implementation is merged. No stub or fallback is provided here.
+fn roof_member(
+    g: &sop_world::cache_ground::CacheGround<'_>,
+    id: TileId,
+    x: f64,
+    y: f64,
+) -> RoofMember {
+    use sop_world::streaming::Readiness;
+    let index = g.index;
+    let centre = [
+        (f64::from(id.0) + 0.5) * index.tile - index.origin[0],
+        (f64::from(id.1) + 0.5) * index.tile - index.origin[1],
+    ];
+    if g.coverage.at(centre) != Some(id) {
+        return RoofMember::OutOfDomain;
+    }
+    let Some(r) = g.cache.resident(id) else {
+        return RoofMember::Missing;
+    };
+    let Some(tile) = r.payload.as_ref().filter(|_| {
+        matches!(
+            r.readiness,
+            Readiness::Collision | Readiness::Coarse | Readiness::Fine
+        )
+    }) else {
+        return RoofMember::Missing;
+    };
+    let world = &tile.world;
+    let owned = std::sync::Arc::ptr_eq(&world.index, index)
+        && world
+            .tiles
+            .iter()
+            .any(|t| t.metadata.i == id.0 && t.metadata.j == id.1)
+        && (!tile.shell_requested
+            || matches!(&tile.shell, Ok(Some(shell)) if shell.owns(index)))
+        && world.source_roof_readiness().is_ready();
+    if !owned {
+        return RoofMember::Missing;
+    }
+    RoofMember::Ready(world.rooftop_owned(x, y))
+}
+/// The browser's precipitation roof (native `precipitation_roof`): the
+/// highest owned roof over the point in the Source 3x3 home-tile cohort.
+/// Known -Infinity only when every in-map member is ready; a point outside
+/// the Source map uses the grid cell it lies in, whose out-of-map members are
+/// absent by definition. Missing/stale/cancelled members, a legacy world or a
+/// countryside map (no browser owner) are Missing(RoofCoverage).
+pub(crate) fn roof(
+    view: &crate::source::View<'_>,
+    x: f64,
+    y: f64,
+) -> Result<f64, surface::Error> {
+    let crate::source::View::Source(g) = view else {
+        return Err(surface::Error::Missing(Missing::RoofCoverage));
+    };
+    if !x.is_finite() || !y.is_finite() || x.abs() > 1e9 || y.abs() > 1e9 {
+        return Err(surface::Error::Invalid);
+    }
+    let home = match g.coverage.at([x, y]) {
+        Some(id) => id,
+        None if g.index.countryside.is_none() => {
+            let cell = |v: f64, origin: f64| ((v + origin) / g.index.tile).floor();
+            let c = [cell(x, g.index.origin[0]), cell(y, g.index.origin[1])];
+            if !c
+                .iter()
+                .all(|v| (f64::from(i32::MIN + 1)..=f64::from(i32::MAX - 1)).contains(v))
+            {
+                return Err(surface::Error::Invalid);
+            }
+            TileId(c[0] as i32, c[1] as i32)
+        }
+        None => return Err(surface::Error::Missing(Missing::RoofCoverage)),
+    };
+    surface::roof_cohort([home.0, home.1], |[i, j]| {
+        roof_member(g, TileId(i, j), x, y)
+    })
+}
+/// Native `precipitation_top`: the actual ready ground, every upper deck and
+/// the roof cohort over the point. Any unready/invalid part is an error,
+/// which footing reports as Missing(Exposure).
+pub(crate) fn precipitation_top(
+    view: &crate::source::View<'_>,
+    x: f64,
+    y: f64,
+) -> Result<f64, surface::Error> {
+    use sop_core::play::Ground;
+    let exposure = surface::Error::Missing(Missing::Exposure);
+    if !view.ready(x, y) {
+        return Err(exposure);
+    }
+    let mut top = view.terrain_height(x, y);
+    if !top.is_finite() {
+        return Err(exposure);
+    }
+    let mut valid = true;
+    view.each_level(x, y, &mut |level, h| {
+        if level > 0 {
+            if h.is_finite() {
+                top = top.max(h);
+            } else {
+                valid = false;
+            }
+        }
+    });
+    if !valid {
+        return Err(exposure);
+    }
+    top = top.max(roof(view, x, y)?);
+    if top.is_finite() { Ok(top) } else { Err(exposure) }
+}
+/// The shelter latch key (native `Streaming::joined`): the source map and the
+/// revision of every resident roof owner. A bounded 64-bit cache key, not a
+/// unique proof: retiring, re-admitting or regenerating a tile alters it
+/// except on a hash collision. A map address can be reused after a load, so
+/// `Audio::begin_epoch` independently resets the PassageCache at every
+/// Source epoch transition. GPU recovery keeps CPU payloads and generations,
+/// so it keeps the key. Bounded by the resident cache, no allocation.
+pub(crate) fn roof_revision(view: &crate::source::View<'_>) -> u64 {
+    use sop_world::streaming::Readiness;
+    let crate::source::View::Source(g) = view else {
+        return 0;
+    };
+    let map = std::sync::Arc::as_ptr(g.index) as usize as u64;
+    map.wrapping_mul(0x94d0_49bb_1331_11eb)
+        ^ surface::cohort_revision(g.cache.residents().map(|r| {
+            let ready = r.payload.is_some()
+                && matches!(
+                    r.readiness,
+                    Readiness::Collision | Readiness::Coarse | Readiness::Fine
+                );
+            ([r.ticket.tile.0, r.ticket.tile.1], r.ticket.generation, ready)
+        }))
+}
 /// Native contact footing for the walker (main.rs step order): perch
 /// override, the actual Source sound receipt at the walker's admitted layer,
-/// then the weather cover/clearing. Snow exposure needs the shared roof/
-/// precipitation-top provider, absent in the browser: with cover > 0.48 this
-/// is Missing(Exposure), never a guessed ceiling.
+/// then the weather cover/clearing. With cover > 0.48 snow needs the
+/// exposure: the actual precipitation top (ground, decks, Source roof
+/// cohort). An unready or missing part is Missing(Exposure), never a guessed
+/// open sky or ceiling.
 pub(crate) fn footing(
     view: &crate::source::View<'_>,
     game: &Game,
@@ -732,7 +882,12 @@ pub(crate) fn footing(
     };
     let mesh_y = game.walker_support.view(view).height(w.x, w.y) + w.visual_offset();
     base.and_then(|base| {
-        surface::contact_footing(base, w.perch, mesh_y, Some((cover, cleared)), None)
+        let exposure = if cover > 0.48 {
+            precipitation_top(view, w.x, w.y).ok()
+        } else {
+            None
+        };
+        surface::contact_footing(base, w.perch, mesh_y, Some((cover, cleared)), exposure)
     })
 }
 /// Native Navigation::tyre_surface over the browser's resident tiles. The

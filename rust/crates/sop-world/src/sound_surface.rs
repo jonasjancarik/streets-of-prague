@@ -644,6 +644,53 @@ pub fn contact_footing(
     }
     Ok(base)
 }
+/// One member of the Source 3x3 home-tile roof cohort, as its host classified
+/// it. Absence outside the actual Source map is not missing data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RoofMember {
+    /// The cell is outside the Source map: no roof contributor exists there.
+    OutOfDomain,
+    /// Every contributor of this map tile is authenticated and ready: its own
+    /// top at the point (-Infinity = it has none there).
+    Ready(f64),
+    /// In the map but not a current, authenticated, ready owner.
+    Missing,
+}
+/// Native precipitation_roof over the home cell's 3x3 neighbourhood, in its
+/// order: the highest owned top of the in-domain members. Known empty
+/// (-Infinity) only when every in-domain member is ready; any missing member
+/// or an invalid top (NaN or +Infinity; a ready top is finite or -Infinity)
+/// is Missing(RoofCoverage), never a guessed open sky.
+pub fn roof_cohort(home: [i32; 2], mut member: impl FnMut([i32; 2]) -> RoofMember) -> Result<f64> {
+    let mut top = f64::NEG_INFINITY;
+    for i in home[0].saturating_sub(1)..=home[0].saturating_add(1) {
+        for j in home[1].saturating_sub(1)..=home[1].saturating_add(1) {
+            match member([i, j]) {
+                RoofMember::OutOfDomain => {}
+                RoofMember::Ready(h) if h.is_finite() || h == f64::NEG_INFINITY => {
+                    top = top.max(h);
+                }
+                RoofMember::Ready(_) | RoofMember::Missing => {
+                    return Err(Error::Missing(Missing::RoofCoverage));
+                }
+            }
+        }
+    }
+    Ok(top)
+}
+/// Order-independent revision of the resident roof owners (tile, generation,
+/// ready): the browser's `PassageSample::joined`. A bounded 64-bit cache
+/// key, not a unique proof: admission, retirement, regeneration or readiness
+/// changes alter it except on a hash collision. Epoch transitions reset the
+/// PassageCache independently of this key.
+pub fn cohort_revision(owners: impl IntoIterator<Item = ([i32; 2], u64, bool)>) -> u64 {
+    owners.into_iter().fold(0u64, |sum, ([i, j], generation, ready)| {
+        let id = ((u64::from(i as u32) << 32) | u64::from(j as u32))
+            ^ generation.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ u64::from(ready).wrapping_mul(0xd6e8_feb8_6659_fd93);
+        sum.wrapping_add(id.wrapping_mul(0xbf58_476d_1ce4_e5b9) | 1)
+    })
+}
 #[derive(Clone, Copy, Debug)]
 pub struct PassageSample {
     pub x: f64,
