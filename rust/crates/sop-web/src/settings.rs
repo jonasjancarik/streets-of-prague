@@ -11,6 +11,9 @@
 //! sibling page of the main rows, as Source keeps it on its own tab, with the
 //! shared sop_app::sound_settings rows; Car radio stays read-only until a
 //! browser radio owner exists. Source `settingsTab` chooses which page opens.
+//! Game (Source's Game tab) holds Source's Weather row (shared
+//! sop_app::weather_settings): Changing or a kind, applied by the host to the
+//! one Core Weather. It is saved with the game, never as a preference.
 //! Preferences are never part of the opaque Source save data.
 use sop_app::first_person::{self, Row as FirstPersonRow};
 use sop_app::persistence::preferences::{Bus, SettingsTab};
@@ -24,6 +27,7 @@ use sop_app::persistence::{
 };
 use sop_app::settings::{Action, Edit, Graphics, Key, Panel, Row, Save, Snapshot, Supports};
 use sop_app::sound_settings::{self as sound, Output};
+use sop_app::weather_settings as weather;
 use sop_core::play::View;
 
 /// What the browser host can apply. `minimap`: the host draws a minimap
@@ -63,6 +67,29 @@ pub struct Applied {
     pub view: Option<View>,
     /// Stored Source `sound`, `mix` or `anc` changed: re-apply the output.
     pub audio: bool,
+    /// Settings > Game > Weather chose this: the host applies it to the one
+    /// Core Weather (never a preference; Source keeps it in the saved game).
+    pub weather: Option<weather::Choice>,
+}
+/// The Source tab list this host presents, in Source order (Game first).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    /// Source's Game tab: its Weather row (saved games/difficulty/language
+    /// rows stay with their own browser owners).
+    Game,
+    /// Display and Controls rows (Source Display/Controls tabs).
+    Main,
+    Sound,
+}
+impl Tab {
+    pub fn parse(id: &str) -> Option<Self> {
+        Some(match id {
+            "game" => Self::Game,
+            "main" => Self::Main,
+            "sound" => Self::Sound,
+            _ => return None,
+        })
+    }
 }
 
 pub struct Settings<S> {
@@ -74,6 +101,8 @@ pub struct Settings<S> {
     first_person: first_person::Panel,
     /// Settings > Sound, a sibling of the main page (Source's Sound tab).
     sound: sound::Panel,
+    /// Settings > Game (Source's Game tab, its Weather row), a sibling page.
+    game: bool,
     /// Platform reduce-motion request read by the page (`prefers-reduced-motion`);
     /// None where the browser reports no such setting.
     reduced_motion: Option<bool>,
@@ -130,6 +159,7 @@ impl<S: Storage> Settings<S> {
             panel,
             first_person,
             sound,
+            game: false,
             reduced_motion: None,
             last: None,
         }
@@ -171,10 +201,13 @@ impl<S: Storage> Settings<S> {
         self.panel.is_open()
     }
     /// Opens where Source would: on the Sound page when the stored Source
-    /// `settingsTab` is Sound, else on the main rows.
+    /// `settingsTab` is Sound, else on the main rows. A stored `game` (also
+    /// Source's fallback for an absent key) still opens the main rows, as
+    /// this host always has: the Game tab is one press away.
     pub fn open(&mut self) {
         self.first_person.close();
         self.sound.close();
+        self.game = false;
         self.panel.open();
         if self.prefs.tab == SettingsTab::Sound {
             self.sound.open();
@@ -184,45 +217,73 @@ impl<S: Storage> Settings<S> {
     pub fn close(&mut self) -> bool {
         self.first_person.close();
         self.sound.close();
+        self.game = false;
         self.panel.close()
     }
     /// Escape/B: the first-person or Graphics page goes back to the main page;
-    /// the main page and the Sound page (a Source tab) close. Returns whether
-    /// Settings are still open.
+    /// the main page and the Sound and Game pages (Source tabs) close.
+    /// Returns whether Settings are still open.
     pub fn back(&mut self) -> bool {
         if self.first_person.close() {
             return self.panel.is_open();
         }
-        if self.sound.is_open() {
+        if self.sound.is_open() || self.game {
             self.close();
             return false;
         }
         self.panel.back()
     }
-    /// The Source tab list: `sound` shows Settings > Sound, `main` the other
-    /// rows. The choice is Source's stored `settingsTab` (Sound, or Controls
-    /// when leaving Sound for the rows that start with Camera view).
-    pub fn page(&mut self, sound: bool) -> bool {
-        if !self.panel.is_open() || self.sound.is_open() == sound {
+    /// The tab currently shown.
+    pub fn tab(&self) -> Tab {
+        if self.sound.is_open() {
+            Tab::Sound
+        } else if self.game {
+            Tab::Game
+        } else {
+            Tab::Main
+        }
+    }
+    /// The Source tab list: `game` shows Settings > Game (Weather), `sound`
+    /// Settings > Sound, `main` the other rows. The choice is Source's stored
+    /// `settingsTab` (Game, Sound, or Controls for the rows that start with
+    /// Camera view).
+    pub fn page(&mut self, to: Tab) -> bool {
+        if !self.panel.is_open() || self.tab() == to {
             return false;
         }
         self.first_person.close();
-        if sound {
-            self.sound.open();
-            self.edit(PreferenceEdit::Tab(SettingsTab::Sound));
-        } else {
-            self.sound.close();
-            self.edit(PreferenceEdit::Tab(SettingsTab::Controls));
+        self.sound.close();
+        self.game = false;
+        match to {
+            Tab::Sound => {
+                self.sound.open();
+                self.edit(PreferenceEdit::Tab(SettingsTab::Sound));
+            }
+            Tab::Game => {
+                self.game = true;
+                self.edit(PreferenceEdit::Tab(SettingsTab::Game));
+            }
+            Tab::Main => self.edit(PreferenceEdit::Tab(SettingsTab::Controls)),
         }
         true
     }
-    /// The Source tab list the page presents (localized labels).
+    pub fn game_open(&self) -> bool {
+        self.panel.is_open() && self.game
+    }
+    /// The Source tab list the page presents (localized labels, Source order).
     pub fn tabs(&self) -> serde_json::Value {
         let lang = self.prefs.lang;
+        let tab = self.tab();
         serde_json::json!([
-            {"id":"main","label":sop_app::settings::text(lang, "DISPLAY AND CONTROLS"),"selected":!self.sound.is_open()},
-            {"id":"sound","label":sound::text(lang, "Sound"),"selected":self.sound.is_open()},
+            {"id":"game","label":weather::text(lang, "Game"),"selected":tab==Tab::Game},
+            {"id":"main","label":sop_app::settings::text(lang, "DISPLAY AND CONTROLS"),"selected":tab==Tab::Main},
+            {"id":"sound","label":sound::text(lang, "Sound"),"selected":tab==Tab::Sound},
         ])
+    }
+    /// Settings > Game rows for the current Core Weather choice. `drawn`: the
+    /// host draws falling rain/snow (the browser does not yet).
+    pub fn game_items(&self, choice: weather::Choice, drawn: bool) -> serde_json::Value {
+        weather::items(choice, drawn, self.prefs.lang)
     }
     fn sound_snapshot(&self, output: Output) -> sound::Snapshot<'_> {
         sound::Snapshot {
@@ -272,7 +333,14 @@ impl<S: Storage> Settings<S> {
     }
     /// Keyboard/controller/tap-to-choose input on the open page. Every write
     /// is Source's caught memory-first write for that key.
-    pub fn input(&mut self, key: Key, view: View, view_available: bool, minimap: bool) -> Applied {
+    /// `weather`: the current Core Weather choice the Game page's row shows.
+    pub fn input(&mut self, key: Key, view: View, view_available: bool, minimap: bool, weather: weather::Choice) -> Applied {
+        if self.game {
+            return Applied {
+                weather: weather::input(key, weather),
+                ..Applied::default()
+            };
+        }
         if self.sound.is_open() {
             let edit = self.sound.input(key, &self.prefs.audio, sound_supports());
             if let Some(edit) = edit {
@@ -387,7 +455,7 @@ impl<S: Storage> Settings<S> {
         serde_json::json!({
             "open": self.panel.is_open(),
             "selected": self.panel.selected(),
-            "page": if self.sound.is_open() { "Sound" } else if self.first_person.is_open() { "FirstPerson" } else { match self.panel.page() {
+            "page": if self.sound.is_open() { "Sound" } else if self.game { "Game" } else if self.first_person.is_open() { "FirstPerson" } else { match self.panel.page() {
                 sop_app::settings::Page::Main => "Main",
                 sop_app::settings::Page::Graphics => "Graphics",
                 sop_app::settings::Page::Shadows => "Shadows",

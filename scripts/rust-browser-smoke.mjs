@@ -37,7 +37,8 @@ const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','
 if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs','rust/crates/sop-render/src/road_pose.rs','rust/crates/sop-render/src/capabilities.rs','rust/crates/sop-render/src/lib.rs','rust/crates/sop-render/src/city_cars/near.rs');
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a','public/audio/footfalls.wav',...['crash-car-1','crash-car-2','crash-car-3','crash-mid','crash-heavy','crash-metal','crash-plastic','bump-1','bump-2','bump-3','body-1','body-2'].map(n=>'public/audio/'+n+'.m4a'),'rust/crates/sop-web/src/audio.rs','rust/crates/sop-web/src/foreground_audio.rs','rust/crates/sop-web/src/foreground_audio/crash.rs','rust/crates/sop-web/src/foreground_audio/recordings.rs','rust/crates/sop-native/src/audio/foreground.rs','rust/crates/sop-native/src/audio/crash/control.rs','rust/crates/sop-native/src/audio/crash/dsp.rs','rust/crates/sop-native/src/audio/crash/recipe.rs','rust/crates/sop-world/src/sound_surface/tyre.rs',
  ...['crowd','crowd2','traffic','night','blackbird','garden','morning'].map(n=>'public/audio/amb-'+n+'.m4a'),'rust/crates/sop-web/src/world_audio.rs','rust/crates/sop-web/src/settings.rs','rust/crates/sop-web/src/foreground_audio/mixer.rs','rust/crates/sop-native/src/audio/weather.rs','rust/crates/sop-native/src/audio/mixer/queue.rs',
- 'rust/crates/sop-native/src/audio/ambience/targets.rs','rust/crates/sop-world/src/ambience_spatial.rs','rust/crates/sop-app/src/sound_settings.rs');
+ 'rust/crates/sop-native/src/audio/ambience/targets.rs','rust/crates/sop-world/src/ambience_spatial.rs','rust/crates/sop-app/src/sound_settings.rs',
+ 'rust/crates/sop-app/src/weather_settings.rs','rust/crates/sop-core/src/weather.rs','rust/crates/sop-web/src/session.rs');
 if(['sedan','coupe'].includes(ordinary))pinned.push('rust/assets/formed-road-v1.json','rust/assets/formed-'+ordinary+'-v1.bin.gz','rust/crates/sop-web/src/formed.rs','rust/crates/sop-world/src/models/formed_'+ordinary+'.rs');
 if(['bus','minibus'].includes(ordinary))pinned.push('rust/assets/bus-service-v1.json','rust/assets/bus-service-v1.bin.gz','public/car-drivers.glb','rust/crates/sop-web/src/owned_bus.rs','rust/crates/sop-world/src/models/bus_service.rs','rust/crates/sop-render/src/bus_service.rs','rust/crates/sop-render/src/bus_service.wgsl','rust/crates/sop-render/src/city_cars.rs','rust/crates/sop-render/src/city_cars/near.rs','rust/crates/sop-web/src/source.rs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -120,7 +121,7 @@ async function observeWorld(page,record){
  assert(Math.abs(f.hour-(p.clock%86400)/3600)<.01&&f.rain===p.weather.conditions.rain&&f.snow===p.weather.conditions.snow,'Ambience uses the Source clock and Weather');
  assert(l.a.world.applied>b.a.world.applied&&l.a.world.sequence===w.sequence,'page applied the latest Rust targets');
  const loud=w.targets.gains.reduce((a,v)=>a+v,0);assert(loud>0&&l.a.world.gains.reduce((a,v)=>a+v,0)>0,'city loops must move toward non-silent Source targets');
- // WeatherSound from the live Weather (the browser keeps Source fixed Clear).
+ // WeatherSound from the live Weather (still the start's Source fixed Clear here).
  const ws=l.s.audio.synth.weather;assert(ws.submissions>b.s.audio.synth.weather.submissions&&/^Queued/.test(ws.last)&&!l.s.audio.weather.input_error,'WeatherSound per real frame: '+JSON.stringify(ws));
  for(const k of ['queue_full','thunder_full','invalid'])assert.equal(ws.stats[k],0,'weather '+k);
  const clear=p.weather.conditions.rain===0&&p.weather.conditions.snow===0;
@@ -145,6 +146,18 @@ async function observeWorld(page,record){
  await page.locator('#settings-sound [data-row="anc"] button[data-value="off"]').click();assert.equal(await page.evaluate(()=>localStorage.getItem('anc')),'off');
  st=await page.evaluate(()=>__rust.settings.sound('sound','off'));assert(!st.sound.on&&!(await page.evaluate(()=>__rust.audioStatus())).on);assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'off');
  st=await page.evaluate(()=>__rust.settings.sound('sound','on'));assert(st.sound.on);
+ // Settings > Game > Weather (Source settings.ts row) by ordinary keys: the
+ // one Core Weather becomes fixed Rain, gradually, and waits for play.
+ const before=(await page.evaluate(()=>__rust.status())).progress.weather;
+ st=await page.evaluate(()=>__rust.settings.page('game'));
+ assert.equal(st.items.page,'Game');assert.equal(await page.evaluate(()=>localStorage.getItem('settingsTab')),'game');
+ assert(await page.locator('#settings-rows').isVisible()&&await page.locator('#settings-tab-game').getAttribute('aria-selected')==='true');
+ assert.equal(st.items.rows[0].row,'Weather');assert.equal(st.weather.choice,'clear','browser start keeps the Source fixed Clear default');
+ for(const k of ['right','right'])st=await page.evaluate(k=>__rust.settings.key(k),k);
+ assert.equal(st.weather.choice,'rain');assert(st.weather.fixed&&!st.weather.live&&st.items.rows[0].value==='Rain',JSON.stringify(st.weather));
+ assert.equal(st.items.message,'FALLING RAIN AND SNOW ARE NOT SHOWN YET','missing precipitation picture must be stated');
+ const chosen=await page.evaluate(()=>__rust.step(30));
+ assert.deepEqual(chosen.progress.weather.conditions,before.conditions,'a paused choice is gradual and waits for play');
  st=await page.evaluate(()=>__rust.settings.page('main'));assert.notEqual(st.items.page,'Sound');assert.equal(await page.evaluate(()=>localStorage.getItem('settingsTab')),'controls');
  st=await page.evaluate(()=>__rust.settings.back());assert(!st.open,'Escape on the main rows closes Settings and resumes play');
  await page.evaluate(()=>__rust.pause(true));
@@ -155,9 +168,44 @@ async function observeWorld(page,record){
  await page.evaluate(()=>{__rust.pause(false);__rust.resume();});
  await page.waitForFunction(()=>__rust.audioStatus().state==='running',null,{timeout:5000});
  await page.evaluate(()=>__rust.step(1));
- return {density:w.density,cached:w.cached,last_frame:f,targets:w.targets,submissions:w.calls-b.s.audio.world.calls,page_loops:{frames:l.a.world.frames,offsets:l.a.world.offsets,gains:l.a.world.gains,cutoffs:l.a.world.cutoffs,applied:l.a.world.applied-b.a.world.applied},
+ const rain=await observeRain(page,record);
+ return {rain,density:w.density,cached:w.cached,last_frame:f,targets:w.targets,submissions:w.calls-b.s.audio.world.calls,page_loops:{frames:l.a.world.frames,offsets:l.a.world.offsets,gains:l.a.world.gains,cutoffs:l.a.world.cutoffs,applied:l.a.world.applied-b.a.world.applied},
   weather:{conditions:p.weather.conditions,submissions:ws.submissions-b.s.audio.synth.weather.submissions,peak:l.a.foreground.weatherPeak,silent_because_clear:clear},ledger:l.s.audio.ledger,
-  settings:{mix_city_step:true,anc_chip:true,sound_row:true,tabs:true},hold:{suspended:true,time:h0}};
+  settings:{mix_city_step:true,anc_chip:true,sound_row:true,tabs:true,weather_row:true},hold:{suspended:true,time:h0}};
+}
+// The ordinary Settings choice (fixed Rain) on REAL frames: the session's one
+// Weather step ramps the Source conditions; the same conditions reach
+// WeatherSound PCM and the Ambience; pause holds them; mute holds the graph;
+// the player then chooses Clear again through the same row.
+async function observeRain(page,record){
+ const r0=await both(page);await page.evaluate(()=>__rust.resume());
+ // Source: cloud reaches 0.8 after 20 s at 1/25 per s, then rain follows.
+ await page.waitForFunction(()=>__rust.status().progress.weather.conditions.rain>.1,null,{timeout:60000});
+ await page.waitForTimeout(1000);
+ const r=await both(page);await page.evaluate(()=>__rust.step(1));record('weather-rain-real-frames',r.s);
+ const c=r.s.progress.weather.conditions,ws=r.s.audio.synth.weather;
+ assert(r.s.weather.kind==='rain'&&r.s.weather.fixed&&c.cloud>.8&&c.rain>.1&&c.storm===0,'Source rain ramp: '+JSON.stringify(c));
+ assert.equal(r.s.weather.lightning_draws,r0.s.weather.lightning_draws,'rain without a storm draws no lightning');
+ assert(ws.submissions>r0.s.audio.synth.weather.submissions&&/^Queued/.test(ws.last)&&!r.s.audio.weather.input_error,'WeatherSound per real frame: '+JSON.stringify(ws));
+ for(const k of ['queue_full','thunder_full','invalid'])assert.equal(ws.stats[k],0,'weather '+k);
+ assert(r.a.foreground.weatherBlocks>r0.a.foreground.weatherBlocks&&r.a.foreground.weatherPeak>0,'rain PCM must reach the weather bus: '+JSON.stringify(r.a.foreground));
+ assert.equal(r.s.audio.world.last_frame.rain,c.rain,'Ambience reads the same Weather');
+ // Pause: no simulation step, so no Weather step.
+ await page.evaluate(()=>__rust.pause(true));const p0=(await page.evaluate(()=>__rust.status())).progress.weather;
+ const p1=(await page.evaluate(()=>__rust.step(60))).progress.weather;assert.deepEqual(p1,p0,'pause advanced Weather');
+ // Mute (ordinary M): the Weather keeps stepping, the graph holds.
+ await page.evaluate(()=>__rust.pause(false));await page.keyboard.press('m');
+ const m=await page.evaluate(()=>__rust.step(2));assert.equal(m.audio.synth.weather.last,'Held','muted WeatherSound must hold');assert(m.progress.weather.conditions.rain>=c.rain);
+ await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);
+ // Back to the start's fixed Clear through the same ordinary row.
+ await page.evaluate(()=>__rust.pause(true));await page.evaluate(()=>__rust.settings.open());
+ let st=await page.evaluate(()=>__rust.settings.page('game'));
+ for(const k of ['left','left'])st=await page.evaluate(k=>__rust.settings.key(k),k);
+ assert.equal(st.weather.choice,'clear');st=await page.evaluate(()=>__rust.settings.page('main'));
+ st=await page.evaluate(()=>__rust.settings.back());assert(!st.open);
+ await page.evaluate(()=>{__rust.pause(false);__rust.step(1);});
+ return {conditions:c,choice:'rain',weather:r.s.weather,submissions:ws.submissions-r0.s.audio.synth.weather.submissions,
+  weather_blocks:r.a.foreground.weatherBlocks-r0.a.foreground.weatherBlocks,peak:r.a.foreground.weatherPeak,pause_held:true,mute_held:true,restored:'clear'};
 }
 try{
  slot=await checkIn('bench','Rust browser '+backend+' ordinary walking/driving');await slot.take();
@@ -269,7 +317,7 @@ try{
   assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'off','M must store the Source sound preference');
   if(baseline.audio.foreground.prepare?.ok){const ms=await page.evaluate(()=>__rust.step(2));assert(!ms.audio.synth.gate.on&&ms.audio.synth.foreground.last==='Held','muted Sound.update must not drive the graph');}
   await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'');
-  result.audio_mute_controls=true;result.audio_scope='Trusted activation; actual shared door, eye-view footfall/landing recipes; Source engine/drivetrain/tyre graph and crash control/recipes/DSP rendered by Rust into prepaid blocks on real frames; pause hold, mute and stored Source sound preference; Source tyre material (surfaceT/surfaceUnder) from the resident tiles\' street receipts and squeal PCM from a real handbrake slide. Source city Ambience (shared targets/inputs from the resident tiles, footfall density and Source clock; seven recorded loops played by the page at Rust offsets) and WeatherSound (shared DSP on the live Weather, silent under the browser\'s fixed Clear); Settings > Sound rows (sound, ANC, nine-bus mixer; Car radio read-only), stored Source keys, context hold. Traffic/tram/passenger/radio audio, a browser Weather producer, hardware loudness and performance remain required.';
+  result.audio_mute_controls=true;result.audio_scope='Trusted activation; actual shared door, eye-view footfall/landing recipes; Source engine/drivetrain/tyre graph and crash control/recipes/DSP rendered by Rust into prepaid blocks on real frames; pause hold, mute and stored Source sound preference; Source tyre material (surfaceT/surfaceUnder) from the resident tiles\' street receipts and squeal PCM from a real handbrake slide. Source city Ambience (shared targets/inputs from the resident tiles, footfall density and Source clock; seven recorded loops played by the page at Rust offsets) and WeatherSound (shared DSP on the one session-stepped Core Weather: silent under the start\'s fixed Clear, rain PCM after the ordinary Settings > Game > Weather choice, held by pause and mute); Settings > Sound rows (sound, ANC, nine-bus mixer; Car radio read-only), stored Source keys, context hold. Traffic/tram/passenger/radio audio, falling rain/snow particles, local mist, umbrellas and spray, a heard thunderstorm strike,hardware loudness and performance remain required.';
  }
  if(args.includes('--owned-van')){const returned=await observeVanReturn(page,out,record);result.saved_van={...result.saved_van,...returned.receipt};exited=returned.exited;}
  if(ordinary){const returned=await observeRoadReturn(page,out,record,ordinary);result.saved_ordinary={...result.saved_ordinary,...returned.receipt};exited=returned.exited;}

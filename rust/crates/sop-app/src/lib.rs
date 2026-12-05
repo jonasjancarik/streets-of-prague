@@ -28,6 +28,7 @@ pub mod start;
 pub mod sound;
 pub mod sound_settings;
 pub mod touch;
+pub mod weather_settings;
 
 /// Prove text/layout/tessellation without choosing final native UI styling.
 #[cfg(feature = "ui-probe")]
