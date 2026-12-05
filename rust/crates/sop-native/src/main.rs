@@ -272,6 +272,8 @@ mod native_stream_wires;
 mod native_traffic;
 mod native_traffic_take;
 mod native_traffic_take_main;
+mod native_cycle_take;
+mod native_cycle_take_main;
 mod native_traffic_audio;
 mod native_tram;
 #[allow(dead_code,reason="Real service consumer is assembled before its explicit admission flag") ]
@@ -885,6 +887,7 @@ struct App {
     tram_service:native_tram_main::State,
     bus_service:native_bus_main::State,
     traffic_take:native_traffic_take_main::State,
+    cycle_take:native_cycle_take::State,
     scene_epoch: u32,
     audio_clock: sop_app::sound::SourceContextClock,
     audio_preferences: native_audio_preferences::Session,
@@ -1291,6 +1294,7 @@ impl App {
         anyhow::ensure!(self.city_continuation.is_none()&&self.tram_service.takeover.is_none(),"city Source phase is preparing");
         anyhow::ensure!(!self.controls_help.is_open(),"close controls help first");
         anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
+        if self.cycle_take.active(){self.cancel_cycle_take()?;return Ok(true);}
         let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
         if self.metro_trip.active() { return self.metro_action(native_metro_trip::Key::Confirm,false); }
@@ -1367,6 +1371,7 @@ impl App {
                 return Ok(true);
             },native_player_vehicle::InteractionChoice::Vehicle(key)=>key,
         };
+        if self.occupied_cycle_interact(selected)?{return Ok(true);}
         if self.ordinary_traffic_interact(selected)?{return Ok(true);}
         let mvp = self.mvp.as_ref().context("world is preparing")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
@@ -2269,6 +2274,7 @@ impl App {
         Ok(())
     }
     fn maybe_commit_menu_load(&mut self) -> Result<()> {
+        if self.menu_candidate.is_some()&&self.cycle_take.active(){self.cancel_cycle_take()?;}
         if let Some(c)=&self.menu_candidate&&let Some(book)=&c.shared_bikes{anyhow::ensure!(c.ids.as_ref().is_some_and(|ids|book.owns_city(ids)),"saved candidate shared-bike identity owner mismatch before write");}
         if self.menu_candidate.as_ref().is_some_and(|c|!c.write_started){
             if !self.poll_candidate_population()? {return Ok(());}
@@ -2476,6 +2482,7 @@ impl App {
             "controlled vehicle must return through its owner"
         );
         let next_epoch = self.scene_epoch.checked_add(1).context("native scene lifetime exhausted")?;
+        self.cancel_cycle_take()?;
         match (&mut self.missions, &mut self.mission_progress) {
             (Some(runtime), Some(progress)) => native_mission_host::rebind_after_stop(
                 runtime, progress, u64::from(self.scene_epoch), u64::from(next_epoch),
@@ -3147,6 +3154,7 @@ impl App {
     }
     fn tick_game(&mut self,dt:f64)->Result<bool>{if (self.options.trams||self.options.buses||self.options.funiculars||self.options.ferries)&&!self.photo.active()&&!self.metro_trip.active()&&!self.navigation_map.active(){self.tick_tram_frame(dt)}else{self.tick_world_step(dt)}}
     fn tick_world_step(&mut self, dt: f64) -> Result<bool> {
+        if self.cycle_take.active()&&!self.prepare_cycle_take()?{self.physics.discard_wall_debt();return Ok(false); }
         if let Some(continuation)=self.city_continuation{
             if self.game.paused{self.physics.discard_wall_debt();return Ok(true);}
             anyhow::ensure!(continuation.epoch==self.scene_epoch&&continuation.dt==dt,"retained city Source fixed credit");
@@ -4787,7 +4795,7 @@ impl App {
         }
     }
     fn save_settled(&self) -> bool {
-        self.city_continuation.is_none()&&self.tram_service.takeover.is_none()&&!self.police.active() && self.recovery.state.wasted_t <= 0.
+        !self.cycle_take.active()&&self.city_continuation.is_none()&&self.tram_service.takeover.is_none()&&!self.police.active() && self.recovery.state.wasted_t <= 0.
             && !self.progress.health.dead()
             && self.recovery.pending.is_none()
     }
@@ -6199,6 +6207,7 @@ impl App {
         record["funicular"]=self.funicular_status();record["ferry"]=self.ferry_status();record["boat"]=self.boat_status();
         record["stop_waiting"]=self.stop_waiting.status();record["stop_waiting"]["requested"]=self.options.stop_waiting.into();
         record["player_vehicle"] = self.player_vehicle_status();
+        record["cycle_take"] = self.cycle_take.status();
         record["minimap"] = self.minimap_status();
         record["hud"] =
             serde_json::json!({"state":r.hud_status(),"cpu_bytes":r.retained_hud_cpu_bytes()});
@@ -7341,6 +7350,7 @@ impl App {
         // Only the final successful static update may republish this input.
         self.street_lamps.input = None;
         if self.recover_observed_device_loss(){return;}
+        if self.cycle_take.active(){return;}
         self.update_satnav(0.);
         self.refresh_navigation_line();
         if let Err(error)=self.refresh_navigation_map(){tracing::debug!(%error,"map picture is preparing");}
@@ -8335,7 +8345,7 @@ impl App {
             value["photo"] = self.photo_status();
             value["trams"] = self.tram_status();
             value["buses"] = self.bus_status();
-            value["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();value["traffic_take"]=self.traffic_take.status();
+            value["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();value["traffic_take"]=self.traffic_take.status();value["cycle_take"]=self.cycle_take.status();
             value["metro_trip"] = self.metro_trip_status();value["police"]=self.police_status();value["medical"]=self.medical_status();value["refuse"]=self.refuse_status();value["heavy_roads"]=self.heavy_road_status();value["fire"]=self.fire_status();
             value["lane_assist"] = self.lane_assist.status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
@@ -10142,7 +10152,7 @@ impl ApplicationHandler<Event> for App {
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]]))
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
-                    let tram_region=self.traffic_take.support_region().or_else(||self.tram_service.takeover.as_ref().and_then(|t|t.support_region())).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
+                    let tram_region=self.cycle_take.support_region().or_else(||self.traffic_take.support_region()).or_else(||self.tram_service.takeover.as_ref().and_then(|t|t.support_region())).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
                     let population_region=self.parking.support_region().or_else(||self.source_crowd.cold.as_ref().and_then(|c|c.support_region()))
@@ -11074,6 +11084,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         tram_service:Default::default(),
         bus_service:Default::default(),
         traffic_take:Default::default(),
+        cycle_take:Default::default(),
         scene_epoch: 1,
         audio_clock,
         audio_preferences,

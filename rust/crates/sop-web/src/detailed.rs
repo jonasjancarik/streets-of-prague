@@ -74,8 +74,9 @@ impl State {
     }
     #[allow(clippy::too_many_arguments,reason="Actual same-frame source foreground and owned seat inputs")]
     pub fn update_with_owner(&mut self,mvp:&Mvp,game:&Game,ground:&impl Ground,camera:Camera,dt:f64,night:bool,owned:Option<(&crate::van::Owner,&crate::van::Assets)>)->Result<()> {
-        let frame = if let Some((owner,_))=owned {owner.foreground(game,ground)?}else{sop_core::presentation::try_extract(game, ground)
-            .map_err(|e| anyhow::anyhow!("detailed foreground support: {e:?}"))?};
+        let bodies=owned.map(|(owner,_)|owner.body_frame(game,ground,night)).transpose()?;
+        let frame=bodies.as_ref().map_or_else(||sop_core::presentation::try_extract(game,ground).map_err(|e|anyhow::anyhow!("detailed foreground support: {e:?}")),|b|Ok(b.frame))?;
+        let mounted=bodies.as_ref().and_then(|b|b.cycle);
         let car = owned.map_or(&game.car,|(owner,_)|owner.player.original_storage(game).0);
         let formed = mvp.formed_hatch.as_ref().context("formed source")?;
         let on = car.burnt != Some(true) && night && (game.driving && owned.is_none_or(|(o,_)|o.player.city_id().is_none()) || car.speed() >= 0.5);
@@ -110,7 +111,7 @@ impl State {
             self.controller.release(&prepared.source)?;
             return Ok(());
         }
-        let seat = if game.driving && let Some((owner,assets))=owned && owner.player.city_id().is_some() {
+        let seat = if mounted.is_some(){None}else if game.driving && let Some((owner,assets))=owned && owner.player.city_id().is_some() {
             owner.avatar_seat(assets,mvp.driver_seats.as_ref().context("owned SELF donor seats")?)?
         } else if game.driving {
             let l = &formed.fittings.cabin_layout;
@@ -143,7 +144,7 @@ impl State {
         let forward = (glam::DVec3::from_array(camera.target)
             - glam::DVec3::from_array(camera.eye))
         .normalize();
-        let view = game.walker_support.view(ground);
+        let view = if mounted.is_some(){game.car_support.view(ground)}else{game.walker_support.view(ground)};
         let mut floor = |x: f64, z: f64| {
             if ground.ready(x, -z) {
                 view.height(x, -z)
@@ -156,7 +157,7 @@ impl State {
             &prepared.clips,
             AvatarVisualInput {
                 target: frame.actors[0].transform.render_matrix_f64(),
-                action: sop_app::player_visual::action(game),
+                action: mounted.map_or_else(||sop_app::player_visual::action(game),|c|c.action()),
                 seat,
                 dt,
                 camera_forward: forward.to_array(),

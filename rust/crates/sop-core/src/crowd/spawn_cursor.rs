@@ -425,6 +425,19 @@ impl Crowd {
             }
         }
     }
+    /// Borrowed by the authenticated same-Crowd unconsumed E receipt. Partial
+    /// cursors have not changed serial; a completed callback must be the exact
+    /// last staging request. Refusals keep the actual cursor with its caller.
+    pub fn discard_unpublished_spawn_at(&mut self,cursor:&mut Option<SpawnAtCursor>)->Result<(),Error>{
+        let c=cursor.as_ref().ok_or(Error::Invalid("missing unconsumed spawn cursor"))?;
+        if !matches!(c.mode,Mode::Callback)||c.clock!=self.clock{return Err(Error::Invalid("unconsumed spawn cursor phase"));}
+        let serial=c.serial;let rollback=c.complete()&&c.reuse.is_none();
+        if c.complete(){
+            if self.pending_spawn!=Some(c.request)||rollback&&serial.checked_add(1)!=Some(self.serial){return Err(Error::Invalid("intervening unpublished callback"));}
+        }else if serial!=self.serial||self.pending.is_some(){return Err(Error::Invalid("intervening partial callback"));}
+        self.cancel_spawn_at_cursor(cursor.take().expect("validated actual cursor"))?;
+        if rollback{self.serial=serial;}Ok(())
+    }
     pub fn cancel_spawn_at_cursor(&mut self, c: SpawnAtCursor) -> Result<(), Error> {
         if c.complete() {
             if matches!(c.mode, Mode::Relocate(_)) {

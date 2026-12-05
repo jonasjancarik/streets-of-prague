@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use sop_app::{
     mvp::Mvp,
-    persistence::four_wheel::Restored,
+
     road_motion::{self as motion, Key, NativeMotion},
     road_player::NativePlayerVehicle,
 };
@@ -36,12 +36,18 @@ const FAR_PICTURE_CPU: usize = 256 * 1024;
 const GRAPH_BYTES: usize = 1024 * 1024;
 #[path="formed.rs"] mod formed;
 #[path="owned_bus.rs"] mod bus;
+pub enum Restored{Road(sop_app::persistence::four_wheel::Restored),Cycle(sop_app::persistence::cycle::Restored)}
+impl Restored{pub fn car(&self)->&Car{match self{Self::Road(c)=>&c.car,Self::Cycle(c)=>&c.car}}}
+pub fn read_restored(data:&sop_app::persistence::SaveData,plan:&sop_app::persistence::live::RestorePlan,target:[f64;2],paint:&str,request:Request)->Result<Option<Restored>>{
+    if request==Request::Traffic&&let Some(c)=sop_app::persistence::cycle::read(data,plan,target)?{return Ok(Some(Restored::Cycle(c)));}
+    Ok(sop_app::persistence::four_wheel::read_with_hatch_paint(data,plan,target,Some(paint))?.map(Restored::Road))
+}
 /// Requested browser capability, not a Source save schema or a model fallback.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Request { None, Van, Ordinary, Sedan, Coupe, Bus, Minibus, Traffic }
 impl Request {
     pub fn admits(self,car:&Car)->bool{
-        let Some(p)=car.four_wheel()else{return false;};
+        let Some(p)=car.four_wheel()else{return self==Self::Traffic&&car.two_wheel().is_some();};
         match self {
             Self::None=>false,
             Self::Van=>p.class==FourWheelClass::Van&&p.variant.is_none(),
@@ -179,7 +185,8 @@ pub struct Owner {
     pub id: Option<CityActorId>,
     pub epoch: u64,
     paint: String,
-    class:FourWheelClass,
+    kind:sop_core::driving::VehicleKind,
+    appearance:Option<crate::body_picture::ControlledAppearance>,
     variant:Option<String>,
     ids: CityIds,
     graph: GraphBudget,
@@ -202,7 +209,7 @@ impl Owner {
         let limits=motion::Limits::default();
         let credit=Arc::new(cache.reserve_temporary_cpu(NativeMotion::preparation_bytes(limits).map_err(player_error)?+size_of::<Self>()+256+mvp.car_paint.len()).context("traffic actual linear player/motion credit")?);
         let mut player=NativePlayerVehicle::default();player.set_source_original_paint(&mvp.car_paint).map_err(player_error)?;
-        Ok(Self{player,motion:NativeMotion::with_storage(limits,motion::MotionStorage::shared_cache(credit.clone(),limits).map_err(player_error)?).map_err(player_error)?,id:None,epoch,paint:mvp.car_paint.clone(),class:FourWheelClass::Hatch,variant:None,ids:ids.clone(),graph:graph.clone(),picture:None,bus_draw:None,draw:None,outcome:None,carrier:None,in_cab:false,_retained:credit})
+        Ok(Self{player,motion:NativeMotion::with_storage(limits,motion::MotionStorage::shared_cache(credit.clone(),limits).map_err(player_error)?).map_err(player_error)?,id:None,epoch,paint:mvp.car_paint.clone(),kind:sop_core::driving::VehicleKind::FourWheel(FourWheelClass::Hatch),appearance:None,variant:None,ids:ids.clone(),graph:graph.clone(),picture:None,bus_draw:None,draw:None,outcome:None,carrier:None,in_cab:false,_retained:credit})
     }
 
     pub fn restore(
@@ -227,6 +234,7 @@ impl Owner {
         epoch: u64,
         city:Option<(&GraphBudget,&CityIds)>,
     ) -> Result<Self> {
+        let restored=match restored{Restored::Road(c)=>c,Restored::Cycle(c)=>return Self::restore_cycle(cache,assets,mvp,game,c,ground,epoch,city)};
         ensure!(epoch!=0&&assets.request.admits(&restored.car),"actual requested ordinary Source descriptor required");
         let profile=restored.car.four_wheel().context("actual ordinary road profile absent")?;
         let class=profile.class;
@@ -299,12 +307,13 @@ impl Owner {
                 <= credit.bytes(),
             "saved Van actual retained ownership invoice"
         );
+        let appearance=Some(crate::body_picture::ControlledAppearance::from_owner(game,&player)?);
         Ok(Self {
             player,
             motion,
             id:Some(id),
             epoch,
-            paint,class,variant,
+            paint,kind:sop_core::driving::VehicleKind::FourWheel(class),appearance,variant,
             ids,
             graph,
             picture,
@@ -315,6 +324,28 @@ impl Owner {
             in_cab: false,
             _retained: credit,
         })
+    }
+    #[allow(clippy::too_many_arguments,reason="Same Source cold cycle, real Original and authenticated shared city namespace")]
+    fn restore_cycle(cache:&Cache<PreparedTile>,assets:&Assets,mvp:&Mvp,game:&mut Game,mut restored:sop_app::persistence::cycle::Restored,ground:&impl Ground,epoch:u64,city:Option<(&GraphBudget,&CityIds)>)->Result<Self>{
+        ensure!(assets.request==Request::Traffic&&restored.car.two_wheel().is_some(),"actual shared cycle restore capability");
+        let (graph,ids)=city.context("actual Traffic city issuer required for cycle restore")?;
+        let limits=motion::Limits::default();
+        let credit=Arc::new(cache.reserve_temporary_cpu(NativeMotion::preparation_bytes(limits).map_err(player_error)?+size_of::<Self>()+256+restored.paint.len()).context("actual same-bank cycle cold owner allocation")?);
+        ensure!(sop_core::play::native_car::ready(&restored.car,ground,0.),"actual saved cycle support");
+        restored.support.track(ground,restored.car.x,restored.car.y);ensure!(restored.support.height.is_some_and(f64::is_finite),"actual saved cycle finite height");
+        let side=restored.car.dimensions().width/2.+0.6;let beside=[restored.car.x-restored.car.h.sin()*side,restored.car.y+restored.car.h.cos()*side];
+        ensure!(ground.ready(beside[0],beside[1])&&!ground.solid(beside[0],beside[1]),"actual Source saved cycle side blocked");
+        let motion=NativeMotion::with_storage(limits,motion::MotionStorage::shared_cache(credit.clone(),limits).map_err(player_error)?).map_err(player_error)?;
+        let mut player=NativePlayerVehicle::from_source_startup_with_owned_at(game,game.car.clone(),Some([restored.car.x,restored.car.y]),ground).map_err(player_error)?;
+        player.set_source_original_paint(&mvp.car_paint).map_err(player_error)?;
+        [game.walker.x,game.walker.y]=beside;game.walker.h=restored.car.h;game.walker_support=Default::default();game.walker_support.track(ground,beside[0],beside[1]);
+        let vehicle=sop_core::traffic::CityVehicle::from_restored_cycle(graph,ids,restored.car,restored.support,&restored.paint)?;let id=vehicle.id();
+        let transfer=motion.reserve_control_return(vehicle).map_err(|e|player_error(e.error))?;
+        player.adopt_restored(game,transfer,&motion,ground,sop_core::crowd::Look::SOURCE_SELF).map_err(|e|player_error(e.error))?;
+        player.advance_presentation(game,0.).map_err(player_error)?;
+        let appearance=Some(crate::body_picture::ControlledAppearance::from_owner(game,&player)?);
+        ensure!(motion.scratch_bytes()+size_of::<NativeMotion>()+size_of::<Self>()+restored.paint.capacity()<=credit.bytes(),"actual retained cycle owner invoice");
+        Ok(Self{player,motion,id:Some(id),epoch,paint:restored.paint,kind:game.car.kind(),appearance,variant:None,ids:ids.clone(),graph:graph.clone(),picture:None,bus_draw:None,draw:None,outcome:None,carrier:None,in_cab:false,_retained:credit})
     }
     pub fn body<'a>(&'a self, game: &'a Game) -> Result<(&'a Car, &'a Support)> {
         let id=self.id.context("actual city body absent")?;
@@ -357,6 +388,7 @@ impl Owner {
         area:&mut impl FnMut(u64,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         let Some(id)=self.id else{self.draw=None;self.bus_draw=None;return Ok(());};
+        let Some(class)=self.class()else{self.draw=None;self.bus_draw=None;return Ok(());};
         let (car, support) = self.body(game)?;
         let transform = sop_core::presentation::car_transform(car, support, ground).map_err(player_error)?;
         if let Some(bus)=&assets.bus{
@@ -382,7 +414,7 @@ impl Owner {
             dents: near_city_cars::dents::Dents::from_car(car),
             external: car.external_motion,
             id,
-            class: self.class,
+            class,
             model: pose,
             paint: {
                 let p = HatchAppearance::from_hex(&self.paint, lamps)?.linear;
@@ -462,7 +494,7 @@ impl Owner {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"id":self.id,"epoch":self.epoch,"class":self.class,"variant":self.variant,"paint":self.paint,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|Some(v.vehicle().id())==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.id.is_some_and(|id|self.ids.is_live(id)),"registration":self.picture.as_ref().and_then(|p|p.registration()),"external_wheels":self.picture.as_ref().is_some_and(|p|p.external_history()),"source_bus_picture":self.bus_draw.is_some()})
+        serde_json::json!({"id":self.id,"epoch":self.epoch,"kind":self.descriptor().type_key,"class":self.class(),"variant":self.variant,"paint":self.paint,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|Some(v.vehicle().id())==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.id.is_some_and(|id|self.ids.is_live(id)),"registration":self.picture.as_ref().and_then(|p|p.registration()),"external_wheels":self.picture.as_ref().is_some_and(|p|p.external_history()),"source_bus_picture":self.bus_draw.is_some()})
     }
     pub fn avatar_seat(&self,assets:&Assets,seats:&sop_world::models::avatar::AvatarDriverSeats)->Result<Option<sop_world::models::avatar::AvatarSeat>>{
         if let Some(bus)=&assets.bus{return bus.seat(self.bus_draw.as_ref().context("actual same-frame Bus picture absent")?,seats);}
@@ -617,6 +649,7 @@ impl Owner {
             assets.ready(r),
             "saved Van E awaits actual body/seat/draw resources"
         );
+        let class=self.class();
         let result = if self.id.is_some()&&self.player.city_id()==self.id {
             self.player
                 .interact_owned_cabin(game, &mut self.motion, ground)
@@ -632,7 +665,7 @@ impl Owner {
                     Some(v.id()) == self.id
                         && v.car
                             .four_wheel()
-                            .is_some_and(|p| p.class == self.class)
+                            .is_some_and(|p| Some(p.class) == class)
                 },
             )
         };
@@ -864,29 +897,21 @@ impl Owner {
         game: &Game,
         ground: &impl Ground,
     ) -> Result<sop_core::presentation::ForegroundFrame> {
-        let active = if self.player.city_id().is_some() {
-            Some(
-                sop_core::presentation::car_transform(&game.car, &game.car_support, ground)
-                    .map_err(player_error)?,
-            )
-        } else {
-            None
-        };
-        if let Some((hatch, support)) = self.player.body(game, Key::Foreground) {
-            let pose = sop_core::presentation::car_transform(hatch, support, ground)
-                .map_err(player_error)?;
-            sop_core::presentation::try_extract_with_source_hatch_poses(
-                game, hatch, support, pose, active, ground,
-            )
-            .map_err(player_error)
-        } else {
-            sop_core::presentation::try_extract_without_hatch(game, active, ground)
-                .map_err(player_error)
-        }
+        Ok(self.body_frame(game,ground,false)?.frame)
     }
 }
 
 impl Owner {
+    pub fn class(&self)->Option<FourWheelClass>{match self.kind{sop_core::driving::VehicleKind::FourWheel(c)=>Some(c),_=>None}}
+    pub fn body_frame(&self,game:&Game,ground:&impl Ground,night:bool)->Result<crate::body_picture::BodyFrame>{
+        crate::body_picture::BodyContext::from_owner(game,&self.player,self.appearance,self.player.retained_transform(Key::Foreground).map(|p|(Key::Foreground,p)))?.extract(ground,night)
+    }
+    pub fn adopt_cycle_picture(&mut self,game:&Game)->Result<()> {
+        let id=self.player.city_id().context("same actual cycle owner")?;
+        ensure!(game.car.two_wheel().is_some()&&self.player.city_kind()==Some(game.car.kind()),"actual controlled cycle identity");
+        let paint=self.player.city_paint().context("actual cycle Source paint")?;ensure!(paint.len()<=256,"prepaid actual cycle appearance");
+        self.paint=paint.to_owned();self.kind=game.car.kind();self.variant=None;self.id=Some(id);self.picture=None;self.bus_draw=None;self.draw=None;self.appearance=Some(crate::body_picture::ControlledAppearance::from_owner(game,&self.player)?);Ok(())
+    }
     pub fn adopt_picture(&mut self,game:&Game,near:&PreparedNearTraffic,picture:Option<ControlledMotion>)->Result<()> {
         let id=self.player.city_id().context("same adopted full-ID")?;
         let profile=game.car.four_wheel().context("actual adopted road profile")?;
@@ -894,11 +919,11 @@ impl Owner {
         let variant=profile.variant.as_ref().map(|v|v.name.as_str());
         ensure!(paint.len()+variant.map_or(0,str::len)<=256,"prepaid actual owned appearance text");
         let picture=match picture{Some(p)=>p,None=>ControlledMotion::new(near,id,profile.class)?};
-        self.paint=paint.to_owned();self.variant=variant.map(str::to_owned);self.class=profile.class;self.id=Some(id);self.picture=Some(picture);self.bus_draw=None;self.draw=None;Ok(())
+        self.paint=paint.to_owned();self.variant=variant.map(str::to_owned);self.kind=game.car.kind();self.appearance=Some(crate::body_picture::ControlledAppearance::from_owner(game,&self.player)?);self.id=Some(id);self.picture=Some(picture);self.bus_draw=None;self.draw=None;Ok(())
     }
     pub fn descriptor(&self) -> sop_app::persistence::live::QualifiedCarDescriptor<'_> {
         sop_app::persistence::live::QualifiedCarDescriptor {
-            type_key: self.class.body_key(),
+            type_key: match self.kind{sop_core::driving::VehicleKind::FourWheel(c)=>c.body_key(),sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)=>"bike",sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Moto)=>"moto"},
             paint: &self.paint,
             model: self.variant.as_deref(),
         }

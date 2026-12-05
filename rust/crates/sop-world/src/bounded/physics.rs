@@ -500,6 +500,7 @@ impl World {
     pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture)->Result<Ground>{
         let cancelled = || cancel.is_some_and(|f| f());
         let quality=matches!(picture,GroundPicture::Quality{..});
+        #[cfg(test)] eprintln!("ground actual phase tile=({},{}),render_quality={quality}",self.tiles[0].metadata.i,self.tiles[0].metadata.j);
         let cached=!matches!(picture,GroundPicture::Default{..});
         ensure!(!quality||c.is_none(),"render batch cannot emit physical triangles");
         let mut grade_cache=None;

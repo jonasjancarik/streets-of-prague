@@ -332,6 +332,13 @@ impl NativePlayerVehicle {
             None => Ok(MountAction::None),
         }
     }
+    pub fn preflight_cycle_entry(&self,game:&Game,vehicle:&CityVehicle,world:&impl Ground,look:Look)->Result<(),Error>{
+        self.validate_adoption_state(game,look)?;
+        if vehicle.car.two_wheel().is_none(){return Err(Error::InvalidGame);}
+        body_contact::validate(&vehicle.car).map_err(|_|Error::InvalidGame)?;
+        if !sop_core::play::native_car::ready(&vehicle.car,world,0.05){return Err(Error::Unready);}
+        tracked(&vehicle.car,&vehicle.support,world)?;Ok(())
+    }
     pub(super) fn validate_seat(
         &self,
         game: &Game,

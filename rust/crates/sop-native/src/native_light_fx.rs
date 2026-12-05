@@ -54,6 +54,7 @@ impl State {
             sequence: 0,
         })
     }
+    #[cfg(feature = "rapier-physics")]
     pub(super) fn paid_by<T>(&self,cache:&Cache<T>)->bool {cache.owns_temporary_cpu(&self.memory)}
     pub(super) fn can_rebind(&self,map:&Arc<MapIndex>,old:u32,next:u32)->bool {
         old.checked_add(1)==Some(next)&&(!self.accepted
@@ -206,10 +207,10 @@ impl App {
         for lamp in self.street_lamps.light_fx_lamps(&source.models)? {
             state.next.lamp(lamp)?;
         }
-        if let (Some(spot), Some(view)) = (self.police.air_spot, self.street_lamps.view) {
-            if (spot.target[0] - view.point[0]).abs() <= view.radius + 9.
-                && (spot.target[1] - view.point[1]).abs() <= view.radius + 9.
-            {
+        if let (Some(spot), Some(view)) = (self.police.air_spot, self.street_lamps.view)
+            && (spot.target[0] - view.point[0]).abs() <= view.radius + 9.
+            && (spot.target[1] - view.point[1]).abs() <= view.radius + 9.
+        {
                 let dx = spot.target[0] - spot.origin[0];
                 let dy = spot.target[1] - spot.origin[1];
                 let run = dx.hypot(dy);
@@ -236,7 +237,6 @@ impl App {
                     },
                     true,
                 )?;
-            }
         }
         let sequence = state
             .sequence

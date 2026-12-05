@@ -396,6 +396,10 @@ mod tests {
             ("post composite",crate::source_post::module_source(crate::source_post::Module::Composite,1,crate::grade::WGSL).unwrap()),
         ]) {
             let source = crate::portable_depth::posed(source.into()).into_owned();
+            if family=="M013"{
+                assert!(source.contains("city_top.w+city_bottom.w"),"Source dye-presence guard must read both original words");
+                assert!(source.contains("dyed(diffuse.rgb,in.uv,city_top,city_bottom)"),"Source dye calculation must receive those same words");
+            }
             assert!(!source.contains("var<storage"));
             let pose = !matches!(family,"mist sheets"|"rain snow")&&!family.starts_with("post ");
             if pose { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }

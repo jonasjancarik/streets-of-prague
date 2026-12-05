@@ -88,6 +88,17 @@ impl Crowd {
             _allocation: allocation,
         }))
     }
+    /// Unconsumed cycle E only: discard this same issuer's LAST unpublished
+    /// callback constructor. No actor, session RNG or prior callback is rewound.
+    /// A later constructor or busy staging slot refuses without taking the receipt.
+    pub fn discard_unpublished_parked(&mut self,parked:&mut Option<ParkedPerson>)->Result<(),Error>{
+        let p=parked.as_ref().ok_or(Error::Invalid("missing unconsumed parked constructor"))?;
+        if !Arc::ptr_eq(&p.owner,&self.pending_owner)||!p.owner.load(std::sync::atomic::Ordering::Acquire)||self.pending.is_some()||p.request.is_none(){return Err(Error::Invalid("unconsumed parked constructor issuer/phase"));}
+        let serial=p.person().serial;
+        if p.reuse.is_none()&&serial.checked_add(1)!=Some(self.serial){return Err(Error::Invalid("intervening Crowd constructor"));}
+        if p.reuse.is_none(){self.serial=serial;}
+        drop(parked.take());Ok(())
+    }
     /// Refusals leave the owned receipt intact, so a foreign or busy Crowd
     /// cannot steal/lose the original constructor result.
     pub fn restore_parked(&mut self, parked: &mut Option<ParkedPerson>) -> Result<(), Error> {
@@ -436,5 +447,19 @@ mod parked_tests {
                 .appearance,
             appearance
         );
+    }
+
+    #[test]
+    fn unconsumed_callback_discard_preserves_issuer_and_next_appearance() {
+        let f:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();
+        let mut graph=WalkGraph::default();let _batch=graph.add_batch(serde_json::from_value(f["cases"][0]["definition"]["edges"].clone()).unwrap()).unwrap();
+        let mut c=Crowd::new(&graph,Limits{people:4,..Default::default()}).unwrap();let mut foreign=Crowd::new(&graph,Limits{people:4,..Default::default()}).unwrap();
+        let ids=CityIds::new(graph.budget(),8).unwrap();
+        c.prepare_spawn_at(&graph,&Empty,[0.,0.],None,Wardrobe::default(),&mut||0.5).unwrap();let appearance=c.pending().unwrap().appearance;let mut parked=c.park_pending().unwrap();
+        assert_eq!(c.serial,1);assert!(foreign.discard_unpublished_parked(&mut parked).is_err());assert!(parked.is_some());assert_eq!(foreign.serial,0);
+        c.discard_unpublished_parked(&mut parked).unwrap();assert!(parked.is_none());assert_eq!(c.serial,0);assert!(c.people().is_empty());
+        c.prepare_spawn_at(&graph,&Empty,[0.,0.],None,Wardrobe::default(),&mut||0.5).unwrap();assert_eq!(c.pending().unwrap().appearance,appearance);let mut parked=c.park_pending().unwrap();
+        c.prepare_spawn_at(&graph,&Empty,[4.,0.],None,Wardrobe::default(),&mut||0.5).unwrap();assert_eq!(c.serial,2);assert!(c.discard_unpublished_parked(&mut parked).is_err());assert!(parked.is_some());
+        c.admit(&ids,&mut |_|true).unwrap();assert!(c.discard_unpublished_parked(&mut parked).is_err());assert_eq!(c.serial,2);assert_eq!(c.people().len(),1);assert!(parked.is_some());
     }
 }

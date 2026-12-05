@@ -15,8 +15,8 @@ pub fn shader(mut s:String,mode:Mode)->Result<String>{
         ("pose.body.normal","city_body_normal",6),
         ("pose.phone_model","city_phone_model",1),
         ("pose.phone_normal","city_phone_normal",3),
-        ("pose.body.top","city_top",1),
-        ("pose.body.bottom","city_bottom",1),
+        ("pose.body.top","city_top",2),
+        ("pose.body.bottom","city_bottom",2),
     ]{
         ensure!(s.matches(old).count()==count,"Source M013 texture ABI expression moved: {old}");s=s.replace(old,new);
     }

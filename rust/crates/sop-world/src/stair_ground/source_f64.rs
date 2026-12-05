@@ -125,6 +125,8 @@ impl Mask {
         let mut nearby = Vec::new();
         let mut candidates = Vec::<&Footprint>::new();
         let mut planes = Vec::<&Edge>::new();
+        #[cfg(test)]
+        let mut measured=(0u64,0usize,0usize,0usize,0u64,None::<[u64;4]>);
         let mut output_vertices = 0usize;
         for (ordinal,&tri) in input.iter().enumerate() {
             ensure!(!cancel.is_some_and(|f| f()), "source clip cancelled");
@@ -148,6 +150,7 @@ impl Mask {
             planes.clear();
             let mut wholly_covered = false;
             if signed.abs() > 1e-14 {
+                #[cfg(test)] let query_start=self.budget.work;
                 self.index.query(
                     &self.footprints,
                     bounds,
@@ -155,12 +158,19 @@ impl Mask {
                     self.limits.footprints,
                     &mut self.budget,
                 )?;
+                #[cfg(test)]{
+                    let cost=self.budget.work-query_start;measured.0+=cost;measured.1+=nearby.len();
+                    let key=bounds.map(f64::to_bits);
+                    if measured.5==Some(key){measured.3+=1;measured.4+=cost;}
+                    measured.5=Some(key);
+                }
                 for &id in &nearby {
                     checked(self.budget.take(19))?;
                     let m = &self.footprints[id];
                     if !m.overlaps(p, signed.signum()) {
                         continue;
                     }
+                    #[cfg(test)] {measured.2+=1;}
                     // A convex coverage triangle containing all three input
                     // corners contains their whole face. Its internal Earcut
                     // edges cannot change the union's inside/outside result;
@@ -256,6 +266,8 @@ impl Mask {
         drop(nearby);
         drop(candidates);
         drop(planes);
+        #[cfg(test)]
+        eprintln!("Source mask actual input={} footprints={} work={} query={} nearby={} overlap={} consecutive_equal_bounds={} repeated_query_work={}",input.len(),self.footprints.len(),self.budget.work,measured.0,measured.1,measured.2,measured.3,measured.4);
         self.budget.release(scratch + input_bytes);
         checked(self.budget.check_cancel())?;
         Ok(())

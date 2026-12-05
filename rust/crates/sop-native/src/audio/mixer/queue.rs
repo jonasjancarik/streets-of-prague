@@ -8,13 +8,13 @@ struct Slot {
     sequence: AtomicUsize,
     words: [AtomicU64; WORDS],
 }
-pub(in super::super) struct Queue {
+pub(crate) struct Queue {
     slots: [Slot; CAP],
     head: AtomicUsize,
     tail: AtomicUsize,
 }
 impl Queue {
-    pub(in super::super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::at(0)
     }
     pub(super) fn at(start: usize) -> Self {
@@ -32,12 +32,12 @@ impl Queue {
     }
     // Browser WeatherSound reserves through push_with before drawing randomness.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(in super::super) fn push(&self, words: [u64; WORDS]) -> bool {
+    pub(crate) fn push(&self, words: [u64; WORDS]) -> bool {
         self.push_with(|| words)
     }
     /// Reserve before preparing event randomness. The infallible producer must
     /// publish an inert packet if validation of injected randomness fails.
-    pub(in super::super) fn push_with(&self, prepare: impl FnOnce() -> [u64; WORDS]) -> bool {
+    pub(crate) fn push_with(&self, prepare: impl FnOnce() -> [u64; WORDS]) -> bool {
         // Bounded CAS attempts. A stalled producer cannot make the callback wait.
         for _ in 0..CAP {
             let at = self.tail.load(Ordering::Relaxed);
@@ -65,7 +65,7 @@ impl Queue {
         }
         false
     }
-    pub(in super::super) fn pop(&self) -> Option<[u64; WORDS]> {
+    pub(crate) fn pop(&self) -> Option<[u64; WORDS]> {
         let at = self.head.load(Ordering::Relaxed);
         let slot = &self.slots[at % CAP];
         if slot.sequence.load(Ordering::Acquire) != at.wrapping_add(1) {

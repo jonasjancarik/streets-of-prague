@@ -7,6 +7,12 @@ use sop_core::{
     play::{Game, Ground},
 };
 impl City {
+    pub fn cancel_cycle_command(&mut self,scene:&sop_physics::Scene)->Result<()>{
+        if !self.cycle_take.active(){return Ok(())}
+        ensure!(self.pending.is_none()&&!scene.r2_pending_contacts(),"actual unconsumed cycle E phase");
+        self.cycle_take.cancel(&mut self.crowd)?;self.held=false;self.control=None;self.wait=None;Ok(())
+    }
+    #[allow(clippy::too_many_arguments,reason="Actual E selection, one Scene, shared picture/ground owners and the session cursor")]
     pub fn interact(
         &mut self,
         physics: &mut crate::rapier::State,
@@ -15,7 +21,9 @@ impl City {
         world: &impl Ground,
         roads: &crate::van::Assets,
         r: &sop_render::Renderer,
+        random:&mut SessionRandom,
     ) -> Result<bool> {
+        if self.cycle_take.active(){self.cancel_cycle_command(&physics.scene)?;return Ok(true);}
         ensure!(
             !self.held && self.pending.is_none() && !physics.scene.r2_pending_contacts(),
             "E waits for the current actual Source step"
@@ -26,35 +34,34 @@ impl City {
             return Ok(true);
         }
         if owner.player.city_id().is_some() {
+            if game.car.two_wheel().is_some(){
+                owner.outcome=Some(owner.player.quick_exit(game,&mut owner.motion,world,sop_app::road_player::ExitCause::Exit).map_err(|e|anyhow::anyhow!("same actual cycle exit: {e:?}"))?);return Ok(true);
+            }
             return owner.interact(game, world, roads, r);
         }
-        let selected = owner
-            .player
-            .interaction_selection(
-                game,
-                &owner.motion,
-                &self.runtime.traffic,
-                world,
-                self.contacts.bags(),
-            )
-            .map_err(|e| anyhow::anyhow!("actual Source E selection: {e:?}"))?;
+        let bags=if self.carried.carried().is_some(){&[][..]}else{self.contacts.bags()};
+        let choice=owner.player.interaction_choice(game,&owner.motion,&self.runtime.traffic,world,bags,&self.carried).map_err(|e|anyhow::anyhow!("actual Source E selection: {e:?}"))?;
+        let selected=match choice{
+            sop_app::road_player::InteractionChoice::Vehicle(key)=>key,
+            sop_app::road_player::InteractionChoice::Bag(action)=>{
+                ensure!(r.ground_bags_ready(),"actual Source bag pictures");
+                match action{sop_app::road_player::BagAction::Take(id)=>self.contacts.take_bag(id,&mut self.carried)?,sop_app::road_player::BagAction::PutDown=>{let w=&game.walker;self.contacts.put_down_bag(&mut self.carried,[w.x+w.h.cos()*0.7,w.y+w.h.sin()*0.7],w.h,world)?;}}
+                return Ok(true);
+            }
+        };
         if let Some(Key::City(id)) = selected {
             if self.runtime.traffic.ordinary_driver_candidate(id) {
                 return self.take_ordinary(id, physics, mvp, game, world, roads, r);
             }
-            // Preserve the actual nearest result. Cycles remain visible and
-            // physical; their owned-cycle adapter is the immediate follow-on.
-            if owner
-                .motion
-                .vehicle(id)
-                .is_some_and(|v| v.car.two_wheel().is_some())
-                || self
-                    .runtime
-                    .traffic
-                    .vehicle(id)
-                    .is_some_and(|v| v.car.two_wheel().is_some())
-            {
-                anyhow::bail!("Actual cycle mounting requires the shared cycle ownership adapter");
+            if self.runtime.traffic.vehicle(id).is_some_and(|v|v.car.two_wheel().is_some()){
+                ensure!(r.city_cycles_ready()&&self.view.as_ref().is_some_and(|v|r.city_ridden_wheels_ready(&v.assets.bodies))&&r.detailed_avatar_active()&&r.simple_people_ready()&&r.ground_bags_ready(),"actual cycle/rider/box pictures preparing");
+                ensure!(physics.scene.r2_ridden_ids().any(|key|key==id),"actual selected cycle awaits finite authority");
+                if owner.player.original_present()&&owner.player.retained_transform(Key::Foreground).is_none(){owner.player.prepare_original(game,world).map_err(|e|anyhow::anyhow!("actual Original before cycle entry: {e:?}"))?;}
+                let v=self.runtime.traffic.vehicle(id).expect("same chosen real cycle");
+                let next=physics.scene.r2_next_sequence().map_err(|e|anyhow::anyhow!("actual cycle E Scene sequence: {e:?}"))?;
+                ensure!(v.car.external_motion.is_some_and(|m|m.owner==self.epoch&&m.sequence.checked_add(1)==Some(next)&&m.wheel_count==2&&m.valid_wheels()),"actual current cycle readback");
+                owner.player.preflight_cycle_entry(game,v,world,sop_core::crowd::Look::SOURCE_SELF).map_err(|e|anyhow::anyhow!("actual cycle entry: {e:?}"))?;
+                return self.cycle_take.begin(u32::try_from(self.epoch)?,next-1,v,&self.ids,&owner.motion,&mut self.crowd,&self.contacts,&self.roads.walk,[game.walker.x,game.walker.y],random);
             }
         }
         if let Some(Key::City(id)) = selected {
@@ -63,9 +70,16 @@ impl City {
                 .vehicle(id)
                 .context("actual selected loose road car")?;
             ensure!(
-                roads.request().admits(&vehicle.car),
+                roads.request().admits(&vehicle.car)||vehicle.car.two_wheel().is_some(),
                 "actual selected road body capability"
             );
+            if vehicle.car.two_wheel().is_some(){
+                ensure!(r.city_cycles_ready()&&self.view.as_ref().is_some_and(|v|r.city_ridden_wheels_ready(&v.assets.bodies))&&r.detailed_avatar_active()&&r.ground_bags_ready(),"actual cycle body/SELF/box pictures");
+                owner.player.interact_selected_cabin(game,&mut owner.motion,world,selected,sop_core::crowd::Look::SOURCE_SELF,&mut|v|v.car.two_wheel().is_some()).map_err(|e|anyhow::anyhow!("actual vacant cycle E: {e:?}"))?;
+                owner.player.source_box_after_mount(game,&mut self.carried).map_err(|e|anyhow::anyhow!("actual mounted courier box: {e:?}"))?;
+                owner.player.advance_presentation(game,0.).map_err(|e|anyhow::anyhow!("actual SELF ride clock: {e:?}"))?;
+                owner.adopt_cycle_picture(game)?;return Ok(true);
+            }
             let class = vehicle
                 .car
                 .four_wheel()
@@ -282,8 +296,10 @@ impl City {
             self.wait = Some("actual_ordinary_driver_support_or_picture");
             return Ok(false);
         }
-        if self.take.preparing() {
-            let at = [game.car.x, game.car.y];
+        if self.take.preparing(){return self.carjack_witness_ready([game.car.x,game.car.y],world);}
+        Ok(true)
+    }
+    pub fn carjack_witness_ready(&mut self,at:[f64;2],world:&impl Ground)->Result<bool>{
             // Prove only genuine current witness rays; missing support never
             // turns into unseen or zero reports, and no new actor is invented.
             for point in self
@@ -318,7 +334,6 @@ impl City {
                     }
                 }
             }
-        }
         self.witness_support = None;
         Ok(true)
     }
@@ -384,6 +399,9 @@ impl City {
         self.take.last_driver = Some(id);
         self.take
             .finish(u32::try_from(self.epoch)?, &mut owner.player)?;
+        self.crime_carjack(game,world,random)
+    }
+    pub fn crime_carjack(&mut self,game:&Game,world:&impl Ground,random:&mut SessionRandom)->Result<()>{
         let limit = self.wanted.speed_limit();
         let mut eyes = Eyes {
             traffic: &self.runtime.traffic,

@@ -49,12 +49,15 @@ pub fn supports(minimap: bool) -> Supports {
 
 /// What the browser can sound (Settings > Sound): no car radio owner yet; a
 /// producer on Engine, Tyres, City and birds, Rain and wind, and Bangs.
-pub fn sound_supports() -> sound::Supports {
-    let fed = |b: Bus| {
-        matches!(
-            b,
-            Bus::Engine | Bus::Tyres | Bus::City | Bus::Weather | Bus::Bangs
-        )
+/// Traffic around you only while the last passing update actually fed it
+/// (`traffic_audio::fed`). Horns and sirens and Trams have no browser
+/// producer (no toot, siren or tram voice), so they stay unfed.
+pub fn sound_supports(traffic: Option<crate::traffic_audio::Outcome>) -> sound::Supports {
+    let traffic = crate::traffic_audio::fed(traffic);
+    let fed = |b: Bus| match b {
+        Bus::Engine | Bus::Tyres | Bus::City | Bus::Weather | Bus::Bangs => true,
+        Bus::Traffic => traffic,
+        Bus::Horns | Bus::Trams | Bus::Radio => false,
     };
     sound::Supports {
         radio: false,
@@ -112,6 +115,9 @@ pub struct Settings<S> {
     glow_ready: bool,
     post_asked:Option<bool>,
     last: Option<PersistenceOutcome>,
+    /// The last passing-traffic update the host ran (None before the first):
+    /// the only input for whether Traffic around you is fed.
+    traffic: Option<crate::traffic_audio::Outcome>,
 }
 
 pub fn key(name: &str) -> Option<Key> {
@@ -168,11 +174,17 @@ impl<S: Storage> Settings<S> {
             reduced_motion: None,
             glow_ready:false,post_asked:None,
             last: None,
+            traffic: None,
         }
     }
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
     fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s}
+    /// The host's passing-traffic outcome of this render frame. Display
+    /// support only: never stored, never an edit.
+    pub fn set_traffic(&mut self, outcome: crate::traffic_audio::Outcome) {
+        self.traffic = Some(outcome);
+    }
     /// Same shared start rule as native: only a stored choice replaces TPV.
     pub fn startup_view(&self) -> Option<View> {
         self.prefs.startup_view()
@@ -298,7 +310,7 @@ impl<S: Storage> Settings<S> {
         sound::Snapshot {
             prefs: &self.prefs.audio,
             output,
-            supports: sound_supports(),
+            supports: sound_supports(self.traffic),
             save: self.save(),
         }
     }
@@ -310,7 +322,7 @@ impl<S: Storage> Settings<S> {
             return false;
         }
         self.sound.focus(row);
-        match sound::set(row, value, &self.prefs.audio, sound_supports()) {
+        match sound::set(row, value, &self.prefs.audio, sound_supports(self.traffic)) {
             Some(edit) => {
                 self.edit(edit);
                 true
@@ -351,7 +363,7 @@ impl<S: Storage> Settings<S> {
             };
         }
         if self.sound.is_open() {
-            let edit = self.sound.input(key, &self.prefs.audio, sound_supports());
+            let edit = self.sound.input(key, &self.prefs.audio, sound_supports(self.traffic));
             if let Some(edit) = edit {
                 self.edit(edit);
             }
@@ -498,7 +510,15 @@ impl<S: Storage> Settings<S> {
                 "radio": self.prefs.audio.radio_on,
                 "volumes": sop_app::persistence::preferences::BUSES.map(|b| self.prefs.audio.volume(b)),
                 "selected": self.sound.is_open().then(|| self.sound.selected().id()),
-                "supports": sound_supports(),
+                "supports": sound_supports(self.traffic),
+                // Traffic around you: installed (fed by the last update) or
+                // unavailable (with that update's reason), and muted by the
+                // stored Source sound off or a 0 % mix (it stays installed).
+                "traffic": {
+                    "producer": if crate::traffic_audio::fed(self.traffic) { "installed" } else { "unavailable" },
+                    "last": self.traffic.map_or_else(|| "NotUpdated".to_owned(), |o| format!("{o:?}")),
+                    "muted": !self.prefs.audio.on || self.prefs.audio.volume(Bus::Traffic) == 0.,
+                },
                 "tab": self.prefs.tab.as_str(),
             },
             "motion_blur": self.prefs.motion_blur,

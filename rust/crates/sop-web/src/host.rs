@@ -164,6 +164,7 @@ impl WebGame {
     pub fn source_restore_request(&mut self,raw:&str)->Result<(),JsValue>{
         // Reject unsupported saved consumers before funding or requesting pages.
         let owned=if let Some(assets)=self.van.as_ref(){self.session.prepare_restore_with_request(&self.mvp,raw,assets.request()).map_err(js_error)?.2}else{self.session.prepare_restore(&self.mvp,raw).map_err(js_error)?;false};
+        self.cancel_cycle_command().map_err(js_error)?;
         self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.restore_request(raw,owned).map_err(js_error)
     }
     pub fn source_restore_ready(&self)->bool {self.source.as_ref().is_some_and(|s|s.restore_ready())}
@@ -355,7 +356,7 @@ impl WebGame {
         let Some(source)=self.source.as_mut()else{return self.game.interact(self.mvp.world.as_ref());};
         if let Some(city)=source.traffic.as_mut(){
             let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
-            let result=(||{let physics=source.physics.as_mut().context("actual Traffic Scene")?;let roads=self.van.as_ref().context("actual Traffic road bank")?;let gpu=self.gpu.as_ref().context("actual Traffic renderer")?;city.interact(physics,&self.mvp,&mut self.game,&ground,roads,&gpu.renderer)})();
+            let result=(||{let physics=source.physics.as_mut().context("actual Traffic Scene")?;let roads=self.van.as_ref().context("actual Traffic road bank")?;let gpu=self.gpu.as_ref().context("actual Traffic renderer")?;city.interact(physics,&self.mvp,&mut self.game,&ground,roads,&gpu.renderer,&mut self.session.random)})();
             if result.is_ok()&&let Some(outcome)=source.physics.as_mut().and_then(|p|p.owner.as_mut()).and_then(|o|o.outcome.take()){self.session.progress.health.hurt(outcome.hurt_points);self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);}
             return match result{Ok(changed)=>changed,Err(e)=>{web_sys::console::error_1(&js_error(e));false}};
         }
@@ -651,8 +652,9 @@ impl WebGame {
         sop_app::persistence::encode(&data).map_err(js_error)
     }
     pub fn import_source(&mut self, raw: &str) -> Result<(), JsValue> {
+        let (mut session,mut game,restored)={let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);if let Some(assets)=self.van.as_ref(){self.session.candidate_restore_with_request(&self.mvp,&ground,&self.game,raw,assets.request())}else{self.session.candidate_restore(&self.mvp,&ground,&self.game,raw).map(|(s,g)|(s,g,None))}}.map_err(js_error)?;
+        self.cancel_cycle_command().map_err(js_error)?;
         let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
-        let (mut session,mut game,restored)=if let Some(assets)=self.van.as_ref(){self.session.candidate_restore_with_request(&self.mvp,&ground,&self.game,raw,assets.request())}else{self.session.candidate_restore(&self.mvp,&ground,&self.game,raw).map(|(s,g)|(s,g,None))}.map_err(js_error)?;
         // Construct the genuine Original visual seed before the linear Van
         // adoption changes Game.car; the omitted Original remains undrawn.
         let mut seed=if restored.is_some(){Game::default()}else{game.clone()};seed.refresh_support(&ground);
@@ -661,7 +663,7 @@ impl WebGame {
         let mut next_city=None;let mut next_grounds=None;
         let mut physics=if let Some(source)=self.source.as_ref() && let Some(current)=source.physics.as_ref(){
             if let Some(old)=source.traffic.as_ref(){
-                if old.held||old.take.active(){return Err(js_error("Source load waits for the actual Traffic/driver phase"));}
+                if old.held||old.take.active()||old.cycle_take.active(){return Err(js_error("Source load waits for the actual Traffic/driver phase"));}
                 let epoch=current.epoch.checked_add(1).context("actual candidate epoch overflow").map_err(js_error)?;
                 let mut city=crate::traffic::City::new(&source.cache,&source.index,&source.coverage,epoch).map_err(js_error)?;
                 old.roads.seed_candidate(&source.index,&mut city.roads).map_err(js_error)?;
@@ -672,6 +674,7 @@ impl WebGame {
                 city.wanted=sop_core::police::Wanted::new(&city.graph,session.baseline.as_ref().context("actual imported Source document").map_err(js_error)?.field_value(&["heat"]).map_err(js_error)?.and_then(|v|v.as_f64()).context("actual saved heat").map_err(js_error)?).map_err(js_error)?;
                 city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
                 let candidate=current.reset_in_city(&source.cache,source.index.clone(),&source.coverage,&mut game,&ground,restored,self.van.as_ref(),&self.mvp,Some((&city.graph,&city.ids))).map_err(js_error)?;
+                if game.car.two_wheel().is_some()&&game.driving{city.carried.carry(game.car.courier);}
                 next_grounds=Some(crate::source::grounds::State::new(&source.cache,&source.index,epoch).map_err(js_error)?);next_city=Some(city);Some(candidate)
             }else{Some(current.reset(&source.cache,source.index.clone(),&source.coverage,&mut game,&ground,restored,self.van.as_ref(),&self.mvp).map_err(js_error)?)}
         }else{if restored.is_some(){return Err(js_error("saved road car requires its real Source Scene"));}None};
@@ -808,6 +811,11 @@ fn web_view(view: View) -> &'static str {
 }
 
 impl WebGame {
+    fn cancel_cycle_command(&mut self)->Result<()>{
+        if let Some(source)=self.source.as_mut()&&let Some(city)=source.traffic.as_mut(){city.cancel_cycle_command(&source.physics.as_ref().context("same cycle command Scene")?.scene)?;}
+        Ok(())
+    }
+
     async fn prepare(
         canvas: web_sys::HtmlCanvasElement,
         data: String,
@@ -957,7 +965,7 @@ impl WebGame {
     }
     fn with_traffic_heat(&self,data:sop_app::persistence::SaveData)->Result<sop_app::persistence::SaveData>{
         if let Some(city)=self.source.as_ref().and_then(|s|s.traffic.as_ref()){
-            ensure!(!city.held&&!city.take.active(),"Source capture waits for actual Traffic/driver phase");
+            ensure!(!city.held&&!city.take.active()&&!city.cycle_take.active(),"Source capture waits for actual Traffic/driver phase");
             Ok(data.patched([sop_app::persistence::SavePatch::set(&["heat"],serde_json::json!(city.wanted.heat()))])?)
         }else{Ok(data)}
     }
@@ -1073,7 +1081,7 @@ impl WebGame {
                         let season=sop_core::season::Season::at(self.session.progress.season_day).context("actual traffic season")?;
                         let mut clock=self.session.progress.clock;clock.advance(1./60.);
                         let scope=crate::traffic::Scope{epoch:source.physics.as_ref().context("actual traffic Scene")?.epoch,clock:clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before};
-                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress.health)?{source.holds+=1;self.accumulator=0.;return Ok(());}
                         if let Some(city)=source.traffic.as_mut(){self.session.progress.health.hurt(std::mem::take(&mut city.hurt));}
                     }else{
                     let physics=source.physics.as_mut().context("Source Rapier Scene owner")?;
@@ -1134,6 +1142,10 @@ impl WebGame {
         let (ground,mut owner,weather,mut city)=if let Some(source)=self.source.as_mut(){
             (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut())
         }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None)};
+        if let Some(owner)=owner.as_deref_mut(){
+            if let Some(city)=city.as_deref_mut()&&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
+            owner.player.advance_presentation(&mut self.game,presentation_dt).map_err(|e|anyhow::anyhow!("same controlled cycle visual clock: {e:?}"))?;
+        }
         let door_events=if let Some(owner)=owner.as_mut(){owner.player.advance_car_presentation(&mut self.game,presentation_dt)}else{self.game.advance_presentation(presentation_dt)};
         let mut extra_doors=[None;2];let mut door_count=0;
         if let Some(owner)=owner.as_mut(){
@@ -1167,6 +1179,22 @@ impl WebGame {
         // then the ambience inputs from the resident Source tiles.
         if matches!(ground,crate::source::View::Source(_)) {self.audio.weather(self.session.progress.weather.conditions());}
         self.audio.ambience(dt,&self.game,&self.session.progress,&ground);
+        // Source passing traffic (same Sound.update, after the Ambience): the
+        // actual Traffic agents borrowed for this call, never detached loose
+        // cars; unknown (nothing submitted) until the City's genuine
+        // constructors finish. The occupied car is excluded by car_key.
+        {
+            use crate::traffic_audio::{Sources,Unknown};
+            let sources=match (&ground,city.as_deref()){
+                (crate::source::View::Legacy(_),_)=>Sources::Unavailable(Unknown::LegacyWorld),
+                (_,None)=>Sources::Unavailable(Unknown::NoCity),
+                (_,Some(c)) if !c.runtime.initialized()=>Sources::Unavailable(Unknown::Initializing),
+                (_,Some(c))=>Sources::Known(c.runtime.traffic.agents()),
+            };
+            let outcome=self.audio.traffic(sources,crate::traffic_audio::listener(&self.game,self.last_camera,car_key));
+            // Settings > Sound > Traffic around you shows this actual outcome.
+            if let Some(s)=self.settings.as_mut(){s.set_traffic(outcome);}
+        }
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
         let immersive=self.xr_graphics.is_some();

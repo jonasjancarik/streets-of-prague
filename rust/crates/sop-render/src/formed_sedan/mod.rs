@@ -524,6 +524,13 @@ mod tests {
             ));
             let (_,output)=module.types.iter().find(|(_,t)|t.name.as_deref()==Some("Out")).unwrap();
             let wgpu::naga::TypeInner::Struct{members,..}=&output.inner else{panic!("formed output ABI");};
+            // Actual Vulkan startup rejected 16 user varyings once Position
+            // and FrontFacing consumed the portable pipeline budget. Keep all
+            // Source wear inputs and pack only the four smooth scalar controls.
+            let varyings=members.iter().filter(|m|matches!(m.binding,Some(wgpu::naga::Binding::Location{..}))).count();
+            assert!(varyings+2<=wgpu::Limits::default().max_inter_stage_shader_variables as usize,"formed fragment inputs including builtins exceed portable limit");
+            let surface=members.iter().find(|m|m.name.as_deref()==Some("surface")).unwrap();
+            assert!(matches!(module.types[surface.ty].inner,wgpu::naga::TypeInner::Vector{size:wgpu::naga::VectorSize::Quad,..}));
             for(name,location)in[("coat",12),("car_area",13)]{
                 let field=members.iter().find(|m|m.name.as_deref()==Some(name)).unwrap();
                 assert!(matches!(field.binding,Some(wgpu::naga::Binding::Location{location:actual,..}) if actual==location));

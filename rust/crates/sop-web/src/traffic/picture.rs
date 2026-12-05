@@ -111,15 +111,6 @@ impl City {
             !self.held && self.pending.is_none(),
             "incomplete city retains its last complete picture"
         );
-        if self.bridge.presentation_readiness_owned(
-            &owner.motion,
-            &mut self.runtime.traffic,
-            &owner.player.bodies(game),
-            world,
-        )? == crate::native_motion_bridge::PresentationReadiness::SupportUnavailable
-        {
-            return Ok(false);
-        }
         let pictures = self
             .pictures
             .as_mut()
@@ -276,7 +267,13 @@ impl City {
                 r.clear_city_avatars();
             }
         }
-        view.render(r, &mvp.avatar)?;
+        let bodies=owner.body_frame(game,world,night)?;
+        let mounted:Option<crate::body_picture::MountedSelf>=bodies.cycle;
+        let mut cycle=mounted.map(|c|c.cycle_instance_with_policy(game.view!=View::Overhead,game.view!=View::Overhead&&mvp.detailed_avatar.is_some(),night)).transpose()?;
+        if let Some(packet)=&mut cycle{let c=mounted.unwrap();packet.lamps=pictures.areas.pack(c.id.encoded(),[c.frame.origin[0],c.frame.origin[1]],packet.lamps,world)?;}
+        let simple=mounted.filter(|_|game.view==View::Overhead||mvp.detailed_avatar.is_none()).map(|c|c.simple_instance(&mvp.avatar,game.view!=View::Overhead&&mvp.detailed_avatar.is_some())).transpose()?;
+        view.render_with_player(r,&mvp.avatar,cycle,simple)?;
+        r.update_carried_bag(crate::body_picture::carried_bag_instance(game,&self.carried,&bodies.frame,game.view!=View::Overhead&&mvp.detailed_avatar.is_some())?)?;
         Ok(true)
     }
 }
