@@ -48,13 +48,19 @@ async function main(){const args=process.argv.slice(2);assert(args.every(a=>a===
   for(const view of ['third','eye','overhead']){await call({op:'view',view});await step({},12);s=await call({op:'status'});if(view!=='overhead'){await call({op:'orbit',yaw:wrap(Math.atan2(-target[2]-s.game.walker.y,target[0]-s.game.walker.x)-s.game.walker.h),pitch:Math.atan2(target[1]-s.camera.eye[1],Math.hypot(target[0]-s.camera.eye[0],target[2]-s.camera.eye[2]))});await step({},12);}const label=key+suffix+'-'+view,path=join(out,label+'.png');valid(await call({op:'capture',path}));const raw=JSON.parse(read(join(out,label+'.json')));const receipt=shellStatus(raw,key);if(osm||view!=='overhead'){assert(raw.capture_draw.world_shell_draws>0);assert.equal(raw.capture_draw.world_shell_fallback_draws,0);}assert(read(path).length>1000);pictures.push({label,camera:raw.camera,draw:raw.capture_draw,source_shell:receipt.source_shell,target});}mark('pictured-'+key,s);
  }
  async function osmRecover(){
-  const before=await ready('3_0'),row=shellStatus(before,'3_0'),held={clock:before.progress.clock,money:before.progress.money,walker:before.game.walker,digest:row.source_shell_digest,source:row.source_osm,ticket:row.ticket};
+  const target=pictures.find(p=>p.label==='3_0-eye')?.target;assert(target?.length===3,'actual pre-recovery Eye target');
+  // picture() finishes Overhead, where close walls are intentionally hidden.
+  // Establish the actual Eye workload before recording its accepted subset.
+  await call({op:'view',view:'eye'});let aim=await call({op:'status'});
+  await call({op:'orbit',yaw:wrap(Math.atan2(-target[2]-aim.game.walker.y,target[0]-aim.game.walker.x)-aim.game.walker.h),pitch:Math.atan2(target[1]-aim.camera.eye[1],Math.hypot(target[0]-aim.camera.eye[0],target[2]-aim.camera.eye[2]))});await step({},12);
+  let before=await ready('3_0');const baselineEnd=Date.now()+20000;
+  while(Date.now()<baselineEnd){const wanted=before.close_facades.rows.filter(r=>r.ticket.tile.join('_')==='3_0'&&r.current_owner&&r.wanted);if(wanted.length&&wanted.every(r=>r.visible&&r.complete&&!r.error))break;await sleep(30);before=await step({},1);}
+  const row=shellStatus(before,'3_0'),held={clock:before.progress.clock,money:before.progress.money,walker:before.game.walker,digest:row.source_shell_digest,source:row.source_osm,ticket:row.ticket};
   // Match the actually accepted fine subset, including its Source wall/target,
   // rather than allowing a coarse tile-ready image to count as fine recovery.
   const expected=before.close_facades.rows.filter(r=>r.ticket.tile.join('_')==='3_0'&&r.current_owner&&r.wanted&&r.visible&&r.complete&&!r.error).map(r=>({ticket:r.ticket,wall:r.wall,look:r.complete.look,style:r.complete.style,target:r.complete.target}));
   assert(expected.length>0,'actual pre-recovery accepted OSM close walls');
   const flights=[before.close_facades.authoritative_flights,before.close_facades.scene_flights];
-  const target=pictures.find(p=>p.label==='3_0-eye')?.target;assert(target?.length===3,'actual pre-recovery Eye target');
   await call({op:'pause',value:true});await call({op:'gpu_destroy'});let s,found=false;const end=Date.now()+90000;
   while(Date.now()<end){s=await call({op:'status'});if(s.graphics.ready&&!s.graphics.initializing&&s.graphics.generation>before.graphics.generation&&s.ground_ready&&s.facades?.tiles?.some(t=>t.ticket.tile.join('_')==='3_0'&&t.source_shell)){found=true;break;}await sleep(30);}
   assert(found&&s.game.paused,'actual paused OSM GPU recovery');
