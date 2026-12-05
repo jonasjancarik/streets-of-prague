@@ -319,7 +319,8 @@ mod tests {
             let source=match super::atmosphere_shader(family){Ok(source)=>source,Err(error)=>{errors.push(format!("atmosphere {family:?}: {error:#}"));continue;}};
             for soft in [false,true] {
                 match crate::shadow_quality::adapt(source.clone().into(),soft){
-                    Ok(installed)=>{if let Err(error)=validate(&installed){errors.push(format!("Source {family:?} soft={soft}: {error}"));}if !soft{assert_eq!(installed,source);}},
+                    Ok(installed)=>{if let Err(error)=validate(&installed){errors.push(format!("Source {family:?} soft={soft}: {error}"));}
+                        if !soft{assert_eq!(installed,source);}},
                     Err(error)=>errors.push(format!("Source {family:?} soft={soft}: {error:#}")),
                 }
             }
