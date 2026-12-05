@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R61 combined native candidate, 5 December 01:15 CET
+
+Integrated authentic Charles arches, independent-camera river reflections for boats/ferries/parapet lamps and those arches, real Source random-street/map starts, shared browser ordinary Hatch/SUV/Estate/Pickup/Taxi, and signed tile coordinates with sparse country support. Full dynamic country generation, statues/bridge slabs and formed browser Sedan/Coupe remain owned unfinished work. A discovered duplicate sun-shadow shader prefix is corrected before actual Naga/device acceptance. No native binary after4e5df3b1 is yet qualified.
+
+Corrected genuine Hus lawn walk1796427076933-28484 PASSES ordinary13.51m WalkingWay, real grass footsteps, solid stone pedestal, TPV/eye/overhead and paused GPU recovery; night captures reviewed. Previous failed endpoint receipt remains failed. Actual country extent/source/stale-refusal check passes on ac4e3f2d (142.17s build;0.02s runtime). R60d catches a full-ID contact fixture that constructed a Cartesian525825 contacts while asserting sparse1653; repair uses all1024 genuine City IDs/exact1653 distinct sparse pairs and fixes production preflight's foreground/existing-loan overcount without raising any limit. Affected ownership runtime rerun follows in this combined batch.
+
+Primary Source HDR path currently omits portrait draws despite resident assets; private Claude UI owns the actual-format pipeline/output hook and existing observer. Private Claude post owns authentic bridge-slab render provenance/reflection. Both new Opus-high processes started01:13CET, separate trees and outputs; Codex owners continue full dynamic country, statues/Nepomuk and browser formed cars. Root batches actual arches/Naga/signed support/ownership checks and native/browser builds, then native city/menu first. All remaining stages, visual families, secondary browser, audio/performance/platform gates stay required.
+
 ## R60 larger playable candidate, 5 December after midnight
 
 Actual Source+Rapier WebGPU1796426093523-30372 and WebGL21796426586074-3532 both PASS the ordinary walking, entry,2_1→2_2 streamed driving/exit, Source save/rejection/settings and paused GPU route. Linked source d41bdefb, Wasm SHAe6477844f7d056035fe04e462f2ad693aff6bbf9a4ec77feb214ff10bf2098ed. The direct heap repair passes2 ownership/unwind cases; actual boxed_scene frame is64B and new_boxed10,576B. Plain streamed/tunnel pipelines are prepared and funded before readiness. Earlier stack and masked-panic receipts remain failed. Full browser classes/living-world/audio/platform and joint material/detail/physics fit remain required.
