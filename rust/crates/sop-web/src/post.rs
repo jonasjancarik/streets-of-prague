@@ -89,7 +89,7 @@ impl Picture {
                 .owner
                 .and_then(|o| o.player.city_id())
                 .map(|id| id.encoded());
-            let mut offer = |key, c: &Car| -> std::result::Result<(), ()> {
+            let mut offer = |key: Option<u64>, c: &Car| -> std::result::Result<(), ()> {
                 if std::ptr::eq(c, me) || (key.is_some() && key == mine) {
                     return Ok(());
                 }
