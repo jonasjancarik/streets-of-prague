@@ -429,7 +429,7 @@ mod tests {
                 assert!(output.starts_with("#version 300 es"));
                 assert!(reflection.texture_mapping.len() <= 16);
                 for mapping in reflection.texture_mapping.values() {
-                    let binding = |handle| {
+                    let binding = |handle: naga::Handle<naga::GlobalVariable>| {
                         let b = active.global_variables[handle].binding.as_ref().expect("bound shader image/sampler");
                         (b.group,b.binding)
                     };
