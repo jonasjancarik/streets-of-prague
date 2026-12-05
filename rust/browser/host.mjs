@@ -13,6 +13,7 @@ let game,previous,raf,paused=false,drag=null,views=['third','eye','overhead'],vi
 let contextLost=false,contextLosses=0,contextRestores=0,pendingRecovery=false;
 let padLabel='';
 let xrPreparing=false;
+let stepping=false;
 const fingers=new Map();let spread=0;
 function clearCamera(){drag=null;fingers.clear();spread=0;}
 function setView(v){if(xr.active||xr.busy||sizing||recovering||sourceDraining||contextLost||xrPreparing||sourceRestoring)return;clearCamera();game.view(v);}
@@ -310,7 +311,7 @@ async function recover(){
  if(!stopped)raf=requestAnimationFrame(frame);
 }
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
-function frame(time){if(stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
+function frame(time){if(stepping||stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
 addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')horn(true);if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 // Source honk: Q sounds your horn (a bicycle's bell) for as long as it is held.
 // A release skipped during a hold is covered by game.pause/gamepad_suspend.
@@ -373,7 +374,14 @@ try{
   settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
-  step:(count,input={})=>{if(!Number.isInteger(count)||count<1||count>600)throw Error('bounded fixed-step count');cancelAnimationFrame(raf);previous=undefined;for(let i=0;i<count;i++){pollPad(1/60);advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);}return JSON.parse(game.status());},
+  step:async(count,input={})=>{
+   if(!Number.isInteger(count)||count<1||count>600)throw Error('bounded fixed-step count');
+   if(stepping)throw Error('ordinary fixed-step call already active');
+   stepping=true;cancelAnimationFrame(raf);previous=undefined;
+   const ready=async()=>{const started=performance.now();for(;;){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');if(game.actor_queue_ready())return;if(performance.now()-started>30000)throw Error('actor Queue acknowledgement deadline');await new Promise(resolve=>setTimeout(resolve,4));}};
+   try{for(let i=0;i<count;i++){await ready();pollPad(1/60);advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);}await ready();return JSON.parse(game.status());}
+   finally{stepping=false;cancelAnimationFrame(raf);previous=undefined;}
+  },
   resume:()=>{cancelAnimationFrame(raf);previous=undefined;raf=requestAnimationFrame(frame);}};
  raf=requestAnimationFrame(frame);
 }catch(error){fail(error);}

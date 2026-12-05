@@ -50,6 +50,8 @@ impl BrowserGpu {
         renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
         if let Some(state)=detailed{state.prepare_gpu(mvp,&mut renderer).await?;}
         if let Some(source)=owned{source.prepare_far(&mut renderer).await?;}
+        // Includes portable VAT, detailed textures and the last far-bank write.
+        renderer.wait_source_preparation().await?;
         let width = canvas.width().clamp(1, 4096);
         let height = canvas.height().clamp(1, 4096);
         let mut config = surface

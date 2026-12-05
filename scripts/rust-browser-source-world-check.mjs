@@ -332,7 +332,7 @@ export async function observePrecipitation(page,out,record){
  if(rain.umbrellas?.requested)umbrellas(rain,true);
 
  for(const view of ['third','eye','overhead']){
-  await page.evaluate(view=>{__rust.view(view);__rust.step(1);},view);
+  await page.evaluate(async view=>{__rust.view(view);await __rust.step(1);},view);
   const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.rain_instances>0);umbrellas(s,true);
   await page.screenshot({path:join(out,'source-rain-'+view+'.png')});
  }
@@ -343,7 +343,7 @@ export async function observePrecipitation(page,out,record){
  const exported=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000012)));
  assert.equal(exported.weather.kind,'snow');assert.equal(exported.weather.fixed,true);
  for(const view of ['third','eye','overhead']){
-  await page.evaluate(view=>{__rust.view(view);__rust.step(1);},view);
+  await page.evaluate(async view=>{__rust.view(view);await __rust.step(1);},view);
   const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.snow_instances>0);
   await page.screenshot({path:join(out,'source-snow-'+view+'.png')});
  }

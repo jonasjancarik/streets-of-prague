@@ -375,6 +375,8 @@ pub struct ReadyCityAvatars {
     pub preparation_pose_overlap_bytes: u64,
 }
 impl ReadyCityAvatars {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.pose.buffer_bytes()+self.pose.texture_bytes()}
     pub fn owns(&self, source: &AvatarSource) -> bool {
         source.owns(&self.owner)
     }

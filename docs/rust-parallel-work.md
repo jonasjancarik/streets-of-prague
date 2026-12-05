@@ -1,5 +1,36 @@
 # Rust parallel implementation
 
+## Current critical path and owners, 5 December at 23:16 CET
+
+1. Vehicles (`sedan_recovery`, codex/rust-parking-picture-union): finish whole
+   prepaid logical-picture/history/far staging growth for the genuine accepted
+   parking/Traffic union. Preserve all IDs, independent sun/river coverage and
+   existing physical/near banks; overflow holds the previous accepted picture.
+   Next observable finish is genuine native cold startup and first fixed step.
+2. Integration: Root295eaa67 has the real landmark fifth-binding correction,
+   Native map search/services and complete shared/browser stock/horn/umbrella/spray
+   batch. Matching Wasm1b849738 linked; one real combined WebGPU route runs, current
+   shader union checks follow. Merge the returned capacity fix into one Native
+   candidate, then affected parking/departure route. No per-helper lifecycle.
+3. World (`bus_recovery`, codex/rust-browser-police): complete end-to-end Police,
+   sole Wanted authority, genuine authenticated navigation/readiness, shared
+   controller/Scene, actual model/current/candidate credits and all five stars in
+   both hosts. Preserve constructor subsets/order; no actor truncation or second
+   movement/boarding implementation. Responders/transit dependencies remain.
+4. Presentation (`lighting_recovery`): browser default mist sheets using the
+   existing funded shared kit, actual Source viewpoint/support and accepted
+   picture transaction; then required beta volume. Tyre spray is returned and
+   integrated295e. Native math/resources and held/recovery behavior stay intact.
+5. Claude Opus-high horn/bell task completed and is integrated; no CLI currently
+   running. Vehicles retains the independent bounded vendored-Naga notices WIP
+   after startup capacity. Actual Codex limit remains4 including Integration;
+   configured8 is a future-session setting, not eight live agents.
+
+Keep complete end-to-end owners, compatible batch builds and focused affected
+checks. GPU/device/performance runs remain serialized; reuse unchanged evidence.
+Native TPV/wgpu, Physical-only RapierR1/R2, all remaining features, Source saves
+and required secondary browser/platform scope remain. No scope cuts or new corpus.
+
 ## Current critical path and owners, 5 December at 21:12 CET
 
 1. Integration owns Root264944ec's combined native/browser candidate: Scene-order

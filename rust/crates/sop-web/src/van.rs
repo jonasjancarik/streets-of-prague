@@ -148,6 +148,7 @@ impl Assets {
         r.prepare_city_cars(&self.far).await
     }
     pub async fn prepare_near(&self, r: &mut Renderer,cache:&Cache<PreparedTile>) -> Result<()> {
+        let upload=crate::source::ActorUpload::new(cache,r,self.deferred_gpu_bytes(r)?.checked_sub(self.queue_free_gpu_bytes()).context("road actual upload invoice")?)?;
         let cold=cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("near body GPU preparation cold credit")?;
         let ready = r.prepare_near_city_cars(&self.near).await?;
         ensure!(
@@ -169,6 +170,7 @@ impl Assets {
         for formed in self.formed.iter().flatten(){formed.prepare_gpu(cache,r).await?;}
         ensure!(r.retained_near_city_car_cpu_bytes()+r.retained_formed_sedan_cpu_bytes()+r.retained_formed_coupe_cpu_bytes()<=near_city_cars::BODY_PICTURE_CPU_BYTES+self.formed.iter().flatten().count()*formed::PICTURE_CPU,"all admitted road picture CPU owners");
         if let Some(bus)=&self.bus{bus.prepare_gpu(cache,r).await?;}
+        upload.acknowledged(r).await?;
         Ok(())
     }
     pub fn ready(&self, r: &Renderer) -> bool {

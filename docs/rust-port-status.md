@@ -1,5 +1,38 @@
 # Rust engine port: remaining-stage ledger
 
+## Combined playable candidate, 5 December at 23:16 CET
+
+Root295eaa67 connects complete browser startup stock, actual environment areas,
+Source horn/bell audio and pedestrian reactions, full-domain umbrellas and tyre
+spray, alongside shared pedestrians, GTAO and motion. Matching production Wasm
+1b849738 links successfully (2m22s); strict release Wasm passes. Its combined real
+walking/driving/weather/save/recovery route is running; no new device-fit or
+whole-browser acceptance is claimed. Native N→F place search and the existing
+hosted newsletter action are integrated; three local search cases and both
+service/pause cases pass without online queries, clipboard reads or submissions.
+
+R103b common Native production/test graph passes (6m36s), including actual parking
+worker/credit ownership, area ownership and ignored-by-default real cold Sedan
+lease case (explicitly executed, one pass). Frozen b712da3c/source7324e71e advances
+past the parking CPU-phase stall, then fails actual cold startup in receipt
+1796507730521-19596: the render extractor rejects the logical parked/Traffic union
+at the old1024 input guard. Vehicles owns prepaid logical/far staging growth while
+keeping physical/near banks and all full IDs; no actor truncation or cap waiver.
+That run also exposed the real landmark image bind group missing its fifth roof
+weather entry.2ff21cfe reuses the already-owned uniform; next Native candidate
+must exercise this actual GPU path. First fixed step and parking lifecycle stay
+unaccepted; all preceding failed receipts remain failed.
+
+Critical path: Vehicles finishes whole logical-picture admission; Integration
+batches its Native build/startup with the landmark fix and current browser route;
+World owns complete Police with sole Wanted owner and all five stars in both
+hosts; Presentation owns default browser mist sheets then required beta volume.
+Vendored-Naga Windows notices remain a bounded packaging follow-on. Claude's
+specifically authorized horn/bell task returned1ba04469 and is integrated973e1a04;
+no Claude CLI process is currently running. Every Stage4–10/browser/platform
+feature remains required, with native TPV/wgpu, Physical-only Rapier and compatible
+Source saves unchanged. Reuse accepted lifecycles and batch affected checks.
+
 ## Combined candidate, 5 December at 21:12 CET
 
 R100 common Native release graph PASS; emitted production binarye82118dd/source

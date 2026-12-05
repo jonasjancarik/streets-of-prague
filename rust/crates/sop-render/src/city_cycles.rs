@@ -514,6 +514,8 @@ pub fn ridden_gpu_bytes(source:&PreparedCycles,parts:&PreparedParts)->usize{
     source.meshes().iter().chain(source.parcel_meshes()).map(|m|4*m.vertices().len()*40+2*m.indices().len()*4).sum::<usize>()+parts.crank_vertices().len()*40+parts.crank_indices().len()*4+(MAX_INSTANCES*5+2*RIDDEN_CAPACITY)*POSE_BYTES
 }
 impl ReadyCityCycles {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.frames.size()+self.cranks.size()}
     pub fn owns(&self, s: &PreparedCycles) -> bool {
         std::ptr::eq(self.source.meshes(), s.meshes())
     }

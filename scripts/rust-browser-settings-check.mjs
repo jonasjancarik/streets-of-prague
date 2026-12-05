@@ -12,7 +12,7 @@ const LEVEL={auto:'Auto (high)',ultra:'Ultra',high:'High',medium:'Medium',low:'L
 const WET={none:'No reflections',lights:'Lights reflect',mirror:'Full mirror (demanding)'};
 const near=(a,b,what)=>assert(Math.abs(a-b)<1e-9,`${what}: ${a} != ${b}`);
 export async function observeSettings(page,out,record){
- await page.evaluate(()=>{__rust.pause(false);__rust.view('third');__rust.step(1);});
+ await page.evaluate(async ()=>{__rust.pause(false);__rust.view('third');await __rust.step(1);});
  const settings=()=>page.evaluate(()=>__rust.settings.state());
  const status=()=>page.evaluate(()=>__rust.status());
  const stored=()=>page.evaluate(keys=>Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)])),STORED);
@@ -124,8 +124,8 @@ export async function observeSettings(page,out,record){
     if((wanted===0||wanted===2)&&!captured.has(wanted)){
      captured.add(wanted);
      await page.evaluate(()=>{__rust.settings.back();__rust.settings.back();__rust.pause(true);});
-     for(const view of ['eye','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},view);await page.screenshot({path:join(out,'settings-source-ao-'+wanted+'-'+view+'.png')});}
-     await page.evaluate(v=>{__rust.view(v);__rust.step(1);__rust.settings.open();},held.view);await select();
+     for(const view of ['eye','overhead']){await page.evaluate(async v=>{__rust.view(v);await __rust.step(1);},view);await page.screenshot({path:join(out,'settings-source-ao-'+wanted+'-'+view+'.png')});}
+     await page.evaluate(async v=>{__rust.view(v);await __rust.step(1);__rust.settings.open();},held.view);await select();
     }
    }
    await page.keyboard.press('ArrowDown');continue;
@@ -257,7 +257,7 @@ async function firstPersonApplied(page,out,record){
  if(moved>0.5)assert(walked.first_person.gait.strength>0,'walking gait did not advance from distance walked');
  assert.equal(walked.first_person.walking_motion,false);
  await page.screenshot({path:join(out,'first-person-applied.png')});
- await page.evaluate(()=>{__rust.view('third');__rust.step(1);});
+ await page.evaluate(async ()=>{__rust.view('third');await __rust.step(1);});
  return {fov:eye.camera.fov,look_first:0.15,look_third:0.1,walked_m:moved,gait_strength:walked.first_person.gait.strength,walking_motion:false};
 }
 // A fresh page reads the same Source keys; GPU recovery keeps CPU owners.
@@ -285,7 +285,7 @@ async function reloadAndRecover(page,out,record,minimap,values){
   assert.equal(await page.evaluate(()=>localStorage.getItem('graphicsCustom')),post.custom,'Source glow preference changed during GPU recovery');}
  if(minimap){const p=st.minimap.picture;assert(p.render.visible&&p.render.segments===p.state.segments&&p.render.rebuilds>=1,'minimap masks not rebuilt from the retained picture');}
  await page.screenshot({path:join(out,'settings-recovered.png')});
- await page.evaluate(()=>{__rust.pause(false);__rust.view('third');__rust.step(1);});
+ await page.evaluate(async ()=>{__rust.pause(false);__rust.view('third');await __rust.step(1);});
  return {reload_fov:values.fov,recovered_generation:st.graphics.generation,minimap_redrawn:minimap,source_glow:post};
 }
 // Leave Source defaults for later observers, through the same ordinary page.
@@ -308,7 +308,7 @@ export async function observeDrivingPost(page,out,record){
  for(let n=0;Math.hypot(st.game.car.vx,st.game.car.vy)<8&&n<6;n++)st=await page.evaluate(()=>__rust.step(30,{throttle:.4}));
  assert(Math.hypot(st.game.car.vx,st.game.car.vy)>=8,'ordinary road did not reach Source blur speed');
  const stored=await page.evaluate(()=>localStorage.getItem('motionBlur'));
- await page.evaluate(()=>{__rust.pause(true);__rust.view('eye');__rust.step(1);__rust.settings.open();});
+ await page.evaluate(async ()=>{__rust.pause(true);__rust.view('eye');await __rust.step(1);__rust.settings.open();});
  const select=async()=>{
   let s=await page.evaluate(()=>__rust.settings.state());
   for(let i=0;s.selected!=='Graphics'&&i<6;i++)s=await page.evaluate(()=>__rust.settings.key('down'));
@@ -331,7 +331,7 @@ export async function observeDrivingPost(page,out,record){
   st=record('source-driving-blur-'+(wanted?'on':'off'),await page.evaluate(()=>__rust.status()));
   assert.deepEqual(st.game,held);assert.equal(st.progress.clock,clock);
   const share=blurShare(st,{motion_blur:wanted,blur_full:false});assert.equal(st.post.picture.accepted.scene.blur,share);if(wanted)assert(share>0.001);
-  await page.evaluate(()=>{__rust.settings.back();__rust.settings.back();__rust.pause(true);__rust.step(1);});
+  await page.evaluate(async ()=>{__rust.settings.back();__rust.settings.back();__rust.pause(true);await __rust.step(1);});
   await page.screenshot({path:join(out,'source-driving-blur-'+(wanted?'on':'off')+'-eye.png')});
   assert.deepEqual((await page.evaluate(()=>__rust.status())).game,held);
   await page.evaluate(()=>__rust.settings.open());s=await select();
@@ -340,7 +340,7 @@ export async function observeDrivingPost(page,out,record){
  // Restore the original Source choice through the same actual row, then leave
  // the ordinary route at its current body/pose (no teleport/reconstruction).
  if(stored==='off')await page.evaluate(()=>__rust.settings.key('activate'));
- await page.evaluate(()=>{__rust.settings.back();__rust.settings.back();__rust.view('third');__rust.pause(false);__rust.step(1);});
+ await page.evaluate(async ()=>{__rust.settings.back();__rust.settings.back();__rust.view('third');__rust.pause(false);await __rust.step(1);});
  return {supported:true,...on,appearance_review_required:true,full_post_complete:false};
 }
 

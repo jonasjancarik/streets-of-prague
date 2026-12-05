@@ -24,7 +24,13 @@ fn js_error(error: impl std::fmt::Display) -> JsValue {
 /// and browser release gates remain separate; no private Game saves are written.
 #[wasm_bindgen]
 pub struct WebGame {
-    gpu: Option<crate::gpu::BrowserGpu>,
+    // Keep the retained renderer out of every async startup/result temporary.
+    // The full shared Renderer grows with admitted families; inline copies of
+    // it exhausted the 1MiB Wasm stack inside the genuine KTX2 decoder. Source
+    // prepays this exact allocation before either current or recovered GPU exists.
+    gpu: Option<Box<crate::gpu::BrowserGpu>>,
+    // Both possible renderer owners must drop before Source's GPU permits.
+    xr_graphics: Option<Box<xr::Graphics>>,
     canvas: web_sys::HtmlCanvasElement,
     graphics_generation: u64,
     destroyed_by_host: bool,
@@ -70,7 +76,6 @@ pub struct WebGame {
     touch: sop_app::touch::Raw,
     overhead_zoom: sop_app::overhead_zoom::State,
     last_camera: Option<sop_core::Camera>,
-    xr_graphics: Option<Box<xr::Graphics>>,
     /// Shared Source Settings rows; loaded by `settings_start` after create.
     settings: Option<crate::settings::Settings<WebStorage>>,
     /// Source first-person lens on foot (shared EyeCamera + WalkingGait).
@@ -647,17 +652,35 @@ impl WebGame {
         run: bool,
         strafe: bool,
     ) -> Result<(), JsValue> {
-        self.advance(dt, throttle, steer, brake, run, strafe)
-            .map_err(js_error)
+        // GLES dispatches completion callbacks while polling. This read-only
+        // poll must precede the gate; held frames cannot rely on advance().
+        if let Some(gpu)=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()){
+            gpu.renderer.poll_device_loss().map_err(js_error)?;
+        }
+        if let Some(source)=self.source.as_mut(){
+            if !source.actor_frame_ready(){self.accumulator=0.;return Ok(());}
+            source.begin_actor_frame().map_err(js_error)?;
+        }
+        let result=self.advance(dt, throttle, steer, brake, run, strafe);
+        if let Some(source)=self.source.as_ref()&&let Some(gpu)=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()){source.submit_actor_frame(&gpu.renderer.queue);}
+        result.map_err(js_error)
     }
 
     pub fn status(&self) -> Result<String, JsValue> {
         self.snapshot().map_err(js_error)
     }
 
+    /// Read-only completion polling for the accelerated ordinary-control host.
+    /// JS yields between calls; no mutable Rust host borrow crosses that await.
+    pub fn actor_queue_ready(&self)->Result<bool,JsValue>{
+        let gpu=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()).ok_or_else(||js_error("graphics recovery in progress"))?;
+        gpu.renderer.poll_device_loss().map_err(js_error)?;
+        Ok(self.source.as_ref().is_none_or(|s|s.actor_frame_ready()))
+    }
+
     pub fn graphics_lost(&self) -> bool {
         self.destroyed_by_host
-            || self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_ref())
+            || self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref())
                 .is_none_or(|g| g.renderer.device_loss().is_lost())
     }
     pub fn destroy_device(&mut self) -> Result<(), JsValue> {
@@ -684,7 +707,7 @@ impl WebGame {
             drop(old);
         }
         self.accumulator = 0.;
-        if let Some(source)=self.source.as_mut(){source.reset_render();}
+        if let Some(source)=self.source.as_mut(){source.reset_render();source.begin_actor_recovery().map_err(js_error)?;}
         let actor_cold=if self.detailed.is_some()||self.source.is_some()&&!self.materials{Some(self.source.as_ref().ok_or_else(||js_error("Source preparation owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
         let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,self.source.is_some(),self.materials,self.detailed.as_ref(),self.van.as_ref())
             .await
@@ -712,9 +735,9 @@ impl WebGame {
             source.release_material_pixels().map_err(js_error)?;
             source.admit_actor_gpu().map_err(js_error)?;
             if let Some(v)=self.van.as_ref(){v.prepare_near(&mut next.renderer,&source.cache).await.map_err(js_error)?;}
-            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph).await.map_err(js_error)?;}
+            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph,&source.cache).await.map_err(js_error)?;}
         }
-        if let Some(source)=self.source.as_mut(){source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
+        if let Some(source)=self.source.as_mut(){source.actors_ready(&next.renderer).map_err(js_error)?;source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
         if let Some(umbrellas)=self.umbrellas.as_ref(){
             let source=self.source.as_ref().ok_or_else(||js_error("Source umbrella recovery Cache"))?;
             let city=source.traffic.as_ref().ok_or_else(||js_error("Source umbrella recovery cohort"))?;
@@ -740,7 +763,7 @@ impl WebGame {
         // The retained minimap picture is redrawn into the new renderer's
         // masks on the next frame; only the capability is re-read here.
         self.minimap_capable = next.renderer.minimap_status().is_some();
-        self.gpu = Some(next);
+        self.gpu = Some(Box::new(next));
         self.graphics_generation += 1;
         self.unavailable_frames = 0;
         self.destroyed_by_host = false;
@@ -971,7 +994,7 @@ impl WebGame {
         let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
         let traffic_assets=if profile==Profile::Traffic{
             let state=source.as_mut().context("actual traffic Source owner")?;
-            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets).await?;
+            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets,state.asset_base()).await?;
             state.add_actor_gpu(prepared.gpu,0,"actual traffic driver/cycle/person banks")?;Some(prepared)
         }else{None};
         let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
@@ -1021,11 +1044,11 @@ impl WebGame {
             state.release_material_pixels()?;
             state.admit_actor_gpu()?;
             if let Some(v)=van.as_ref(){v.prepare_near(&mut gpu.renderer,&state.cache).await?;}
-            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph).await?;}
+            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph,&state.cache).await?;}
         }
         // Initial page is small and uses the same bounded upload batches. Yield
         // to the browser between them; no Game is published without real floor.
-        if let Some(s)=source.as_mut(){s.restore_pages(&mut gpu.renderer).await?;}
+        if let Some(s)=source.as_mut(){s.actors_ready(&gpu.renderer)?;s.restore_pages(&mut gpu.renderer).await?;}
         let avatar = mvp.avatar.evaluator();
         let car = mvp.car.evaluator();
         // Paid from the same Source cache before any picture storage exists;
@@ -1054,7 +1077,7 @@ impl WebGame {
         let mist=if materials{Some(crate::mist::State::new(&source.as_ref().context("Source mist actual Cache")?.cache)?)}else{None};
         let minimap_capable = gpu.renderer.minimap_status().is_some();
         Ok(Self {
-            gpu: Some(gpu),
+            gpu: Some(Box::new(gpu)),
             canvas,
             graphics_generation: 1,
             destroyed_by_host: false,
@@ -1196,12 +1219,12 @@ impl WebGame {
             "invalid controls"
         );
         ensure!(!self.destroyed_by_host, "graphics device was destroyed");
-        self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_ref())
+        self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref())
             .context("graphics recovery in progress")?
             .renderer
             .poll_device_loss()?;
         if let Some(source)=self.source.as_mut(){
-            let gpu=self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("Source renderer unavailable")?;
+            let gpu=self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_deref_mut()).context("Source renderer unavailable")?;
             // Retarget the convenience Mvp owner before its birth page retires.
             let p=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
             if let Some(id)=source.coverage.at(p) && source.cache.playable(id) {
@@ -1434,7 +1457,7 @@ impl WebGame {
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
         let immersive=self.xr_graphics.is_some();
-        let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("graphics recovery in progress")?;
+        let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_deref_mut()).context("graphics recovery in progress")?;
         for actor in frame.actors {
             if self.detailed.is_some() && (actor.model==ModelId::Hatchback||self.game.view!=View::Overhead){continue;}
             let a = actor.animation;
@@ -1698,6 +1721,7 @@ impl WebGame {
             ("formed_family", road.map_or(0, |r| n(&r["formed"]["retained_cpu"]))),
             ("owned_body", owned.as_ref().map_or(0, |o| n(&o["cpu"]))),
             ("traffic_assets",self.traffic_assets.as_ref().map_or(0,|t|t.cpu_bytes())),
+            ("actor_queue_callbacks",source.actor_frame_cpu_bytes()),
             ("umbrellas",self.umbrellas.as_ref().map_or(0,crate::umbrella_picture::State::bytes)),
             ("umbrella_renderer",self.umbrella_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
             ("spray",self.spray.as_ref().map_or(0,crate::spray::State::bytes)),

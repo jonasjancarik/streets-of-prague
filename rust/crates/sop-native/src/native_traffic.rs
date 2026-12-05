@@ -722,6 +722,26 @@ impl NativeTraffic {
             1025*(std::mem::size_of::<ExternalBody>()+std::mem::size_of::<ExternalCar>())];
         terms.into_iter().try_fold(0usize,|sum,n|sum.checked_add(n).ok_or(NetworkError::Limit("traffic wrapper invoice")))
     }
+    /// Actual non-Graph storage covered by `wrapper_preparation_bytes`.
+    /// Full-ID indices, parked-query frames, people and R2 seals carry their
+    /// own GraphMemory. Comparing the combined diagnostic `scratch_bytes`
+    /// against only the wrapper quote counted those other owners again.
+    #[allow(dead_code,reason="Browser checks its paid wrapper independently of Graph-owned storage")]
+    pub fn wrapper_retained_bytes(&self)->usize{
+        std::mem::size_of::<Self>()
+            +self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()
+            +(self.poses.capacity()+self.next_poses.capacity())*std::mem::size_of::<Pose>()
+            +self.events.capacity()*std::mem::size_of::<Event>()
+            +self.retire.capacity()*std::mem::size_of::<(CityActorId,Recycle)>()
+            +self.paint_cache.capacity()*std::mem::size_of::<Option<(CityActorId,[f32;4],Transform)>>()
+            +self.held_actors.capacity()*std::mem::size_of::<CityActorId>()
+            +self.held_mask.capacity()*std::mem::size_of::<Option<CityActorId>>()
+            +self.honk_origins.capacity()*std::mem::size_of::<HonkOrigin>()
+            +self.cycle_honk_origins.capacity()*std::mem::size_of::<CycleHonkOrigin>()
+            +self.external_bodies.capacity()*std::mem::size_of::<ExternalBody>()
+            +self.emergencies.capacity()*std::mem::size_of::<Emergency>()
+            +self.external.capacity()*std::mem::size_of::<ExternalCar>()
+    }
     pub fn new(graph: &DriveGraph, ids: CityIds, limits: Limits) -> Result<Self, NetworkError> {
         if limits.agents == 0
             || limits.agents > 1024
@@ -2141,6 +2161,8 @@ mod r2_mover_tests {
             drop((saved,keys,leases,ids));drop(bank);assert_eq!(budget.usage().bytes,before);
             let ids=CityIds::new_with_crowd_pool(&budget,1024,2416).unwrap();
             let traffic=NativeTraffic::new(&graph,ids.clone(),Limits::default()).unwrap();
+            assert!(traffic.wrapper_retained_bytes()<=NativeTraffic::wrapper_preparation_bytes(Limits::default()).unwrap());
+            assert!(traffic.scratch_bytes()>traffic.wrapper_retained_bytes(),"Graph-owned indices and full-namespace people remain separately paid");
             assert_eq!(traffic.r2_movers.keys.len(),1024);assert_eq!(traffic.ids.namespace_capacity(),3440);
             eprintln!("actual default Source NativeTraffic header={}B namespace={} constructor Graph={}B",std::mem::size_of::<NativeTraffic>(),traffic.ids.namespace_capacity(),budget.usage().bytes);
             drop((traffic,ids));assert_eq!(budget.usage().bytes,before);
