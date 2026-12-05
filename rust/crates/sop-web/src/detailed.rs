@@ -16,6 +16,7 @@ pub struct State {
     motion: HatchMotion,
     pose: Option<HatchPose>,
     external:Option<sop_render::hatch::ExternalWheels>,
+    original_present:bool,
     idle: sop_core::random::SessionRandom,
 }
 pub(crate) fn candidate_bytes(mvp:&Mvp)->usize{
@@ -60,9 +61,15 @@ impl State {
                     .fittings,
                 [game.car.x, game.car.y],
             )?,
-            pose: None,external:None,
+            pose: None,external:None,original_present:true,
             idle: Default::default(),
         }))
+    }
+    /// Actual cold stock publication resets only its visual wheel origin.
+    /// Recovery retains this owner; ordinary frames never restart it.
+    pub fn reset_original(&mut self,mvp:&Mvp,car:&sop_core::driving::Car)->Result<()>{
+        self.motion=HatchMotion::new(&mvp.formed_hatch.as_ref().context("same Original Hatch bank")?.fittings,[car.x,car.y])?;
+        self.pose=None;self.external=None;Ok(())
     }
     pub fn update(
         &mut self,
@@ -97,7 +104,8 @@ impl State {
             } else {
                 0
             };
-        if owned.is_none_or(|(o,_)|o.player.original_present()) {
+        self.original_present=owned.is_none_or(|(o,_)|o.player.original_present());
+        if self.original_present {
         let wheels=if let Some(e)=car.external_motion{
             self.motion.external([car.x,car.y],car.steer,e.wheel_rotation[0])?
         }else{self.motion.update([car.x,car.y],car.h,car.steer,car.travel)?};
@@ -106,7 +114,7 @@ impl State {
         let lamps=area(crate::native_car_environment::ORIGINAL_HATCH,[car.x,car.y],lamps)?;
         self.pose = Some(HatchPose::new(
             frame.actors[1].transform.render_matrix(),
-            HatchAppearance::from_hex(&mvp.car_paint, lamps)?,
+            HatchAppearance::from_hex(owned.and_then(|(o,_)|o.player.original_paint()).unwrap_or(&mvp.car_paint), lamps)?,
             frame.actors[1].animation.door_angles,
             wheels,
         )?);
@@ -203,12 +211,12 @@ impl State {
     }
     pub fn publish_with_original(&self,mvp:&Mvp,original:&sop_core::driving::Car,game:&Game,renderer:&mut Renderer)->Result<()> {
         let formed = mvp.formed_hatch.as_ref().context("formed source")?;
-        renderer.hatch_pose_with_damage(
+        if self.original_present{renderer.hatch_pose_with_damage(
             &formed.model,
             self.pose.as_ref().context("actual Hatch pose")?,
             self.external,
             sop_render::near_city_cars::dents::Dents::from_car(original),
-        )?;
+        )?;}
         let source = mvp.detailed_avatar.as_ref().context("detailed source")?;
         if game.view == View::Overhead {
             renderer.detailed_avatar_visible(false)?;

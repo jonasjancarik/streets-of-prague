@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use sop_core::{
     driving::Car,
     network::{DriveEdge, DriveGraphIdentity, GraphMemory},
-    play::{Game, Ground, native_car},
+    play::{Game, Ground},
 };
 use sop_world::{
     MapIndex,
@@ -19,17 +19,8 @@ pub enum Kind {
     SavedFoot,
 }
 const OWNER_BYTES: usize = 16 * 1024;
-const MAX_EDGES: usize = 65_536;
-const MAX_SAMPLES: usize = 1_000_000;
-struct Selection {
-    edge: Arc<DriveEdge>,
-    revision: u64,
-    station: f64,
-    score: f64,
-    pose: [f64; 3],
-    foot_target: [f64; 2],
-    samples: usize,
-}
+const MAX_EDGES: usize = sop_app::road_startup::MAX_EDGES;
+type Selection = sop_app::road_startup::Selection;
 pub struct State {
     kind: Kind,
     foot: Option<[f64; 2]>,
@@ -203,130 +194,11 @@ impl State {
             );
             edges.sort_unstable_by_key(|e| e.serial().0);
             edges.dedup_by(|a, b| Arc::ptr_eq(a, b));
-            let mut best: Option<Selection> = None;
-            let mut samples = 0;
-            for edge in edges {
-                let mut d = 0.;
-                while d <= edge.path().length() {
-                    samples += 1;
-                    ensure!(samples <= MAX_SAMPLES, "startup street sample bound");
-                    let q = edge.path().at(d);
-                    let raw = edge.raw();
-                    let score = (q.x - target[0]).hypot(q.y - target[1])
-                        + if raw.name.as_ref().is_some_and(|s| !s.is_empty()) {
-                            0.
-                        } else {
-                            60.
-                        };
-                    ensure!(score.is_finite(), "invalid startup street score");
-                    if best.as_ref().is_none_or(|b| score < b.score) {
-                        let side = raw.kerb.and_then(|k| k[0]).unwrap_or(raw.width / 2.) + 1.2;
-                        let pose = [
-                            q.x + q.ang.sin() * (side - 2.3),
-                            q.y - q.ang.cos() * (side - 2.3),
-                            q.ang,
-                        ];
-                        ensure!(
-                            pose.into_iter().all(f64::is_finite),
-                            "invalid startup stock pose"
-                        );
-                        best = Some(Selection {
-                            edge: edge.clone(),
-                            revision: nav.revision(),
-                            station: d,
-                            score,
-                            pose,
-                            foot_target: [q.x + q.ang.sin() * side, q.y - q.ang.cos() * side],
-                            samples: 0,
-                        });
-                    }
-                    d += 3.;
-                }
-            }
-            let mut best = best.context("startup has no genuine street")?;
-            best.samples = samples;
-            self.selected = Some(best);
+            self.selected=Some(sop_app::road_startup::select(&nav.drive,&edges,nav.revision(),target)?);
         }
-        let s = self.selected.as_ref().unwrap();
-        let car = Car::new(s.pose[0], s.pose[1], s.pose[2]);
-        self.needed = None;
-        if !stock_ready(&car, world, &mut self.needed)? {
-            self.hold = Some("support");
-            return Ok(false);
-        }
-        let blocked = car
-            .world_samples()
-            .any(|p| world.base_cell(p[0], p[1]) != 0);
-        self.omitted = if blocked {
-            Some("source_world_samples_blocked")
-        } else if self.kind == Kind::Owned && (car.x - target[0]).hypot(car.y - target[1]) < 5. {
-            Some("source_owned_overlap")
-        } else {
-            None
-        };
-        let mut queries = 0usize;
-        let mut needed = None;
-        let foot = sop_world::placement::nearest_walkable(
-            |x, y| {
-                queries += 1;
-                ensure!(queries <= 60_000, "startup foot query bound");
-                if !world.ready(x, y) {
-                    needed = Some([x, y]);
-                    anyhow::bail!("startup foot support unavailable");
-                }
-                let cell = world.base_cell(x, y);
-                if cell == 0 {
-                    ensure!(
-                        world.height(x, y).is_finite(),
-                        "invalid startup foot height"
-                    );
-                }
-                Ok(cell)
-            },
-            s.foot_target[0],
-            s.foot_target[1],
-            60.,
-        );
-        self.foot_queries = queries;
-        let foot = match foot {
-            Ok(p) => p,
-            Err(_) if needed.is_some() => {
-                self.needed = needed;
-                self.hold = Some("foot_support");
-                return Ok(false);
-            }
-            Err(e) => return Err(e),
-        };
-        ensure!(
-            world.base_cell(foot[0], foot[1]) == 0,
-            "Source startup foot search returned blocked fallback"
-        );
-        self.foot = Some(foot);
-        let pose = [
-            foot[0] + s.pose[2].cos() * 3.,
-            foot[1] + s.pose[2].sin() * 3.,
-            s.pose[2],
-        ];
-        let bike = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, pose[0], pose[1], pose[2])
-            .context("invalid startup Bike pose")?;
-        if !stock_ready(&bike, world, &mut self.needed)? {
-            self.hold = Some("bike_support");
-            return Ok(false);
-        }
-        let blocked = bike
-            .world_samples()
-            .any(|p| world.base_cell(p[0], p[1]) != 0);
-        self.bike = Some(pose);
-        self.bike_omitted = if blocked {
-            Some("source_world_samples_blocked")
-        } else if self.kind == Kind::Owned && (pose[0] - target[0]).hypot(pose[1] - target[1]) < 5.
-        {
-            Some("source_owned_overlap")
-        } else {
-            None
-        };
-        self.hold = None;
-        Ok(true)
+        let p=sop_app::road_startup::resolve(self.selected.as_ref().unwrap(),world,(self.kind==Kind::Owned).then_some(target))?;
+        self.foot=p.foot;self.bike=p.bike;self.bike_omitted=p.bike_omitted;self.needed=p.needed;
+        self.foot_queries=p.foot_queries;self.hold=p.hold;self.omitted=p.omitted;Ok(p.ready)
     }
     #[cfg(test)]
     #[allow(dead_code,reason="Historical explicit-base startup integration carriers preserve their accepted constructor")]
@@ -392,35 +264,4 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"source_stand_at_start","context":self.kind,"hatch_constructor_draws":self.hatch_draws,"hatch_paint":self.hatch_paint.as_ref().map(|p|std::str::from_utf8(p).expect("Source Hatch paint")),"foot":self.foot,"foot_queries":self.foot_queries,"starter":{"pose":self.bike,"omitted":self.bike_omitted,"id":self.starter_id,"paint":self.starter_paint.as_ref().map(|p|std::str::from_utf8(p).expect("Source paint")),"constructor_draws":self.constructor_draws},"epoch":self.epoch,"target":self.target,"metadata_tiles":self.len,"hold":self.hold,"omitted":self.omitted,"committed":self.committed,"byte_reservation":OWNER_BYTES,"selected":self.selected.as_ref().map(|s|serde_json::json!({"edge":s.edge.raw().id,"station":s.station,"score":s.score,"pose":s.pose,"samples":s.samples,"revision":s.revision}))})
     }
-}
-
-fn stock_ready(car: &Car, world: &impl Ground, needed: &mut Option<[f64; 2]>) -> Result<bool> {
-    match native_car::readiness(car, world, 0.) {
-        Err(native_car::Error::Unready) => {
-            let d = car.dimensions();
-            let r = (d.length / 2. + d.width / 2. + 2.5).max(8.);
-            *needed = [-r, 0., r]
-                .into_iter()
-                .flat_map(|dx| {
-                    [-r, 0., r]
-                        .into_iter()
-                        .map(move |dy| [car.x + dx, car.y + dy])
-                })
-                .find(|p| !world.ready(p[0], p[1]));
-            return Ok(false);
-        }
-        Err(e) => anyhow::bail!("startup stock support: {e:?}"),
-        Ok(()) => {}
-    }
-    for p in car.world_samples() {
-        if !world.ready(p[0], p[1]) {
-            *needed = Some(p);
-            return Ok(false);
-        }
-        ensure!(
-            world.height(p[0], p[1]).is_finite(),
-            "invalid startup stock height"
-        );
-    }
-    Ok(true)
 }

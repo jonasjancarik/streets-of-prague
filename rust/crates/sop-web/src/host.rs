@@ -1134,7 +1134,12 @@ impl WebGame {
             let size=self.gpu.as_ref().context("actual traffic renderer")?;
             let radius=self.overhead_zoom.offscreen_radius(camera.fov,size.config.width.max(1)as f64/size.config.height.max(1)as f64)?;
             let season=sop_core::season::Season::at(self.session.progress.season_day).context("actual traffic season")?;
-            if !source.traffic_boot(&self.mvp,&self.game,traffic_assets,self.van.as_ref().context("actual traffic road bank")?,camera,radius,self.session.progress.clock.t,sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},&mut self.session.random)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+            if !source.traffic_boot(&self.mvp,&mut self.game,traffic_assets,self.van.as_ref().context("actual traffic road bank")?,camera,radius,self.session.progress.clock.t,sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},&mut self.session.random)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+            if source.traffic.as_mut().is_some_and(|c|c.stock.take_picture_reset().is_some()){
+                let original=source.physics.as_ref().and_then(|p|p.owner.as_ref()).context("actual cold Original owner")?.player.original_storage(&self.game).0;
+                if let Some(d)=self.detailed.as_mut(){d.reset_original(&self.mvp,original)?;}
+                self.eye.reset();self.cockpit.reset();self.last_camera=None;
+            }
         }
         if let Some(source)=self.source.as_mut(){
             let owner=source.physics.as_ref().and_then(|p|p.owner.as_ref());

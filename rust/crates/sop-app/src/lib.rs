@@ -10,6 +10,8 @@ pub mod road_player;
 #[doc(hidden)] pub use road_motion as native_motion;
 #[doc(hidden)] pub use road_player as native_player_vehicle;
 pub mod road_people;
+#[path="road/startup.rs"]
+pub mod road_startup;
 pub mod character;
 pub mod gamepad;
 pub mod ground_controls;

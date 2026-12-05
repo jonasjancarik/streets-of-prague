@@ -677,15 +677,13 @@ impl State {
         self.traffic=Some(city);self.grounds=Some(grounds);Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="Actual retained city, camera policy and one session constructor cursor")]
-    pub fn traffic_boot(&mut self,mvp:&sop_app::mvp::Mvp,game:&Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,camera:sop_core::Camera,radius:f64,clock:f64,wardrobe:sop_core::crowd::Wardrobe,random:&mut sop_core::random::SessionRandom)->Result<bool>{
+    pub fn traffic_boot(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,camera:sop_core::Camera,radius:f64,clock:f64,wardrobe:sop_core::crowd::Wardrobe,random:&mut sop_core::random::SessionRandom)->Result<bool>{
         let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
         let city=self.traffic.as_mut().context("actual city owner")?;
         let Some(field)=self.density.as_ref()else{city.wait=Some("actual_source_footfall");return Ok(false);};
-        // Source cold constructors precede publication, even when the previous
-        // scene was paused. This inert query copy has no City lease/authority.
-        let _copy=city.graph.reserve_memory(std::mem::size_of::<Game>()+8192)?;
-        let mut cold=game.clone();cold.paused=false;
-        city.boot(&cold,&ground,mvp,assets,roads,camera,radius,clock,wardrobe,random,field.map(&self.index)?)
+        let physics=self.physics.as_mut().context("actual initial stock Scene")?;
+        let owner=physics.owner.as_mut().context("actual initial stock body owner")?;
+        city.boot(game,owner,Some(&physics.scene),&ground,mvp,assets,roads,camera,radius,clock,wardrobe,random,field.map(&self.index)?)
     }
     #[allow(clippy::too_many_arguments,reason="Actual same-Scene accepted step and sealed Source continuation")]
     pub fn traffic_step(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,scope:crate::traffic::Scope,random:&mut sop_core::random::SessionRandom,health:&mut sop_core::health::Health)->Result<bool>{
@@ -1246,7 +1244,9 @@ impl State {
             status.as_object_mut().expect("Source status object").extend(tail);
         }
         status["traffic_ground"]=serde_json::json!(self.grounds.as_ref().map(grounds::State::status));
-        status["traffic"]=serde_json::json!(self.traffic.as_ref().map(|t|t.status()));
+        status["traffic"]=serde_json::json!(self.traffic.as_ref().map(|t|t.status()));        if let Some(city)=self.traffic.as_ref(){
+            status["traffic"]["starter_body"]=city.stock.id().and_then(|id|self.physics.as_ref()?.owner.as_ref()?.motion.vehicle(id)).map(|v|serde_json::json!({"id":v.id(),"x":v.car.x,"y":v.car.y,"h":v.car.h,"source_startup":v.is_source_startup_bike(),"kind":"bike"})).into();
+        }
         status["footfall"]=serde_json::json!({"ready":self.density.is_some(),"owner":self.density.as_ref().map(footfall::Prepared::status),"error":self.density_error,"cold_bytes":footfall::COLD_BYTES});
         status["arrival_candidate"]=serde_json::json!({"pending":self.arrival_request.is_some()||self.arrival.is_some(),"candidate":self.arrival.as_ref().map(|a|a.status()),"error":self.arrival_error});
         status

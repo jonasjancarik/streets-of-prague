@@ -176,7 +176,10 @@ impl Roads {
         Ok(true)
     }
     pub fn missing(&mut self, coverage: &Coverage, at: [f64; 2]) -> Result<Option<TileId>> {
-        coverage.around(at, 330., &mut self.nearby)?;
+        self.missing_radius(coverage,at,330.)
+    }
+    pub(super) fn missing_radius(&mut self,coverage:&Coverage,at:[f64;2],radius:f64)->Result<Option<TileId>>{
+        coverage.around(at, radius, &mut self.nearby)?;
         Ok(self
             .nearby
             .entries()
@@ -187,7 +190,10 @@ impl Roads {
     /// Same Native traffic_edges order and duplicates, independent of graph
     /// insertion or asynchronous completion order. This scratch is paid first.
     pub fn candidates(&mut self, coverage: &Coverage, at: [f64; 2]) -> Result<Edges> {
-        coverage.around(at, 330., &mut self.nearby)?;
+        self.candidates_radius(coverage,at,330.)
+    }
+    pub(super) fn candidates_radius(&mut self,coverage:&Coverage,at:[f64;2],radius:f64)->Result<Edges>{
+        coverage.around(at,radius,&mut self.nearby)?;
         let mut count = 0usize;
         for (_, tile) in self.nearby.entries() {
             count = count
