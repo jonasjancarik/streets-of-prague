@@ -29,7 +29,7 @@ pub(crate) struct State {
     retry: f64,
     pub error: Option<String>,
 }
-const _:()=assert!(std::mem::size_of::<State>()<=4096);
+const _: () = assert!(std::mem::size_of::<State>() <= 4096);
 impl App {
     pub(super) fn prepare_charles_statues(&mut self) -> Result<()> {
         if !self.options.source_atmosphere || !self.options.stream {
@@ -136,7 +136,7 @@ impl App {
             } else {
                 gpu.renderer.retire_charles_statues();
             }
-            self.charles_statues.error=None;
+            self.charles_statues.error = None;
             self.charles_statues.source = Some(source);
             self.charles_statues.source_credit = Some(credit);
         } else if let Some(source) = self.charles_statues.source.as_ref()
@@ -153,7 +153,7 @@ impl App {
                 .runtime
                 .block_on(gpu.renderer.prepare_charles_statues(source))?;
             gpu.renderer.install_charles_statues(ready, source)?;
-            self.charles_statues.error=None;
+            self.charles_statues.error = None;
         }
         let root = self.charles_statues.source.as_ref().and_then(|s| s.nepomuk);
         let street = self

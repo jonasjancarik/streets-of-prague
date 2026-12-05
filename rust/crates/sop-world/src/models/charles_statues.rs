@@ -93,6 +93,15 @@ impl Templates {
             125148 * size_of::<Vertex>() + BANK.len() * 2 + 65536 < PREPARATION_BYTES,
             "statue template preallocation"
         );
+        ensure!(
+            RAW.len() <= 32768
+                && asset_hash::sha256(RAW)
+                    == [
+                        63, 78, 99, 247, 228, 237, 188, 4, 77, 172, 23, 35, 236, 18, 112, 80, 69,
+                        100, 171, 26, 234, 136, 161, 44, 136, 188, 145, 9, 140, 172, 159, 18
+                    ],
+            "Source Charles geographic recipe matches template producer"
+        );
         let raw: Raw = serde_json::from_slice(RAW)?;
         ensure!(raw.piers.len() == 30, "Source thirty piers");
         let projection = index.projection()?;

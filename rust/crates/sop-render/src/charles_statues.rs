@@ -1,4 +1,4 @@
-//! One immutable arches bank, sampled independently by every real pass camera.
+//! Authentic deck-owned Source statues and bronze, sampled by each real pass camera.
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -42,8 +42,13 @@ pub struct Ready {
     pipelines: [[crate::sun_shadows::Pipeline; 2]; 2],
     groups: Vec<Group>,
 }
-const _: () =
-    assert!(2 * (size_of::<Ready>() + 4096) + 64 * size_of::<Group>() <= CPU_ALLOWANCE_BYTES);
+const _: () = assert!(
+    2 * (size_of::<Ready>() + 4096)
+        + 64 * (size_of::<Group>() + size_of::<sop_world::models::charles_statues::Witness>())
+        + 49 * 64
+        + 4096
+        <= 64 * 1024
+);
 #[derive(serde::Serialize)]
 pub struct Status {
     pub ready: bool,
@@ -69,7 +74,7 @@ pub fn shader() -> Result<String> {
         "let radiance=light.radiance.xyz*source_cloud(w)*source_sun_visibility(w,n);",
     );
     Ok(format!(
-        "{prefix}\n{}",
+        "diagnostic(off, derivative_uniformity);\n{prefix}\n{}",
         include_str!("../../../shaders/charles_statues.wgsl")
             .replace("GGX_BODY", ggx)
             .replace("STANDARD_BODY", &standard)
@@ -166,7 +171,13 @@ impl Ready {
             if visible(p.bounds, matrix) {
                 pass.draw_indexed(p.first..p.first + p.count, 0, 0..1);
                 stats.charles_statue_draws += 1;
-                if g.kind==2{stats.charles_nepomuk_draws+=1;}else if g.kind==1{stats.charles_nepomuk_fallback_draws+=1;}else if g.kind==3{stats.charles_cutwater_draws+=1;}
+                if g.kind == 2 {
+                    stats.charles_nepomuk_draws += 1;
+                } else if g.kind == 1 {
+                    stats.charles_nepomuk_fallback_draws += 1;
+                } else if g.kind == 3 {
+                    stats.charles_cutwater_draws += 1;
+                }
                 stats.charles_statue_triangles += u64::from(p.count / 3);
                 stats.triangles += u64::from(p.count / 3);
             } else {
@@ -378,7 +389,7 @@ impl Renderer {
                     });
             let vertices = crate::buffer_upload::create(
                 &self.device,
-                "Charles statues all4 original vault groups",
+                "Charles statues complete Source family",
                 bytemuck::cast_slice(&source.vertices),
                 wgpu::BufferUsages::VERTEX,
             )?;
