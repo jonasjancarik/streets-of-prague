@@ -115,6 +115,98 @@ Eye and TPV pictures were reviewed. This qualifies bounded door playback and
 activation; engine, footsteps and remaining world sounds are still required.
 It is not full audio, mobile, performance or exact PCM qualification.
 
+## Browser foreground audio, 5 December
+
+Walking and driving in the browser now sound like native, with one shared
+implementation. Eye-view footsteps and jump landings come from the shared
+gait. Engine, drivetrain and tyres use the Source graph, and collisions use the
+Source crash control, recipes and recordings. Doors keep their existing path.
+
+- **Shared code.** `sop-web/src/foreground_audio.rs` compiles the native
+  `audio/foreground.rs` (+`specs.rs`) and `audio/crash/{control,names,recipe,dsp,shaper}.rs`
+  and `audio/wave.rs` unchanged through `#[path]`. The native side only gained
+  explicit module paths, a verbatim split of `crash.rs` into `control.rs` and of
+  `recordings.rs` into `names.rs`, `Frame::from_game` (moved from
+  `native_audio::foreground`, which now calls it) and a `Foreground::drive()`
+  readback. Behaviour is unchanged.
+- **Events.** Every fixed step drains the actual `Game::take_native_impacts`
+  bound to the occupied body (the Original Hatch key or the owned body's
+  `CityActorId`). It never reads `last_impact`. Owned-road `PersonCrash`
+  events become Source `Person` crashes. Gait contacts go through the shared
+  `FootfallPicker`, using the real Source sound receipt at the walker's layer,
+  the perch override and the weather cover. Each render frame sends exactly one
+  `Sound.update` with the occupied car's actual speed and slip, its variant's
+  engine, its `vmax` and the last step's throttle. Doors, footfalls and crashes
+  share one epoch/sequence; a Source load starts a new epoch.
+- **Clock and gates.** The rendered-frame counter is the only audio clock.
+  Hold (pause, hidden page, graphics/restore/resize holds or a suspended
+  context) renders nothing and stops scheduled blocks, so the clock freezes.
+  Mute fades the master, keeps the clock running and suppresses admission, as
+  native does. A running context at 44.1 kHz is required (`sampleRate:44100`);
+  any other rate is reported and leaves doors/footfalls working.
+- **Playback.** Rust renders planar 1024-frame blocks: engine, tyres, crash L/R
+  and the Source duck offset. WebAudio schedules them about 80 ms ahead. The
+  output stage is the Source graph: stored `mix` bus gains, the ANC 500 Hz shelf
+  on noisy buses, the duck driven at audio rate by the rendered channel, the 0.8
+  master and the -14 dB 4:1 compressor. Doors play on bangs and footfalls on
+  city, using the actual `bump-door.m4a` and `footfalls.wav`.
+- **Tyre material.** The browser has no `DriveGraph`, so the Source
+  `surfaceUnder`/`surfaceT` rule runs over the resident tiles' own street
+  receipts. The shared `sop_world::sound_surface::tyre_surface_streets` and
+  `TyreLatch` (native `Events` uses the same latch) are called in native
+  `update_audio_frame` order, just before the one `Sound.update`. The query
+  runs every 0.2 s while a car is occupied, at the occupied body's actual
+  position (Original or owned). It uses the 20 m Source `around` tiles in
+  order, each admitted exactly as `DriveGraph::add_batch` admits it, with the
+  lane-offset distance and the first copy of a repeated edge id. It reports
+  asphalt, setts, pavers or pavement, and the current Weather wetness goes with
+  it. A tile that is not resident or has no receipt, a refused batch, a legacy
+  world or a changed set of resident streets gives no material: squeal stays
+  silent and `tyres_ready` is false. Asphalt is never assumed. Source has no
+  gravel, grass or snow tyre material. Its wetness and `TYRE.level`/`rumble`
+  are inaudible, and snow changes only Rapier road conditions.
+- **Resources.** One permanent loan pays for the synth and the tyre query
+  scratch. On x86-64 it is 6,171,012 B: `Synth::retained_bytes_bound` of
+  6,170,724 B (engine tables, control queue, 16 crash event slots, the exact
+  13-clip recording bank of 3,133,756 B, and the block) plus a 288 B
+  `NearbyTiles` with 16 slots. The wasm32 figure follows from `size_of` and is
+  reported as `synth.invoice`. The loan is reserved from the Source tile cache
+  with `reserve_temporary_cpu` before any table exists and is kept for the life
+  of the game. The query allocates nothing and keeps no graph, path or Arc. Render, submit and crash do not allocate. The page bounds blocks in
+  flight to 8, its buffer pool to 8 and voices to 8. Recordings are admitted only
+  with the qualified Source frame count. The base B1 profile has no Source cache
+  and reports the gate.
+- **Scripted bursts.** If 16 `Sound.update`s arrive with no rendered audio, for
+  example from `__rust.step(N)` with the context clock frozen, further updates
+  are deferred like native Held (drivetrain frozen). This replaces overflowing
+  the 64-slot queue and resetting the graph. Ordinary frames never reach it.
+- **Preferences.** Startup reads the stored Source `sound`, `mix` and `anc`. M
+  and the Sound button store `sound` through the shared `PreferenceEdit`.
+
+Still open:
+
+- Covered-passage roofs and snow exposure need the shared roof provider. They
+  report `Missing`, as native does.
+- Traffic, tram and world audio, the full audio settings UI, radio, hardware
+  loudness and performance.
+
+`--audio` in `scripts/rust-browser-smoke.mjs` now also checks:
+
+- the prepay;
+- an engine run on real animation frames (Queued updates, drivetrain readback,
+  blocks reaching WebAudio, no queue/voice/invalid errors);
+- an eye-view walk and jump on real frames with played footfall recipes;
+- a muted walk where the gait advances with no footfall calls;
+- Source tyre material refreshed on real frames from resident street
+  receipts (`Queued { tyres_ready: true }`), then a real keyboard handbrake
+  turn past the 2.5 m/s squeal threshold that must deliver squeal PCM on the
+  tyre channel (`tyreBlocks`/`tyrePeak` in the page adapter);
+- the pause hold (no blocks in flight, audio clock unchanged);
+- the stored `sound` preference;
+- with `--haptics`, that the same actual collision reaches crash audio.
+
+CPU evidence is in `.codex-attachments/audio-carrier` (`run.cjs web|clippy|test`).
+
 Still required for B1: native input/state
 comparison, remaining audio,
 startup/size/memory and mobile results. This initial host intentionally writes

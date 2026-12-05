@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 mod graph;
 pub(crate) use graph::Lease as OwnedAllocation;
 pub use graph::{
-    BudgetUsage, DriveBatch, DriveEdge, DriveGraph, DriveGraphIdentity, EdgeSerial, GraphBudget, GraphLimits, GraphMemory,
-    ReleaseError, WalkBatch, WalkEdge, WalkGraph, WalkGraphIdentity,
+    BudgetUsage, DriveBatch, DriveEdge, DriveGraph, DriveGraphIdentity, EdgeSerial, GraphBudget,
+    GraphLimits, GraphMemory, ReleaseError, WalkBatch, WalkEdge, WalkGraph, WalkGraphIdentity,
+    admit_batch,
 };
 pub type Point = [f64; 2];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,22 +149,23 @@ pub fn clamp(v: f64, a: f64, b: f64) -> f64 {
     a.max(b.min(v))
 }
 pub fn offset_line(pts: &[Point], d: f64) -> Vec<Point> {
-    pts.iter()
-        .enumerate()
-        .map(|(i, p)| {
-            if d == 0. {
-                return *p;
-            }
-            let a = pts[i.saturating_sub(1)];
-            let b = pts[(i + 1).min(pts.len() - 1)];
-            let length = distance(b[0] - a[0], b[1] - a[1]);
-            let length = if length == 0. { 1. } else { length };
-            [
-                p[0] + (b[1] - a[1]) / length * d,
-                p[1] - (b[0] - a[0]) / length * d,
-            ]
-        })
-        .collect()
+    (0..pts.len()).map(|i| offset_point(pts, i, d)).collect()
+}
+/// Point `i` of `offset_line(pts, d)`, for readers that must not allocate the
+/// whole offset path (same arithmetic, so the same bits).
+pub fn offset_point(pts: &[Point], i: usize, d: f64) -> Point {
+    let p = pts[i];
+    if d == 0. {
+        return p;
+    }
+    let a = pts[i.saturating_sub(1)];
+    let b = pts[(i + 1).min(pts.len() - 1)];
+    let length = distance(b[0] - a[0], b[1] - a[1]);
+    let length = if length == 0. { 1. } else { length };
+    [
+        p[0] + (b[1] - a[1]) / length * d,
+        p[1] - (b[0] - a[0]) / length * d,
+    ]
 }
 pub fn lane_offset(e: &RawStreetEdge) -> f64 {
     let n = e.lanes.unwrap_or(0.);
