@@ -61,14 +61,16 @@ fn actual_praha_tin_capture_is_complete_and_keeps_real_bridge_levels() {
     assert!(tile.cpu_budget_bytes <= RETAINED_BYTES);
     // Same authentic TIN/map/full family, with render spacing requested. The
     // f64 physical recipe, bridge levels and base support never depend on it.
+    for fine in [2.,4.] {
     let next=ready(TileBytes::fetch(&files,&index,TileId(52,61))).unwrap()
-        .with_ground_spacing(crate::ground_quality::Spacing{fine:4.,flat:8.}).unwrap()
-        .build_r1(index.clone(),Some(sources),None,||false).unwrap();
+        .with_ground_spacing(crate::ground_quality::Spacing{fine,flat:8.}).unwrap()
+        .build_r1(index.clone(),Some(sources.clone()),None,||false).unwrap();
     assert!(source.same_geometry(next.physics.as_ref().unwrap().as_ref().unwrap()));
-    assert_eq!(next.world.render_spacing,Some(crate::ground_quality::Spacing{fine:4.,flat:8.}));
+    assert_eq!(next.world.render_spacing,Some(crate::ground_quality::Spacing{fine,flat:8.}));
     assert_eq!(tile.world.ground(-4191.7087,2248.0277).to_bits(),next.world.ground(-4191.7087,2248.0277).to_bits());
     assert!(next.cpu_budget_bytes<=RETAINED_BYTES);
-    eprintln!("Praha52_61 render4 CPU={} mesh_vertices={} physical_unchanged=true",next.cpu_budget_bytes,next.world.mesh.vertices.len());
+    eprintln!("Praha52_61 render{fine} CPU={} mesh_vertices={} physical_unchanged=true",next.cpu_budget_bytes,next.world.mesh.vertices.len());
+    }
     eprintln!(
         "Praha52_61 CPU={} GPU={} IR={:?} support={}",
         tile.cpu_budget_bytes,
