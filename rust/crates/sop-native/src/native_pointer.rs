@@ -68,10 +68,10 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
             "F1" => KeyCode::F1,
             "F10" => KeyCode::F10,
             "F11" => KeyCode::F11,
-            "UP" => KeyCode::ArrowUp,
+            "UP" | "NAHORU" => KeyCode::ArrowUp,
             "DOWN" => KeyCode::ArrowDown,
-            "LEFT" => KeyCode::ArrowLeft,
-            "RIGHT" => KeyCode::ArrowRight,
+            "LEFT" | "VLEVO" => KeyCode::ArrowLeft,
+            "RIGHT" | "VPRAVO" => KeyCode::ArrowRight,
             "L" => KeyCode::KeyL,
             "D" => KeyCode::KeyD,
             "R" => KeyCode::KeyR,
@@ -87,8 +87,8 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
     let mut result = None;
     for token in line.split_inclusive(char::is_whitespace) {
         let word = token.trim();
-        if at <= column && word.len() <= 5 && word.is_ascii() {
-            let mut upper = [0u8; 5];
+        if at <= column && word.len() <= 6 && word.is_ascii() {
+            let mut upper = [0u8; 6];
             for (o, i) in upper.iter_mut().zip(word.bytes()) {
                 *o = i.to_ascii_uppercase();
             }
@@ -540,6 +540,8 @@ mod tests {
             shortcut("Enter importovat - Esc zrušit", 22),
             Some(KeyCode::Escape)
         );
+        assert_eq!(shortcut("VLEVO VPRAVO ZMĚNA",8),Some(KeyCode::ArrowRight));
+        assert_eq!(shortcut("NAHORU DOLŮ VÝBĚR",2),Some(KeyCode::ArrowUp));
         assert_eq!(shortcut("NOT A FOOTER", 0), None);
     }
 }

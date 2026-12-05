@@ -31,7 +31,7 @@ pub fn supports(minimap: bool) -> Supports {
         ambient: false,
         reflections: false,
         water: false,
-        shadows:false,
+        shadows:false,materials:false,
     }
 }
 
@@ -200,7 +200,7 @@ impl<S: Storage> Settings<S> {
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
                 Edit::MotionBlur(_) | Edit::Glow(_) | Edit::Ambient(_)
-                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_),
+                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::CloseRelief(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -267,6 +267,8 @@ impl<S: Storage> Settings<S> {
             "page": if self.first_person.is_open() { "FirstPerson" } else { match self.panel.page() {
                 sop_app::settings::Page::Main => "Main",
                 sop_app::settings::Page::Graphics => "Graphics",
+                sop_app::settings::Page::Shadows => "Shadows",
+                sop_app::settings::Page::Materials => "Materials",
             } },
             "graphics": self.graphics(),
             "lang": self.prefs.lang.as_str(),

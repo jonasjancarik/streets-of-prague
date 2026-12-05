@@ -22,10 +22,11 @@ use sop_render::source_scene::ReadySourceTarget;
 /// What became of the page's last graphics changes (status and the row note).
 /// One retained request plus its admission-time candidate; no per-frame JSON.
 pub const INPUT_CPU_BYTES: usize =
-    2 * std::mem::size_of::<Effective>() + std::mem::size_of::<Option<&'static str>>();
+    2 * std::mem::size_of::<sop_world::ground_quality::Controls>() + 2 * std::mem::size_of::<Effective>() + std::mem::size_of::<Option<&'static str>>();
 #[derive(Debug)]
 pub struct State {
     inputs: Effective,
+    ground:sop_world::ground_quality::Controls,
     input_error: Option<&'static str>,
     /// The row whose last change an owner refused (kept as before).
     refused: Option<Row>,
@@ -37,6 +38,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             inputs: AUTO_TIER.settings(),
+            ground:Default::default(),
             input_error: None,
             refused: None,
             last_error: None,
@@ -51,6 +53,7 @@ impl State {
     pub(super) const fn inputs(&self) -> &Effective {
         &self.inputs
     }
+    pub(super) const fn ground(&self)->sop_world::ground_quality::Controls{self.ground}
     pub(super) fn shadows(&self) -> sop_render::shadow_quality::Quality {
         shadow_request(self.inputs)
     }
@@ -61,8 +64,10 @@ impl State {
                 .map(|()| inputs)
                 .map_err(|_| "Source shadow request unsupported")
         });
+        let request=request.and_then(|inputs|sop_app::ground_controls::from_effective(&inputs).map(|ground|(inputs,ground)).map_err(|_|"Source ground controls unsupported"));
         match request {
-            Ok(inputs) => {
+            Ok((inputs,ground)) => {
+                self.ground=ground;
                 self.inputs = inputs;
                 self.input_error = None;
             }
@@ -158,6 +163,7 @@ impl App {
                     ao: Some(level),
                 },
             ),
+            Edit::CloseRelief(on)=>self.graphics_close_relief(on),
             Edit::Shadows(change)=>self.graphics_shadows(change),
             Edit::Reflections(r) => self.graphics_reflections(r),
             Edit::Water(on) => {
@@ -219,6 +225,20 @@ impl App {
         }
         self.apply_motion_blur();
         Some(receipt)
+    }
+    pub(super) fn material_edit_available(&self)->bool{
+        self.shadow_edit_available()&&self.gpu.as_ref().is_some_and(|g|g.renderer.native_windows_ready()&&g.renderer.native_asphalt_ready())
+    }
+    fn graphics_close_relief(&mut self,on:bool)->Option<Persistence>{
+        let request=(||->Result<Effective>{
+            anyhow::ensure!(self.material_edit_available(),"actual Source material owner is busy or unavailable");
+            let next=self.audio_preferences.graphics().with_close_relief(on).effective().map_err(anyhow::Error::msg)?;
+            let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.close_relief=old.close_relief;
+            anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current materials kept");
+            sop_app::ground_controls::from_effective(&next)?;Ok(next)
+        })();
+        match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_close_relief(on);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
+            Err(error)=>{self.graphics_settings.refuse(Row::CloseRelief,&error);None}}
     }
     pub(super) fn shadow_edit_available(&self)->bool {
         self.options.source_atmosphere && self.game.paused && !self.initializing && !self.suspended
@@ -308,6 +328,7 @@ impl App {
         let river = shown == sop_render::source_mirror::Reflections::None
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
+            materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:if c.ground_fine==2.{2}else if c.ground_fine==4.{4}else{0},ground_flat:if c.ground_flat==8.{8}else{0}}},
             shadows: {
                 let q=renderer.map_or_else(||self.effective_shadow_quality(),|r|r.shadow_quality());
                 sop_app::settings::Shadows{sun_size:q.sun_size,edges:if q.soft&&q.sun_blur==2.{2}else if !q.soft&&q.sun_blur==1.{0}else if !q.soft&&q.sun_blur==2.{1}else{3},every_frame:q.sun_every_frame,lamp_size:q.lamp_size,lamp_level:q.lamp_level,lamp_fixed:self.options.lamp_shadows.is_some()}
@@ -348,6 +369,7 @@ impl App {
             },
             "source_inputs": s.inputs,
             "source_input_error": s.input_error,
+            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"spacing_replacement_ready":false,"street_detail_ready":false,"global_look_edit_ready":false},
             "shadow_request":s.shadows(),
             "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),
             "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),

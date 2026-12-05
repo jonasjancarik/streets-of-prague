@@ -41,6 +41,7 @@ pub enum Page {
     Main,
     Graphics,
     Shadows,
+    Materials,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
@@ -63,6 +64,7 @@ pub enum Row {
     Water,
     MotionBlur,
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, ShadowBack,
+    MaterialLook,CloseRelief,StreetDetail,GroundFine,GroundFlat,MaterialBack,
 }
 pub const ORDER: [Row; ITEMS as usize] = [
     Row::CameraView,
@@ -87,6 +89,10 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
+const MATERIAL_ORDER:[Row;ITEMS as usize]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::GroundFlat,Row::MaterialBack];
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub struct Materials {pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8}
+impl Default for Materials{fn default()->Self{Self{look:true,close_relief:true,street_detail:true,ground_fine:2,ground_flat:8}}}
 /// Source chip order, without VR: no Rust host presents a headset view here.
 const VIEWS: [SourceView; 3] = [SourceView::Overhead, SourceView::First, SourceView::Third];
 /// settings.ts CUSTOM 'AO' options, ao 0..3.
@@ -105,6 +111,7 @@ pub enum Edit {
     Reflections(Reflections),
     Water(bool),
     Shadows(crate::persistence::graphics::ShadowEdit),
+    CloseRelief(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -141,6 +148,7 @@ pub struct Supports {
     /// Genuine prepared Source water, with its current/recovery shader input.
     pub water:bool,
     pub shadows:bool,
+    pub materials:bool,
 }
 /// The graphics state the host reports for the Graphics page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -148,6 +156,7 @@ pub struct Graphics {
     /// The stored Source choice.
     pub choice: Choice,
     pub shadows:Shadows,
+    pub materials:Materials,
     /// Auto's level ("Auto (high)").
     pub auto_tier: Tier,
     /// What the choice draws: Custom's own glow/AO, else the level's.
@@ -177,6 +186,7 @@ impl Default for Graphics {
         Self {
             choice: Choice::Auto,
             shadows:Default::default(),
+            materials:Default::default(),
             auto_tier: Tier::High,
             glow: true,
             ambient: 0,
@@ -260,6 +270,7 @@ fn order(page: Page) -> &'static [Row; ITEMS as usize] {
         Page::Main => &ORDER,
         Page::Graphics => &GRAPHICS_ORDER,
         Page::Shadows => &SHADOW_ORDER,
+        Page::Materials => &MATERIAL_ORDER,
     }
 }
 impl Panel {
@@ -312,7 +323,7 @@ impl Panel {
     /// Escape/B: the Graphics page goes back to the main page; the main page
     /// closes. Returns whether the panel is still open.
     pub fn back(&mut self) -> bool {
-        if self.open&&self.page==Page::Shadows{self.page=Page::Graphics;self.selected=0;self.cache=None;return true;}
+        if self.open&&matches!(self.page,Page::Shadows|Page::Materials){self.page=Page::Graphics;self.selected=0;self.cache=None;return true;}
         if self.open && self.page == Page::Graphics {
             self.leave_graphics();
             self.cache = None;
@@ -377,7 +388,10 @@ impl Panel {
                 self.cache = None;
                 Action::Consumed
             }
-            Row::Quality if step==0=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
+            Row::Quality if step>0&&s.supports.materials=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
+            Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
+            Row::CloseRelief=>on_off(g.materials.close_relief,step).map_or(Action::Consumed,|on|Action::Edit(Edit::CloseRelief(on))),
+            Row::MaterialBack if step==0=>{self.back();Action::Consumed},
             Row::ShadowBack if step==0=>{self.back();Action::Consumed},
             Row::SunSize=>chip(SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).unwrap_or(2),SUN_SIZES.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::SunSize(SUN_SIZES[i])))),
             Row::ShadowEdges=>chip(usize::from(g.shadows.edges.min(2)),3,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::Edges{blur:if i==0{1}else{2},soft:i==2}))),
@@ -427,6 +441,7 @@ impl Panel {
             Page::Main => (TITLE[1], LABEL),
             Page::Graphics => (GRAPHICS_TITLE, GRAPHICS_LABEL),
             Page::Shadows => ("DISPLAY - SHADOWS",28),
+            Page::Materials => ("DISPLAY - SURFACES",28),
         };
         self.lines[0].push_str(t(TITLE[0]));
         self.lines[1].push_str(t(title));
@@ -460,6 +475,7 @@ impl Panel {
             Page::Main => TITLE[1],
             Page::Graphics => GRAPHICS_TITLE,
             Page::Shadows => "DISPLAY - SHADOWS",
+            Page::Materials => "DISPLAY - SURFACES",
         };
         Items {
             page: self.page,
@@ -540,6 +556,12 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
             if s.supports.first_person { "F11" } else { "-" },
         ),
         Row::Graphics | Row::Quality => ("Graphics", choice_label(g)),
+        Row::MaterialLook=>("Grime, leaves and weathering",on(g.materials.look)),
+        Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
+        Row::StreetDetail=>("Hedges and grass up close",on(g.materials.street_detail)),
+        Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{2=>"2 m",4=>"4 m",_=>"Custom"}),
+        Row::GroundFlat=>("Flat ground spacing",if g.materials.ground_flat==8{"8 m"}else{"Custom"}),
+        Row::MaterialBack=>("Back","ENTER"),
         Row::SunSize=>("Sun shadows",SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).map_or("Custom",|i|SUN_NAMES[i])),
         Row::ShadowEdges=>("Shadow edges",EDGES.get(usize::from(g.shadows.edges)).copied().unwrap_or("Custom")),
         Row::SunUpdates=>("Sun shadow updates",if g.shadows.every_frame{"Every frame (demanding)"}else{"About 40 times a second"}),
@@ -585,7 +607,10 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::WetStreets => s.supports.reflections,
         Row::MotionBlur => s.supports.motion_blur,
         Row::Water=>s.supports.water,
-        Row::Quality=>s.supports.shadows,
+        Row::Quality=>s.supports.shadows||s.supports.materials,
+        Row::CloseRelief=>s.supports.materials,
+        Row::MaterialBack=>true,
+        Row::MaterialLook|Row::StreetDetail|Row::GroundFine|Row::GroundFlat=>false,
         Row::LampLevel=>s.supports.shadows&&!s.graphics.shadows.lamp_fixed,
         Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize=>s.supports.shadows,
         Row::ShadowBack=>true,
@@ -604,10 +629,12 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         }
         Row::Graphics => "ENTER OPENS GRAPHICS",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
+        Row::Quality if s.supports.materials=>"ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING",
         Row::Quality if s.supports.shadows=>"ENTER OPENS SHADOW CONTROLS - PRESETS PENDING",
         row if matches!(row,Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::LampLevel if g.shadows.lamp_fixed=>fixed,
-        Row::ShadowBack=>"ENTER RETURNS TO GRAPHICS",
+        Row::ShadowBack|Row::MaterialBack=>"ENTER RETURNS TO GRAPHICS",
+        Row::CloseRelief if g.refused==Some(Row::CloseRelief)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
         Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
         row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",
@@ -703,6 +730,13 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "SETTINGS - GAME PAUSED" => "Nastavení - hra pozastavena",
         "DISPLAY AND CONTROLS" => "Obraz a ovládání",
         "DISPLAY - GRAPHICS" => "Obraz - grafika",
+        "DISPLAY - SURFACES"=>"Obraz - povrchy",
+        "Relief up close"=>"Hloubka zblízka",
+        "Ground spacing"=>"Rozestup bodů terénu",
+        "Flat ground spacing"=>"Rozestup na rovině",
+        "Grime, leaves and weathering"=>"Špína, listí a zvětrání",
+        "Hedges and grass up close"=>"Živé ploty a tráva zblízka",
+        "ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING"=>"ENTER stíny - VPRAVO povrchy - předvolby zatím nejsou úplné",
         "DISPLAY - SHADOWS"=>"Obraz - stíny",
         "ENTER OPENS SHADOW CONTROLS - PRESETS PENDING"=>"ENTER otevře stíny - předvolby zatím nejsou úplné",
         "ENTER RETURNS TO GRAPHICS"=>"ENTER se vrátí ke grafice",
