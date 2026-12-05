@@ -25,7 +25,8 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { lockChecksums, checkedFeatureProof, collectionCommand } from './rust-windows-notices.mjs';
+import { lockChecksums, checkedFeatureProof, collectionCommand, renderNoticeIndex } from './rust-windows-notices.mjs';
+import {NAGA,NAGA_EVIDENCE,NAGA_LICENSES,NAGA_DIAGNOSTIC,nagaProvenance} from './rust-vendored-naga.mjs';
 
 // /3 records optional map-local launch position; prior previews still verify.
 const SCHEMA = 'sop-windows-portable-preview/3';
@@ -170,10 +171,11 @@ export function dependencyNoticesIdentity(files) {
   const raw = map.get('notices-manifest.json'), index = map.get('INDEX.txt'), lock = map.get('Cargo.lock');
   if (!raw || !index || !lock) fail('dependency notices require manifest, INDEX.txt and captured Cargo.lock');
   const m = JSON.parse(raw.toString('utf8'));
-  const featured=m.schema==='sop-windows-dependency-notices/2';
+  const vendoredFormat=m.schema==='sop-windows-dependency-notices/3';
+  const featured=m.schema==='sop-windows-dependency-notices/2'||vendoredFormat&&Object.hasOwn(m,'feature_proof');
   noticeKeys(m, ['schema','target','root_package','collection','cargo_lock_sha256','metadata_sha256','third_party_crates','workspace_packages','missing_licenses','totals','release_gaps',...(featured?['feature_proof']:[])]);
   const selection=featured?checkedFeatureProof(m.feature_proof):null;
-  if ((!featured&&m.schema !== NOTICE_SCHEMA) || m.target !== NOTICE_TARGET || m.root_package !== 'sop-native'
+  if ((!featured&&!vendoredFormat&&m.schema !== NOTICE_SCHEMA) || m.target !== NOTICE_TARGET || m.root_package !== 'sop-native'
     || m.collection !== (featured?collectionCommand(selection):NOTICE_COLLECTION)) fail('dependency notices target/collection provenance differs');
   if (!hex64(m.metadata_sha256) || m.cargo_lock_sha256 !== sha256(lock)) fail('dependency notices Cargo.lock provenance differs');
   const locked = lockChecksums(lock), seen = new Set(), expected = new Set(['notices-manifest.json','INDEX.txt','Cargo.lock']);
@@ -187,39 +189,50 @@ export function dependencyNoticesIdentity(files) {
   };
   let count = 0, bytes = 0;
   for (const c of m.third_party_crates) {
-    noticeKeys(c, ['name','version','roles','declared_license','source','archive_url','lock_checksum_sha256','texts','diagnostics']); identity(c);
-    if (c.source !== 'crates.io' || c.archive_url !== `https://crates.io/api/v1/crates/${c.name}/${c.version}/download`
-      || c.lock_checksum_sha256 !== locked.get(`${c.name}@${c.version}`)) fail('dependency crate source/checksum differs from captured lock');
+    const vendor=c.source==='vendored';
+    noticeKeys(c, ['name','version','roles','declared_license','source','archive_url','lock_checksum_sha256','texts','diagnostics',...(vendor?['provenance']:[])]); identity(c);
+    if(vendor){
+      if(!vendoredFormat||c.name!==NAGA.name||c.version!==NAGA.version||c.declared_license!==NAGA.license
+        ||c.archive_url!==NAGA.archiveUrl||c.lock_checksum_sha256!==null)fail('unauthenticated vendored dependency identity');
+      noticeKeys(c.provenance,['vendor_path','upstream_archive_sha256','normalization','verified_source_files','source_tree_sha256_lf','modified_files','evidence']);
+      const {evidence,...claims}=c.provenance;
+      const prefix='crates/naga-30.0.2/';
+      const actual=new Map([...NAGA_EVIDENCE,...NAGA_LICENSES].map(n=>[n,map.get(prefix+n)]));
+      if(!sameJson(claims,nagaProvenance(actual,lock)))fail('vendored Naga provenance differs from copied evidence');
+      if(!sameJson(c.texts.map(t=>t.path),NAGA_LICENSES.map(n=>prefix+n))
+        ||!Array.isArray(evidence)||!sameJson(evidence.map(t=>t.path),NAGA_EVIDENCE.map(n=>prefix+n)))fail('vendored Naga evidence/notice paths differ');
+    }else if(c.source!=='crates.io'||c.archive_url!==`https://crates.io/api/v1/crates/${c.name}/${c.version}/download`
+      ||c.lock_checksum_sha256!==locked.get(`${c.name}@${c.version}`))fail('dependency crate source/checksum differs from captured lock');
     if (!Array.isArray(c.texts) || c.texts.length > 8192) fail('dependency text count cap');
-    for (const text of c.texts) {
+    for (const text of [...c.texts,...(vendor?c.provenance.evidence:[])]) {
       noticeKeys(text, ['path','bytes','sha256']); safeRelative(text.path);
       if (!text.path.startsWith(`crates/${c.name}-${c.version}/`) || expected.has(text.path)) fail('dependency notice outside its crate/duplicate');
       expected.add(text.path); const actual = map.get(text.path);
       if (!actual || !hex64(text.sha256) || text.bytes !== actual.length || text.sha256 !== sha256(actual)) fail(`dependency notice size/hash mismatch ${text.path}`);
       count++; bytes += actual.length;
     }
-    const diagnostics = [...(!c.texts.length ? ['No selected licence/notice text found in installed crate'] : []), ...(!c.declared_license ? ['No declared licence expression'] : [])];
+    const diagnostics = [...(!c.texts.length ? ['No selected licence/notice text found in installed crate'] : []), ...(!c.declared_license ? ['No declared licence expression'] : []),...(vendor?[NAGA_DIAGNOSTIC]:[])];
     if (!sameJson(diagnostics,c.diagnostics)) fail('dependency notice diagnostics differ');
   }
   for (const c of m.workspace_packages) { noticeKeys(c,['name','version','roles','declared_license']); identity(c); }
   if (!m.workspace_packages.some(c=>c.name==='sop-native')) fail('dependency inventory lacks native workspace root');
-  noticeKeys(m.totals,['registry_crates','workspace_packages','scanned_entries','copied_files','copied_bytes']);
-  if (count>8192 || bytes>32<<20 || m.totals.registry_crates!==m.third_party_crates.length || m.totals.workspace_packages!==m.workspace_packages.length
+  const registry=m.third_party_crates.filter(c=>c.source==='crates.io').length,vendored=m.third_party_crates.length-registry;
+  if(vendoredFormat&&vendored!==1)fail('vendored notice format requires the one authenticated Naga');
+  noticeKeys(m.totals,['registry_crates','workspace_packages','scanned_entries','copied_files','copied_bytes',...(vendoredFormat?['vendored_crates']:[])]);
+  if (count>8192 || bytes>32<<20 || m.totals.registry_crates!==registry || vendoredFormat&&m.totals.vendored_crates!==vendored || m.totals.workspace_packages!==m.workspace_packages.length
     || m.totals.copied_files!==count || m.totals.copied_bytes!==bytes || !Number.isSafeInteger(m.totals.scanned_entries) || m.totals.scanned_entries<0 || m.totals.scanned_entries>262144) fail('dependency notices totals differ/cap');
   const missing = m.third_party_crates.filter(c=>!c.texts.length).map(c=>`${c.name}@${c.version}`);
   if (!sameJson(missing,m.missing_licenses)) fail('dependency missing-license list differs');
   if (!Array.isArray(m.release_gaps) || m.release_gaps.length<1 || m.release_gaps.length>16) fail('dependency release-gap cap');
   for (const gap of m.release_gaps) noticeString(gap);
-  const rendered = ['Windows native dependency notice inventory','',`Target: ${NOTICE_TARGET}`,'',...m.release_gaps.map(g=>`- ${g}`),'',
-    ...m.third_party_crates.flatMap(c=>[`${c.name} ${c.version} [${c.roles.join(', ')}]`,`Declared: ${c.declared_license??'(missing)'}`,c.archive_url,
-      ...c.texts.map(t=>`  ${t.path}`),...c.diagnostics.map(d=>`  REVIEW: ${d}`),''])].join('\n')+'\n';
+  const rendered=renderNoticeIndex(m)+"\n";
   if (index.toString('utf8')!==rendered) fail('dependency INDEX.txt differs from inventory');
   if (map.size!==expected.size || [...map.keys()].some(path=>!expected.has(path))) fail('extra/missing dependency notice entry');
   if(featured&&!m.workspace_packages.some(c=>c.name==='sop-native'&&c.version===m.feature_proof.package.version)) fail('feature proof workspace root differs');
   return {directory:NOTICES,schema:m.schema,target:NOTICE_TARGET,rootPackage:'sop-native',
     ...(featured?{featureProof:m.feature_proof}:{}),
     manifestSha256:sha256(raw),indexSha256:sha256(index),cargoLockSha256:sha256(lock),metadataSha256:m.metadata_sha256,
-    files:map.size,registryCrates:m.third_party_crates.length,workspacePackages:m.workspace_packages.length,
+    files:map.size,registryCrates:registry,...(vendoredFormat?{vendoredCrates:vendored,vendoredSources:m.third_party_crates.filter(c=>c.source==='vendored').map(c=>({name:c.name,version:c.version,provenance:c.provenance}))}:{}),workspacePackages:m.workspace_packages.length,
     copiedFiles:count,copiedBytes:bytes,missingLicenses:missing,releaseGaps:m.release_gaps};
 }
 function dependencyGaps(n) {

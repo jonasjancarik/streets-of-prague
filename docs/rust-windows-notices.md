@@ -242,3 +242,39 @@ requirements, exact linked-binary contents and complete release review remain
 open. No full compliance or release claim follows from this collection. The
 eleven focused provenance checks and affected package build/verify/tamper scenario
 pass; no Rust rebuild, full game lifecycle or replacement ZIP is needed for it.
+
+
+## Pinned vendored Naga, 5 December
+
+The only admitted nonworkspace local dependency is the canonical
+`rust/vendor/naga` package `naga 30.0.2`, declared `MIT OR Apache-2.0`.
+The collector checks the actual path and every directory/file against links,
+authenticates its156 upstream source records and the one documented GLSL writer
+change, and validates the captured path-package Cargo.lock identity. The
+upstream archive SHA256 and exact `UPSTREAM_SOURCE.json`,
+`LOCAL_CHANGES.md`, `RAW_DEPTH.patch`, Cargo.toml and both license texts are
+pinned. Only CRLF-to-LF authentication is normalized; distributed bytes remain
+verbatim. Arbitrary local/Git/private-registry packages remain refused.
+
+A collection containing this fork uses notice schema3 and copies both original
+licenses plus the four manifest/provenance/patch files. Its inventory includes
+the upstream archive identity, authenticated current source-tree fingerprint
+and changed-file hash. Portable build, verify and archive rederive that record
+from the actual copied evidence and retain it in `dependencyNotices`.
+They reject altered/missing/extra evidence and cannot substitute an exported
+source URL or provenance claim for authenticated bytes. Existing registry-only
+schema1/2 inputs retain their original format and policy.
+
+Using the explicitly captured r103b Windows/Rapier metadata, without invoking
+Cargo or changing Root, produced297 registry crates, one vendored crate, six
+workspace packages and527 copied files/2,618,389 bytes. The22 missing-installed-
+text findings remain explicit. All9 collector fixtures pass, including actual
+vendor bytes, path/identity/lock/source mutation and junction refusal. Existing
+portable fixtures with this actual inventory pass33 cases, with8 unrelated
+optional asset-bank cases skipped; build/verify/archive use small fixture
+system binaries, not a game release.
+
+This notice support does not assemble or qualify a full Source archive, decide
+license compliance, authenticate every registry source file, establish exact
+linked contents, or complete release/distribution review. Those remain open;
+existing original upstream supplements and historical inventories are unchanged.
