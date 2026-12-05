@@ -68,6 +68,9 @@ async function observeEngine(page,record){
  // A real keyboard handbrake turn on real frames: the actual lateral slip
  // drives the Source squeal, delivered as PCM on the tyre channel.
  const sb=await both(page);let slip=0,during=t;
+ // The preceding fixed-step snapshot cancelled animation frames. Resume the
+ // real frame loop before ordinary keys can produce the handbrake turn.
+ await page.evaluate(()=>__rust.resume());
  await page.keyboard.down('ArrowUp');await page.waitForTimeout(1500);await page.keyboard.down('ArrowLeft');await page.keyboard.down('Space');
  for(let n=0;n<12;n++){await page.waitForTimeout(100);const a=await page.evaluate(()=>__rust.status().audio);slip=Math.max(slip,a.synth.foreground.actor?.slip||0);if(a.tyre.surface)during=a.tyre;}
  for(const k of ['Space','ArrowLeft','ArrowUp'])await page.keyboard.up(k);await page.waitForTimeout(300);
