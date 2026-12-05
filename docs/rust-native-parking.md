@@ -197,3 +197,48 @@ feature/default declarations pass strict Clippy metadata against the exact
 immutable r103b artifact graph; no Cargo, codegen, link or GPU run was performed
 in this lane. Execution and the next actual first-tick/census/selected-union
 acceptance belong to the combined Root candidate.
+
+
+The next actual live run (cfa61288/Sourcefe3bcb5f,
+1796510358354-30992) passed the prior logical render-input guard, then exposed
+the same distinction in under-car composition. Native had gathered every
+logical parked car into the Source1500-patch output bank. Source main.ts first
+selects drawn cars within viewRadius()+12 (including cutaway and controlled-car
+priority), and car.ts applies UNDER.most1500 to that cosmetic output.
+
+Native now uses that genuine Source square and actual support/cutaway height
+before under-car ground queries. Unknown required support still holds the
+accepted picture. Complete light bodies, full-ID ordinal scratch and both
+complete shade input vectors are census paid before parking candidate/live
+publication, within the existing16384 logical work envelope. The first1500
+eligible shade rows retain Source's original bounded output; selected-candidate
+and source-limited counts are explicit. No car is removed from the logical,
+main, independent sun/river, foreground or physical owner banks. The under-car
+kit is a primary ground patch, not an independent reflected caster.
+
+The downstream audit also keeps Source grid1024, pool6000 and glow8000 output
+limits and their existing insertion/clipping policies. CarAreas and parked-Moto
+buffers already grow from the accepted census. Native spray now prepays the
+complete emitter/retained-live-owner union as well. Its shared World constructor
+accepts the existing16384 logical work bound instead of the old inferred2048
+light-body bound; browser still requests and funds2048 until it has parking.
+Growth copies actual owed remainders without changing the4096-drop ring,
+0.7s life, Source effect RNG, emission policy, clock or accepted sequence.
+Current/new CPU loans overlap until their actual old buffers are gone; no GPU
+bank grows in this correction.
+
+Focused existing filters:
+- Native street-lamp carrier:
+  `native_vehicle_lights::tests::actual_census_inputs_keep_source_shade_pool_limits_and_paid_ownership`.
+- World lib:
+  `spray::tests::logical_census_growth_preserves_actual_ring_remainders_clock_and_rng`.
+
+The Native case uses2049 real Parked IDs, actual cars.glb metadata, paid
+refusal/growth/release, complete body ordinals, Source1500/6000 outputs and
+view/cut/controlled rules. The World case checks ring/clock/remainder/RNG parity
+and actual retained owners beyond2048. Strict coherent World→App→Physics→Render→
+Native production, World/Native unit declarations and Native default metadata
+pass against exact immutable r104 artifacts/r103b dependency edges, with
+123,805,957 bytes of isolated outputs. No Cargo, codegen, link or GPU run was
+performed here. Runtime execution and next actual first-step/selected-union
+acceptance remain combined Root work.

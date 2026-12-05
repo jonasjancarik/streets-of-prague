@@ -2,6 +2,9 @@
 use anyhow::{Result, ensure};
 pub const DROPS: usize = 4096;
 pub const LIFE: f64 = 0.7;
+/// Logical car work bound, independent of the fixed particle ring. Native
+/// prepays its actual parking census; browser keeps its existing2048 owner.
+pub const LOGICAL_WORK_LIMIT:usize=16384;
 pub const DROP_BYTES: usize = 28;
 const _: () = assert!(std::mem::size_of::<Drop>() == DROP_BYTES);
 #[repr(C)]
@@ -36,7 +39,7 @@ pub struct State<K> {
 impl<K: Copy + Eq> State<K> {
     pub fn new(capacity: usize, seed: u32) -> Result<Self> {
         ensure!(
-            capacity > 0 && capacity <= 2048,
+            capacity > 0 && capacity <= LOGICAL_WORK_LIMIT,
             "Source spray actual car envelope"
         );
         let mut drops = Vec::new();
@@ -66,6 +69,14 @@ impl<K: Copy + Eq> State<K> {
             emitted: 0,
             sequence: 0,
         })
+    }
+    pub fn capacity(&self)->usize{self.capacity}
+    /// Caller pays complete new/old owed buffers before entering. No ring,
+    /// emitter clock, remainder or RNG is changed by a logical census growth.
+    pub fn grow_capacity(&mut self,capacity:usize)->Result<()>{
+        ensure!(capacity>=self.capacity&&capacity<=LOGICAL_WORK_LIMIT,"Source spray census work bound");
+        if capacity==self.capacity{return Ok(());}
+        let mut owed=Vec::new();owed.try_reserve_exact(capacity)?;ensure!(owed.capacity()==capacity,"Source spray exact grown owners");owed.extend_from_slice(&self.owed);self.owed=owed;self.capacity=capacity;Ok(())
     }
     pub fn reset(&mut self, time: f64) {
         self.drops.fill(Drop {
@@ -226,6 +237,25 @@ impl<K: Copy + Eq> State<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logical_census_growth_preserves_actual_ring_remainders_clock_and_rng() {
+        let mut baseline=State::new(2048,7).unwrap();let mut grown=State::new(2048,7).unwrap();
+        baseline.update(0.1,1.,1.,&[car(1)]).unwrap();grown.update(0.1,1.,1.,&[car(1)]).unwrap();
+        let owed=grown.owed.clone();let before=(grown.hash(),grown.time,grown.next,grown.sequence,grown.emitted,grown.rng);
+        grown.grow_capacity(4096).unwrap();
+        assert_eq!(grown.owed,owed);
+        assert_eq!((grown.hash(),grown.time,grown.next,grown.sequence,grown.emitted,grown.rng),before);
+        baseline.update(0.2,1.,1.,&[car(1)]).unwrap();grown.update(0.2,1.,1.,&[car(1)]).unwrap();
+        assert_eq!((grown.hash(),grown.emitted,grown.rng),(baseline.hash(),baseline.emitted,baseline.rng));
+        let inputs:Vec<_>=(1..=2049).map(car).collect();
+        grown.update(0.201,1.,1.,&inputs).unwrap();
+        assert_eq!(grown.owners(),2049);assert_eq!(grown.drops.len(),DROPS);
+        let before=(grown.hash(),grown.time,grown.rng);
+        assert!(grown.grow_capacity(LOGICAL_WORK_LIMIT+1).is_err());
+        assert_eq!((grown.hash(),grown.time,grown.rng),before);
+    }
+
     fn car(key: u64) -> Emitter<u64> {
         Emitter {
             key,
