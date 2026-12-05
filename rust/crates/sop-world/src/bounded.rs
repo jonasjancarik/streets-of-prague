@@ -1332,7 +1332,8 @@ impl World {
     pub(crate) fn relief_label(&self, x: f64, y: f64) -> Option<u8> {
         self.tin.as_ref().and_then(|t| t.label_at(x, y))
     }
-    pub(crate) fn relief_has_tin(&self) -> bool {
+    /// Whether this prepared world's render relief uses genuine survey TIN data.
+    pub fn relief_has_tin(&self) -> bool {
         self.tin.is_some()
     }
     fn raw_ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
