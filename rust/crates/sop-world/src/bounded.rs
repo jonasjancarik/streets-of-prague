@@ -940,7 +940,6 @@ impl World {
                 (&stairs.edges, [0xbd, 0xb6, 0xa8]),
             ] {
                 let mut mesh = arrays.mesh(color)?;
-                if std::ptr::eq(arrays,&stairs.body)&&!mesh.vertices.is_empty(){mesh.materials.try_reserve_exact(1)?;mesh.materials.push(crate::MaterialRange{vertices:0..mesh.vertices.len(),family:crate::MaterialFamily::GraniteTread});}
                 crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundTread)?;
                 world.surface_triangles += mesh.vertices.len() / 3;
                 physics::append(&mut world.mesh, mesh, captured)?;

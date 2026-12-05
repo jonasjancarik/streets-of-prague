@@ -1910,7 +1910,7 @@ impl Renderer {
                         pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
-                        if chunk.material==sop_world::MaterialFamily::GraniteTread{stats.granite_tread_draws+=1;stats.granite_tread_triangles+=u64::from(chunk.count)/3;}
+                        if chunk.material==sop_world::MaterialFamily::GraniteTread{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.granite_tread_draws+=1;stats.granite_tread_triangles+=u64::from(chunk.count)/3;}else{stats.granite_tread_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::CharlesStone{if packet.charles_stone.is_some_and(|i|i.street){stats.charles_stone_draws+=1;stats.charles_stone_triangles+=u64::from(chunk.count/3);}else{stats.charles_stone_fallback_draws+=1;}}
                         if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
                         if chunk.role==sop_world::render_roles::Role::MappedFence{stats.mapped_fence_fallback_draws+=1;}

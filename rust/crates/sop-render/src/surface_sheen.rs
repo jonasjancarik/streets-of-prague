@@ -1,6 +1,8 @@
 //! Source Standard granite tread/rail/kerb shading. Existing actual ground
 //! controls/weather/light/DFG only; no texture, clock, physics or mover.
 use anyhow::{Context, Result};
+// Three simultaneously owned shader strings (source/replacement/compiled input),
+// plus the two added opaque pipeline handles. Actual driver code is opaque.
 pub const CPU_ALLOWANCE_BYTES: usize = 3
     * (include_str!("surface_sheen.wgsl").len()
         + include_str!("../../../shaders/avatar.wgsl").len())
@@ -20,5 +22,7 @@ pub(crate) fn shader() -> Result<String> {
         "{}\n{}",
         &source[start..end],
         include_str!("surface_sheen.wgsl")
+            .replace("__LAMP_MIRROR_LOW__", &crate::source_mirror::LAMP_MIRROR[0].to_string())
+            .replace("__LAMP_MIRROR_HIGH__", &crate::source_mirror::LAMP_MIRROR[1].to_string())
     ))
 }
