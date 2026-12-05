@@ -66,6 +66,11 @@ async function shot(name,view,pitch=0,yaw=0){
 }
 async function walkTo(y,label){
   let s=valid(await call({op:'status'}));
+  // The preceding pedestrian kerb look turns the actual walker. Restore the
+  // ordinary northward heading before following this authored stair corridor.
+  await call({op:'view',view:'eye'});
+  await call({op:'orbit',yaw:Math.atan2(Math.sin(Math.PI/2-s.game.walker.h),Math.cos(Math.PI/2-s.game.walker.h)),pitch:0});
+  s=await step();
   for(let i=0;i<480&&s.game.walker.y<y;i++)s=await step({throttle:1});
   assert(s.game.walker.y>=y,`ordinary walking did not reach ${label}`);
   assert(Math.abs(s.game.walker.x+.5)<.35,'stair walk drifted away from its real corridor');
