@@ -87,6 +87,10 @@ pub fn with_entries(own: &[wgpu::BindGroupLayoutEntry]) -> Vec<wgpu::BindGroupLa
 pub struct Status {
     /// The strips texture is in (the canonical `reflections.webp`).
     pub strips_loaded: bool,
+    pub bus_consumer:bool,
+    pub heavy_consumer:bool,
+    pub medical_consumer:bool,
+    pub fire_consumer:bool,
     /// The facade display owner adopted this texture (no second copy).
     pub shared_with_displays: bool,
     /// The last staged frame: strips on, street view, wet, snow.
@@ -254,7 +258,11 @@ impl crate::Renderer {
             return Ok(());
         };
         ensure!(
-            self.city_cycles.is_none()
+            self.ambulance_service.is_none()
+                && self.fire_service.is_none()
+                && self.heavy_road.is_none()
+                && self.bus_service.is_none()
+                && self.city_cycles.is_none()
                 && self.near_city_cars.is_none()
                 && self.police_cars.is_none()
                 && self.formed_sedan.is_none()
@@ -341,6 +349,10 @@ impl crate::Renderer {
         self.car_environment.as_ref().map(|e| Status {
             strips_loaded: e.strips,
             shared_with_displays: e.shared_with_displays,
+            bus_consumer:self.bus_service.as_ref().is_some_and(|b|b.check(self).is_ok()),
+            heavy_consumer:self.heavy_road.as_ref().is_some_and(|b|b.check(self).is_ok()),
+            medical_consumer:self.ambulance_service.as_ref().is_some_and(|b|b.check(self).is_ok()),
+            fire_consumer:self.fire_service.as_ref().is_some_and(|b|b.check(self).is_ok()),
             control: e.last.map_or([0.; 4], |u| u.control),
             staged: e.last.is_some(),
             uploads: e.uploads,
@@ -405,6 +417,7 @@ mod tests {
             reads_environment("coupe", &crate::formed_coupe::shader(profile).unwrap());
             reads_environment("sedan", &crate::formed_sedan::shader(profile));
             reads_environment("Bike/Moto", &crate::city_cycles::shader(Some(profile)).unwrap());
+            for(name,source)in[("Bus/Minibus",crate::bus_service::shader().unwrap()),("Truck/Artic/Garbage",crate::heavy_road::shader().unwrap()),("Medical",crate::ambulance_service::shader().unwrap()),("Fire",crate::fire_service::shader().unwrap())]{reads_environment(name,&source);}
             // The Original Hatch, exactly as SourceScene assembles it.
             let family = if profile == SourceProfile::BaseLightingAtmosphereNoPost {
                 crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::Hatch)
@@ -489,5 +502,38 @@ mod tests {
         assert_eq!(f.uniform(false).unwrap().control[0], 0., "not loaded: the made-up street");
         assert!(EnvironmentFrame { wet: f32::NAN, ..f }.uniform(true).is_err());
         assert_eq!(UNIFORM_BYTES, 16);
+    }
+    #[test]
+    fn native_service_materials_keep_the_existing_resource_union_and_pose_abis() {
+        use wgpu::naga::{self,back::glsl};
+        for(name,source,pose,bytes)in[
+            ("Bus/Minibus",crate::bus_service::shader().unwrap(),"BusPose",crate::bus_service::POSE_BYTES),
+            ("Truck/Artic/Garbage",crate::heavy_road::shader().unwrap(),"HeavyPose",crate::heavy_road::POSE_BYTES),
+            ("Medical",crate::ambulance_service::shader().unwrap(),"MedicalPose",crate::ambulance_service::POSE_BYTES),
+            ("Fire",crate::fire_service::shader().unwrap(),"FirePose",crate::fire_service::POSE_BYTES),
+        ]{
+            let module=validate(name,&source);
+            let info=naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::empty()).validate(&module).unwrap();
+            let (_,ty)=module.types.iter().find(|(_,t)|t.name.as_deref()==Some(pose)).unwrap();
+            let naga::TypeInner::Struct{span,..}=ty.inner else{panic!("service pose ABI");};
+            assert_eq!(span,bytes as u32);
+            let mut mappings=std::collections::BTreeSet::new();
+            // These three Native service owners require storage. Bus's actual
+            // storage-less ES300 transport is checked by road_pose's own gate.
+            for entry in &module.entry_points{
+                let(active,active_info)=naga::back::pipeline_constants::process_overrides(&module,&info,Some((entry.stage,&entry.name)),&Default::default()).unwrap();
+                let options=glsl::Options{version:glsl::Version::Desktop(450),..Default::default()};
+                let pipeline=glsl::PipelineOptions{shader_stage:entry.stage,entry_point:entry.name.clone(),multiview:None};
+                let mut output=String::new();
+                let reflection=glsl::Writer::new(&mut output,&active,&active_info,&options,&pipeline,Default::default()).unwrap().write().unwrap();
+                for mapping in reflection.texture_mapping.values(){
+                    let binding=|h:naga::Handle<naga::GlobalVariable>|{let b=active.global_variables[h].binding.as_ref().unwrap();(b.group,b.binding)};
+                    mappings.insert((binding(mapping.texture),mapping.sampler.map(binding)));
+                }
+            }
+            eprintln!("{name}: Native active combined image/sampler bindings {}",mappings.len());
+            assert!(mappings.len()<=16,"{name}: existing sampler union");
+        }
+        assert_eq!(crate::bus_service::ENVIRONMENT_CPU_BYTES+crate::heavy_road::ENVIRONMENT_CPU_BYTES+crate::ambulance_service::ENVIRONMENT_CPU_BYTES+crate::fire_service::ENVIRONMENT_CPU_BYTES,64);
     }
 }

@@ -7372,7 +7372,8 @@ impl App {
             return;
         }
         if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,self.camera.unwrap(),tram_detail,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
-        if let (Some(bus),Some(traffic),Some((motion,_)),Some(gpu))=(&mut self.bus_service.owner,&self.city_traffic,&self.city_motion,&mut self.gpu)&&let Err(error)=bus.update_pictures(&mut gpu.renderer,traffic,motion,&world,self.camera.unwrap(),tram_detail,40.,self.progress.clock.night(),self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)).and_then(|id|self.player_vehicle.retained_transform(native_motion::Key::City(id)).map(|pose|(id,&self.game.car,pose,self.bus_service.driver.is_some()))),match self.cockpit.map(|c|c.body){Some(CockpitBody::Bus(id))=>Some(id),_=>None}){self.bus_service.gpu_error=Some(format!("{error:#}"));}
+        self.car_areas.begin();
+        if let (Some(bus),Some(traffic),Some((motion,_)),Some(gpu))=(&mut self.bus_service.owner,&self.city_traffic,&self.city_motion,&mut self.gpu)&&let Err(error)=bus.update_pictures(&mut gpu.renderer,traffic,motion,&world,self.camera.unwrap(),tram_detail,40.,self.progress.clock.night(),self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)).and_then(|id|self.player_vehicle.retained_transform(native_motion::Key::City(id)).map(|pose|(id,&self.game.car,pose,self.bus_service.driver.is_some()))),match self.cockpit.map(|c|c.body){Some(CockpitBody::Bus(id))=>Some(id),_=>None},&mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world)){self.bus_service.gpu_error=Some(format!("{error:#}"));}
         // Source main applies this horizontal jitter only to the overhead camera.
         // Its visual randomness is independent from gameplay/session draws.
         if camera_dt > 0. {
@@ -7555,7 +7556,6 @@ impl App {
             self.cycle_error = Some(format!("{error:#}"));
             return;
         }
-        self.car_areas.begin();
         let bodies = match self.foreground_body_frame(&world).and_then(|mut bodies| {
             // Source CarPool.areaOf for the Original Hatch and the driven city car.
             native_car_environment_main::pack_bodies(&mut self.car_areas, &mut bodies, &world)?;

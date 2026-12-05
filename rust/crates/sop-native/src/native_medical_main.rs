@@ -349,6 +349,7 @@ impl App {
             self.progress.clock.night(),
             self.progress.clock.t,
             &visible,
+            &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
         )
     }
     pub(crate) fn medical_precredit_ready(&mut self) -> Result<bool> {

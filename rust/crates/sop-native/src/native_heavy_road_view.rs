@@ -72,6 +72,7 @@ impl View {
         wet: f32,
         camera: [f64; 2],
         visible: &impl Fn([f64; 2]) -> bool,
+        pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         ensure!(
             renderer.heavy_roads_ready(source),
@@ -99,7 +100,8 @@ impl View {
                         false,
                         night,
                         wet,
-                    )?;
+                        pack,
+                )?;
                 }
             }
         }
@@ -119,6 +121,7 @@ impl View {
                     false,
                     night && v.car.speed() >= 0.5,
                     wet,
+                    pack,
                 )?;
             }
         }
@@ -139,6 +142,7 @@ impl View {
                 eye,
                 night && (game.driving || game.car.speed() >= 0.5),
                 wet,
+                pack,
             )?;
             eye.then_some(id.encoded())
         } else {
@@ -162,6 +166,7 @@ impl View {
         eye: bool,
         lights: bool,
         wet: f32,
+        pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         ensure!(source_body(car), "canonical heavy source body");
         let kind = kind(car.four_wheel().unwrap().class).unwrap();
@@ -193,7 +198,7 @@ impl View {
             id: id.encoded(),
             kind,
             surface: u32::from(street),
-            lamps,
+            lamps:pack(id,[car.x,car.y],lamps)?,
             wet,
             paint: colour,
             model,

@@ -15,6 +15,7 @@ use std::{mem::size_of, ops::Range, sync::Arc};
 
 pub const MAX_INSTANCES: usize = 1024 * 7;
 pub const POSE_BYTES:usize=368;
+pub const ENVIRONMENT_CPU_BYTES:usize=2*size_of::<Arc<()>>();
 pub const PICTURE_CPU_BYTES:usize=MAX_INSTANCES*(POSE_BYTES+size_of::<Instance>())+64*1024;
 const DRAWS: usize = 8;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024;
@@ -111,7 +112,7 @@ impl Frame {
             ensure!(
                 i.id >> 32 > 0
                     && i.kind < 2
-                    && i.lamps < 256
+                    && i.lamps < crate::car_environment::frame::PACKED_LIMIT
                     && i.surface <= 6
                     && i.route < source.metadata.captions.routes.len()
                     && i.slot
@@ -193,6 +194,7 @@ fn draw_of(i: &Instance) -> usize {
     }
 }
 pub struct ReadyBuses {
+    environment:Arc<()>,
     asset: ModelIdentity,
     renderer: Arc<()>,
     generation: u64,
@@ -203,7 +205,7 @@ pub struct ReadyBuses {
     poses: crate::road_pose::Bank,
     _fittings: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    empty: wgpu::BindGroup,
+    environment_bind: wgpu::BindGroup,
     labels: wgpu::Texture,
     roofs: wgpu::Texture,
     opaque: crate::sun_shadows::Pipeline,
@@ -215,8 +217,9 @@ pub struct ReadyBuses {
 }
 impl ReadyBuses {
     pub(crate) fn cockpit_id(&self)->Option<u64>{self.frame.status.cockpit}
-    fn check(&self, r: &Renderer) -> Result<()> {
+    pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(Arc::ptr_eq(&self.environment,&r.car_environment()?.token),"bus car environment owner replaced");
         let s = r.source_scene.as_ref().context("bus Source scene")?;
         ensure!(
             Arc::ptr_eq(&self.renderer, &r.hatch_owner)
@@ -237,7 +240,7 @@ impl ReadyBuses {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(2, &self.environment_bind, &[]);
         p.set_bind_group(3, shared, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -271,7 +274,7 @@ impl ReadyBuses {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(2, &self.environment_bind, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for glass in [false, true] {
@@ -301,13 +304,14 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("bus Source shader seam")?;
     Ok(format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
         crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","bus_poses[instance].blows.rows"),
-        include_str!("bus_service.wgsl")
+        include_str!("bus_service.wgsl"),
+        crate::car_environment::frame::wgsl()
     ))
 }
 pub(crate) fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
@@ -422,6 +426,7 @@ fn pipeline(
 }
 impl Renderer {
     pub async fn prepare_buses(&self, source: &PreparedBuses) -> Result<ReadyBuses> {
+        let environment=self.car_environment()?;
         let scene = self.source_scene.as_ref().context("bus Source scene")?;
         self.check_source_owner(scene)?;
         ensure!(
@@ -433,6 +438,9 @@ impl Renderer {
         ensure!(
             limits.max_texture_array_layers >= RESIDENT_SETS as u32 * 2
                 && limits.max_texture_dimension_2d >= 512
+                && limits.max_inter_stage_shader_variables>=9
+                && limits.max_sampled_textures_per_shader_stage>=14
+                && limits.max_samplers_per_shader_stage>=6
                 && (mode==crate::road_pose::Mode::UintTexture||limits.max_storage_buffers_per_shader_stage>=1
                 && limits.max_storage_buffer_binding_size>=(MAX_INSTANCES*POSE_BYTES)as u64)
                 && limits.max_uniform_buffer_binding_size>=size_of::<Fittings>()as u64,
@@ -621,17 +629,7 @@ impl Renderer {
                 },
             ],
         });
-        let empty_layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("bus unused group"),
-                entries: &[],
-            });
-        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bus unused group"),
-            layout: &empty_layout,
-            entries: &[],
-        });
+        let environment_bind=environment.bind.clone();
         let shared = &self
             .shared_atmosphere
             .as_ref()
@@ -644,7 +642,7 @@ impl Renderer {
                 bind_group_layouts: &[
                     Some(&self.camera_layout),
                     Some(&layout),
-                    Some(&empty_layout),
+                    Some(&environment.layout),
                     Some(shared),
                 ],
                 immediate_size: 0,
@@ -690,6 +688,7 @@ impl Renderer {
         frame.status.buffer_bytes = buffer_bytes-poses.texture_bytes();
         frame.status.texture_bytes = texture_bytes+poses.texture_bytes();
         Ok(ReadyBuses {
+            environment:environment.token.clone(),
             asset: source.identity(),
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
@@ -700,7 +699,7 @@ impl Renderer {
             poses,
             _fittings: fitted,
             bind,
-            empty,
+            environment_bind,
             labels,
             roofs,
             opaque,
