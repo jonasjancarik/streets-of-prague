@@ -362,6 +362,8 @@ mod tests {
             ("Medical",crate::ambulance_service::shader().unwrap()),
             ("Fire",crate::fire_service::shader().unwrap()),
             ("StandingFineLeaves",crate::standing_trees::shader().unwrap()),
+            ("RainSnowStorage",crate::precipitation::seed_shader(false).unwrap()),
+            ("RainSnowVertex",crate::precipitation::seed_shader(true).unwrap()),
         ] {
             if family=="Asphalt"{assert!(source.contains("fn fs_kerb_stone("));assert!(source.contains("fn surface_kerb_height("));}
             if family=="Masonry"{assert!(source.contains("if(frame.parameters.z<1.5){wall=mix(wall,grime"));assert!(source.contains("(sample.gb-vec2(.5))*(frame.parameters.y*.41)"));}

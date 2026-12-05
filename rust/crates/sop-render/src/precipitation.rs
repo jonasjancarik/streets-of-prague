@@ -21,7 +21,7 @@ pub const LAMP_CPU_BYTES:usize=std::mem::size_of::<wgpu::BindGroupLayout>()+4*(W
 pub const PREPARATION_CPU_BYTES:usize=(RAIN+SNOW)as usize*16+LAMP_CPU_BYTES+16*1024;
 pub fn shader()->Result<String>{let bytes=WGSL.len()+crate::street_lamps::WGSL.len()+1;let mut out=String::new();out.try_reserve_exact(bytes)?;ensure!(out.capacity()<=2*bytes,"weather lamp shader finite assembly");out.push_str(crate::street_lamps::WGSL);out.push('\n');out.push_str(WGSL);Ok(out)}
 /// Native/WebGPU storage and GLES attributes use the same immutable records.
-fn seed_shader(vertex:bool)->Result<String>{
+pub(crate) fn seed_shader(vertex:bool)->Result<String>{
     let source=shader()?;
     if !vertex{return Ok(source);}
     let source=source.replace("@group(1) @binding(1) var<storage,read> seeds:array<vec4<f32>>;","")

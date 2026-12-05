@@ -17,48 +17,51 @@ use sop_world::{
 /// roofs, actual shelters, landmark replacement roofs); nothing here builds
 /// roofs. Allocation free.
 ///
-/// PENDING (Root/World batch): `World::source_roof_readiness()` returning a
-/// Copy readiness value with `is_ready()` is the agreed World-owned API and
-/// does not exist on base 1989da4c; this call type-checks only once that
-/// implementation is merged. No stub or fallback is provided here.
-fn roof_member(
-    g: &sop_world::cache_ground::CacheGround<'_>,
+pub(crate) fn resident_world<'a>(
+    cache: &'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
+    index: &std::sync::Arc<sop_world::MapIndex>,
     id: TileId,
-    x: f64,
-    y: f64,
-) -> RoofMember {
+) -> Option<(
+    sop_world::streaming::Ticket,
+    &'a std::sync::Arc<sop_world::bounded::World>,
+)> {
     use sop_world::streaming::Readiness;
-    let index = g.index;
-    let centre = [
-        (f64::from(id.0) + 0.5) * index.tile - index.origin[0],
-        (f64::from(id.1) + 0.5) * index.tile - index.origin[1],
-    ];
-    if g.coverage.at(centre) != Some(id) {
-        return RoofMember::OutOfDomain;
-    }
-    let Some(r) = g.cache.resident(id) else {
-        return RoofMember::Missing;
-    };
-    let Some(tile) = r.payload.as_ref().filter(|_| {
+    let r = cache.resident(id)?;
+    let tile = r.payload.as_ref().filter(|_| {
         matches!(
             r.readiness,
             Readiness::Collision | Readiness::Coarse | Readiness::Fine
         )
-    }) else {
-        return RoofMember::Missing;
-    };
+    })?;
     let world = &tile.world;
-    let owned = std::sync::Arc::ptr_eq(&world.index, index)
+    (std::sync::Arc::ptr_eq(&world.index, index)
         && world
             .tiles
             .iter()
             .any(|t| t.metadata.i == id.0 && t.metadata.j == id.1)
-        && (!tile.shell_requested || matches!(&tile.shell, Ok(Some(shell)) if shell.owns(index)))
-        && world.source_roof_readiness().is_ready();
-    if !owned {
-        return RoofMember::Missing;
+        && (!tile.shell_requested || matches!(&tile.shell,Ok(Some(s)) if s.owns(index)))
+        && world.source_roof_readiness().is_ready())
+    .then_some((r.ticket, world))
+}
+pub(crate) fn resident_ready(
+    cache: &sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
+    index: &std::sync::Arc<sop_world::MapIndex>,
+    id: TileId,
+) -> bool {
+    resident_world(cache, index, id).is_some()
+}
+fn roof_member(g: &crate::source::SourceGround<'_>, id: TileId, x: f64, y: f64) -> RoofMember {
+    let centre = [
+        (f64::from(id.0) + 0.5) * g.index.tile - g.index.origin[0],
+        (f64::from(id.1) + 0.5) * g.index.tile - g.index.origin[1],
+    ];
+    if g.coverage.at(centre) != Some(id) {
+        return RoofMember::OutOfDomain;
     }
-    RoofMember::Ready(world.rooftop_owned(x, y))
+    if let Some((_, world)) = resident_world(g.cache, g.index, id) {
+        return RoofMember::Ready(world.rooftop_owned(x, y));
+    }
+    g.roofs.member(g.index, g.sources, id, x, y)
 }
 /// The browser's precipitation roof (native `precipitation_roof`): the
 /// highest owned roof over the point in the Source 3x3 home-tile cohort.
@@ -142,7 +145,8 @@ pub(crate) fn roof_revision(view: &crate::source::View<'_>) -> u64 {
         return 0;
     };
     let map = std::sync::Arc::as_ptr(g.index) as usize as u64;
-    map.wrapping_mul(0x94d0_49bb_1331_11eb)
+    g.roofs.revision().wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ map.wrapping_mul(0x94d0_49bb_1331_11eb)
         ^ surface::cohort_revision(g.cache.residents().map(|r| {
             let ready = r.payload.is_some()
                 && matches!(

@@ -2,6 +2,7 @@
 #[cfg(target_arch = "wasm32")]
 mod audio;
 mod roof;
+mod weather;
 #[cfg(target_arch = "wasm32")]
 mod foreground_audio;
 #[cfg(target_arch = "wasm32")]

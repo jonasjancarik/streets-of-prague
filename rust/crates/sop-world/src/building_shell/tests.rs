@@ -155,5 +155,18 @@ fn actual_ujezd_osm_no_ipr_shell_roofs_and_single_physical_authority() -> Result
     assert!(!osm.belongs(&other_world.world),"identical bytes do not grant foreign map ownership");
     let gpu=parts.iter().map(|c|c.bytes()).sum::<usize>();
     eprintln!("actual OSM3_0 {:?}; shell={:?}; indexed_gpu={gpu}, current_candidate_queue={}; tile_cpu={}",osm.stats,serde_json::to_string(&shell.stats)?,2*gpu+parts.iter().map(|c|c.bytes()).max().unwrap(),tile.cpu_budget_bytes);
+    // The browser's roof-only donor consumes this SAME genuine prepared owner.
+    // Compare canonical queries before releasing every heavy packet/model owner.
+    let points=[[170.,-516.],[350.,-350.],[165.98,-492.37],[167.54,-502.25]];
+    let tops=points.map(|[x,y]|tile.world.rooftop_owned(x,y));
+    let weak=Arc::downgrade(&tile.world);let packet=tile.cpu_budget_bytes;
+    let world=Arc::clone(&tile.world);drop(tile);
+    let world=Arc::try_unwrap(world).map_err(|_|anyhow::anyhow!("unexpected fixture World alias"))?;
+    let projection=world.into_roof_projection(crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false).bytes()-packet)?;
+    assert!(weak.upgrade().is_none(),"roof donor must not retain the World");
+    assert!(projection.owns(&other_world.world.index.clone(),id)==false,"foreign equal map is refused");
+    assert_eq!(projection.tile(),id);
+    assert_eq!(points.map(|[x,y]|projection.at(x,y)),tops,"roof projection preserves real and known-empty roofs exactly");
+    eprintln!("actual OSM3_0 roof-only retained={} packet={packet} worker={}",projection.retained_bytes()?,crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false).bytes());
     Ok(())
 }

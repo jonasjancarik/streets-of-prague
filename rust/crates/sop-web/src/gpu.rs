@@ -109,6 +109,7 @@ impl BrowserGpu {
         let [wall,soffit]=mvp.tunnel_finishes.as_ref().context("Source tunnel inputs absent")?;
         self.renderer.prepare_tunnel_finishes(wall,soffit).await?;
         self.renderer.prepare_canopy().await?;
+        self.renderer.prepare_rain_snow(1).await?;
         let scene=self.renderer.prepare_source_scene_with_actors(SourceProfile::BaseLightingAtmosphereNoPost,&packet,1,if mvp.detailed_avatar.is_some(){SourceActors::NativeDetailed}else{SourceActors::PortableCanonical}).await?;
         let target=self.renderer.prepare_source_target(&scene,extent).await?;
         self.renderer.wait_source_preparation().await?;
@@ -131,13 +132,16 @@ impl BrowserGpu {
         self.surface.configure(&self.renderer.device,&self.config);
         self.target=Some(target);Ok(())
     }
-    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input)->Result<sop_render::diagnostics::DrawStats>{
+    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64)->Result<sop_render::diagnostics::DrawStats>{
         let target=self.target.as_ref().context("Source HDR target absent")?;
         let sky=input.sky(camera)?;
-        let packet=sop_render::source_host::facade_frame(&sky,camera,target.extent(),input.weather.wet as f32)?
+        let precipitation=ground.map(|ground|sop_render::precipitation::Input::from_source(sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather,&sky)?.rain_snow_only()).transpose()?;
+        self.renderer.precipitation_cover(&weather.pixels,weather.published)?;
+        let mut packet=sop_render::source_host::facade_frame(&sky,camera,target.extent(),input.weather.wet as f32)?
             .with_native_roof_snow(input.weather.snow)?
             .with_native_asphalt(sop_render::native_asphalt::Input::from_source(input.weather.wet,input.weather.cover,input.weather.cleared,input.weather.rain,input.clock,input.street)?.with_visual_time(input.phase)?)?
             .with_native_pavement()?.with_native_setts()?;
+        if let Some(precipitation)=precipitation{packet=packet.with_precipitation(precipitation)?;}
         let format=match self.config.format.remove_srgb_suffix(){wgpu::TextureFormat::Rgba8Unorm=>sop_render::source_scene::OutputFormat::Rgba8Unorm,wgpu::TextureFormat::Bgra8Unorm=>sop_render::source_scene::OutputFormat::Bgra8Unorm,_=>bail!("Source output format")};
         self.renderer.draw_source_frame(target,sop_render::source_scene::OutputAttachment{view,extent:target.extent(),format},camera,&packet)
     }

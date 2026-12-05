@@ -384,11 +384,12 @@ mod tests {
             sedan(crate::formed_sedan::shader(profile), Mode::UintTexture).unwrap(),
             bus(crate::bus_service::shader().unwrap(), Mode::UintTexture).unwrap(),
             crate::mist_sheets::WGSL.to_owned(),
+            crate::precipitation::seed_shader(true).unwrap(),
         ];
-        for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets"].into_iter().zip(sources) {
+        for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow"].into_iter().zip(sources) {
             let source = crate::portable_depth::posed(source.into()).into_owned();
             assert!(!source.contains("var<storage"));
-            if family != "mist sheets" { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }
+            if !matches!(family,"mist sheets"|"rain snow") { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }
             assert!(!source.contains("textureLoad(lamp_close"),"{family}: posed depth load must lower");
             let module = naga::front::wgsl::parse_str(&source)
                 .unwrap_or_else(|e| panic!("{family}: {}", e.emit_to_string(&source)));
@@ -435,7 +436,7 @@ mod tests {
                     };
                     mappings.insert((binding(mapping.texture), mapping.sampler.map(binding)));
                 }
-                if entry.stage == naga::ShaderStage::Vertex && family != "mist sheets" {
+                if entry.stage == naga::ShaderStage::Vertex && !matches!(family,"mist sheets"|"rain snow") {
                     assert!(output.contains("texelFetch"));
                     assert!(output.contains("uintBitsToFloat"));
                 }
