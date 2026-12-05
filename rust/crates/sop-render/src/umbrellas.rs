@@ -152,29 +152,31 @@ impl Renderer {
                 mapped_at_creation: false,
             })
         });
+        let storage_layout = [wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(80),
+            },
+            count: None,
+        }];
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Source umbrella matrix/linear palette"),
-                entries: if vertex_instances{&[]}else{&[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(80),
-                    },
-                    count: None,
-                }]},
+                entries: if vertex_instances{&[]}else{&storage_layout},
             });
         let binds = std::array::from_fn(|i| {
+            let storage_entries = [wgpu::BindGroupEntry {
+                binding: 0,
+                resource: instances[i].as_entire_binding(),
+            }];
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Source umbrella current/candidate"),
                 layout: &layout,
-                entries: if vertex_instances{&[]}else{&[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: instances[i].as_entire_binding(),
-                }]},
+                entries: if vertex_instances{&[]}else{&storage_entries},
             })
         });
         let empty = self
