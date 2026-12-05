@@ -178,6 +178,7 @@ impl Work {
                 for admitted in &old.landmarks.replacements{ensure!(tile.world.landmarks.replacements.iter().any(|new|new.digest==admitted.digest&&Arc::ptr_eq(&new.model,&admitted.model)),"Source landmark candidate lost admitted model/ownership; retaining old World");}
             }
             ensure!(tile.cpu_budget_bytes<=self.permit.bytes(),"Source candidate exceeds its actual worker reservation");
+            {let old=self.key.world.upgrade().context("sign old Source World retired")?;ensure!(old.traffic_signs.get().is_none()||tile.world.traffic_signs.get().is_some(),"Source sign candidate lost admitted family; retaining old World");}
             ensure!(tile.world.source_ground,"requested actual Source ground candidate refused; retaining old World");
             ensure!(!self.key.capture||matches!(&tile.physics,Ok(Some(_))),"captured Source candidate lost actual IR; retaining old World");
             ensure!(!self.key.passage_admitted||tile.world.passages.prepared.is_some(),"actual neighboring passage candidate refused; retaining coherent old World");
@@ -712,6 +713,7 @@ impl Streaming {
                 let country=if source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),old.tile,work.cancel.clone(),crate::assets::dynamic_country::Credit::Worker(&work.permit))?)}else{None};
                 let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,old.tile).await?}else{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,old.tile).await?};
                 if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}
+                if let Some(context)=&sources&&context.traffic_sign_source().is_some(){let check=||work.cancel.load(Ordering::Acquire);if let Some(scope)=&country{bytes.fetch_traffic_signs(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&crate::native_physics_io::Capped(&source),&index,context,Default::default(),&check).await?;}}
                 // The replacement page keeps the Source relief/sky view of the page it replaces.
                 bytes=bytes.with_ground_relief_request(ground_relief_request);
                 if let Some(scope)=&country{bytes.fetch_ground_relief(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index).await;}else{bytes.fetch_ground_relief(&crate::native_physics_io::Capped(&source),&index).await;}

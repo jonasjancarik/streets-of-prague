@@ -237,6 +237,7 @@ impl TileSources {
     pub(crate) fn manifest_digest(&self)->[u8;32]{self.manifest_digest}
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            +self.road_signs.as_ref().map_or(0,|s|s.retained_bytes()+2*std::mem::size_of::<usize>())
             +self.paint_turns.as_ref().map_or(0,|rows|rows.capacity()*std::mem::size_of::<crate::sign_placement::raw::JunctionTurns>()+rows.iter().map(|r|r.key.capacity()*2+r.rows.capacity()*std::mem::size_of::<crate::sign_placement::raw::Turn>()+r.rows.iter().map(|t|t.text.capacity()*2).sum::<usize>()).sum::<usize>())
             +memorial::source_bytes(!self.hus.is_empty())
             +self.shelters.retained_bytes()

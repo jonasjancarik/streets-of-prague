@@ -68,6 +68,7 @@ mod signal_head_wiring;
 pub mod signal_heads;
 pub mod simple_people;
 pub mod stop_signs;
+pub mod road_signs;
 pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_service;
@@ -247,6 +248,7 @@ pub struct Renderer {
     simple_people: Option<simple_people::ReadySimplePeople>,
     ground_bags: Option<ground_bags::ReadyGroundBags>,
     stop_signs: Option<stop_signs::ReadyStopSigns>,
+    road_signs:Option<road_signs::Ready>,
     metro_markers: Option<metro_markers::ReadyMetroMarkers>,
     metro_ride: Option<metro_ride::ReadyMetroRide>,
     tram_service: Option<tram_service::ReadyTrams>,
@@ -475,7 +477,7 @@ impl Renderer {
             city_cycles: None,
             simple_people: None,
             ground_bags: None,
-            stop_signs: None,
+            stop_signs: None,road_signs:None,
             metro_markers: None,
             metro_ride: None,
             tram_service: None,

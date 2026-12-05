@@ -946,6 +946,7 @@ impl Sound {
             .submit_tree(input, listener, || clock.clock_frames(), || uniform(random))
     }
     pub fn lamp_crash(&mut self,input:crash::LampInput,listener:CrashListener)->CrashSubmission{let clock=&self.mix;let random=&mut self.random;self.crashes.submit_lamp(input,listener,||clock.clock_frames(),||uniform(random))}
+    pub fn sign_crash(&mut self,input:crash::SignInput,listener:CrashListener)->CrashSubmission{let clock=&self.mix;let random=&mut self.random;self.crashes.submit_sign(input,listener,||clock.clock_frames(),||uniform(random))}
     pub fn pole_crash(&mut self,input:crash::PoleInput,listener:CrashListener)->CrashSubmission{let clock=&self.mix;let random=&mut self.random;self.crashes.submit_pole(input,listener,||clock.clock_frames(),||uniform(random))}
     pub fn shelter_crash(&mut self,input:crash::ShelterInput,listener:CrashListener)->CrashSubmission{let clock=&self.mix;let random=&mut self.random;self.crashes.submit_shelter(input,listener,||clock.clock_frames(),||uniform(random))}
     pub fn board_crash(&mut self,input:crash::BoardInput,listener:CrashListener)->CrashSubmission {

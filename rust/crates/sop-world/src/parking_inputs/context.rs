@@ -205,6 +205,7 @@ pub struct Home {
     source_digest: [u8; 32],
     tree_revision: u64,
     shelter_revision: Option<u64>,
+    sign_revision:u64,
     bytes: usize,
 }
 impl Home {
@@ -244,6 +245,7 @@ impl Home {
             source_digest: page.source_digest,
             tree_revision: page.tree_revision,
             shelter_revision: page.world.shelters.as_ref().map(|s| s.revision()),
+            sign_revision:page.world.traffic_sign_revision(),
             bytes,
         })
     }
@@ -263,6 +265,7 @@ impl Home {
     pub fn current(&self) -> bool {
         self.page().current()
             && self.shelter_revision == self.world.shelters.as_ref().map(|s| s.revision())
+            && self.sign_revision==self.world.traffic_sign_revision()
     }
     pub fn matches(&self, index: &Arc<MapIndex>, ticket: Ticket, prepared: &PreparedTile) -> bool {
         self.current()
@@ -287,6 +290,7 @@ pub struct Stamp {
     receipt: std::sync::Weak<super::Snapshot>,
     tree_revision: u64,
     shelter_revision: Option<u64>,
+    sign_revision:u64,
 }
 impl Home {
     pub fn stamp(&self) -> Result<Stamp> {
@@ -298,6 +302,7 @@ impl Home {
             receipt: Arc::downgrade(&self.receipt.0),
             tree_revision: self.tree_revision,
             shelter_revision: self.shelter_revision,
+            sign_revision:self.sign_revision,
         })
     }
 }
@@ -328,5 +333,6 @@ impl Stamp {
                 .as_ref()
                 .is_some_and(|s| s.revision() == self.tree_revision)
             && prepared.world.shelters.as_ref().map(|s| s.revision()) == self.shelter_revision
+            && prepared.world.traffic_sign_revision()==self.sign_revision
     }
 }

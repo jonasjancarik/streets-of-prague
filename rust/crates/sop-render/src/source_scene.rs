@@ -118,6 +118,7 @@ pub struct SourceFramePacket {
     /// Source wet-street mirror (mirror.ts renderMirror) for this camera/extent.
     mirror:Option<crate::source_mirror::MirrorFrame>,
     charles_arches:bool,
+    standing_signs:bool,
     charles_statues:(u64,bool),
     charles_stone:Option<crate::charles_stone::Input>,
     /// Source river model mirror (mirror.ts renderRiverMirror) for this frame.
@@ -147,6 +148,7 @@ pub(crate) struct AtmosphericFrame {
     pub view: AtmosphereView,
 }
 impl SourceFramePacket {
+    pub fn with_standing_signs(mut self,enabled:bool)->Self{self.standing_signs=enabled;self}
     pub fn with_charles_stone(mut self,street:bool)->Result<Self>{let cut=self.native_windows.as_ref().context("Charles actual Source cut frame")?.source_cut();self.charles_stone=Some(crate::charles_stone::Input{street,cut});Ok(self)}
     pub fn with_charles_statues(mut self,mask:u64,detail:bool)->Self{self.charles_statues=(mask,detail);self}
     pub fn with_charles_arches(mut self,visible:bool)->Self{self.charles_arches=visible;self}
@@ -199,7 +201,7 @@ impl SourceFramePacket {
             native_setts:false,land_use:None,mapped_fences:None,street_vegetation:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,sun_shadows:None,
             post:None,
             mirror:None,
-            charles_arches:false,
+            charles_arches:false,standing_signs:false,
             charles_statues:(0,false),
             charles_stone:None,
             river_mirror:None,
@@ -1416,6 +1418,7 @@ impl Renderer {
         self.check_ferry_service_source()?;
         if let Some(air)=&self.police_air{air.check(self)?;}
         if packet.charles_arches{self.charles_arches.as_ref().context("Charles frame requires ready asset")?.check(self)?;}
+        if packet.standing_signs{self.road_signs.as_ref().context("Source sign packet needs actual family")?.check(self)?;}
         if packet.charles_stone.is_some(){self.charles_stone.as_ref().context("Charles stone source owner")?.check(self)?;}
         if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statue frame requires ready current owner")?.check(self)?;packet.native_windows.as_ref().context("statue actual furniture cut frame")?.check(&camera,&packet.lighting)?;}
         self.check_river_boats_source()?;
@@ -2035,6 +2038,7 @@ impl Renderer {
                         stats.triangles += u64::from(chunk.count) / 3;
                 }
                 if packet.charles_statues.0!=0{self.charles_statues.as_ref().unwrap().draw(&mut pass,crate::charles_statues::Pass{camera:&self.bind,atmosphere:&self.shared_atmosphere.as_ref().unwrap().bind,matrix:camera.view_projection,samples:source.samples,mask:packet.charles_statues.0,detail:packet.charles_statues.1},&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+                if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,source.samples,false,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.charles_arches{self.charles_arches.as_ref().unwrap().draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,camera.view_projection,source.samples,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{camera:camera.view_projection,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some())},&mut stats);}
@@ -2577,6 +2581,7 @@ impl Renderer {
   pass.set_bind_group(0,&maps.camera_bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&shared.shadow_bind,&[]);
   for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,&mut d);}
   if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statues sun owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,packet.charles_statues.0,packet.charles_statues.1,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&maps.camera_bind,&shared.shadow_bind,1,true,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if packet.charles_arches{self.charles_arches.as_ref().context("Charles sun caster owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(trees)=&self.standing_trees{trees.draw_sun_shadow(&mut pass,&mut d);}

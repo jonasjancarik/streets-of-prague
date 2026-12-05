@@ -212,6 +212,7 @@ impl Scene {
         for p in &self.props{if let PropSource::Bench(w)=&p.source{let b=w.upgrade().ok_or(Error::ForeignSource)?;if !b.owns_map(&self.map)||p.row!=Some(b.row())||p.digest!=b.source_digest(){return Err(Error::ForeignSource);}}}
         for p in &self.props {if let PropSource::Board(w)=&p.source {let b=w.upgrade().ok_or(Error::ForeignSource)?;if !b.owns_map(&self.map)||b.key().ticket.tile!=p.home||b.key().digest!=p.digest{return Err(Error::ForeignSource);}}}
         for p in &self.props{if let PropSource::Lamp(w,_)=&p.source{let lamp=w.upgrade().ok_or(Error::ForeignSource)?;if !lamp.owns_map(&self.map)||p.row.is_some()||p.home!=lamp.key().ticket.tile||p.digest!=lamp.world_digest(){return Err(Error::ForeignSource);}}}
+        for p in &self.props{if let PropSource::Sign(w,_)=&p.source{let sign=w.upgrade().ok_or(Error::ForeignSource)?;if !sign.owns_map(&self.map)||p.row.is_some()||p.home!=sign.key().ticket.tile||p.digest!=sign.world_digest(){return Err(Error::ForeignSource);}}}
         for p in &self.props{if let PropSource::Pole(w,_)=&p.source{let pole=w.upgrade().ok_or(Error::ForeignSource)?;if !pole.owns_map(&self.map)||p.row.is_some()||p.home!=pole.key().ticket.tile||p.digest!=pole.key().source_digest{return Err(Error::ForeignSource);}}}
         if let Some(bank) = &self.doorsteps {
             for s in bank.slots.iter().flatten() {

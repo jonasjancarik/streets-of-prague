@@ -13,6 +13,9 @@ use std::{
     mem::size_of,
     sync::{Arc, Mutex, Weak},
 };
+pub mod inputs;
+pub mod occupancy;
+pub mod post;
 pub mod walls;
 pub const PREPARATION_BYTES: usize = 128 * 1024 * 1024;
 pub struct Source {
@@ -60,6 +63,7 @@ pub struct Prepared {
     pub source_digest: [u8; 32],
     pub metadata_digest: [u8; 32],
     parts: geometry::LiveParts,
+    pub occupancy: occupancy::Occupancy,
     direction_ids: Vec<u32>,
     pub counts: Counts,
 }
@@ -68,15 +72,32 @@ struct Environment<'a> {
     outlines: Vec<&'a Polygon>,
 }
 impl<'a> Environment<'a> {
-    fn new(world: &'a World, sources: &'a crate::tile_sources::TileSources) -> Result<Self> {
+    fn new(
+        world: &'a World,
+        sources: &'a crate::tile_sources::TileSources,
+        available: usize,
+    ) -> Result<Self> {
         ensure!(
             world.source_ground && world.tiles.len() == 1 && sources.known(),
             "road-sign actual Source ground/effective geometry"
         );
         let t = &world.tiles[0].metadata;
         let ipr = t.ipr.is_some() && t.source_solid_present;
+        let count = t
+            .buildings
+            .iter()
+            .filter(|b| b.minh < 3. && (!ipr || b.no_ipr))
+            .count()
+            + if ipr { t.solid.len() } else { 0 }
+            + sources
+                .wire_solids(crate::streaming::TileId(t.i, t.j))?
+                .count();
+        ensure!(
+            count <= 4096 && count * size_of::<&Polygon>() + size_of::<Self>() <= available,
+            "sign actual complete outline references before allocation"
+        );
         let mut outlines = Vec::new();
-        outlines.try_reserve_exact(t.buildings.len() + t.solid.len() + 4096)?;
+        outlines.try_reserve_exact(count)?;
         outlines.extend(
             t.buildings
                 .iter()
@@ -218,7 +239,10 @@ impl Source {
             + expected.retained_bytes()?
             + asset.retained_bytes_bound()
             + 2 * size_of::<usize>()
-            + catalogue.snapshot().catalogue().retained_bytes()
+            + parking::CatalogueOwner::retained_capacity_bytes(
+                art.names().len(),
+                art.names().iter().map(|s| s.len()).sum::<usize>(),
+            )
             + art.retained_bytes();
         ensure!(
             retained + turn_bytes <= available,
@@ -333,6 +357,7 @@ impl Source {
         let candidate =
             parking::prepare_tile(&catalogue.snapshot(), &inputs.snapshot(), flags, limits)
                 .map_err(|e| anyhow::anyhow!("sign Source parking: {e:?}"))?;
+        let mapping = self.art.mapping(candidate.catalogue(), available)?;
         ensure!(!cancel(), "sign Source input cancelled before commit");
         let committed = catalogue
             .commit(&inputs, candidate)
@@ -348,12 +373,19 @@ impl Source {
                 (self.0)()
             }
         }
-        let mut environment = Environment::new(world, sources)?;
+        let mut environment = Environment::new(world, sources, available)?;
+        let environment_bytes =
+            environment.outlines.capacity() * size_of::<&Polygon>() + size_of::<Environment<'_>>();
         let packet = geometry::prepare_packet(
             &committed,
             &mut environment,
             geometry::GeometryLimits {
-                shared: limits.shared,
+                shared: sign::Limits {
+                    bytes: available
+                        .checked_sub(environment_bytes)
+                        .ok_or_else(|| anyhow::anyhow!("sign outline/geometry overlap"))?,
+                    ..limits.shared
+                },
                 ..Default::default()
             },
             &Cancel(cancel),
@@ -363,15 +395,13 @@ impl Source {
             .data()
             .validate_native_data()
             .map_err(|e| anyhow::anyhow!("sign actual numeric admission: {e:?}"))?;
-        let phase_bytes = packet.data().charged_bytes();
+        let mut phase_bytes = packet.data().charged_bytes() + environment_bytes;
+        drop(environment);
         let work = packet.data().work();
         ensure!(
             walls.belongs(world, parking.json_sha256()),
             "sign original wall source belongs to current tile"
         );
-        let mapping = self
-            .art
-            .mapping(committed.catalogue().catalogue(), available)?;
         let mut parts = packet.into_live_parts();
         parts.remap_traffic_uv(&self.art, &mapping)?;
         let (mounted, mount_work) =
@@ -385,9 +415,29 @@ impl Source {
             .flatten()
             .map(|m| m.position().len())
             .sum();
+        phase_bytes = phase_bytes.max(
+            parts
+                .retained_bytes()
+                .checked_add(mapping.capacity() * 4)
+                .and_then(|n| n.checked_add(direction_ids.capacity() * 4))
+                .and_then(|n| {
+                    n.checked_add(
+                        occupancy::Occupancy::preparation_bytes(world, &parts.worker).ok()?,
+                    )
+                })
+                .ok_or_else(|| anyhow::anyhow!("sign complete solid preparation invoice"))?,
+        );
+        let occupancy = occupancy::Occupancy::prepare(
+            world,
+            &parts.worker,
+            available
+                .checked_sub(parts.retained_bytes())
+                .ok_or_else(|| anyhow::anyhow!("sign occupancy remaining phase"))?,
+        )?;
         let bytes = size_of::<Prepared>()
             + 2 * size_of::<usize>()
             + parts.retained_bytes()
+            + occupancy.retained_bytes()
             + direction_ids.capacity() * 4;
         ensure!(
             bytes + mapping.capacity() * 4 <= available && !cancel(),
@@ -418,12 +468,16 @@ impl Source {
             source_digest: self.digest,
             metadata_digest: parking.json_sha256(),
             parts,
+            occupancy,
             direction_ids,
             counts,
         }))
     }
 }
 impl Prepared {
+    pub fn world(&self) -> Option<Arc<World>> {
+        self.world.upgrade()
+    }
     pub fn owns_world(&self, world: &Arc<World>) -> bool {
         self.world.strong_count() > 0
             && self.world.ptr_eq(&Arc::downgrade(world))
@@ -449,3 +503,6 @@ impl Prepared {
         self.counts.bytes
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -253,7 +253,7 @@ fn lot_slots(
                 }
             }
             crossings.sort_unstable_by(f64::total_cmp);
-            for pair in crossings.chunks_exact(2) {
+            for pair in crossings.as_chunks::<2>().0 {
                 let (v0, v1) = (pair[0], pair[1]);
                 if v1 - v0 < 1.2 {
                     continue;

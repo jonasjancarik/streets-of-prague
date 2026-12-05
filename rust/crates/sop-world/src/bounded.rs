@@ -69,6 +69,9 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub traffic_signs:std::sync::OnceLock<Arc<crate::traffic_signs::Prepared>>,
+    pub traffic_signs_requested:bool,
+    pub traffic_signs_error:std::sync::OnceLock<String>,
     source_metadata_digest:[u8;32],
     source_ipr_digest:Option<[u8;32]>,
     pub sheds:crate::sheds::Stats,
@@ -394,6 +397,7 @@ impl World {
         let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let mut world = Self {
+            traffic_signs:Default::default(),traffic_signs_requested:false,traffic_signs_error:Default::default(),
             source_metadata_digest:surfaces.source_metadata_digest,
             source_ipr_digest:surfaces.ipr_source.as_ref().map(|b|crate::asset_hash::sha256(b)),
             sheds:Default::default(),
@@ -1420,7 +1424,7 @@ impl World {
     }
     pub fn standing_tree_blocked(&self,x:f64,y:f64,level:i32)->bool{level==0&&self.standing.as_ref().is_some_and(|s|s.occupancy.blocked(x,y))}
     pub fn blocked(&self,x:f64,y:f64)->bool{self.blocked_with_base(x,y,None)}
-    pub fn blocked_with_base(&self,x:f64,y:f64,base:Option<bool>)->bool{base.unwrap_or_else(||self.base_blocked(x,y))||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
+    pub fn blocked_with_base(&self,x:f64,y:f64,base:Option<bool>)->bool{base.unwrap_or_else(||self.base_blocked(x,y))||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
     fn base_blocked(&self, x: f64, y: f64) -> bool {
         let margin = if self.perimeter { 0.5 } else { 0. };
         if !x.is_finite()
@@ -1436,6 +1440,8 @@ impl World {
         let row = ((y - self.bounds[1]) * 2.) as usize;
         row >= self.height || col >= self.width || self.cells[row * self.width + col] != 0
     }
+    pub(crate) fn sign_base_grid(&self)->(&[u8],usize,usize){(&self.cells,self.width,self.height)}
+    pub fn traffic_sign_revision(&self)->u64{self.traffic_signs.get().map_or(0,|s|s.occupancy.revision())}
     pub(crate) fn source_metadata_digest(&self)->[u8;32]{self.source_metadata_digest}
     pub(crate) fn source_ipr_digest(&self)->Option<[u8;32]>{self.source_ipr_digest}
     /// Borrow the existing accepted Native base raster, before the separately
@@ -1445,8 +1451,9 @@ impl World {
     /// lattice used by the actual f64 ground producer. This does not certify
     /// playable support outside a current tile/collider footprint.
     pub(crate) fn parking_source_height(&self,x:f64,y:f64)->f64{self.capture_height(x,y)}
+    pub fn parking_pristine_base_blocked(&self,x:f64,y:f64)->bool{self.base_blocked(x,y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.pristine_blocked(x,y))}
     pub(crate) fn parking_base_blocked(&self, x: f64, y: f64) -> bool {
-        self.base_blocked(x, y)
+        self.base_blocked(x, y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))
     }
     pub(crate) fn landmark_base_grid(&self) -> &[u8] { &self.cells }
     pub fn landmark_base_grid_digest(&self)->[u8;32]{self.base_grid_digest}
@@ -1670,7 +1677,7 @@ impl World {
                 255
             };
         }
-        if self.standing_tree_blocked(x,y,level){return 255;}
+        if self.standing_tree_blocked(x,y,level)||(level==0&&self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))){return 255;}
         let cell = if base.unwrap_or_else(||self.base_blocked(x,y)) { 255 } else { 0 };
         let cell=self.shelters.as_ref().map_or(cell,|s|s.overlay_cell(cell,x,y,level));
         if level == 0 && cell == 0 {
@@ -1699,6 +1706,8 @@ impl World {
         crate::streaming::checked_bytes([
             self.built_up.capacity()*std::mem::size_of::<crate::built_up::Receipt>(),
             self.landmarks.retained_bytes(),
+            self.traffic_signs.get().map_or(0,|s|s.retained_bytes()),
+            self.traffic_signs_error.get().map_or(0,String::capacity),
             self.shelters.as_deref().map_or(0,crate::stop_shelters::Prepared::retained_bytes),
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
             self.mesh.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>(),
