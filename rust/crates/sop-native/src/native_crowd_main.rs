@@ -18,6 +18,7 @@ pub(super) struct State {
     pub wait: Option<&'static str>,
     pub cold: Option<Box<Cold>>,
     support: Option<support::SupportPins>,
+    parking_epoch:Option<u32>,
 }
 pub(super) struct Cold {
     epoch: u32,
@@ -36,18 +37,23 @@ pub(super) struct Cold {
 }
 impl Drop for State { fn drop(&mut self) { if let Some(p) = &self.pending { p.cancel.store(true, Ordering::Release); } } }
 impl State {
+    pub(super) fn begin_parking_support(&mut self,stream:&Streaming,epoch:u32)->Result<()>{
+        if self.support.as_ref().is_some_and(|s|s.matches(epoch,stream.index())){self.parking_epoch=Some(epoch);return Ok(());}
+        let mut pins=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;
+        pins.capture_cohort(&stream.cache)?;self.support=Some(pins);self.parking_epoch=Some(epoch);Ok(())
+    }
     pub(super) fn constructing(&self) -> bool { self.cold.as_ref().is_some_and(|c| !c.crowd.source_constructors_complete()) }
     pub(super) fn sync_support(&mut self, stream: &Streaming, epoch: u32,
         candidate: Option<u32>, region: Option<[[f64; 2]; 2]>) -> Result<&[sop_world::streaming::Ticket]> {
         let constructing = self.constructing();
         let Some(pins) = &mut self.support else { return Ok(&[]); };
-        let expected = self.cold.as_ref().map(|c| c.epoch).or(candidate)
+        let expected = self.cold.as_ref().map(|c| c.epoch).or(self.parking_epoch).or(candidate)
             .or_else(|| pins.published().then_some(epoch));
         anyhow::ensure!(expected.is_some_and(|e| pins.matches(e, stream.index())),
             "Source bootstrap support scene/map lifetime");
         // Constructor membership stays fixed if Graph credit suspends it.
         // Its missing queries are solid; initial scatter requests real support.
-        if constructing {
+        if constructing || self.parking_epoch.is_some() && self.cold.is_none() {
             if let Some(replacement)=stream.crowd_constructor_replacement(){pins.follow_published(&stream.cache,replacement)?;}
             pins.capture(&stream.cache,&stream.coverage,None)?;
             return Ok(pins.tickets());
@@ -60,13 +66,14 @@ impl State {
     }
     pub(super) fn publish_support(&mut self, epoch: u32) -> Result<()> {
         if let Some(pins) = &mut self.support { pins.publish(epoch)?; }
+        self.parking_epoch=None;
         Ok(())
     }
     pub(super) fn complete_support(&mut self, epoch: u32) {
         if self.support.as_ref().is_some_and(|s| s.completed(epoch)) { self.support = None; }
     }
     pub(super) fn cancel_unpublished(&mut self) {
-        self.cold = None;
+        self.cold = None;self.parking_epoch=None;
         if self.support.as_ref().is_some_and(|s| !s.published()) { self.support = None; }
     }
 }
@@ -80,6 +87,7 @@ impl App {
         sop_core::crowd::population::Settings::new(self.options.crowd_factor,self.options.crowd_room.or(Some(self.options.crowd_factor))).expect("validated Source crowd settings")
     }
     pub(super) fn fresh_city_ids(&self, budget: &sop_core::network::GraphBudget) -> Result<sop_core::city_identity::CityIds> {
+        if self.parking_requested(){return self.parking.primary_ids().cloned().context("parking actual census namespace not prepared");}
         Ok(sop_core::city_identity::CityIds::new_with_crowd_pool(budget, 1024,
             if self.options.crowd && self.options.stream && !self.options.foundation { self.source_crowd_settings().capacity() } else { 0 })?)
     }
@@ -176,8 +184,8 @@ impl App {
             if count == 0 {anyhow::ensure!(!stream.index().is_source_anywhere(),"Source anywhere completed cohort has no walkable edges");return Ok(false);}
             // Source constructs synchronously against this accepted cohort.
             // Missing neighbors are solid, not new asynchronous tile requests.
-            let mut support=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;
-            support.capture_cohort(&stream.cache)?;
+            let mut support=if self.source_crowd.parking_epoch==Some(epoch){self.source_crowd.support.take().context("parking constructor support owner absent")?}else{support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?};
+            if self.source_crowd.parking_epoch!=Some(epoch){support.capture_cohort(&stream.cache)?;}
             let ids = self.fresh_city_ids(stream.navigation.drive.budget())?;
             let mut random = self.random;
             let before = random.draws();
@@ -212,7 +220,7 @@ impl App {
             &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
         // Initial scatter starts a different, strict support lifetime. Never
         // clear it on later calls through the already-complete constructor.
-        if ready && was_constructing { pins.clear(); }
+        if ready && was_constructing && self.source_crowd.parking_epoch.is_none() { pins.clear(); }
         self.source_crowd.wait = (!ready).then_some("Source Crowd constructor support preparing");
         Ok(ready)
     }
@@ -335,16 +343,19 @@ impl App {
                 let memory=stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<Fresh>()+2*std::mem::size_of::<usize>())?;
                 let mut game=Game::default();game.view=self.game.view;
                 let stock=self.startup_stock.as_mut().context("Source startup selection absent")?;
+                let mut traffic=native_traffic::NativeTraffic::new(&stream.navigation.drive,cold.ids.clone(),Default::default())?;
+                let contacts=native_motion_bridge::cycles::NativeCycleContacts::new(stream.navigation.drive.budget())?;
+                let mut people=native_person_contacts::NativePersonContacts::new_population(Default::default(),cold.crowd.capacity(),stream.navigation.drive.budget())?;
+                let mut motion=(native_motion::NativeMotion::with_storage(Default::default(),native_motion::MotionStorage::cache(&stream.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?).map_err(|e|anyhow::anyhow!("Motion: {e:?}"))?,native_motion_bridge::NativeMotionBridge::new(stream.navigation.drive.budget()).map_err(|e|anyhow::anyhow!("Bridge: {e:?}"))?);
+                self.parking.bind_queries(stream,cold.epoch,&mut traffic,&mut people)?;
+                // Every added query/active-owner credit exists before the
+                // genuine Hatch and Bike advance this private Source cursor.
                 let player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch),target),&mut game,&world,&mut cold.random)?;
                 let foot=stock.foot().context("Source foot absent")?;game.walker.x=foot[0];game.walker.y=foot[1];game.walker.h=stock.heading().context("Source heading absent")?;game.refresh_support(&world);
-                // The genuine default Hatch constructor belongs here before Bike;
-                // its existing stock factory is intentionally unchanged by Crowd.
                 let starter=native_startup_stock_main::prepare_starter(stock,&stream.navigation,&cold.ids,&world,&mut cold.random)?;
-                let mut motion=None;native_startup_stock_main::attach_starter(&mut motion,starter,&world,stream.navigation.drive.budget(), native_motion::MotionStorage::cache(&stream.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
-                let traffic=native_traffic::NativeTraffic::new(&stream.navigation.drive,cold.ids.clone(),Default::default())?;
-                let contacts=native_motion_bridge::cycles::NativeCycleContacts::new(stream.navigation.drive.budget())?;
-                let people=native_person_contacts::NativePersonContacts::new_population(Default::default(),cold.crowd.capacity(),stream.navigation.drive.budget())?;
-                cold.fresh=Some(Box::new(Fresh{game,player,traffic,motion:motion.unwrap(),contacts,people,_memory:memory}));
+                if let Some(bike)=starter{motion.0.insert_startup_bike(bike,&world).map_err(|r|anyhow::anyhow!("Source startup Bike admission: {:?}",r.error))?;}
+                self.parking.omit_startup_overlap(cold.epoch,&player,&game)?;
+                cold.fresh=Some(Box::new(Fresh{game,player,traffic,motion,contacts,people,_memory:memory}));
             }
             let f=cold.fresh.as_mut().unwrap();let size=window.inner_size();
             let radius=self.overhead_zoom.offscreen_radius(camera.fov,f64::from(size.width.max(1))/f64::from(size.height.max(1)))?;
@@ -364,6 +375,7 @@ impl App {
                 self.game=f.game;self.player_vehicle=f.player;self.city_ids=Some(cold.ids);self.city_traffic=Some(f.traffic);self.city_motion=Some(f.motion);
                 self.city_crowd=Some(cold.crowd);self.cycle_contacts=Some(f.contacts);self.person_contacts=Some(f.people);self.random=cold.random;self.progress=cold.progress;
                 self.tram_service.publish_candidate(cold.trams);self.poses=Some(poses);self.startup_stock.as_mut().unwrap().commit();self.cold_startup=None;self.source_crowd.wait=None;
+                self.parking.publish(self.scene_epoch,self.city_ids.as_ref().unwrap())?;self.street_lamps.parking_live_epoch(self.scene_epoch);
                 self.source_crowd.publish_support(self.scene_epoch)?;Ok(())
             },
             Err(e) if credit_wait(&e)=>{self.source_crowd.cold=Some(cold);self.source_crowd.wait=Some("actual Source initial scene Graph credit");Ok(())},

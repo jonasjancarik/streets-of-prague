@@ -121,6 +121,15 @@ impl Snapshot {
             + radius * glam::DVec3::from_array(self.angular_velocity).length()));
         Ok(aabb)
     }
+    /// Same primitive/skin/swept bounds used by the sole-step query bank.
+    /// A dormant logical car needs a body whenever this actual query can touch it.
+    pub fn car_query_relevant(&self,car:&sop_core::driving::Car,height:Option<f64>)->Result<bool,Error>{
+        let bounds=self.query_aabb(0.05)?;let radius=super::driver::contact_radius(car);
+        if !radius.is_finite(){return Err(Error::Invalid);}
+        let Some(height)=height else{return Ok(true);};if !height.is_finite(){return Err(Error::Invalid);}
+        let centre=Vector::new(car.x,height,-car.y);let closest=centre.clamp(bounds.mins,bounds.maxs);
+        Ok((centre-closest).length_squared()<=radius*radius)
+    }
     fn validate(&self) -> Result<(), Error> {
         if self.key == Key::Car(None) {
             return Err(Error::ForeignSource);
@@ -312,6 +321,7 @@ impl Inputs {
                     if ids.parked_pool().is_none_or(|pool| !pool.contains(id)) { return Err(Error::ForeignSource); }
                     parked += 1;
                 }
+                if !primary && !matches!(s.key,Key::Car(_)) && ids.crowd_pool().is_none_or(|pool|!pool.contains(id)){return Err(Error::ForeignSource);}
                 primary
             } else { false };
             let primary = self.primary + usize::from(is_primary);

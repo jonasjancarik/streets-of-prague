@@ -53,6 +53,8 @@ fn cell(p: [f64; 2]) -> i64 {
     ((p[0] / 100.).floor() as i64 + 2048) * 4096 + (p[1] / 100.).floor() as i64 + 2048
 }
 impl State {
+    pub const fn preparation_bytes()->usize{size_of::<Self>()+CAP*(size_of::<Lamp>()+size_of::<(i64,u32)>())+64*size_of::<Weak<World>>()}
+    pub fn allocated(&self)->bool{self.lamps.capacity()!=0}
     pub fn new() -> Result<Self> {
         let mut lamps = Vec::new();
         lamps.try_reserve_exact(CAP)?;

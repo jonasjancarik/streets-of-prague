@@ -27,6 +27,7 @@ pub struct Parked {
     pub car: Car,
     pub paint: &'static str,
     pub ground: f64,
+    pub pose:Option<sop_core::presentation::Transform>,
     /// Actual Source onPavement edge/station, for the later natural driver.
     pub pavement: Option<(Arc<DriveEdge>, f64)>,
 }
@@ -167,6 +168,7 @@ fn construct(slot: Slot, kind: Option<Kind>, random: &mut dyn FnMut() -> f64) ->
         car,
         paint,
         ground: f64::NAN,
+        pose:None,
         pavement: None,
     })
 }
@@ -309,6 +311,7 @@ fn place(
         }
     }
     parked.ground = middle;
+    parked.pose=Some(accepted_pose(&parked.car,middle,env)?);
     cars.push(parked)?;
     Ok(true)
 }
@@ -566,4 +569,22 @@ pub fn prepare(frame: Frame<'_, impl Environment>, available: usize) -> Result<P
         "parking actual retained constructor invoice"
     );
     Ok(output)
+}
+
+// The logical picture uses the SAME canonical four-height/YZX extractor once.
+// This private, non-escaping ground exposes only genuinely sampled points; it
+// is not playable support and is never passed to Scene/Walker/body admission.
+fn accepted_pose(car:&Car,middle:f64,env:&mut impl Environment)->Result<sop_core::presentation::Transform>{
+    let d=car.dimensions();let(fx,fy)=(car.h.cos(),car.h.sin());let l=d.length/2.;let w=d.width/2.;
+    let points=[[car.x,car.y],[car.x+fx*l,car.y+fy*l],[car.x-fx*l,car.y-fy*l],[car.x-fy*w,car.y+fx*w],[car.x+fy*w,car.y-fx*w]];
+    let values=[middle,env.height(points[1])?,env.height(points[2])?,env.height(points[3])?,env.height(points[4])?];
+    ensure!(values.into_iter().all(f64::is_finite),"parking accepted picture terrain");
+    struct Samples{points:[[f64;2];5],values:[f64;5]}
+    impl sop_core::play::Ground for Samples{
+        fn ready(&self,x:f64,y:f64)->bool{self.points.contains(&[x,y])}
+        fn height(&self,x:f64,y:f64)->f64{self.points.iter().position(|p|*p==[x,y]).map_or(f64::NAN,|i|self.values[i])}
+        fn solid(&self,_:f64,_:f64)->bool{false}
+    }
+    let mut support=sop_core::support::Support::default();support.level=Some(0);support.height=Some(middle);
+    sop_core::presentation::car_transform(car,&support,&Samples{points,values}).map_err(|e|anyhow::anyhow!("parking canonical accepted picture: {e:?}"))
 }

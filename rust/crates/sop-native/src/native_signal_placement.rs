@@ -89,6 +89,7 @@ pub struct State {
     status: Status,
     edge_cap: usize,
     head_cap: usize,
+    _memory:sop_core::network::GraphMemory,
 }
 fn work(work: &mut usize, n: usize) -> Result<()> {
     *work = work
@@ -116,6 +117,8 @@ impl State {
             head_cap <= MAX_HEADS && edge_cap <= MAX_EDGES,
             "signal placement counts"
         );
+        let bytes=size_of::<Self>()+head_cap*2*size_of::<Head>()+edge_cap*(size_of::<Arc<DriveEdge>>()+128)+MAX_DRAW*(size_of::<Near>()+size_of::<Placed>())+64;
+        let memory=graph.budget().reserve_memory(bytes)?;
         let mut heads = Vec::new();
         heads.try_reserve_exact(head_cap)?;
         let mut staging = Vec::new();
@@ -140,6 +143,7 @@ impl State {
             status: Status::default(),
             edge_cap,
             head_cap,
+            _memory:memory,
         };
         ensure!(
             state.retained_bytes() <= MAX_BYTES,
@@ -322,6 +326,11 @@ impl State {
     /// Actual current Source pole locations, before camera/instance selection.
     /// A road-adjustment still awaiting its genuine World cannot be treated
     /// as an absent post by cold parked-car placement.
+    pub(crate) fn prepare_parking_region(&mut self,ground:&impl Ground,bounds:[f64;4])->Result<bool>{
+        let mut effort=0;let mut ready=true;
+        for h in &mut self.heads{if h.point[0]>=bounds[0]&&h.point[0]<=bounds[2]&&h.point[1]>=bounds[1]&&h.point[1]<=bounds[3]{ready&=resolve_road(h,ground,&mut effort)?;}}
+        Ok(ready)
+    }
     pub(crate) fn parking_recipe_count_bound(&self)->usize{self.heads.len()}
     pub(crate) fn parking_recipe_owns(&self,index:&Arc<MapIndex>)->bool{self.source.owns(index)}
     pub(crate) fn parking_posts(&self,bounds:[f64;4],mut visit:impl FnMut([f64;2]))->Result<()>{
@@ -380,33 +389,7 @@ impl State {
                     if h.key.walk != walk {
                         continue;
                     }
-                    if h.road {
-                        let (nx, ny) = (h.heading.sin(), -h.heading.cos());
-                        let mut last = -1.;
-                        let mut s = 0.;
-                        let mut missing = false;
-                        while s < 16. && s - last <= 4. {
-                            work(&mut effort, 1)?;
-                            match ground.road_at(h.point[0] + nx * s, h.point[1] + ny * s) {
-                                Some(true) => last = s,
-                                Some(false) => {}
-                                None => {
-                                    missing = true;
-                                    break;
-                                }
-                            }
-                            s += 0.5;
-                        }
-                        if missing {
-                            self.status.pending_road += 1;
-                            continue;
-                        }
-                        if last >= 0. {
-                            h.point[0] += nx * (last + 1.);
-                            h.point[1] += ny * (last + 1.);
-                        }
-                        h.road = false;
-                    }
+                    if !resolve_road(h,ground,&mut effort)?{self.status.pending_road+=1;continue;}
                     if (h.point[0] - x).abs() >= r
                         || (h.point[1] - y).abs() >= r
                         || self.near.len() == MAX_DRAW
@@ -488,4 +471,11 @@ impl State {
         }
         Ok(self.status())
     }
+}
+
+fn resolve_road(h:&mut Head,ground:&impl Ground,effort:&mut usize)->Result<bool>{
+    if !h.road{return Ok(true);}
+    let(nx,ny)=(h.heading.sin(),-h.heading.cos());let mut last=-1.;let mut s=0.;
+    while s<16.&&s-last<=4.{work(effort,1)?;match ground.road_at(h.point[0]+nx*s,h.point[1]+ny*s){Some(true)=>last=s,Some(false)=>{},None=>return Ok(false),}s+=0.5;}
+    if last>=0.{h.point[0]+=nx*(last+1.);h.point[1]+=ny*(last+1.);}h.road=false;Ok(true)
 }

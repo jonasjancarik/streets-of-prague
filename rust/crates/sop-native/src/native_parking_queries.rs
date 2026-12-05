@@ -32,6 +32,15 @@ impl Builder{
     }
 }
 impl Bank{
+    pub fn visit_near(&self,point:[f64;2],radius:f64,visit:&mut impl FnMut(usize)->anyhow::Result<()>)->anyhow::Result<()>{
+        let mut failure=None;
+        self.snapshot.visit(point,radius,&mut |circle|{
+            let Some(BodyKey::City(id))=circle.body else{return Err(NetworkError::Invalid("parked indexed car ID"));};
+            let at=self.lookup.binary_search_by_key(&id.encoded(),|r|r.0).map_err(|_|NetworkError::Invalid("parked indexed row absent"))?;
+            if failure.is_none()&&let Err(error)=visit(self.lookup[at].1){failure=Some(error);}Ok(())
+        })?;
+        if let Some(error)=failure{return Err(error);}Ok(())
+    }
     pub fn count(&self)->usize{self.rows.len()}
     pub fn owns(&self,index:&Arc<MapIndex>,epoch:u32,ids:&CityIds)->bool{self.epoch==epoch&&self.map.ptr_eq(&Arc::downgrade(index))&&self.ids.same_namespace(ids)}
     pub fn same_namespace(&self,ids:&CityIds)->bool{self.ids.same_namespace(ids)}
@@ -87,7 +96,8 @@ impl super::NativeTraffic{
         let mut next:[Option<Arc<Bank>>;49]=std::array::from_fn(|_|None);let mut len=0;let mut total=1024usize;
         for bank in banks{if len==49||!bank.owns(index,epoch,&self.ids){return Err(NetworkError::Invalid("parked query same scene/namespace/home envelope"));}total=total.checked_add(bank.count()).ok_or(NetworkError::Limit("parked query actual census sum"))?;next[len]=Some(bank);len+=1;}
         self.query.get_mut().grow(cache,total)?;
-        self.parking_sources.clear();self.parking_sources.extend(next.into_iter().flatten());Ok(())
+        self.parking_sources.clear();self.parking_sources.extend(next.into_iter().flatten());
+        self.parking_frozen.clear();self.parking_frozen.extend(self.parking_sources.iter().map(|b|b.frame()));Ok(())
     }
     pub(crate) fn parked_capsule(&self,id:CityActorId)->Result<Option<Capsule>,NetworkError>{for frame in &self.parking_frozen{if let Some(c)=frame.capsule(id)?{return Ok(Some(c));}}Ok(None)}
     pub(crate) fn parked_velocity(&self,id:CityActorId)->Result<Option<[f64;2]>,NetworkError>{Ok(self.parked_capsule(id)?.map(|c|c.velocity))}

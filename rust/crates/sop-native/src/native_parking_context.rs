@@ -17,7 +17,7 @@ pub struct Sources<'a> {
     pub epoch: u32,
     pub page: Page<'a>,
     pub lamps: &'a native_street_lamps::State,
-    pub lamp_source: &'a native_street_lamps::Loaded,
+    pub lamp_source: &'a native_street_lamps::Placement,
     #[cfg(feature="rapier-physics")]
     pub wires: &'a native_wire_poles::State,
     #[cfg(feature="rapier-physics")]

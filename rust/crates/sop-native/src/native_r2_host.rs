@@ -186,6 +186,7 @@ impl PeoplePrimitives {
 }
 impl App {
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
+        if !self.prepare_parked_r2()?{return Ok(false);}
         if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){
             contacts.cancel_external(crowd)?;
         }
@@ -198,7 +199,10 @@ impl App {
         // fixed ticks. A full-bank rail envelope never creates a giant stack
         // temporary or allocates another input array every step.
         let mut input=self.r2_input.take().unwrap_or_default();input.clear();
-        if let Some(refuse)=&self.refuse.owner{input.bind_city_namespace(refuse.namespace()).map_err(|e|anyhow::anyhow!("R2 Refuse actual namespace: {e:?}"))?;}
+        if let Some(ids)=&self.city_ids{
+            if let Some(refuse)=&self.refuse.owner{ensure!(refuse.namespace().same_pool(ids),"R2 Refuse actual current namespace");}
+            input.bind_city_namespace(ids).map_err(|e|anyhow::anyhow!("R2 actual city namespace: {e:?}"))?;
+        }else if let Some(refuse)=&self.refuse.owner{input.bind_city_namespace(refuse.namespace()).map_err(|e|anyhow::anyhow!("R2 Refuse actual namespace: {e:?}"))?;}
         macro_rules! hold {
             ($why:expr) => {{
                 self.physics.r2_consumer_wait(Some($why));
@@ -844,4 +848,42 @@ pub fn tick(
     )?;
     for p in borrowed.riders.iter_mut().flatten(){p.vehicle.support.track(world,p.vehicle.car.x,p.vehicle.car.y);}
     Ok(ran)
+}
+
+impl App {
+    fn prepare_parked_r2(&mut self)->Result<bool>{
+        let external_walker=self.play_options().external_walker_motion;
+        let Some(registry)=self.parking.live.as_mut()else{return Ok(true);};
+        let (Some(stream),Some(mvp),Some((motion,_)))=(&self.streaming,&self.mvp,&mut self.city_motion)else{anyhow::bail!("parking actual live scene owners absent");};
+        ensure!(registry.owns(stream.index(),self.scene_epoch),"parking actual live map/epoch");
+        let world=GroundView::new(&mvp.world,Some(stream));
+        if self.r2_people.as_ref().is_none_or(|p|!mvp.avatar.owns(&p.owner)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
+        let walker=if let Some(body)=self.player_air.flight_body(){Some(body)}else if !self.game.driving&&!self.game.boarding.active()&&!external_walker{
+            let w=&self.game.walker;let h=self.game.walker_support.height.context("parked actual Walker height preparing")?+w.visual_offset();
+            Some(Snapshot{key:ActorKey::Walker,primitive:self.r2_people.as_ref().unwrap().primitive(w.down>0.,w.animation),matrix:glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(w.h),glam::DVec3::new(w.x,h,-w.y)).to_cols_array_2d(),velocity:[w.vx,0.,-w.vy],angular_velocity:[0.;3],mass:0.})
+        }else{None};
+        let original=self.player_vehicle.original_present().then(||self.player_vehicle.original_storage(&self.game));
+        let owned=self.player_vehicle.city_id().and_then(|id|self.player_vehicle.body(&self.game,Key::City(id)));
+        let me=self.player_air.current().map_or([self.game.walker.x,self.game.walker.y],|(_,s)|s.point);
+        let planned=registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|{
+            let car=p.car();let height=p.support().height;
+            if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_reachable(c,s.height,car,height))
+                ||self.city_traffic.iter().flat_map(|t|t.agents()).any(|a|crate::native_physics::driver::contact_reachable(&a.vehicle().car,a.vehicle().support.height,car,height))
+                ||motion.loose().iter().any(|v|crate::native_physics::driver::contact_reachable(&v.vehicle().car,v.vehicle().support.height,car,height))
+                ||self.police.owner.iter().flat_map(|p|p.cars()).any(|c|crate::native_physics::driver::contact_reachable(&c.vehicle.car,c.vehicle.support.height,car,height))
+                ||self.medical.owner.iter().flat_map(|m|m.rigs()).any(|r|crate::native_physics::driver::contact_reachable(&r.vehicle.car,r.vehicle.support.height,car,height))
+                ||self.fire.owner.iter().flat_map(|f|f.rigs()).any(|r|crate::native_physics::driver::contact_reachable(&r.vehicle.car,r.vehicle.support.height,car,height)){return Ok(true);}
+            if walker.as_ref().map(|w|w.car_query_relevant(car,height)).transpose().map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false){return Ok(true);}
+            if self.player_air.owner.iter().flat_map(|o|o.contact_centres(me)).any(|p|(car.x-p[0]).abs()<=8.+car.dimensions().length&&(car.y-p[1]).abs()<=8.+car.dimensions().length){return Ok(true);}
+            if let Some(camera)=self.camera{
+                let a=glam::DVec3::from_array(camera.eye);let b=glam::DVec3::from_array(camera.target);let delta=b-a;
+                let c=glam::DVec3::new(car.x,height.unwrap_or(a.y),-car.y);let t=if delta.length_squared()>0.{((c-a).dot(delta)/delta.length_squared()).clamp(0.,1.)}else{0.};
+                if c.distance_squared(a+delta*t)<=crate::native_physics::driver::contact_radius(car).powi(2){return Ok(true);}
+            }
+            self.physics.r2_prop_proxy_relevant(u64::from(self.scene_epoch),car,height)
+        })?;
+        if !planned{self.physics.r2_consumer_wait(Some("actual_parked_vehicle_support"));return Ok(false);}
+        registry.publish_promotions(motion,&world)?;
+        Ok(true)
+    }
 }

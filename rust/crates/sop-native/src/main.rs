@@ -248,6 +248,7 @@ mod native_parking_context;
 mod native_parking_job;
 mod native_parking_cohort;
 mod native_parking_registry;
+mod native_parking_main;
 mod native_signal_view;
 mod native_signals_io;
 mod native_stop_placement;
@@ -545,6 +546,8 @@ fn startup_position(at: &[f64], saved: Option<[f64; 2]>) -> Option<[f64; 2]> {
     saved.or_else(|| at.try_into().ok())
 }
 enum Event {
+    ParkingPlacement(Box<native_parking_main::PlacementFinished>),
+    ParkingReady(Box<native_parking_job::ResultKind>),
     LiveWeather(native_live_weather::Completed),
     MedicalPrepared(Box<native_medical_main::Completed>),
     RefusePrepared(Box<native_refuse_main::Completed>),
@@ -853,6 +856,7 @@ struct App {
     pending_restore: Option<saves::restore::Resume>,
     startup_stock: Option<native_startup_stock::State>,
     source_crowd: native_crowd_main::State,
+    parking:native_parking_main::State,
     cold_startup: Option<[f64;2]>,
     restore_placed: Option<Result<[f64; 2], String>>,
     poses: Option<presentation::ForegroundPoses>,
@@ -1918,7 +1922,7 @@ impl App {
         self.cold_startup = None;
         self.restore_placed = None;
         self.menu_candidate = None;
-        self.source_crowd.cancel_unpublished();
+        self.source_crowd.cancel_unpublished();self.parking.cancel_candidate();
         self.menu_loading = false;
         self.pause_menu.report(match kind {
             saves::load::Kind::NoSave => Notice::NoSave,
@@ -2198,7 +2202,9 @@ impl App {
             let mut contacts=native_motion_bridge::cycles::NativeCycleContacts::new(nav.drive.budget())?;
             let (body,bridge)=motion.as_mut().context("startup Motion absent")?;
             bridge.refresh_poses_owned_with_cycles(body,traffic.as_mut().context("startup Traffic absent")?,&mut player.bodies(&mut prepared.game),&world,&mut contacts).map_err(|e|anyhow::anyhow!("startup candidate pose: {e:?}"))?;
-            let people=native_person_contacts::NativePersonContacts::new_population(Default::default(),crowd.capacity(),nav.drive.budget())?; Some((crowd,contacts,people))
+            let mut people=native_person_contacts::NativePersonContacts::new_population(Default::default(),crowd.capacity(),nav.drive.budget())?;
+            self.parking.bind_queries(self.streaming.as_ref().unwrap(),epoch,traffic.as_mut().unwrap(),&mut people)?;
+            self.parking.omit_startup_overlap(epoch,&player,&prepared.game)?; Some((crowd,contacts,people))
         }else{None};
         let cycles = if source_startup && self.options.crowd {None}else{self
             .cycle_visuals
@@ -2376,11 +2382,12 @@ impl App {
         self.bus_service.restored_bus=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car));
         if let Some(owner)=buses{self.bus_service.owner=Some(*owner);}
         self.tram_service.publish_candidate(trams);
-        self.scene_epoch = epoch;
+        self.scene_epoch = epoch;self.car_areas.reset_scene();
         self.heavy_roads.replace_scene(epoch);self.medical.replace_scene(epoch);self.refuse.replace_scene(epoch);self.fire.replace_scene(epoch);self.service_packets=None;self.traffic_take=Default::default();self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
+        if let Some(ids)=&self.city_ids{self.parking.publish(epoch,ids)?;}self.street_lamps.parking_live_epoch(epoch);
         self.source_crowd.publish_support(epoch)?;
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();
@@ -5744,6 +5751,7 @@ impl App {
         gpu: Option<&mut Gpu>,
         traffic: Option<&native_traffic::NativeTraffic>,
         bridge: Option<&native_motion_bridge::NativeMotionBridge>,
+        parking:Option<&native_parking_registry::Registry>,
         scratch: &mut Vec<sop_render::near_city_cars::Instance>,
         driver_roles: &mut Vec<sop_render::near_city_drivers::DriverInstance>,
         view: CityView<'_>,
@@ -5778,12 +5786,12 @@ impl App {
             for p in traffic
                 .zip(bridge)
                 .into_iter()
-                .flat_map(|(t, b)| b.merged_poses(t))
+                .flat_map(|(t, b)| b.merged_poses(t)).copied().chain(parking.into_iter().flat_map(|r|r.poses()))
             {
                 if source_id==Some(p.id) || matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance|sop_core::vehicle::FourWheelClass::Fire) || view.player.is_some_and(|player| player.id() == p.id) {
                     continue;
                 }
-                anyhow::ensure!(scratch.len() < 1024, "near traffic host instance budget");
+                anyhow::ensure!(scratch.len() < scratch.capacity(), "near traffic actual paid host instance budget");
                 let on = view.lamps_on && !(p.loose && p.vx.hypot(p.vy) < 0.5);
                 let lamps = u32::from(p.broken)
                     + if on { 16 } else { 0 }
@@ -5868,7 +5876,7 @@ impl App {
             traffic
                 .zip(bridge)
                 .into_iter()
-                .flat_map(|(t, b)| b.merged_poses(t))
+                .flat_map(|(t, b)| b.merged_poses(t)).copied().chain(parking.into_iter().flat_map(|r|r.poses()))
                 .filter(|p|source_id!=Some(p.id)&&!matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance))
                 .map(|p| sop_render::city_cars::Instance {
                     class: p.class,
@@ -5902,6 +5910,7 @@ impl App {
             self.gpu.as_deref_mut(),
             self.city_traffic.as_ref(),
             self.city_motion.as_ref().map(|(_, b)| b),
+            self.parking.live.as_deref(),
             &mut self.near_instances,
             &mut self.traffic_driver_roles,
             CityView {
@@ -6123,6 +6132,7 @@ impl App {
             "poses":self.city_traffic.as_ref().map(|t|t.poses()),"cycle_poses":self.city_motion.as_ref().map(|(_,b)|b.traffic_cycle_poses()),"render":r.city_car_status(),
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["traffic_signals"] = self.traffic_signals.status();
+        record["parking"]=self.parking.status();
         record["street_lamps"]=self.street_lamp_status();
         record["signal_heads"] = self.signal_heads_status();
         record["presentation_frame_ready"] = self.presentation_frame_ready.into();
@@ -7238,7 +7248,7 @@ impl App {
                 "back":self.carried_bag.back(),"interaction_ready":self.cycle_contacts.as_ref().is_some_and(|c|c.bag_interaction_ready())},
             "gpu_buffer_bytes":renderer.map(|r|r.retained_city_cycle_buffer_bytes()+r.retained_simple_people_buffer_bytes()+r.retained_ground_bag_buffer_bytes()),
             "prepared_cpu_bytes":self.cycle_visuals.as_ref().map(|v|v.assets.retained_bytes()),
-            "view_cpu_bytes":self.cycle_visuals.as_ref().map(|v|v.retained_bytes()),
+            "view_cpu_bytes":self.cycle_visuals.as_ref().map(|v|v.retained_bytes()),"parked_picture_credit":self.cycle_visuals.as_ref().map(|v|v.parked_credit_bytes()),
             "renderer_cpu_bytes":renderer.map(|r|r.retained_city_cycle_cpu_bytes()+r.retained_simple_people_cpu_bytes()+r.retained_ground_bag_cpu_bytes())})
     }
     fn departures_status(&self) -> serde_json::Value {
@@ -8145,7 +8155,7 @@ impl App {
             )
             .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
         view.plan_claims_with_life_size(
-            bridge.merged_cycle_poses(traffic).copied(),
+            bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())),
             native_cycle_view::Input {
                 camera,
                 street: detail,
@@ -8179,7 +8189,7 @@ impl App {
             .map_err(|e| anyhow::anyhow!("cycle post-claim poses: {e:?}"))?;
         view.update_with_people_and_areas(
             &mvp.avatar,
-            bridge.merged_cycle_poses(traffic).copied(),
+            bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())),
             self.city_crowd
                 .iter()
                 .flat_map(|c| c.poses())
@@ -9283,6 +9293,8 @@ impl ApplicationHandler<Event> for App {
                     Ok(None)=>{},Err(error)=>self.shared_bikes_error=Some(error),
                 }
             }
+            Event::ParkingPlacement(done)=>{if let Err(error)=self.parking_placement_finished(*done){self.fail(event_loop,format!("parking source placements: {error:#}"));}}
+            Event::ParkingReady(done)=>{if let Err(error)=self.parking_finished(*done){self.fail(event_loop,format!("parking source constructor: {error:#}"));}}
             Event::CrowdFootfallReady(key,result) => { self.source_footfall_ready(key,result); }
             Event::MetroTripReady(key,result)=>{
                 if let (Some(mvp),Some(stream),Some(metro))=(&self.mvp,&self.streaming,&self.metro)
@@ -10052,12 +10064,13 @@ impl ApplicationHandler<Event> for App {
                     let tram_region=self.traffic_take.support_region().or_else(||self.tram_service.takeover.as_ref().and_then(|t|t.support_region())).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
-                    let population_region=self.source_crowd.cold.as_ref().and_then(|c|c.support_region())
+                    let population_region=self.parking.support_region().or_else(||self.source_crowd.cold.as_ref().and_then(|c|c.support_region()))
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.traffic.as_ref()).and_then(|t|t.population_support_region()))
                         .or_else(||self.city_traffic.as_ref().and_then(|t|t.population_support_region()))
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.startup_contacts.as_ref()).and_then(|c|c.0.source_support_region()))
                         .or_else(||self.city_crowd.as_ref().and_then(|c|c.source_support_region()));
                     let constructor_required=true; // Current accepted constructor cohort, then real scatter support.
+                    if let Err(error)=self.parking.follow_published(stream){self.fail(event_loop,format!("parking source support publication: {error:#}"));return;}
                     let pins=self.source_crowd.sync_support(stream,self.scene_epoch,self.menu_candidate.as_ref().map(|c|c.epoch),population_region)
                         .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets,constructor_required));
                     if let Err(e)=pins{self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
@@ -10194,6 +10207,7 @@ impl ApplicationHandler<Event> for App {
                     self.gpu.as_deref_mut(),
                     self.city_traffic.as_ref(),
                     self.city_motion.as_ref().map(|(_, b)| b),
+                    self.parking.live.as_deref(),
                     &mut self.near_instances,
                     &mut self.traffic_driver_roles,
                     CityView {
@@ -10956,6 +10970,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         pending_restore: None,
         startup_stock: None,
         source_crowd: Default::default(),
+        parking:Default::default(),
         cold_startup: None,
         restore_placed: None,
         poses: None,

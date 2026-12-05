@@ -84,10 +84,10 @@ impl App {
             .context("startup streaming absent")?;
         let mvp = self.mvp.as_ref().context("startup World absent")?;
         let world = GroundView::new(&mvp.world, Some(stream));
-        let ids = match &self.city_ids {
+        let ids = if let Some(ids)=self.parking.candidate_ids(self.scene_epoch,target){ids.clone()}else{match &self.city_ids {
             Some(ids) => ids.clone(),
             None => sop_core::city_identity::CityIds::new(stream.navigation.drive.budget(), 1024)?,
-        };
+        }};
         let mut game = Game::default();
         game.view = self.game.view;
         let stock = self
@@ -100,7 +100,7 @@ impl App {
         game.walker.y = foot[1];
         game.walker.h = stock.heading().context("Source startup heading absent")?;
         game.refresh_support(&world);
-        let people = native_person_contacts::NativePersonContacts::new(Default::default())?;
+        let mut people = native_person_contacts::NativePersonContacts::new(Default::default())?;
         let mut random = self.random;
         let trams =
             self.construct_tram_candidate(self.scene_epoch, &self.progress.clock, &mut random)?;
@@ -123,6 +123,8 @@ impl App {
             usize::from(self.options.crowd),
             8,
         )?;
+        self.parking.bind_queries(stream,self.scene_epoch,&mut traffic,&mut people)?;
+        self.parking.omit_startup_overlap(self.scene_epoch,&player,&game)?;
         {
             let (body, bridge) = motion.as_mut().unwrap();
             bridge
@@ -153,6 +155,8 @@ impl App {
         self.poses = Some(poses);
         self.startup_stock.as_mut().unwrap().commit();
         self.cold_startup = None;
+        self.parking.publish(self.scene_epoch,self.city_ids.as_ref().unwrap())?;self.street_lamps.parking_live_epoch(self.scene_epoch);
+        self.source_crowd.publish_support(self.scene_epoch)?;
         Ok(())
     }
     pub(super) fn startup_stock_ready(&mut self) -> Result<bool> {
@@ -213,6 +217,7 @@ impl App {
             &GroundView::new(&mvp.world, Some(stream)),
         )?;
         if !ready{return Ok(false);}
+        if !self.poll_parking_constructors(u32::try_from(epoch)?,target,self.progress.clock.night())?{return Ok(false);}
         if self.options.crowd {self.poll_source_constructors(u32::try_from(epoch)?,target,kind)}else{Ok(true)}
     }
 }

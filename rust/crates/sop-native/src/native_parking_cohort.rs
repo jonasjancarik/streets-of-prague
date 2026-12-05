@@ -68,7 +68,7 @@ impl Cohort {
             epoch > 0 && target.into_iter().all(f64::is_finite),
             "parking initial cohort source scope"
         );
-        let count = cache.residents().filter(|r| r.payload.is_some()).count();
+        let count = cache.residents().filter(|r| r.payload.as_ref().is_some_and(accepted_world)).count();
         ensure!(
             count > 0 && count <= HOMES,
             "parking actual accepted Source World cohort"
@@ -82,7 +82,7 @@ impl Cohort {
         let memory = budget.reserve_memory(bytes)?;
         let mut homes = Vec::new();
         homes.try_reserve_exact(count)?;
-        for r in cache.residents().filter(|r| r.payload.is_some()) {
+        for r in cache.residents().filter(|r| r.payload.as_ref().is_some_and(accepted_world)) {
             sop_world::parking_inputs::context::Page::from_prepared(
                 index,
                 r.ticket,
@@ -351,7 +351,10 @@ impl Cohort {
         );
         if let Some(slot) = self.homes.iter().position(|t| *t == replacement.old()) {
             self.homes[slot] = replacement.next();
-            self.recipes[slot] = None;
+            if let Some(recipe)=&mut self.recipes[slot]{
+                let index=self.map.upgrade().context("parking replacement original map retired")?;
+                recipe.stamp.follow_published(&index,cache,replacement)?;
+            }
             if self
                 .pending
                 .as_ref()
@@ -424,3 +427,5 @@ impl Cohort {
         serde_json::json!({"epoch":self.epoch,"ready":self.ready(),"homes":self.homes.len(),"prepared":self.recipes.iter().flatten().count(),"wait":self.wait,"error":self.error,"pending":self.pending.as_ref().map(|p|p.key.tile),"accepted":self.recipes.iter().flatten().map(|r|r.output.counts.accepted).sum::<usize>(),"four_wheel":self.recipes.iter().flatten().map(|r|r.output.counts.four_wheel).sum::<usize>(),"moto":self.recipes.iter().flatten().map(|r|r.output.counts.moto).sum::<usize>(),"recipes":self.recipes.iter().flatten().map(|r|serde_json::json!({"ticket":r.stamp.ticket(),"counts":r.output.counts})).collect::<Vec<_>>()})
     }
 }
+
+fn accepted_world(tile:&PreparedTile)->bool{tile.world.source_ground&&tile.world.standing_request==sop_world::standing_trees::Request::Requested&&tile.world.standing.is_some()}
