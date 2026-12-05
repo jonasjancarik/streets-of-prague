@@ -382,6 +382,8 @@ mod tests {
             ("LightFx",Ok(crate::light_fx::shader())),
             ("Umbrellas",crate::umbrellas::shader(false)),
             ("UmbrellasVertex",crate::umbrellas::shader(true)),
+            ("Spray",crate::spray::shader()),
+            ("SprayVertex",crate::spray::vertex_shader()),
             ("PostAmbientHigh",crate::source_post::module_source(crate::source_post::Module::HighAmbient,1,crate::grade::WGSL)),
             ("PostAmbientOutput",crate::source_post::module_source(crate::source_post::Module::OutputAmbient,1,crate::grade::WGSL)),
             ("PostGtao",crate::source_post::module_source(crate::source_post::Module::Gtao,1,crate::grade::WGSL)),

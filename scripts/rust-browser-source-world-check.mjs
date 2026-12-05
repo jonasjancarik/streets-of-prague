@@ -253,6 +253,36 @@ export async function preparePrecipitation(page,record){
  await page.evaluate(()=>__rust.pause(false));
  return {kind:'rain',cover:held,roof_donors:rain.streaming.precipitation_roofs,cpu:rain.cpu_ledger};
 }
+// Existing wet-driving/Rain/recovery family; no position, actor or Weather injection.
+export function spray(state,positive=false){
+ const u=state.spray;if(!u?.requested)return null;
+ const p=u.picture,r=u.renderer;assert(p&&r&&r.current_owner,'actual spray ring/device owner absent');
+ assert.equal(r.token,r.flushed,'spray Queue must flush at the common render boundary');
+ assert.equal(r.epoch,p.epoch);assert.equal(p.capacity,2048);assert.equal(r.gpu_retained,229568);assert.equal(r.gpu_allowance,344352);
+ assert.equal(p.time,state.weather.precipitation.time,'spray must use the existing accepted cosmetic clock');
+ assert.equal(state.cpu_ledger.owners.spray,p.cpu_bytes);assert(state.cpu_ledger.owners.spray_renderer>114688);
+ if(state.backend==='webgl2')assert(r.vertex_instances,'actual GL2 must use the exact vertex transport');
+ if(positive){assert(p.emitted>0&&p.live>0&&r.count===4096,'genuine wet-moving tyre particles absent');assert(state.source_materials.draws.spray_draws>0&&state.source_materials.draws.spray_drops===4096,'actual retained ring was not drawn');}
+ return {hash:p.hash,epoch:p.epoch,time:p.time,sequence:p.sequence,emitted:p.emitted,live:p.live,cpu:p.cpu_bytes,transport:r.vertex_instances?'vertex28':'storage28'};
+}
+export async function observeWetSpray(page,out,record){
+ let state=await page.evaluate(()=>__rust.status());if(!state.spray?.requested||!state.game.driving)return null;
+ const before=state.spray.picture.emitted;await page.evaluate(()=>{__rust.view('third');__rust.pause(false);});
+ // The already occupied car on the existing route; a bounded straight ordinary
+ // throttle witness, never a new lifecycle, fabricated velocity or actor.
+ for(let n=0;n<20;n++){
+  state=await page.evaluate(()=>__rust.step(12,{throttle:.4}));
+  if(Math.hypot(state.game.car.vx,state.game.car.vy)>=4&&state.spray.picture.emitted>before&&state.spray.picture.live>0)break;
+ }
+ assert(Math.hypot(state.game.car.vx,state.game.car.vy)>=4&&state.spray.picture.emitted>before,'ordinary current car did not produce Source wet-speed spray');
+ state=record('source-wet-driving-spray',await page.evaluate(()=>{__rust.pause(true);return __rust.step(1);}));const held=spray(state,true);
+ for(const view of ['third','eye','overhead']){
+  const projected=await page.evaluate(view=>{__rust.view(view);return __rust.step(1);},view);
+  const current=spray(projected,true);assert.equal(current.hash,held.hash);assert.equal(current.time,held.time);assert.equal(current.sequence,held.sequence);
+  await page.screenshot({path:join(out,'source-tyre-spray-'+view+'.png')});
+ }
+ await page.evaluate(()=>{__rust.view('third');__rust.pause(false);});return held;
+}
 export function umbrellas(state,positive=false){
  const u=state.umbrellas;if(!u?.requested)return null;
  const r=u.renderer,p=u.picture;assert(r?.ready&&p?.current_owner&&r.current_owner,'actual Source umbrella owner not published');
