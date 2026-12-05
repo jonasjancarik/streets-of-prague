@@ -179,6 +179,9 @@ pub struct Owner {
     pub draw: Option<DrivenInstance>,
     pub outcome: Option<sop_app::road_player::PlayerOutcome>,
     carrier: Option<people::Carrier>,
+    /// The host's in-cab eye is this frame's camera for this body; only then
+    /// are its own glass and SELF hidden (native: with the cockpit camera).
+    in_cab: bool,
     _retained: TemporaryCpu,
 }
 fn player_error(e: impl std::fmt::Debug) -> anyhow::Error {
@@ -280,6 +283,7 @@ impl Owner {
             draw: None,
             outcome: None,
             carrier: None,
+            in_cab: false,
             _retained: credit,
         })
     }
@@ -312,7 +316,7 @@ impl Owner {
         let (car, support) = self.body(game)?;
         let transform = sop_core::presentation::car_transform(car, support, ground).map_err(player_error)?;
         if let Some(bus)=&assets.bus{
-            let picture=bus.picture(self.id,car,transform,self.player.city_id()==Some(self.id),camera,game.view!=View::Overhead,night)?;
+            let picture=bus.picture(self.id,car,transform,self.player.city_id()==Some(self.id),camera,game.view!=View::Overhead,night,self.view(game).cockpit)?;
             self.bus_draw=Some(picture);self.draw=None;return Ok(());
         }
         let pose=transform.render_matrix_f64();
@@ -360,11 +364,53 @@ impl Owner {
         NearView {
             street: game.view != View::Overhead,
             reach: 30.,
-            cockpit: (game.view == View::Eye
+            cockpit: (self.in_cab
+                && game.view == View::Eye
                 && game.driving
                 && self.player.city_id() == Some(self.id))
             .then_some(self.id),
         }
+    }
+    /// Set by the host each frame before `picture`: whether its in-cab eye
+    /// (crate::cockpit) is the camera for this same body.
+    pub fn set_in_cab(&mut self, in_cab: bool) {
+        self.in_cab = in_cab;
+    }
+    /// The actual cabin the browser draws this owned body with, in native
+    /// prepare_cockpit order, or None while its GPU family is not ready.
+    /// Only for the body the player is driving (same transform as `picture`).
+    pub fn seat<'a>(
+        &'a self,
+        assets: &'a Assets,
+        mvp: &'a Mvp,
+        game: &'a Game,
+        ground: &impl Ground,
+        r: &Renderer,
+    ) -> Result<Option<crate::cockpit::Seat<'a>>> {
+        use crate::cockpit::{Body, Cabin};
+        if self.player.city_id() != Some(self.id) {
+            return Ok(None);
+        }
+        let (car, support) = self.body(game)?;
+        let transform = sop_core::presentation::car_transform(car, support, ground).map_err(player_error)?;
+        let class = car.four_wheel().context("actual owned four-wheel chassis")?.class;
+        let (body, cabin) = if let Some(bus) = assets.bus.as_deref() {
+            let models = bus.models();
+            if !r.buses_ready(models) {
+                return Ok(None);
+            }
+            (Body::Bus(self.id), Cabin::Bus(models))
+        } else if class == FourWheelClass::Hatch {
+            let Some(hatch) = mvp.formed_hatch.as_ref().filter(|_| r.hatch_active()) else { return Ok(None) };
+            (Body::City(self.id), Cabin::Hatch(hatch))
+        } else if class == FourWheelClass::Sedan {
+            let Some(sedan) = assets.formed.as_deref().and_then(formed::Family::sedan).filter(|s| r.formed_sedan_owns(s)) else { return Ok(None) };
+            (Body::City(self.id), Cabin::Sedan(sedan))
+        } else {
+            let Some(near) = Some(&assets.near).filter(|n| r.near_city_cars_owns(n)).and_then(|n| n.get(class)) else { return Ok(None) };
+            (Body::City(self.id), Cabin::Ordinary(near))
+        };
+        Ok(Some(crate::cockpit::Seat { body, cabin, transform }))
     }
     pub fn publish(
         &self,

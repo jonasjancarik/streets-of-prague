@@ -53,6 +53,16 @@ pub struct WebGame {
     xr_graphics: Option<Box<xr::Graphics>>,
     /// Shared Source Settings rows; loaded by `settings_start` after create.
     settings: Option<crate::settings::Settings<WebStorage>>,
+    /// Source first-person lens on foot (shared EyeCamera + WalkingGait).
+    eye: crate::eye::Eye,
+    /// Seated first person: the native in-cab eye on the body actually drawn.
+    cockpit: crate::cockpit::Cockpit,
+    /// Source minimap; only the streamed Source world knows its streets.
+    minimap: Option<crate::minimap::Minimap>,
+    /// The current renderer has the shared minimap's R8 road-mask capability.
+    minimap_capable: bool,
+    /// Page devicePixelRatio (Source caps it at 2 for the minimap).
+    pixel_ratio: f32,
 }
 
 #[wasm_bindgen]
@@ -177,9 +187,11 @@ impl WebGame {
             dt,
         );
         if focused && !self.game.paused && self.game.view != View::Overhead {
+            // Source lookAround: on foot in first person, Look sensitivity.
+            let scale = self.look_scale();
             self.game.orbit(
-                self.game.orbit_yaw - frame.look_degrees[0].to_radians(),
-                self.game.orbit_pitch - frame.look_degrees[1].to_radians(),
+                self.game.orbit_yaw - frame.look_degrees[0].to_radians() * scale,
+                self.game.orbit_pitch - frame.look_degrees[1].to_radians() * scale,
             );
         }
         if focused && !self.game.paused && self.overhead() {
@@ -306,30 +318,59 @@ impl WebGame {
         self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?.open();
         self.settings_state()
     }
-    /// Escape/B inside Settings: close; the page then resumes play.
+    /// Leave Settings entirely (resume, headset); the page then resumes play.
     pub fn settings_close(&mut self) -> bool {
         self.settings.as_mut().is_some_and(|s| s.close())
+    }
+    /// Escape/B inside Settings: a nested page (First-person controls,
+    /// Graphics) goes back to the main page; the main page closes. Returns
+    /// the state; when it is closed the page resumes play.
+    pub fn settings_back(&mut self) -> Result<String, JsValue> {
+        self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?.back();
+        self.settings_state()
     }
     pub fn settings_input(&mut self, key: &str) -> Result<String, JsValue> {
         let key = crate::settings::key(key).ok_or_else(|| js_error("unknown settings key"))?;
         let available = self.settings_view_available();
+        let minimap = self.minimap_supported();
         let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
         if !self.game.paused || !settings.is_open() {
             return Err(js_error("settings are not open"));
         }
-        if let Some(view) = settings.input(key, self.game.view, available) {
+        if let Some(view) = settings.input(key, self.game.view, available, minimap).view {
             // Same camera change as the page's V key.
             self.game.view = view;
         }
         self.settings_state()
     }
+    /// Pointer/touch on a First-person control (`fov`, `sensitivity`,
+    /// `motion`): Source slider oninput / select onchange with its value.
+    pub fn settings_first_person(&mut self, row: &str, value: &str) -> Result<String, JsValue> {
+        let row = crate::settings::first_person_row(row).ok_or_else(|| js_error("unknown first-person control"))?;
+        if value.len() > 32 {
+            return Err(js_error("bounded first-person control value"));
+        }
+        let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
+        if !self.game.paused || !settings.is_open() {
+            return Err(js_error("settings are not open"));
+        }
+        settings.set_first_person(row, value);
+        self.settings_state()
+    }
+    /// The platform's `prefers-reduced-motion` (None where not reported),
+    /// which Source's "Use device setting" walking camera follows.
+    pub fn settings_reduced_motion(&mut self, reduced: Option<bool>) -> Result<(), JsValue> {
+        self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?.set_reduced_motion(reduced);
+        Ok(())
+    }
     /// Shared localized rows plus the applied camera, for the accessible panel.
     pub fn settings_state(&self) -> Result<String, JsValue> {
         let available = self.settings_view_available();
+        let minimap = self.minimap_supported();
         let view = self.game.view;
         let settings = self.settings.as_ref().ok_or_else(|| js_error("settings not started"))?;
-        let mut state = settings.status();
-        state["items"] = serde_json::json!(settings.items(view, available));
+        let mut state = settings.status(minimap);
+        state["items"] = settings.items(view, available, minimap);
         state["view"] = serde_json::json!(web_view(view));
         state["view_available"] = serde_json::json!(available);
         serde_json::to_string(&state).map_err(js_error)
@@ -340,6 +381,24 @@ impl WebGame {
             return Err(js_error("nonfinite orbit"));
         }
         self.game.orbit(yaw, pitch);
+        Ok(())
+    }
+    /// An ordinary mouse/touch look by these angles (radians), turned by
+    /// Source lookAround's Look sensitivity on foot in first person.
+    pub fn look(&mut self, yaw: f64, pitch: f64) -> Result<(), JsValue> {
+        if !yaw.is_finite() || !pitch.is_finite() {
+            return Err(js_error("nonfinite look"));
+        }
+        let scale = self.look_scale();
+        self.game.orbit(self.game.orbit_yaw + yaw * scale, self.game.orbit_pitch + pitch * scale);
+        Ok(())
+    }
+    /// Page devicePixelRatio for the minimap's crisp panel.
+    pub fn set_pixel_ratio(&mut self, ratio: f64) -> Result<(), JsValue> {
+        if !ratio.is_finite() || ratio <= 0. {
+            return Err(js_error("invalid pixel ratio"));
+        }
+        self.pixel_ratio = ratio.clamp(0.5, 8.) as f32;
         Ok(())
     }
 
@@ -395,6 +454,7 @@ impl WebGame {
         let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,self.source.is_some(),self.materials,self.detailed.as_ref(),self.van.as_ref())
             .await
             .map_err(js_error)?;
+        if self.source.is_some(){crate::minimap::check_renderer(&next.renderer).map_err(js_error)?;}
         drop(actor_cold);
         if let Some((camera,input))=initial {
             let source=self.source.as_mut().ok_or_else(||js_error("Source material scope"))?;
@@ -408,6 +468,9 @@ impl WebGame {
             if let Some(v)=self.van.as_ref(){v.prepare_near(&mut next.renderer,&source.cache).await.map_err(js_error)?;}
         }
         if let Some(source)=self.source.as_mut(){source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
+        // The retained minimap picture is redrawn into the new renderer's
+        // masks on the next frame; only the capability is re-read here.
+        self.minimap_capable = next.renderer.minimap_status().is_some();
         self.gpu = Some(next);
         self.graphics_generation += 1;
         self.unavailable_frames = 0;
@@ -455,6 +518,12 @@ impl WebGame {
         self.haptic_impact = 0.;
         self.jump_pending = false;
         self.touch = Default::default();
+        // A loaded game is a new scene for the eye lens and the minimap.
+        self.eye.reset();
+        self.cockpit.reset();
+        if let Some(map) = self.minimap.as_mut() {
+            map.reset_scene();
+        }
         Ok(())
     }
     pub fn save_slot(&mut self, slot: &str, at: f64) -> Result<String, JsValue> {
@@ -563,6 +632,10 @@ impl WebGame {
         let (mut source,mvp)=if streamed {
             let (s,m)=crate::source::State::load(data,&assets,materials,foreground,physics).await?;(Some(s),m)
         }else{(None,sop_app::mvp::load(&FetchAssets(data), &assets).await?)};
+        // The renderer below creates the shared minimap's retained buffers and
+        // masks; prepay them (and their Queue copy) in the same Source actor
+        // GPU allowance before it exists. Base keeps the explicit minimap gate.
+        if let Some(state)=source.as_mut(){state.charge_actor_gpu(usize::try_from(sop_render::minimap::GPU_BYTES)?,"Source renderer minimap")?;}
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
         let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.actor_gpu=state.actor_gpu.checked_add(data.gpu_bytes()).context("saved road actual GPU invoice overflow")?;ensure!(state.actor_gpu*2<512*1024*1024,"saved road actor cold GPU admission");Some(data)}else{None};
         let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
@@ -571,6 +644,7 @@ impl WebGame {
         if let Some(state)=detailed.as_mut(){let camera=game.camera(mvp.world.as_ref(),0.);state.update(&mvp,&game,mvp.world.as_ref(),camera,0.,session.progress.clock.night())?;}
         let actor_cold=if detailed.is_some()||source.is_some()&&!materials{Some(source.as_ref().context("Source preparation owner absent")?.actor_preparation_credit()?)}else{None};
         let mut gpu = crate::gpu::BrowserGpu::prepare_world(canvas.clone(), &mvp, &backend,streamed,materials,detailed.as_ref(),van.as_ref()).await?;
+        if streamed{crate::minimap::check_renderer(&gpu.renderer)?;}
         drop(actor_cold);
         if materials {
             let state=source.as_mut().context("Source material scope")?;
@@ -592,6 +666,14 @@ impl WebGame {
         if let Some(s)=source.as_mut(){s.restore_pages(&mut gpu.renderer).await?;}
         let avatar = mvp.avatar.evaluator();
         let car = mvp.car.evaluator();
+        // Paid from the same Source cache before any picture storage exists;
+        // the loan lives exactly as long as that storage (also across Source
+        // loads and GPU recovery, which keep the CPU picture).
+        let minimap = match source.as_ref() {
+            Some(state) => Some(crate::minimap::Minimap::new(&state.cache)?),
+            None => None,
+        };
+        let minimap_capable = gpu.renderer.minimap_status().is_some();
         Ok(Self {
             gpu: Some(gpu),
             canvas,
@@ -619,6 +701,27 @@ impl WebGame {
             last_camera: None,
             xr_graphics: None,
             settings: None,
+            eye: Default::default(),
+            cockpit: Default::default(),
+            minimap,
+            minimap_capable,
+            pixel_ratio: 1.,
+        })
+    }
+    /// A minimap is drawn: the streamed Source world (its streets) and the
+    /// renderer's minimap capability. Otherwise the Settings row is a gate.
+    fn minimap_supported(&self) -> bool {
+        self.minimap.is_some() && self.minimap_capable
+    }
+    /// Source minimapOn(); on (Source default) before preferences are read.
+    fn minimap_on(&self) -> bool {
+        self.settings.as_ref().is_none_or(|s| s.minimap())
+    }
+    /// Source lookAround scale: Look sensitivity on foot in first person.
+    fn look_scale(&self) -> f64 {
+        let eye_on_foot = self.game.view == View::Eye && !self.game.driving;
+        self.settings.as_ref().map_or(1., |s| {
+            sop_app::first_person::look_scale(s.first_person(), eye_on_foot)
         })
     }
 
@@ -691,6 +794,9 @@ impl WebGame {
                     if let Some(source)=self.source.as_mut(){source.holds+=1;if let Some(p)=source.physics.as_mut(){p.wait=Some("source_ground");}}
                     self.accumulator=0.;break;
                 }
+                // Source walking gait: from distance actually walked this step.
+                self.eye.before_step(&self.game);
+                let foot_before = [self.game.walker.x, self.game.walker.y];
                 use sop_app::gamepad::KeyCode;
                 let raw_controls = Controls {
                     throttle: throttle + f64::from(self.pad.key_down(KeyCode::ArrowUp))
@@ -723,6 +829,7 @@ impl WebGame {
                         }}
                     }
                 }else{let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);self.game.tick(&ground, controls, 1. / 60.);}
+                self.eye.after_step(&self.game, foot_before, 1. / 60.);
                 if self.game.driving && self.game.last_impact.is_finite() {
                     self.haptic_impact = self.haptic_impact.max(self.game.last_impact);
                 }
@@ -800,11 +907,65 @@ impl WebGame {
         // Host HTML supplies responsive, accessible input hints. The fixed
         // desktop bitmap instructions otherwise overlap phone controls.
         gpu.renderer.hud(&[], gpu.config.width, gpu.config.height);
+        // Source minimap.update(dt, minimapOn() && !vr.active, me): the shared
+        // picture from the streamed tiles' streets, drawn by the renderer in
+        // the display pass. A headset has no minimap; GPU recovery rebuilds
+        // the masks from the retained picture.
+        if let Some(map) = self.minimap.as_mut()
+            && let crate::source::View::Source(streets) = &ground
+        {
+            let show = self.settings.as_ref().is_none_or(|s| s.minimap()) && !immersive && self.minimap_capable;
+            let g = &self.game;
+            let (x, y, h) = if g.driving { (g.car.x, g.car.y, g.car.h) } else { (g.walker.x, g.walker.y, g.walker.h) };
+            map.update(presentation_dt, show, sop_app::minimap::Actor { x, y, h }, self.pixel_ratio, streets.cache, streets.coverage);
+            if self.minimap_capable && !immersive {
+                map.draw(&mut gpu.renderer, gpu.config.width, gpu.config.height);
+            }
+        }
         let camera = self.game.camera(
             &ground,
             presentation_dt,
         );
         let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
+        // Source main.ts first-person lens on foot: the stored Field of view and
+        // Walking camera through the shared eye; a headset keeps its own eyes.
+        let camera = if immersive {
+            camera
+        } else {
+            let (fov, motion) = self.settings.as_ref().map_or((sop_app::persistence::preferences::FirstPersonPrefs::default().fov, true), |s| (s.first_person().fov, s.walking_motion()));
+            let aspect = f64::from(gpu.config.width) / f64::from(gpu.config.height.max(1));
+            match self.eye.frame(&self.game, &ground, presentation_dt, aspect, fov, motion) {
+                Ok(Some(eye)) => eye,
+                Ok(None) => camera,
+                // Native keeps the previous frame's camera while a probe tile loads.
+                Err(_) => self.last_camera.unwrap_or(camera),
+            }
+        };
+        // Seated first person (native NativeCockpit): the shared in-cab eye at
+        // the actual seat of the body drawn this frame, on that same body
+        // transform. The chase camera above keeps its own existing clock, so
+        // leaving the cab continues it; no second camera clock exists here.
+        let seated = !immersive && self.game.view == View::Eye && self.game.driving && self.game.boarding.play.is_none() && self.game.car.two_wheel().is_none();
+        let seat = if !seated {
+            None
+        } else if let Some(o) = owner.as_deref().filter(|o| o.player.city_id() == Some(o.id)) {
+            let assets = self.van.as_ref().context("same saved road Source assets absent")?;
+            o.seat(assets, &self.mvp, &self.game, &ground, &gpu.renderer)?
+        } else {
+            use crate::cockpit::{Body, Cabin, Seat};
+            // The Original Hatch: its formed cabin exists only with the
+            // detailed actors; elsewhere the native rule refuses (chase).
+            let hatch = self.mvp.formed_hatch.as_ref().filter(|_| self.detailed.is_some() && gpu.renderer.hatch_active());
+            Some(Seat { body: Body::OriginalHatch, cabin: hatch.map_or(Cabin::Unavailable, Cabin::Hatch), transform: frame.actors[1].transform })
+        };
+        let camera = match self.cockpit.update(&self.game, immersive, seat) {
+            crate::cockpit::Decision::Eye(eye) => eye,
+            crate::cockpit::Decision::Chase => camera,
+            crate::cockpit::Decision::Hold => self.last_camera.unwrap_or(camera),
+        };
+        if let Some(o) = owner.as_deref_mut() {
+            o.set_in_cab(self.cockpit.city().is_some_and(|id| id == o.id));
+        }
         if owner.is_none(){gpu.renderer.clear_buses();}
         if let Some(owner)=owner.as_deref_mut(){
             let assets=self.van.as_ref().context("same saved Van Source assets absent")?;
@@ -819,6 +980,9 @@ impl WebGame {
             state.update(&self.mvp,&self.game,&ground,camera,presentation_dt,self.session.progress.clock.night())?;
             state.publish(&self.mvp,&self.game,&mut gpu.renderer)?;
         }
+        // After the owned body's own cockpit publication (cleared unless that
+        // body is the cab): the Original's glass/SELF only with its cab eye.
+        gpu.renderer.set_original_hatch_cockpit(self.cockpit.original())?;
         self.last_camera=Some(camera);
         if door_count==0 {self.audio.doors(door_events,&self.game,camera)?;}else{
             let mut doors=[([self.game.car.x,self.game.car.y],door_events);3];
@@ -861,7 +1025,7 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status()),"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
+            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
 
         )?)
     }

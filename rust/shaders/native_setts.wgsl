@@ -7,7 +7,7 @@ fn setts_surface(input:Output,n0:vec3<f32>)->vec4<f32>{
  if(asphalt_frame.control.y>.5){c=input.color*((scan.r-.5)*1.72+.9);}else if(d>0.){let b=setts_blocks(q);let stone=input.color*(b.y*.4+.8)*(road_noise(p*9.)*.16+.92);c=mix(c,mix(input.color*.5,stone,smoothstep(.004,.02,b.x)),d);}
  let broad=road_fbm(p*.2);c*=(broad*.12+.94)*(smoothstep(.5,.68,broad)*.1+.97);
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
- c*=road_fbm(p*.004)*.14+.93;
+ c*=source_ground_relief(p);
  let w=asphalt_frame.weather;var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
  if(wet>.01){c*=mix(1.,.6,wet);let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);var gloss=1.;if(asphalt_frame.control.y>.5){gloss=smoothstep(.35,.65,scan.r)*1.1+.45;}shine=(puddle*.4+gloss*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*w.z*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}

@@ -340,7 +340,7 @@ impl App {
                 // The genuine default Hatch constructor belongs here before Bike;
                 // its existing stock factory is intentionally unchanged by Crowd.
                 let starter=native_startup_stock_main::prepare_starter(stock,&stream.navigation,&cold.ids,&world,&mut cold.random)?;
-                let mut motion=None;native_startup_stock_main::attach_starter(&mut motion,starter,&world)?;
+                let mut motion=None;native_startup_stock_main::attach_starter(&mut motion,starter,&world,stream.navigation.drive.budget())?;
                 let traffic=native_traffic::NativeTraffic::new(&stream.navigation.drive,cold.ids.clone(),Default::default())?;
                 let contacts=native_motion_bridge::cycles::NativeCycleContacts::new(stream.navigation.drive.budget())?;
                 let people=native_person_contacts::NativePersonContacts::new_population(Default::default(),cold.crowd.capacity(),stream.navigation.drive.budget())?;

@@ -460,6 +460,109 @@ loaded and shared, staged frame, uploads, bytes) and the areas (centre,
 districts file, per-picture kinds, the Original Hatch's kind, lookups and
 reuses).
 
+## Ground relief and sky view
+
+Source: `src/tiles.ts` (`relief`, `tinRelief`, `shadowersFor`, `refreshSky`),
+`src/map/skyView.ts`, `src/shading.ts` (`LATTICE`, `broad`, `SKY_LEAST`),
+`src/webgpu.ts` (`groundColor`, `groundGraph`) and `src/webgpu/common.ts`
+(`skyAmbient`).
+
+What players see: slopes facing the north-west sun are lighter and those
+facing away darker, with the ground's broad variation baked in, on every
+ground surface. Courtyards, narrow lanes and the foot of tall walls get less
+of the sky's light, never less sun or lamplight. From above, every block
+reads as a ring of bright roofs round a darker well.
+
+- **Relief** (per tile, in its existing paid worker: `sop_world::ground_relief`).
+  A TIN tile (14,586 of the 14,595 Prague tiles) gets `tinRelief`: one texel a
+  metre (251²), each texel's slope sampled half a metre either side on the side
+  its middle lies on, through the World's own TIN sampler with the lattice off
+  it. The main-station tiles (59–61 × 61–63) and every `ujezd_now` tile have no
+  TIN and get `relief`: one texel per lattice point (63²), banks and retaining
+  walls as steps, and the edge slopes read from the four edge neighbours'
+  heights (Source's `edges()` once they are loaded). The shade is
+  `round(128·clamp(1 + 1.1(lit − 1), .55, 1.35))/127.5` with V8's `Math.hypot`,
+  times `broad`, stored as three.js `toHalfFloat` does (mantissa truncated).
+  `bare` heights are not in the current data and are not read.
+- **Sky view** (`sop_world::sky_view`, shared with the shell walls' share):
+  the 1 m field of the terrain plus the grounded (`minh` < 3), non-stairwell
+  buildings of the tile and its eight neighbours, 16 rays × 15 reaches.
+  `shadowersFor` drops neighbour outlines beyond the 60 m margin before the
+  worker; ours keeps them, which changes no texel (they fall outside the
+  field). The neighbours are read with the tile, so the map is Source's final
+  state after `refreshSky`. The four glazed Wilsonova stairwells cast no sky
+  shadow, as in Source; this also corrects the shell walls of tile 60_62.
+- **Shading.** `source_ground_relief(p)` replaces the shader's own broad term
+  (`fbm(.004p)·.14 + .93`) before wet darkening, puddles and snow; without a
+  published tile it is exactly that broad term. `source_ground_sky(world)` is
+  `base_lambert`'s ambient factor (`open·.7 + .3`), the hemisphere light only.
+  Asphalt (and area and sheltered), setts (and area), pavement, every land id,
+  Charles stone and setts, the tram bed, open water (after `pWater`) and its
+  paved banks all read them. Every tier: Source gates neither on quality.
+- **Quality contract.** `sop_world::ground_quality::Controls` is the plain
+  by-value struct (`look`, `close_relief`, `street_detail`, `ground_fine`,
+  `ground_flat`). A host builds it from its cached graphics choice with
+  `sop_app::ground_controls::from_effective(&Effective)` (native:
+  `graphics_settings.inputs()`), field for field and validated; a refused
+  Custom value keeps the previous Controls. The tier values exist only in the
+  graphics owner's `LEVELS` (`Tier::settings()`); no second preset table.
+  Relief and sky view read none of these fields.
+- **Mandatory before a page shows.** With materials the browser refuses a
+  packet whose Shell or relief receipt failed or is missing (as it already did
+  for the Shell); with physics, one whose physics IR failed. That is the
+  tile's explicit failure receipt (no retry loop), never an unrelieved page. A
+  page that physics needs is shown only once its cooked payload is installed.
+
+### Browser Source worker recipe (the R65 Bus crossing)
+
+The browser never fetches the offline facade cache, so its seed and every
+Source tile job hold World's existing no-facade recipe
+(`WorkerBudget::for_facade_cache(false)`: capture 336 MiB + Source pavement
+scratch 32 MiB = 368 MiB), as native already does without a facade cache.
+The job carries that recipe with its loan and checks the pair before any
+phase; World's checked profile refuses facade buffers under it and checks
+every phase (relief, Shell, partition, chimney, wires, bins) against the same
+368 MiB. The collider cook that follows a build inside the same loan is
+checked against the loan actually held, not the 384 MiB maximum. Material
+decode keeps its own 384 MiB cold envelope.
+
+The R65 evidence (`1796446455821-10084`: Bus in 2_1 heading north, 2_2
+required and queued, no job) held 417,755,400 B of the 805,306,368 B limit,
+so the 384 MiB loan was refused by 15,102,216 B. The 368 MiB loan admits
+with 1,675,000 B left; relief adds 133,466 B (2_1's receipt, upper bound)
+and the renderer's 65,536 B, leaving 1,475,998 B
+(`node .codex-attachments/bus-admission.cjs` recomputes all of this from the
+evidence, the source constants and the actual ujezd data). On the GPU, 2_2's
+page (Queue copy × 2 plus its relief copy) has 17,869,458 B beside the
+current page, the actors and the material charge with the relief atlas.
+
+Resources (exact):
+
+| Resource | Owner, lifetime | Bytes |
+| --- | --- | --- |
+| Receipt per tile (relief + sky texels, f16) | the PreparedTile, charged in its residency | ≤ 251²·2 + 250²·2 = 251,002 B plus the struct; prepared in ≤ 4 MiB of the same worker |
+| Atlas: R16Float 2D array, 251² × 2 layers per slot | renderer, prepared before every ground material (startup, GPU recovery) | native 51 slots: 12,852,204 B; browser 10 slots: 2,520,040 B; plus the uniform |
+| Uniform: grid, 32 × 32 toroidal tile directory, 64 slot records | renderer | 7,200 B; a page writes 48 B on upload and 4 B on publish/retire |
+| Sampler (linear, clamp, no mips) | renderer | — |
+| CPU bookkeeping | renderer; native streaming admission, browser shared credit | ≤ 64 KiB |
+| Worker inputs (neighbour heights) and the tile's own lattice decode | the job's loan; each decode reserves exactly 3·n² + 1 B, charged before it is allocated | ujezd: 4 × 11,908 B + 11,908 B |
+| Queue copy | browser: in the page's upload reservation (`chunks × 2 + relief`); native: the per-frame upload debit | ≤ 252,004 B once per page |
+
+The atlas bytes come out of the tile cache's GPU envelope, as the other
+renderer allowances do. A page's layers go through its bounded per-frame
+upload with its chunks, the page commits only with them, its directory entry
+is written when it becomes visible (an R1 replacement takes over its old
+page's entry) and is cleared when it retires. Bindings: group 2, 20 (uniform),
+21 (array) and 22 (sampler) on the ground hook, mapped water and tram bed
+layouts: one sampled texture, one sampler and one uniform per fragment stage.
+Pavement's layout reaches the 16-texture limit exactly; the GL translation of
+every ground fragment needs at most 14 combined units.
+
+Status: `asphalt_material.relief_skyview_ready` and `.ground_relief` report
+the atlas (capacity, extent, uploads, committed and published tiles with each
+receipt's kind, edges, shadowers, shade range, mean sky view and enclosed
+texels) and pages that became visible without a receipt (`unrelieved`).
+
 ## Checks
 
 - `node .codex-attachments/check-post.cjs all` (lane-local) runs rustc metadata
@@ -521,6 +624,27 @@ reuses).
   police, Coupe, Sedan and Original Hatch shaders. Every `postShots` picture
   (`rust-street-lamp-smoke.mjs --headlights --post`) checks the shared strips,
   the staged frame against the picture's view and weather, and the kinds.
+- Ground relief and sky view:
+  - The carrier includes `ground_relief/math.rs` itself and compares it bit
+    for bit with values node computes from the actual `shading.ts` noise text
+    and three.js `toHalfFloat` (`.codex-attachments/relief-ref`): the lattice,
+    `broad`, the shade rounding, `Math.hypot` and the half floats.
+  - It validates every consumer's verbatim assembly (asphalt, setts,
+    pavement, land with the mirror hook; tram bed and mosaic, Charles setts
+    and stone, water), checks bindings 20–22 at group 2, the 7,200 B uniform
+    layout, that each relief read is in a fragment stage, that the relief
+    replaces the broad term exactly once, and the GL combined units (≤ 14;
+    `post-metadata/ground-relief-units.json`).
+  - Sop-world's own tests (Root) bake actual Prague tiles: the Old Town TIN
+    tile 56_64 (extents, boxes, texels recomputed from the World sampler, roofs
+    fully open, the same digest with and without the shell, residency charge)
+    and station tile 60_62 (lattice, four edge neighbours, stairwells excluded).
+  - `scripts/rust-asphalt-check.mjs` in `rust-route-smoke.mjs`: on the ordinary
+    `ujezd_now` foot route, eye, third and overhead pictures, after GPU
+    recreation and after resume, the route tile 2_1 must be published with the
+    kind, edge neighbours and shadower count read independently from the map
+    (lattice, 4, 395), a real shade range and sky view, and no page may become
+    visible without its relief.
 - The carrier also validates the assembled streak shader (records 48/16 B as in
   Rust). It checks the streak geometry against `streaks.ts` (mirror point,
   width, length, way, skips, cap, and the quad equal to three's instance matrix

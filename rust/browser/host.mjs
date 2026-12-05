@@ -26,7 +26,12 @@ const xr=new BrowserXR(document.querySelector('#vr'),{game:()=>game,controls,pol
  resume:()=>{haptics.stop();xrPreparing=false;keys.clear();touch.clear();previous=undefined;if(!game)return;game.pause(paused);audioGate();if(!stopped&&!contextLost){if(game.graphics_lost())void recover();else raf=requestAnimationFrame(frame);}},advance});
 if(sourceMaterials){document.querySelector('#vr').disabled=true;document.querySelector('#vr').title='VR is not available in this material preview.';}
 function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visible':!document.hidden;const running=!paused&&!recovering&&!sourceDraining&&!contextLost&&!stopped&&!xrPreparing&&!sourceRestoring&&!sizing&&visible;audio.gate(running);haptics.gate(running);if(game&&!recovering&&!sourceDraining&&!xrPreparing&&!sizing){const s=audio.state();game.audio_state(s.running,s.on,s.seconds);}}
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));void serviceWorld();}
+// Platform readings Rust applies: the minimap's pixel ratio and the live
+// reduce-motion request Source's "Use device setting" walking camera follows.
+// Sent from the frame path only, never while an async Rust borrow is held.
+const reduceMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');let deviceSent='';
+function syncDevice(){const r=reduceMotion&&reduceMotion.media!=='not all'?reduceMotion.matches:undefined,d=Math.min(devicePixelRatio||1,2),key=r+':'+d;if(key===deviceSent)return;game.set_pixel_ratio(d);game.settings_reduced_motion(r);deviceSent=key;if(settingsShown)renderSettings(game.settings_state());}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));void serviceWorld();}
 // The owned Rust job holds its prepaid loan across IO; this host never borrows
 // WebGame across that await. Publish only outside existing GPU/XR mutable awaits.
 async function serviceWorld(){
@@ -100,29 +105,69 @@ function pause(value){if(xrPreparing)return;paused=value;xr.clearInput();touch.p
 // Shared Rust Settings rows: the page only presents them and routes keys.
 let settingsShown=false;
 const settingsKeys={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'activate'};
+// The First-person controls page (shared sop_app::first_person rows): Source's
+// sliders and select for pointer/touch, the same rows by keys/controller.
+const fpNames={FieldOfView:'fov',LookSensitivity:'sensitivity',WalkingCamera:'motion'};
+function fpReading(r){const c=r.control;return c.kind==='Range'?c.value+c.unit:c.options.find(o=>o.id===c.value)?.label||'';}
+function renderFirstPerson(it,root,fresh){
+ if(fresh||root.querySelectorAll('.fp-row').length!==it.rows.length){
+  const scope=document.createElement('p');scope.className='fp-note';scope.id='settings-fp-scope';
+  root.replaceChildren(scope,...it.rows.map(r=>{
+   const name=fpNames[r.row],row=document.createElement('div'),label=document.createElement('label'),out=document.createElement('output');
+   row.className='fp-row';row.dataset.row=name;label.htmlFor='settings-fp-'+name;out.htmlFor='settings-fp-'+name;
+   let control;
+   if(r.control.kind==='Range'){control=document.createElement('input');control.type='range';control.min=r.control.min;control.max=r.control.max;control.step=r.control.step;control.addEventListener('input',()=>settingsFirstPerson(name,control.value));}
+   else{control=document.createElement('select');for(const o of r.control.options)control.add(new Option(o.label,o.id));control.addEventListener('change',()=>settingsFirstPerson(name,control.value));}
+   control.id='settings-fp-'+name;control.dataset.camera=name;row.append(label,control,out);
+   if(name==='motion'){const note=document.createElement('p');note.className='fp-note';note.id='settings-fp-device';row.append(note);}
+   return row;}));
+ }
+ root.querySelector('#settings-fp-scope').textContent=it.scope;
+ for(const r of it.rows){
+  const name=fpNames[r.row],row=root.querySelector(`[data-row="${name}"]`),control=row.querySelector('input,select'),reading=fpReading(r);
+  row.classList.toggle('selected',r.selected);row.querySelector('label').textContent=r.label;
+  if(r.control.kind==='Range'){if(control.value!==String(r.control.value))control.value=r.control.value;control.setAttribute('aria-valuetext',reading);row.querySelector('output').textContent=reading;}
+  else{[...control.options].forEach((o,n)=>{o.textContent=r.control.options[n].label;});if(control.value!==r.control.value)control.value=r.control.value;}
+  if(name==='motion'){const note=row.querySelector('#settings-fp-device');note.textContent=it.device||'';note.hidden=!it.device;}
+ }
+}
+let fpAnnounced='';
 function renderSettings(raw){
  const s=typeof raw==='string'?JSON.parse(raw):raw,box=document.querySelector('#settings');
  settingsShown=s.open;box.hidden=!s.open;document.documentElement.lang=s.lang;
  const i=views.indexOf(s.view);if(i>=0)viewIndex=i;
- if(!s.open)return s;
- const it=s.items,list=document.querySelector('#settings-rows');
+ if(!s.open){box.dataset.page='';return s;}
+ const it=s.items,list=document.querySelector('#settings-rows'),fp=document.querySelector('#settings-fp'),nested=it.page==='FirstPerson',was=box.dataset.page;box.dataset.page=it.page;
  document.querySelector('#settings-title').textContent=it.title[0];document.querySelector('#settings-sub').textContent=it.title[1];
  document.querySelector('#settings-close').setAttribute('aria-label',it.hints[1]);
- list.replaceChildren(...it.rows.map((r,n)=>{const li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('span');
-  li.id='settings-row-'+n;li.dataset.index=n;li.setAttribute('role','option');li.setAttribute('aria-selected',String(r.selected));li.setAttribute('aria-disabled',String(!r.editable));
-  a.textContent=r.label;b.className='value';b.textContent=r.value;li.append(a,b);return li;}));
- list.setAttribute('aria-activedescendant','settings-row-'+it.rows.findIndex(r=>r.selected));
+ list.hidden=nested;fp.hidden=!nested;
+ if(nested){
+  renderFirstPerson(it,fp,was!=='FirstPerson');
+  const r=it.rows.find(r=>r.selected),say=r?r.label+' '+fpReading(r):'';
+  if(was!=='FirstPerson'){fpAnnounced=say;fp.focus();}else if(say!==fpAnnounced){fpAnnounced=say;document.querySelector('#settings-fp-live').textContent=say;}
+ }else{
+  list.replaceChildren(...it.rows.map((r,n)=>{const li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('span');
+   li.id='settings-row-'+n;li.dataset.index=n;li.setAttribute('role','option');li.setAttribute('aria-selected',String(r.selected));li.setAttribute('aria-disabled',String(!r.editable));
+   if(r.row==='FirstPerson')li.setAttribute('aria-haspopup','true');
+   a.textContent=r.label;b.className='value';b.textContent=r.value;li.append(a,b);return li;}));
+  list.setAttribute('aria-activedescendant','settings-row-'+it.rows.findIndex(r=>r.selected));
+  if(was==='FirstPerson')list.focus();
+ }
  document.querySelector('#settings-message').textContent=it.message;document.querySelector('#settings-hints').textContent=it.hints.join(' · ');
  return s;
 }
 function openSettings(){if(!game||settingsShown||sourceRestoring||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||xr.active||xr.busy)return;pause(true);const s=renderSettings(game.settings_open());document.querySelector('#settings-rows').focus();return s;}
 function closeSettings(){if(!settingsShown)return;game.settings_close();renderSettings(game.settings_state());pause(false);canvas.focus?.();}
+// Escape/B/the dialog's back button: a nested page returns to the main rows;
+// the main rows close Settings and resume play (Source main.ts Escape).
+function settingsBack(){if(!settingsShown)return;const s=renderSettings(game.settings_back());if(!s.open){pause(false);canvas.focus?.();}return s;}
 function settingsKey(name){return renderSettings(game.settings_input(name));}
+function settingsFirstPerson(name,value){if(!settingsShown)return;try{return renderSettings(game.settings_first_person(name,String(value)));}catch(error){fail(error);}}
 // Pointer/touch: a tap selects a row; a tap on the selected row chooses it.
 function settingsPick(index){let s=JSON.parse(game.settings_state());const at=()=>s.items.rows.findIndex(r=>r.selected);
  if(at()===index)return settingsKey('activate');for(let n=0;n<s.items.rows.length&&at()!==index;n++)s=settingsKey('down');return s;}
 // Source main.ts: Escape pauses by opening Settings and closes them again.
-function escape(){if(settingsShown)closeSettings();else if(paused)pause(false);else openSettings();}
+function escape(){if(settingsShown)settingsBack();else if(paused)pause(false);else openSettings();}
 
 function controls(){return [Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown')),Number(keys.has('KeyA')||keys.has('ArrowLeft'))-Number(keys.has('KeyD')||keys.has('ArrowRight')),keys.has('Space'),keys.has('ShiftLeft')||keys.has('ShiftRight'),keys.has('AltLeft')||keys.has('AltRight')];}
 function pollPad(dt){
@@ -166,7 +211,7 @@ async function recover(){
 }
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
 function frame(time){if(stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
-addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){audio.toggle();audioGate();void audio.activate(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
+addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){audio.toggle();audioGate();void audio.activate(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 addEventListener('keyup',e=>keys.delete(e.code));
 addEventListener('blur',()=>{if(game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
@@ -192,8 +237,9 @@ canvas.addEventListener('pointermove',e=>{
   if(fingers.size===2&&spread>0&&next>0)game.zoom_by(spread/next);spread=next;return;
  }
  if(drag?.id!==e.pointerId||game.overhead())return;
- const s=JSON.parse(game.status()).game,scale=drag.touch?Math.PI/Math.max(240,Math.min(innerWidth,innerHeight)):.005;
- game.orbit(s.orbit_yaw-(e.clientX-drag.x)*scale,s.orbit_pitch+(e.clientY-drag.y)*scale);drag.x=e.clientX;drag.y=e.clientY;
+ // Rust applies Source's Look sensitivity (on foot in first person).
+ const scale=drag.touch?Math.PI/Math.max(240,Math.min(innerWidth,innerHeight)):.005;
+ game.look(-(e.clientX-drag.x)*scale,(e.clientY-drag.y)*scale);drag.x=e.clientX;drag.y=e.clientY;
 });
 try{
  if(query.has('owned')&&(!(sourceVan||sourceOrdinary||sourceFormed||sourceBus)||!sourceRapier||!sourceDetailed))throw Error('owned=van/ordinary/sedan/coupe/bus/minibus requires world=source&materials=source&actors=detailed&physics=rapier');
@@ -202,17 +248,18 @@ try{
  resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus)):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed)):sourceOrdinary?WebGame.create_source_ordinary:sourceVan?WebGame.create_source_van:sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed)):sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,'/data/ujezd_now','/',query.get('backend')||'webgpu',...civil());
  // Source preferences (language, stored camera choice) before the first frame.
  renderSettings(game.settings_start(query.get('lang'),navigator.language||'en',query.has('vr'),query.has('tps'),query.has('fps')));
+ syncDevice();
 
  if(document.hidden)pause(true);message.hidden=true;
  document.querySelector('#save').disabled=false;document.querySelector('#load').disabled=false;
  const opener=document.querySelector('#settings-open');opener.disabled=false;
  const guard=f=>(...a)=>{if(sizing)return;try{return f(...a);}catch(error){fail(error);}};
  opener.addEventListener('click',guard(()=>{opener.blur();openSettings();}));
- document.querySelector('#settings-close').addEventListener('click',guard(closeSettings));
+ document.querySelector('#settings-close').addEventListener('click',guard(settingsBack));
  document.querySelector('#settings-rows').addEventListener('click',guard(e=>{const li=e.target.closest('li');if(li&&settingsShown)settingsPick(Number(li.dataset.index));}));
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
  globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
-  settings:{open:openSettings,close:closeSettings,key:settingsKey,pick:settingsPick,escape,state:()=>JSON.parse(game.settings_state()),shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),interact:()=>game.interact(),
+  settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,escape,state:()=>JSON.parse(game.settings_state()),shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
   step:(count,input={})=>{if(!Number.isInteger(count)||count<1||count>600)throw Error('bounded fixed-step count');cancelAnimationFrame(raf);previous=undefined;for(let i=0;i<count;i++){pollPad(1/60);advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);}return JSON.parse(game.status());},

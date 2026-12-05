@@ -165,14 +165,21 @@ pub struct Person {
     pub hurt: Option<f64>,
     pub grave: bool,
     pub rider_seed: Option<u64>,
+    /// Source tours guide protection; hold remains a distinct Source state.
+    pub kept: bool,
     target: Option<Spot>,
     pub hold: Option<Hold>,
 }
+/// Checked against the same full-ID owner before using a solved old-pose contact.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PoseRevision(u64);
 pub struct Civilian {
+    revision: PoseRevision,
     lease: ActorLease,
     data: Person,
 }
 impl Civilian {
+    pub fn pose_revision(&self)->PoseRevision { self.revision }
     pub fn id(&self) -> CityActorId {
         self.lease.id()
     }
@@ -280,6 +287,8 @@ pub struct Crowd {
     people: Vec<Civilian>,
     pending: Option<Person>,
     pending_spawn: Option<ejection::SpawnAt>,
+    pending_reuse: Option<(CityActorId,PoseRevision)>,
+    source_room: Option<usize>,
     pending_owner: Arc<std::sync::atomic::AtomicBool>,
     serial: u64,
     limits: Limits,
@@ -334,6 +343,8 @@ impl Crowd {
             people,
             pending: None,
             pending_spawn: None,
+            pending_reuse: None,
+            source_room: None,
             pending_owner: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             serial: 0,
             limits,
@@ -575,6 +586,7 @@ impl Crowd {
             hurt: None,
             grave: false,
             rider_seed: None,
+            kept: false,
             target: None,
             hold: None,
         };
@@ -612,6 +624,7 @@ impl Crowd {
         if !ready(p) {
             return Ok(None);
         }
+        if self.pending_reuse.is_some(){ return self.admit_reused(ids); }
         let lease = if let Some(capacity) = capacity {
             ids.allocate_reserved(capacity)?
         } else {
@@ -620,6 +633,7 @@ impl Crowd {
         let id = lease.id();
         self.pending_spawn = None;
         self.people.push(Civilian {
+            revision:PoseRevision::default(),
             lease,
             data: self.pending.take().unwrap(),
         });

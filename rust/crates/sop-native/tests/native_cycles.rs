@@ -180,7 +180,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
     assert_eq!(crowd.spare_ejections(), 7);
     let mut traffic = NativeTraffic::new(&drive, ids.clone(), Default::default()).unwrap();
     let mut motion = NativeMotion::new(Default::default()).unwrap();
-    let mut bridge = NativeMotionBridge::new().unwrap();
+    let mut bridge = NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut state = cycles::NativeCycleContacts::new(&budget).unwrap();
     let mut contacts =
         native_person_contacts::NativePersonContacts::new(Default::default()).unwrap();

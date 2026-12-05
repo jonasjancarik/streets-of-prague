@@ -504,7 +504,7 @@ pub(crate) mod tests {
         PreparedTile {
             close:Arc::new(Vec::new()),
             shell: Ok(None),
-            shell_requested: false,
+            shell_requested: false,ground_relief: Ok(None),
             land_use:Ok(None),mapped_fences:Ok(None),static_tram:Ok(None),lamp_rails:Ok(None),chimney_smoke:None,
             world_pin,
             bins: Ok(None),

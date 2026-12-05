@@ -15,6 +15,21 @@ pub struct Segment {
     pub b: [f32; 2],
 }
 pub const MAX_ROUTE_SEGMENTS: usize = 8192;
+/// Exact retained buffers `Gpu::new` creates: road segments, route segments,
+/// route view (32 B), panel uniform and three road-width uniforms (48 B each).
+pub const GPU_BUFFER_BYTES: u64 = (MAX_SEGMENTS * size_of::<Segment>()
+    + MAX_ROUTE_SEGMENTS * size_of::<RouteSegment>()
+    + 32
+    + 4 * 48) as u64;
+/// Exact retained R8 road-width unions (one byte a texel, one level each).
+pub const GPU_TEXTURE_BYTES: u64 = 3 * MASK_SIZE as u64 * MASK_SIZE as u64;
+/// Whole retained renderer minimap, for hosts that prepay it before creating
+/// the renderer. `Gpu::status` reports the actual sizes it created.
+pub const GPU_BYTES: u64 = GPU_BUFFER_BYTES + GPU_TEXTURE_BYTES;
+/// Most one `update_navigation` call stages through `Queue::write_buffer`:
+/// every street segment, every route segment, the route view, the three
+/// road-width uniforms and the panel uniform. Never more than the buffers.
+pub const QUEUE_BYTES: u64 = GPU_BUFFER_BYTES;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct RouteSegment {
@@ -791,5 +806,16 @@ mod goal_tests {
         };
         assert_eq!(fractional.goal_pixels(), Some([85.25, 0.]));
         assert_eq!(size_of::<PanelUniform>(), 48);
+    }
+    #[test]
+    fn retained_invoice_is_the_created_resources() {
+        // Gpu::new: 65,536 x 16 B roads, 8,192 x 24 B route, 32 B route view,
+        // 48 B panel + 3 x 48 B widths; three 900 x 900 R8 masks.
+        assert_eq!(size_of::<Segment>(), 16);
+        assert_eq!(size_of::<RouteSegment>(), 24);
+        assert_eq!(GPU_BUFFER_BYTES, 1_048_576 + 196_608 + 32 + 192);
+        assert_eq!(GPU_TEXTURE_BYTES, 2_430_000);
+        assert_eq!(GPU_BYTES, 3_675_408);
+        const { assert!(QUEUE_BYTES <= GPU_BUFFER_BYTES); }
     }
 }

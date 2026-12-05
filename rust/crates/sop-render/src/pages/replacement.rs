@@ -28,6 +28,7 @@ impl Renderer {
             self.pages.get(&old).is_some_and(|p| p.ready),
             "old tile page unavailable"
         );
+        self.ground_relief_commit_gate(next)?;
         self.pages
             .get(&next)
             .ok_or_else(|| anyhow::anyhow!("replacement upload page missing"))?
@@ -58,6 +59,7 @@ impl PreparedTileReplacement<'_> {
             .get_mut(&self.next)
             .expect("checked page")
             .ready = true;
+        self.renderer.publish_ground_relief(self.next);
         self.renderer.retire_tile(self.old);
     }
 }

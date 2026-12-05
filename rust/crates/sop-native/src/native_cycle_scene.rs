@@ -174,7 +174,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
     let motion = NativeMotion::new(Default::default())
         .map_err(|e| anyhow::anyhow!("cycle Motion allocation: {e:?}"))?;
     let bridge =
-        NativeMotionBridge::new().map_err(|e| anyhow::anyhow!("cycle bridge allocation: {e:?}"))?;
+        NativeMotionBridge::new(budget).map_err(|e| anyhow::anyhow!("cycle bridge allocation: {e:?}"))?;
     let vehicle =
         CityVehicle::from_restored_cycle(budget, ids, cycle.car, cycle.support, &cycle.paint)?;
     let city_id = vehicle.id();

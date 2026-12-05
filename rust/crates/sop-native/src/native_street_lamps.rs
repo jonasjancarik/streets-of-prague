@@ -553,6 +553,7 @@ impl State {
         clippy::too_many_arguments,
         reason = "Actual Source gather/frame owners remain explicit"
     )]
+    #[allow(dead_code, reason = "default-quality compatibility entry for direct source fixtures")]
     pub fn prepare(
         &mut self,
         source: &Loaded,

@@ -6,6 +6,7 @@ use sop_core::{city_identity::CityActorId, network::NetworkError};
 pub(crate) enum Outcome {
     Live,
     RetiredBeforeEffects,
+    ReusedBeforeEffects,
 }
 pub(crate) struct Frame<const N: usize = 8> {
     stamp: Option<(u64, u64)>,
@@ -93,6 +94,28 @@ impl<const N: usize> Frame<N> {
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"stamp":self.stamp,"ids":self.ids.as_slice(),"retired_by_source":self.retired.as_slice(),"delivered":self.delivered.as_slice()})
+    }
+}
+/// Only reusable Source civilians need a second pose identity; service owners
+/// retain the original compact Frame and their existing typed retirement.
+pub(crate) struct RevisionFrame<const N:usize>{frame:Frame<N>,revisions:[sop_core::crowd::PoseRevision;N]}
+impl<const N:usize> Default for RevisionFrame<N>{fn default()->Self{Self{frame:Default::default(),revisions:[Default::default();N]}}}
+impl<const N:usize> RevisionFrame<N>{
+    pub fn retired(&mut self,id:CityActorId){self.frame.retired(id)}
+    pub fn status(&self)->serde_json::Value{self.frame.status()}
+    pub fn begin_with_revisions(&mut self,stamp:(u64,u64),ids:[Option<CityActorId>;N],revisions:[sop_core::crowd::PoseRevision;N])->Result<(),NetworkError>{
+        if self.frame.stamp==Some(stamp)&&self.revisions!=revisions{return Err(NetworkError::Invalid("R2 changed person pose witness"));}
+        self.frame.begin(stamp,ids)?;self.revisions=revisions;Ok(())
+    }
+    /// A reused Source object keeps its lease but no longer owns the solved old pose.
+    pub fn consume_with_revision(&mut self,stamp:(u64,u64),id:CityActorId,current:Option<sop_core::crowd::PoseRevision>)->Result<Outcome,NetworkError>{
+        if self.frame.stamp!=Some(stamp){return Err(NetworkError::Invalid("R2 stale person receipt"));}
+        let i=self.frame.ids.iter().position(|v|*v==Some(id)).ok_or(NetworkError::Invalid("R2 unknown full person ID"))?;
+        if current.is_some_and(|r|r!=self.revisions[i]) {
+            if self.frame.delivered[i]||self.frame.retired[i]{return Err(NetworkError::Invalid("R2 duplicate reused person outcome"));}
+            self.frame.delivered[i]=true;return Ok(Outcome::ReusedBeforeEffects);
+        }
+        self.frame.consume(stamp,id,current.is_some())
     }
 }
 #[cfg(test)]

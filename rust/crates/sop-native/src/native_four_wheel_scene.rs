@@ -223,7 +223,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
     );
     let motion = NativeMotion::new(Default::default())
         .map_err(|e| anyhow::anyhow!("four-wheel Motion allocation: {e:?}"))?;
-    let bridge = NativeMotionBridge::new()
+    let bridge = NativeMotionBridge::new(graph.budget())
         .map_err(|e| anyhow::anyhow!("four-wheel Bridge allocation: {e:?}"))?;
     let traffic = NativeTraffic::new(graph, ids.clone(), Default::default())?;
     let city = CityVehicle::from_restored_four_wheel(

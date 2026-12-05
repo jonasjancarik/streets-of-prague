@@ -5,6 +5,8 @@ pub(super) enum Work {
     Build {
         physics: bool,
         install: bool,
+        /// The exact recipe the held permit paid for (State::job).
+        recipe: WorkerBudget,
     },
     Cook {
         source: Arc<sop_world::physics_source::Prepared>,
@@ -67,10 +69,14 @@ impl SourceJob {
         } = self;
         let cancelled = || flag.load(Ordering::Acquire) || scene.strong_count() == 0;
         let build = matches!(&work, Work::Build { .. });
+        let held = permit.bytes();
         let result = async {
             ensure!(!cancelled(), "Source job cancelled");
             match work {
-                Work::Build { physics, install } => {
+                Work::Build { physics, install, recipe } => {
+                    // Every World phase below is checked against `recipe`; the
+                    // loan must be exactly that, never a different allowance.
+                    ensure!(held == recipe.bytes(), "Source worker loan {held} differs from its recipe {recipe:?}");
                     let mut bytes = TileBytes::fetch(&data, &index, ticket.tile).await?;
                     if materials {
                         bytes
@@ -80,13 +86,14 @@ impl SourceJob {
                                 sop_world::building_shell::Request::Requested,
                             )
                             .await;
+                        // Source ground relief/sky view, reusing the shell's shapes.
+                        bytes = bytes.with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+                        bytes.fetch_ground_relief(&data, &index).await;
                     }
                     ensure!(!cancelled(), "Source job cancelled");
                     let tile = bytes
                         .with_source_ground()
-                        .with_worker_budget(
-                            sop_world::tile_job::physics_budget::WorkerBudget::Maximum,
-                        )
+                        .with_worker_budget(recipe)
                         .build_with_sources_and_coverage_and_bins_and_physics(
                             index,
                             Some(sources),
@@ -95,10 +102,19 @@ impl SourceJob {
                             physics,
                             cancelled,
                         )?;
-                    if materials {
-                        check_shell(&tile, &tile.world.index)?;
-                    }
+                    check_required(&tile, &tile.world.index, materials, physics)?;
                     let cooked = if install {
+                        // The collider cook overlaps the finished packet inside
+                        // this SAME loan: check it against the loan actually
+                        // held, not the larger maximum worker recipe.
+                        let source = tile
+                            .physics
+                            .as_ref()
+                            .map_err(|e| anyhow::anyhow!("Source physics IR: {e}"))?
+                            .as_ref()
+                            .context("requested Source physics IR absent")?;
+                        let overlap = crate::rapier::cold_bytes(source, tile.cpu_budget_bytes)?;
+                        ensure!(overlap <= held, "Source cook overlap {overlap} exceeds the held worker loan {held}");
                         Some(crate::rapier::cook(&tile, cancelled)?)
                     } else {
                         None

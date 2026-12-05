@@ -7,6 +7,7 @@ pub struct ParkedPerson {
     owner: Arc<std::sync::atomic::AtomicBool>,
     person: Option<Person>,
     request: Option<ejection::SpawnAt>,
+    reuse: Option<(CityActorId,PoseRevision)>,
     _allocation: OwnedAllocation,
 }
 
@@ -83,6 +84,7 @@ impl Crowd {
             owner: self.pending_owner.clone(),
             person: self.pending.take(),
             request: self.pending_spawn.take(),
+            reuse: self.pending_reuse.take(),
             _allocation: allocation,
         }))
     }
@@ -98,12 +100,13 @@ impl Crowd {
         if !Arc::ptr_eq(&p.owner, &self.pending_owner) {
             return Err(Error::Invalid("foreign parked person"));
         }
-        if self.pending.is_some() || self.people.len() >= self.limits.people {
+        if self.pending.is_some() || self.people.len() >= self.limits.people && p.reuse.is_none() {
             return Err(Error::Limit("parked person staging capacity"));
         }
         let mut p = parked.take().expect("validated parked person");
         self.pending = p.person.take();
         self.pending_spawn = p.request.take();
+        self.pending_reuse=p.reuse.take();
         Ok(())
     }
     /// A native future-person lease is capacity, not a rendered actor. Refusal
@@ -120,6 +123,10 @@ impl Crowd {
         let Some(p) = self.pending.as_ref() else {
             return Ok(None);
         };
+        if self.pending_reuse.is_some(){
+            if !ready(p){ return Ok(None); }
+            return self.admit_reused(ids);
+        }
         let Some(l) = lease.as_ref() else {
             return Err(Error::Invalid("missing reserved person lease"));
         };
@@ -136,6 +143,7 @@ impl Crowd {
         let id = lease.id();
         self.pending_spawn = None;
         self.people.push(Civilian {
+            revision:PoseRevision::default(),
             lease,
             data: self.pending.take().expect("candidate"),
         });
