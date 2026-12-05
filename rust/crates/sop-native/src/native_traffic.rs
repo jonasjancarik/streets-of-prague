@@ -1506,13 +1506,7 @@ impl NativeTraffic {
             }
             self.external_bodies.push(body);
         }
-        if self
-            .external_bodies
-            .iter()
-            .filter(|b| matches!(b.key, BodyKey::City(_)))
-            .count()
-            + self.traffic.agents().len()
-            > self.ids.capacity()
+        if self.external_bodies.len()+self.traffic.agents().len()>1024
         {
             return Err(NetworkError::Limit("shared native city actors"));
         }
@@ -2067,11 +2061,11 @@ impl NativeTraffic {
                     "body_style":p.map(|p|p.body_style),
                     "variant":p.and_then(|p|p.variant.as_ref()),
                     "supported_player_four_wheel":CityVehicle::supported_player_four_wheel(&v.car),
-                    "entry_geometry":v.car.interaction_geometry,
+                    "entry_geometry":v.car.interaction_geometry,"pavement_driver":v.pavement_driver(),"on_pavement":a.on_pavement(),
                 })
             })
             .collect();
-        serde_json::json!({"parked_query_credit":self.parked_query_credit_bytes(),"profile":"native_known_actors","missing":["signals","scheduled_buses","parked_natural_departures","full_crowd_population","trams","responders","furniture"],
+        serde_json::json!({"parked_query_credit":self.parked_query_credit_bytes(),"profile":"native_known_actors","missing":["signals","scheduled_buses","full_crowd_population","trams","responders","furniture"],
             "profiles":profiles,"signals":self.signal_status(),
             "people_snapshot":self.people.len(),"emergency_snapshot":self.emergencies.len(),"cycles":self.mounted_riders(),"mounted_riders":self.mounted_riders(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
@@ -2169,4 +2163,13 @@ mod source_retirement_tests {
   traffic.mark_source_loose_retired(&second).unwrap();assert!(traffic.retired_before_contacts(id));assert!(!traffic.snapshot.circles.iter().any(|c|c.body==Some(BodyKey::City(old))));
   let mut count=0;traffic.frozen_cars_near([0.,0.],8.,&mut |_|{count+=1;Ok(())}).unwrap();assert_eq!(count,0,"only authenticated actual retirements are absent from later Source queries");
  }
+}
+#[cfg(test)]
+mod pavement_cache_tests{
+    use super::*;
+    struct Flat;impl Ground for Flat{fn ready(&self,_:f64,_:f64)->bool{true}fn height(&self,_:f64,_:f64)->f64{0.}fn solid(&self,_:f64,_:f64)->bool{false}}
+    #[test]
+    fn full_parked_id_uses_paid_compact_picture_hold_and_arrival_slots(){
+        let source:serde_json::Value=serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();let mut graph=DriveGraph::default();let _batch=graph.add_batch(serde_json::from_value(source["raws"].clone()).unwrap()).unwrap();let edge=graph.edges().iter().find(|e|e.path().length()>50.).unwrap().clone();let station=10.;let p=edge.path().at(station);let ids=CityIds::new_with_parked_pool(graph.budget(),1024,2416,1).unwrap();let pool=ids.parked_pool().unwrap();let mut count=pool.reserve_capacity(1).unwrap();let(profile,paint)=sop_core::traffic::source_constructor_profile(FourWheelClass::Hatch,&mut||0.5).unwrap();let car=Car::from_profile(profile,p.x+p.ang.sin()*3.,p.y-p.ang.cos()*3.,p.ang).unwrap();let support=sop_core::support::Support{height:Some(0.),level:Some(0),..Default::default()};let parked=traffic::ParkedCar::from_prepared(&pool,&mut count,car,support,paint).unwrap();let id=parked.id();assert!(id.slot()>=3440);let run=traffic::PavementRun::choose(parked.car(),edge,station,&mut||0.).unwrap().unwrap();let mut native=NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();let proof=parked.prepare_activation(graph.budget()).unwrap();let adoption=native.traffic.prepare_pavement(&graph,&pool,id,parked.car(),&run,&mut||0.5).unwrap();let vehicle=parked.activate(proof).unwrap_or_else(|_|panic!("actual parked lease"));native.traffic.adopt_pavement(vehicle,adoption).unwrap();native.extract(&Flat).unwrap();assert_eq!(native.poses()[0].id,id);assert_eq!(native.paint_slots.len(),1);assert_eq!(native.paint_cache.len(),1024);assert!(native._paint_slot_memory.bytes()>0);native.held_mask.push(Some(id));native.held_mask.sort_unstable_by_key(|id|id.map_or(0,CityActorId::encoded));assert!(held(&native.held_mask,id));assert!(held_key(&native.held_mask,CarKey(id.encoded())));let pose=native.poses()[0].transform;native.extract(&Flat).unwrap();assert_eq!(native.poses()[0].transform,pose);native.initialized=true;assert_eq!(native.release_agents_for_arrival().unwrap(),1);assert!(!ids.is_live(id));assert!(native.paint_slots.is_empty());assert!(native.held_mask.is_empty());assert_eq!(ids.active(),0);assert_eq!(pool.active(),0);
+    }
 }

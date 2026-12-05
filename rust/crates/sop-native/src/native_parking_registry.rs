@@ -108,8 +108,9 @@ impl Registry {
     }
     #[cfg(feature="rapier-physics")]
     pub fn retired_active(&mut self,home:usize,row:usize,id:CityActorId)->Result<()>{let e=&mut self.homes[home].cars[row];ensure!(e.active==Some(id),"parking actual retired tile association");e.active=None;e.pavement=None;Ok(())}
-    pub fn append(&mut self,mut next:Self,cache:&Cache<PreparedTile>)->Result<()>{
-        let total=self.count()+next.count();self.departures.as_mut().unwrap().grow(cache,total)?;
+    pub fn prepare_departure_capacity(&mut self,cache:&Cache<PreparedTile>,additional:usize)->Result<()>{let count=self.count().checked_add(additional).context("pavement live order census overflow")?;self.departures.as_mut().unwrap().grow(cache,count)}
+    pub fn append(&mut self,mut next:Self)->Result<()>{
+        ensure!(self.departures.as_ref().unwrap().capacity()>=self.count()+next.count(),"pavement whole live order prepaid before identity publication");
         ensure!(self.epoch==next.epoch&&self.map.ptr_eq(&next.map)&&self.ids.same_namespace(&next.ids)&&self.homes.len()+next.homes.len()<=49,"parking same-issuer live cohort publication");
         ensure!(next.homes.iter().all(|n|!self.homes.iter().any(|h|h.recipe.stamp.ticket().tile==n.recipe.stamp.ticket().tile)),"parking duplicate live home");
         if !self.ids.same_pool(&next.ids){ensure!(self.accepted.accepted==0&&self.homes.iter().all(|h|h.cars.is_empty())&&next.ids.is_parked_pool(),"parking zero-census pool activation");self.ids=next.ids.clone();}
@@ -271,11 +272,11 @@ impl Registry {
         for home in &self.homes{for e in &home.cars{
             let (id,car,support)=if let Some(p)=&e.owner{(p.id(),p.car(),p.support())}else if let Some(v)=e.active.and_then(|id|motion.and_then(|m|m.vehicle(id))){(v.id(),&v.car,&v.support)}else{continue;};
             let distance=(car.x-point[0]).hypot(car.y-point[1]);
-            let row=(distance,id,car,support,home.recipe.stamp.ticket(),e.owner.is_some());
+            let row=(distance,id,car,support,home.recipe.stamp.ticket(),e.owner.is_some(),e.pavement.is_some());
             if nearest.len()<16{nearest.push(row);}else if distance<nearest.last().unwrap().0{nearest.pop();nearest.push(row);}else{continue;}
             nearest.sort_unstable_by(|a,b|a.0.total_cmp(&b.0).then_with(||a.1.encoded().cmp(&b.1.encoded())));
         }}
-        let nearby:Vec<_>=nearest.into_iter().map(|(distance,id,car,support,ticket,logical)|serde_json::json!({"id":id,"ticket":ticket,"logical":logical,"stopped_import":car.requires_external_import(),"vx":car.vx,"vy":car.vy,"distance":distance,"x":car.x,"y":car.y,"h":car.h,"height":support.height,"level":support.level,"class":car.four_wheel().map(|p|p.class),"variant":car.four_wheel().and_then(|p|p.variant.as_ref()),"cycle":match car.kind(){sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Moto)=>Some("moto"),_=>None},"entry_geometry":car.interaction_geometry,"damage":car.damage,"burnt":car.burnt})).collect();
-        serde_json::json!({"departures":self.departures.as_ref().map(|d|d.status()),"epoch":self.epoch,"wait":self.wait,"accepted":self.accepted.accepted,"four_wheel":self.accepted.four_wheel,"moto":self.accepted.moto,"logical":self.logical().count(),"active":self.homes.iter().flat_map(|h|&h.cars).filter(|e|e.active.is_some()).count(),"pool_capacity":self.ids.capacity(),"pool_active":self.ids.active(),"header_credit":self._memory.bytes(),"nearby":nearby,"source_tiles":self.homes.iter().map(|h|serde_json::json!({"ticket":h.recipe.stamp.ticket(),"posts_stamp":h.recipe.post_stamp,"accepted":h.recipe.output.counts.accepted})).collect::<Vec<_>>()})
+        let nearby:Vec<_>=nearest.into_iter().map(|(distance,id,car,support,ticket,logical,pavement)|serde_json::json!({"id":id,"ticket":ticket,"logical":logical,"pavement":pavement,"stopped_import":car.requires_external_import(),"vx":car.vx,"vy":car.vy,"distance":distance,"x":car.x,"y":car.y,"h":car.h,"height":support.height,"level":support.level,"class":car.four_wheel().map(|p|p.class),"variant":car.four_wheel().and_then(|p|p.variant.as_ref()),"cycle":match car.kind(){sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Moto)=>Some("moto"),_=>None},"entry_geometry":car.interaction_geometry,"damage":car.damage,"burnt":car.burnt})).collect();
+        serde_json::json!({"departures":self.departures.as_ref().map(|d|d.status()),"epoch":self.epoch,"wait":self.wait,"accepted":self.accepted.accepted,"four_wheel":self.accepted.four_wheel,"moto":self.accepted.moto,"pavement":self.accepted.pavement,"logical":self.logical().count(),"active":self.homes.iter().flat_map(|h|&h.cars).filter(|e|e.active.is_some()).count(),"pool_capacity":self.ids.capacity(),"pool_active":self.ids.active(),"header_credit":self._memory.bytes(),"nearby":nearby,"source_tiles":self.homes.iter().map(|h|serde_json::json!({"ticket":h.recipe.stamp.ticket(),"posts_stamp":h.recipe.post_stamp,"accepted":h.recipe.output.counts.accepted})).collect::<Vec<_>>()})
     }
 }

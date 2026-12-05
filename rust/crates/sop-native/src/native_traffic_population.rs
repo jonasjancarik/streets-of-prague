@@ -28,7 +28,7 @@ impl Meta {
 )]
 pub(crate) enum BusRefill{Complete(Option<CityActorId>),Pending}
 pub(crate) type BusRefillFn<'a>=dyn FnMut(&mut Traffic,&mut dyn FnMut()->f64,&mut dyn FnMut(f64,f64)->bool,usize)->Result<BusRefill,NetworkError>+'a;
-pub(crate) type BeforeLifeFn<'a>=dyn FnMut(&CityLife,&mut Traffic,&mut dyn FnMut()->f64)->Result<bool,NetworkError>+'a;
+pub(crate) type BeforeLifeFn<'a>=dyn FnMut(&CityLife,&mut Traffic,&mut dyn FnMut()->f64,usize)->Result<bool,NetworkError>+'a;
 pub struct CityLife {
     pub(super) sequence: u64,
     pub(super) clock: f64,
@@ -359,7 +359,8 @@ impl NativeTraffic {
                 if !self.population_life {
                 if !self.population_before_life{self.life_t = 0.5;self.life_rounds += 1;self.population_before_life=true;}
                 let life=CityLife{sequence:self.steps,clock:frame.clock};
-                if let Some(before)=before_life.as_deref_mut()&& !before(&life,&mut self.traffic,random)?{return Ok(false);}
+                let used=self.external_bodies.len()+self.traffic.agents().len();let available=1024usize.saturating_sub(used);
+                if let Some(before)=before_life.as_deref_mut()&& !before(&life,&mut self.traffic,random,available)?{return Ok(false);}
                 self.population_before_life=false;
                 let [x, y] = actor(g);
                 self.retire.clear();

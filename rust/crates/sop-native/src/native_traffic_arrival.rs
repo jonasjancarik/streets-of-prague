@@ -32,7 +32,7 @@ impl NativeTraffic {
             || self.batch.as_ref().is_some_and(|b| b.remaining == 0)
             || self.agents().iter().any(|a| {
                 let id = a.vehicle().id();
-                !self.ids.contains(id) || !self.ids.is_live(id)
+                !(self.ids.contains(id)||self.ids.parked_pool().is_some_and(|p|p.contains(id))) || !self.ids.is_live(id)
             })
         {
             return Err(NetworkError::Invalid("arrival population ownership"));
