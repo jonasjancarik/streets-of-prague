@@ -25,18 +25,22 @@ pub(super) struct Candidate {
 }
 #[derive(Default)]
 pub(super) struct State {
-    cold: Option<Box<Cohort>>,
-    candidate: Option<Box<Candidate>>,
+    pub(super) cold: Option<Box<Cohort>>,
+    pub(super) candidate: Option<Box<Candidate>>,
     pub live: Option<Box<native_parking_registry::Registry>>,
     placement: Option<PlacementOwner>,
     placement_pending: Option<(u64, Weak<sop_world::MapIndex>)>,
     serial: u64,
-    live_mode:bool,
+    pub(super) live_mode:bool,
     needed:Option<[[f64;2];2]>,
     pub wait: Option<&'static str>,
     pub error: Option<String>,
     _memory:Option<sop_core::network::GraphMemory>,
     picture_memory:Option<TemporaryCpu>,
+    pub(super) picture_pending:Option<crate::native_parking_picture::Pending>,
+    pub(super) picture_serial:u64,
+    pub(super) picture_error:Option<String>,
+    pub(super) picture_failed:Option<(sop_render::RendererOwner,usize)>,
 }
 impl State {
     pub fn initialize_departures(&mut self,epoch:u32,random:&mut sop_core::random::SessionRandom)->Result<()>{if let Some(c)=self.candidate_mut(epoch)?{c.registry.initialize_departures(random)?;}Ok(())}
@@ -79,7 +83,7 @@ impl State {
     }
     pub fn visit_accepted_light(&self,visit:&mut native_parking_registry::AcceptedLightVisitor<'_>)->Result<()>{if let Some(live)=&self.live{live.visit_accepted_light(visit)?;}Ok(())}
     pub fn status(&self,point:[f64;2],motion:Option<&native_motion::NativeMotion>) -> serde_json::Value {
-        serde_json::json!({"wait":self.wait,"error":self.error,"placement_loading":self.placement_pending.is_some(),"picture_credit":self.picture_memory.as_ref().map(|p|p.bytes()),"cold":self.cold.as_ref().map(|c|c.status()),"candidate":self.candidate.as_ref().map(|c|c.registry.status(point,None)),"live":self.live.as_ref().map(|r|r.status(point,motion))})
+        serde_json::json!({"wait":self.wait,"error":self.error,"placement_loading":self.placement_pending.is_some(),"picture_credit":self.picture_memory.as_ref().map(|p|p.bytes()),"renderer_preparing":self.picture_pending.is_some(),"renderer_error":self.picture_error,"cold":self.cold.as_ref().map(|c|c.status()),"candidate":self.candidate.as_ref().map(|c|c.registry.status(point,None)),"live":self.live.as_ref().map(|r|r.status(point,motion))})
     }
 }
 impl App {
@@ -103,7 +107,9 @@ impl App {
         if !self.car_areas.prepare_parked(&stream.cache,census.accepted)?{self.parking.wait=Some("actual parking car-area CPU credit");return Ok(false);}
         if census.moto>0{let Some(view)=&mut self.cycle_visuals else{self.parking.wait=Some("actual parked Moto picture assets");return Ok(false);};
             if !view.prepare_parked(&stream.cache,census.moto)?{self.parking.wait=Some("actual parked Moto picture CPU credit");return Ok(false);}
-        }self.parking.wait=None;Ok(true)
+        }
+        if !self.prepare_parking_render_capacity(count)?{return Ok(false);}
+        self.parking.wait=None;Ok(true)
     }
     fn prepare_parking_lamp_source(&mut self) -> Result<bool> {
         let Some(stream) = &self.streaming else { return Ok(false); };
@@ -191,6 +197,8 @@ impl App {
     #[cfg(feature="rapier-physics")]
     pub(super) fn poll_live_parking(&mut self)->Result<bool>{
         if self.parking.live.is_none(){return Ok(true);}
+        let census=self.parking.live.as_ref().unwrap().census();
+        if !self.prepare_parking_picture_census(census)?{return Ok(false);}
         let target=self.player_air.current().map_or_else(||if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]},|(_,s)|s.point);
         self.poll_parking_work(self.scene_epoch,target,self.progress.clock.night(),true)
     }

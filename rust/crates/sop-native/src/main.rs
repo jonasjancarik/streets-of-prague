@@ -259,6 +259,7 @@ mod native_parking_job;
 mod native_parking_cohort;
 mod native_parking_registry;
 mod native_parking_main;
+mod native_parking_picture;
 mod native_scene_stop;
 mod native_signal_view;
 mod native_signals_io;
@@ -565,6 +566,7 @@ fn startup_position(at: &[f64], saved: Option<[f64; 2]>) -> Option<[f64; 2]> {
 enum Event {
     MapSearch(Box<native_map_search::Finished>),
     ParkingPlacement(Box<native_parking_main::PlacementFinished>),
+    ParkingPictureReady(Box<native_parking_picture::Finished>),
     ParkingReady(Box<native_parking_job::ResultKind>),
     LiveWeather(native_live_weather::Completed),
     MedicalPrepared(Box<native_medical_main::Completed>),
@@ -760,6 +762,8 @@ struct Gpu {
     traffic_driver_error: Option<String>,
     // Drop order is intentional: Renderer above retires before these permits.
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
+    parking_picture_cpu:Option<sop_world::streaming::TemporaryCpu>,
+    parking_picture_gpu:Option<sop_world::streaming::TemporaryGpu>,
 }
 impl Gpu {
     fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -5776,6 +5780,7 @@ impl App {
                     metro_error,
                     traffic_driver_error,
                     city_people_credit,
+                    parking_picture_cpu:None,parking_picture_gpu:None,
                 })
             }
             .await;
@@ -5847,10 +5852,9 @@ impl App {
         };
         // Clear the previous original-body mask before publishing any city
         // cohort. Re-enable it only after that cohort clears its own city mask.
-        gpu.renderer.set_original_hatch_cockpit(false)?;
         let source_id=gpu.renderer.source_hatch_id();
-        gpu.renderer.source_hatch_cockpit(match view.cockpit{Some(CockpitBody::City(id))if source_id==Some(id)=>Some(id),_=>None})?;
         if !gpu.renderer.city_cars_ready() {
+            gpu.renderer.set_original_hatch_cockpit(false)?;
             anyhow::ensure!(
                 !matches!(view.cockpit, Some(CockpitBody::City(id)) if source_id!=Some(id)),
                 "city cockpit requires the actual prepared family"
@@ -5915,6 +5919,11 @@ impl App {
                 });
             }
         }
+        // Refuse a genuinely dense selection before changing any accepted
+        // cockpit/body mask or uploading a partial picture.
+        gpu.renderer.preflight_city_car_near(camera,sop_render::near_city_cars::NearView{street:view.street,reach:view.car_reach,cockpit:None},scratch.iter().map(|p|sop_render::city_cars::capacity::Selection{id:Some(p.id),position:p.position,ordinary:p.paint[3]==1.&&p.lamps&128==0}),view.player)?;
+        gpu.renderer.set_original_hatch_cockpit(false)?;
+        gpu.renderer.source_hatch_cockpit(match view.cockpit{Some(CockpitBody::City(id))if source_id==Some(id)=>Some(id),_=>None})?;
         if gpu.renderer.near_city_cars_ready() {
             gpu.renderer.update_city_cars_with_player_and_weather(
                 camera,
@@ -6641,6 +6650,9 @@ impl App {
                 "gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_bytes()),
                 "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_cpu_bytes())},
             "host_staging_bytes":self.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>(),
+            "logical_capacity":self.gpu.as_ref().map(|g|g.renderer.city_car_logical_capacity()),
+            "logical_cpu_reserved":self.gpu.as_ref().and_then(|g|g.parking_picture_cpu.as_ref()).map(|m|m.bytes()),
+            "logical_gpu_buffer_and_upload_reserved":self.gpu.as_ref().and_then(|g|g.parking_picture_gpu.as_ref()).map(|m|m.bytes()),
             "city_people_picture_reserved":self.gpu.as_ref().and_then(|g|g.city_people_credit.as_ref()).map(|p|p.bytes()),
             "hatch_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
             "ordinary_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
@@ -9309,6 +9321,8 @@ impl ApplicationHandler<Event> for App {
                 if let Some(window) = &self.window { window.request_redraw(); }
             }
             Event::StartContinueRead(serial, result) => self.start_continue_read(serial, result),
+            Event::ParkingPictureReady(done)=>{if let Err(error)=self.parking_picture_finished(*done){self.fail(event_loop,format!("parking car picture capacity: {error:#}"));return;}
+                if let Some(window)=&self.window{window.request_redraw();}},
             Event::MapSearch(done)=>{if let Some(search)=self.navigation_map.search_mut(){search.finish(*done);}self.refresh(0.);if let Some(window)=&self.window{window.request_redraw();}},
             Event::CharacterPrepared(serial, result) => self.character_prepared(serial, result),
             Event::PortraitsDecoded(decoded) => self.portraits_decoded(*decoded),
@@ -10344,6 +10358,7 @@ impl ApplicationHandler<Event> for App {
                             .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
                     },
                 ) {
+                    if error.downcast_ref::<sop_render::city_cars::capacity::NearCapacity>().is_some(){self.parking.wait=Some("actual selected near car picture capacity");self.presentation_frame_ready=false;return;}
                     self.fail(event_loop, format!("city render extraction: {error:#}"));
                     return;
                 }
