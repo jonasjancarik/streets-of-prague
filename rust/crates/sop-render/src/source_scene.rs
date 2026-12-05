@@ -809,6 +809,8 @@ impl Renderer {
             None
         };
         let shared_layout = atmosphere.map_or_else(|| light.layout(), |a| &a.layout);
+        // Group 2 of the Original Hatch: the shared car environment.
+        let environment = self.car_environment()?;
         let (hatch,avatar)=match actors {
             SourceActors::NativeDetailed=>(Some(self.hatch.as_ref().context("source formed Phong hatch not installed")?),Some(self.detailed_avatar.as_ref().context("source detailed avatar/phone not installed")?)),
             SourceActors::PortableCanonical=>{
@@ -857,7 +859,7 @@ impl Renderer {
                 } else {
                     source_shaders::shader(f)
                 }?;
-                if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source)}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
+                if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source).and_then(|s|crate::car_environment::hatch_family(&s,"car.paint.w"))}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
         let chip_shader=crate::shelter_chips::shader(atmosphere.is_some())?;
@@ -1012,7 +1014,7 @@ impl Renderer {
             build(
                 4,
                 &hatch.layout,
-                &empty_layout,
+                &environment.layout,
                 "vs_main",
                 if glass { "fs_glazing" } else { "fs_opaque" },
                 &crate::hatch::vertex_layouts().map(Some),
@@ -2167,10 +2169,12 @@ impl Renderer {
             if self.original_hatch_visible {
                 if source.actors==SourceActors::PortableCanonical {
                     let actor=&self.actors[1];pass.set_pipeline(&source.actor);pass.set_bind_group(1,&actor.bind,&[]);pass.set_vertex_buffer(0,actor.vertices.slice(..));pass.set_index_buffer(actor.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..actor.count,0,0..1);stats.actor_draws+=1;stats.triangles+=u64::from(actor.count)/3;
-                }else{self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_with(&mut pass,false,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[0]);}
+                }else{pass.set_bind_group(2,&self.car_environment()?.bind,&[]);self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_with(&mut pass,false,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[0]);}
             }
             if source.actors==SourceActors::NativeDetailed {
+                pass.set_bind_group(2,&self.car_environment()?.bind,&[]);
                 self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_secondary_with(&mut pass,false,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[0]);
+                pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, true, true);
@@ -2191,10 +2195,12 @@ impl Renderer {
             if source.actors==SourceActors::NativeDetailed {
                 let hatch=self.hatch.as_ref().context("Source formed Hatch owner absent")?;
                 let pipelines=source.hatch.as_ref().context("Source formed Hatch pipeline absent")?;
+                pass.set_bind_group(2,&self.car_environment()?.bind,&[]);
                 if hatch.secondary_glazing_visible(){hatch.draw_secondary_with(&mut pass,true,&mut stats,&pipelines[1]);}
-            }
-            if self.original_hatch_visible && !self.original_hatch_cockpit && source.actors==SourceActors::NativeDetailed {
-                self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_with(&mut pass,true,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[1]);
+                if self.original_hatch_visible && !self.original_hatch_cockpit {
+                    hatch.draw_with(&mut pass,true,&mut stats,&pipelines[1]);
+                }
+                pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(markers) = &self.metro_markers {
                 markers.draw(&mut pass, &mut stats, true, true);
@@ -2520,8 +2526,10 @@ impl Renderer {
   }else{
    let hatch=self.hatch.as_ref().context("mirror formed Hatch owner absent")?;
    let pipelines=source.hatch.as_ref().context("mirror formed Hatch pipelines absent")?;
+   pass.set_bind_group(2,&self.car_environment()?.bind,&[]);
    if !glass||hatch.secondary_glazing_visible(){hatch.draw_secondary_with(pass,glass,d,&pipelines[usize::from(glass)]);}
    if self.original_hatch_visible&&(!glass||!self.original_hatch_cockpit){hatch.draw_with(pass,glass,d,&pipelines[usize::from(glass)]);}
+   pass.set_bind_group(2,&source.empty,&[]);
   }
   Ok(d.actor_draws>before)
  }

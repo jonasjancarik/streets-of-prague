@@ -5,6 +5,8 @@ mod native_photo_main;
 mod native_post_main;
 mod native_mirror_main;
 mod native_river_mirror_main;
+/// Source car environment atlas inputs (kinds of area, per-picture frame).
+mod native_car_environment_main;
 mod assets;
 mod audio;
 mod benchmark;
@@ -19,6 +21,7 @@ mod native_links;
 mod native_first_person_settings;
 mod native_reduced_motion;
 mod native_settings_post;
+mod native_graphics_settings;
 mod native_bin_assets;
 mod native_benches;
 #[cfg(feature="rapier-physics")]
@@ -656,6 +659,9 @@ struct Cockpit {
     frame: native_vehicle_eye::Frame,
 }
 struct CityView<'a> {
+    /// Source CarPool.areaOf (reflections.ts kindAt) and the ground it reads.
+    areas: &'a mut native_car_environment_main::CarAreas,
+    ground: Option<&'a GroundView<'a>>,
     camera: Option<Camera>,
     width: u32,
     height: u32,
@@ -855,6 +861,8 @@ struct App {
     /// Source motionBlurOn() as applied to the driving motion-blur owner; None
     /// while no such owner exists this run (the Settings row is then a gate).
     settings_motion_blur: Option<bool>,
+    /// Settings > Graphics: refusals and counts (owners keep the effect).
+    graphics_settings: native_graphics_settings::State,
     /// Platform reduce-motion request for Source "Use device setting".
     reduced_motion: Option<bool>,
     /// Walking-camera gate consumed by the latest on-foot Eye frame (observer).
@@ -905,6 +913,8 @@ struct App {
     controlled_view: native_controlled_view::State,
     source_hatch: Option<Box<native_source_hatch::State>>,
     foreground_bodies: Option<presentation::BodyFrame>,
+    /// Source CarPool.areaOf: each body's kind of area (reflections.ts).
+    car_areas: native_car_environment_main::CarAreas,
     original_hatch_pose: Option<(u32, sop_core::presentation::Transform)>,
     city_ids: Option<sop_core::city_identity::CityIds>,
     near_traffic_source: Option<Arc<sop_world::models::near_traffic::PreparedNearTraffic>>,
@@ -2847,8 +2857,11 @@ impl App {
             "another panel is open over the settings"
         );
         let key = match action {
+            // Graphics page -> Settings; Settings -> the pause menu.
             SettingsAction::Back => {
-                self.settings_panel.close();
+                if !self.settings_panel.back() {
+                    self.graphics_settings.closed();
+                }
                 return Ok(());
             }
             SettingsAction::Up => Key::Up,
@@ -2857,14 +2870,15 @@ impl App {
             SettingsAction::Right => Key::Right,
             SettingsAction::Activate => Key::Activate,
         };
-        let snapshot = settings_snapshot(
-            self.game.view,
-            self.settings_view_available(),
-            self.settings_motion_blur,
-            &self.audio_preferences,
-            self.settings_receipt,
-        );
+        let snapshot = self.settings_snapshot();
         match self.settings_panel.input(key, snapshot) {
+            // Settings > Graphics: applied by the post/mirror owners first,
+            // written only once accepted (a refusal keeps everything as before).
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_))) => {
+                if let Some(receipt) = self.graphics_edit(edit) {
+                    self.settings_receipt = Some(receipt);
+                }
+            }
             Action::Edit(Edit::View(view)) => {
                 let native = view.native_view().context("settings offered an unsupported view")?;
                 // Same camera change as the native view keys, then Source's
@@ -2894,9 +2908,45 @@ impl App {
         !self.metro_trip.active() && !self.navigation_map.active()
             && !self.player_air.active() && !self.player_air.pending()
     }
+    /// Field-level Settings snapshot (also built for the HUD before its GPU borrow).
+    fn settings_snapshot(&self) -> sop_app::settings::Snapshot {
+        use native_audio_preferences::{Persistence, ProfileMode};
+        use sop_app::settings::{Save, Supports};
+        let prefs = &self.audio_preferences;
+        let atmosphere = self.options.source_atmosphere;
+        sop_app::settings::Snapshot {
+            view: sop_app::persistence::preferences::SourceView::from_native(self.game.view),
+            view_available: self.settings_view_available(),
+            // Gated: the stored value is shown unchanged until an owner applies it.
+            motion_blur: self.settings_motion_blur.unwrap_or(prefs.motion_blur()),
+            minimap: prefs.minimap(),
+            crash_slow_mo: prefs.crash_slow_mo(),
+            graphics: self.graphics_view(),
+            supports: Supports {
+                first_person: true,
+                motion_blur: self.settings_motion_blur.is_some(),
+                minimap: true,
+                // The post and mirror owners exist on the Source atmosphere profile.
+                glow: atmosphere,
+                ambient: atmosphere,
+                reflections: atmosphere,
+            },
+            save: match prefs.profile_mode() {
+                ProfileMode::Disabled => Save::SessionOnly,
+                ProfileMode::Unavailable => Save::Failed,
+                ProfileMode::Ready => match self.settings_receipt {
+                    Some(Persistence::Stored) => Save::Stored,
+                    Some(Persistence::Failed) => Save::Failed,
+                    _ => Save::Automatic,
+                },
+            },
+        }
+    }
     fn settings_status(&self) -> serde_json::Value {
         serde_json::json!({"open":self.settings_panel.is_open(),
             "selected":self.settings_panel.selected(),
+            "page":self.settings_panel.page(),
+            "graphics":self.graphics_status(),
             "view":sop_app::persistence::preferences::SourceView::from_native(self.game.view).as_str(),
             "view_available":self.settings_view_available(),
             "minimap":self.audio_preferences.minimap(),
@@ -5109,6 +5159,31 @@ impl App {
                     let ready = renderer.prepare_lighting(uniform).await?;
                     renderer.install_lighting(ready)?;
                 }
+                let mut display_source = cached_displays;
+                // Source loadStrips(): the cars' street strips (reflections.ts),
+                // prepared before any car family; the facade displays adopt the
+                // same texture. Without them the cars keep the made-up street.
+                if source_lighting {
+                    let strips = async {
+                        if display_source.is_none() {
+                            let assets = assets::Assets::new(&material_assets)?;
+                            let (shops, strips) = tokio::try_join!(
+                                assets.read("shop-displays.webp"),
+                                assets.read("reflections.webp"),
+                            )?;
+                            display_source = Some(Arc::new(
+                                sop_render::display_textures::CanonicalDisplayTextures::decode(
+                                    &shops, &strips, renderer.device.limits().max_texture_dimension_2d,
+                                )?,
+                            ));
+                        }
+                        renderer.prepare_car_environment(display_source.as_deref()).await
+                    }
+                    .await;
+                    if let Err(error) = strips {
+                        tracing::warn!(%error, "car environment strips unavailable; cars keep the made-up street");
+                    }
+                }
                 if let Some(mvp) = &mvp {
                     if let Some([wall, soffit]) = &mvp.tunnel_finishes {
                         renderer.prepare_tunnel_finishes(wall, soffit).await?;
@@ -5144,7 +5219,6 @@ impl App {
                     .context("surface capabilities")?;
                 config.format = renderer.format;
                 let mut sky_source = cached_sky;
-                let mut display_source = cached_displays;
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
                 let mut asphalt_source=cached_asphalt;
@@ -5611,6 +5685,7 @@ impl App {
         driver_roles: &mut Vec<sop_render::near_city_drivers::DriverInstance>,
         view: CityView<'_>,
     ) -> Result<()> {
+        let CityView { areas, ground, .. } = view;
         let Some(gpu) = gpu else {
             return Ok(());
         };
@@ -5656,6 +5731,10 @@ impl App {
                     } else {
                         0
                     };
+                let lamps = match ground {
+                    Some(g) => areas.pack(p.id.encoded(), [p.x, p.y], lamps, g)?,
+                    None => lamps,
+                };
                 scratch.push(sop_render::near_city_cars::Instance {
                     id: p.id,
                     class: p.class,
@@ -5755,6 +5834,7 @@ impl App {
             .as_ref()
             .map(|g| (g.config.width, g.config.height))
             .context("GPU not ready")?;
+        let ground = self.mvp.as_ref().map(|m| GroundView::new(&m.world, self.streaming.as_ref()));
         Self::update_city_view(
             self.gpu.as_deref_mut(),
             self.city_traffic.as_ref(),
@@ -5762,6 +5842,8 @@ impl App {
             &mut self.near_instances,
             &mut self.traffic_driver_roles,
             CityView {
+                areas: &mut self.car_areas,
+                ground: ground.as_ref(),
                 cockpit: self.cockpit.map(|c| c.body),
                 weather: self.progress.weather.conditions(),
                 player: self.controlled_view.packet(),
@@ -5790,6 +5872,7 @@ impl App {
         self.update_vehicle_lights()?;self.refresh_spray_picture()?;self.update_lamp_shadows()?;
         // Source streaks for exactly the camera this capture draws.
         self.refresh_streaks();
+        self.refresh_car_environment();
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -6136,6 +6219,7 @@ impl App {
         status["mirror"]=self.mirror_status();
         status["river_mirror"]=self.river_status();
         status["streaks"]=self.streak_status();
+        status["car_environment"]=self.car_environment_status();
         status
     }
     fn detailed_avatar_status(&self) -> serde_json::Value {
@@ -7442,7 +7526,12 @@ impl App {
             self.cycle_error = Some(format!("{error:#}"));
             return;
         }
-        let bodies = match self.foreground_body_frame(&world) {
+        self.car_areas.begin();
+        let bodies = match self.foreground_body_frame(&world).and_then(|mut bodies| {
+            // Source CarPool.areaOf for the Original Hatch and the driven city car.
+            native_car_environment_main::pack_bodies(&mut self.car_areas, &mut bodies, &world)?;
+            Ok(bodies)
+        }) {
             Ok(frame) => frame,
             Err(error) => {
                 if self.player_vehicle.city_id().is_some() {
@@ -7476,7 +7565,7 @@ impl App {
             return;
         }
         if let Some(view)=&mut self.source_hatch {
-            let result=(||->Result<()>{view.picture((self.scene_epoch,self.progress.clock.night()),mvp.formed_hatch.as_ref().context("Source Hatch model")?,(&self.game,&self.player_vehicle),&self.city_motion.as_ref().context("Source Hatch Motion")?.0,&world,&mut self.gpu.as_mut().context("Source Hatch GPU")?.renderer)})();
+            let result=(||->Result<()>{view.picture((self.scene_epoch,self.progress.clock.night()),mvp.formed_hatch.as_ref().context("Source Hatch model")?,(&self.game,&self.player_vehicle),&self.city_motion.as_ref().context("Source Hatch Motion")?.0,&world,(&mut self.gpu.as_mut().context("Source Hatch GPU")?.renderer,&mut self.car_areas))})();
             if let Err(e)=result{self.cycle_error=Some(format!("Source Hatch picture: {e:#}"));return;}
         }
         if self.controlled_view.id().is_some() || self.controlled_view.has_external_history() || bodies.city_four_wheel.is_some_and(|b|!self.source_hatch.as_ref().is_some_and(|v|v.owns(self.scene_epoch,b.id))) {
@@ -7548,6 +7637,8 @@ impl App {
                 && self.cycle_contacts.as_ref().is_some_and(|contacts|contacts.bag_interaction_ready())
                 && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.ground_bags_ready())
         });
+        // Settings rows read the owners' readiness; built only while open.
+        let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -7746,10 +7837,7 @@ impl App {
                 last: self.audio_preference_receipt,
             });
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
-        } else if self.settings_panel.is_open() {
-            let view_available = !self.metro_trip.active() && !self.navigation_map.active()
-                && !self.player_air.active() && !self.player_air.pending();
-            let snapshot = settings_snapshot(g.view, view_available, self.settings_motion_blur, &self.audio_preferences, self.settings_receipt);
+        } else if let Some(snapshot) = settings_now {
             let rows = self.settings_panel.rows(snapshot);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.saved_games.is_open() {
@@ -9281,6 +9369,14 @@ impl ApplicationHandler<Event> for App {
                     );
                 }
                 self.mvp = Some(mvp);
+                // Source main.ts: setCentre(Old Town Square), then the area's
+                // districts for the cars' kinds of area (reflections.ts kindAt).
+                if let Some(m) = &self.mvp
+                    && let Err(error) = self.car_areas.set_centre(&m.world.index)
+                {
+                    tracing::warn!(%error, "car environment centre unavailable");
+                }
+                self.car_areas.load(&self.runtime, &self.options.data);
                 // Initial progress was seeded before async loading. Bind only
                 // the real paid catalogue now, without replaying that seed.
                 if let Some(runtime)=self.missions.as_mut()&&let Some(done)=runtime.ambulance_done(){
@@ -9968,6 +10064,7 @@ impl ApplicationHandler<Event> for App {
                     .map(|g| (g.config.width, g.config.height))
                     .expect("checked GPU");
                 let photo_detail=self.render_detail();let photo_life_size=self.render_life_size();
+                let ground = self.mvp.as_ref().map(|m| GroundView::new(&m.world, self.streaming.as_ref()));
                 if let Err(error) = Self::update_city_view(
                     self.gpu.as_deref_mut(),
                     self.city_traffic.as_ref(),
@@ -9975,6 +10072,8 @@ impl ApplicationHandler<Event> for App {
                     &mut self.near_instances,
                     &mut self.traffic_driver_roles,
                     CityView {
+                        areas: &mut self.car_areas,
+                        ground: ground.as_ref(),
                         cockpit: self.cockpit.map(|c| c.body),
                         weather: self.progress.weather.conditions(),
                         player: self.controlled_view.packet(),
@@ -10009,6 +10108,8 @@ impl ApplicationHandler<Event> for App {
                 if let Err(error)=self.update_vehicle_lights().and_then(|_|self.refresh_spray_picture()).and_then(|_|self.update_lamp_shadows()){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 // Source streaks.update after the lights as drawn, for this frame's camera.
                 self.refresh_streaks();
+                // Source car environment frame (strips on, street view, wet, snow).
+                self.refresh_car_environment();
                 let source_packet = if self.options.source_lighting {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
@@ -10750,6 +10851,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         character_ready: None,
         settings_receipt: None,
         settings_motion_blur: None,
+        graphics_settings: Default::default(),
         reduced_motion: native_reduced_motion::read(),
         eye_motion: None,
         pause_menu: native_pause_menu::Menu::default(),
@@ -10796,6 +10898,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         controlled_view: Default::default(),
         source_hatch:None,
         foreground_bodies: None,
+        car_areas: native_car_environment_main::CarAreas::new()?,
         original_hatch_pose: None,
         city_ids: None,
         near_traffic_source: None,
@@ -10928,8 +11031,10 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         app.game.view = view;
         app.game.camera.fresh = true;
     }
-    // Source post.ts reads motionBlur once at start; the owner gets it before play.
-    app.apply_motion_blur();
+    // Source graphics.ts/post.ts read graphics, graphicsCustom, reflections and
+    // motionBlur once at start; the owners get them before the device, so
+    // initialize() and every GPU recovery prepare what was chosen.
+    app.apply_graphics_preferences().context("Source graphics preferences")?;
     // Source savedCharacter() and this launch's `anyone` (never the game stream).
     app.character_launch();
     // Source Place: this launch's random-street draw (decided above, before the
@@ -10944,39 +11049,6 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             .context("mission startup")?;
     }
     Ok(Some((event_loop, Box::new(app))))
-}
-/// Field-level snapshot so the HUD draw can build it beside a live GPU borrow.
-fn settings_snapshot(
-    view: View,
-    view_available: bool,
-    motion_blur: Option<bool>,
-    prefs: &native_audio_preferences::Session,
-    last: Option<native_audio_preferences::Persistence>,
-) -> sop_app::settings::Snapshot {
-    use native_audio_preferences::{Persistence, ProfileMode};
-    use sop_app::settings::{Save, Supports};
-    sop_app::settings::Snapshot {
-        view: sop_app::persistence::preferences::SourceView::from_native(view),
-        view_available,
-        // Gated: the stored value is shown unchanged until an owner applies it.
-        motion_blur: motion_blur.unwrap_or(prefs.motion_blur()),
-        minimap: prefs.minimap(),
-        crash_slow_mo: prefs.crash_slow_mo(),
-        supports: Supports {
-            first_person: true,
-            motion_blur: motion_blur.is_some(),
-            minimap: true,
-        },
-        save: match prefs.profile_mode() {
-            ProfileMode::Disabled => Save::SessionOnly,
-            ProfileMode::Unavailable => Save::Failed,
-            ProfileMode::Ready => match last {
-                Some(Persistence::Stored) => Save::Stored,
-                Some(Persistence::Failed) => Save::Failed,
-                _ => Save::Automatic,
-            },
-        },
-    }
 }
 fn main() -> Result<()> {
     let Some((event_loop, mut app)) = prepare_app()? else { return Ok(()); };

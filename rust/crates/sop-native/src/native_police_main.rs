@@ -689,6 +689,7 @@ impl App {
             motion,
             self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)).map(|id|(id,&self.game.car,&self.game.car_support,self.game.driving,self.game.view==View::Eye&&self.game.driving&&!self.game.boarding.active())),
             &world,
+            &mut self.car_areas,
             &mut gpu.renderer,
             camera,
             gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,

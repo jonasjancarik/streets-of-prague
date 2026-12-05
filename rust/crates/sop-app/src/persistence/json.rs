@@ -75,6 +75,19 @@ impl Object {
         }
         Ok(())
     }
+    /// JS `{ ...self, ...other }`: each of `other`'s members replaces the same
+    /// key in place or is appended, in `other`'s order.
+    pub fn spread(&mut self, other: &Self) {
+        for m in &other.members {
+            let units = string_units(&m.key);
+            if let Some(&i) = self.index.get(&units) {
+                self.members[i].value = m.value.clone();
+            } else {
+                self.index.insert(units, self.members.len());
+                self.members.push(m.clone());
+            }
+        }
+    }
     pub fn remove(&mut self, key: &str) {
         if let Some(at) = self.index.remove(&key.encode_utf16().collect::<Vec<_>>()) {
             self.members.remove(at);

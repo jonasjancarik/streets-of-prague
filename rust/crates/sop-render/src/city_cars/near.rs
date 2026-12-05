@@ -221,7 +221,7 @@ impl Frame {
                 paint: i.paint,
             })?;
             ensure!(
-                i.lamps < 256
+                i.lamps < crate::car_environment::frame::PACKED_LIMIT
                     && i.position.iter().all(|v| v.is_finite() && v.abs() < 1e7)
                     && [i.heading, i.forward_speed, i.angular_velocity]
                         .iter()
@@ -501,6 +501,10 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     s.push_str(dents::WGSL);
     replace(&mut s,"var p=position;var n=normal;var out:Output;","var p=position;var n=normal;var out:Output;\n if hinge.z>=0. {n=dent_normal(p,n,instance);p+=dent_move(p,instance);}")?;
     replace(&mut s,"p=axle+roll_wheel", "n=dent_normal(axle,n,instance);let bent=dent_wheel(axle,instance);\n  p=axle+bent+roll_wheel")?;
+    // Source profiles: car.ts carCoat with the car's kind of area (paint.w).
+    if profile.is_some() {
+        s = crate::car_environment::hatch_family(&s, "car.paint.w")?;
+    }
     Ok(s)
 }
 fn shader_without_dents(profile: Option<SourceProfile>) -> Result<String> {
@@ -595,9 +599,10 @@ pub(crate) fn validate_limits_mode(l:&wgpu::Limits,mode:crate::road_pose::Mode)-
             && l.max_vertex_buffers >= 1
             && l.max_vertex_buffer_array_stride >= 52
             && l.max_bind_groups >= 3
-            && l.max_sampled_textures_per_shader_stage >= 1
-            && l.max_samplers_per_shader_stage >= 1
-            && l.max_inter_stage_shader_variables >= 7,
+            && l.max_sampled_textures_per_shader_stage >= 2
+            && l.max_samplers_per_shader_stage >= 2
+            && l.max_inter_stage_shader_variables
+                > crate::car_environment::AREA_LOCATION,
         "near car storage/vertex limits"
     );
     Ok(())
@@ -633,6 +638,8 @@ pub struct ReadyNearCityCars {
     legacy: [crate::sun_shadows::Pipeline; 2],
     source: Option<[crate::sun_shadows::Pipeline; 2]>,
     frame: Frame,
+    /// The car environment whose views the material group embeds.
+    environment: Arc<()>,
 }
 impl ReadyNearCityCars {
     /// Read-only shared pose resources for an additional complete source body.
@@ -719,6 +726,10 @@ impl ReadyNearCityCars {
         ensure!(
             hatch.registration_resources().0 == &self.registration,
             "near car registration atlas replaced"
+        );
+        ensure!(
+            Arc::ptr_eq(&r.car_environment()?.token, &self.environment),
+            "near car environment replaced"
         );
         Ok(())
     }
@@ -976,7 +987,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("near traffic shared existing registration atlas"),
-                    entries: &[
+                    entries: &crate::car_environment::with_entries(&[
                         wgpu::BindGroupLayoutEntry {
                             binding: 0,
                             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -993,11 +1004,13 @@ impl Renderer {
                             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                             count: None,
                         },
-                    ],
+                    ]),
                 });
+        let environment = self.car_environment()?;
         let instances=crate::road_pose::Bank::new(&self.device,"near actual source poses",(MAX_INSTANCES*INSTANCE_BYTES)as u64,mode)?;
         let external=crate::road_pose::Bank::new(&self.device,"near actual four-wheel readback",(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64,mode)?;
         let dents=crate::road_pose::Bank::new(&self.device,"near actual blow rows",(MAX_INSTANCES*size_of::<dents::Dents>())as u64,mode)?;
+
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one near traffic pose binding"),
             layout: &pose_layout,
@@ -1007,8 +1020,9 @@ impl Renderer {
             },wgpu::BindGroupEntry{binding:1,resource:external.binding()},wgpu::BindGroupEntry{binding:2,resource:dents.binding()}],
         });
         let view = texture.create_view(&Default::default());
+        let [e0, e1, e2] = environment.entries();
         let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("one near traffic plate binding"),
+            label: Some("one near traffic plate + car environment binding"),
             layout: &material_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -1019,6 +1033,9 @@ impl Renderer {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
+                e0,
+                e1,
+                e2,
             ],
         });
         let bodies = s
@@ -1099,6 +1116,7 @@ impl Renderer {
             legacy,
             source,
             frame: Frame::new(),
+            environment: environment.token.clone(),
         };
         ready.check(self)?;
         Ok(ready)

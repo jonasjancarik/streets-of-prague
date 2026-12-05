@@ -175,6 +175,8 @@ pub struct Preferences {
     /// None (someone new each game) when absent, unreadable or unknown. An
     /// unknown stored value stays on disk untouched until the player picks.
     pub character: crate::character::Character,
+    /// Source graphics.ts keys: `graphics`, `graphicsCustom`, `reflections`, `water`.
+    pub graphics: super::graphics::GraphicsPrefs,
 }
 const LIMITS: DecodeLimits = DecodeLimits {
     max_bytes: 64 * 1024,
@@ -284,6 +286,7 @@ impl Preferences {
             crash_slow_mo: read(store, "crashSlowMo").as_deref() == Some("on"),
             motion_blur: read(store, "motionBlur").as_deref() != Some("off"),
             character: crate::character::saved(read(store, "character").as_deref()),
+            graphics: super::graphics::GraphicsPrefs::load(store),
         }
     }
     pub fn handling(&self) -> Handling {
@@ -325,6 +328,14 @@ impl Preferences {
                 PersistenceOutcome::Failed
             };
         }
+        // Source Graphics.setCustom/setReflections own their keys' writes.
+        match edit {
+            PreferenceEdit::GraphicsCustom(change) => {
+                return self.graphics.edit_custom(change, store);
+            }
+            PreferenceEdit::Reflections(r) => return self.graphics.set_reflections(r, store),
+            _ => {}
+        }
         let (key, value) = match edit {
             PreferenceEdit::Language(v) => {
                 if self.lang == v {
@@ -358,7 +369,10 @@ impl Preferences {
                 self.audio.anc = v;
                 ("anc", if v { "on" } else { "off" }.into())
             }
-            PreferenceEdit::Radio(_) | PreferenceEdit::Character(_) => unreachable!(),
+            PreferenceEdit::Radio(_)
+            | PreferenceEdit::Character(_)
+            | PreferenceEdit::GraphicsCustom(_)
+            | PreferenceEdit::Reflections(_) => unreachable!(),
             PreferenceEdit::Tab(v) => {
                 self.tab = v;
                 ("settingsTab", v.as_str().into())
@@ -392,6 +406,10 @@ pub enum PreferenceEdit {
     MotionBlur(bool),
     /// Source saveCharacter (start screen Character / picker).
     Character(crate::character::Character),
+    /// Source Graphics.setCustom (Custom's Glow round bright lights / AO).
+    GraphicsCustom(super::graphics::CustomEdit),
+    /// Source Graphics.setReflections (Settings > Wet streets).
+    Reflections(super::graphics::Reflections),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PersistenceOutcome {

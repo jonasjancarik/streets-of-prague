@@ -63,6 +63,8 @@ pub struct ReadyFormedCoupe {
     registration: wgpu::Texture,
     shared_registration_bytes: u64,
     frame: Option<Frame>,
+    /// The car environment whose views the material group embeds.
+    environment: Arc<()>,
 }
 impl ReadyFormedCoupe {
     pub fn owns(&self, s: &PreparedFormedCoupe) -> bool {
@@ -140,7 +142,8 @@ impl ReadyFormedCoupe {
                 && self.samples == scene.sample_count()
                 && Arc::ptr_eq(&self.near, near.token())
                 && Arc::ptr_eq(&self.light, light.atmosphere_resources().3)
-                && hatch.registration_resources().0 == &self.registration,
+                && hatch.registration_resources().0 == &self.registration
+                && Arc::ptr_eq(&r.car_environment()?.token, &self.environment),
             "formed Coupe shared owner/profile replaced"
         );
         Ok(())
@@ -373,7 +376,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("formed Coupe shared plate/weather layout"),
-                    entries: &[
+                    entries: &crate::car_environment::with_entries(&[
                         wgpu::BindGroupLayoutEntry {
                             binding: 0,
                             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -400,8 +403,10 @@ impl Renderer {
                             },
                             count: None,
                         },
-                    ],
+                    ]),
                 });
+        let environment = self.car_environment()?;
+        let [e0, e1, e2] = environment.entries();
         let registration_view = registration.create_view(&Default::default());
         let material_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("formed Coupe genuine shared registration/weather"),
@@ -419,6 +424,9 @@ impl Renderer {
                     binding: 2,
                     resource: weather.as_entire_binding(),
                 },
+                e0,
+                e1,
+                e2,
             ],
         });
         let layout = self
@@ -516,6 +524,7 @@ impl Renderer {
             registration: registration.clone(),
             shared_registration_bytes,
             frame: None,
+            environment: environment.token.clone(),
         };
         ready.check(self, s)?;
         Ok(ready)
