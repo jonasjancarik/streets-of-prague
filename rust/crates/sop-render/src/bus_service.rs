@@ -63,6 +63,7 @@ struct Packed {
     blows:crate::city_cars::near::dents::Dents,
 }
 const _:()=assert!(size_of::<Packed>()==POSE_BYTES);
+const _:()=assert!(std::mem::offset_of!(Packed,doors)==64&&std::mem::offset_of!(Packed,control)==80&&std::mem::offset_of!(Packed,driver_dent)==96&&std::mem::offset_of!(Packed,blows)==112);
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Fittings {
@@ -199,7 +200,7 @@ pub struct ReadyBuses {
     samples: u32,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    poses: wgpu::Buffer,
+    poses: crate::road_pose::Bank,
     _fittings: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
@@ -427,12 +428,13 @@ impl Renderer {
             scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
             "bus Source profile"
         );
+        let mode=crate::road_pose::Mode::for_renderer(self);
         let limits = self.device.limits();
         ensure!(
             limits.max_texture_array_layers >= RESIDENT_SETS as u32 * 2
                 && limits.max_texture_dimension_2d >= 512
-                && limits.max_storage_buffers_per_shader_stage>=1
-                && limits.max_storage_buffer_binding_size>=(MAX_INSTANCES*POSE_BYTES)as u64
+                && (mode==crate::road_pose::Mode::UintTexture||limits.max_storage_buffers_per_shader_stage>=1
+                && limits.max_storage_buffer_binding_size>=(MAX_INSTANCES*POSE_BYTES)as u64)
                 && limits.max_uniform_buffer_binding_size>=size_of::<Fittings>()as u64,
             "actual adapter bus caption array capacity"
         );
@@ -509,7 +511,7 @@ impl Renderer {
             retained + buffer_bytes + texture_bytes + upload <= GPU_LIMIT,
             "bus family actual measured GPU budget"
         );
-        let source_shader = shader()?;
+        let source_shader = crate::road_pose::bus(shader()?,mode)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let vertices = crate::buffer_upload::create(
@@ -524,12 +526,7 @@ impl Renderer {
             bytemuck::cast_slice(&indices),
             wgpu::BufferUsages::INDEX,
         )?;
-        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("retained actual bus poses"),
-            size: (MAX_INSTANCES * size_of::<Packed>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let poses=crate::road_pose::Bank::new(&self.device,"actual complete Source bus poses",(MAX_INSTANCES*POSE_BYTES)as u64,mode)?;
         let fitted = crate::buffer_upload::create(
             &self.device,
             "Source bus board/driver anchors",
@@ -559,18 +556,7 @@ impl Renderer {
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("shared bus poses/captions/fittings"),
                 entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(
-                                (MAX_INSTANCES * size_of::<Packed>()) as u64,
-                            ),
-                        },
-                        count: None,
-                    },
+                    mode.entry(0,(MAX_INSTANCES*POSE_BYTES)as u64),
                     wgpu::BindGroupLayoutEntry {
                         binding: 1,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -615,7 +601,7 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: poses.as_entire_binding(),
+                    resource: poses.binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -703,8 +689,8 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let mut frame = Frame::new();
-        frame.status.buffer_bytes = buffer_bytes;
-        frame.status.texture_bytes = texture_bytes;
+        frame.status.buffer_bytes = buffer_bytes-poses.texture_bytes();
+        frame.status.texture_bytes = texture_bytes+poses.texture_bytes();
         Ok(ReadyBuses {
             asset: source.identity(),
             renderer: self.hatch_owner.clone(),
@@ -755,8 +741,7 @@ impl Renderer {
         );
         let b = self.bus_service.as_mut().unwrap();
         if b.frame.prepare(source, &b.slots, input,cockpit)? && !b.frame.rows.is_empty() {
-            self.queue
-                .write_buffer(&b.poses, 0, bytemuck::cast_slice(&b.frame.rows));
+            b.poses.write(&self.queue,bytemuck::cast_slice(&b.frame.rows));
         }
         Ok(())
     }
@@ -853,6 +838,7 @@ impl Renderer {
             .as_ref()
             .map_or(0, |b| b.frame.status.buffer_bytes)
     }
+    pub fn retained_bus_pose_texture_bytes(&self)->u64{self.bus_service.as_ref().map_or(0,|s|s.poses.texture_bytes())}
     pub fn retained_bus_texture_bytes(&self) -> u64 {
         self.bus_service
             .as_ref()

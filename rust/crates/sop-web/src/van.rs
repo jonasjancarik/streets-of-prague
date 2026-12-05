@@ -137,7 +137,7 @@ impl Assets {
         let cold=cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("near body GPU preparation cold credit")?;
         let ready = r.prepare_near_city_cars(&self.near).await?;
         ensure!(
-            ready.buffer_bytes() as usize + r.retained_city_car_buffer_bytes() as usize <= self.gpu,
+            (ready.buffer_bytes()+ready.pose_texture_bytes())as usize + r.retained_city_car_buffer_bytes() as usize <= self.gpu,
             "saved Van actual GPU buffers exceed prepaid family"
         );
         ensure!(
@@ -148,7 +148,7 @@ impl Assets {
         r.install_near_city_cars(ready, &self.near)?;
         // Registration atlas aliases the existing detailed Hatch owner.
         ensure!(
-            r.retained_near_city_car_texture_bytes() == 0,
+            r.retained_near_city_car_texture_bytes() == r.retained_near_city_car_pose_texture_bytes(),
             "saved Van unexpected duplicate atlas owner"
         );
         drop(cold);

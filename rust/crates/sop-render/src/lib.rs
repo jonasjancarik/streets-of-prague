@@ -45,6 +45,7 @@ pub mod source_scene;
 pub mod source_host;
 pub mod source_material_assets;
 mod gpu_ready;
+mod road_pose;
 pub mod source_post;
 pub mod source_mirror;
 pub mod source_river_mirror;
@@ -328,8 +329,15 @@ impl Renderer {
             enabled_features=?capabilities.enabled_features(),
             "GPU capability profile"
         );
-        let descriptor=capabilities.device_descriptor();
-        anyhow::ensure!(profile!=Profile::PortableSourceRoad||descriptor.required_limits.check_limits(&adapter.limits()),"Source road GPU storage/binding limits unavailable");
+        let mut descriptor=capabilities.device_descriptor();
+        if profile==Profile::PortableSourceRoad{
+            if !road_pose::Mode::storage_available(&adapter.limits())||!adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE){
+                road_pose::validate_adapter(&adapter)?;
+                descriptor.required_limits.max_storage_buffers_per_shader_stage=0;
+                descriptor.required_limits.max_storage_buffer_binding_size=0;
+            }
+            anyhow::ensure!(descriptor.required_limits.check_limits(&adapter.limits()),"Source road GPU transport/binding limits unavailable");
+        }
         let (device, queue) = adapter
             .request_device(&descriptor)
             .await

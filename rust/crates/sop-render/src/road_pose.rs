@@ -1,0 +1,474 @@
+//! Lossless transport for the existing immutable road pose ABIs. This changes
+//! only GPU backing on storage-less portable devices, never model or motion.
+use crate::{Renderer, capabilities::Profile};
+use anyhow::{Result, ensure};
+pub(crate) const WIDTH: u32 = 256;
+const ROW_BYTES: usize = WIDTH as usize * 16;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Storage,
+    UintTexture,
+}
+impl Mode {
+    pub fn storage_available(l: &wgpu::Limits) -> bool {
+        l.max_storage_buffers_per_shader_stage >= 3
+            && l.max_storage_buffer_binding_size
+                >= (crate::bus_service::MAX_INSTANCES * crate::bus_service::POSE_BYTES) as u64
+    }
+    pub fn for_renderer(r: &Renderer) -> Self {
+        if r.capabilities.profile == Profile::PortableSourceRoad
+            && !Self::storage_available(&r.device.limits())
+        {
+            Self::UintTexture
+        } else {
+            Self::Storage
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Storage => "storage",
+            Self::UintTexture => "rgba32uint",
+        }
+    }
+    pub fn entry(self, binding: u32, bytes: u64) -> wgpu::BindGroupLayoutEntry {
+        wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: match self {
+                Self::Storage => wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(bytes),
+                },
+                Self::UintTexture => wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            },
+            count: None,
+        }
+    }
+}
+pub(crate) fn validate_adapter(adapter: &wgpu::Adapter) -> Result<()> {
+    let l = adapter.limits();
+    let f = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba32Uint);
+    ensure!(
+        l.max_texture_dimension_2d >= 644
+            && l.max_sampled_textures_per_shader_stage >= 16
+            && f.allowed_usages
+                .contains(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST),
+        "Source road Uint vertex-texture transport unavailable"
+    );
+    Ok(())
+}
+enum Resource {
+    Storage(wgpu::Buffer),
+    Texture {
+        texture: wgpu::Texture,
+        view: wgpu::TextureView,
+    },
+}
+pub(crate) struct Bank {
+    resource: Resource,
+    bytes: u64,
+}
+const _: () = assert!(std::mem::size_of::<Bank>() <= 1024);
+impl Bank {
+    pub fn new(device: &wgpu::Device, label: &str, bytes: u64, mode: Mode) -> Result<Self> {
+        ensure!(
+            bytes > 0 && bytes.is_multiple_of(ROW_BYTES as u64),
+            "road pose whole fixed-capacity rows"
+        );
+        let resource = match mode {
+            Mode::Storage => Resource::Storage(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })),
+            Mode::UintTexture => {
+                let height = u32::try_from(bytes / ROW_BYTES as u64)?;
+                ensure!(
+                    height <= device.limits().max_texture_dimension_2d,
+                    "road pose texture dimensions"
+                );
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: WIDTH,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba32Uint,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                let view = texture.create_view(&Default::default());
+                Resource::Texture { texture, view }
+            }
+        };
+        Ok(Self { resource, bytes })
+    }
+    pub fn binding(&self) -> wgpu::BindingResource<'_> {
+        match &self.resource {
+            Resource::Storage(b) => b.as_entire_binding(),
+            Resource::Texture { view, .. } => wgpu::BindingResource::TextureView(view),
+        }
+    }
+    pub fn buffer_bytes(&self) -> u64 {
+        if matches!(self.resource, Resource::Storage(_)) {
+            self.bytes
+        } else {
+            0
+        }
+    }
+    pub fn texture_bytes(&self) -> u64 {
+        self.bytes - self.buffer_bytes()
+    }
+    /// Existing typed staging is already bounded/validated before publication.
+    /// At most a full-row prefix and one partial row; no image repack/copy Vec.
+    pub fn write(&self, queue: &wgpu::Queue, data: &[u8]) -> u64 {
+        assert!(data.len() as u64 <= self.bytes && data.len().is_multiple_of(16));
+        if data.is_empty() {
+            return 0;
+        }
+        match &self.resource {
+            Resource::Storage(b) => {
+                queue.write_buffer(b, 0, data);
+                1
+            }
+            Resource::Texture { texture, .. } => {
+                let full = data.len() / ROW_BYTES;
+                let tail = data.len() % ROW_BYTES;
+                let mut calls = 0;
+                if full > 0 {
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &data[..full * ROW_BYTES],
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(ROW_BYTES as u32),
+                            rows_per_image: None,
+                        },
+                        wgpu::Extent3d {
+                            width: WIDTH,
+                            height: full as u32,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    calls += 1;
+                }
+                if tail > 0 {
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: 0,
+                                y: full as u32,
+                                z: 0,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &data[full * ROW_BYTES..],
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: None,
+                            rows_per_image: None,
+                        },
+                        wgpu::Extent3d {
+                            width: (tail / 16) as u32,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    calls += 1;
+                }
+                calls
+            }
+        }
+    }
+}
+fn replace_one(s: &mut String, old: &str, new: &str) -> Result<()> {
+    ensure!(
+        s.matches(old).count() == 1,
+        "road pose shader declaration moved: {old}"
+    );
+    *s = s.replacen(old, new, 1);
+    Ok(())
+}
+fn vec_load(name: &str) -> String {
+    format!(
+        "fn {name}_word(at:u32)->vec4<f32>{{return bitcast<vec4<f32>>(textureLoad({name}_texture,vec2<i32>(i32(at%256u),i32(at/256u)),0));}}\n"
+    )
+}
+fn load(name: &str, offset: usize) -> String {
+    format!("{name}_word(base+{offset}u)")
+}
+fn matrix(name: &str) -> String {
+    format!(
+        "mat4x4<f32>({})",
+        (0..4).map(|i| load(name, i)).collect::<Vec<_>>().join(",")
+    )
+}
+fn dent_rows(name: &str, start: usize) -> String {
+    format!(
+        "DentRows(array<vec4<f32>,16>({}))",
+        (start..start + 16)
+            .map(|i| load(name, i))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+fn typed_loader(name: &str, kind: &str, stride: usize, fields: Vec<String>) -> String {
+    format!(
+        "{}fn {name}(index:u32)->{kind}{{let base=index*{stride}u;return {kind}({});}}\n",
+        vec_load(name),
+        fields.join(",")
+    )
+}
+fn dent_reads(s: &mut String, prefix: &str, name: &str) -> Result<()> {
+    for (row, expected) in [("1", 2), ("i*2u", 1), ("i*2u+1u", 1)] {
+        let old = format!("{prefix}.rows[{row}]");
+        ensure!(
+            s.matches(&old).count() == expected,
+            "Source dent row reads moved: {old}"
+        );
+        *s = s.replace(
+            &old,
+            &format!("{name}(instance,{})", if row == "1" { "1u" } else { row }),
+        );
+    }
+    ensure!(!s.contains(prefix), "unhandled actual Source dent row read");
+    Ok(())
+}
+pub(crate) fn near(mut s: String, mode: Mode) -> Result<String> {
+    if mode == Mode::Storage {
+        return Ok(s);
+    }
+    for (old, new) in [
+        (
+            "@group(1) @binding(0) var<storage,read> cars:array<Hatch>;",
+            "@group(1) @binding(0) var road_car_texture:texture_2d<u32>;",
+        ),
+        (
+            "@group(1) @binding(1) var<storage,read> actual_wheels_bank:array<ExternalWheels>;",
+            "@group(1) @binding(1) var road_wheels_texture:texture_2d<u32>;",
+        ),
+        (
+            "@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;",
+            "@group(1) @binding(2) var road_dents_texture:texture_2d<u32>;",
+        ),
+    ] {
+        replace_one(&mut s, old, new)?;
+    }
+    ensure!(
+        s.contains("cars[instance]")
+            && s.contains("actual_wheels_bank[instance]")
+            && s.contains("dents_bank[instance]"),
+        "road near shader reads moved"
+    );
+    dent_reads(&mut s, "dents_bank[instance]", "road_dent")?;
+    s = s
+        .replace("cars[instance]", "road_car(instance)")
+        .replace("actual_wheels_bank[instance]", "road_wheels(instance)");
+    let mut fields = vec![matrix("road_car")];
+    fields.extend((4..9).map(|i| load("road_car", i)));
+    s.push_str(&typed_loader("road_car", "Hatch", 9, fields));
+    s.push_str(&typed_loader(
+        "road_wheels",
+        "ExternalWheels",
+        4,
+        vec![format!(
+            "array<vec4<f32>,4>({})",
+            (0..4)
+                .map(|i| load("road_wheels", i))
+                .collect::<Vec<_>>()
+                .join(",")
+        )],
+    ));
+    s.push_str(&format!(
+        "{}fn road_dent(index:u32,row:u32)->vec4<f32>{{return road_dents_word(index*16u+row);}}\n",
+        vec_load("road_dents")
+    ));
+    Ok(s)
+}
+pub(crate) fn sedan(mut s: String, mode: Mode) -> Result<String> {
+    if mode == Mode::Storage {
+        return Ok(s);
+    }
+    replace_one(
+        &mut s,
+        "@group(1) @binding(0) var<storage,read> cars:array<Pose>;",
+        "@group(1) @binding(0) var road_sedan_texture:texture_2d<u32>;",
+    )?;
+    ensure!(
+        s.contains("cars[index]") && s.contains("cars[instance]"),
+        "road Sedan shader reads moved"
+    );
+    dent_reads(&mut s, "cars[instance].blows", "road_sedan_dent")?;
+    s = s.replace("cars[index]", "road_sedan(index)");
+    let mut fields = vec![matrix("road_sedan")];
+    fields.extend((4..10).map(|i| load("road_sedan", i)));
+    fields.push(dent_rows("road_sedan", 10));
+    s.push_str(&typed_loader("road_sedan", "Pose", 26, fields));
+    s.push_str("fn road_sedan_dent(index:u32,row:u32)->vec4<f32>{return road_sedan_word(index*26u+10u+row);}\n");
+    Ok(s)
+}
+pub(crate) fn bus(mut s: String, mode: Mode) -> Result<String> {
+    if mode == Mode::Storage {
+        return Ok(s);
+    }
+    replace_one(
+        &mut s,
+        "@group(1) @binding(0) var<storage,read> bus_poses:array<BusPose>;",
+        "@group(1) @binding(0) var road_bus_texture:texture_2d<u32>;",
+    )?;
+    ensure!(
+        s.contains("bus_poses[i]") && s.contains("bus_poses[instance]"),
+        "road bus shader reads moved"
+    );
+    dent_reads(&mut s, "bus_poses[instance].blows", "road_bus_dent")?;
+    s = s.replace("bus_poses[i]", "road_bus(i)");
+    let mut fields = vec![matrix("road_bus")];
+    fields.extend((4..7).map(|i| load("road_bus", i)));
+    fields.push(dent_rows("road_bus", 7));
+    s.push_str(&typed_loader("road_bus", "BusPose", 23, fields));
+    s.push_str(
+        "fn road_bus_dent(index:u32,row:u32)->vec4<f32>{return road_bus_word(index*23u+7u+row);}\n",
+    );
+    Ok(s)
+}
+impl Renderer {
+    pub fn road_pose_transport(&self) -> &'static str {
+        Mode::for_renderer(self).name()
+    }
+    pub fn retained_road_pose_texture_bytes(&self) -> u64 {
+        self.retained_near_city_car_pose_texture_bytes()
+            + self.retained_formed_sedan_pose_texture_bytes()
+            + self.retained_bus_pose_texture_bytes()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_road_pose_fallback_shaders_validate_and_emit_webgl300() {
+        use wgpu::naga::{self, back::glsl};
+        let profile = crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost;
+        let sources = [
+            near(
+                crate::near_city_cars::shader(None).unwrap(),
+                Mode::UintTexture,
+            )
+            .unwrap(),
+            near(
+                crate::near_city_cars::shader(Some(profile)).unwrap(),
+                Mode::UintTexture,
+            )
+            .unwrap(),
+            near(
+                crate::formed_coupe::shader(profile).unwrap(),
+                Mode::UintTexture,
+            )
+            .unwrap(),
+            sedan(crate::formed_sedan::shader(profile), Mode::UintTexture).unwrap(),
+            bus(crate::bus_service::shader().unwrap(), Mode::UintTexture).unwrap(),
+        ];
+        for source in sources {
+            assert!(!source.contains("var<storage"));
+            assert!(source.contains("bitcast<vec4<f32>>(textureLoad("));
+            let module = naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+            let info = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap();
+            let options = glsl::Options {
+                version: glsl::Version::Embedded {
+                    version: 300,
+                    is_webgl: true,
+                },
+                ..Default::default()
+            };
+            let mut mappings = std::collections::BTreeSet::new();
+            for entry in &module.entry_points {
+                let mut output = String::new();
+                let pipeline = glsl::PipelineOptions {
+                    shader_stage: entry.stage,
+                    entry_point: entry.name.clone(),
+                    multiview: None,
+                };
+                let reflection = glsl::Writer::new(
+                    &mut output,
+                    &module,
+                    &info,
+                    &options,
+                    &pipeline,
+                    Default::default(),
+                )
+                .unwrap()
+                .write()
+                .unwrap();
+                assert!(output.starts_with("#version 300 es"));
+                assert!(reflection.texture_mapping.len() <= 16);
+                for mapping in reflection.texture_mapping.values() {
+                    mappings.insert((mapping.texture.index(), mapping.sampler.map(|s| s.index())));
+                }
+                if entry.stage == naga::ShaderStage::Vertex {
+                    assert!(output.contains("texelFetch"));
+                    assert!(output.contains("uintBitsToFloat"));
+                }
+            }
+            assert!(
+                mappings.len() <= 16,
+                "combined GLES image/sampler slot envelope: {}",
+                mappings.len()
+            );
+        }
+    }
+    #[test]
+    fn fixed_whole_banks_keep_exact_bytes_and_row_crossings() {
+        for (stride, count, height) in [
+            (144, 1024, 36),
+            (64, 1024, 16),
+            (256, 1024, 64),
+            (416, 1024, 104),
+            (368, 7168, 644),
+        ] {
+            let bytes = stride * count;
+            assert_eq!(bytes, ROW_BYTES * height);
+            // Actual first/last record and words straddling a256-texel row.
+            for row in [0, count / 2, count - 1] {
+                for word in 0..stride / 4 {
+                    let absolute = row * stride / 4 + word;
+                    let texel = absolute / 4;
+                    let lane = absolute % 4;
+                    let fetched =
+                        ((texel / WIDTH as usize) * WIDTH as usize + texel % WIDTH as usize) * 4
+                            + lane;
+                    assert_eq!(fetched, absolute);
+                    assert!(fetched * 4 < bytes);
+                }
+            }
+        }
+        use crate::hatch::HatchPose;
+        assert_eq!(std::mem::size_of::<HatchPose>(), 144);
+        assert_eq!(std::mem::offset_of!(HatchPose, paint), 64);
+        assert_eq!(std::mem::offset_of!(HatchPose, doors), 80);
+        assert_eq!(std::mem::offset_of!(HatchPose, roll), 96);
+        assert_eq!(std::mem::offset_of!(HatchPose, level), 112);
+        assert_eq!(std::mem::offset_of!(HatchPose, shift), 128);
+    }
+}

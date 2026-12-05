@@ -240,8 +240,11 @@ impl ReadyFormedCoupe {
     }
 }
 pub fn validate_source(s: &PreparedFormedCoupe, l: &wgpu::Limits) -> Result<()> {
+    validate_source_mode(s,l,crate::road_pose::Mode::Storage)
+}
+fn validate_source_mode(s:&PreparedFormedCoupe,l:&wgpu::Limits,mode:crate::road_pose::Mode)->Result<()>{
     s.check_materials()?;
-    crate::city_cars::near::validate_limits(l)?;
+    crate::city_cars::near::validate_limits_mode(l,mode)?;
     ensure!(
         s.body.class == sop_core::vehicle::FourWheelClass::Coupe
             && s.body.vertices.len() == 33578
@@ -296,7 +299,8 @@ impl Renderer {
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        validate_source(s, &self.device.limits())?;
+        let mode=crate::road_pose::Mode::for_renderer(self);
+        validate_source_mode(s,&self.device.limits(),mode)?;
         ensure!(
             sop_world::models::traffic::CLASSES[COUPE] == sop_core::vehicle::FourWheelClass::Coupe,
             "formed Coupe class ordering changed"
@@ -342,7 +346,7 @@ impl Renderer {
                 .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE),
             "formed Coupe HDR alpha blending unavailable"
         );
-        let code = shader(scene.profile())?;
+        let code = crate::road_pose::near(shader(scene.profile())?,mode)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let vertices = self

@@ -1,0 +1,77 @@
+# Portable road poses on WebGL2
+
+`PortableSourceRoad` keeps the existing storage transport when the actual adapter
+has three vertex-readable storage bindings and the complete 2,637,824B binding
+capacity. If storage is unavailable, the same explicitly requested road profile
+validates `Rgba32Uint` sampled/COPY_DST support and the actual texture limits
+before requesting a storage-free device. Plain Source, B1 and Native defaults
+are unchanged. Unsupported hardware fails explicitly before road readiness.
+
+The fallback is a private GPU resource/loader adapter, shared by the existing
+near car, formed Sedan, formed Coupe and bus pipelines. Public `Instance`,
+`Packed`, `FormedPose`, `POSE_BYTES`, source geometry, CPU producers, shader
+lighting, motion and actor capacities stay unchanged. Coupe reuses the actual
+near bank. Ordinary driver donors already use vertex instance matrices. Cab
+exclusion and shared main/depth/reflection vertex modules retain the same current
+records and range ordinals; no second caster/model/body is created.
+
+The pinned `wgpu-hal 30.0.2` GLES backend maps this format to
+`RGBA32UI/RGBA_INTEGER/UNSIGNED_INT`, supplies NEAREST texture defaults and handles
+nonzero first-instance ranges. Pinned Naga emits integer `texelFetch` plus
+`uintBitsToFloat` for the explicit-LOD WGSL `textureLoad`/bitcast adapter. No
+filtering, float texture extension, pixel normalization or new sampler is used.
+Existing Source dent math reads the exact requested row directly; it does not
+rebuild all sixteen blow rows inside every dent-loop iteration.
+
+Each texture is256 texels wide, one mip, single sample and16 bytes per texel:
+
+| Existing complete bank | Records / stride | Texture | Bytes |
+| --- | ---: | ---: | ---: |
+| Near Hatch pose |1,024 /144B|256×36|147,456|
+| Actual wheel readback |1,024 /64B|256×16|65,536|
+| Source blow rows |1,024 /256B|256×64|262,144|
+| Formed Sedan |1,024 /416B|256×104|425,984|
+| Bus/Minibus |7,168 /368B|256×644|2,637,824|
+
+There is no retained row padding: pixel bytes equal the replaced buffer bytes.
+The near total is475,136B, shared by Coupe. Sedan adds425,984B; the complete bus
+adds2,637,824B. Actual getters classify these bytes as textures, retain the shared
+registration owner once, and preserve the same total family GPU charge.
+
+Queue updates borrow the existing validated typed staging Vec directly. A write
+uses the full4096B-row prefix and at most one narrow final row; no full-image
+repack Vec or extra per-frame allocation is introduced. Rounded Queue row staging
+cannot exceed the already prepaid full bank: each capacity is a whole number of
+4096B rows. Existing actor/current/candidate/Queue and selected family guards
+therefore remain authoritative, including material-before-road phases. The
+768MiB CPU,384MiB cold and512MiB World-tile GPU admission are unchanged.
+
+Private resource headers are included by the existing actual Ready-family CPU
+getters before installation; a compile-time bound keeps each Bank header within
+1KiB. Near's existing3MiB staging and the selected64KiB header allowances remain.
+No additional persistent CPU image or permit is claimed. Shader assembly and
+GPU/Queue preparation stay in the existing prepaid cold phases through actual
+acknowledgement; error scopes retain their LIFO order. Device loss reconstructs
+the same CPU-owned current pose bank without advancing Game or replacing Scene.
+
+GLES has a16-slot combined image/sampler map. Focused actual complete-shader
+checks validate WGSL, emit WebGL ES300 vertex/fragment entries and check the
+union of reflected image/sampler associations. This includes the existing
+atmosphere/material bindings, not only the new vertex textures. Native storage
+shader constructors remain the original public variants.
+
+The existing ordinary route now requires `road_transport="rgba32uint"` on GL2
+and actual pose texture bytes; the storage WebGPU route requires its fast path.
+The same values and current owner/body must survive paused GPU recovery:
+
+```
+node scripts/rust-browser-smoke.mjs --webgl2 --source-world --materials --detailed --rapier --owned=suv --source-saves --recovery --settings
+```
+
+The existing selector also admits the genuine formed and saved bus profiles;
+their current whole model/Source-save and E-return checks are retained. No new
+scenario framework or geometry corpus is added. Device execution, appearance,
+joint-profile fit and serialized performance remain Root-owned gates. Parsing or
+GLSL generation is not WebGL2 completion, and there is no speed claim. Heavy/
+service/two-wheel classes, scheduled passengers/living world, audio/mobile and
+full browser parity remain required.

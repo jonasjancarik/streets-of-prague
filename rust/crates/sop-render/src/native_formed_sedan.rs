@@ -77,6 +77,7 @@ impl Renderer {
             .as_ref()
             .map_or(0, |s| s.ready.buffer_bytes())
     }
+    pub fn retained_formed_sedan_pose_texture_bytes(&self)->u64{self.formed_sedan.as_ref().map_or(0,|s|s.ready.pose_texture_bytes())}
     pub fn retained_formed_sedan_texture_bytes(&self) -> u64 {
         self.formed_sedan
             .as_ref()

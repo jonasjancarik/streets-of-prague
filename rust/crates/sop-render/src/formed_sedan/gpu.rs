@@ -5,7 +5,10 @@ use crate::{
 };
 
 pub(super) fn validate_source(s: &PreparedFormedSedan, l: &wgpu::Limits) -> Result<()> {
-    validate_limits(l)?;
+    validate_source_mode(s,l,crate::road_pose::Mode::Storage)
+}
+fn validate_source_mode(s:&PreparedFormedSedan,l:&wgpu::Limits,mode:crate::road_pose::Mode)->Result<()>{
+    validate_limits_mode(l,mode)?;
     ensure!(
         s.body.class == sop_core::vehicle::FourWheelClass::Sedan
             && s.body.bytes() <= MAX_GEOMETRY_BYTES
@@ -209,7 +212,8 @@ impl Renderer {
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        validate_source(s, &self.device.limits())?;
+        let mode=crate::road_pose::Mode::for_renderer(self);
+        if mode==crate::road_pose::Mode::Storage{validate_source(s,&self.device.limits())?;}else{validate_source_mode(s,&self.device.limits(),mode)?;}
         let scene = self
             .source_scene
             .as_ref()
@@ -257,7 +261,7 @@ impl Renderer {
             .context("formed genuine plate atlas missing")?;
         let (registration, registration_sampler, shared_registration_bytes) =
             hatch.registration_resources();
-        let source_code = shader(scene.profile());
+        let source_code = crate::road_pose::sedan(shader(scene.profile()),mode)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut encoder = self
@@ -282,12 +286,7 @@ impl Renderer {
             wgpu::TextureFormat::Rgba8Unorm,
         );
         let storage_bytes = (MAX_INSTANCES * POSE_BYTES) as u64;
-        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("formed 1024 retained source poses416 with actual blow rows"),
-            size: storage_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let poses=crate::road_pose::Bank::new(&self.device,"formed actual source poses416",storage_bytes,mode)?;
         let weather = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("formed actual native wet/snow16"),
             size: 16,
@@ -299,16 +298,7 @@ impl Renderer {
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("formed shared source pose/weather"),
                 entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(storage_bytes),
-                        },
-                        count: None,
-                    },
+                    mode.entry(0,storage_bytes),
                     wgpu::BindGroupLayoutEntry {
                         binding: 1,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -327,7 +317,7 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: poses.as_entire_binding(),
+                    resource: poses.binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,

@@ -122,6 +122,7 @@ pub struct FormedPose {
     blows:crate::city_cars::near::dents::Dents,
 }
 const _:()=assert!(size_of::<FormedPose>()==POSE_BYTES);
+const _:()=assert!(std::mem::offset_of!(FormedPose,source)==0&&std::mem::offset_of!(FormedPose,controls)==144&&std::mem::offset_of!(FormedPose,blows)==160);
 impl Instance {
     pub fn packed(self) -> Result<FormedPose> {
         self.dents.validate()?;
@@ -218,7 +219,7 @@ pub struct ReadyFormedSedan {
     samples: u32,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    poses: wgpu::Buffer,
+    poses: crate::road_pose::Bank,
     weather: wgpu::Buffer,
     pose_bind: wgpu::BindGroup,
     material_bind: wgpu::BindGroup,
@@ -250,11 +251,12 @@ impl ReadyFormedSedan {
         self.count
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.size() + self.poses.size() + self.weather.size()
+        self.vertices.size() + self.indices.size() + self.poses.buffer_bytes() + self.weather.size()
     }
     pub fn texture_bytes(&self) -> u64 {
-        textures::GPU_BYTES
+        textures::GPU_BYTES+self.poses.texture_bytes()
     }
+    pub fn pose_texture_bytes(&self)->u64{self.poses.texture_bytes()}
     pub fn retained_gpu_bytes(&self) -> u64 {
         self.buffer_bytes() + self.texture_bytes()
     }
@@ -312,7 +314,7 @@ impl ReadyFormedSedan {
         );
         Ok(())
     }
-    /// Two bounded writes after complete immutable preflight, no resources,
+    /// Bounded existing staging writes after complete immutable preflight, no resources,
     /// bindings, clocks or heap growth. Error keeps published count/camera.
     pub fn update(
         &mut self,
@@ -337,14 +339,13 @@ impl ReadyFormedSedan {
     ) -> Result<()> {
         self.staging.prepare_cockpit(instances, id)
     }
-    pub(crate) fn publish(&mut self, queue: &wgpu::Queue, frame: Frame) {
-        if !self.staging.poses.is_empty() {
-            queue.write_buffer(&self.poses, 0, bytemuck::cast_slice(&self.staging.poses));
-        }
+    pub(crate) fn publish(&mut self, queue: &wgpu::Queue, frame: Frame)->u64 {
+        let calls=self.poses.write(queue,bytemuck::cast_slice(&self.staging.poses));
         queue.write_buffer(&self.weather, 0, bytemuck::cast_slice(&frame.weather));
         self.count = self.staging.poses.len() as u32;
         self.camera = Some(frame.camera);
         self.cockpit = self.staging.cockpit;
+        calls+1
     }
     pub(crate) fn clear(&mut self) {
         self.count = 0;
@@ -409,10 +410,11 @@ pub fn shader(profile: SourceProfile) -> String {
         include_str!("formed.wgsl").replace("*cloud_at(world)","*cloud_at(world)*source_sun_visibility(world,n)").replace("cloud_at(i.world)","(cloud_at(i.world)*source_sun_visibility(i.world,n))"),crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","cars[instance].blows.rows")
     )
 }
-pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
+pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {validate_limits_mode(l,crate::road_pose::Mode::Storage)}
+pub(super) fn validate_limits_mode(l:&wgpu::Limits,mode:crate::road_pose::Mode)->Result<()>{
     ensure!(
-        l.max_storage_buffers_per_shader_stage >= 1
-            && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * POSE_BYTES) as u64
+        (mode==crate::road_pose::Mode::UintTexture||l.max_storage_buffers_per_shader_stage >= 1
+            && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * POSE_BYTES) as u64)
             && l.max_buffer_size >= 5_000_000
             && l.max_vertex_buffer_array_stride >= 52
             && l.max_vertex_buffers >= 1
