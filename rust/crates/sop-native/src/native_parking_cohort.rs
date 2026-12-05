@@ -369,10 +369,9 @@ impl Cohort {
                 .pending
                 .as_ref()
                 .is_some_and(|p| p.key.tile == replacement.old().tile)
+                && let Some(p) = self.pending.take()
             {
-                if let Some(p) = self.pending.take() {
-                    p.cancel.store(true, Ordering::Release);
-                }
+                p.cancel.store(true, Ordering::Release);
             }
             let waiting_same = match &self.waiting {
                 Some(Wait::Cpu { work, .. } | Wait::Graph { work, .. }) => {

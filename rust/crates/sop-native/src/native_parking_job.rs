@@ -105,7 +105,7 @@ impl Work {
         sop_world::streaming::checked_bytes([
             home_bytes,
             post_bytes,
-            size_of::<Self>() + size_of::<ResultKind>() + 1024 + 8 * size_of::<usize>(),
+            size_of::<Self>() + size_of::<ResultKind>() + 1024 + size_of::<[usize;8]>(),
             NEIGHBORS * size_of::<Raw>(),
             NEIGHBORS * READ * 2,
             BUS_READ * 2,
@@ -291,7 +291,7 @@ impl Work {
             self.raw.capacity() * size_of::<Raw>(),
             self.raw.iter().map(|r| r.bytes.capacity()).sum(),
             self.buses.as_ref().map_or(0, Vec::capacity),
-            metadata.len() * size_of::<Metadata>(),
+            std::mem::size_of_val(metadata),
             metadata.iter().map(Metadata::retained_bytes).sum(),
             zones.retained_bytes(),
         ])

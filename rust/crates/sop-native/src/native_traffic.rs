@@ -530,10 +530,6 @@ impl Snapshot {
         self.circles
             .sort_unstable_by_key(|c| (c.resting, c.cell, c.order));
     }
-    #[cfg(test)]
-    fn near(&self, p: [f64; 2], radius: f64, out: &mut ObstacleBuffer) -> Result<(), NetworkError> {
-        self.visit(p, radius, &mut |c| out.push(c.value))
-    }
     #[cfg(any(test,feature="rapier-physics"))]
     fn visit(
         &self,
