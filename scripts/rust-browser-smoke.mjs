@@ -11,11 +11,12 @@ import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {observeSettings} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
-import {observeSourceWorld} from './rust-browser-source-world-check.mjs';
+import {observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned)=.+$/.test(a)));
+assert(args.every(a=>a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned)=.+$/.test(a)));
 
+assert(!args.includes('--precipitation')||['--source-world','--materials'].every(a=>args.includes(a)),'precipitation requires the actual Source HDR weather consumer');
 assert(!args.includes('--owned-van')||!['--gamepad','--touch','--xr','--haptics'].some(a=>args.includes(a)),'saved Van observer uses the bounded ordinary keyboard route; device combinations remain their separate existing checks');
 assert(!args.includes('--owned-van')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'saved Van requires actual joint Source profile');
 assert(!args.includes('--rapier')||args.includes('--source-world'),'Rapier authority requires actual streamed Source support');
@@ -34,6 +35,7 @@ const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
+if(args.includes('--precipitation'))pinned.push('scripts/rust-browser-source-world-check.mjs','rust/crates/sop-app/src/precipitation_cover.rs','rust/crates/sop-render/src/precipitation.rs','rust/shaders/precipitation.wgsl','rust/crates/sop-web/src/weather.rs','rust/crates/sop-web/src/roof.rs','rust/crates/sop-web/src/source/roofs.rs');
 if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs','rust/crates/sop-render/src/road_pose.rs','rust/crates/sop-render/src/capabilities.rs','rust/crates/sop-render/src/lib.rs','rust/crates/sop-render/src/city_cars/near.rs');
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a','public/audio/footfalls.wav',...['crash-car-1','crash-car-2','crash-car-3','crash-mid','crash-heavy','crash-metal','crash-plastic','bump-1','bump-2','bump-3','body-1','body-2'].map(n=>'public/audio/'+n+'.m4a'),'rust/crates/sop-web/src/audio.rs','rust/crates/sop-web/src/foreground_audio.rs','rust/crates/sop-web/src/foreground_audio/crash.rs','rust/crates/sop-web/src/foreground_audio/recordings.rs','rust/crates/sop-native/src/audio/foreground.rs','rust/crates/sop-native/src/audio/crash/control.rs','rust/crates/sop-native/src/audio/crash/dsp.rs','rust/crates/sop-native/src/audio/crash/recipe.rs','rust/crates/sop-world/src/sound_surface/tyre.rs',
  ...['crowd','crowd2','traffic','night','blackbird','garden','morning'].map(n=>'public/audio/amb-'+n+'.m4a'),'rust/crates/sop-web/src/world_audio.rs','rust/crates/sop-web/src/settings.rs','rust/crates/sop-web/src/foreground_audio/mixer.rs','rust/crates/sop-native/src/audio/weather.rs','rust/crates/sop-native/src/audio/mixer/queue.rs',
@@ -162,7 +164,7 @@ async function observeWorld(page,record){
  assert.equal(st.items.rows[0].row,'Weather');assert.equal(st.weather.choice,'clear','browser start keeps the Source fixed Clear default');
  for(const k of ['right','right'])st=await page.evaluate(k=>__rust.settings.key(k),k);
  assert.equal(st.weather.choice,'rain');assert(st.weather.fixed&&!st.weather.live&&st.items.rows[0].value==='Rain',JSON.stringify(st.weather));
- assert.equal(st.items.message,'FALLING RAIN AND SNOW ARE NOT SHOWN YET','missing precipitation picture must be stated');
+ assert.equal(st.items.message,(await page.evaluate(()=>__rust.status())).source_materials.requested?'SAVED WITH THE GAME':'FALLING RAIN AND SNOW ARE NOT SHOWN YET','weather consumer gate must be truthful');
  const chosen=await page.evaluate(()=>__rust.step(30));
  assert.deepEqual(chosen.progress.weather.conditions,before.conditions,'a paused choice is gradual and waits for play');
  st=await page.evaluate(()=>__rust.settings.page('main'));assert.notEqual(st.items.page,'Sound');assert.equal(await page.evaluate(()=>localStorage.getItem('settingsTab')),'controls');
@@ -263,6 +265,7 @@ try{
   if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===6,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
   result.audio_prepare=f;
  }
+ if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
  record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
@@ -321,6 +324,7 @@ try{
  const braked=record('braked',await page.evaluate(pad=>__rust.step(180,pad?{}:{brake:true}),args.includes('--gamepad')));assert(Math.hypot(braked.game.car.vx,braked.game.car.vy)<.5);
  const carSave=args.includes('--source-saves')?await saveOccupied(page):null;
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()));let exited=record('exited',await page.evaluate(()=>__rust.step(180)));assert(!exited.game.driving&&!exited.game.boarding.play);
+ if(args.includes('--precipitation'))result.precipitation=await observePrecipitation(page,out,record);
  if(args.includes('--gamepad')){await pad();result.controller_scope='Synthetic standard device readings through actual browser polling and shared native/Rust input: X entry/hold/exit, RT driving, A handbrake. Hardware, haptics, touch and XR remain unqualified.';result.controller_hardware_qualified=false;}
  if(args.includes('--audio')){
   const baseline=await page.evaluate(()=>({game:__rust.status().game,audio:__rust.audioStatus()}));await page.keyboard.press('m');

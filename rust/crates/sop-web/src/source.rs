@@ -491,7 +491,7 @@ impl State {
         }
         let retired=self.cache.reconcile(demand)?;
         for t in &retired{
-            if let Some((ticket,c))=&self.active&&ticket==t{c.stop();}
+            if let Some((ticket,c))=&self.active&&*ticket==Key::Page(*t){c.stop();}
         }
         Ok(retired)
     }

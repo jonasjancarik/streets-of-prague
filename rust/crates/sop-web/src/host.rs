@@ -493,8 +493,8 @@ impl WebGame {
         let mut state = settings.status(minimap);
         let weather = sop_app::weather_settings::current(&self.session.progress.weather);
         state["items"] = if settings.game_open() {
-            // No falling rain/snow pass exists in this host yet (truthful note).
-            settings.game_items(weather, false)
+            // The actual admitted material bank supplies falling rain and snow.
+            settings.game_items(weather, self.materials&&self.gpu.as_ref().is_some_and(|g|g.renderer.precipitation_ready()))
         } else {
             settings.items(view, available, minimap, self.audio.output())
         };
@@ -598,6 +598,7 @@ impl WebGame {
             let _cold=if deferred==0{source.begin_material_gpu(bytes,shadow)}else{source.begin_material_gpu_deferred(bytes,deferred,shadow)}.map_err(js_error)?;
             let _weather_cold=source.precipitation_preparation_credit().map_err(js_error)?;
             next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera).await.map_err(js_error)?;
+            drop(_weather_cold);
             source.material_ready(bytes).map_err(js_error)?;
             source.check_atmosphere(&next.renderer).map_err(js_error)?;
             drop(_cold);
@@ -805,6 +806,7 @@ impl WebGame {
             let input=Self::source_input(&session,&query);
             let _weather_cold=state.precipitation_preparation_credit()?;
             gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera).await?;
+            drop(_weather_cold);
             state.material_ready(bytes)?;
             state.check_atmosphere(&gpu.renderer)?;
             drop(_cold);
@@ -1209,9 +1211,9 @@ impl WebGame {
                     let input=Self::source_input(&self.session,&self.game);
                     gpu.renderer.stage_car_environment(input.car_environment())?;
                     let weather=weather.context("Source rain snow CPU owner")?;
-                    if input.street{weather.prepare(&ground,camera.eye,input.weather)?;}
+                    if input.street{weather.prepare(&ground,camera.eye,input.weather)?;}else{weather.coverage_ready=false;}
                     let x=camera.target[0];let y=-camera.target[2];
-                    let support=ground.terrain_height(x,y).is_finite().then_some(camera.target[1]);
+                    let support=sop_core::play::Ground::terrain_height(&ground,x,y).is_finite().then_some(camera.target[1]);
                     let height=if input.street{100.}else{camera.eye[1]-camera.target[1]};
                     let radius=height*(camera.fov.to_radians()/2.).tan()*1f64.hypot(gpu.config.width as f64/gpu.config.height as f64)+15.;
                     if support.is_none(){weather.pending=true;}
