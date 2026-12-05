@@ -126,8 +126,9 @@ impl State {
         eye: [f64; 2],
         on: bool,
         leaves: bool,
-        epoch: u32,
+        host: (u32, &tokio::runtime::Runtime),
     ) -> Result<()> {
+        let (epoch, runtime) = host;
         if self.epoch != Some(epoch) {
             renderer.clear_street_vegetation();
             self.cells.clear();
@@ -244,7 +245,7 @@ impl State {
                 self.wait = Some("litter recovery Queue credit");
                 return Ok(());
             };
-            if let Err(e) = pollster::block_on(renderer.upload_street_litter(&p.data)) {
+            if let Err(e) = runtime.block_on(renderer.upload_street_litter(&p.data)) {
                 self.error = Some(format!("{e:#}"));
                 return Ok(());
             }
@@ -259,7 +260,7 @@ impl State {
                         self.wait = Some("grass recovery Queue credit");
                         return Ok(());
                     };
-                    if let Err(e) = pollster::block_on(renderer.upload_street_grass(data)) {
+                    if let Err(e) = runtime.block_on(renderer.upload_street_grass(data)) {
                         self.error = Some(format!("{e:#}"));
                         return Ok(());
                     }
@@ -345,7 +346,7 @@ impl State {
                         .context("litter zero GPU owner")?;
                     pending.cpu.shrink_to(data.retained_bytes())?;
                     let transfer = gpu.prepare_transfer(&mut candidate, bytes)?;
-                    if let Err(e) = pollster::block_on(renderer.upload_street_litter(data)) {
+                    if let Err(e) = runtime.block_on(renderer.upload_street_litter(data)) {
                         self.error = Some(format!("{e:#}"));
                         return Ok(());
                     }
@@ -434,7 +435,7 @@ impl State {
                         .context("grass zero GPU owner")?;
                     pending.cpu.shrink_to(data.retained_bytes())?;
                     let transfer = gpu.prepare_transfer(&mut candidate, bytes)?;
-                    if let Err(e) = pollster::block_on(renderer.upload_street_grass(data)) {
+                    if let Err(e) = runtime.block_on(renderer.upload_street_grass(data)) {
                         self.error = Some(format!("{e:#}"));
                         return Ok(());
                     }
@@ -510,7 +511,7 @@ impl Environment<'_> {
             .context("vegetation missing actual resident")?;
         let tile = r
             .payload
-            .as_deref()
+            .as_ref()
             .context("vegetation missing actual Source payload")?;
         ensure!(
             Arc::ptr_eq(&tile.world.index, self.stream.index()),
@@ -674,7 +675,7 @@ impl App {
                 [camera.eye[0], -camera.eye[2]],
                 on,
                 leaves,
-                self.scene_epoch,
+                (self.scene_epoch, &self.runtime),
             )
         })();
         if let Err(e) = &result {

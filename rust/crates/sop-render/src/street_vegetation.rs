@@ -654,10 +654,10 @@ mod tests {
     #[test]
     fn authentic_receiver_only_street_family_validates() {
         let s = super::shader().unwrap();
-        let module = naga::front::wgsl::parse_str(&s).unwrap();
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
+        let module = wgpu::naga::front::wgsl::parse_str(&s).unwrap();
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
         )
         .validate(&module)
         .unwrap();
