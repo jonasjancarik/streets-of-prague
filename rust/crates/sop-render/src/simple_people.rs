@@ -188,6 +188,7 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
             },
         );
     s.replace_range(begin..end, &vertex);
+    if profile.is_some(){crate::source_wear::remove_far_entry(&mut s)?;}
     Ok(s)
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {

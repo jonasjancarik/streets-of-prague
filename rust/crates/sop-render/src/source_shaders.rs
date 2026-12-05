@@ -361,6 +361,14 @@ mod tests {
             ("StandingFineLeaves",crate::standing_trees::shader()),
             ("RainSnowStorage",crate::precipitation::seed_shader(false)),
             ("RainSnowVertex",crate::precipitation::seed_shader(true)),
+            ("SimplePeople",crate::simple_people::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
+            ("SimplePeopleBase",crate::simple_people::shader(Some(crate::source_scene::SourceProfile::BaseLightingNoPost))),
+            ("SimplePeopleLegacy",crate::simple_people::shader(None)),
+            ("GroundBags",crate::ground_bags::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
+            ("GroundBagsBase",crate::ground_bags::shader(Some(crate::source_scene::SourceProfile::BaseLightingNoPost))),
+            ("GroundBagsLegacy",crate::ground_bags::shader(None)),
+            ("CityDrivers",crate::city_cars::near::drivers::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
+            ("CityDriversBase",crate::city_cars::near::drivers::shader(Some(crate::source_scene::SourceProfile::BaseLightingNoPost))),
             ("Pavement",crate::native_pavement::shader()),
             ("Setts",crate::native_setts::shader()),
             ("CharlesStone",crate::charles_stone::shader()),
@@ -377,6 +385,7 @@ mod tests {
                 assert!(source.contains("@location(4) wear_local:vec3<f32>"),"{family} preserves wear local");
                 assert!(source.contains("@location(5) wear_original:vec3<f32>"),"{family} preserves original color");
             }
+            if matches!(family,"SimplePeople"|"SimplePeopleBase"|"SimplePeopleLegacy"|"GroundBags"|"GroundBagsBase"|"GroundBagsLegacy"){assert!(!source.contains("@fragment fn fs_traffic("),"{family} has no car fragment");assert!(source.contains("@fragment fn fs_main("));}
             if family=="Landmarks"{assert!(source.contains("out.wear_original=vec3(1.);"));assert!(source.contains("traffic_out.wear_original=color;"));}
             if matches!(family,"ShelterChips"|"ShelterChipsBase"){assert_eq!(source.matches("in.world),in.alpha)").count(),2);assert!(source.contains("source_lambert(source_world_color(in),normalize(in.normal),in.world),1.)"));}
             if family=="LandUse"{assert!(source.contains("@location(6) lay:f32"));assert!(source.contains("@location(4) wear_local:vec3<f32>"));assert!(source.contains("@location(5) wear_original:vec3<f32>"));}
