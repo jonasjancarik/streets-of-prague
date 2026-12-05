@@ -112,7 +112,7 @@ const trace=[],captures=[],runs=[],surfaceChecks=[],paths=[];
   await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);
   await ui.item('settings',0); // opens Shadows, whose parent is Graphics
   await ui.shortcut('settings','Escape');
-  await ui.shortcut('settings','ArrowRight'); // actual published footer, focus stays Quality
+  await ui.surfaces(); // published Quality row, then the ordinary Right action
   let state=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   assert(state.settings.graphics.material_controls.ready,'current material owner unavailable');
   assert.equal(state.settings.graphics.material_controls.global_look_edit_ready,false);

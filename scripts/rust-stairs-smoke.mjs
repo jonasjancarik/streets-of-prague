@@ -94,7 +94,7 @@ async function materialSettingsAndRecovery(){
   const frozen=s=>({clock:s.progress.clock,walker:s.game.walker,car:s.game.car,elapsed:s.game.elapsed,steps:s.physics.scene.steps});
   const held=frozen(before),generation=before.graphics.generation;
   const customFile=join(profile,'kv-'+Buffer.from('graphicsCustom').toString('hex')+'.json');
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.shortcut('settings','ArrowRight');
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
   let s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   assert(s.settings.graphics.material_controls.ready,'actual material controls unavailable');
   const original=structuredClone(s.settings.graphics.source_inputs);

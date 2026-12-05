@@ -40,6 +40,17 @@ export function pointer(call) {
   }
   return {
     raw, ready, click,
+    // Surfaces is the ordinary Right action on the Graphics quality row.
+    // Its help text is not a published pointer shortcut rectangle.
+    surfaces: async () => {
+      const s = await ready('settings', (_, s) => s.settings.page === 'Graphics');
+      const rect = s.pointer_ui.rows.find(r => r.item === 0)?.rect;
+      assert(rect, 'published Graphics quality row');
+      await raw({kind: 'move', x: (rect[0] + rect[2]) / 2, y: (rect[1] + rect[3]) / 2});
+      const changed = await call({op: 'settings', action: 'right'});
+      assert(!changed.error, changed.error);
+      return ready('settings', (_, s) => s.settings.page === 'Materials');
+    },
     item: (panel, item, part = 'rect') => click(panel, p => p.rows.find(r => r.item === item)?.[part]),
     shortcut: (panel, key) => click(panel, p => p.rows.flatMap(r => r.shortcuts).find(s => s.key === key)?.rect),
     portrait: item => click('start', p => p.portraits[item]),

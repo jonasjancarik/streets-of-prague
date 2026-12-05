@@ -438,7 +438,7 @@ export async function checkGroundSpacing({call,shot,profile}) {
   let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
   const held=freeze(s),physicsEpoch=s.physics.epoch;
   const custom=()=>readSettings(profile,'graphicsCustom');
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.shortcut('settings','ArrowRight');
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
   s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   const controls=()=>s.settings.graphics.material_controls;
   assert(controls().spacing_replacement_ready,'real ground replacement owner unavailable');
