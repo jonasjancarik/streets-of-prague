@@ -824,7 +824,9 @@ impl State {
             }
             #[cfg(test)] {
                 let expected:Vec<_>=reference.iter().flatten().copied().collect();
-                assert_eq!(bytemuck::cast_slice::<Model,u8>(&self.models),bytemuck::cast_slice::<Model,u8>(&expected),"complete Source part/pose/order changed");
+                assert_eq!(self.models.len(),expected.len());
+                assert!(self.models.iter().flat_map(|m|m.matrix.iter().flatten()).map(|v|v.to_bits())
+                    .eq(expected.iter().flat_map(|m|m.matrix.iter().flatten()).map(|v|v.to_bits())),"complete Source part/pose/order bits changed");
                 let mut offset=0usize;
                 for(i,part)in reference.iter().enumerate(){assert_eq!(self.counts[i]as usize,part.len());offset+=part.len();}
                 assert_eq!(offset,self.models.len());
