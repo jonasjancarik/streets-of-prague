@@ -75,6 +75,7 @@ impl Arrays {
             self.position.len() == self.normal.len(),
             "stair normal count"
         );
+        ensure!(self.track_coord.is_empty() || self.track_coord.len() == self.position.len(), "stair stone coordinate count");
         let mut mesh = crate::Mesh::default();
         mesh.vertices.try_reserve_exact(self.index.len())?;
         let color = color.map(crate::linear);
@@ -85,10 +86,13 @@ impl Arrays {
                 position: self.position[i],
                 normal: self.normal[i],
                 color,
-                // Retain the source packed stone coordinate for a later stair
-                // material. Current native FlatLit does not sample this field.
+                // Source packed granite coordinate; the nose overlay has none.
                 uv: [self.track_coord.get(i).copied().unwrap_or(0.), 0.],
             });
+        }
+        if !self.track_coord.is_empty() && !mesh.vertices.is_empty() {
+            mesh.materials.try_reserve_exact(1)?;
+            mesh.materials.push(crate::MaterialRange { vertices: 0..mesh.vertices.len(), family: crate::MaterialFamily::GraniteTread });
         }
         Ok(mesh)
     }
@@ -164,6 +168,7 @@ fn prepare_inner(
         + vertices * 28
         + indices * 4
         + indices * size_of::<crate::Vertex>()
+        + size_of::<crate::MaterialRange>()
         + points * 512
         + treads * 64;
     ensure!(
@@ -333,4 +338,29 @@ fn prepare_inner(
         "nonfinite native stair geometry"
     );
     Ok(out)
+}
+
+#[cfg(test)]
+mod material_tests {
+    #[test]
+    fn authentic_packed_coordinates_keep_vertices_and_nose_distinct() {
+        let mut arrays = super::Arrays {
+            position: vec![[0., 1., 0.], [1., 1., 0.], [0., 1., 1.]],
+            normal: vec![[0., 1., 0.]; 3], index: vec![0, 1, 2], track_coord: vec![23., 24., 25.],
+        };
+        let granite = arrays.mesh([0xac, 0xa5, 0x96]).unwrap();
+        assert_eq!(granite.materials.len(), 1);
+        assert_eq!(granite.materials[0].family, crate::MaterialFamily::GraniteTread);
+        assert_eq!(granite.materials[0].vertices, 0..3);
+        for (i, vertex) in granite.vertices.iter().enumerate() {
+            assert_eq!(vertex.position, arrays.position[i]); assert_eq!(vertex.normal, arrays.normal[i]);
+            assert_eq!(vertex.uv, [arrays.track_coord[i], 0.]);
+        }
+        arrays.track_coord.clear();
+        let nose = arrays.mesh([0xbd, 0xb6, 0xa8]).unwrap();
+        assert!(nose.materials.is_empty());
+        for (a, b) in granite.vertices.iter().zip(nose.vertices) { assert_eq!(a.position, b.position); assert_eq!(a.normal, b.normal); }
+        arrays.track_coord.push(23.);
+        assert!(arrays.mesh([0xac, 0xa5, 0x96]).is_err());
+    }
 }
