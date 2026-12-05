@@ -1,5 +1,35 @@
 # Rust engine port: remaining-stage ledger
 
+## R68 complete candidate and next combined integration, 5 December08:04 CET
+
+Native release and affected lifecycle checks are complete for sourcee33c62a3,
+frozen asb378d996. Two invalid test fixtures were corrected without changing
+production behavior; original failures remain recorded. The unchanged genuine
+saved-Foot case1796453419014-31252 now clears the rider-construction gate and
+has305 logical people, ready ground and a ready presentation frame. It still
+fails startup: actual lamp-family ownership is8,402,776B against8,388,608B,
+so physics correctly waits. The presentation owner is replacing duplicate
+per-part matrices with lossless placed-row/ground references; expected saving
+is1,347,840B with unchanged content, ordering, final matrices and collision.
+
+Complete sports surfaces/paintcad5f614 and compact service Graph9689d7a6 are
+integrated as the next combined candidate. The Graph preserves complete query
+limits/order/identity while saving1.5MB per learned Network. Current all-service
+progress, actual sports/shader checks and device views remain pending together
+with the lamp fix; historical fit evidence is not relabelled as current.
+Utility/relief/material/shadow/theft families and their existing affected checks
+are reused where unchanged. No per-helper release or full lifecycle replay.
+
+Two private Claude Opus-high follow-ons actually started07:59 CET in the
+existing feature worktrees: actual browser2_2/2_3 admission including the paid
+minimap/audio owners, and authentic tyre-surface support for the returned
+foreground audio. Browser page payloads are now measured, not estimated;
+2_2 alone is18,837,781B plus renderer page CPU. Existing limits remain intact.
+World continues zebras/tactile paving; vehicles continues genuine parking
+provenance/census. All remaining stages, browser/B1, full quality/audio/platform
+and performance/release gates stay required. Future configured Codex limit8
+still exposes4 slots in this session; the two CLI workers are separate.
+
 Native sports-ground runtime now retains Source `marks` and connects all10 court
 looks through the existing land-use/page pipeline. Existing layer/material IDs,
 44B vertices, real ground/step support and physical receipts are preserved;
