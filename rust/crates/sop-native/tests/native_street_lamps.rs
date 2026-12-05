@@ -21,6 +21,10 @@ mod native_tram_lights;
 #[allow(dead_code)]
 #[path = "../src/native_vehicle_lights.rs"]
 mod native_vehicle_lights;
+// Reuse this lighting carrier for the car-atlas source ownership checks.
+#[allow(dead_code)]
+#[path = "../src/native_car_environment.rs"]
+mod native_car_environment;
 use native_street_lamps::*;
 use sop_world::{AssetSource, MapIndex, streaming::TileId, tile_job::TileBytes};
 use std::{path::PathBuf, sync::Arc};
