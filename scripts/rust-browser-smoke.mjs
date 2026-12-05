@@ -191,6 +191,15 @@ async function observeWorld(page,record){
  assert.equal(st.items.page,'Sound');assert.equal(st.items.rows.length,12);assert.equal(await page.evaluate(()=>localStorage.getItem('settingsTab')),'sound');
  assert.equal(st.items.status,'SOUND OUTPUT READY');assert(!st.items.rows[1].editable&&st.items.rows[1].note,'Car radio stays read-only without a radio owner');
  assert(await page.locator('#settings-sound').isVisible()&&await page.locator('#settings-tab-sound').getAttribute('aria-selected')==='true');
+ // Traffic around you is fed only by an actual passing update (installed);
+ // otherwise unavailable with its note. Horns/sirens and trams have no
+ // browser producer. Muted is the stored sound/mix, not a missing producer.
+ const tr=st.sound.traffic,fed=st.sound.supports.fed;
+ assert.equal(tr.producer==='installed',/^Submitted\(/.test(tr.last),JSON.stringify(tr));
+ assert.equal(fed[2],tr.producer==='installed');assert.equal(!st.items.rows[5].note,fed[2],'Traffic note follows the actual passing producer');
+ if(args.includes('--traffic'))assert.equal(tr.producer,'installed','the passing voices feed Traffic around you: '+JSON.stringify(tr));
+ assert(!fed[3]&&!fed[4]&&st.items.rows[6].note&&st.items.rows[7].note,'horns, sirens and trams stay unfed');
+ assert.equal(tr.muted,st.sound.volumes[2]===0);
  for(let n=0;n<8;n++)st=await page.evaluate(()=>__rust.settings.key('down'));
  assert.equal(st.sound.selected,'mix.city');
  const city=st.sound.volumes[5];st=await page.evaluate(()=>__rust.settings.key('right'));
@@ -201,6 +210,7 @@ async function observeWorld(page,record){
  assert.equal(await page.evaluate(()=>localStorage.getItem('anc')),'on');assert((await page.evaluate(()=>__rust.audioStatus())).mix.anc);
  await page.locator('#settings-sound [data-row="anc"] button[data-value="off"]').click();assert.equal(await page.evaluate(()=>localStorage.getItem('anc')),'off');
  st=await page.evaluate(()=>__rust.settings.sound('sound','off'));assert(!st.sound.on&&!(await page.evaluate(()=>__rust.audioStatus())).on);assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'off');
+ assert(st.sound.traffic.muted&&st.sound.traffic.producer===tr.producer,'sound off mutes Traffic without removing its producer');
  st=await page.evaluate(()=>__rust.settings.sound('sound','on'));assert(st.sound.on);
  // Settings > Game > Weather (Source settings.ts row) by ordinary keys: the
  // one Core Weather becomes fixed Rain, gradually, and waits for play.

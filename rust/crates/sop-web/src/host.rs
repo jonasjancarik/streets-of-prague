@@ -1155,7 +1155,9 @@ impl WebGame {
                 (_,Some(c)) if !c.runtime.initialized()=>Sources::Unavailable(Unknown::Initializing),
                 (_,Some(c))=>Sources::Known(c.runtime.traffic.agents()),
             };
-            self.audio.traffic(sources,crate::traffic_audio::listener(&self.game,self.last_camera,car_key));
+            let outcome=self.audio.traffic(sources,crate::traffic_audio::listener(&self.game,self.last_camera,car_key));
+            // Settings > Sound > Traffic around you shows this actual outcome.
+            if let Some(s)=self.settings.as_mut(){s.set_traffic(outcome);}
         }
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};

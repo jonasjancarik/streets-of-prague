@@ -478,10 +478,40 @@ and the car you are in make no sound of their own.
   every voice. More than seven updates with no rendered audio defer as Held,
   so the 64 command slots never overflow.
 - **Resources.** The permanent audio loan grows by the passing DSP's fixed
-  heap (980,536 B: wave, 1,745 tone and 21,981 road coefficient sets, pans, two
-  Arc allocations), two block channels (8,192 B), the inline voices (inside
-  the boxed `Synth`) and a 1,024-entry input scratch (49,152 B). All are paid
-  before allocation, and `synth.invoice` gives the wasm32 total.
+  heap, two block channels (8,192 B), the inline voices (inside the boxed
+  `Synth`) and a 1,024-entry input scratch (49,152 B). All are paid before
+  allocation, and `synth.invoice` gives the wasm32 total. The heap figure
+  comes from `passing::Control::retained_bytes_bound()`. The browser no longer
+  copies private layout constants. The figure has two parts:
+  - The two `Arc::new` blocks, `Shared` (64 command slots and counters) and
+    `Prepared`. Each is sized as std's ArcInner: two `usize` counters
+    extended by `Layout::new::<T>()` and padded.
+  - The four `Prepared::new` tables at their exact-size range lengths:
+    4,096 wave f32, 1,745 tone and 21,981 road `Coeff` (40 B each), and
+    1,025 pan pairs.
+
+  `retained_bytes()` counts the same parts using the actual capacities. The
+  existing `retained <= charge` guard runs after construction. The native
+  lifecycle test asserts that retained equals the bound. With the current
+  layouts the bound works out to 980,536 B on x86-64 (`Shared` 6,728,
+  `Prepared` 152, 16 B of counters each). On wasm32 it is 980,456 B (`Shared`
+  6,720, `Prepared` 96, 8 B counters each). These are hand figures; the code
+  reads the real `size_of` values. The old hand-written 64-bit constant was
+  equal on x86-64 and 80 B over on wasm32, so it was sufficient but
+  duplicated. The shared noise remains the foreground's one Arc.
+- **Settings > Sound.** "Traffic around you" is fed only when the last
+  render-frame passing update reached the voices with the actual agents
+  (`traffic_audio::fed`: any `Submitted(..)`, `Held` included). The host passes
+  each frame's outcome to `Settings::set_traffic`, right after the update.
+  Otherwise the row keeps its "nothing plays" note. That covers a Legacy
+  world, no City, a City still in its initial cursor, no synth yet or a
+  refused one, a refused snapshot, and the time before the first update.
+  `settings_state().sound.traffic` reports `producer`
+  (`installed`/`unavailable`), the `last` outcome and `muted`. `muted` is the
+  stored Sound off or a 0 % Traffic mix; the producer stays installed. Horns
+  and sirens, Trams and Car radio stay unfed. Edits, stored keys and saves
+  are unchanged, because `fed` only annotates rows. The page re-reads the
+  panel on each Settings interaction, as it does for the output line.
 - **Status.** `status().audio.traffic` gives the outcome, source count,
   kinds, nearest distance and most cars heard. `status().audio.synth.traffic`
   gives the voice submissions, deferrals, DSP frames, peak and queue stats.
@@ -493,7 +523,11 @@ that every actual agent and nothing else is read, that it is known after the
 constructors, the bike count from the actual bodies, that updates are
 `Queued` and the DSP runs with no queue errors, and that heard cars reach the
 traffic bus. It also checks that mute holds the update. When no car comes
-within 60 m it records `silent_because_far`.
+within 60 m it records `silent_because_far`. The Settings > Sound checks
+cover the Traffic row. Its note, `supports.fed`, and
+`sound.traffic.producer` must all agree with the last outcome, and with
+`--traffic` the producer must be installed. Horns and Trams must stay unfed.
+Sound off must mark Traffic muted without dropping its producer.
 
 Still required:
 
@@ -503,8 +537,6 @@ Still required:
   traffic lane), because a render frame can hold two steps. It also needs the
   toot DSP (`audio/toot.rs` with `horn.rs` and `oneshot.rs`) on a horns block
   channel.
-- Settings > Sound still notes nothing plays in the Traffic group:
-  `settings::sound_supports` has no runtime input.
 - Device loudness, CPU cost per block, and listening checks.
 
 ### Browser roof exposure and shelter

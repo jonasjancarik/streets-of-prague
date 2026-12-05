@@ -77,16 +77,6 @@ pub const SOURCES: usize = 1024;
 /// rendered block drains. Past this, updates are deferred as native Held
 /// (nothing queued, the committed slots unchanged) until audio renders again.
 const UNRENDERED: u32 = 7;
-/// The heap passing.rs `Prepared::new` builds, fixed by its own ranges: the
-/// 4,096-sample engine wave (f32), 1,745 tone and 21,981 road lowpass
-/// coefficient sets (`Coeff {b: [f64; 3], a: [f64; 2]}`, 40 B) and 1,025 pan
-/// pairs ([f32; 2]). The shared Source noise is the foreground's own Arc.
-const TABLES: usize = 4096 * 4 + 1745 * 40 + 21_981 * 40 + 1025 * 8;
-/// The two Arc allocations, bounded for a 64-bit usize: each has two
-/// counters. `Shared` holds the 64-slot queue (a sequence word and 12 u64
-/// each, plus head and tail) and seven counters. `Prepared` holds the noise
-/// Arc, four Vec headers and one Coeff.
-const ARCS: usize = 2 * 16 + (64 * (8 + 96) + 16 + 4 + 6 * 8 + 4) + (16 + 4 * 24 + 40);
 
 /// The shared Source passing voices and their DSP, owned by the synth so they
 /// render on its audio clock.
@@ -101,12 +91,15 @@ pub struct Voices {
     sounding: u64,
 }
 impl Voices {
+    /// passing.rs's own bound (both Arc blocks from the actual private types,
+    /// the four Prepared tables at their range lengths). The shared Source
+    /// noise is the foreground's Arc and is not counted again.
     pub fn retained_bytes_bound() -> usize {
-        TABLES + ARCS
+        passing::Control::retained_bytes_bound()
     }
-    /// What this retains (fixed by construction, same parts as the bound).
+    /// What passing.rs actually retains (same parts, actual capacities).
     pub fn retained_bytes(&self) -> usize {
-        TABLES + ARCS
+        self.control.retained_bytes()
     }
     /// Source Sound.start: four PassingVoices reading the shared noise.
     pub fn new(noise: Arc<[f32]>) -> Result<Self> {
@@ -209,6 +202,14 @@ pub enum Outcome {
     NoDevice,
     Submitted(Submit),
     Invalid(Error),
+}
+/// Settings > Sound > "Traffic around you" (Source bus `traffic`): fed only
+/// when the last update reached the passing voices on the synth with the
+/// actual agents. Any Submit counts, Held included: Held while sound is off
+/// or the context is held is muted, not absent. Unknown traffic, no synth
+/// (before the gesture, or refused) and a refused snapshot are unavailable.
+pub fn fed(last: Option<Outcome>) -> bool {
+    matches!(last, Some(Outcome::Submitted(_)))
 }
 /// What the last known snapshot held, by Source passing kind.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
