@@ -83,6 +83,7 @@ pub struct Edges {
     pub values: Vec<Arc<DriveEdge>>,
     _memory: GraphMemory,
 }
+pub(super) struct WalkEdges{pub values:Vec<Arc<sop_core::network::WalkEdge>>,_memory:GraphMemory}
 pub struct Roads {
     pub drive: DriveGraph,
     pub walk: WalkGraph,
@@ -93,6 +94,22 @@ pub struct Roads {
     _tables: GraphMemory,
 }
 impl Roads {
+    /// Same accepted metadata occurrence order as the Source neighborhood.
+    /// No new topology or geometric connector is invented by this selection.
+    pub(super) fn walk_candidates(&self,coverage:&Coverage,at:[f64;2],radius:f64)->Result<WalkEdges>{
+        let _nearby=self.walk.budget().reserve_memory(NearbyTiles::retained_bytes_bound(self.maximum)?)?;
+        let mut nearby=NearbyTiles::new(self.maximum)?;coverage.around(at,radius,&mut nearby)?;
+        let count=nearby.entries().iter().try_fold(0usize,|n,(_,tile)|n.checked_add(self.rows.get(tile).context("actual pedestrian graph receipt unavailable")?.walk.edges().len()).context("pedestrian candidate count"))?;
+        ensure!(count<=self.walk.budget().limits().candidates,"Source pedestrian candidate ceiling");
+        let memory=self.walk.budget().reserve_memory(size_of::<WalkEdges>()+count*size_of::<Arc<sop_core::network::WalkEdge>>())?;
+        let mut values=Vec::new();values.try_reserve_exact(count)?;
+        for (_,tile) in nearby.entries(){values.extend(self.rows[tile].walk.edges().iter().cloned());}
+        Ok(WalkEdges{values,_memory:memory})
+    }
+    pub(super) fn source_region_ready(&self,coverage:&Coverage,world:&impl sop_core::play::Ground,b:[[f64;2];2])->bool{
+        let Some(map)=self.map.upgrade()else{return false;};
+        coverage.source_support(b).is_ok_and(|mut tiles|tiles.all(|tile|map.tile_bounds(tile).is_some_and(|b|world.ready((b[0]+b[2])/2.,(b[1]+b[3])/2.))))
+    }
     /// Header/node capacity comes from this real already-bounded Source map;
     /// Worlds and actors are still loaded only for the actual required union.
     pub fn new(index: &Arc<MapIndex>, budget: &GraphBudget) -> Result<Self> {

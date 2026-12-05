@@ -22,6 +22,8 @@ impl City {
             self.epoch == physics.epoch && !physics.scene.r2_pending_contacts(),
             "actual traffic pre-solve epoch/phase"
         );
+        self.crowd.prepare_source_support(world)?;
+        self.people_support=None;
         let owner = physics
             .owner
             .as_mut()
@@ -198,6 +200,7 @@ impl City {
                     .r2_person_unknown_relevant(self.epoch, id, [p.x, p.y], radius)
                     .map_err(|e| anyhow::anyhow!("actual unknown person query: {e:?}"))?
                 {
+                    self.people_support=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);
                     self.wait = Some("actual_person_support");
                     return Ok(false);
                 }
@@ -223,6 +226,7 @@ impl City {
                 continue;
             }
             if held {
+                self.people_support=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);
                 self.wait = Some("actual_person_support");
                 return Ok(false);
             }

@@ -206,19 +206,14 @@ impl RefinementSource for Provider<'_> {
 fn actual_source_all_predicates_call_order_and_complete_geometry_match() {
     let (mut max_heap, mut max_work) = (0, 0);
     for c in load().cases {
+        for render in [false,true] {
         let mut p = Provider {
             calls: &c.calls,
             at: 0,
             fail: None,
         };
         HEAP.with(|h| h.set(Some((0, 0))));
-        let out = source::prepare_refined(
-            geometry(&c.input),
-            settings(&c.input),
-            &mut p,
-            Limits::default(),
-        )
-        .unwrap();
+        let out = if render{source::prepare_refined_render(geometry(&c.input),settings(&c.input),&mut p,Limits::default())}else{source::prepare_refined(geometry(&c.input),settings(&c.input),&mut p,Limits::default())}.unwrap();
         assert_eq!(p.at, c.calls.len(), "{} call count", c.name);
         assert_eq!(out.geometry.indices, c.idx, "{} topology", c.name);
         assert_eq!(
@@ -246,6 +241,7 @@ fn actual_source_all_predicates_call_order_and_complete_geometry_match() {
         assert_eq!(live, 0);
         assert!(actual <= peak, "{} actual{actual} > bound{peak}", c.name);
         max_heap = max_heap.max(actual);
+        }
     }
     eprintln!("refinement maximum requested heap {max_heap} bytes, cumulative work {max_work}");
 }

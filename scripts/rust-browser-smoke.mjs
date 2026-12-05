@@ -11,7 +11,7 @@ import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {observeSettings,observeDrivingPost} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
-import {observeTraffic} from './rust-browser-traffic-check.mjs';
+import {observeTraffic,preflightPeople} from './rust-browser-traffic-check.mjs';
 import {observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
@@ -161,7 +161,11 @@ async function observeWorld(page,record){
  if(clear)assert.equal(l.a.foreground.weatherPeak,0,'clear Weather must leave the weather bus silent');else assert(l.a.foreground.weatherPeak>0);
  // One permanent synth loan plus the paid density.
  const s=l.s.audio.synth;assert(s.retained_bytes<=s.cpu_charge&&s.cpu_charge===s.invoice);
- assert(w.density.cpu_charge>=w.density.retained_bytes&&l.s.audio.ledger.total===s.cpu_charge+w.density.cpu_charge,JSON.stringify(l.s.audio.ledger));
+ if(args.includes('--traffic')){
+  assert.equal(w.density.owner,'SourceJob');assert.equal(w.density.cpu_charge,0,'borrowed Footfall must not be double-debited to audio');
+  assert(w.density.owner_cpu_charge>=w.density.retained_bytes&&w.density.owner_cpu_charge===l.s.streaming.footfall.owner.cpu_bytes,'the shared raster must retain its actual SourceJob credit');
+ }else assert(w.density.cpu_charge>=w.density.retained_bytes);
+ assert.equal(l.s.audio.ledger.total,s.cpu_charge+w.density.cpu_charge,JSON.stringify(l.s.audio.ledger));
  // Source passing traffic (with --traffic) on real frames: every actual
  // Traffic agent and nothing else (no detached loose car), known only after
  // the genuine constructors; the nearest four within 60 m rendered by the
@@ -327,7 +331,16 @@ try{
  const record=(label,state)=>{result.trace.push({label,state});return state;};
  const first=record('cold',await page.evaluate(()=>__rust.step(1)));if(args.includes('--rapier')){assert(first.streaming.physics?.requested&&first.streaming.physics.r2.original_present,'actual shared Original Hatch Scene absent');assert.equal(first.streaming.physics.r2.pending_contacts,false);}if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
  if(ordinary||args.includes('--owned-van')){assert.equal(first.source_materials.road_transport,backend==='webgl2'?'rgba32uint':'storage');assert.equal(first.source_materials.road_pose_texture_bytes>0,backend==='webgl2');}
- if(args.includes('--traffic'))assert(first.streaming.traffic?.runtime.initial_complete,'Source traffic must finish genuine constructors before first picture');
+ if(args.includes('--traffic')){
+  result.source_people_inputs=preflightPeople(root);
+  const c=first.streaming.traffic,p=c?.crowd?.source;
+  assert(c?.runtime.initial_complete&&c.arrival?.ready&&p?.initialized&&!p.scatter_pending,'Source people/traffic must finish genuine constructors before first picture');
+  assert.equal(p.constructed,2400);assert(c.crowd.ambient===p.wanted&&p.wanted>=40&&p.wanted<=1200,'actual Source demand/room must not be silently clipped');
+  if(first.game.walker.x===2.7&&first.game.walker.y===-184)assert.equal(p.wanted,result.source_people_inputs.wanted,'real Source startup field/edge occurrences must determine population');
+  const audio=await page.evaluate(()=>__rust.audioStatus());assert.equal(audio.context.time,null,'initial Crowd must not require an AudioContext gesture');
+  assert(first.streaming.footfall.ready&&first.audio.world.density.ready,'Crowd and ambience share the admitted Source raster before audio starts');
+  result.pedestrian_cold={constructed:p.constructed,wanted:p.wanted,source_footfall:first.streaming.footfall,no_audio_gesture:true};
+ }
  const pad=async(buttons=0,triggers=[0,0])=>page.evaluate(({buttons,triggers})=>{globalThis.__padProbe={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},(_,i)=>({pressed:!!(buttons&(1<<i)),value:i===6?triggers[0]:i===7?triggers[1]:Number(!!(buttons&(1<<i)))}))};},{buttons,triggers});
  if(args.includes('--gamepad')){
   // Substitute only the device's ordinary input readings, never Game/world state.
@@ -498,6 +511,10 @@ try{
  }
  assert(result.console_404_count<=result.optional_asset_misses.length,'unattributed HTTP404 console error');
  assert(!result.errors.length,result.errors.join('\n'));result.passed=true;result.server_log=log;
-}catch(error){result.error=error.stack;}
+}catch(error){result.error=error.stack;
+ // Preserve the actual host admission reason at a failure; the last drawn
+ // state can predate an asynchronous resize or context-recovery transaction.
+ try{result.failure_host=await browser?.contexts()[0]?.pages()[0]?.evaluate(()=>({context:globalThis.__rust?.contextStatus(),graphics:globalThis.__rust?.status()?.graphics,message:document.querySelector('#message')?.textContent}));}catch{/* Keep the original error if the page itself is gone. */}
+}
 finally{await browser?.close();if(server){server.kill();await sleep(100);}slot?.out();writeFileSync(join(out,'result.json'),JSON.stringify(result,null,2));}
 console.log(JSON.stringify({passed:result.passed,backend,out,error:result.error,adapter:result.adapter}));if(!result.passed)process.exitCode=1;

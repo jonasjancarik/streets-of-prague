@@ -579,6 +579,7 @@ impl Audio {
     ) -> Result<()> {
         self.world.admit_density(cache, meta, png, rgba)
     }
+    pub(crate) fn bind_source_density(&mut self,source:&std::sync::Arc<world::Density>)->Result<()>{self.world.bind_source_density(source)}
     /// The page decoded the seven Source ambience loops for one context:
     /// exact admission, then the Source start offsets from the audio stream.
     pub fn ambience_attach(

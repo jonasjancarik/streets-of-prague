@@ -22,8 +22,9 @@ impl City {
         clock: f64,
         wardrobe: sop_core::crowd::Wardrobe,
         random: &mut SessionRandom,
+        field:&sop_world::ambience_spatial::FootfallMap,
     ) -> Result<bool> {
-        if self.runtime.initialized() {
+        if self.arrival.ready {
             return Ok(true);
         }
         ensure!(
@@ -36,6 +37,10 @@ impl City {
         }
         self.crowd
             .sync_graph(&self.roads.walk, self.roads.ready_tiles() as u64)?;
+        self.arrival.begin(random)?;
+        if !people::construct(&mut self.arrival,&mut self.crowd,&self.roads,&self.coverage,self.at,world,wardrobe,&mut|p|assets.person(mvp,p))?{
+            self.wait=Some("actual_source_people_constructors");return Ok(false);
+        }
         let edges = self.roads.candidates(&self.coverage, self.at)?;
         let mut offscreen = |x: f64, y: f64| (x - camera.eye[0]).hypot(y + camera.eye[2]) > radius;
         let mut frame = shared::Frame {
@@ -64,17 +69,17 @@ impl City {
             &self.roads.drive,
             world,
             &mut frame,
-            random,
+            self.arrival.random(),
             admission,
             &mut |need| assets.supports(mvp, need, roads),
             &mut |b| world.ready_region(b),
         )?;
-        self.wait = if done {
-            None
-        } else {
-            Some("actual_source_initial_cursor")
-        };
-        Ok(done)
+        if !done{self.wait=Some("actual_source_initial_cursor");return Ok(false);}
+        if !people::scatter(&mut self.crowd,&self.roads,&self.coverage,field,self.at,world,camera,radius,wardrobe,false,&mut||self.arrival.random().draw(),&mut|p|assets.person(mvp,p))?{
+            self.wait=Some("actual_source_people_initial_scatter");return Ok(false);
+        }
+        self.arrival.commit(random)?;
+        self.wait=None;Ok(true)
     }
     pub fn regions<'a>(
         &'a self,
@@ -90,7 +95,7 @@ impl City {
             .chain(
                 self.crowd
                     .contact_people()
-                    .filter(|(_, p, _)| self.coverage.at([p.x, p.y]).is_some())
+                    .filter(|(_, p, _)| p.support.height.is_some()&&self.coverage.at([p.x, p.y]).is_some())
                     .map(|(_, p, _)| {
                         let dx = p.vx / 60.;
                         let dy = p.vy / 60.;
@@ -101,6 +106,8 @@ impl City {
                     }),
             )
             .chain(self.runtime.support_region().map(Ok))
+            .chain(self.crowd.source_support_region().map(Ok))
+            .chain(self.people_support.map(Ok))
             .chain(self.plan.support.map(|s| Ok(s.region)))
             .chain(self.contacts.support_region().map(Ok))
             .chain(self.take.support_region().map(Ok))

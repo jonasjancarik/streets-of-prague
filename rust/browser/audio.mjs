@@ -26,7 +26,7 @@ const LIMIT={door:{encoded:2*1024*1024,seconds:8},feet:{encoded:2*1024*1024,seco
  // Native footfall loader caps.
  density:{meta:16*1024,png:8*1024*1024,cells:4194304}};
 export class BrowserAudio {
- constructor(button,{data=null}={}){this.button=button;this.data=data;this.on=true;this.playing=true;this.voices=new Set();this.blocks=new Set();this.pool=[];this.played=0;this.dropped=0;this.generation=0;this.error=null;
+ constructor(button,{data=null,sourceDensity=false}={}){this.button=button;this.data=data;this.sourceDensity=sourceDensity;this.on=true;this.playing=true;this.voices=new Set();this.blocks=new Set();this.pool=[];this.played=0;this.dropped=0;this.generation=0;this.error=null;
   this.volumes=Object.fromEntries(BUSES.map(b=>[b,1]));this.anc=false;this.door=null;this.feet=null;this.loading=null;this.layout=null;this.prepare=null;this.until=0;
   this.recordings=[];this.crash={queued:[],attached:[],refused:{},loading:false,started:false};
   // Recorded loops survive a recreated context; their nodes do not.
@@ -103,7 +103,7 @@ export class BrowserAudio {
    const ctx=this.ctx,resumed=this.on&&this.playing&&ctx.state!=='running'?ctx.resume():null;
    if(!(this.door&&this.feet)&&!this.loading)this.loading=this.load(ctx,this.generation).finally(()=>{this.loading=null;});
    if(this.data&&!this.world.loading&&this.world.buffers.length<AMBIENCE.length&&!this.world.error)void this.loadWorld(ctx);
-   if(this.data&&!this.world.density.admitted&&!this.world.density.pending&&!this.world.density.loading&&!this.world.density.error)void this.loadDensity();
+   if(this.data&&!this.sourceDensity&&!this.world.density.admitted&&!this.world.density.pending&&!this.world.density.loading&&!this.world.density.error)void this.loadDensity();
    if(resumed)await resumed;this.error=null;
    if(!this.playing)this.gate(false);
   }catch(error){this.error=String(error);}
@@ -170,6 +170,7 @@ export class BrowserAudio {
  // ambience loops, apply the latest Rust targets, then keep the block lead.
  service(game){
   const w=this.world;
+  if(this.sourceDensity)w.density.admitted=game.source_density_ready();
   if(w.detach){w.detach=false;game.audio_ambience_detach();}
   if(!this.ctx||this.ctx.state==='closed')return;
   if(!this.prepare){
@@ -259,7 +260,7 @@ export class BrowserAudio {
    world:{data:this.data,recordings:w.buffers.length,frames:w.buffers.map(b=>b.length),encoded_bytes:w.encoded,decoded_bytes:w.pcm,loading:w.loading,error:w.error,refused:w.refused,
     generation:w.generation,offsets:w.offsets,loops:w.loops.length,sequence:w.sequence,applied:w.applied,
     gains:w.loops.map(l=>l.gain.gain.value),cutoffs:w.loops.map(l=>l.lp.frequency.value),
-    density:{loading:w.density.loading,admitted:w.density.admitted,pending:!!w.density.pending,error:w.density.error}},
+    density:{loading:w.density.loading,admitted:w.density.admitted,pending:!!w.density.pending,error:w.density.error,provider:this.sourceDensity?'source_job':'audio_load'}},
    mix:{volumes:{...this.volumes},anc:this.anc,levels:this.bus?Object.fromEntries(BUSES.map(b=>[b,this.bus[b].gain.value])):null,
     shelves:this.shelf?Object.fromEntries([...NOISY].map(b=>[b,this.shelf[b].gain.value])):null,master:this.master?.gain.value??null},error:this.error};}
  dispose(){this.generation++;this.stop();this.hold();const ctx=this.ctx,w=this.world;

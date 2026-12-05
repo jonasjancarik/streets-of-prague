@@ -1,5 +1,33 @@
 # Rust engine port: remaining-stage ledger
 
+## Combined playable state, 5 December at 20:46 CET
+
+The matching R97 browser candidate completes the real streamed Bus route, Source
+geographic saves and Rain/Snow roof coverage plus Eye/TPV/overhead views. The
+whole route remains failed: its return observer walked to Source capsule gap
+1.856 m, beyond the real 1.8 m E selection reach. Root6b4e25af shortens that
+ordinary approach and makes the browser return false for an actual no-selection
+result. Actual cancellation/re-entry, later settings and recovery remain pending;
+the failed1796499140412-29592 receipt is preserved.
+
+Native f9fb1777 (source bfc950b4) now prepares the complete genuine249 parked
+vehicles (244 four-wheel and5 Moto); the earlier worker invoice failure is fixed.
+It then stalls before fixed steps on physical-post Scene ordering and constructor
+CPU support pages unnecessarily pinned on GPU. Vehicles owns both corrections;
+no parked interaction/departure or occupied-cycle runtime acceptance is claimed.
+
+Root7569a0d8's render-only settled-face reuse passes the existing4 f64 cases,
+actual Praha fine1/2/4 plus adjacent53_61 complete geometry, and the existing
+Source predicate/call-order/full-geometry reference. The unchanged150M work cap
+and physical geometry remain intact. Prior failed producer experiments stay
+failed; ordinary fine1 device/recovery/performance still require qualification.
+
+Whole browser motion, Source-correct boat bank support and helicopter dry-cell
+fallback are integrated. The approved pinned Naga30.0.2 GLES raw-depth lowering
+is integrated as fdd87cbd/8323d728 with no dependency version changes; focused
+actual GLES300 motion/reflection/sampler checks and coherent Source shader checks pass. Browser pedestrians/cold arrival and shared AO
+are independently owned. Full Stages4–10/browser/platform scope remains open.
+
 ## Combined playable state, 5 December at 18:52 CET
 
 Root8a82986d integrates whole native parked-car ownership/reset, Source light beams/car-roof glints/settings/recovery, shared browser Traffic and passing-traffic audio, roof/clutter/fine1/canopy, funded M01348 and final-camera furniture repair. R92c Native feature/default and Wasm production strict pass; the one common release test graph compiled. Core parked-pool/activation/capacity checks, same-body Physics handback/new-epoch/clone rejection, roof exclusions, actual Ujezd whole capture and OSM physical ownership, graphics/settings persistence, LightFx fixture/coherent shaders, held-camera/standing ownership, M013 credit refund and stale worker/candidate checks pass. Windows log-name and exact test-module selection issues were corrected by reusing the compiled graph; no second graph build.

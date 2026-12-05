@@ -6,6 +6,13 @@ pub type Error = NetworkError;
 pub const MAX_PIXELS: usize = 4 * 1024 * 1024;
 pub const MAX_EDGES: usize = 8192;
 
+/// Source Footfall.pull, shared by hosts borrowing the already admitted map.
+/// Population and ambience may read one raster without copying its storage.
+pub fn pull_at(busy:f64)->Result<f64,Error>{
+    if !busy.is_finite()||busy<0.{return Err(Error::Invalid("footfall density"));}
+    Ok((0.02+busy).powf(1.5))
+}
+
 pub struct Footfall {
     share: Vec<f32>,
     width: usize,
@@ -120,7 +127,7 @@ impl Footfall {
         self.at(x,y)
     }
     pub fn pull_with_beyond(&self,edge:&WalkEdge,beyond:impl FnMut(f64,f64)->Result<f64,Error>)->Result<f64,Error>{
-        let p=edge.path().at(edge.path().length()/2.);Ok((0.02+self.at_with_beyond(p.x,p.y,beyond)?).powf(1.5))
+        let p=edge.path().at(edge.path().length()/2.);pull_at(self.at_with_beyond(p.x,p.y,beyond)?)
     }
     pub fn around(&self, x: f64, y: f64, radius: f64) -> Result<f64, Error> {
         if !radius.is_finite() || !(0. ..=10000.).contains(&radius) {
@@ -149,7 +156,7 @@ impl Footfall {
     }
     pub fn pull(&self, edge: &WalkEdge) -> Result<f64, Error> {
         let p = edge.path().at(edge.path().length() / 2.);
-        Ok((0.02 + self.at(p.x, p.y)?).powf(1.5))
+        pull_at(self.at(p.x, p.y)?)
     }
 }
 

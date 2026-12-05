@@ -209,6 +209,7 @@ export async function observePrecipitation(page,out,record){
   const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.snow_instances>0);
   await page.screenshot({path:join(out,'source-snow-'+view+'.png')});
  }
- await page.evaluate(()=>{__rust.view('third');__rust.step(1);});
+ // Weather screenshots intentionally hold play; release that ordinary pause before the next gameplay phase.
+ await page.evaluate(()=>{__rust.view('third');__rust.pause(false);__rust.step(1);});
  return {rain:rain.weather.precipitation,snow:snow.weather.precipitation,roof_donors:snow.streaming.precipitation_roofs,cpu:snow.cpu_ledger,views:['third','eye','overhead'],remaining_mist_umbrellas_spray:true,appearance_review_required:true};
 }
