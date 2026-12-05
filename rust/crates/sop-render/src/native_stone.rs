@@ -286,7 +286,7 @@ impl ReadyNativeStone {
             ],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
             label: Some("native source stone Lambert"),
             source: wgpu::ShaderSource::Wgsl(sun_shader().into()),
         });

@@ -309,7 +309,7 @@ impl Ready {
                 ],
                 immediate_size: 0,
             });
-        let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source local volume depth/noise/lamp"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });

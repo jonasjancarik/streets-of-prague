@@ -2,6 +2,8 @@
 //! CPU only: shader validation for every profile, and the bank's ticket
 //! ownership, caps, retirement and culling on a CPU buffer type, fed with
 //! the actual prepared wires of a real tile. No GPU device is created.
+#[path = "../src/portable_depth.rs"]
+mod portable_depth;
 use sop_render::{ground_bags, source_scene, sun_shadows};
 #[allow(dead_code)]
 #[path = "../../sop-world/src/tram_wires.rs"]

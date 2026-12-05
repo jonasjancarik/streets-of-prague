@@ -287,9 +287,7 @@ impl crate::Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source fence/hedge light and depth"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             });

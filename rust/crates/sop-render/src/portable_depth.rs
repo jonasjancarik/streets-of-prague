@@ -1,0 +1,57 @@
+//! Browser GLES compatibility for the actual Source posed-lamp depth lookup.
+//! Native and browser WebGPU retain the original shader and linear sun sampler.
+use std::borrow::Cow;
+
+// Paid by the existing Source material 4MiB metadata allowance, not a new
+// texture/buffer charge. Native/WebGPU leave this optional handle empty.
+const _: () = assert!(std::mem::size_of::<Option<wgpu::Sampler>>() <= 64);
+
+pub(crate) fn is_gl(device: &wgpu::Device) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        device.as_webgpu().is_none()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = device;
+        false
+    }
+}
+
+/// GLES cannot express WGSL depth textureLoad. A nearest comparison at the
+/// exact clamped texel centre computes the same ref <= depth as step(ref,depth).
+/// The Source 4x4 weights, /9 normalization, bias and slot clamps stay unchanged.
+pub(crate) fn posed<'a>(source: Cow<'a, str>) -> Cow<'a, str> {
+    const LOAD: &str = "let depth=textureLoad(lamp_close,vec2(c.x+i32(slot)*2048,c.y),0);";
+    if !source.contains(LOAD) {
+        return source;
+    }
+    const DECL: &str = "@group(3) @binding(17) var lamp_close:texture_depth_2d;";
+    const SAMPLE: &str = "let depth=textureSampleCompareLevel(lamp_close,source_lamp_point, (vec2<f32>(vec2<i32>(c.x+i32(slot)*2048,c.y))+vec2<f32>(0.5))/vec2<f32>(textureDimensions(lamp_close)),ndc.z);";
+    Cow::Owned(
+        source
+            .replace(
+                DECL,
+                &format!(
+                    "{DECL}\n@group(3) @binding(18) var source_lamp_point:sampler_comparison;"
+                ),
+            )
+            .replace(LOAD, SAMPLE)
+            .replace("step(ndc.z,depth)*wx", "depth*wx"),
+    )
+}
+
+/// One shader-creation boundary also covers immutable installed/frozen shader
+/// adapters and the separate no-normal mist receiver. No source/frame state.
+pub(crate) fn create(
+    device: &wgpu::Device,
+    mut desc: wgpu::ShaderModuleDescriptor<'_>,
+) -> wgpu::ShaderModule {
+    if is_gl(device) {
+        desc.source = match desc.source {
+            wgpu::ShaderSource::Wgsl(source) => wgpu::ShaderSource::Wgsl(posed(source)),
+            other => other,
+        };
+    }
+    device.create_shader_module(desc)
+}

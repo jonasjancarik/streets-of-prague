@@ -389,7 +389,7 @@ fn pipeline(
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-    let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
         label: Some("source bag Lambert vertex colors"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });

@@ -600,9 +600,7 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("actual Source fire_engine materials/wheels"),
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });

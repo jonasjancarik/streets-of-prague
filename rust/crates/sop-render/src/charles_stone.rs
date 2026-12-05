@@ -199,9 +199,7 @@ impl Renderer {
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = (|| -> Result<_> {
-            let module = self
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
+            let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                     label: Some("Source Charles white Lambert/concrete/GRIT"),
                     source: wgpu::ShaderSource::Wgsl(code.into()),
                 });
@@ -359,9 +357,7 @@ impl Renderer {
                         cache: None,
                     })
             };
-            let setts_module = self
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
+            let setts_module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
                     label: Some("Source existing Charles deck setts"),
                     source: wgpu::ShaderSource::Wgsl(setts_code.into()),
                 });

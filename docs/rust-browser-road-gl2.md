@@ -100,3 +100,36 @@ uses the current target's actual getter, not that historical header size.
 Existing `material_cpu_bytes` reports the transferred charge. Every following
 GPU/cold/page allocation still passes its existing real credit gate; later joint
 admission and the ordinary Bus device rerun remain required.
+
+## R64 posed-lamp GLES depth access
+
+The actual R64 GLES writer refused WGSL `textureLoad` on a depth texture. The
+pinned wgpu GLES backend has the same restriction; this was a real active Source
+lamp receiver, not an accepted device result. That failed receipt stays failed.
+
+A single shader-creation adapter now lowers that exact immutable posed-lamp
+recipe on browser GLES only, including the identical no-normal mist receiver.
+It uses G3 binding18, a nearest `CompareLessEqual` sampler, at the same clamped
+texel centres. Comparison computes the original `step(reference, depth)` result;
+all16 taps, weights, /9 normalization, source-slot bounds and normal/position
+bias stay intact. The Source lookup/frozen WGSL files remain unchanged. Native
+and browser WebGPU pass their original shader through, retain linear sun
+sampler14, and alias that existing object in the unused new binding.
+
+Browser GLES adds one sampler object and at most64B of retained optional-handle
+metadata inside the existing4MiB Source material allowance (compile-time bound).
+There is no new texture, buffer, Queue upload, per-frame allocation or clock.
+Layout construction adds one stack entry to each existing descriptor array;
+both current and fallback atmosphere binds include it. Binding count19 and the
+conservative aggregate sampler requirement10 are checked against actual device
+limits. Existing World texture/buffer GPU charges and512MiB envelope stay fixed;
+opaque driver sampler overhead is subject to the same API allocation/error scopes
+as existing samplers and is not reported as measured texture memory.
+
+The existing actual-road shader test now names family/stage/entry errors,
+processes overrides and compacts each selected entry exactly as pinned GLES does,
+and checks the actual combined image/sampler union using original resource
+bindings across stages. It covers legacy/atmosphere near cars, formed Coupe,
+formed Sedan, Bus and the mist receiver. Native/WebGPU source behavior and pose
+ABIs are unchanged. Authoritative GLSL execution and actual GL2/Bus joint-profile
+device acceptance remain Root gates; this repair alone is no completion claim.
