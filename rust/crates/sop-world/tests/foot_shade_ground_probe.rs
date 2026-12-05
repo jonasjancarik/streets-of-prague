@@ -237,6 +237,27 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
         indexed.triangles(),
         indexed.work()
     );
+    // Independent recurrence follows the unchanged median split and leaf rule.
+    // Check this actual tree and its exact paid allocation, not a synthetic world.
+    fn nodes(n: usize) -> usize {
+        if n <= 8 {
+            1
+        } else {
+            1 + nodes(n / 2) + nodes(n - n / 2)
+        }
+    }
+    assert_eq!(
+        indexed.tree_nodes(),
+        (nodes(indexed.triangles()), nodes(indexed.triangles()))
+    );
+    let tight = Limits {
+        bytes: indexed.retained_bytes() - 1,
+        ..Limits::default()
+    };
+    assert!(matches!(
+        GroundIndex::prepare(&grounds, tight, &|| false),
+        Err(facade_shade::Error::Limit)
+    ));
     let source = facade_shade::Source::from_tile(
         Ticket {
             tile,
@@ -283,7 +304,7 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
         projected.retained_bytes(),
         projected.work
     );
-    let report = serde_json::json!({"r1_capture_requested":capture,"needed":needed,"resident_bytes":resident,"worker_pin_bytes":pin,"worker_scratch_cap":Limits::default().bytes,"actual_preparation_bytes":projected.preparation_bytes,"index_bytes":indexed.retained_bytes(),"ground_triangles":indexed.triangles(),"index_work":indexed.work(),"total_work":projected.work,"max_candidates":projected.max_candidates,"authored_faces":projected.source_triangles,"subfaces":projected.subfaces,"source_area":projected.source_area,"covered_area":projected.covered_area,"quantized_cells":projected.quantized_cells,"quantized_area":projected.quantized_area,"collapsed_cells":projected.collapsed_cells,"collapsed_area":projected.collapsed_area,"max_quantized_width":projected.max_quantized_width,"max_quantized_ulp":projected.max_quantized_ulp,"output_vertices":projected.vertices().len(),"output_retained_bytes":projected.retained_bytes()});
+    let report = serde_json::json!({"r1_capture_requested":capture,"needed":needed,"resident_bytes":resident,"worker_pin_bytes":pin,"worker_scratch_cap":Limits::default().bytes,"actual_preparation_bytes":projected.preparation_bytes,"index_bytes":indexed.retained_bytes(),"ground_triangles":indexed.triangles(),"index_work":indexed.work(),"tree_nodes":indexed.tree_nodes(),"total_work":projected.work,"max_candidates":projected.max_candidates,"authored_faces":projected.source_triangles,"subfaces":projected.subfaces,"source_area":projected.source_area,"covered_area":projected.covered_area,"quantized_cells":projected.quantized_cells,"quantized_area":projected.quantized_area,"collapsed_cells":projected.collapsed_cells,"collapsed_area":projected.collapsed_area,"max_quantized_width":projected.max_quantized_width,"max_quantized_ulp":projected.max_quantized_ulp,"output_vertices":projected.vertices().len(),"output_retained_bytes":projected.retained_bytes()});
     println!("{report:#}");
     if let Some(path) = std::env::var_os("SOP_SHADE_COHORT_REPORT") {
         std::fs::write(path, serde_json::to_string_pretty(&report)?)?;
