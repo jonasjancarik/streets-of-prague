@@ -4,7 +4,7 @@ use sop_world::ground_quality::Spacing;
 /// Target, two escaping worker keys/acks, nine bounded failure descriptors and
 /// exact Weak<physical Prepared> inline allocation/control blocks while held.
 pub(super) const CPU_BYTES: usize = std::mem::size_of::<Option<u64>>()
-    + 12 * std::mem::size_of::<Option<Spacing>>() + 16 * std::mem::size_of::<bool>() + std::mem::size_of::<Option<u64>>()
+    + 12 * std::mem::size_of::<Option<Spacing>>() + 12 * (std::mem::size_of::<(Option<Spacing>,bool)>() - std::mem::size_of::<Option<Spacing>>()) + std::mem::size_of::<(bool,Option<u64>)>()
     + 2 * (std::mem::size_of::<Option<std::sync::Weak<sop_world::physics_source::Prepared>>>()
         + std::mem::size_of::<sop_world::physics_source::Prepared>()
         + 2 * std::mem::size_of::<usize>());
@@ -48,7 +48,13 @@ impl Streaming {
     pub(crate) fn set_roof_clutter(&mut self,target:bool){self.roof_clutter_synced=Some(self.source_epoch);if target!=self.roof_clutter{self.upgrades.cancel_worker();self.roof_clutter=target;self.last_demand=None;}}
     pub(crate) fn sync_roof_clutter(&mut self,target:bool){if self.roof_clutter_synced!=Some(self.source_epoch){self.set_roof_clutter(target);}}
     pub(crate) fn roof_clutter_target(&self)->bool{self.roof_clutter}
-    pub(crate) fn roof_clutter_ready(&self)->bool{let mut count=0;let ready=self.cache.residents().filter(|r|r.required()).all(|r|{count+=1;matches!(r.readiness,Readiness::Coarse|Readiness::Fine)&&r.payload.as_ref().is_some_and(|p|p.world.render_roof_clutter==self.roof_clutter&&p.shell.as_ref().is_ok_and(|s|s.as_ref().is_some_and(|s|s.owns(&self.index)&&s.stats.unprepared_roof_parents==0)))});ready&&count>0}
+    pub(crate) fn roof_clutter_current(&self)->bool{
+        let mut count=0;let ready=self.cache.residents().filter(|r|r.required()).all(|r|{count+=1;matches!(r.readiness,Readiness::Coarse|Readiness::Fine)&&r.payload.as_ref().is_some_and(|p|p.world.render_roof_clutter==self.roof_clutter&&p.shell.as_ref().is_ok_and(|s|s.as_ref().is_some_and(|s|s.owns(&self.index))))});ready&&count>0
+    }
+    pub(crate) fn roof_clutter_ready(&self)->bool{
+        self.roof_clutter_current()&&self.cache.residents().filter(|r|r.required()).all(|r|r.payload.as_ref().is_some_and(|p|p.shell.as_ref().is_ok_and(|s|s.as_ref().is_some_and(|s|s.stats.unprepared_roof_parents==0))))
+    }
+
     pub(crate) fn ground_spacing_status(&self) -> serde_json::Value {
         serde_json::json!({"target":self.ground_spacing,"roof_clutter_target":self.roof_clutter,"roof_clutter_ready":self.roof_clutter_ready(),"required_ready":self.ground_spacing_ready(),"error":self.ground_spacing_failed(),"page_atomic":true,"global_atomic":false,"edge_conform_m":2,"pages":self.cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"required":r.required(),"current":p.world.render_spacing,"roof_clutter":p.world.render_roof_clutter,"tin":p.world.relief_has_tin(),"render_fine_m":p.world.render_spacing.unwrap_or_default().fine_for_tin(p.world.relief_has_tin()),"mesh_vertices":p.world.mesh.vertices.len(),"physical":p.physics.as_ref().ok().and_then(Option::as_ref).map(|p|p.stats()),"target_ready":p.world.render_spacing==self.ground_spacing}))).collect::<Vec<_>>()})
     }

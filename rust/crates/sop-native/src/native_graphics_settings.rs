@@ -296,7 +296,7 @@ impl App {
             if pending.roof.is_some(){stream.set_roof_clutter(pending.previous_clutter);}else if let Err(error)=stream.set_ground_spacing(pending.previous){self.graphics_settings.refuse(row,&error);}
             pending.rollback=true;
         }
-        if !stream.ground_spacing_ready()||(pending.roof.is_some()&&!stream.roof_clutter_ready()){self.graphics_settings.pending_ground=Some(pending);return;}
+        if !stream.ground_spacing_ready()||(pending.roof.is_some()&&!if pending.rollback{stream.roof_clutter_current()}else{stream.roof_clutter_ready()}){self.graphics_settings.pending_ground=Some(pending);return;}
         if pending.rollback{return;} // Real required pages converged to prior descriptor; no write.
         let receipt=if let Some(change)=pending.roof{self.audio_preferences.set_roof(change)}else{self.audio_preferences.set_ground_fine(pending.fine)};
         self.settings_receipt=Some(receipt);self.graphics_settings.read_inputs(Ok(pending.inputs));self.graphics_settings.accepted();
