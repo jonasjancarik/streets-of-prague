@@ -288,6 +288,9 @@ mod tests {
     }
     struct Clear;
     impl Ground for Clear {
+        fn ready_region(&self, bounds: [[f64; 2]; 2]) -> bool {
+            bounds.into_iter().flatten().all(f64::is_finite)
+        }
         fn height(&self, _: f64, _: f64) -> f64 {
             0.
         }

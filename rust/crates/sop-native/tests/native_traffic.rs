@@ -1294,7 +1294,13 @@ fn actual_cycle_candidate_resumes_with_real_kind_without_a_visual_person_slot() 
         .unwrap();
         assert_eq!(t.status()["pending"]["gate"], "UnsupportedProfile");
         let selected = t.status()["pending"].clone();
-        let existing:Vec<_>=(0..7).map(|i|{let mut car=sop_core::driving::Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1000.+i as f64*16.,0.,0.).unwrap();car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();let mut support=sop_core::support::Support::default();support.track(&world,car.x,car.y);sop_core::traffic::CityVehicle::from_restored_cycle(graph.budget(),&ids,car,support,"#112233").unwrap()}).collect();
+        let existing:Vec<_>=(0..7).map(|i|{
+            let car=sop_core::driving::Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1000.+i as f64*16.,0.,0.).unwrap();
+            let mut support=sop_core::support::Support::default();support.track(&world,car.x,car.y);
+            // Restore admits an empty, fresh cycle; mounting is a later action.
+            let mut vehicle=sop_core::traffic::CityVehicle::from_restored_cycle(graph.budget(),&ids,car,support,"#112233").unwrap();
+            vehicle.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();vehicle
+        }).collect();
         let external:Vec<_>=existing.iter().map(|v|ExternalBody::from_vehicle(v,false,false).unwrap()).collect();
         let before = draws.get();
         let admission = VehicleAdmission {
