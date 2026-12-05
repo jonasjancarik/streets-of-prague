@@ -198,7 +198,9 @@ pub struct NativeCrowd {
     #[cfg(feature="rapier-physics")]
     riders: Option<rider_reservation::Reservation>,
     #[cfg(feature="rapier-physics")]
-    pub(crate) rigid_contacts:rigid_contacts::Frame<MAX_CIVILIANS>,
+    rider_requests:Vec<Option<rider_reservation::Request>>,
+    #[cfg(feature="rapier-physics")]
+    pub(crate) rigid_contacts:rigid_contacts::RevisionFrame<MAX_CIVILIANS>,
     core: Crowd,
     ids: CityIds,
     revision: Option<u64>,
@@ -309,18 +311,23 @@ impl NativeCrowd {
             + 1024 * std::mem::size_of::<Option<Velocity>>()
             + 1025 * std::mem::size_of::<Threat>()
             + ids.namespace_capacity() * std::mem::size_of::<u32>();
+        #[cfg(feature="rapier-physics")]
+        let records=records+1024*std::mem::size_of::<Option<rider_reservation::Request>>();
         let tram_memory = graph.budget().reserve_memory(records)?;
         let indices = vec![u32::MAX; ids.namespace_capacity()];
-        let core = Crowd::new(
+        let mut core = Crowd::new(
             graph,
             crowd::Limits {
                 people: capacity,
                 ..Default::default()
             },
         )?;
+        if let Some(s)=settings { core.set_source_room(s.constructor_count())?; }
         Ok(Self {
             #[cfg(feature="rapier-physics")]
             riders:None,
+            #[cfg(feature="rapier-physics")]
+            rider_requests:Vec::with_capacity(1024),
             core,
             ids,
             #[cfg(feature="rapier-physics")]
@@ -909,6 +916,7 @@ impl NativeCrowd {
     /// Genuine Core serial, never render slot/City identity used as umbrella seed.
     pub(crate) fn umbrella_serial(&self,id:CityActorId)->Option<u64>{self.contact_person(id).map(|(p,_)|p.serial)}
     pub(crate) fn umbrella_capacity(&self)->usize{self.capacity}
+    pub(crate) fn contact_revision(&self,id:CityActorId)->Option<crowd::PoseRevision>{self.core.people().iter().find(|p|p.id()==id).map(|p|p.pose_revision())}
     pub(crate) fn contact_people(&self) -> impl Iterator<Item = (CityActorId, &Person, bool)> {
         self.core
             .people()

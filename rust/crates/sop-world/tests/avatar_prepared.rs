@@ -169,3 +169,22 @@ fn complete_cpu_bundle_bounds_and_separates_uploaded_pixels_from_retained_actor_
         .is_err()
     );
 }
+#[test]
+fn shared_mounted_evaluator_matches_first_real_clip_and_isolates_two_weight_states(){
+    use sop_world::models::avatar::{AvatarAction,AvatarIdleDraw,AvatarVisualInput,MountedWeights};
+    let prepared=PreparedAvatar::prepare(AvatarChoice::new(9).unwrap(),&data("male-adult-07.glb"),&data("clips.bin"),&data("actions.bin"),AvatarAppearance{look:None,outfit:-1}).unwrap();
+    let mut evaluator=prepared.clips.evaluator(&prepared.source).unwrap();
+    let mut controller=prepared.civilian_controller(2,0).unwrap();
+    let action=AvatarAction{name:"bike",time:0.73,from:None,from_time:0.,from_weight:0.,looped:true,from_looped:false,blend:false,gait:0.,phase:0.,foot_down:0.35};
+    let root=DMat4::from_rotation_y(0.31);
+    controller.update_with_idle_choice(&prepared.source,&prepared.clips,AvatarVisualInput{target:root,action,seat:None,dt:1./60.,camera_forward:[1.,0.,0.],idle_choice:0.},None,&mut||AvatarIdleDraw::new(0.4).unwrap()).unwrap();
+    let expected=prepared.pose(&controller).unwrap();
+    let mut first=MountedWeights::default();first.consume(0.35,1./60.).unwrap();
+    let packet=prepared.mounted_packet(&mut evaluator,first,action,root,1.,-1).unwrap();
+    for (a,b) in bytemuck::cast_slice::<_,f32>(std::slice::from_ref(packet.uniform())).iter().zip(bytemuck::cast_slice::<_,f32>(std::slice::from_ref(expected.uniform()))){assert!((a-b).abs()<2e-6,"first actual mounted palette/root mismatch: {a} {b}");}
+    let mut second=MountedWeights::default();second.consume(0.9,1./60.).unwrap();
+    let _other=prepared.mounted_packet(&mut evaluator,second,action,DMat4::from_translation(glam::dvec3(9.,3.,1.)),1.35,-1).unwrap();
+    first.consume(0.9,0.).unwrap();
+    let again=prepared.mounted_packet(&mut evaluator,first,action,root,1.,-1).unwrap();
+    assert_eq!(packet.bytes(),again.bytes(),"another identity or a held frame changed this pose");
+}

@@ -86,6 +86,8 @@ pub struct NativeCycleContacts {
     bags: bags::Bags,
     throw: ejection::ThrowRider,
     events: Vec<Event>,
+    #[cfg(feature="rapier-physics")]
+    requests:Vec<Option<crate::native_crowd::rider_reservation::Request>>,
     poses: Vec<BagPose>,
     next: Vec<BagPose>,
     stamp: Option<u64>,
@@ -128,6 +130,7 @@ impl NativeCycleContacts {
                     + std::mem::size_of::<Option<[[f64; 2]; 2]>>()
                     + std::mem::size_of::<Option<contact_support::Hold>>()
                     + std::mem::size_of::<Option<(u64,u64)>>()
+                    +std::mem::size_of::<Vec<Option<crate::native_crowd::rider_reservation::Request>>>()+1024*std::mem::size_of::<Option<crate::native_crowd::rider_reservation::Request>>()
             }
             #[cfg(not(feature = "rapier-physics"))]
             {
@@ -189,6 +192,13 @@ impl NativeCycleContacts {
         self.external_preparation_work = 0;
         Ok(())
     }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn reserve_external_iter(&mut self,stamp:(u64,u64),crowd:&mut NativeCrowd,graph:&WalkGraph,world:&impl Ground,
+        requests:impl Iterator<Item=crate::native_crowd::rider_reservation::Request>,support:&mut dyn FnMut([[f64;2];2])->bool)->Result<(),Error>{
+        let mut rows=std::mem::take(&mut self.requests);rows.clear();
+        for r in requests {if rows.len()==1024{self.requests=rows;return Err(Error::Limit);}rows.push(Some(r));}
+        let result=self.reserve_external(stamp,crowd,graph,world,&rows,support);self.requests=rows;result
+    }
     #[cfg(feature = "rapier-physics")]
     pub(crate) fn reserve_external(
         &mut self,
@@ -196,7 +206,7 @@ impl NativeCycleContacts {
         crowd: &mut NativeCrowd,
         graph: &WalkGraph,
         world: &impl Ground,
-        requests: &[Option<crate::native_crowd::rider_reservation::Request>; 8],
+        requests: &[Option<crate::native_crowd::rider_reservation::Request>],
         support: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
     ) -> Result<(), Error> {
         if self.actual.is_some() || self.source_open {
@@ -246,7 +256,7 @@ impl NativeCycleContacts {
             #[cfg(feature = "rapier-physics")]
             support: None,
             _actual_charge: budget
-                .reserve_memory(Self::actual_record_bytes())
+                .reserve_memory(Self::actual_record_bytes()+std::mem::size_of::<Vec<Event>>()+1024*std::mem::size_of::<Event>())
                 .map_err(|_| Error::Limit)?,
             #[cfg(feature = "rapier-physics")]
             external: None,
@@ -256,7 +266,9 @@ impl NativeCycleContacts {
             last_external_refusal: None,
             bags: bags::Bags::new(budget, 128).map_err(|_| Error::Limit)?,
             throw: Default::default(),
-            events: reserve(8)?,
+            events: reserve(1024)?,
+            #[cfg(feature="rapier-physics")]
+            requests:reserve(1024)?,
             poses: reserve(128)?,
             next: reserve(128)?,
             stamp: None,
@@ -525,7 +537,7 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
         let Key::City(_) = key else {
             return Err(native_motion::Error::MissingCycleEffects);
         };
-        if self.owner.events.len() == 8 {
+        if self.owner.events.len() == 1024 {
             return Err(native_motion::Error::Limit);
         }
         #[cfg(feature = "rapier-physics")]
@@ -705,7 +717,7 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
             .owner
             .work
             .checked_add(self.owner.throw.work())
-            .filter(|w| *w <= 1_000_000)
+            .filter(|w| *w <= 1024*100_000)
             .ok_or_else(|| {
                 self.owner.fault = Some(Error::Limit);
                 native_motion::Error::Limit

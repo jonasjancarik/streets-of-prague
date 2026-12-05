@@ -229,7 +229,7 @@ pub fn prepare(
     );
     let motion = NativeMotion::new(Default::default())
         .map_err(|e| anyhow::anyhow!("Hatch Motion: {e:?}"))?;
-    let bridge = NativeMotionBridge::new().map_err(|e| anyhow::anyhow!("Hatch Bridge: {e:?}"))?;
+    let bridge = NativeMotionBridge::new(graph.budget()).map_err(|e| anyhow::anyhow!("Hatch Bridge: {e:?}"))?;
     let traffic = NativeTraffic::new(graph, ids.clone(), Default::default())?;
     let city = CityVehicle::from_restored_four_wheel(
         graph.budget(),

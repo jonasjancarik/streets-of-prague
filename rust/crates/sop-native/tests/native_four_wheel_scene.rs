@@ -532,7 +532,7 @@ fn actual_praha_startup_stock_requires_real_metadata_and_ready_source_footprint(
         let edges=nav.traffic_edges(&coverage,target,&mut nearby).unwrap();
         let receipt=traffic.initialize_vehicles(&nav.drive,&world,&mut native_traffic::Frame{game:&g,dt:1./60.,clock:43200.,density:native_traffic::Density{graphics:0.,country:1.,quiet:false},edges:native_traffic::Candidates::Ready(&edges),offscreen:&mut|_,_|false,profile:native_traffic::Profile::NativeKnownActors},&mut||panic!("zero population must not draw RNG"),native_traffic::VehicleAdmission{wardrobe,spare_ejections:crowd.spare_ejections().min(7)},&mut|_|panic!("zero population must not construct NPC")).unwrap();
         assert!(traffic.initialized());assert!(traffic.poses().is_empty()&&traffic.cycle_poses().is_empty());
-        let mut bridge=native_motion_bridge::NativeMotionBridge::new().unwrap();
+        let mut bridge=native_motion_bridge::NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();
         let mut player=player;bridge.refresh_poses_owned(&motion,&mut traffic,&mut player.bodies(&mut g),&world).unwrap();
         assert_eq!(bridge.loose_cycle_poses().len(),1);assert_eq!(bridge.loose_cycle_poses()[0].id,id);
         assert_eq!(rng.draws(),3);assert_eq!(g.elapsed,0.);let _=receipt;

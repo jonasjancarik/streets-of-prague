@@ -224,7 +224,7 @@ mod native_cycle_view {
                 street: true,
                 bag_life_size: false,
                 car_reach: 30.,
-                avatar_reach: 36.,
+                avatar_reach: 36., avatar_budget:24,
                 night: false,
             }
         }
@@ -699,5 +699,22 @@ mod native_cycle_view {
                     .is_err()
             );
         }
+        #[test]
+        fn eighth_logical_rider_and_source_tier_fallback_keep_all_body_ids_without_frame_allocation(){
+            let a=assets();let mut v=view();let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,80).unwrap();
+            let leases:Vec<_>=(0..80).map(|_|ids.allocate().unwrap()).collect();
+            let mut cars:Vec<_>=leases.iter().enumerate().map(|(i,l)|(l.id(),car(Kind::Bike,3.+i as f64*0.01,None))).collect();
+            let mut inp=input();inp.avatar_budget=2;
+            v.plan_claims(cars.iter().map(|(id,c)|pose(*id,c)),inp,ready()).unwrap();
+            for (id,c) in &mut cars{v.commit_claim(*id,c).unwrap();}v.finish_claims().unwrap();
+            assert_eq!(v.consume_gameplay_elapsed(10.).unwrap(),0.);assert_eq!(v.consume_gameplay_elapsed(10.).unwrap(),0.);
+            let bytes=v.retained_bytes();ALLOCS.with(|v|v.set(Some(0)));
+            let result=v.update(&a.model,cars.iter().map(|(id,c)|pose(*id,c)),&[],0.);
+            let allocations=ALLOCS.with(|v|v.replace(None).unwrap());result.unwrap();
+            assert_eq!(allocations,0);assert_eq!(v.frames.len(),80);assert_eq!(v.instances().count(),2);assert_eq!(v.simple.len(),64);
+            assert_eq!(v.frames[7].id,leases[7].id());assert_eq!(v.retained_bytes(),bytes);
+            assert_eq!(v.consume_gameplay_elapsed(10.25).unwrap(),0.25);assert_eq!(v.consume_gameplay_elapsed(10.25).unwrap(),0.);
+        }
+
     }
 }

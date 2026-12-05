@@ -29,7 +29,9 @@ use sop_world::models::{
 };
 use std::{mem::size_of, sync::Arc};
 const MAX_CYCLES: usize = 1024;
-const MAX_MOUNTED: usize = 7;
+const MAX_MOUNTED: usize = MAX_CYCLES;
+const SIMPLE_RIDERS:usize=64;
+const DETAILED_RIDERS:usize=48;
 // Mounted admission/claims remain seven. The same shared eight-person owner
 // can also contain an alighter, non-default ambient refill and real F driver.
 const MAX_COHORT: usize = crate::native_people_view::MAX_PRESENTED_PEOPLE;
@@ -83,11 +85,13 @@ pub struct Input {
     /// Actual selected source tier. High is car30/avatar36, supplied by Main.
     pub car_reach: f64,
     pub avatar_reach: f64,
+    pub avatar_budget: u8,
     /// Actual native source lamp-on decision, not inferred from a shader colour.
     pub night: bool,
 }
 impl Input {
     fn validate(self) -> Result<()> {
+        ensure!(usize::from(self.avatar_budget)<=DETAILED_RIDERS,"actual Source avatar budget");
         ensure!(
             !self.bag_life_size || self.street,
             "life-size bags require a street presentation"
@@ -171,6 +175,7 @@ pub struct Status {
     pub ejected_person: Option<CityActorId>,
     pub detailed_actor: Option<CityActorId>,
 }
+struct Mounted { id:CityActorId, kind:Kind, weights:sop_world::models::avatar::MountedWeights }
 struct Detailed {
     prepared: Arc<PreparedAvatar>,
     controller: AvatarController,
@@ -207,6 +212,10 @@ pub struct CycleView {
     simple: Vec<simple_people::Instance>,
     bags: Vec<ground_bags::Instance>,
     detailed: Detailed,
+    mounted:Vec<Option<Mounted>>,
+    mounted_evaluator:sop_world::models::avatar::AvatarEvaluator,
+    mounted_packets:Vec<(CityActorId,AvatarDrawPacket)>,
+    gameplay_elapsed:Option<f64>,
     status: Status,
     random: sop_core::random::SessionRandom,
 }
@@ -228,17 +237,21 @@ impl CycleView {
         let _overlap=budget.map(|b|b.reserve_memory(PreparedAvatar::CONTROLLER_BYTES)).transpose()?;
         let controller=self.detailed.prepared.civilian_controller(2,0)?;let packet=self.detailed.prepared.pose(&controller)?;
         self.detailed.controller=controller;self.detailed.packet=packet;
+        self.mounted.iter_mut().for_each(|p|*p=None);self.mounted_packets.clear();self.gameplay_elapsed=None;
         self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();Ok(())
     }
     /// Actual funded combined people/rider cohort of this owner.
     pub fn people_capacity(&self)->usize { self.cohort_limit }
-    pub const fn capacity_bytes()->usize { Self::population_bytes(MAX_COHORT) }
+    pub const fn capacity_bytes()->usize { Self::population_bytes(MAX_COHORT+SIMPLE_RIDERS-7) }
     pub const fn population_bytes(cohort: usize)->usize {
         size_of::<Self>()
             +MAX_CYCLES*(size_of::<Option<Slot>>()+size_of::<CyclePose>()+size_of::<Selected>()+size_of::<u64>()+size_of::<CycleInstance>())
             +cohort*(size_of::<PersonPose>()+size_of::<Option<Slot>>()+8)+MAX_MOUNTED*size_of::<Pending>()
             +(cohort+2)*size_of::<simple_people::Instance>()+128*size_of::<ground_bags::Instance>()
             +PreparedAvatar::CONTROLLER_BYTES-size_of::<AvatarController>()
+            +MAX_CYCLES*size_of::<Option<Mounted>>()
+            +DETAILED_RIDERS*size_of::<(CityActorId,AvatarDrawPacket)>()
+            +PreparedAvatar::CONTROLLER_BYTES-size_of::<sop_world::models::avatar::AvatarEvaluator>()
     }
     pub fn new_bounded(assets:Arc<CycleAssets>,model:&Model,prepared:Arc<PreparedAvatar>,resolver:OutfitResolver,budget:&sop_core::network::GraphBudget)->Result<Self>{
         let memory=budget.reserve_memory(Self::capacity_bytes())?;
@@ -248,7 +261,7 @@ impl CycleView {
     }
     pub(crate) fn new_population(assets: Arc<CycleAssets>, model: &Model, prepared: Arc<PreparedAvatar>,
         resolver: OutfitResolver, crowd_capacity: usize, budget: &sop_core::network::GraphBudget) -> Result<Self> {
-        let cohort = crowd_capacity.checked_add(MAX_MOUNTED).context("Source combined cohort overflow")?;
+        let cohort = crowd_capacity.checked_add(SIMPLE_RIDERS).context("Source combined cohort overflow")?;
         ensure!(cohort + 2 <= simple_people::MAX_SOURCE_INSTANCES, "Source combined people capacity");
         let memory = budget.reserve_memory(Self::population_bytes(cohort))?;
         let mut view = Self::new_configured(assets, model, prepared, resolver, cohort, true)?;
@@ -264,7 +277,7 @@ impl CycleView {
         prepared: Arc<PreparedAvatar>,
         resolver: OutfitResolver,
     ) -> Result<Self> {
-        Self::new_configured(assets, model, prepared, resolver, MAX_COHORT, false)
+        Self::new_configured(assets, model, prepared, resolver, MAX_COHORT+SIMPLE_RIDERS-7, false)
     }
     fn new_configured(assets: Arc<CycleAssets>, model: &Model, prepared: Arc<PreparedAvatar>,
         resolver: OutfitResolver, cohort: usize, include_ambient: bool) -> Result<Self> {
@@ -299,6 +312,10 @@ impl CycleView {
             // Genuine NPC/ejected cohort plus one separately owned SELF slot.
             simple: Vec::with_capacity(cohort + 2),
             bags: Vec::with_capacity(128),
+            mounted:(0..MAX_CYCLES).map(|_|None).collect(),
+            mounted_evaluator:prepared.clips.evaluator(&prepared.source)?,
+            mounted_packets:Vec::with_capacity(DETAILED_RIDERS),
+            gameplay_elapsed:None,
             detailed: Detailed {
                 prepared,
                 controller,
@@ -575,15 +592,13 @@ impl CycleView {
                 "fresh native rider pose did not receive committed claim"
             );
         }
-        ensure!(
-            self.poses.iter().filter(|p| p.rider.is_some()).count() + self.people.len()
-                <= self.cohort_limit,
-            "native combined rider/ejected reservation exceeded"
-        );
+        ensure!(self.people.len()+SIMPLE_RIDERS<=self.cohort_limit || !self.include_ambient,"native Source simple cohort owner");
         self.frames.clear();
         self.simple.clear();
         self.bags.clear();
         let mut detailed = false;
+        self.mounted_packets.clear();
+        let mut simple_riders=0;
         for n in 0..self.poses.len() {
             let p = self.poses[n];
             let selected = self.selected[n];
@@ -631,69 +646,24 @@ impl CycleView {
                 .context("native rider slot missing")?;
             let look = source_look(&mut slot.look, rider.look)?;
             let distance = (p.x - input.camera.eye[0]).hypot(p.y + input.camera.eye[2]);
-            let known = self.detailed.visible && self.first_rider == Some(p.id);
-            let near = distance <= input.avatar_reach + if known { 6. } else { 0. }
-                && (known || distance >= 0.3);
-            let qualified = self.ready.detailed
-                && input.street
-                && selected.close
-                && near
-                && self.first_rider == Some(p.id)
-                && rider.seed == Some(FIRST_SEED);
-            let qualified = qualified && self.ejected_person.is_none();
+            let near=distance<=input.avatar_reach && distance>=0.3;
+            let qualified=self.ready.detailed&&input.street&&selected.close&&near
+                &&rider.seed.is_some()&&self.mounted_packets.len()<usize::from(input.avatar_budget).saturating_sub(usize::from(self.ejected_person.is_some()));
             if qualified {
-                if self.detailed.look != Some(rider.look) {
-                    ensure!(
-                        self.detailed.look.is_none(),
-                        "first rider appearance changed within lifetime"
-                    );
-                    self.detailed.outfit =
-                        (self.detailed.resolver)(&self.detailed.prepared.wardrobe.matching, look);
-                    self.detailed.look = Some(rider.look);
+                let state=&mut self.mounted[p.id.slot() as usize];
+                if state.as_ref().is_none_or(|m|m.id!=p.id||m.kind!=p.kind){
+                    *state=Some(Mounted{id:p.id,kind:p.kind,weights:Default::default()});
                 }
-                let prepared = &self.detailed.prepared;
-                let forward = (glam::DVec3::from_array(input.camera.target)
-                    - glam::DVec3::from_array(input.camera.eye))
-                .normalize();
-                self.detailed.controller.update_with_idle_choice(
-                    &prepared.source,
-                    &prepared.clips,
-                    AvatarVisualInput {
-                        target: frame,
-                        action: AvatarAction {
-                            name: ride.name(),
-                            time: ride.time,
-                            from: None,
-                            from_time: 0.,
-                            from_weight: 0.,
-                            looped: true,
-                            from_looped: false,
-                            blend: false,
-                            gait: 0.,
-                            phase: 0.,
-                            foot_down: ride.foot_down,
-                        },
-                        seat: None,
-                        dt,
-                        camera_forward: forward.to_array(),
-                        idle_choice: 0.,
-                    },
-                    None,
-                    &mut || {
-                        AvatarIdleDraw::new(self.random.draw()).expect("presentation unit random")
-                    },
-                )?;
-                self.detailed.packet = AvatarDrawPacket::new(
-                    &prepared.source,
-                    self.detailed.controller.evaluator(),
-                    self.detailed.controller.state().root
-                        * glam::DMat4::from_scale(glam::DVec3::splat(f64::from(self.figure_size))),
-                    prepared.wardrobe.wear(self.detailed.outfit)?,
-                    &prepared.phone,
-                    self.detailed.controller.state().phone_visible,
-                )?;
-                detailed = true;
+                let state=state.as_mut().unwrap();state.weights.consume(ride.foot_down,dt)?;
+                let prepared=&self.detailed.prepared;
+                let outfit=(self.detailed.resolver)(&prepared.wardrobe.matching,look);
+                let packet=prepared.mounted_packet(&mut self.mounted_evaluator,state.weights,AvatarAction{
+                    name:ride.name(),time:ride.time,from:None,from_time:0.,from_weight:0.,looped:true,from_looped:false,blend:false,gait:0.,phase:0.,foot_down:ride.foot_down,
+                },frame,f64::from(size),outfit)?;
+                self.mounted_packets.push((p.id,packet));
             } else {
+                if simple_riders==SIMPLE_RIDERS {continue;}
+                simple_riders+=1;
                 ensure!(
                     self.simple.len() < self.cohort_limit,
                     "native simple rider preview capacity"
@@ -850,7 +820,7 @@ impl CycleView {
                 .filter(|f| f.key.detail == Detail::Fitted)
                 .count(),
             simple_riders: self.simple.len(),
-            detailed_riders: usize::from(detailed),
+            detailed_riders: usize::from(detailed)+self.mounted_packets.len(),
             bags: self.bags.len(),
             extra_people: self.people.len(),
             source_claims: self.next_ordinal,
@@ -860,7 +830,16 @@ impl CycleView {
         };
         Ok(())
     }
-    pub fn instance(&self) -> Option<sop_render::city_avatars::Instance<'_>> {
+    /// Only actual consumed gameplay advances mounted presentation clocks.
+    pub fn consume_gameplay_elapsed(&mut self,elapsed:f64)->Result<f64>{
+        ensure!(elapsed.is_finite()&&elapsed>=0.,"actual rider gameplay clock");
+        let dt=self.gameplay_elapsed.map_or(0.,|old|(elapsed-old).max(0.));self.gameplay_elapsed=Some(elapsed);Ok(dt)
+    }
+    pub fn instances(&self)->impl Iterator<Item=sop_render::city_avatars::Instance<'_>> {
+        self.ejected_instance().into_iter().chain(self.mounted_packets.iter().map(|(id,packet)|sop_render::city_avatars::Instance{id:*id,packet}))
+    }
+    pub fn instance(&self)->Option<sop_render::city_avatars::Instance<'_>>{self.ejected_instance().or_else(||self.mounted_packets.first().map(|(id,packet)|sop_render::city_avatars::Instance{id:*id,packet}))}
+    fn ejected_instance(&self) -> Option<sop_render::city_avatars::Instance<'_>> {
         self.detailed
             .visible
             .then(|| sop_render::city_avatars::Instance {
@@ -975,9 +954,12 @@ impl CycleView {
             + self.frames.capacity() * size_of::<CycleInstance>()
             + self.simple.capacity() * size_of::<simple_people::Instance>()
             + self.bags.capacity() * size_of::<ground_bags::Instance>()
+            +self.mounted.capacity()*size_of::<Option<Mounted>>()
+            +self.mounted_packets.capacity()*size_of::<(CityActorId,AvatarDrawPacket)>()
+            +self.mounted_evaluator.retained_bytes()-size_of::<sop_world::models::avatar::AvatarEvaluator>()
             + self.detailed.controller.retained_bytes()
             - size_of::<AvatarController>()
     }
 }
 
-pub(crate) fn simple_capacity_with_inspector()->usize{MAX_COHORT+2}
+pub(crate) fn simple_capacity_with_inspector()->usize{MAX_COHORT+SIMPLE_RIDERS-7+2}

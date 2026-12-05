@@ -15,7 +15,7 @@ use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 1024;
 /// Source max constructor room +callback pictures +mounted/self/inspector stream.
 pub const MAX_SOURCE_INSTANCES: usize = sop_core::crowd::population::PEOPLE
-    * sop_core::crowd::population::MAX_FACTOR + sop_core::crowd::population::EXTRA_PICTURES + 9;
+    * sop_core::crowd::population::MAX_FACTOR + sop_core::crowd::population::EXTRA_PICTURES + 64 + 2;
 pub const INSTANCE_BYTES: usize = 160;
 #[derive(Clone, Copy)]
 pub struct Instance {

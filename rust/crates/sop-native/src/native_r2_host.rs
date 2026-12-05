@@ -309,8 +309,6 @@ impl App {
             }
             self.physics.r2_prop_proxy_relevant(u64::from(self.scene_epoch),car,height)
         };
-        let mut riders=[None;8];
-        let mut rider_count=0;
         let mut peer_centres=[None;crate::native_ridden_host::CAPACITY];
         for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref()).enumerate(){peer_centres[i]=Some(p);}
         let mut prop_centres=[None;32];
@@ -326,17 +324,6 @@ impl App {
             .chain(self.city_motion.iter().flat_map(|m|m.0.loose()).map(|v|&v.vehicle().car).filter(|c|near(c.x,c.y,c.speed())))
             .map(|c|{let spin=c.external_motion.map_or(c.w.abs(),|m|glam::DVec3::from_array(m.angular_velocity).length());c.speed().max(c.vmax())+spin*c.dimensions().length}).fold(0.,f64::max);
         ensure!(peer_speed.is_finite(),"R2 actual incoming rider velocity bound");
-        // Reserve real civilian/Look/bag obligations for every mounted Source
-        // peer, including far legacy peers. This does not admit extra bodies or
-        // demand speculative birth geometry before an actual contact occurs.
-        for (v,held) in self.city_traffic.iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()))))
-            .chain(self.city_motion.iter().flat_map(|m|m.0.loose().iter().map(|a|(a.vehicle(),a.held())))) {
-            if Some(v.id())==owned_id||held{continue;}
-            if let Some(rider)=v.car.cycle_rider(){
-                if rider_count==riders.len(){hold!("actual_rider_capacity");}
-                riders[rider_count]=Some(crate::native_crowd::rider_reservation::Request{id:v.id(),rider,bag:v.car.courier.is_some(),region:[[v.car.x,v.car.y];2]});rider_count+=1;
-            }
-        }
         let _=peer_speed;
         if let Some(traffic) = &self.city_traffic {
             for a in traffic.agents() {
@@ -347,7 +334,7 @@ impl App {
                     if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
                     if ridden_plan.contains(v.id()){continue;}
                     let pose = if held { traffic.poses().iter().find(|p|p.id==v.id()).map(|p|p.transform)
-                        .or_else(||traffic.cycle_poses().iter().find(|p|p.id==v.id()).map(|p|p.transform))
+                        .or_else(||self.city_motion.as_ref().and_then(|(_,b)|b.traffic_cycle_poses().iter().find(|p|p.id==v.id())).map(|p|p.transform))
                         .context("R2 held Traffic pose unavailable")?
                     }else{match car_transform(&v.car, &v.support, &world) {
                         Ok(p) => p,
@@ -551,33 +538,6 @@ impl App {
             }
         }
         if ridden_plan.ids().any(|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).is_some_and(|v|v.car.two_wheel().is_some()))&&self.cycle_visuals.as_ref().is_none_or(|v|self.gpu.as_ref().is_none_or(|g|!g.renderer.city_ridden_wheels_ready(&v.assets.bodies))){hold!("actual_ridden_wheel_picture");}
-        if rider_count>0 {
-            let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
-            let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};
-            let Some(gpu)=self.gpu.as_ref()else{hold!("actual_rider_picture");};
-            if !crate::native_cycle_view::Ready::from_renderer(&gpu.renderer).basic()
-                ||!gpu.renderer.simple_people_owns(&mvp.avatar)
-                ||!gpu.renderer.city_avatars_ready()
-                ||riders.iter().flatten().any(|r|!view.assets.supports(&mvp.avatar,r.rider.look)){
-                hold!("actual_rider_picture");
-            }
-            let Some(crowd)=self.city_crowd.as_mut()else{hold!("actual_rider_people_owner");};
-            let mounted=self.city_traffic.as_ref().map_or(0,|t|t.mounted_riders())
-                +self.city_motion.as_ref().map_or(0,|m|m.0.mounted_riders());
-            let presented=mounted.checked_add(crowd.extra_picture_count()).context("actual combined people count")?;
-            if presented>view.people_capacity() || gpu.renderer.simple_people_status().is_none_or(|s|s.capacity<presented+2){hold!("actual_rider_aggregate_picture_capacity");}
-            crowd.sync_graph(&stream.navigation.walk,stream.navigation.revision())?;
-            let Some(contacts)=self.cycle_contacts.as_mut()else{hold!("actual_rider_effect_owner");};
-            let stamp=(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?);
-            if let Err(reason)=contacts.reserve_external(stamp,crowd,&stream.navigation.walk,&world,&riders,&mut |bounds|ready_region(&world,bounds)){
-                self.physics.r2_consumer_wait(Some(match reason{
-                    crate::native_motion_bridge::cycles::Error::Limit=>"actual_rider_capacity",
-                    _=>"actual_rider_support_or_source_preparation",
-                }));
-                self.r2_input=Some(input);
-                return Ok(false);
-            }
-        }
         if let Some(source)=self.standing_source.as_ref()
             && self.gpu.as_ref().is_none_or(|g|!g.renderer.standing_tree_owns(source)){
             hold!("actual_trunk_model_picture_owner");
@@ -615,6 +575,43 @@ impl App {
             return Ok(false);
         }
         if self.options.player_helicopters&&self.physics.player_air_geometry_revision().is_none_or(|revision|self.player_air.owner.as_ref().is_some_and(|o|!o.geometry_current(revision))||!self.player_air.flight_geometry_current(revision)){hold!("actual_player_air_static_owner_refined");}
+        if self.city_traffic.as_ref().is_some_and(|t|t.mounted_riders()>0)||self.city_motion.as_ref().is_some_and(|m|m.0.mounted_riders()>0) {
+            let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
+            let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};
+            anyhow::ensure!(view.assets.owns(&mvp.avatar),"actual rider FigureKit owner");
+            let near=|x:f64,y:f64,v:f64|centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).chain(peer_centres.into_iter().flatten()).any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
+            let Some(gpu)=self.gpu.as_ref()else{hold!("actual_rider_picture");};
+            if !crate::native_cycle_view::Ready::from_renderer(&gpu.renderer).basic()
+                ||!gpu.renderer.simple_people_owns(&mvp.avatar)
+                ||!gpu.renderer.city_avatars_ready()
+                {
+                hold!("actual_rider_picture");
+            }
+            let Some(crowd)=self.city_crowd.as_mut()else{hold!("actual_rider_people_owner");};
+            crowd.sync_graph(&stream.navigation.walk,stream.navigation.revision())?;
+            let Some(contacts)=self.cycle_contacts.as_mut()else{hold!("actual_rider_effect_owner");};
+            let stamp=(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?);
+            // The one finite roster can contact standing Source, and every actual
+            // loose owner can encounter its ordinary wall pass. Other logical
+            // Traffic riders need only the real conservative car/rail query risk.
+            let motion=self.city_motion.as_ref().map(|m|&m.0);
+            let traffic=self.city_traffic.as_ref();
+            let requests=traffic.into_iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()),false)))
+                .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|a|(a.vehicle(),a.held(),true))))
+                .filter(|(v,held,loose)|!held&&Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
+                    ||original.into_iter().chain(owned.map(|(_,c,m)|(c,m))).any(|(c,m)|crate::native_physics::driver::contact_reachable(&v.car,v.support.height,c,Some(m[3][1])))
+                    ||traffic.into_iter().flat_map(|t|t.agents()).map(|a|a.vehicle()).chain(motion.into_iter().flat_map(|m|m.loose()).map(|a|a.vehicle()))
+                        .any(|other|other.id()!=v.id()&&crate::native_physics::driver::contact_reachable(&v.car,v.support.height,&other.car,other.support.height))))
+                .filter_map(|(v,_,_)|v.car.cycle_rider().map(|rider|crate::native_crowd::rider_reservation::Request{id:v.id(),rider,bag:v.car.courier.is_some(),region:[[v.car.x,v.car.y];2]}));
+            if let Err(reason)=contacts.reserve_external_iter(stamp,crowd,&stream.navigation.walk,&world,requests,&mut |bounds|ready_region(&world,bounds)){
+                self.physics.r2_consumer_wait(Some(match reason{
+                    crate::native_motion_bridge::cycles::Error::Limit=>"actual_rider_capacity",
+                    _=>"actual_rider_support_or_source_preparation",
+                }));
+                self.r2_input=Some(input);
+                return Ok(false);
+            }
+        }
         if let Some((motion,_))=&self.city_motion{
             let pairs=self.physics.r2_prepared_car_pairs().context("R2 sparse pair proof absent")?;
             match motion.preflight_external_contacts(pairs){Ok(())=>{},Err(crate::native_motion::Error::Limit)=>hold!("actual_sparse_car_consumer_capacity"),Err(e)=>anyhow::bail!("R2 sparse car consumer: {e:?}")}
@@ -630,12 +627,13 @@ impl App {
                     n += 1;
                 }
             }
-            crowd.rigid_contacts.begin(
+            let revisions=std::array::from_fn(|i|ids[i].and_then(|id|crowd.contact_revision(id)).unwrap_or_default());
+            crowd.rigid_contacts.begin_with_revisions(
                 (
                     u64::from(self.scene_epoch),
                     self.physics.r2_next_sequence()?,
                 ),
-                ids,
+                ids,revisions,
             )?;
         }
         self.r2_ridden_plan=ridden_plan;
@@ -739,14 +737,15 @@ pub fn person_contacts(
                     .find(|p| p.0 == id)
                     .map(|p| p.1.state);
                 let stamp = physics.r2_contacts_stamp()?;
-                match crowd.rigid_contacts.consume(stamp, id, state.is_some())? {
+                let revision=crowd.contact_revision(id);
+                match crowd.rigid_contacts.consume_with_revision(stamp, id, revision)? {
                     crate::native_crowd::rigid_contacts::Outcome::Live => {
                         let state = state.context("R2 witnessed live person absent")?;
                         if c.closing_speed > 3. && state != sop_core::crowd::State::Down {
                             crowd.leap_contact(id, [c.normal[0], -c.normal[2]], random)?;
                         }
                     }
-                    crate::native_crowd::rigid_contacts::Outcome::RetiredBeforeEffects => {}
+                    crate::native_crowd::rigid_contacts::Outcome::RetiredBeforeEffects|crate::native_crowd::rigid_contacts::Outcome::ReusedBeforeEffects => {}
                 }
             }
             ActorKey::Walker

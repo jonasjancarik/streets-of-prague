@@ -11,6 +11,7 @@ mod source;
 pub use clips::*;
 mod sampler;
 mod source_action;
+pub use source_action::MountedWeights;
 pub use sampler::*;
 mod footing;
 mod math;

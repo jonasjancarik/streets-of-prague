@@ -116,7 +116,7 @@ fn actual_native_people_snapshot_reaches_traffic_and_individual_hold_preserves_i
     let neighbor_id = crowd.admit(&world, &mut |_| true).unwrap().unwrap();
     assert_ne!(held_id, neighbor_id);
     let mut motion = NativeMotion::new(Default::default()).unwrap();
-    let mut bridge = NativeMotionBridge::new().unwrap();
+    let mut bridge = NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();
     bridge.refresh_poses(&motion, &mut traffic, &world).unwrap();
     let initial = crowd.poses()[0];
     let mut run = |crowd: &mut NativeCrowd, game: &mut Game| {
@@ -244,7 +244,7 @@ fn confiscated_original_is_absent_from_owned_crowd_snapshot_after_cell_arrival()
     let ids = CityIds::new(drive.budget(), 1024).unwrap();
     let mut traffic = NativeTraffic::new(&drive, ids.clone(), Default::default()).unwrap();
     let mut motion = NativeMotion::new(Default::default()).unwrap();
-    let mut bridge = NativeMotionBridge::new().unwrap();
+    let mut bridge = NativeMotionBridge::new(&sop_core::network::GraphBudget::new(Default::default())).unwrap();
     let mut game = Game::default();
     let mut owner = NativePlayerVehicle::default();
     owner.prepare_original(&mut game, &world).unwrap();

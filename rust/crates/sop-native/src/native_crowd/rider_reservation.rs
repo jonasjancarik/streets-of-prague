@@ -41,7 +41,7 @@ impl NativeCrowd {
         stamp: (u64, u64),
         graph: &WalkGraph,
         world: &impl Ground,
-        requests: &[Option<Request>; 8],
+        requests: &[Option<Request>],
         support: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
     ) -> Result<(Token, crowd::SpawnRegionReceipt), NetworkError> {
         let n = requests.iter().flatten().count();
@@ -49,7 +49,8 @@ impl NativeCrowd {
             || stamp.1 == 0
             || n == 0
             || self.riders.is_some()
-            || n > self.spare_ejections()
+            || n>1024
+            || self.source_population.is_none() && n > self.spare_ejections()
         {
             return Err(NetworkError::Limit("R2 rider actual capacity"));
         }
@@ -65,10 +66,11 @@ impl NativeCrowd {
         // the actual Source ejection callback, using its retained chosen birth.
         let _ = (world, support);
         let prepared = crowd::SpawnRegionReceipt::default();
-        let capacity = self.ids.reserve_capacity(n)?;
+        let people=if self.source_population.is_some(){n.min(self.core.source_vacancies())}else{n};
+        let capacity = self.ids.reserve_capacity(people)?;
+        self.rider_requests.clear();self.rider_requests.extend_from_slice(requests);
         self.riders = Some(Reservation {
             stamp,
-            requests: *requests,
             capacity,
         });
         Ok((
@@ -178,8 +180,8 @@ impl NativeCrowd {
     ) -> Result<(), NetworkError> {
         self.check_r2_token(t)?;
         let r = self.riders.as_ref().unwrap();
-        let request = r
-            .requests
+        let request = self
+            .rider_requests
             .iter()
             .flatten()
             .find(|r| r.id == id)
@@ -190,7 +192,7 @@ impl NativeCrowd {
         if look.look != request.rider.look || car.courier.is_some() != request.bag {
             return Err(NetworkError::Invalid("R2 rider actual appearance/bag"));
         }
-        if r.capacity.remaining() == 0 {
+        if r.capacity.remaining() == 0 && !self.core.source_reuses() {
             return Err(NetworkError::Limit("R2 rider consumed capacity"));
         }
         if self.core.pending().is_none() {
@@ -202,7 +204,7 @@ impl NativeCrowd {
     }
     pub(crate) fn release_r2_ejections(&mut self, t: Token) -> Result<(), NetworkError> {
         self.check_r2_token(&t)?;
-        self.riders.take();
+        self.riders.take();self.rider_requests.clear();
         Ok(())
     }
     #[allow(
@@ -261,8 +263,8 @@ impl NativeCrowd {
                 .run_with_capacity(car, velocity, hurt, &mut context, &mut r.capacity)
         };
         if let Ok(Some(out)) = result {
-            let request = r
-                .requests
+            let request = self
+                .rider_requests
                 .iter_mut()
                 .find(|r| r.is_some_and(|r| r.id == id))
                 .unwrap();

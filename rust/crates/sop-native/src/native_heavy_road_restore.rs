@@ -80,7 +80,7 @@ pub(crate) fn prepare(
     );
     let motion = native_motion::NativeMotion::new(Default::default())
         .map_err(|e| anyhow::anyhow!("heavy road Motion: {e:?}"))?;
-    let bridge = native_motion_bridge::NativeMotionBridge::new()
+    let bridge = native_motion_bridge::NativeMotionBridge::new(graph.budget())
         .map_err(|e| anyhow::anyhow!("heavy road Bridge: {e:?}"))?;
     let traffic = native_traffic::NativeTraffic::new(graph, ids.clone(), Default::default())?;
     let city = CityVehicle::from_restored_four_wheel(

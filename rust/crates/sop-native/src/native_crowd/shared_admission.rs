@@ -11,7 +11,7 @@ pub(super) struct Snapshot{
 
 impl NativeCrowd{
     pub(super) fn tram_extra_live(&self)->usize{self.shared_people.iter().flatten().filter(|&&(id,role)|matches!(role,Role::TramDriver|Role::TramAlighter)&&self.core.people().iter().any(|p|p.id()==id)).count()}
-    pub(super) fn ordinary_available(&self)->usize{self.base_capacity.saturating_sub(self.core.people().len().saturating_sub(self.tram_extra_live()+self.fire_driver_live()+if self.source_population.is_some(){self.ambient_actors.len()}else{0})).min(self.core.available())}
+    pub(super) fn ordinary_available(&self)->usize{if self.source_population.is_some(){return if self.core.source_reuses(){self.ids.available()}else{self.core.source_vacancies().min(self.ids.available())};}self.base_capacity.saturating_sub(self.core.people().len().saturating_sub(self.tram_extra_live()+self.fire_driver_live()+if self.source_population.is_some(){self.ambient_actors.len()}else{0})).min(self.core.available())}
     pub(crate) fn tram_available(&self)->usize{self.callback_capacity.saturating_sub(self.base_capacity).min(super::TRAM_PEOPLE).saturating_sub(self.tram_extra_live()+self.tram_reserved+usize::from(self.tram_driver_reserved)).min(self.ids.available())}
     pub(crate) fn reserve_tram_wave(&mut self,n:usize)->bool{if self.tram_reserved!=0||n>self.tram_available(){return false;}let Ok(credit)=self.ids.reserve_capacity(n)else{return false;};self.tram_wave=Some(credit);self.tram_reserved=n;true}
     pub(crate) fn cancel_tram_wave(&mut self){self.tram_reserved=0;self.tram_wave=None;}
@@ -32,22 +32,22 @@ impl NativeCrowd{
     /// Existing people/mission/constructor/ejection reservations remain charged.
     pub(crate) fn shared_rider_admission(&mut self,stop:bool,driver:bool,mounted:usize)->usize{
         let spare=self.spare_ejections();let stop_circulation=self.stop_credit(stop);let bus_driver=self.driver_credit(driver);
-        let requested=stop_circulation+bus_driver;let mounted_limit=spare.saturating_sub(requested).min(7);
-        let after_existing=spare.saturating_sub(mounted.saturating_sub(self.r2_ejection_count()));
+        let requested=stop_circulation+bus_driver;let mounted_limit=1024;
+        let after_existing=spare;
         let reserved_people=requested.min(after_existing);
         self.shared_admission=Snapshot{spare_people:spare,protected_mounted:mounted,stop_circulation,bus_driver,
             owned_stop:usize::from(self.shared_role_live(Role::Stop)),owned_driver:usize::from(self.driver_reserved||self.shared_role_live(Role::BusDriver)),
-            reserved_people,reservation_shortfall:requested-reserved_people,mounted_limit,mounted_backpressure:mounted>=mounted_limit,
+            reserved_people,reservation_shortfall:requested-reserved_people,mounted_limit,mounted_backpressure:false,
             reason:if stop&&driver{"stop_circulation_and_source_bus_driver"}else if stop{"stop_circulation"}else if driver{"source_bus_driver"}else{"mounted_ejections"}};
         mounted_limit
     }
     /// Alighters preserve the driver's opportunity, and vice versa. A real live
     /// person already owns its role; it is never counted a second time.
-    pub(crate) fn waiting_protected(&self,mounted:usize,driver:bool)->usize{
-        mounted.saturating_sub(self.r2_ejection_count())+self.driver_credit(driver)
+    pub(crate) fn waiting_protected(&self,_mounted:usize,driver:bool)->usize{
+        self.driver_credit(driver)
     }
-    pub(super) fn bus_driver_protected(&self,mounted:usize,stop:bool)->usize{
-        mounted.saturating_sub(self.r2_ejection_count())+self.stop_credit(stop)
+    pub(super) fn bus_driver_protected(&self,_mounted:usize,stop:bool)->usize{
+        self.stop_credit(stop)
     }
 }
 
