@@ -66,3 +66,91 @@ pub fn stub_heap(s: &Stub) -> usize {
         + s.ends.capacity() * size_of::<(String, [f64; 2])>()
         + s.ends.iter().map(|(id, _)| id.capacity()).sum::<usize>()
 }
+
+/// Conservative serde Value tree allocation, counted without parsing a tree.
+/// Containers and scalars pay Vec growth/BTree nodes; string decode cannot
+/// produce more UTF-8 bytes than the encoded document.
+pub fn json_decode_bytes(bytes: &[u8]) -> anyhow::Result<usize> {
+    use anyhow::{Context, ensure};
+    let (mut string, mut escaped, mut depth, mut tokens, mut scalar) =
+        (false, false, 0usize, 0usize, false);
+    for &b in bytes {
+        if string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => {
+                string = true;
+                tokens = tokens.checked_add(1).context("country JSON token count")?;
+                scalar = false;
+            }
+            b'[' | b'{' => {
+                depth += 1;
+                ensure!(depth <= 128, "country JSON depth");
+                tokens = tokens.checked_add(1).context("country JSON token count")?;
+                scalar = false;
+            }
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                scalar = false;
+            }
+            b',' | b':' | b' ' | b'\n' | b'\r' | b'\t' => scalar = false,
+            _ => {
+                if !scalar {
+                    tokens = tokens.checked_add(1).context("country JSON token count")?;
+                }
+                scalar = true;
+            }
+        }
+    }
+    ensure!(!string && depth == 0, "country JSON complete document");
+    tokens
+        .checked_mul(256)
+        .and_then(|n| n.checked_add(bytes.len().checked_mul(2)?))
+        .and_then(|n| n.checked_add(4096))
+        .context("country JSON allocation invoice")
+}
+
+/// Count serialized bytes with no output allocation, then allocate exactly once.
+/// The caller lends its actual remaining phase allowance, including all live
+/// generator/made values and any earlier output packet.
+pub fn encode<T: serde::Serialize>(
+    value: &T,
+    available: usize,
+    limit: usize,
+) -> anyhow::Result<Vec<u8>> {
+    use anyhow::{Context, ensure};
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(b.len())
+                .ok_or_else(|| std::io::Error::other("country serialized byte count overflow"))?;
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value)?;
+    ensure!(
+        count.0 <= limit && count.0 <= available,
+        "country serialized output before allocation"
+    );
+    let mut out = Vec::new();
+    out.try_reserve_exact(count.0)
+        .context("country exact serialized output")?;
+    ensure!(out.capacity() <= available, "country serialized capacity");
+    serde_json::to_writer(&mut out, value)?;
+    ensure!(out.len() == count.0, "country count/output consistency");
+    Ok(out)
+}

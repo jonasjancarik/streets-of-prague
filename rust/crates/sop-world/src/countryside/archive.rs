@@ -77,22 +77,46 @@ pub fn varint(b: &[u8], pos: &mut usize) -> Result<u64> {
     anyhow::bail!("PMTiles/PBF varint overflow")
 }
 pub fn gunzip(b: &[u8]) -> Result<Vec<u8>> {
-    ensure!(b.len() <= RANGE_LIMIT, "country compressed input bound");
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(b)
-        .take(DECODE_LIMIT as u64 + 1)
-        .read_to_end(&mut out)?;
+    gunzip_limited(b, DECODE_LIMIT)
+}
+pub fn gunzip_limited(b: &[u8], available: usize) -> Result<Vec<u8>> {
     ensure!(
-        out.len() <= DECODE_LIMIT,
-        "country decompressed input bound"
+        (18..=RANGE_LIMIT).contains(&b.len()),
+        "country compressed input bound"
+    );
+    let declared = u32::from_le_bytes(b[b.len() - 4..].try_into().unwrap()) as usize;
+    ensure!(
+        declared <= DECODE_LIMIT
+            && declared
+                .checked_add(256 * 1024)
+                .is_some_and(|n| n <= available),
+        "country gzip phase before allocation"
+    );
+    let mut out = vec![0; declared];
+    let mut decoder = flate2::read::GzDecoder::new(b);
+    decoder.read_exact(&mut out)?;
+    let mut end = [0; 1];
+    ensure!(
+        decoder.read(&mut end)? == 0,
+        "country gzip declared complete output"
     );
     Ok(out)
 }
 pub fn directory(encoded: &[u8]) -> Result<Vec<Entry>> {
-    let b = gunzip(encoded)?;
+    directory_limited(encoded, super::memory::WORKING_BYTES)
+}
+pub fn directory_limited(encoded: &[u8], available: usize) -> Result<Vec<Entry>> {
+    let b = gunzip_limited(encoded, available)?;
     let mut pos = 0;
     let count = usize::try_from(varint(&b, &mut pos)?)?;
     ensure!(count <= 131072, "country directory entry bound");
+    ensure!(
+        b.capacity()
+            .checked_add(count * std::mem::size_of::<Entry>())
+            .and_then(|n| n.checked_add(256 * 1024))
+            .is_some_and(|n| n <= available),
+        "country directory phase before allocation"
+    );
     let mut out = Vec::with_capacity(count);
     let mut id = 0u64;
     for _ in 0..count {
@@ -233,6 +257,13 @@ pub struct Reader<S> {
 }
 impl<S: Source> Reader<S> {
     pub async fn open(source: S) -> Result<Self> {
+        Self::open_limited(source, super::memory::WORKING_BYTES).await
+    }
+    pub async fn open_limited(source: S, available: usize) -> Result<Self> {
+        ensure!(
+            available >= 4 * 1024 * 1024,
+            "country authenticated archive cold phase allowance"
+        );
         let identity = Identity::embedded()?;
         let mut chunks = std::collections::VecDeque::with_capacity(4);
         let h = Self::read(&source, &identity, &mut chunks, 0, 127).await?;
@@ -249,11 +280,17 @@ impl<S: Source> Reader<S> {
             header.metadata[1] as usize,
         )
         .await?;
-        let metadata = gunzip(&m)?;
+        let live = identity.retained_bytes()
+            + chunks.iter().map(|(_, b)| b.capacity()).sum::<usize>()
+            + m.capacity()
+            + 8192;
+        let metadata = gunzip_limited(&m, available.saturating_sub(live))?;
         ensure!(
             crate::asset_hash::sha256(&metadata) == identity.metadata_digest,
             "actual archive Source attribution/version changed"
         );
+        drop(metadata);
+        drop(m);
         let b = Self::read(
             &source,
             &identity,
@@ -262,7 +299,11 @@ impl<S: Source> Reader<S> {
             header.root[1] as usize,
         )
         .await?;
-        let root = directory(&b)?;
+        let live = identity.retained_bytes()
+            + chunks.iter().map(|(_, b)| b.capacity()).sum::<usize>()
+            + b.capacity()
+            + 8192;
+        let root = directory_limited(&b, available.saturating_sub(live))?;
         Ok(Self {
             header,
             identity,
@@ -320,6 +361,16 @@ impl<S: Source> Reader<S> {
         Ok(out)
     }
     pub async fn vector(&mut self, z: u8, x: u32, y: u32) -> Result<Option<Vec<u8>>> {
+        self.vector_limited(z, x, y, super::memory::WORKING_BYTES)
+            .await
+    }
+    pub async fn vector_limited(
+        &mut self,
+        z: u8,
+        x: u32,
+        y: u32,
+        available: usize,
+    ) -> Result<Option<Vec<u8>>> {
         if z < self.header.zoom[0] || z > self.header.zoom[1] {
             return Ok(None);
         }
@@ -340,6 +391,13 @@ impl<S: Source> Reader<S> {
                     .is_some_and(|end| end <= section[1]),
                 "country directory section escape"
             );
+            ensure!(
+                self.retained_bytes()
+                    .checked_add(e.length as usize)
+                    .and_then(|n| n.checked_add(1024 * 1024))
+                    .is_some_and(|n| n <= available),
+                "country archive range before allocation"
+            );
             let b = Self::read(
                 &self.source,
                 &self.identity,
@@ -349,15 +407,24 @@ impl<S: Source> Reader<S> {
             )
             .await?;
             if e.run != 0 {
-                return Ok(Some(gunzip(&b)?));
+                return Ok(Some(gunzip_limited(
+                    &b,
+                    available.saturating_sub(self.retained_bytes() + b.capacity()),
+                )?));
             }
-            found = entry(&directory(&b)?, id);
+            found = entry(
+                &directory_limited(
+                    &b,
+                    available.saturating_sub(self.retained_bytes() + b.capacity()),
+                )?,
+                id,
+            );
         }
         anyhow::bail!("country PMTiles directory depth")
     }
     pub fn retained_bytes(&self) -> usize {
-        std::mem::size_of::<Self>()
-            + self.identity.retained_bytes() - std::mem::size_of::<Identity>()
+        std::mem::size_of::<Self>() + self.identity.retained_bytes()
+            - std::mem::size_of::<Identity>()
             + self.root.capacity() * std::mem::size_of::<Entry>()
             + self.chunks.capacity() * std::mem::size_of::<(usize, Vec<u8>)>()
             + self.chunks.iter().map(|(_, b)| b.capacity()).sum::<usize>()

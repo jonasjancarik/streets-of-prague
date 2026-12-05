@@ -5,7 +5,7 @@ use super::{
     raw::{Crossing, Line, Raw, car_road, setting_width, walking},
     vector::Point,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Debug)]
 pub struct Edge {
@@ -47,7 +47,56 @@ fn crossing<'a>(list: Option<&'a [Crossing]>, pos: f64, hw: &str) -> Option<&'a 
     }
     best
 }
+pub fn preparation_bytes(raw: &Raw) -> Result<usize> {
+    let mut bytes = 8192usize;
+    for l in &raw.lines {
+        bytes = bytes
+            .checked_add(
+                l.pts
+                    .len()
+                    .checked_mul(
+                        1024 + l.hw.capacity() * 4
+                            + l.name.as_ref().map_or(0, String::capacity) * 4,
+                    )
+                    .context("country graph point invoice")?,
+            )
+            .context("country graph invoice")?;
+        for q in l.pts.windows(2) {
+            let nx = (((q[0][0].max(q[1][0]) + 3.) / 128.).floor()
+                - ((q[0][0].min(q[1][0]) - 3.) / 128.).floor()
+                + 1.) as usize;
+            let ny = (((q[0][1].max(q[1][1]) + 3.) / 128.).floor()
+                - ((q[0][1].min(q[1][1]) - 3.) / 128.).floor()
+                + 1.) as usize;
+            bytes = bytes
+                .checked_add(
+                    nx.checked_mul(ny)
+                        .and_then(|n| n.checked_mul(160))
+                        .context("country graph cell invoice")?,
+                )
+                .context("country graph cell total")?;
+        }
+    }
+    Ok(bytes)
+}
 pub fn make(raw: Arc<Raw>, west: Option<&Raw>, north: Option<&Raw>, rect: Bounds) -> Result<Chunk> {
+    make_limited(raw, west, north, rect, super::memory::WORKING_BYTES)
+}
+pub fn make_limited(
+    raw: Arc<Raw>,
+    west: Option<&Raw>,
+    north: Option<&Raw>,
+    rect: Bounds,
+    available: usize,
+) -> Result<Chunk> {
+    ensure!(
+        preparation_bytes(&raw)? <= available,
+        "country graph phase before allocation"
+    );
+    let mut point_count: usize = raw.lines.iter().map(|l| l.pts.len()).sum();
+    let point_limit = point_count
+        .checked_mul(2)
+        .context("country graph insertion invoice")?;
     let mut lines = raw.lines.clone();
     let mut named = BTreeMap::new();
     for l in &mut lines {
@@ -170,6 +219,11 @@ pub fn make(raw: Arc<Raw>, west: Option<&Raw>, north: Option<&Raw>, rect: Bounds
                                 lines[o].pts.len() < 1000000,
                                 "country topology insertion bound"
                             );
+                            ensure!(
+                                point_count < point_limit,
+                                "country topology paid insertion envelope"
+                            );
+                            point_count += 1;
                             lines[o].pts.insert(i + 1, p);
                         }
                     } else {
@@ -183,6 +237,11 @@ pub fn make(raw: Arc<Raw>, west: Option<&Raw>, north: Option<&Raw>, rect: Bounds
                                 lines[o].pts.len() < 1000000,
                                 "country topology insertion bound"
                             );
+                            ensure!(
+                                point_count < point_limit,
+                                "country topology paid insertion envelope"
+                            );
+                            point_count += 1;
                             lines[o].pts.insert(i + 1, on);
                             on
                         };

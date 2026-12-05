@@ -34,6 +34,127 @@ pub struct Made {
     pub walk: Vec<Value>,
     pub sections: Vec<Value>,
 }
+impl Made {
+    pub fn retained_bytes(&self) -> usize {
+        let surfaces = |groups: &Surfaces| {
+            groups
+                .iter()
+                .map(|(key, polys)| {
+                    key.capacity()
+                        + 128
+                        + polys.capacity() * std::mem::size_of::<Polygon>()
+                        + polys.iter().map(super::memory::polygon).sum::<usize>()
+                })
+                .sum::<usize>()
+        };
+        std::mem::size_of::<Self>()
+            + surfaces(&self.areas)
+            + surfaces(&self.roads)
+            + [
+                &self.lots,
+                &self.buildings,
+                &self.walls,
+                &self.fences,
+                &self.rails,
+                &self.passages,
+                &self.weirs,
+                &self.crossings,
+                &self.marks,
+                &self.drive,
+                &self.walk,
+                &self.sections,
+            ]
+            .into_iter()
+            .map(|v| {
+                v.capacity() * std::mem::size_of::<Value>()
+                    + v.iter().map(super::memory::value).sum::<usize>()
+            })
+            .sum::<usize>()
+            + self.trees.capacity() * std::mem::size_of::<Vec<f64>>()
+            + self.trees.iter().map(|t| t.capacity() * 8).sum::<usize>()
+    }
+}
+fn preparation_bytes(
+    chunks: &[std::sync::Arc<super::graph::Chunk>],
+    stubs: &[super::joins::Stub],
+    bounds: Bounds,
+) -> Result<usize> {
+    let mut bytes = 16384usize;
+    for c in chunks {
+        for e in c
+            .edges
+            .iter()
+            .filter(|e| meet(e.bounds, bounds, e.width / 2. + 2.))
+        {
+            bytes = bytes
+                .checked_add(
+                    e.line
+                        .pts
+                        .len()
+                        .checked_mul(1536)
+                        .context("country road output invoice")?,
+                )
+                .and_then(|n| {
+                    n.checked_add(
+                        (e.u.capacity()
+                            + e.v.capacity()
+                            + e.line.hw.capacity()
+                            + e.line.name.as_ref().map_or(0, String::capacity))
+                            * 8
+                            + 4096,
+                    )
+                })
+                .context("country graph output invoice")?;
+        }
+        for shape in c
+            .raw
+            .land
+            .iter()
+            .chain(&c.raw.water)
+            .filter(|s| meet(s.bounds, bounds, 0.))
+        {
+            let points = shape.rings.iter().map(Vec::len).sum::<usize>();
+            bytes = bytes
+                .checked_add(points.checked_mul(512).context("country surface invoice")? + 2048)
+                .context("country surface total")?;
+            if matches!(shape.kind.as_str(), "wood" | "orchard") {
+                let step = if shape.kind == "wood" { 9. } else { 6. };
+                let b = shape.bounds;
+                let nx = ((b[2].min(bounds[2]) / step).ceil()
+                    - (b[0].max(bounds[0]) / step).floor())
+                .max(0.);
+                let ny = ((b[3].min(bounds[3]) / step).ceil()
+                    - (b[1].max(bounds[1]) / step).floor())
+                .max(0.);
+                ensure!(nx * ny <= 2000000., "country tree candidate invoice");
+                bytes = bytes
+                    .checked_add((nx * ny) as usize * 128)
+                    .context("country tree output invoice")?;
+            }
+        }
+        for b in c
+            .raw
+            .buildings
+            .iter()
+            .filter(|b| meet(b.bounds, bounds, 0.))
+        {
+            bytes = bytes
+                .checked_add(
+                    b.rings.iter().map(Vec::len).sum::<usize>() * 128 + 4096 + b.id.capacity() * 4,
+                )
+                .context("country building output invoice")?;
+        }
+        bytes = bytes
+            .checked_add(c.raw.trees.len() * 128)
+            .context("country mapped tree invoice")?;
+    }
+    for stub in stubs {
+        bytes = bytes
+            .checked_add(stub.pts.len() * 1536 + super::memory::stub_heap(stub) * 4 + 4096)
+            .context("country stub output invoice")?;
+    }
+    Ok(bytes)
+}
 struct Paver {
     roads: Surfaces,
     lanes: Vec<(Point, Point, f64)>,
@@ -137,6 +258,13 @@ impl<S: Inputs> Generator<S> {
         let chunks = self
             .chunks_over([x0 - 16., y0 - 16., x1 + 16., y1 + 16.])
             .await?;
+        let stubs = self.stubs_near(bounds, 16.).await?;
+        let _stubs = self.hold(
+            stubs.capacity() * std::mem::size_of::<super::joins::Stub>()
+                + stubs.iter().map(super::memory::stub_heap).sum::<usize>(),
+        )?;
+        let output_plan = preparation_bytes(&chunks, &stubs, bounds)?;
+        self.check_extra(output_plan)?;
         let mut paver = Paver {
             roads: BTreeMap::new(),
             lanes: Vec::new(),
@@ -169,7 +297,7 @@ impl<S: Inputs> Generator<S> {
             }
         }
         let mut laid = BTreeSet::new();
-        for s in self.stubs_near(bounds, 16.).await? {
+        for s in stubs {
             let here: Vec<_> = s
                 .outside
                 .iter()
@@ -212,7 +340,9 @@ impl<S: Inputs> Generator<S> {
         );
         for c in &chunks {
             for s in &c.raw.land {
-                if meet(s.bounds, bounds, 0.) && let Some(rings) = clip_rings(&s.rings, bounds) {
+                if meet(s.bounds, bounds, 0.)
+                    && let Some(rings) = clip_rings(&s.rings, bounds)
+                {
                     areas.entry(s.kind.clone()).or_default().push(rings);
                 }
             }
@@ -220,13 +350,22 @@ impl<S: Inputs> Generator<S> {
         let mut wet = Vec::new();
         for c in &chunks {
             for s in &c.raw.water {
-                if meet(s.bounds, bounds, 0.) && let Some(rings) = clip_rings(&s.rings, bounds) {
+                if meet(s.bounds, bounds, 0.)
+                    && let Some(rings) = clip_rings(&s.rings, bounds)
+                {
                     wet.push(rings);
                 }
             }
         }
         if !wet.is_empty() {
-            areas.insert("water".to_owned(), water::union(&wet)?);
+            areas.insert(
+                "water".to_owned(),
+                water::union_limited(
+                    &wet,
+                    self.limit
+                        .saturating_sub(self.retained_bytes() + output_plan),
+                )?,
+            );
         }
         let mut buildings = Vec::new();
         let mut building_rings = Vec::new();
@@ -354,7 +493,10 @@ impl<S: Inputs> Generator<S> {
         };
         out.bounds = full;
         for part in parts.into_iter().skip(1) {
+            let held = self.hold(out.retained_bytes())?;
             let t = self.make(i, j, part).await?;
+            self.check_extra((out.retained_bytes() + t.retained_bytes()).saturating_mul(2))?;
+            drop(held);
             for (key, polys) in t.areas {
                 out.areas.entry(key).or_default().extend(polys);
             }
@@ -383,7 +525,9 @@ impl<S: Inputs> Generator<S> {
             self.partial(i, j),
             "country cannot replace a complete built tile"
         );
+        let _built = self.hold(super::memory::value(&built) + std::mem::size_of::<Value>())?;
         let rest = self.tile(i, j).await?;
+        self.check_extra(rest.retained_bytes().saturating_mul(8))?;
         built["box"] = json!(rest.bounds);
         for (key, groups) in [("areas", rest.areas), ("roads", rest.roads)] {
             let map = built[key]

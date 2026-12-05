@@ -40,7 +40,7 @@ impl Loaded {
                 bytes: 16 * 1024 * 1024,
                 ..Default::default()
             });
-            let survey = Source::decode(&index, &encoded, &budget)?;
+            let survey = if index.is_source_anywhere()&&encoded.is_empty(){Source::source_anywhere_absent(&index,&budget)?}else{Source::decode(&index, &encoded, &budget)?};
             let survey_peak = survey.preparation_bytes() + encoded.capacity() - encoded.len()
                 + lit
                     .as_ref()

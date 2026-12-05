@@ -12,6 +12,7 @@ pub mod make;
 pub mod terrain;
 pub mod places;
 pub mod memory;
+pub mod packet;
 use crate::{MapIndex,asset_hash,streaming::{TileId,checked_bytes},validate_path};
 use anyhow::{Result,ensure,Context};
 use serde::Deserialize;
@@ -81,6 +82,7 @@ impl Extent {
     }
     pub fn dynamic(raw_index:&[u8],index:&MapIndex,opened:&archive::Opened)->Result<Self>{
         let raw:serde_json::Value=serde_json::from_slice(&crate::unpack(raw_index)?)?;
+        if index.area=="anywhere"{ensure!(index.is_source_anywhere()&&raw.get("rails").and_then(serde_json::Value::as_array).is_some_and(Vec::is_empty)&&raw.get("graphs")==Some(&serde_json::Value::Bool(true))&&raw.get("parkingInTiles")==Some(&serde_json::Value::Bool(true))&&raw["terrain"]["bare"].as_array().is_some_and(Vec::is_empty)&&raw["terrain"]["structures"].as_array().is_some_and(Vec::is_empty),"actual Source anywhere declaration differs");}
         let setup=generator::Setup{bbox:index.bbox_wgs84.context("country original Source projection absent")?,tile:index.tile,origin:index.origin,cols:index.cols,rows:index.rows,size:index.size,grid:[index.terrain.n as f64,index.terrain.step],lift:if index.is_source_anywhere(){150.}else{0.}};
         let bounds=generator::source_domain(&setup,opened.header(),&crate::geo::LocalProjection::new(setup.bbox)?)?;
         let sources=serde_json::from_slice(include_bytes!("../../../assets/countryside-source-v1.json"))?;

@@ -101,6 +101,105 @@ pub struct Tile<'a> {
     pub layers: BTreeMap<String, Layer<'a>>,
 }
 impl<'a> Tile<'a> {
+    /// Packed metadata contains borrowed feature bodies/keys. Even one-byte
+    /// scalar values pay a full Value and geometric Vec growth is counted by
+    /// command cardinality below, before any feature geometry is allocated.
+    pub fn decode_limited(b: &'a [u8], available: usize) -> Result<Self> {
+        Self::decode_filtered(
+            b,
+            available,
+            &["roads", "landuse", "water", "buildings", "pois", "places"],
+        )
+    }
+    pub fn decode_places(b: &'a [u8], available: usize) -> Result<Self> {
+        Self::decode_filtered(b, available, &["places"])
+    }
+    fn decode_filtered(b: &'a [u8], available: usize, selected: &[&str]) -> Result<Self> {
+        let metadata = b
+            .len()
+            .checked_mul(64)
+            .and_then(|n| n.checked_add(8192))
+            .context("country MVT metadata invoice overflow")?;
+        ensure!(
+            metadata <= available,
+            "country MVT metadata before allocation"
+        );
+        let tile = Self::decode(b)?;
+        let mut raw = metadata
+            .checked_add(4096)
+            .context("country single-feature scratch invoice")?;
+        for (name, layer) in &tile.layers {
+            if !selected.contains(&name.as_str()) {
+                continue;
+            }
+            for body in &layer.features {
+                let mut r = Reader::new(body);
+                let mut points = 0usize;
+                let mut props = 0usize;
+                while let Some((tag, wire)) = r.tag()? {
+                    match (tag, wire) {
+                        (2, 2) => {
+                            let mut tags = Reader::new(r.bytes()?);
+                            while tags.p < tags.b.len() {
+                                let k = usize::try_from(tags.n()?)?;
+                                let v = usize::try_from(tags.n()?)?;
+                                let key = layer
+                                    .keys
+                                    .get(k)
+                                    .context("country preflight property key")?;
+                                let value = layer
+                                    .values
+                                    .get(v)
+                                    .context("country preflight property value")?;
+                                if matches!(
+                                    *key,
+                                    "kind"
+                                        | "kind_detail"
+                                        | "name"
+                                        | "oneway"
+                                        | "is_bridge"
+                                        | "is_tunnel"
+                                        | "height"
+                                ) {
+                                    props = props
+                                        .checked_add(key.len() + super::memory::value(value))
+                                        .context("country property invoice overflow")?;
+                                }
+                            }
+                        }
+                        (4, 2) => points = geometry_points(r.bytes()?)?,
+                        _ => r.skip(wire)?,
+                    }
+                }
+                // A clipped polyline has at most one piece per input segment;
+                // two boundary vertices, line/shape rows, geometries and copied
+                // actual strings coexist with the original feature.
+                let row = match name.as_str() {
+                    "buildings" => 256usize,
+                    "pois" | "places" => 128,
+                    _ => 512,
+                };
+                let feature = points
+                    .max(1)
+                    .checked_mul(
+                        row.checked_add(
+                            props.checked_mul(4).context("country raw string invoice")?,
+                        )
+                        .context("country raw row invoice")?,
+                    )
+                    .context("country raw geometry invoice")?;
+                raw = raw
+                    .checked_add(feature)
+                    .context("country raw tile invoice")?;
+                ensure!(
+                    raw <= available,
+                    "country MVT/raw phase needs {raw} bytes, available {available}"
+                );
+            }
+        }
+        Ok(tile)
+    }
+
     pub fn decode(b: &'a [u8]) -> Result<Self> {
         ensure!(b.len() <= DECODE_LIMIT, "country MVT payload bound");
         let mut r = Reader::new(b);
@@ -209,6 +308,42 @@ pub struct Feature {
     pub kind: u8,
     pub props: BTreeMap<String, Value>,
     pub geometry: Vec<Vec<Point>>,
+}
+fn geometry_points(b: &[u8]) -> Result<usize> {
+    let mut r = Reader::new(b);
+    let mut points = 0usize;
+    let mut paths = 0usize;
+    while r.p < b.len() {
+        let command = r.n()?;
+        let id = command & 7;
+        let n = usize::try_from(command >> 3)?;
+        ensure!(n > 0 && n <= 1000000, "country geometry command bound");
+        match id {
+            1 | 2 => {
+                if id == 1 {
+                    paths = paths
+                        .checked_add(n)
+                        .context("country geometry path count")?;
+                } else {
+                    ensure!(paths > 0, "country LineTo before MoveTo");
+                }
+                for _ in 0..n {
+                    r.n()?;
+                    r.n()?;
+                }
+            }
+            7 => ensure!(paths > 0, "country ClosePath before MoveTo"),
+            _ => anyhow::bail!("unknown country geometry command"),
+        }
+        points = points
+            .checked_add(n)
+            .context("country geometry count overflow")?;
+        ensure!(
+            points <= 1000000 && paths <= 65536,
+            "country geometry cardinality before allocation"
+        );
+    }
+    Ok(points)
 }
 fn decode_geometry(b: &[u8]) -> Result<Vec<Vec<Point>>> {
     let mut r = Reader::new(b);

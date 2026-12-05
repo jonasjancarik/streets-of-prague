@@ -28,6 +28,7 @@ impl Assets {
                 ensure!(bytes.len()==length,"short HTTP archive range");Ok(RangeRead{bytes,total})
             }
             Self::Country(country)=>Box::pin(country.base.read_range(path,offset,length)).await,
+            Self::Dynamic(country)=>Box::pin(country.base.read_range(path,offset,length)).await,
         }
     }
     pub async fn with_country(base:&str,cache:&str,archive:&str)->Result<Self>{

@@ -12,7 +12,13 @@ pub fn decode_dem(bytes: &[u8]) -> Result<Vec<f32>> {
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let (w, h) = reader.into_dimensions()?;
     ensure!(w == 256 && h == 256, "Source Terrarium dimensions");
-    let image = image::load_from_memory(bytes)?.to_rgba8();
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(256);
+    limits.max_image_height = Some(256);
+    limits.max_alloc = Some(3 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode()?.to_rgba8();
     Ok(image
         .pixels()
         .map(|p| f32::from(p[0]) * 256. + f32::from(p[1]) + f32::from(p[2]) / 256. - 32768.)
@@ -95,6 +101,7 @@ impl<S: Inputs> Generator<S> {
             (last[0] - first[0] + 1) * (last[1] - first[1] + 1) <= 16,
             "Source elevation tile envelope"
         );
+        let _dem_rows = self.hold(16 * 128)?;
         let mut tiles = BTreeMap::new();
         let mut missing = false;
         for x in first[0]..=last[0] {
@@ -108,7 +115,12 @@ impl<S: Inputs> Generator<S> {
                 } else {
                     let v = self
                         .source
-                        .elevation(12, key.0, key.1)
+                        .elevation(
+                            12,
+                            key.0,
+                            key.1,
+                            self.limit.saturating_sub(self.retained_bytes()),
+                        )
                         .await?
                         .map(|v| {
                             ensure!(v.len() == 256 * 256, "Source Terrarium decoded shape");
@@ -131,6 +143,17 @@ impl<S: Inputs> Generator<S> {
         if missing {
             return Ok(None);
         }
+        let chunks = self.chunks_over(padded).await?;
+        let stubs = self.stubs_near(padded, 0.).await?;
+        let _stubs = self.hold(
+            stubs.capacity() * std::mem::size_of::<super::joins::Stub>()
+                + stubs.iter().map(super::memory::stub_heap).sum::<usize>(),
+        )?;
+        self.check_extra(n * n * 8 + 16384)?;
+        let available = self
+            .limit
+            .saturating_sub(self.retained_bytes() + n * n * 8 + 16384);
+        let mut references = 0usize;
         let across = ((x1 - x0 + 80.) / 25.).ceil() as i64;
         let mut near: BTreeMap<i64, Vec<Road>> = BTreeMap::new();
         let mut lay = |pts: &[Point], r: f64| -> Result<()> {
@@ -151,6 +174,13 @@ impl<S: Inputs> Generator<S> {
                     for cy in (((b[1] - far - padded[1]) / 25.).floor() as i64).max(0)
                         ..=(((b[3] + far - padded[1]) / 25.).floor() as i64).min(across - 1)
                     {
+                        references = references
+                            .checked_add(1)
+                            .context("country terrain cell references")?;
+                        ensure!(
+                            references.checked_mul(256).is_some_and(|n| n <= available),
+                            "country terrain cell before allocation"
+                        );
                         let list = near.entry(cy * across + cx).or_default();
                         ensure!(list.len() < 100000, "Source terrain road cell bound");
                         list.push(road);
@@ -159,14 +189,14 @@ impl<S: Inputs> Generator<S> {
             }
             Ok(())
         };
-        for c in self.chunks_over(padded).await? {
+        for c in chunks {
             for e in &c.edges {
                 if meet(e.bounds, padded, 0.) {
                     lay(&e.line.pts, e.width / 2.)?;
                 }
             }
         }
-        for stub in self.stubs_near(padded, 0.).await? {
+        for stub in stubs {
             for pts in &stub.outside {
                 lay(pts, stub.half[0].max(stub.half[1]))?;
             }
@@ -220,20 +250,23 @@ impl<S: Inputs> Generator<S> {
     pub async fn edge_height(&mut self, i: i32, j: i32, reference: f64) -> Result<Vec<u16>> {
         let n = self.setup.grid[0] as usize;
         if self.setup.cols == 0 || self.setup.rows == 0 {
-            return Ok(self
-                .heights(i, j)
-                .await?
-                .unwrap_or_else(|| vec![round((reference - 100.) * 10.) as u16; n * n]));
+            if let Some(hills) = self.heights(i, j).await? {
+                return Ok(hills);
+            }
+            self.check_extra(n * n * 2)?;
+            return Ok(vec![round((reference - 100.) * 10.) as u16; n * n]);
         }
         let ci = i.clamp(0, self.setup.cols as i32 - 1);
         let cj = j.clamp(0, self.setup.rows as i32 - 1);
         let from = self
             .source
-            .height(ci, cj)
+            .height(ci, cj, self.limit.saturating_sub(self.retained_bytes()))
             .await?
             .context("Source original terrain unavailable")?;
         ensure!(from.len() >= n * n, "Source original terrain shape");
+        let _from = self.hold(from.capacity() * 2)?;
         let hills = self.heights(i, j).await?;
+        self.check_extra(hills.as_ref().map_or(0, |h| h.capacity() * 2) + n * n * 2)?;
         let mut out = vec![0; n * n];
         for b in 0..n {
             for a in 0..n {
@@ -272,4 +305,31 @@ impl<S: Inputs> Generator<S> {
         }
         Ok(out)
     }
+}
+
+/// Ordinary Source height bytes. The exact known grid length is admitted before
+/// allocation; gzip is only the existing index transport format.
+pub fn encode_height(samples: &[u16], gzip: bool) -> Result<Vec<u8>> {
+    ensure!(
+        samples.len() <= 1024 * 1024,
+        "country height encoding grid bound"
+    );
+    let mut bytes = Vec::with_capacity(samples.len() * 2);
+    for sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    if !gzip {
+        return Ok(bytes);
+    }
+    use std::io::Write;
+    let capacity = bytes.len() + bytes.len() / 1000 + 128;
+    let mut writer =
+        flate2::write::GzEncoder::new(Vec::with_capacity(capacity), flate2::Compression::default());
+    writer.write_all(&bytes)?;
+    let out = writer.finish()?;
+    ensure!(
+        out.capacity() <= 2 * capacity,
+        "country gzip output growth envelope"
+    );
+    Ok(out)
 }

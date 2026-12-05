@@ -121,6 +121,8 @@ pub(super) fn fingerprint(input: &Input) -> Result<[u8; 32]> {
     Ok(sop_world::asset_hash::sha256(&bytes.0))
 }
 impl MetadataWork {
+    pub(crate) fn country_generation_credit(&self)->&GraphMemory{&self._memory}
+    pub(crate) fn country_index(&self)->Arc<MapIndex>{self.index.clone()}
     pub fn key(&self) -> MetadataKey {
         self.key
     }
@@ -225,6 +227,7 @@ impl Navigation {
         for t in index.tile_ids() {
             missing.remove(&t);
         }
+        missing.retain(|t|!index.countryside.as_ref().is_some_and(|c|c.contains_tile(*t)));
         ensure!(missing.is_empty(), "metadata tile absent from map index");
         ensure!(
             self.metadata.index.is_none() || epoch >= self.metadata.epoch,

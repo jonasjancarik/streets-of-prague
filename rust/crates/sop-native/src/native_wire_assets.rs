@@ -11,6 +11,7 @@ use std::sync::{
 
 pub struct Bounded<'a> {
     source: &'a TrackedAssets,
+    country:Option<&'a crate::assets::dynamic_country::Scoped<'a>>,
     prefix: String,
     expected: usize,
     capacity_limit: usize,
@@ -36,6 +37,7 @@ impl<'a> Bounded<'a> {
         );
         Ok(Self {
             source,
+            country:None,
             prefix: format!("tiles/{}_{}.", tile.0, tile.1),
             expected,
             capacity_limit: expected
@@ -46,6 +48,7 @@ impl<'a> Bounded<'a> {
             used: Mutex::new(Used::default()),
         })
     }
+    pub fn with_country(mut self,country:Option<&'a crate::assets::dynamic_country::Scoped<'a>>)->Self{self.country=country;self}
     fn check_cancelled(&self) -> Result<()> {
         ensure!(
             !self.cancelled.load(Ordering::Acquire),
@@ -82,7 +85,7 @@ impl AssetSource for Bounded<'_> {
             );
             used.reads += 1;
         }
-        let bytes = self.source.read(path).await?;
+        let bytes = if let Some(country)=self.country{country.read_bounded(path,self.expected).await?}else{self.source.read(path).await?};
         self.check_cancelled()?;
         let mut used = self.used.lock().unwrap();
         let length = used.bytes.checked_add(bytes.len());

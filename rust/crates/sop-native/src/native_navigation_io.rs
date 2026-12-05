@@ -36,11 +36,14 @@ pub fn start(
         let raw = if cancel.load(Ordering::Acquire) {
             Ok(Vec::new())
         } else {
-            source
-                .inner
-                .read_bounded(work.path(), work.read_limit())
-                .await
-                .map_err(bounded_error)
+            if source.inner.dynamic_country().is_some(){
+                match source.inner.scoped_country(work.country_index(),work.tile(),cancel.clone(),crate::assets::dynamic_country::Credit::Metadata(work.country_generation_credit())){
+                    Ok(scope)=>scope.read_bounded(work.path(),work.read_limit()).await.map_err(bounded_error),
+                    Err(error)=>Err(bounded_error(error)),
+                }
+            }else{
+                source.inner.read_bounded(work.path(),work.read_limit()).await.map_err(bounded_error)
+            }
         };
         let bytes = raw.as_ref().ok().map(Vec::len);
         source

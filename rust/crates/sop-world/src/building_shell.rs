@@ -70,7 +70,7 @@ impl Inputs {
     ) -> Result<Self> {
         let mut shapes = Vec::new();
         let mut hashes = Vec::new();
-        for tile in index.tile_ids() {
+        for tile in index.local_tile_ids(id) {
             let (i, j) = (tile.0, tile.1);
             if (i as i64 - id.0 as i64).abs() > 1 || (j as i64 - id.1 as i64).abs() > 1 {
                 continue;

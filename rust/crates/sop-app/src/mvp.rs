@@ -158,7 +158,9 @@ pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:Asset
     if let Some(cache) = facades {
         bytes.fetch_facades(cache, data).await;
     }
-    let catalogue = if prepare_bins {
+    let catalogue = if prepare_bins && index.is_source_anywhere() {
+        Some(sop_world::native_bins::Catalogue::source_anywhere_absent(index.clone()).map(Arc::new).map_err(|e|format!("{e:#}")))
+    } else if prepare_bins {
         Some(
             async {
                 let mapped = data.read("street-furniture.json").await?;

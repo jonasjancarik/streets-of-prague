@@ -124,6 +124,16 @@ impl Raw {
         })
     }
     pub fn decode(bytes: &[u8], x: u32, y: u32, z: u8, proj: &LocalProjection) -> Result<Self> {
+        Self::decode_limited(bytes, x, y, z, proj, super::memory::WORKING_BYTES)
+    }
+    pub fn decode_limited(
+        bytes: &[u8],
+        x: u32,
+        y: u32,
+        z: u8,
+        proj: &LocalProjection,
+        available: usize,
+    ) -> Result<Self> {
         let n = 2f64.powi(i32::from(z));
         let corner = |cx: f64, cy: f64| {
             proj.to_local(
@@ -154,7 +164,7 @@ impl Raw {
             buildings: Vec::new(),
             trees: Vec::new(),
         };
-        let tile = Tile::decode(bytes)?;
+        let tile = Tile::decode_limited(bytes, available)?;
         let own = [0., 0., 4096., 4096.];
         if let Some(roads) = tile.layers.get("roads") {
             for f in roads.features() {

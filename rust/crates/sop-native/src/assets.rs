@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
 #[path = "assets/countryside.rs"]
 mod countryside;
+#[path="assets/dynamic_country.rs"]
+pub(crate) mod dynamic_country;
 
 #[derive(Clone)]
 pub enum Assets {
@@ -13,6 +15,7 @@ pub enum Assets {
         client: reqwest::Client,
     },
     Country(Box<countryside::Country>),
+    Dynamic(std::sync::Arc<dynamic_country::Dynamic>),
 }
 impl Assets {
     pub fn new(location: &str) -> Result<Self> {
@@ -34,7 +37,7 @@ impl Assets {
     }
 }
 impl AssetSource for Assets {
-    fn countryside(&self)->Option<std::sync::Arc<sop_world::countryside::Extent>>{match self{Self::Country(c)=>Some(c.extent.clone()),_=>None}}
+    fn countryside(&self)->Option<std::sync::Arc<sop_world::countryside::Extent>>{match self{Self::Country(c)=>Some(c.extent.clone()),Self::Dynamic(d)=>Some(d.extent.clone()),_=>None}}
     async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
         match self.read(path).await {
             Ok(bytes) => Ok(Some(bytes)),
@@ -68,6 +71,7 @@ impl Assets {
         let mut bytes = Vec::new();
         match self {
             Self::Country(country)=>return Box::pin(country.read_bounded(path,limit)).await,
+            Self::Dynamic(country)=>return Box::pin(country.read_bounded(path,limit)).await,
             Self::Local(root) => {
                 let mut file = tokio::fs::File::open(root.join(path))
                     .await

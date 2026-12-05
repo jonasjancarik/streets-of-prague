@@ -201,12 +201,68 @@ fn covered(
     }
     Ok(true)
 }
+pub fn preparation_bytes(edges: &[Edge], stubs: &[Stub], others: &[Edge]) -> Result<usize> {
+    let edge_heap = edges
+        .iter()
+        .chain(others)
+        .map(|e| std::mem::size_of::<Edge>() + super::memory::edge_heap(e))
+        .sum::<usize>();
+    let points = edges.iter().map(|e| e.line.pts.len()).sum::<usize>();
+    let anchors = stubs.iter().map(|s| s.ends.len()).sum::<usize>();
+    let max_text = edges
+        .iter()
+        .chain(others)
+        .map(|e| {
+            e.u.len() + e.v.len() + e.line.hw.len() + e.line.name.as_ref().map_or(0, String::len)
+        })
+        .max()
+        .unwrap_or(0)
+        + stubs
+            .iter()
+            .flat_map(|s| &s.ends)
+            .map(|(id, _)| id.len())
+            .max()
+            .unwrap_or(0);
+    let mut pairs = 0usize;
+    for (id, p) in stubs.iter().flat_map(|s| &s.ends) {
+        for e in edges.iter().chain(others) {
+            for (j, q) in [(&e.u, e.line.pts[0]), (&e.v, *e.line.pts.last().unwrap())] {
+                if (p[0] - q[0]).hypot(p[1] - q[1]) <= 10. {
+                    pairs = pairs
+                        .checked_add(256 + 4 * (id.len() + j.len()))
+                        .context("country join pair invoice")?;
+                }
+            }
+        }
+    }
+    let rows = edges.len() + others.len() + anchors;
+    edge_heap
+        .checked_mul(8)
+        .and_then(|n| n.checked_add((points + anchors * 2) * 128))
+        .and_then(|n| n.checked_add(rows.checked_mul(512 + max_text * 8 + anchors * 16)?))
+        .and_then(|n| n.checked_add(pairs))
+        .and_then(|n| n.checked_add(8192))
+        .context("country join phase invoice")
+}
 pub fn join(
-    mut edges: Vec<Edge>,
+    edges: Vec<Edge>,
     stubs: &[Stub],
     bounds: Bounds,
     others: &[Edge],
 ) -> Result<Vec<Edge>> {
+    join_limited(edges, stubs, bounds, others, super::memory::WORKING_BYTES)
+}
+pub fn join_limited(
+    mut edges: Vec<Edge>,
+    stubs: &[Stub],
+    bounds: Bounds,
+    others: &[Edge],
+    available: usize,
+) -> Result<Vec<Edge>> {
+    ensure!(
+        preparation_bytes(&edges, stubs, others)? <= available,
+        "country join phase before allocation"
+    );
     if stubs.is_empty() {
         return Ok(edges);
     }

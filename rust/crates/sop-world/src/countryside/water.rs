@@ -50,10 +50,45 @@ fn split(a: Point, b: Point, c: Point, d: Point) -> Vec<(f64, f64)> {
         Vec::new()
     }
 }
+fn phase_bytes(segments: usize, intersections: usize) -> Result<usize> {
+    segments
+        .checked_add(
+            intersections
+                .checked_mul(2)
+                .context("country water cuts invoice")?,
+        )
+        .and_then(|n| n.checked_mul(1024))
+        .and_then(|n| n.checked_add(segments.checked_mul(256)?))
+        .and_then(|n| n.checked_add(intersections.checked_mul(64)?))
+        .and_then(|n| n.checked_add(16384))
+        .context("country water union invoice")
+}
 pub fn union(polys: &[Polygon]) -> Result<Vec<Polygon>> {
+    union_limited(polys, super::memory::WORKING_BYTES)
+}
+pub fn union_limited(polys: &[Polygon], available: usize) -> Result<Vec<Polygon>> {
+    let input = polys.iter().map(super::memory::polygon).sum::<usize>();
+    ensure!(
+        input <= available,
+        "country water identity clone before allocation"
+    );
     if polys.len() <= 1 {
         return Ok(polys.to_vec());
     }
+    let segment_count = polys
+        .iter()
+        .flat_map(|p| p.iter())
+        .map(|r| {
+            r.iter()
+                .enumerate()
+                .filter(|(i, a)| **a != r[(*i + 1) % r.len()])
+                .count()
+        })
+        .sum::<usize>();
+    ensure!(
+        segment_count <= 20000 && phase_bytes(segment_count, 0)? <= available,
+        "country water union initial phase before allocation"
+    );
     let mut segments = Vec::new();
     for poly in polys {
         for r in poly {
@@ -77,6 +112,10 @@ pub fn union(polys: &[Polygon]) -> Result<Vec<Polygon>> {
             for (t, u) in split(segments[i].0, segments[i].1, segments[j].0, segments[j].1) {
                 intersections += 1;
                 ensure!(intersections <= 200000, "country water subdivision bound");
+                ensure!(
+                    phase_bytes(segment_count, intersections)? <= available,
+                    "country water subdivision before allocation"
+                );
                 cuts[i].push(t);
                 cuts[j].push(u);
             }

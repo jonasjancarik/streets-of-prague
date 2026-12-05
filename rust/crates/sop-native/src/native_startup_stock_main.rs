@@ -200,6 +200,9 @@ impl App {
                 kind,
             )?);
         }
+        if stream.index().is_source_anywhere()&&self.startup_stock.as_ref().unwrap().wanted().iter().any(|t|!stream.cache.playable(*t)){
+            return Ok(false);
+        }
         let ready=self.startup_stock.as_mut().unwrap().ready(
             stream.index(),
             &stream.navigation,

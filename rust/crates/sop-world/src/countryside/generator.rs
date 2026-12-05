@@ -12,7 +12,7 @@ use crate::geo::LocalProjection;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{collections::VecDeque, sync::Arc};
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
     pub bbox: [f64; 4],
     pub tile: f64,
@@ -24,15 +24,26 @@ pub struct Setup {
     pub lift: f64,
 }
 pub trait Inputs: archive::Source {
-    fn height(&self, i: i32, j: i32)
-    -> impl std::future::Future<Output = Result<Option<Vec<u16>>>>;
-    fn built(&self, i: i32, j: i32) -> impl std::future::Future<Output = Result<Option<Value>>>;
-    fn leaving(&self) -> impl std::future::Future<Output = Result<Option<Value>>>;
+    fn height(
+        &self,
+        i: i32,
+        j: i32,
+        available: usize,
+    ) -> impl std::future::Future<Output = Result<Option<Vec<u16>>>>;
+    fn built(
+        &self,
+        i: i32,
+        j: i32,
+        available: usize,
+    ) -> impl std::future::Future<Output = Result<Option<Value>>>;
+    fn leaving(&self, available: usize)
+    -> impl std::future::Future<Output = Result<Option<Value>>>;
     fn elevation(
         &self,
         z: u8,
         x: u32,
         y: u32,
+        available: usize,
     ) -> impl std::future::Future<Output = Result<Option<Vec<f32>>>>;
 }
 struct Kept<T> {
@@ -59,6 +70,16 @@ impl<T: Clone> Kept<T> {
     }
 }
 pub(super) type Dem = ((u32, u32), Option<Arc<Vec<f32>>>);
+pub(super) struct HeldBytes {
+    bytes: usize,
+    owner: Arc<std::sync::atomic::AtomicUsize>,
+}
+impl Drop for HeldBytes {
+    fn drop(&mut self) {
+        self.owner
+            .fetch_sub(self.bytes, std::sync::atomic::Ordering::AcqRel);
+    }
+}
 pub struct Generator<S> {
     pub setup: Setup,
     pub projection: LocalProjection,
@@ -73,9 +94,30 @@ pub struct Generator<S> {
     has_leaving: bool,
     rims: Vec<((i32, i32), Vec<Stub>)>,
     pub(super) dems: Vec<Dem>,
+    held: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) limit: usize,
 }
 impl<S: Inputs> Generator<S> {
+    pub async fn source_built(&self, i: i32, j: i32) -> Result<Value> {
+        self.source
+            .built(i, j, self.limit.saturating_sub(self.retained_bytes()))
+            .await?
+            .context("Source partial built tile absent")
+    }
+
     pub async fn open(source: Arc<S>, setup: Setup, has_leaving: bool) -> Result<Self> {
+        Self::open_limited(source, setup, has_leaving, super::memory::WORKING_BYTES).await
+    }
+    pub async fn open_limited(
+        source: Arc<S>,
+        setup: Setup,
+        has_leaving: bool,
+        limit: usize,
+    ) -> Result<Self> {
+        ensure!(
+            (4 * 1024 * 1024..=super::memory::WORKING_BYTES).contains(&limit),
+            "country actual borrowed generation allowance"
+        );
         ensure!(
             setup.tile.is_finite()
                 && setup.tile > 0.
@@ -91,7 +133,7 @@ impl<S: Inputs> Generator<S> {
             "country Source setup"
         );
         let projection = LocalProjection::new(setup.bbox)?;
-        let archive = archive::Reader::open(source.clone()).await?;
+        let archive = archive::Reader::open_limited(source.clone(), limit).await?;
         let domain = source_domain(&setup, &archive.header, &projection)?;
         let rect = [
             -setup.origin[0],
@@ -113,6 +155,8 @@ impl<S: Inputs> Generator<S> {
             has_leaving,
             rims: Vec::new(),
             dems: Vec::new(),
+            held: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            limit,
         })
     }
     pub fn covers(&self, i: i32, j: i32) -> bool {
@@ -145,18 +189,71 @@ impl<S: Inputs> Generator<S> {
             (1. - q[1].to_radians().tan().asinh() / std::f64::consts::PI) / 2. * n,
         ])
     }
+    /// Optional memoization: release only Arcs wholly owned by these tables.
+    /// A chunk borrowed by the current make/join caller stays invoiced here.
+    fn release_private_memos(&mut self) {
+        let mut private = [0usize; 96];
+        let mut len = 0;
+        for c in self
+            .loose
+            .rows
+            .iter()
+            .chain(&self.joined.rows)
+            .filter_map(|(_, c)| c.as_ref())
+        {
+            let pointer = Arc::as_ptr(c) as usize;
+            let owned = self
+                .loose
+                .rows
+                .iter()
+                .chain(&self.joined.rows)
+                .filter_map(|(_, v)| v.as_ref())
+                .filter(|v| Arc::ptr_eq(v, c))
+                .count();
+            if Arc::strong_count(c) == owned && !private[..len].contains(&pointer) {
+                private[len] = pointer;
+                len += 1;
+            }
+        }
+        self.loose.rows.retain(|(_, c)| {
+            c.as_ref()
+                .is_none_or(|c| !private[..len].contains(&(Arc::as_ptr(c) as usize)))
+        });
+        self.joined.rows.retain(|(_, c)| {
+            c.as_ref()
+                .is_none_or(|c| !private[..len].contains(&(Arc::as_ptr(c) as usize)))
+        });
+        self.raws
+            .rows
+            .retain(|(_, r)| r.as_ref().is_some_and(|r| Arc::strong_count(r) > 1));
+        self.dems
+            .retain(|(_, d)| d.as_ref().is_some_and(|d| Arc::strong_count(d) > 1));
+    }
     pub async fn raw(&mut self, x: u32, y: u32) -> Result<Option<Arc<Raw>>> {
         if let Some(hit) = self.raws.get((x, y)) {
             return Ok(hit);
         }
+        self.release_private_memos();
+        let non_archive = self
+            .retained_bytes()
+            .saturating_sub(self.archive.retained_bytes());
+        let available = self.limit.saturating_sub(non_archive);
         let bytes = self
             .archive
-            .vector(self.archive.header.zoom[1], x, y)
+            .vector_limited(self.archive.header.zoom[1], x, y, available)
             .await?;
         let value = bytes
             .map(|bytes| {
-                Raw::decode(&bytes, x, y, self.archive.header.zoom[1], &self.projection)
-                    .map(Arc::new)
+                Raw::decode_limited(
+                    &bytes,
+                    x,
+                    y,
+                    self.archive.header.zoom[1],
+                    &self.projection,
+                    self.limit
+                        .saturating_sub(self.retained_bytes() + bytes.capacity()),
+                )
+                .map(Arc::new)
             })
             .transpose()?;
         self.raws.put((x, y), value.clone());
@@ -177,11 +274,13 @@ impl<S: Inputs> Generator<S> {
             } else {
                 None
             };
-            Some(Arc::new(graph::make(
+            let available = self.limit.saturating_sub(self.retained_bytes());
+            Some(Arc::new(graph::make_limited(
                 raw,
                 west.as_deref(),
                 north.as_deref(),
                 self.rect,
+                available,
             )?))
         } else {
             None
@@ -194,11 +293,21 @@ impl<S: Inputs> Generator<S> {
             if self.listed.is_none() {
                 let value = self
                     .source
-                    .leaving()
+                    .leaving(self.limit.saturating_sub(self.retained_bytes()))
                     .await?
                     .context("Source leaving index promised but absent")?;
+                self.check_extra(super::memory::value(&value).saturating_mul(8))?;
                 self.listed = Some(joins::stubs_of(&value, self.rect)?);
             }
+            let clone_bytes = self
+                .listed
+                .as_ref()
+                .unwrap()
+                .iter()
+                .filter(|s| meet(s.bounds, bounds, pad))
+                .map(|s| std::mem::size_of::<Stub>() + super::memory::stub_heap(s))
+                .sum::<usize>();
+            self.check_extra(clone_bytes.saturating_mul(2))?;
             return Ok(self
                 .listed
                 .as_ref()
@@ -233,11 +342,25 @@ impl<S: Inputs> Generator<S> {
                     continue;
                 }
                 let key = (i as i32, j as i32);
+                let _earlier = self.hold(
+                    out.capacity() * std::mem::size_of::<Stub>()
+                        + out.iter().map(super::memory::stub_heap).sum::<usize>(),
+                )?;
                 let at = if let Some(at) = self.rims.iter().position(|(k, _)| *k == key) {
                     at
                 } else {
                     ensure!(self.rims.len() < 16384, "country actual rim bound");
-                    let value = self.source.built(key.0, key.1).await?;
+                    let value = self
+                        .source
+                        .built(
+                            key.0,
+                            key.1,
+                            self.limit.saturating_sub(self.retained_bytes()),
+                        )
+                        .await?;
+                    if let Some(value) = &value {
+                        self.check_extra(super::memory::value(value).saturating_mul(8))?;
+                    }
                     let stubs = value
                         .map(|v| joins::stubs_of(&v, self.rect))
                         .transpose()?
@@ -265,6 +388,11 @@ impl<S: Inputs> Generator<S> {
         }
         let value = if let Some(chunk) = self.unjoined(x, y).await? {
             let stubs = self.stubs_near(chunk.raw.bounds, 40.).await?;
+            let _stubs = self.hold(
+                stubs.capacity() * std::mem::size_of::<Stub>()
+                    + stubs.iter().map(super::memory::stub_heap).sum::<usize>(),
+            )?;
+
             if stubs.is_empty() {
                 Some(chunk)
             } else {
@@ -289,7 +417,33 @@ impl<S: Inputs> Generator<S> {
                             if nx < 0 || ny < 0 {
                                 continue;
                             }
+                            let _earlier = self.hold(
+                                others.capacity() * std::mem::size_of::<Edge>()
+                                    + others.iter().map(super::memory::edge_heap).sum::<usize>(),
+                            )?;
                             if let Some(other) = self.unjoined(nx as u32, ny as u32).await? {
+                                let append = other
+                                    .edges
+                                    .iter()
+                                    .filter(|e| meet(e.bounds, b, 40.))
+                                    .map(|e| {
+                                        std::mem::size_of::<Edge>() + super::memory::edge_heap(e)
+                                    })
+                                    .sum::<usize>();
+                                let held = others
+                                    .iter()
+                                    .map(|e| {
+                                        std::mem::size_of::<Edge>() + super::memory::edge_heap(e)
+                                    })
+                                    .sum::<usize>()
+                                    + stubs
+                                        .iter()
+                                        .map(|s| {
+                                            std::mem::size_of::<Stub>()
+                                                + super::memory::stub_heap(s)
+                                        })
+                                        .sum::<usize>();
+                                self.check_extra(held.saturating_add(append.saturating_mul(2)))?;
                                 others.extend(
                                     other
                                         .edges
@@ -301,9 +455,42 @@ impl<S: Inputs> Generator<S> {
                         }
                     }
                 }
+                let borrowed = stubs
+                    .iter()
+                    .map(|s| std::mem::size_of::<Stub>() + super::memory::stub_heap(s))
+                    .sum::<usize>()
+                    + others
+                        .iter()
+                        .map(|e| std::mem::size_of::<Edge>() + super::memory::edge_heap(e))
+                        .sum::<usize>();
+                self.check_extra(
+                    borrowed
+                        .checked_add(joins::preparation_bytes(&chunk.edges, &stubs, &others)?)
+                        .context("country join gross phase")?,
+                )?;
                 Some(Arc::new(Chunk {
                     raw: chunk.raw.clone(),
-                    edges: joins::join(chunk.edges.clone(), &stubs, b, &others)?,
+                    edges: joins::join_limited(
+                        chunk.edges.clone(),
+                        &stubs,
+                        b,
+                        &others,
+                        self.limit.saturating_sub(
+                            self.retained_bytes()
+                                + stubs
+                                    .iter()
+                                    .map(|s| {
+                                        std::mem::size_of::<Stub>() + super::memory::stub_heap(s)
+                                    })
+                                    .sum::<usize>()
+                                + others
+                                    .iter()
+                                    .map(|e| {
+                                        std::mem::size_of::<Edge>() + super::memory::edge_heap(e)
+                                    })
+                                    .sum::<usize>(),
+                        ),
+                    )?,
                 }))
             }
         } else {
@@ -389,10 +576,15 @@ pub fn source_domain(
 impl<S: Inputs> Generator<S> {
     pub fn retained_bytes(&self) -> usize {
         use super::memory;
-        use std::{collections::BTreeSet, mem::size_of};
-        let mut raw_seen = BTreeSet::new();
-        let mut chunk_seen = BTreeSet::new();
-        let mut bytes = size_of::<Self>() + self.archive.retained_bytes()
+        use std::mem::size_of;
+        let mut raw_seen = [0usize; 144];
+        let mut raw_len = 0;
+        let mut chunk_seen = [0usize; 96];
+        let mut chunk_len = 0;
+        let mut bytes = size_of::<Self>()
+            + 32
+            + self.held.load(std::sync::atomic::Ordering::Acquire)
+            + self.archive.retained_bytes()
             - size_of::<archive::Reader<Arc<S>>>();
         bytes += self.raws.rows.capacity() * size_of::<((u32, u32), Option<Arc<Raw>>)>()
             + (self.loose.rows.capacity() + self.joined.rows.capacity())
@@ -400,7 +592,9 @@ impl<S: Inputs> Generator<S> {
             + self.rims.capacity() * size_of::<((i32, i32), Vec<Stub>)>()
             + self.dems.capacity() * size_of::<Dem>();
         for r in self.raws.rows.iter().filter_map(|(_, r)| r.as_ref()) {
-            if raw_seen.insert(Arc::as_ptr(r) as usize) {
+            if !raw_seen[..raw_len].contains(&(Arc::as_ptr(r) as usize)) {
+                raw_seen[raw_len] = Arc::as_ptr(r) as usize;
+                raw_len += 1;
                 bytes += memory::raw(r) + 2 * size_of::<usize>();
             }
         }
@@ -411,13 +605,17 @@ impl<S: Inputs> Generator<S> {
             .chain(&self.joined.rows)
             .filter_map(|(_, c)| c.as_ref())
         {
-            if chunk_seen.insert(Arc::as_ptr(c) as usize) {
+            if !chunk_seen[..chunk_len].contains(&(Arc::as_ptr(c) as usize)) {
+                chunk_seen[chunk_len] = Arc::as_ptr(c) as usize;
+                chunk_len += 1;
                 bytes += size_of::<Chunk>()
                     + 2 * size_of::<usize>()
                     + c.edges.capacity() * size_of::<Edge>()
                     + c.edges.iter().map(memory::edge_heap).sum::<usize>();
             }
-            if raw_seen.insert(Arc::as_ptr(&c.raw) as usize) {
+            if !raw_seen[..raw_len].contains(&(Arc::as_ptr(&c.raw) as usize)) {
+                raw_seen[raw_len] = Arc::as_ptr(&c.raw) as usize;
+                raw_len += 1;
                 bytes += memory::raw(&c.raw) + 2 * size_of::<usize>();
             }
         }
@@ -432,11 +630,20 @@ impl<S: Inputs> Generator<S> {
         }
         bytes
     }
+    pub(super) fn hold(&self, bytes: usize) -> Result<HeldBytes> {
+        self.check_extra(bytes)?;
+        self.held
+            .fetch_add(bytes, std::sync::atomic::Ordering::AcqRel);
+        Ok(HeldBytes {
+            bytes,
+            owner: self.held.clone(),
+        })
+    }
     pub fn check_extra(&self, bytes: usize) -> Result<()> {
         ensure!(
             self.retained_bytes()
                 .checked_add(bytes)
-                .is_some_and(|n| n <= super::memory::WORKING_BYTES),
+                .is_some_and(|n| n <= self.limit),
             "country actual generation phase exceeds paid32MiB"
         );
         Ok(())
