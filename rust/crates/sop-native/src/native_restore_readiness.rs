@@ -38,7 +38,7 @@ mod tests {
         })
         .unwrap();
         cache
-            .reconcile((0..3).map(|i| Demand {
+            .reconcile((0..3).map(|i| Demand { cpu_required: false, gpu_requested: true,
                 tile: TileId(i, 0),
                 priority: u64::try_from(i).unwrap(),
                 required: i == 0,

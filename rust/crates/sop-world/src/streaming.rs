@@ -37,8 +37,15 @@ pub struct Demand {
     pub tile: TileId,
     /// Lower values load first. Collision/coarse readiness outranks fine detail.
     pub priority: u64,
+    /// A complete GPU coarse page is required for this consumer.
     pub required: bool,
+    /// Retain genuine prepared CPU/World support independently of render pages.
+    pub cpu_required: bool,
+    /// Actual view/caster/reflection interest; CPU-only support never uploads.
+    pub gpu_requested: bool,
 }
+// These flags consume existing padding, not a new per-resident allocation.
+const _: () = assert!(std::mem::size_of::<Demand>() == 24);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
@@ -84,6 +91,8 @@ impl<T> Resident<T> {
         self.demand.required
     }
     pub fn priority(&self)->u64 {self.demand.priority}
+    pub fn cpu_required(&self)->bool {self.demand.cpu_required}
+    pub fn gpu_requested(&self)->bool {self.demand.required || self.demand.gpu_requested}
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -294,16 +303,18 @@ impl<T> Cache<T> {
                 .entry(d.tile)
                 .and_modify(|old| {
                     old.required |= d.required;
+                    old.cpu_required |= d.cpu_required;
+                    old.gpu_requested |= d.gpu_requested;
                     old.priority = old.priority.min(d.priority);
                 })
                 .or_insert(d);
         }
         ensure!(
-            wanted.values().filter(|d| d.required).count() <= self.budget.tiles,
+            wanted.values().filter(|d| d.required || d.cpu_required).count() <= self.budget.tiles,
             "required tiles exceed residency slots"
         );
         let mut ranked: Vec<_> = wanted.into_values().collect();
-        ranked.sort_by_key(|d| (!d.required, d.priority, d.tile));
+        ranked.sort_by_key(|d| (!(d.required || d.cpu_required), d.priority, d.tile));
         ranked.truncate(self.budget.tiles);
         let wanted: BTreeMap<_, _> = ranked.into_iter().map(|d| (d.tile, d)).collect();
         let retired: Vec<_> = self
@@ -368,7 +379,7 @@ impl<T> Cache<T> {
             .filter(|e| e.readiness == Readiness::Queued)
             .map(|e| (e.demand, e.ticket))
             .collect();
-        queued.sort_by_key(|(d, _)| (!d.required, d.priority, d.tile));
+        queued.sort_by_key(|(d, _)| (!(d.required || d.cpu_required), d.priority, d.tile));
         let mut out = Vec::with_capacity(room.min(queued.len()));
         for (_, ticket) in queued {
             if out.len() == room {
@@ -444,6 +455,7 @@ impl<T> Cache<T> {
             return false;
         };
         if e.ticket != ticket
+            || !e.gpu_requested()
             || e.readiness != Readiness::Collision
             || gpu_bytes > limit.saturating_sub(used - e.gpu_bytes)
         {
@@ -461,6 +473,7 @@ impl<T> Cache<T> {
             return false;
         };
         if e.ticket != ticket
+            || !e.gpu_requested()
             || e.readiness != Readiness::Collision
             || bytes > limit.saturating_sub(used - e.gpu_bytes)
         {
@@ -491,7 +504,23 @@ impl<T> Cache<T> {
             .get(&id)
             .is_some_and(|e| matches!(e.readiness, Readiness::Coarse | Readiness::Fine))
     }
-    /// Device recovery retains CPU/collision data and reinstalls all GPU pages.
+    /// Retire only render allocations. The same full ticket and CPU owner stay
+    /// current. The returned credit MUST survive until Queue completion (or
+    /// actual device retirement), so another page cannot reuse in-flight bytes.
+    pub fn retire_render(&mut self, ticket: Ticket) -> Result<TemporaryGpu> {
+        let e = self.entries.get_mut(&ticket.tile).filter(|e| e.ticket == ticket)
+            .ok_or_else(|| anyhow::anyhow!("GPU retirement lost CPU ticket"))?;
+        ensure!(!e.gpu_requested(), "GPU retirement still has render demand");
+        let bytes = e.gpu_bytes;
+        self.temporary_gpu.try_update(Ordering::AcqRel, Ordering::Acquire, |used| used.checked_add(bytes))
+            .map_err(|_| anyhow::anyhow!("GPU retirement credit overflow"))?;
+        e.gpu_bytes = 0;
+        if matches!(e.readiness, Readiness::Coarse | Readiness::Fine) {
+            e.readiness = Readiness::Collision;
+        }
+        Ok(TemporaryGpu { used: self.temporary_gpu.clone(), bytes })
+    }
+    /// Device recovery retains CPU/collision data and reinstalls demanded GPU pages.
     pub fn reset_render(&mut self) {
         for e in self.entries.values_mut() {
             if matches!(e.readiness, Readiness::Coarse | Readiness::Fine) {
@@ -522,7 +551,7 @@ impl<T> Cache<T> {
             if e.readiness == Readiness::Failed {
                 c.failed += 1;
             }
-            if e.demand.required && !self.playable(e.ticket.tile) {
+            if (e.demand.required && !self.playable(e.ticket.tile)) || (e.demand.cpu_required && e.payload.is_none()) {
                 c.required_missing += 1;
             }
             c.cpu_bytes += e.cpu_bytes;
@@ -620,7 +649,7 @@ impl Coverage {
                     }
                     let id = TileId(i as i32, j as i32);
                     if self.contains_tile(id) {
-                        out.push(Demand {
+                        out.push(Demand { cpu_required: false, gpu_requested: true,
                             tile: id,
                             required,
                             priority: tier * 1000 + (di * di + dj * dj) as u64,
@@ -656,7 +685,7 @@ mod signed_grid_tests {
     fn same_cache_gpu_replacement_counts_pending_pages_and_transfers_without_gap() {
         let budget=Budget{tiles:2,jobs:1,cpu_bytes:128,gpu_bytes:100};
         let mut cache=Cache::<()>::new(budget).unwrap();
-        cache.reconcile([Demand{tile:TileId(0,0),priority:0,required:true}]).unwrap();
+        cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:TileId(0,0),priority:0,required:true}]).unwrap();
         let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok(((),8))));
         assert!(cache.reserve_upload(ticket,30)); // unpublished allocation counts too
         let mut current=cache.reserve_temporary_gpu(40).unwrap();
@@ -692,4 +721,50 @@ mod signed_grid_tests {
         assert_eq!(TileId(1,1).cells_through(TileId(-1,3)),None);
         assert_eq!(TileId(i32::MIN,i32::MIN).cells_through(TileId(i32::MAX,i32::MAX)),None);
     }
+#[test]
+fn cpu_constructor_support_and_queue_retirement_preserve_the_same_owner() {
+    let demand = |i:i32, required| Demand { tile:TileId(i,0), priority:i as u64, required, cpu_required:false, gpu_requested:true };
+    assert_eq!(std::mem::size_of::<Demand>(),24);
+    let mut c = Cache::new(Budget { tiles:3, jobs:3, cpu_bytes:100, gpu_bytes:100 }).unwrap();
+    let cpu = |i| Demand { tile:TileId(i,0), priority:0, required:false, cpu_required:true, gpu_requested:false };
+    c.reconcile([cpu(0),demand(1,true)]).unwrap();
+    assert_eq!(c.counts().required_missing,2); // missing CPU is never ready
+    let work=c.requests();
+    let a=*work.iter().find(|t|t.tile==TileId(0,0)).unwrap();
+    let b=*work.iter().find(|t|t.tile==TileId(1,0)).unwrap();
+    let floor=Arc::new("authenticated prepared floor");
+    assert!(c.finish(a,Ok((floor.clone(),10))));
+    assert!(c.finish(b,Ok((Arc::new("rendered world"),10))));
+    assert!(!c.reserve_upload(a,1)); // CPU-only demand cannot allocate a GPU page
+    assert!(!c.playable(a.tile));
+    assert_eq!(c.counts().required_missing,1); // only genuine GPU consumer remains
+    assert!(c.reserve_upload(b,90));assert!(c.coarse_ready(b,90));
+    assert_eq!(c.counts().required_missing,0);
+    assert!(c.retire_render(b).is_err()); // actual render demand cannot be retired
+    c.reconcile([cpu(0),cpu(1),demand(2,true)]).unwrap();
+    let next=c.requests()[0];assert!(c.finish(next,Ok((Arc::new("next view"),10))));
+    let queued_credit=c.retire_render(b).unwrap();
+    assert_eq!(queued_credit.bytes(),90);
+    assert!(!c.playable(b.tile));
+    assert_eq!(c.resident(b.tile).unwrap().ticket,b);
+    assert_eq!(c.counts().gpu_bytes,0);assert_eq!(c.counts().external_gpu_bytes,90);
+    assert!(!c.reserve_upload(next,20)); // old queued work still owns the credit
+    assert!(Arc::ptr_eq(c.resident(a.tile).unwrap().payload.as_ref().unwrap(),&floor));
+    assert_eq!(c.counts().cpu_bytes,30);
+    assert!(c.replacement_room_candidates(80, |_| false).is_none());
+    assert!(!c.retire_optional_for_replacement(a));
+    drop(queued_credit); // the host performs this only on actual Queue acknowledgement
+    assert!(c.reserve_upload(next,20));assert!(c.coarse_ready(next,20));
+    assert_eq!(c.counts().required_missing,0);
+    // Merge CPU retention and actual render interest without losing either.
+    c.reconcile([cpu(0),demand(0,true),cpu(1),demand(2,true)]).unwrap();
+    assert!(c.resident(a.tile).unwrap().cpu_required());
+    assert!(c.resident(a.tile).unwrap().gpu_requested());
+    assert_eq!(c.counts().required_missing,1);
+    assert!(c.coarse_ready(a,1));assert_eq!(c.counts().required_missing,0);
+    let before=c.resident(a.tile).unwrap().ticket;
+    assert!(c.reconcile((0..4).map(cpu)).is_err()); // no protected-floor truncation
+    assert_eq!(c.resident(a.tile).unwrap().ticket,before);
+}
+
 }

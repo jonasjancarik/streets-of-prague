@@ -68,7 +68,7 @@ fn actual_ujezd_source_post_one_body_fallen_support_and_birth_retirement() {
     let home = TileId(1, 2);
     let neighbor = TileId(1, 1);
     cache
-        .reconcile([home, neighbor].map(|tile| Demand {
+        .reconcile([home, neighbor].map(|tile| Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,
@@ -293,7 +293,7 @@ fn actual_ujezd_source_post_one_body_fallen_support_and_birth_retirement() {
     let dead = Arc::downgrade(world);
     drop(receipt); // The fixture must release its own baked Source receipt too.
     let retired = cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: neighbor,
             priority: 0,
             required: true,
@@ -307,7 +307,7 @@ fn actual_ujezd_source_post_one_body_fallen_support_and_birth_retirement() {
     assert_eq!(pole.authored().len(), 240);
     assert!(scene.wire_pole_state(1, &pole).unwrap().unwrap().0);
     cache
-        .reconcile([home, neighbor].map(|tile| Demand {
+        .reconcile([home, neighbor].map(|tile| Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,

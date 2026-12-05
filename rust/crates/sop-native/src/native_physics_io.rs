@@ -210,7 +210,7 @@ mod tests {
             gpu_bytes: 128,
         })
         .unwrap();
-        let demand = Demand {
+        let demand = Demand { cpu_required: false, gpu_requested: true,
             tile: TileId(2, 1),
             priority: 0,
             required: true,

@@ -62,7 +62,7 @@ fn actual_worker_publication_reset_and_pre_replace_release() -> Result<()> {
         cpu_bytes: 768 * 1024 * 1024,
         gpu_bytes: 512 * 1024 * 1024,
     })?;
-    cache.reconcile([Demand {
+    cache.reconcile([Demand { cpu_required: false, gpu_requested: true,
         tile: TileId(2, 1),
         priority: 0,
         required: true,

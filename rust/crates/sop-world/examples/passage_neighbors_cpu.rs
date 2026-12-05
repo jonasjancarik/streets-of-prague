@@ -12,7 +12,7 @@ fn main()->anyhow::Result<()>{
     let args:Vec<_>=std::env::args().skip(1).collect();anyhow::ensure!(args.len()==2,"DATA PASSAGE_BANK_DIRECTORY");
     let source=Disk{data:PathBuf::from(&args[0]),bank:PathBuf::from(&args[1])};let index=Arc::new(MapIndex::decode(&block(source.read("index.json"))?)?);
     let ids=[TileId(64,51),TileId(64,52)];let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:768*1024*1024,gpu_bytes:512*1024*1024})?;
-    cache.reconcile(ids.map(|tile|Demand{tile,priority:0,required:true}))?;let tickets=cache.requests();
+    cache.reconcile(ids.map(|tile|Demand{ cpu_required: false, gpu_requested: true,tile,priority:0,required:true}))?;let tickets=cache.requests();
     for ticket in &tickets{
         let tile=block(TileBytes::fetch(&source,&index,ticket.tile))?.build_r1(Arc::clone(&index),None,None,||false)?;
         anyhow::ensure!(tile.world.source_ground&&tile.world.passages.prepared.is_none()&&!tile.world.passages.pending_ground_neighbors().is_empty(),"ground-ready coarse world must retain blocked passage and actual neighbor request");

@@ -68,7 +68,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     let home = TileId(2, 1);
     let neighbor = TileId(1, 1);
     cache
-        .reconcile([home, neighbor].map(|tile| Demand {
+        .reconcile([home, neighbor].map(|tile| Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,
@@ -314,7 +314,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     assert!(scene.lamp_post_state(1, &lamp).unwrap().unwrap().0);
     let dead = Arc::downgrade(world);
     let retired = cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: neighbor,
             priority: 0,
             required: true,
@@ -328,7 +328,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     assert!(lamp.rest().iter().flatten().all(|n| n.is_finite()));
     assert!(scene.lamp_post_state(1, &lamp).unwrap().unwrap().0);
     cache
-        .reconcile([home, neighbor].map(|tile| Demand {
+        .reconcile([home, neighbor].map(|tile| Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,

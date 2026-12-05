@@ -278,6 +278,16 @@ impl State {
     }
     /// Call together with Cache.reset_render and actual Renderer destruction.
     /// CPU outputs survive. Old GPU receipts NEVER release new owner's charges.
+    /// GPU-only retirement after its whole page credit moved to Queue ownership.
+    /// Keep genuine CPU recipes and their existing charges for later demand.
+    pub fn retire_render(&mut self, ticket: Ticket, renderer: &mut Renderer) {
+        for row in &mut self.rows {
+            if row.home.ticket == ticket {
+                if let Some(upload) = row.gpu.take() { renderer.forget_foot_shade(&upload); }
+                row.gpu_error = None;
+            }
+        }
+    }
     pub fn reset_render(&mut self) {
         for row in &mut self.rows {
             row.gpu = None;
@@ -579,7 +589,8 @@ impl State {
             return Ok(());
         }
         for row in &mut self.rows {
-            if row.gpu.is_some()
+            if cache.resident(row.home.ticket.tile).is_none_or(|r| !r.gpu_requested())
+                || row.gpu.is_some()
                 || row.gpu_error.is_some()
                 || !row.signature.as_ref().is_some_and(|s| s.current(cache))
             {

@@ -823,7 +823,7 @@ pub(crate) mod tests {
         .unwrap()
     }
     fn demand(i: u32) -> Demand {
-        Demand {
+        Demand { cpu_required: false, gpu_requested: true,
             tile: TileId(i32::try_from(i).unwrap(), 0),
             priority: i as u64,
             required: true,

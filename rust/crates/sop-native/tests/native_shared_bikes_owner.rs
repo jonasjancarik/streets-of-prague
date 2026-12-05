@@ -505,7 +505,7 @@ fn actual_seed_scope_uses_real_native_cells_roads_and_receipt_owned_walks() -> a
         cpu_bytes: 768 * 1024 * 1024,
         gpu_bytes: 1,
     })?;
-    cache.reconcile(nearby.entries().iter().map(|(_, tile)| Demand {
+    cache.reconcile(nearby.entries().iter().map(|(_, tile)| Demand { cpu_required: false, gpu_requested: true,
         tile: *tile,
         priority: 0,
         required: false,

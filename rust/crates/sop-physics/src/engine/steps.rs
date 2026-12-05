@@ -84,7 +84,7 @@ impl Steps {
                     .flatten()
                     .any(|old| old.ticket.tile == s.ticket.tile)
             })
-            .map(|(_, s)| Demand {
+            .map(|(_, s)| Demand { cpu_required: false, gpu_requested: true,
                 tile: s.ticket.tile,
                 priority: 0,
                 required: true,

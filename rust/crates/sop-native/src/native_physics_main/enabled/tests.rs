@@ -25,7 +25,7 @@ fn check_andel_neighbor(finish:bool) {
     let tile=prepare(home);let world=tile.world.clone();
     let expected=tile.bins.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|b|b.row).collect::<Vec<_>>();
     let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:800*1024*1024,gpu_bytes:512*1024*1024}).unwrap();
-    cache.reconcile([Demand{tile:home,priority:0,required:true}]).unwrap();let home_ticket=cache.requests()[0];let bytes=tile.cpu_budget_bytes;assert!(cache.finish(home_ticket,Ok((tile,bytes))));
+    cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:home,priority:0,required:true}]).unwrap();let home_ticket=cache.requests()[0];let bytes=tile.cpu_budget_bytes;assert!(cache.finish(home_ticket,Ok((tile,bytes))));
     let scope=MapScope::prepare_for_mode(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue.clone(),&cache,true).unwrap();
     let mut game=sop_core::play::Game::default();game.car=Car::new(-4372.83,1322.02,0.);
     let mut state=State::new_mode(true,true).unwrap();state.configure(1,scope,Arc::new(PreparedBins::prepare().unwrap()),&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
@@ -72,7 +72,7 @@ fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());let home=TileId(52,61);
     let tile=ready(TileBytes::fetch(&files,&index,home)).unwrap().build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).unwrap();
     let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:768*1024*1024,gpu_bytes:512*1024*1024}).unwrap();
-    cache.reconcile([Demand{tile:home,priority:0,required:true}]).unwrap();let ticket=cache.requests()[0];let tile_bytes=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((tile,tile_bytes))));
+    cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:home,priority:0,required:true}]).unwrap();let ticket=cache.requests()[0];let tile_bytes=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((tile,tile_bytes))));
     let baseline=cache.counts().cpu_bytes;let model=Arc::new(PreparedBins::prepare().unwrap());let car=Car::new(-4193.7087,2253.0277,std::f64::consts::FRAC_PI_2);
     for r2 in [false,true]{
         let scope=MapScope::prepare_for_mode(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue.clone(),&cache,r2).unwrap();
@@ -104,7 +104,7 @@ fn actual_coarse_vit_home_bootstraps_required_capture_without_solving() {
     let home=TileId(50,66);let tile=ready(TileBytes::fetch(&files,&index,home)).unwrap().build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false).unwrap();
     assert!(matches!(tile.physics,Ok(None)));let bytes=tile.cpu_budget_bytes;
     let mut cache=Cache::new(Budget{cpu_bytes:800*1024*1024,gpu_bytes:512*1024*1024,..Default::default()}).unwrap();
-    cache.reconcile([Demand{tile:home,priority:0,required:true}]).unwrap();let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok((tile,bytes))));assert!(cache.coarse_ready(ticket,0));
+    cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:home,priority:0,required:true}]).unwrap();let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok((tile,bytes))));assert!(cache.coarse_ready(ticket,0));
     let scope=MapScope::prepare_for_mode(index.clone(),Arc::new(Coverage::new(&index)),Some(sources),catalogue,&cache,true).unwrap();
     let before=cache.counts().cpu_bytes;let mut state=State::new_mode(true,true).unwrap();
     state.hold_lamp_posts(true);state.hold_sign_posts(true);
@@ -591,7 +591,7 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     )
     .unwrap();
     cache
-        .reconcile([home_id, west_id].map(|tile| Demand {
+        .reconcile([home_id, west_id].map(|tile| Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,
@@ -666,7 +666,7 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     // Deliberate stale-completion fixture: the real source/conversion/construction permit
     // survives removal of its resident, and cannot install the old ticket.
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: home_id,
             priority: 0,
             required: true,
@@ -738,7 +738,7 @@ fn setup() -> (
     })
     .unwrap();
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: HOME,
             priority: 0,
             required: true,
@@ -860,7 +860,7 @@ fn actual_praha_home_uses_complete_catalogue_and_shared_map_through_cook_and_res
     assert!(!scope.uses_cache(&foreign));
     assert!(scope.scene_credit(&foreign).is_err());
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: home,
             priority: 0,
             required: true,
@@ -1149,7 +1149,7 @@ fn actual_full_restore_world_includes_structures_without_claiming_their_physics_
     })
     .unwrap();
     cache
-        .reconcile(nearby.entries().iter().map(|&(_, tile)| Demand {
+        .reconcile(nearby.entries().iter().map(|&(_, tile)| Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,
