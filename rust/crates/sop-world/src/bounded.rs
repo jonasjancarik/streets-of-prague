@@ -827,6 +827,13 @@ impl World {
                 crate::tunnel_earth::split_captured(std::mem::take(&mut world.mesh), &bores,available)?
             }else{crate::tunnel_earth::split(std::mem::take(&mut world.mesh), &bores)?};
             drop(bores);
+            // Same held worker, including every still-live Source/render owner.
+            // The finish's guide/rail/UV scratch is prepaid before its first
+            // allocation; it never becomes a permanent capture recipe pad.
+            if pavement_budget.is_some() {
+                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),crate::bridge_stone::PREPARATION_BYTES]);
+                ensure!(scope.held()?<=scope.limit,"Charles finish same held Source worker envelope");
+            }
             if let Some(c) = capture.as_deref_mut() {
                 let mut mesh = world.bridge_mesh_with_source(&mut |level, part, triangle| {
                     use crate::physics_source::{Kind, Provenance, Role};
@@ -1423,6 +1430,7 @@ impl World {
         let tile = &self.tiles[0].metadata;
         let mut mesh = Mesh::default();
         let stone = crate::bridges::stone_levels(tile, &self.levels)?;
+        let finish=crate::bridge_stone::Recipe::prepare(&self.index,tile)?;
         for (l, s) in self.levels.iter().zip(&tile.structures) {
             if s.kind != crate::levels::Kind::Bridge {
                 continue;
@@ -1433,16 +1441,9 @@ impl World {
                 if h.is_nan() { terrain(x, y) } else { h }
             };
             let geometry = if let Some(source) = source.as_deref_mut() {
-                crate::bridges::slab_with_source(
-                    &s.polys, tile.r#box, &l.mask, height, terrain,
-                    stone.contains(&s.level), s.deck_surface.as_ref(),
-                    &mut |part, tri| source(s.level, part, tri),
-                )?
-            } else {
-                crate::bridges::slab(
-                    &s.polys, tile.r#box, &l.mask, height, terrain,
-                    stone.contains(&s.level), s.deck_surface.as_ref(),
-                )?
+                crate::bridges::slab_finished(&s.polys,tile.r#box,&l.mask,height,terrain,stone.contains(&s.level),s.deck_surface.as_ref(),Some(&mut |part,tri|source(s.level,part,tri)),finish.as_ref())?
+            }else{
+                crate::bridges::slab_finished(&s.polys,tile.r#box,&l.mask,height,terrain,stone.contains(&s.level),s.deck_surface.as_ref(),None,finish.as_ref())?
             };
             mesh.append(geometry);
         }

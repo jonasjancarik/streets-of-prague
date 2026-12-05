@@ -45,6 +45,8 @@ impl Input {
         self.held = [factor, 1.6, 0., 0.];
         Ok(self)
     }
+    pub fn with_source_street(mut self,street:bool)->Self{self.held[2]=f32::from(street);self}
+    pub(crate) fn street(&self)->bool{self.held[2]>0.}
     pub(crate) fn record_view(&self, stats: &mut crate::diagnostics::DrawStats) {
         stats.static_tram_held_factor = self.held[0];
         stats.static_tram_held_min_pixels = self.held[1];
@@ -87,6 +89,9 @@ pub fn shader(pavement: bool) -> Result<String> {
     }
     Ok(s)
 }
+pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?;let body=include_str!("../../../shaders/static_tram.wgsl");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];Ok(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(-.259,.966);let c=setts_surface(o,tram_normal(i.world,front));tram_keep(i.world);return c;}}"))}
+#[derive(Clone,Copy)]
+pub(crate) struct View<'a>{pub camera:[[f32;4];4],pub street:bool,pub stone:Option<&'a crate::charles_stone::Ready>}
 pub(crate) struct Ready {
     pub(crate) overlays: Vec<overlay::Overlay>,
     owner: Arc<()>,
@@ -95,7 +100,7 @@ pub(crate) struct Ready {
     pipeline: Vec<wgpu::RenderPipeline>,
     asphalt: wgpu::BindGroup,
     pavement: wgpu::BindGroup,
-    layout: wgpu::BindGroupLayout,
+    pub(crate) layout: wgpu::BindGroupLayout,
     cut: wgpu::Buffer,
     ground: Mask,
 }
@@ -112,6 +117,7 @@ pub(crate) struct GpuPart {
     hold: Option<wgpu::Buffer>,
     top_only: bool,
     count: u32,
+    charles_setts:u32,
     bounds: [[f32; 3]; 2],
     kind: Kind,
     pub(crate) level: i32,
@@ -162,10 +168,10 @@ impl Ready {
         p: &mut wgpu::RenderPass<'a>,
         part: &'a GpuPart,
         mask: &'a Mask,
-        camera: [[f32; 4]; 4],
+        view:View<'a>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
-        if !part.visible(camera) {
+        if !part.visible(view.camera) {
             return;
         }
         p.set_pipeline(&self.pipeline[part.kind as usize * 2 + usize::from(part.top_only)]);
@@ -184,8 +190,10 @@ impl Ready {
             p.set_vertex_buffer(1, hold.slice(..));
         }
         p.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-        p.draw_indexed(0..part.count, 0, 0..1);
-        stats.static_tram_draws += 1;
+        let selected=if view.street&&view.stone.is_some(){part.charles_setts}else{0};
+        if selected>0{view.stone.unwrap().bind_setts(p,part.top_only);p.draw_indexed(0..selected,0,0..1);stats.charles_setts_draws+=1;stats.charles_setts_triangles+=u64::from(selected/3);p.set_pipeline(&self.pipeline[part.kind as usize*2+usize::from(part.top_only)]);p.set_bind_group(1,&self.asphalt,&[]);}
+        if selected<part.count{p.draw_indexed(selected..part.count, 0, 0..1);}
+        stats.static_tram_draws += 1+u64::from(selected>0&&selected<part.count);
         stats.static_tram_paint_draws += u64::from(part.kind == Kind::Paint);
         stats.static_tram_double_draws += u64::from(!part.top_only);
         stats.static_tram_top_only_draws += u64::from(part.top_only);
@@ -199,7 +207,7 @@ impl Ready {
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
         pages: &'a std::collections::BTreeMap<Ticket, crate::pages::Page>,
-        camera: [[f32; 4]; 4],
+        view:View<'a>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
         // Each tile owns its cold-sorted Source layers and actual tile masks.
@@ -209,7 +217,7 @@ impl Ready {
                 for o in self.overlays.iter().filter(|o| {
                     o.ticket == *ticket && o.part.kind == kind && o.geometry.strong_count() > 0
                 }) {
-                    self.draw_part(p, &o.part, &self.ground, camera, stats);
+                    self.draw_part(p, &o.part, &self.ground, view, stats);
                 }
             }
             for part in &page.trams {
@@ -218,7 +226,7 @@ impl Ready {
                     .iter()
                     .find(|m| m.level == part.level)
                     .expect("sealed actual tram deck mask");
-                self.draw_part(p, part, mask, camera, stats);
+                self.draw_part(p, part, mask, view, stats);
             }
         }
     }
@@ -352,8 +360,10 @@ impl crate::Renderer {
         pavement.check(&self.lighting_owner, &shared.token, samples)?;
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let a_code=shader(false)?;let b_code=shader(true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let result=(||->Result<_>{
         let entries = [
             (
                 0,
@@ -402,18 +412,18 @@ impl crate::Renderer {
             bytemuck::cast_slice(&[0_f32; 8]),
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         )?;
-        let mut pipelines = Vec::new();
+        let mut pipelines = Vec::new();pipelines.try_reserve_exact(16)?;
         let a = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Source tram rail/kerb/weather"),
-                source: wgpu::ShaderSource::Wgsl(shader(false)?.into()),
+                source: wgpu::ShaderSource::Wgsl(a_code.into()),
             });
         let b = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Source tram deck mosaic"),
-                source: wgpu::ShaderSource::Wgsl(shader(true)?.into()),
+                source: wgpu::ShaderSource::Wgsl(b_code.into()),
             });
         for (kind, entry) in [
             (Kind::Rail, "fs_tram_rail"),
@@ -517,6 +527,8 @@ impl crate::Renderer {
             }
         }
         let ground = mask(self, &layout, &cut, 0, None)?;
+        Ok((pipelines,layout,cut,ground))
+        })();
         let validation = validation.pop();
         let oom = oom.pop();
         self.device.poll(wgpu::PollType::Wait {
@@ -531,6 +543,7 @@ impl crate::Renderer {
             validation.is_none() && oom.is_none(),
             "tram prepare {validation:?} {oom:?}"
         );
+        let (pipelines,layout,cut,ground)=result?;
         self.static_tram = Some(Ready {
             overlays: Vec::new(),
             owner: self.lighting_owner.clone(),
@@ -634,6 +647,7 @@ impl crate::Renderer {
             "tram upload order/source"
         );
         let part = bank.upload_part(at)?;
+        ensure!(part.charles_setts<=part.indices.len()&&part.charles_setts.is_multiple_of(3)&&(part.charles_setts==0||part.kind==Kind::DeckAsphalt),"Charles genuine deck index prefix");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let new_mask = if part.level != 0 && !page.tram_masks.iter().any(|m| m.level == part.level)
@@ -700,6 +714,7 @@ impl crate::Renderer {
             vertices,
             indices,
             count: u32::try_from(part.indices.len())?,
+            charles_setts:u32::try_from(part.charles_setts)?,
             bounds: part.bounds,
             kind: part.kind,
             level: part.level,

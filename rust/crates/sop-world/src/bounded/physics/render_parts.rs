@@ -9,7 +9,7 @@ pub(crate) struct StageScope {
  pub external:usize,pub world:usize,pub model_alias:usize,pub raw_ipr:usize,
  pub buildings:usize,pub stairs:usize,pub other_meshes:usize,pub capture:usize,pub bores:usize,pub limit:usize,
 }
-impl StageScope{fn child(self)->Result<usize>{Ok(self.limit.checked_sub(self.held()?).context("Source stage remaining worker loan")?.min(192*1024*1024))}fn held(self)->Result<usize>{ensure!(self.limit<=crate::tile_job::physics_budget::WORKER_BYTES,"Source stage actual worker loan");crate::streaming::checked_bytes([self.external.checked_sub(self.model_alias).context("Source stage model alias invoice")?,self.world,self.raw_ipr,self.buildings,self.stairs,self.other_meshes,self.capture,self.bores])}}
+impl StageScope{fn child(self)->Result<usize>{Ok(self.limit.checked_sub(self.held()?).context("Source stage remaining worker loan")?.min(192*1024*1024))}pub(crate) fn held(self)->Result<usize>{ensure!(self.limit<=crate::tile_job::physics_budget::WORKER_BYTES,"Source stage actual worker loan");crate::streaming::checked_bytes([self.external.checked_sub(self.model_alias).context("Source stage model alias invoice")?,self.world,self.raw_ipr,self.buildings,self.stairs,self.other_meshes,self.capture,self.bores])}}
 #[derive(Default)]
 pub(crate) struct RenderParts {
     chunks: Vec<crate::chunks::Chunk>,

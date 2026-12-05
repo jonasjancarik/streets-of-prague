@@ -107,6 +107,7 @@ impl crate::Renderer {
                 vertices,
                 indices,
                 count: u32::try_from(geometry.indices().len())?,
+                charles_setts:0,
                 bounds,
                 kind,
                 level: 0,
