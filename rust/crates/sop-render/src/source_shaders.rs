@@ -364,6 +364,7 @@ mod tests {
             ("StandingFineLeaves",crate::standing_trees::shader().unwrap()),
         ] {
             if family=="Asphalt"{assert!(source.contains("fn fs_kerb_stone("));assert!(source.contains("fn surface_kerb_height("));}
+            if matches!(family,"Asphalt"|"StaticTram"){assert!(source.contains("max(roughness,.045)+geometry_rough"));assert!(source.contains("let valid=det*det>dot(area,area)*9.094947e-13"));}
             let installed=crate::shadow_quality::adapt(source.into(),true).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:#}"));
             let module=wgpu::naga::front::wgsl::parse_str(&installed).unwrap_or_else(|e|panic!("Source Ultra {family}: {}",e.emit_to_string(&installed)));
             wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:?}"));
