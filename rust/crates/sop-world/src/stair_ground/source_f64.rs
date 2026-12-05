@@ -14,26 +14,6 @@ impl ClipVertex for SourceVertex {
         }))
     }
 }
-/// Conservative envelope of the ORIGINAL cross-product containment, not the
-/// normalized arrangement planes. All Source coordinates are checked <=1e6.
-/// Each edge/point difference is <=2e6;32*epsilon*edge*2e6 bounds subtraction,
-/// multiplication and subtraction rounding in the signed cross. If its area
-/// cannot certify the orientation/denominator, keep the exact test unconditionally.
-/// Barycentric weights of an accepted point are >=-error/exact_area;4*error*edge
-/// is conservative for either coordinate's extrapolation. Directed rounding and
-/// the existing1e-7 plane margin only enlarge it; no tolerated point is excluded.
-fn containment_bounds(m:&Footprint)->[f64;4]{
-    let mut edge=0f64;
-    for i in 0..3{for a in 0..2{edge=edge.max((m.p[(i+1)%3][a]-m.p[i][a]).abs());}}
-    let edge=edge.next_up();
-    let error=(32.*f64::EPSILON*edge*2_000_000.+f64::MIN_POSITIVE).next_up();
-    let denominator=(crate::bounded::cross(m.p[0],m.p[1],m.p[2]).abs()-error).next_down();
-    if denominator<=0.||!denominator.is_finite(){return [f64::NEG_INFINITY,f64::NEG_INFINITY,f64::INFINITY,f64::INFINITY];}
-    let pad=(4.*error*edge/denominator+1e-7).next_up();
-    [(m.bounds[0]-pad).next_down(),(m.bounds[1]-pad).next_down(),
-     (m.bounds[2]+pad).next_up(),(m.bounds[3]+pad).next_up()]
-}
-
 impl Mask {
     /// Actual triangulated coverage, including holes already resolved by the
     /// producer. Projected degenerate triangles cover no ground. This adapter
@@ -108,12 +88,7 @@ impl Mask {
         cancel: Option<&dyn Fn() -> bool>,
         mut emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
-        self.select_source(input, cancel, false, false, |_,t|emit(t))
-    }
-    /// Same Source subtraction; only explicit render preparation may skip an
-    /// impossible whole-face containment query using a certified cached bound.
-    pub(crate) fn clip_ground_source_cancellable(&mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,render:bool,mut emit:impl FnMut([[f64;3];3])->Result<()>)->Result<()>{
-        self.select_source(input,cancel,false,render,|_,t|emit(t))
+        self.select_source(input, cancel, false, |_,t|emit(t))
     }
     /// Intersect genuine authored coverage with an existing completed ground
     /// surface. The default outside/physical clipping path is unchanged.
@@ -123,23 +98,22 @@ impl Mask {
         cancel: Option<&dyn Fn() -> bool>,
         mut emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
-        self.select_source(input, cancel, true, false, |_,t|emit(t))
+        self.select_source(input, cancel, true, |_,t|emit(t))
     }
     /// Same f64 cut/order/work, with the original input ordinal for a caller's
     /// bounded render attribute table. No extra geometry or nearest-face search.
-    pub(crate) fn clip_source_with_origin(&mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,render:bool,emit:impl FnMut(usize,[[f64;3];3])->Result<()>)->Result<()>{self.select_source(input,cancel,false,render,emit)}
+    pub(crate) fn clip_source_with_origin(&mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,emit:impl FnMut(usize,[[f64;3];3])->Result<()>)->Result<()>{self.select_source(input,cancel,false,emit)}
     fn select_source(
-        &mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,inside:bool,render:bool,
+        &mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,inside:bool,
         emit:impl FnMut(usize,[[f64;3];3])->Result<()>,
     )->Result<()>{
-        self.select_source_inner(input,cancel,inside,render,emit).with_context(||format!("source mask phase input_triangles={} input_corners={} input_bytes={} footprints={}/{} work={}/{} peak_bytes={}/{} input_limit={} output_limit={} inside={}",input.len(),input.len()*3,std::mem::size_of_val(input),self.footprints.len(),self.limits.footprints,self.budget.work,self.limits.work,self.budget.peak,self.limits.bytes,self.limits.input_vertices,self.limits.output_vertices,inside))
+        self.select_source_inner(input,cancel,inside,emit).with_context(||format!("source mask phase input_triangles={} input_corners={} input_bytes={} footprints={}/{} work={}/{} peak_bytes={}/{} input_limit={} output_limit={} inside={}",input.len(),input.len()*3,std::mem::size_of_val(input),self.footprints.len(),self.limits.footprints,self.budget.work,self.limits.work,self.budget.peak,self.limits.bytes,self.limits.input_vertices,self.limits.output_vertices,inside))
     }
     fn select_source_inner(
         &mut self,
         input: &[[[f64; 3]; 3]],
         cancel: Option<&dyn Fn() -> bool>,
         inside: bool,
-        render: bool,
         mut emit: impl FnMut(usize,[[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         ensure!(
@@ -151,18 +125,6 @@ impl Mask {
         let mut nearby = Vec::new();
         let mut candidates = Vec::<&Footprint>::new();
         let mut planes = Vec::<&Edge>::new();
-        let bound_bytes=if render{size_of::<Vec<[f64;4]>>()+self.footprints.len()*size_of::<[f64;4]>()}else{0};
-        checked(self.budget.add(bound_bytes))?;
-        let mut containment=Vec::new();
-        if render{
-            containment.try_reserve_exact(self.footprints.len())?;
-            ensure!(containment.capacity()==self.footprints.len(),"render containment exact bound capacity");
-            for m in &self.footprints{
-                checked(self.budget.check_cancel())?;
-                checked(self.budget.take(96))?; // all bound construction arithmetic/comparisons
-                containment.push(containment_bounds(m));
-            }
-        }
         let mut output_vertices = 0usize;
         for (ordinal,&tri) in input.iter().enumerate() {
             ensure!(!cancel.is_some_and(|f| f()), "source clip cancelled");
@@ -203,17 +165,10 @@ impl Mask {
                     // corners contains their whole face. Its internal Earcut
                     // edges cannot change the union's inside/outside result;
                     // avoid arranging those artificial divisions.
-                    let possible=if render{
-                        checked(self.budget.take(4))?;
-                        let b=containment[id];
-                        bounds[0]>=b[0]&&bounds[1]>=b[1]&&bounds[2]<=b[2]&&bounds[3]<=b[3]
-                    }else{true};
-                    if possible{
-                        checked(self.budget.take(12))?;
-                        if p.into_iter().all(|q|m.contains(q)) {
-                            wholly_covered = true;
-                            break;
-                        }
+                    checked(self.budget.take(12))?;
+                    if p.into_iter().all(|q|m.contains(q)) {
+                        wholly_covered = true;
+                        break;
                     }
                     let need = candidates.len() + 1;
                     reserve(
@@ -301,8 +256,7 @@ impl Mask {
         drop(nearby);
         drop(candidates);
         drop(planes);
-        drop(containment);
-        self.budget.release(scratch + input_bytes + bound_bytes);
+        self.budget.release(scratch + input_bytes);
         checked(self.budget.check_cancel())?;
         Ok(())
     }
@@ -311,25 +265,11 @@ impl Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn render_reference(cover:&[[[f64;3];3]],input:&[[[f64;3];3]])->Result<()>{
-        let mut reference=Mask::source_triangles(cover.iter().copied(),Limits::default(),None)?;
-        let mut optimized=Mask::source_triangles(cover.iter().copied(),Limits::default(),None)?;
-        let mut expected=Vec::new();let mut actual=Vec::new();
-        reference.clip_source_cancellable(input,None,|t|{expected.push(t);Ok(())})?;
-        optimized.clip_ground_source_cancellable(input,None,true,|t|{actual.push(t);Ok(())})?;
-        let bits=|rows:Vec<[[f64;3];3]>|rows.into_iter().map(|t|t.map(|p|p.map(f64::to_bits))).collect::<Vec<_>>();
-        assert_eq!(bits(actual),bits(expected),"render containment changed exact ordered f64 output");
-        for m in &optimized.footprints{let b=containment_bounds(m);
-            for q in input.iter().flatten().map(|p|[p[0],p[1]]){if m.contains(q){assert!(q[0]>=b[0]&&q[1]>=b[1]&&q[0]<=b[2]&&q[1]<=b[3],"canonical accepted point outside certified envelope");}}
-        }
-        Ok(())
-    }
     #[test]
     fn whole_inside_face_keeps_original_f64_vertices_without_arrangement() -> Result<()> {
         let at=|x,y|[x,y,2.*x+3.*y+0.000000001];
         let cover=[at(-1.,-1.),at(10.,-1.),at(-1.,10.)];
         let source=[at(0.000000001,0.),at(1.,0.),at(0.,1.)];
-        render_reference(&[cover],&[source])?;
         let mut mask=Mask::source_triangles([cover],Limits::default(),None)?;
         let mut output=Vec::new();
         mask.intersect_source_cancellable(&[source],None,|t|{output.push(t);Ok(())})?;
@@ -352,7 +292,6 @@ mod tests {
         ];
         let mut mask = Mask::source_triangles(cover, Limits::default(), None)?;
         let source = [at(0., 0.), at(3., 0.), at(0., 3.)];
-        render_reference(&cover,&[source])?;
         let mut result = Vec::new();
         mask.clip_source(&[source], |t| {
             result.push(t);
@@ -386,7 +325,6 @@ mod tests {
         let at = |x, y| [x, y, 2. * x + 3. * y];
         let source = [at(0., 0.), at(3., 0.), at(0., 3.)];
         let cover = [[at(0., 0.), at(1., 0.), at(0., 1.)]];
-        render_reference(&cover,&[source])?;
         let mut inside = Mask::source_triangles(cover, Limits::default(), None)?;
         let mut outside = Mask::source_triangles(cover, Limits::default(), None)?;
         let mut a = 0.;
@@ -431,7 +369,6 @@ mod tests {
             [[0., 0., 7.], [3., 0., 7.], [0., 3., 7.]],
             [[3., 0., 7.], [3., 3., 7.], [0., 3., 7.]],
         ];
-        render_reference(&cover,&input)?;
         let mut area = 0.;
         mask.clip_source(&input, |t| {
             area +=
