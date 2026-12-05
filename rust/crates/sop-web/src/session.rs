@@ -176,7 +176,7 @@ impl Session {
                 let d=car.descriptor.as_ref().context("saved vehicle identity is not representable")?;
                 ensure!(d.type_key=="hatch"&&d.paint==mvp.car_paint&&d.model.is_none(),"saved vehicle is not prepared by this browser profile; original retained");
             }
-            for field in ["box"] {ensure!(data.field_raw(&["car",field])?.is_none(),"saved vehicle {field} requires the wider browser profile; original retained");}
+            ensure!(data.field_raw(&["car","box"])?.is_none(),"saved vehicle box requires the wider browser profile; original retained");
         }
         if plan.car.is_some(){persistence::damage::read(&data)?;}
         Ok((data, plan,owned))

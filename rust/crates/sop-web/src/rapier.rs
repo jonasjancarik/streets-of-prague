@@ -177,6 +177,7 @@ impl State {
     pub fn retire(&mut self, ticket: Ticket) -> Result<()> {
         self.scene.retire(self.epoch, ticket).map_err(error)
     }
+    #[allow(clippy::too_many_arguments, reason="Restore validates the same cache, map, coverage, game, support and actual optional source body assets before publication")]
     pub fn reset(
         &self,
         cache: &Cache<PreparedTile>,

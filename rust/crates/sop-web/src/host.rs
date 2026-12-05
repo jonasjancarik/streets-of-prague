@@ -1070,7 +1070,7 @@ impl WebGame {
             o.set_in_cab(self.cockpit.city().is_some_and(|id| id == o.id));
         }
         if owner.is_none(){gpu.renderer.clear_buses();}
-        if let Some(owner)=owner.as_deref_mut(){
+        if let Some(owner)=owner{
             let assets=self.van.as_ref().context("same saved Van Source assets absent")?;
             owner.picture(assets,&self.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,self.session.progress.clock.night())?;
             if let Some(state)=self.detailed.as_mut(){
