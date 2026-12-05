@@ -114,3 +114,43 @@ needs the combined device check.
 accepted pedal document without changing geography, season, clock or bytes.
 It copies that document into a private manual launch slot, lets Source reset and
 place boats naturally, and performs only the swan/save/menu/fresh lifecycle.
+
+## Current-bank Swan continuation
+
+Receipt `1796363069926-25424` completed the pedal controls, views and bank
+return, then failed the former observer fixed-bank catalogue before Swan
+boarding. Later `1796372712613-21880` reached the live Swan access query but
+failed its bounded standing-tree maneuver before boarding. Neither receipt
+proves a Swan motion or landing failure. The accepted current-bank query and
+ordinary walking consumers remain in use; no mooring coordinates or shore
+connectors are inserted.
+
+A separate Source exit discrepancy is corrected in the actual Native E path.
+Source `main.ts` assigns the selected dry bank terrain height and level0 before
+Walker sync. Source sync calls grid.view and normal TileWorld.track. Native now
+seeds that same actual terrain/gz and level0 before its existing track call,
+preparing the Support before releasing its boat owner. It preserves previous
+position and legitimate deck transitions; stale boat-water height cannot
+authorize a transition that the current bank height would reject.
+Nonfinite bank support refuses before changing the rider or Walker. Boat motion,
+clock, RNG, money, identity and save schema are unchanged; no floor/body is added.
+The focused declaration `source_boat_bank_exit_seeds_actual_terrain_before_deck_tracking`
+uses a synthetic overlapping-deck semantic case, not an actual-world geometry
+qualification: the old water6m/bank5.8m/deck7.4m case wrongly reaches the deck
+from stale height, while Source seeds5.8m and keeps terrain. A genuinely nearby
+7.2m deck still transitions through ordinary tracking.
+There is no retained CPU/GPU allocation or record-layout change.
+
+The existing ordinary observer now checks that E consumes no clock/RNG or boat
+pose update, commits actual Source-selected support before the next tick, and
+walks back to its authenticated real footway after Swan as well as pedal exit.
+A changed/obstructed bank fails the same real dry-corridor checks; it is not
+bridged by invented access. The existing `--swan-only --seed-slot=auto` path
+continues an immutable accepted pedal document and performs Swan boarding,
+W/S/A/D, all three views, mid-ride Source save, paused GPU recovery, actual
+bank E/ordinary return, menu reload and fresh-process restore.
+
+JS parser and existing observer self-test pass without launching a game. The
+Native unit declaration/execution and current-bank Swan device acceptance remain
+with the combined Root batch. Existing accepted pedal behavior is reused, and
+old failures remain preserved.
