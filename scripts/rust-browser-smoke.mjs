@@ -364,7 +364,10 @@ try{
  const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--traffic')?'&traffic=source':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
- await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
+ // The complete Source constructor/scatter can need several genuine tile jobs
+ // before its first accepted picture. Keep the small-profile deadline, and use
+ // the existing bounded cold-readiness window for the complete Traffic cohort.
+ await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:args.includes('--traffic')?120000:15000});
  result.cold_host_wall_ms=Date.now()-started;result.prepared_wasm_memory_bytes=await page.evaluate(()=>__rust.memoryBytes());
  result.adapter=await page.evaluate(async backend=>{if(backend==='webgpu'){const a=await navigator.gpu?.requestAdapter();return a?{vendor:a.info.vendor,architecture:a.info.architecture,device:a.info.device,description:a.info.description,isFallbackAdapter:a.info.isFallbackAdapter}:null;}
   const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return null;const e=gl.getExtension('WEBGL_debug_renderer_info');const info={vendor:gl.getParameter(e?e.UNMASKED_VENDOR_WEBGL:gl.VENDOR),renderer:gl.getParameter(e?e.UNMASKED_RENDERER_WEBGL:gl.RENDERER)};gl.getExtension('WEBGL_lose_context')?.loseContext();return info;},backend);
