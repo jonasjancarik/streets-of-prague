@@ -828,7 +828,7 @@ impl World {
             }else{crate::tunnel_earth::split(std::mem::take(&mut world.mesh), &bores)?};
             drop(bores);
             if let Some(c) = capture.as_deref_mut() {
-                let mesh = world.bridge_mesh_with_source(&mut |level, part, triangle| {
+                let mut mesh = world.bridge_mesh_with_source(&mut |level, part, triangle| {
                     use crate::physics_source::{Kind, Provenance, Role};
                     let (kind, provenance) = match part {
                         crate::bridges::Part::Deck => (Kind::BridgeDeck, Provenance::BridgeDeck),
@@ -838,6 +838,8 @@ impl World {
                     Ok(())
                 })?;
                 world.structure_triangles = mesh.vertices.len() / 3;
+                // The faces above are already captured; the role is render-only.
+                crate::render_roles::mark(&mut mesh, crate::render_roles::Role::BridgeSlab)?;
                 physics::append(&mut world.mesh, mesh, true)?;
                 for kind in [
                     crate::physics_source::Kind::BridgeDeck,
@@ -1391,8 +1393,9 @@ impl World {
         Some(self.unmasked_level_height(level, structure, x, y))
     }
     fn add_bridges(&mut self) -> Result<()> {
-        let mesh = self.bridge_mesh(None)?;
+        let mut mesh = self.bridge_mesh(None)?;
         self.structure_triangles = mesh.vertices.len() / 3;
+        crate::render_roles::mark(&mut mesh, crate::render_roles::Role::BridgeSlab)?;
         self.mesh.append(mesh);
         Ok(())
     }

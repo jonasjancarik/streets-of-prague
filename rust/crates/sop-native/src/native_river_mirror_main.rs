@@ -153,9 +153,9 @@ impl App {
                 "boats": if r.is_some_and(|r| r.river_boats_status().is_some()) { "ready: hulls (far/street, glass), no occupants or wakes" } else { "absent: boats not prepared" },
                 "ferries": if r.is_some_and(|r| r.ferry_service_status().is_some()) { "ready: bodies and pontoon piers, no wakes" } else { "absent: ferries not prepared" },
                 "parapet_lamps": "ready: lamps.ts models[ON_PARAPET] far and close (with the lamp packet)",
-                "arches": "pending: charles-arches.glb producer (rust-charles-arches lane) not in this tree; hook in integration-notes",
+                "arches": if r.and_then(|r| r.charles_arches_status()).is_some_and(|s| s.ready) { "ready: charles-arches.glb vaults, river camera's own bounds" } else { "absent: Charles arches not installed" },
                 "statues": "missing: no native statues.ts producer (Charles Bridge statues, Nepomuk)",
-                "slabs": "missing: bridge slab triangles carry no render role (sop-world bounded add_bridges)",
+                "slabs": "ready: surface.ts l.slab = World bridges::slab chunks (render role BridgeSlab: deck, fascia, parapets/balustrades, steel), river camera's own culling",
             },
             "complete_family": false,
         })

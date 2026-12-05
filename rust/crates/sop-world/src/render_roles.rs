@@ -10,6 +10,12 @@ pub enum Role {
     GroundKerb,
     GroundTread,
     MappedFence,
+    /// Source ground.ts deckSlab layers (`slab: true`: the deck, its fascia,
+    /// parapets or stone balustrade, and the lightwell steel), which
+    /// surface.ts puts on RIVER_MODEL_LAYER. Minted only on the actual
+    /// bridges::slab output appended by the World; never a ground level, and
+    /// collision/support keep their own source faces.
+    BridgeSlab,
 }
 impl Role {
     /// Only actual level-zero ground producers mint these roles.

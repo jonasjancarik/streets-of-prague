@@ -564,6 +564,11 @@ impl ReadySourceScene {
     pub(crate) const fn empty_bind(&self) -> &wgpu::BindGroup {
         &self.empty
     }
+    /// The scene's own plain world pipeline (camera, empty, empty, shared
+    /// atmosphere), for passes outside this module drawing the same chunks.
+    pub(crate) const fn world_pipeline(&self, double: bool) -> &wgpu::RenderPipeline {
+        &self.world[double as usize]
+    }
 }
 pub struct ReadySourceTarget {
     renderer: Arc<()>,

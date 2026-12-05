@@ -277,7 +277,7 @@ impl Renderer {
             camera_bytes: CAMERA_BYTES,
             texture_bytes: r.bytes,
             sink: SINK,
-            layer: "Source RIVER_MODEL_LAYER: boat hulls (not occupants or wakes), ferry bodies and pontoon piers, ON_PARAPET lamp models (far and close); Charles arches; statues and bridge slabs pending their native producers",
+            layer: "Source RIVER_MODEL_LAYER: bridge slabs (deck, fascia, parapets/balustrades, steel: BridgeSlab chunks), boat hulls (not occupants or wakes), ferry bodies and pontoon piers, Charles arches, ON_PARAPET lamp models (far and close); statues pending their native producer",
         })
     }
     /// The water's sink (Source RIVER_MIRROR.target + uniform), retained with
@@ -349,6 +349,14 @@ impl Renderer {
             pass.set_bind_group(1, empty, &[]);
             pass.set_bind_group(2, empty, &[]);
             pass.set_bind_group(3, shared, &[]);
+            // surface.ts l.slab (renderOrder -600, so first among the opaque):
+            // the bridges' slabs, fascias, parapets and steel, exactly the
+            // retained chunks the World tagged BridgeSlab, in the scene's own
+            // world material (DoubleSide) and visibility policy, culled by
+            // this camera's frustum alone.
+            self.draw_river_slabs(&mut pass, source, frame.mirror.view_projection, &mut d);
+            pass.set_bind_group(1, empty, &[]);
+            pass.set_bind_group(2, empty, &[]);
             // Opaque first, then the see-through groups, as three sorts them.
             for glass in [false, true] {
                 // boats.ts hulls (the far or street model, never occupants or wakes).
@@ -380,11 +388,44 @@ impl Renderer {
             }
         }
         stats.river_mirror_passes = 1;
+        stats.river_mirror_slab_draws = d.river_mirror_slab_draws;
+        stats.river_mirror_slab_culled = d.river_mirror_slab_culled;
         stats.river_mirror_boat_draws = d.boat_draws;
         stats.river_mirror_ferry_draws = d.ferry_draws;
         stats.river_mirror_arch_draws = d.charles_arch_draws;
         stats.river_mirror_lamp_draws = d.street_lamp_draws;
         stats.river_mirror_triangles = d.triangles;
         Ok(())
+    }
+    /// Every ready page's BridgeSlab chunks (sop-world render role minted on
+    /// bridges::slab only: never ground, roads or decks by bounds/material).
+    fn draw_river_slabs<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        source: &'a crate::source_scene::ReadySourceScene,
+        view_projection: [[f32; 4]; 4],
+        d: &mut crate::diagnostics::DrawStats,
+    ) {
+        let mut bound = None;
+        for page in self.pages.values().filter(|p| p.ready) {
+            for chunk in page.chunks.iter().filter(|c| c.role == sop_world::render_roles::Role::BridgeSlab) {
+                if !chunk.visibility.visible(self.world_view.0, self.world_view.1) {
+                    continue;
+                }
+                if !chunk.visible(view_projection) {
+                    d.river_mirror_slab_culled += 1;
+                    continue;
+                }
+                if bound != Some(chunk.double_sided) {
+                    pass.set_pipeline(source.world_pipeline(chunk.double_sided));
+                    bound = Some(chunk.double_sided);
+                }
+                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..chunk.count, 0, 0..1);
+                d.river_mirror_slab_draws += 1;
+                d.triangles += u64::from(chunk.count) / 3;
+            }
+        }
     }
 }
