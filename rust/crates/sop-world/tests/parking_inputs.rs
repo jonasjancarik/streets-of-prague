@@ -134,6 +134,54 @@ fn optional_source_fallback_and_fractional_scalars_are_not_rewritten() {
     assert_eq!(receipt.inputs().drives.as_ref().unwrap()[0].g, Some(1.));
 }
 #[test]
+fn actual_areas_fallback_and_original_demand_records_keep_source_selection() {
+    let (index, _) = tiny(minimal());
+    let ring = serde_json::json!([[2., 2.], [18., 2.], [18., 18.], [2., 18.], [2., 2.]]);
+    let mut value = minimal();
+    value["areas"] = serde_json::json!({"parking":[[ring.clone()]]});
+    value["buildings"] = serde_json::json!([
+        {"id":"way/1","kind":"apartments","h":15.,"rings":[ring.clone()]},
+        {"id":"way/2","kind":"office","h":20.,"minh":3.,"rings":[ring.clone()]}
+    ]);
+    let json = serde_json::to_vec(&value).unwrap();
+    let tile = TileMetadata::decode(&json, &index, 0, 0).unwrap();
+    let receipt = tile.prepare_parking_inputs(index.clone(), &json).unwrap();
+    let lots = receipt.inputs().effective_lots().collect::<Vec<_>>();
+    assert_eq!(lots.len(), 1);
+    assert_eq!((lots[0].orientation, lots[0].inner), (None, None));
+    assert!(std::ptr::eq(
+        lots[0].rings,
+        &receipt.inputs().areas.parking.as_ref().unwrap()[0]
+    ));
+    let buildings = receipt.inputs().demand_buildings().collect::<Vec<_>>();
+    assert_eq!(buildings.len(), 1);
+    assert_eq!(
+        (
+            buildings[0].id.as_deref(),
+            buildings[0].kind.as_str(),
+            buildings[0].h
+        ),
+        (Some("way/1"), "apartments", 15.)
+    );
+    let fallback_bytes = receipt.retained_bytes();
+    // JS [] is truthy: explicitly empty lots disables the genuine fallback.
+    value["lots"] = serde_json::json!([]);
+    let json = serde_json::to_vec(&value).unwrap();
+    let empty = tile.prepare_parking_inputs(index.clone(), &json).unwrap();
+    assert_eq!(empty.inputs().effective_lots().count(), 0);
+    assert_eq!(empty.inputs().areas.parking.as_ref().unwrap().len(), 1);
+    assert!(empty.retained_bytes() >= fallback_bytes);
+    // Explicit mapped lots keep their authored order/orientation/inner marker.
+    value["lots"] = serde_json::json!([{"o":"diagonal","rings":[ring],"i":1}]);
+    let json = serde_json::to_vec(&value).unwrap();
+    let mapped = tile.prepare_parking_inputs(index, &json).unwrap();
+    let selected = mapped.inputs().effective_lots().next().unwrap();
+    assert_eq!(
+        (selected.orientation, selected.inner),
+        (Some("diagonal"), Some(1.))
+    );
+}
+#[test]
 fn schema_identity_and_limits_refuse_whole_receipt() {
     let (index, json) = actual();
     let tile = TileMetadata::decode(&json, &index, 2, 2).unwrap();
