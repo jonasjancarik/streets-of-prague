@@ -1,14 +1,16 @@
 # Rust parallel implementation
 
-## Current critical path and owners, 5 December at 13:47 CET
+## Current critical path and owners, 5 December at 15:52 CET
 
-1. Integration: R83 Nativebb7765c1 frozen; ordinary stairs/support/settings/persistence/paused GPU case passes. R84 actual53_61 ground and Home signs pass. Batch integrated signs, ground repair, capture records and relief fix with compatible ready OSM/Look/audio returns before the next release/Wasm build. Reuse unchanged lifecycles and worker-control evidence.
-2. World, codex/rust-osm-building-source: complete genuine3_0 non-IPR walls/roofs/facades/physical IR/Shell and allocation-free source_roof_readiness().is_ready(); standing signs are returned/integrated, not yet device-qualified. This unblocks the actual browser route and roof audio.
-3. Vehicles, codex/rust-ambient-parking: finish cold/live census and registry publication, original placement-only lamp receipt, same-ID pre-solve activation, logical pictures and ordinary E/save lifetime. Query/identity foundations are checkpointed, not playable parking acceptance.
-4. Presentation, codex/rust-native-global-look-20261205: finish complete Look/wear and all accepted-picture car shades, independent of lamp radius, coordinated with logical parked pictures. Ground53_61 repair passes. Relief edge fix53815917 needs the exact paused-view comparison in the next candidate, not a whole lifecycle replay.
-5. Claude Opus high roof-audio follow-through returned code0,5 uncommitted files in rust-ui-accessibility-native on codex/rust-browser-audio-roof-exposure, pending the realWorld readiness API. Distinct browser-traffic sharing approval remains pending; no Claude process is running.
+1. Integration: R85i CPU/resource/release/package gates pass, but Native752d0cc9 cold launch fails in the actual simple-person shader. Preserve its frozen failed binary and receipt; integrate the narrow renderer return, reuse unchanged cases and rebuild one corrected Native/browser candidate. Next observable finish: ordinary OSM/sign/settings/surface views and browser Bus/weather/save/recovery.
 
-Owners deliver complete runnable slices and application wiring including captured-owner receipts. Focused affected checks during development; compatible features share one build and scenario batch. Preserve strong data/save/money/order/collision/crash/ownership checks and existing failures. Actual Codex slots4, configured future8. Usage78% with ordinary work allowed; no reset consumed or handoff schedule warranted.
+2. Presentation, lighting_recovery: fix actual simple-person/shared-World traffic-fragment assembly and cover that real builder in the existing coherent validator. Then finish connected roof detail/clutter/fine1m through the existing publisher/preferences; authoritative roofs/physics stay intact. No whole-preset unlock from source readiness alone.
+
+3. Vehicles, sedan_recovery: complete native parking end to end, including actual accepted census/render-cohort fit, live worker cancellation, same-body activation/handback and reset/E/save. Reset imports preserve actual stopped state and City identity; old readbacks never become new-epoch live proof.
+
+4. World, bus_recovery: complete shared browser Traffic/Graph/support/sole-solve/pictures/ordinary take wiring. Include the real Native M013 prepared2/3 versus Source<=48 gap using the same authenticated bank and explicit CPU/GPU/current/candidate/Queue funding. Coordinate narrow Main/PeoplePrimitives hunks with vehicles; no independent movement/boarding implementation.
+
+Claude Opus-high audio439718fb returned clean and queued in codex/rust-browser-audio-on-map-country; no CLI process is active. It prepares the audio query contract, not browser countryside support. Actual Codex4 including Root; future configured8. Owners deliver complete runtime/presentation/save/scenario/wiring slices. Batch compatible builds and affected routes, reuse unchanged evidence, and preserve essential data/save/money/order/collision/crash/ownership/resource checks. GPU/device runs stay serialized; performance captures require clean conditions. All remaining stages/features and the secondary required browser/platform scope remain.
 
 ## Current owners, 5 December at 10:47 CET
 

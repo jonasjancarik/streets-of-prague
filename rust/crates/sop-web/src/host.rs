@@ -493,12 +493,12 @@ impl WebGame {
         let mut state = settings.status(minimap);
         let weather = sop_app::weather_settings::current(&self.session.progress.weather);
         state["items"] = if settings.game_open() {
-            // No falling rain/snow pass exists in this host yet (truthful note).
-            settings.game_items(weather, false)
+            // The actual admitted material bank supplies falling rain and snow.
+            settings.game_items(weather, self.materials&&self.gpu.as_ref().is_some_and(|g|g.renderer.precipitation_ready()))
         } else {
             settings.items(view, available, minimap, self.audio.output())
         };
-        state["weather"] = Self::weather_status(&self.session);
+        state["weather"] = self.weather_status();
         state["tabs"] = settings.tabs();
         // The stored Source sound/mix/anc the page's output graph applies.
         state["audio_prefs"] = serde_json::from_str(&self.audio_preferences()?).map_err(js_error)?;
@@ -596,7 +596,9 @@ impl WebGame {
             let deferred=self.van.as_ref().map(|v|v.deferred_gpu_bytes(&next.renderer)).transpose().map_err(js_error)?.unwrap_or(0);
             let shadow=next.renderer.shadow_quality();
             let _cold=if deferred==0{source.begin_material_gpu(bytes,shadow)}else{source.begin_material_gpu_deferred(bytes,deferred,shadow)}.map_err(js_error)?;
+            let _weather_cold=source.precipitation_preparation_credit().map_err(js_error)?;
             next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera).await.map_err(js_error)?;
+            drop(_weather_cold);
             source.material_ready(bytes).map_err(js_error)?;
             source.check_atmosphere(&next.renderer).map_err(js_error)?;
             drop(_cold);
@@ -661,6 +663,7 @@ impl WebGame {
         // New scene: new event epoch/car lifetimes; the old car's graph and
         // pending one-shots are discarded (native Sound::begin_epoch).
         self.audio.begin_epoch();
+        if let Some(source)=self.source.as_mut(){source.weather_reset().map_err(js_error)?;}
         self.audio_throttle = 0.;
         if let Some(map) = self.minimap.as_mut() {
             map.reset_scene();
@@ -777,7 +780,10 @@ impl WebGame {
         // masks; prepay them and one Queue staging of its buffers (the masks
         // are render targets, never Queue copies) in the same Source GPU
         // admission before it exists. Base keeps the explicit minimap gate.
-        if let Some(state)=source.as_mut(){state.charge_presentation_gpu(usize::try_from(sop_render::minimap::GPU_BYTES)?,usize::try_from(sop_render::minimap::QUEUE_BYTES)?,"Source renderer minimap")?;}
+        if let Some(state)=source.as_mut(){
+            state.charge_presentation_gpu(usize::try_from(sop_render::minimap::GPU_BYTES)?,usize::try_from(sop_render::minimap::QUEUE_BYTES)?,"Source renderer minimap")?;
+            if materials{let bytes=usize::try_from(sop_render::precipitation::GPU_BUFFER_BYTES+sop_render::precipitation::GPU_TEXTURE_BYTES)?;state.charge_presentation_gpu(bytes,bytes,"Source rain snow buffers cover and Queue")?;}
+        }
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
         let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
         let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
@@ -798,7 +804,9 @@ impl WebGame {
             let mut query=Game::default();query.refresh_support(mvp.world.as_ref());
             let camera=query.camera(mvp.world.as_ref(),0.);
             let input=Self::source_input(&session,&query);
+            let _weather_cold=state.precipitation_preparation_credit()?;
             gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera).await?;
+            drop(_weather_cold);
             state.material_ready(bytes)?;
             state.check_atmosphere(&gpu.renderer)?;
             drop(_cold);
@@ -880,15 +888,16 @@ impl WebGame {
     }
 
     /// Read-only Weather producer/selector facts; never advances anything.
-    fn weather_status(session:&crate::session::Session)->serde_json::Value {
-        let w=&session.progress.weather;
+    fn weather_status(&self)->serde_json::Value {
+        let session=&self.session;let w=&session.progress.weather;
         serde_json::json!({"choice":sop_app::weather_settings::current(w).id(),"kind":w.kind(),"fixed":w.fixed,"live":w.live,
             "next_at":w.next_at(),"last_at":w.last_at(),"flash_age":w.flash_age(),"lightning_draws":session.lightning_draws,
             "producer":"session.fixed_step","selector":"settings.game.weather",
             // Live following begins only on a Source start screen; this host has none, so no report request exists.
             "live_reports":"unavailable_without_start_screen",
-            // Consumers drawn/heard from these same conditions; falling rain/snow particles, local mist, umbrellas and spray are not drawn here.
-            "precipitation_drawn":false})
+            // Same conditions drive the admitted rain/snow bank; other weather families remain separate readiness gates.
+            "precipitation_drawn":self.material_draws.as_ref().is_some_and(|d|d.rain_instances+d.snow_instances>0),
+            "precipitation":self.source.as_ref().filter(|_|self.materials).map(|s|s.weather.status(self.material_draws.as_ref(),self.gpu.as_ref().is_some_and(|g|g.renderer.precipitation_ready())))})
     }
     fn source_input(session:&crate::session::Session,game:&Game)->sop_render::source_host::Input {
         sop_render::source_host::Input{clock:session.progress.clock.t,season:session.progress.season_day,phase:game.elapsed,weather:session.progress.weather.conditions(),street:game.view!=View::Overhead,show_sky:game.view!=View::Overhead}
@@ -929,6 +938,7 @@ impl WebGame {
             if let Some(id)=source.coverage.at(p) && source.cache.playable(id) {
                 self.mvp.world=source.cache.resident(id).and_then(|r|r.payload.as_ref()).context("Source home payload")?.world.clone();
             }
+            let conditions=self.session.progress.weather.conditions();source.weather_interest(self.materials&&self.game.view!=View::Overhead&&(conditions.rain>0.01||conditions.snow>0.01));
             source.plan(&self.game,self.last_camera.map(|c|[c.eye[0],-c.eye[2]]),&mut gpu.renderer)?;
             source.upload(&mut gpu.renderer)?;
         }
@@ -1015,6 +1025,7 @@ impl WebGame {
                 }
                 // Clock, then the one Weather step (native tail order), wallet.
                 self.session.advance(1. / 60.)?;
+                if self.materials&&let Some(source)=self.source.as_mut(){source.weather.advance(1./60.)?;}
                 self.accumulator = (self.accumulator - 1. / 60.).max(0.);
                 self.steps += 1;
             }
@@ -1022,9 +1033,9 @@ impl WebGame {
         let presentation_dt=if self.game.paused{0.}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
             (self.steps-steps_before)as f64/60.
         }else{dt};
-        let (ground,mut owner)=if let Some(source)=self.source.as_mut(){
-            (crate::source::View::Source(sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()))
-        }else{(crate::source::View::Legacy(&self.mvp.world),None)};
+        let (ground,mut owner,weather)=if let Some(source)=self.source.as_mut(){
+            (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather))
+        }else{(crate::source::View::Legacy(&self.mvp.world),None,None)};
         let door_events=if let Some(owner)=owner.as_mut(){owner.player.advance_car_presentation(&mut self.game,presentation_dt)}else{self.game.advance_presentation(presentation_dt)};
         let mut extra_doors=[None;2];let mut door_count=0;
         if let Some(owner)=owner.as_mut(){
@@ -1199,7 +1210,14 @@ impl WebGame {
                 if self.materials {
                     let input=Self::source_input(&self.session,&self.game);
                     gpu.renderer.stage_car_environment(input.car_environment())?;
-                    self.material_draws=Some(gpu.material_frame(&view,camera,input)?);
+                    let weather=weather.context("Source rain snow CPU owner")?;
+                    if input.street{weather.prepare(&ground,camera.eye,input.weather)?;}else{weather.coverage_ready=false;}
+                    let x=camera.target[0];let y=-camera.target[2];
+                    let support=sop_core::play::Ground::terrain_height(&ground,x,y).is_finite().then_some(camera.target[1]);
+                    let height=if input.street{100.}else{camera.eye[1]-camera.target[1]};
+                    let radius=height*(camera.fov.to_radians()/2.).tan()*1f64.hypot(gpu.config.width as f64/gpu.config.height as f64)+15.;
+                    if support.is_none(){weather.pending=true;}
+                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius)?);
                 }else{gpu.renderer.draw_frame(&view,gpu.depth.as_ref().context("legacy depth")?,camera,gpu.config.width,gpu.config.height,None);}
                 gpu.renderer.queue.present(output);
                 self.frames += 1;
@@ -1224,7 +1242,7 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":Self::weather_status(&self.session),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
+            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
 
         )?)
     }

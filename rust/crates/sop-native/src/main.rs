@@ -743,6 +743,8 @@ struct Gpu {
     signal_head_error: Option<String>,
     metro_error: Option<String>,
     traffic_driver_error: Option<String>,
+    // Drop order is intentional: Renderer above retires before these permits.
+    city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
 }
 impl Gpu {
     fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -2899,7 +2901,7 @@ impl App {
         let key = match action {
             // Graphics page -> Settings; Settings -> the pause menu.
             SettingsAction::Back => {
-                if self.settings_panel.page()==sop_app::settings::Page::Materials{self.graphics_settings.cancel_ground();}
+                if matches!(self.settings_panel.page(),sop_app::settings::Page::Materials|sop_app::settings::Page::Roofs){self.graphics_settings.cancel_ground();}
                 if !self.settings_panel.back() {
                     self.graphics_settings.closed();
                 }
@@ -2915,7 +2917,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -2964,6 +2966,7 @@ impl App {
             crash_slow_mo: prefs.crash_slow_mo(),
             graphics: self.graphics_view(),
             supports: Supports {
+                roof_quality:self.roof_edit_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5087,6 +5090,22 @@ impl App {
         let material_assets = self.options.assets.clone();
         let prepare_city = self.options.traffic || (self.options.cycles || self.options.stream && !self.options.foundation);
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
+        // A single M013 bank holds the Source-selected civilian/inspector and
+        // ejected/mounted riders. Reservations are subtracted before selection:
+        // combined <= tier.avatars (or at most three reserved tiny-tier roles).
+        let source_people_bank = civilian_source.is_some() && self.streaming.is_some();
+        let city_people_credit = if source_people_bank {
+            let prepared = civilian_source.as_ref().expect("checked M013 source");
+            let reservation = (|| -> Result<_> {
+                let cpu = sop_render::city_avatars::source_people_cpu_capacity_bytes(prepared, 48)?;
+                let gpu = sop_render::city_avatars::source_people_gpu_bytes(prepared, &wgpu::Limits::default(), 48)?;
+                native_gpu_retirement::CityPeopleCredit::reserve(&self.streaming.as_ref().expect("checked Cache").cache, cpu, usize::try_from(gpu.total())?, 48 * sop_render::city_avatars::PACKED_POSE_BYTES)
+            })();
+            match reservation {
+                Ok(credit) => Some(credit),
+                Err(error) => { let _ = proxy.send_event(Event::Failed(Some(generation), format!("Source M013 picture admission: {error:#}"))); return; }
+            }
+        } else { None };
         let inspector_requested=self.options.police;
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let external_bike=self.options.rapier_r2;
@@ -5199,6 +5218,8 @@ impl App {
         };
         self.runtime.spawn(async move {
             let result: Result<Gpu> = async {
+                // Declared before Renderer: failed candidates drop resources first.
+                let mut city_people_credit = city_people_credit;
                 let mesh = if let Some(mvp) = &mvp {
                     &mvp.world.mesh
                 } else {
@@ -5332,7 +5353,7 @@ impl App {
                     } else {
                         lighting::frame(&state)?
                     };
-                    let packet=packet.with_ground_materials(material_controls);
+                    let packet=packet.with_ground_materials(material_controls).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
                     let profile = if source_atmosphere {
                         if sky_source.is_none() {
                             sky_source = Some(Arc::new(
@@ -5554,7 +5575,12 @@ impl App {
                     renderer.install_stop_signs(ready, &source)?;
                 }
                 if let Some(source) = civilian_source {
-                    let ready = renderer.prepare_city_avatars(&source, if cycle_source.is_some() {if inspector_requested{3}else{2}} else {1}).await?;
+                    let ready = if source_people_bank {
+                        renderer.prepare_source_civilian_people(&source, 48).await?
+                    } else {
+                        renderer.prepare_city_avatars(&source, if cycle_source.is_some() {if inspector_requested{3}else{2}} else {1}).await?
+                    };
+                    if let Some(credit) = city_people_credit.as_mut() { credit.prepared(ready.retained_cpu_bytes(), usize::try_from(ready.retained_bytes())?)?; }
                     renderer.install_city_avatars(ready, &source.source)?;
                 }
                 if let Some(source) = cycle_source {
@@ -5706,6 +5732,7 @@ impl App {
                     signal_head_error,
                     metro_error,
                     traffic_driver_error,
+                    city_people_credit,
                 })
             }
             .await;
@@ -6001,7 +6028,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
-            let packet=packet.with_ground_materials(self.graphics_settings.ground());
+            let packet=packet.with_ground_materials(self.graphics_settings.ground()).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
             let packet=self.charles_arches_packet(packet)?;
             let packet=self.charles_statues_packet(packet)?;
             let packet=self.charles_stone_packet(packet)?;
@@ -6502,12 +6529,16 @@ impl App {
         let Some(gpu) = self.gpu.as_mut() else {
             return Ok(());
         };
+        // Independent source-family pressure must not skip the final-camera
+        // bin prefix / retained bench projection. Preserve authority order and
+        // return the first real refusal after both camera consumers ran.
+        let mut source_error=None;
         if let Some(stream)=&mut self.streaming&&stream.signs_requested(){
             let runtime=&self.runtime;
-            stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street)?;
+            source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street).err();
         }else{gpu.renderer.hide_road_signs();}
         if !gpu.renderer.furniture_bins_ready() {
-            return Ok(());
+            return source_error.map_or(Ok(()),Err);
         }
         let tiles = self
             .streaming
@@ -6536,14 +6567,14 @@ impl App {
         ))??;
 
         #[cfg(feature="rapier-physics")]
-        if let Some(stream)=&mut self.streaming{stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker)?;}
+        if let Some(stream)=&mut self.streaming{let result=stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker);if source_error.is_none(){source_error=result.err();}}
         if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
             self.physics.enable_benches(true);
             let result=stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()));
             self.physics.hold_benches(result.is_err());
-            stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));result?;
+            stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));if source_error.is_none(){source_error=result.err();}
         }
-        Ok(())
+        source_error.map_or(Ok(()),Err)
     }
     fn near_traffic_status(&self) -> serde_json::Value {
         serde_json::json!({"requested":self.options.near_traffic_cache.is_some(),"cache_error":self.near_traffic_error,
@@ -6566,6 +6597,7 @@ impl App {
                 "gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_bytes()),
                 "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_cpu_bytes())},
             "host_staging_bytes":self.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>(),
+            "city_people_picture_reserved":self.gpu.as_ref().and_then(|g|g.city_people_credit.as_ref()).map(|p|p.bytes()),
             "hatch_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
             "ordinary_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
             "ordinary_picture_payload_bytes":sop_render::near_city_cars::BODY_PICTURE_PAYLOAD_BYTES,
@@ -8274,7 +8306,7 @@ impl App {
             // cohort; the coarse inspector is suppressed only for that same ID.
             {let roles=civilian.instance().into_iter().chain(detailed).chain(view.instances());
             let mut roles=roles.peekable();
-            if let Some(first)=roles.peek().copied(){let mut cohort=[first;50];let mut count=0;for role in roles{anyhow::ensure!(count<cohort.len(),"actual shared avatar packet capacity");cohort[count]=role;count+=1;}gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}else{gpu.renderer.clear_city_avatars();}}
+            if let Some(first)=roles.peek().copied(){let mut cohort=[first;50];let mut count=0;for role in roles{anyhow::ensure!(count<cohort.len(),"actual shared avatar packet capacity");cohort[count]=role;count+=1;}anyhow::ensure!(count<=48,"Source tier shared M013 reservation bound");gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}else{gpu.renderer.clear_city_avatars();}}
             let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten().filter(|p|detailed.is_none_or(|d|d.id!=p.id));
             view.render_with_player_and_inspector(&mut gpu.renderer,&mvp.avatar,cycle_packet,simple_packet,inspector)
         } else {

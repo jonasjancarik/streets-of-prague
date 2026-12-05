@@ -34,6 +34,7 @@ pub enum FacadeFamily {
     Paint,
     Finish,
     OsmBuilding,
+    RoofSurface,
 }
 /// Both streams and the FlatLit fallback travel under one tile ticket.
 pub struct FacadeChunk {

@@ -113,6 +113,8 @@ pub struct Streaming {
     pub(crate) ground_relief_request:sop_world::ground_relief::Request,
     ground_spacing:Option<sop_world::ground_quality::Spacing>,
     ground_spacing_synced:Option<u64>,
+    roof_clutter:bool,
+    roof_clutter_synced:Option<u64>,
     standing_request:sop_world::standing_trees::Request,
     land_use_request:sop_world::land_use::Request,
     mapped_fences_request:sop_world::mapped_fences::Request,
@@ -447,7 +449,7 @@ impl Streaming {
                     "atlas_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Atlas).count()
                 }));
             }
-            if let Ok(Some(shell))=&tile.shell {tiles.push(serde_json::json!({"ticket":resident.ticket,"readiness":resident.readiness,"source_shell":shell.stats,"source_shell_digest":shell.source_digest,"source_osm":tile.world.osm_buildings.as_ref().map(|p|p.stats),"source_roofs":tile.world.source_roof_readiness(),"osm_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::OsmBuilding).count(),"close_source":shell.close_status(),"current_owner":shell.owns(&self.index),"shell_samples":tile.facade_chunks.iter().filter(|c|matches!(c.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding)).take(32).map(|c|{let g=&c.geometry;let p=g.indices[..3].iter().map(|&i|g.vertices[i as usize].position).collect::<Vec<_>>();serde_json::json!({"point":[(p[0][0]+p[1][0]+p[2][0])/3.,(p[0][1]+p[1][1]+p[2][1])/3.,(p[0][2]+p[1][2]+p[2][2])/3.],"normal":g.vertices[g.indices[0]as usize].normal,"facade":g.attributes[g.indices[0]as usize].facade})}).collect::<Vec<_>>(),"tile_cpu_bytes":tile.cpu_budget_bytes,"facade_chunks":tile.facade_chunks.len()}));}
+            if let Ok(Some(shell))=&tile.shell {tiles.push(serde_json::json!({"ticket":resident.ticket,"readiness":resident.readiness,"source_shell":shell.stats,"source_shell_digest":shell.source_digest,"source_osm":tile.world.osm_buildings.as_ref().map(|p|p.stats),"source_roofs":tile.world.source_roof_readiness(),"roof_surface_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::RoofSurface).count(),"roof_clutter_current":tile.world.render_roof_clutter,"osm_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::OsmBuilding).count(),"close_source":shell.close_status(),"current_owner":shell.owns(&self.index),"shell_samples":tile.facade_chunks.iter().filter(|c|matches!(c.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding)).take(32).map(|c|{let g=&c.geometry;let p=g.indices[..3].iter().map(|&i|g.vertices[i as usize].position).collect::<Vec<_>>();serde_json::json!({"point":[(p[0][0]+p[1][0]+p[2][0])/3.,(p[0][1]+p[1][1]+p[2][1])/3.,(p[0][2]+p[1][2]+p[2][2])/3.],"normal":g.vertices[g.indices[0]as usize].normal,"facade":g.attributes[g.indices[0]as usize].facade})}).collect::<Vec<_>>(),"tile_cpu_bytes":tile.cpu_budget_bytes,"facade_chunks":tile.facade_chunks.len()}));}
             if let Err(error)=&tile.shell {errors.push(serde_json::json!({"ticket":resident.ticket,"shell_error":error}));}
             if let Some(error) = &tile.facade_error {
                 errors.push(serde_json::json!({"ticket":resident.ticket,"error":error}));
@@ -577,7 +579,7 @@ impl Streaming {
             constructor_required:true,
             constructor_replacement:None,
             ground_spacing:None,
-            ground_spacing_synced:None,
+            ground_spacing_synced:None,roof_clutter:true,roof_clutter_synced:None,
             shelter_effects,
             signs_requested:land_use_request==sop_world::land_use::Request::Requested&&sources.as_ref().is_some_and(|s|s.traffic_sign_source().is_some()),road_signs:Default::default(),
             shell_request,ground_relief_request,standing_request,land_use_request,mapped_fences_request,static_tram_request,
@@ -949,7 +951,7 @@ impl Streaming {
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
             let source_worker=capture||self.source.inner.needs_country_worker(ticket.tile)||self.signs_requested;
-            let signs_requested=self.signs_requested;let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;
+            let roof_clutter=self.roof_clutter;let signs_requested=self.signs_requested;let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
             let map_scope=self.map_scope.clone();
@@ -964,7 +966,7 @@ impl Streaming {
                 let result=async {
                     let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?)}else{None};
                     let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
-                    bytes=bytes.with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
+                    bytes=bytes.with_roof_clutter(roof_clutter).with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
                     if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else if source_worker{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}else{bytes.fetch_shell(&*source,&index,shell_request).await;}
                     if signs_requested{let context=sources.as_ref().ok_or_else(||anyhow::anyhow!("sign actual Source map context"))?;let check=||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire));if let Some(scope)=&country{bytes.fetch_traffic_signs(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&crate::native_physics_io::Capped(&source),&index,context,Default::default(),&check).await?;}}
                     // After the shell: its neighbour shapes are reused for the sky view.

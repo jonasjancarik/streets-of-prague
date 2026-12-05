@@ -10,7 +10,7 @@
 //! Graphics, Source's Display-tab graphics rows (Graphics, Custom's glow and
 //! AO, Wet streets, Water, Motion blur when driving), opened from its row.
 //! Its Graphics row opens admitted Source shadow chips; whole presets stay gated.
-use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier};
+use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUND_FINE_CHIPS};
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
 
@@ -42,6 +42,7 @@ pub enum Page {
     Graphics,
     Shadows,
     Materials,
+    Roofs,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
@@ -64,7 +65,7 @@ pub enum Row {
     Water,
     MotionBlur,
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, ShadowBack,
-    MaterialLook,CloseRelief,StreetDetail,GroundFine,GroundFlat,MaterialBack,
+    MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,RoofBack,
 }
 pub const ORDER: [Row; ITEMS as usize] = [
     Row::CameraView,
@@ -89,10 +90,12 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
-const MATERIAL_ORDER:[Row;ITEMS as usize]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::GroundFlat,Row::MaterialBack];
+const MATERIAL_ORDER:[Row;ITEMS as usize]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::MaterialBack];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
-pub struct Materials {pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8}
-impl Default for Materials{fn default()->Self{Self{look:true,close_relief:true,street_detail:true,ground_fine:2,ground_flat:8}}}
+const ROOF_ORDER:[Row;3]=[Row::RoofDetail,Row::RoofClutter,Row::RoofBack];
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub struct Materials {pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8,pub roofs:bool,pub clutter:bool}
+impl Default for Materials{fn default()->Self{Self{look:true,close_relief:true,street_detail:true,ground_fine:2,ground_flat:8,roofs:true,clutter:true}}}
 /// Source chip order, without VR: no Rust host presents a headset view here.
 const VIEWS: [SourceView; 3] = [SourceView::Overhead, SourceView::First, SourceView::Third];
 /// settings.ts CUSTOM 'AO' options, ao 0..3.
@@ -112,6 +115,7 @@ pub enum Edit {
     Water(bool),
     Shadows(crate::persistence::graphics::ShadowEdit),
     GroundFine(u8),
+    Roof(crate::persistence::graphics::RoofEdit),
     Look(bool),
     CloseRelief(bool),
     StreetDetail(bool),
@@ -137,6 +141,7 @@ pub enum Save {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Supports {
     /// The host has the first-person field of view/look/walking camera panel.
+    pub roof_quality:bool,
     pub first_person: bool,
     /// The host draws a driving motion-blur pass that reads the preference.
     pub motion_blur: bool,
@@ -274,12 +279,13 @@ fn chip(at: usize, len: usize, step: i8) -> Option<usize> {
     };
     (next != at).then_some(next)
 }
-fn order(page: Page) -> &'static [Row; ITEMS as usize] {
+fn order(page: Page) -> &'static [Row] {
     match page {
         Page::Main => &ORDER,
         Page::Graphics => &GRAPHICS_ORDER,
         Page::Shadows => &SHADOW_ORDER,
         Page::Materials => &MATERIAL_ORDER,
+        Page::Roofs => &ROOF_ORDER,
     }
 }
 impl Panel {
@@ -297,10 +303,10 @@ impl Panel {
         (self.open&&self.cache.is_some()&&(row==MESSAGE_ROW+2)).then(||self.lines[row].as_str())
     }
     pub fn pointer_item(&self,row:usize)->Option<usize>{
-        (self.open&&self.cache.is_some()).then_some(row.checked_sub(FIRST_ROW)?).filter(|i|*i<usize::from(ITEMS))
+        (self.open&&self.cache.is_some()).then_some(row.checked_sub(FIRST_ROW)?).filter(|i|*i<order(self.page).len())
     }
     pub fn pointer_focus(&mut self,item:usize)->bool{
-        if !self.open||item>=usize::from(ITEMS)||usize::from(self.selected)==item{return false;}
+        if !self.open||item>=order(self.page).len()||usize::from(self.selected)==item{return false;}
         self.selected=item as u8; self.cache=None; true
     }
     pub fn revision(&self) -> u64 {
@@ -332,6 +338,7 @@ impl Panel {
     /// Escape/B: the Graphics page goes back to the main page; the main page
     /// closes. Returns whether the panel is still open.
     pub fn back(&mut self) -> bool {
+        if self.open&&self.page==Page::Roofs{self.page=Page::Materials;self.selected=4;self.cache=None;return true;}
         if self.open&&matches!(self.page,Page::Shadows|Page::Materials){self.page=Page::Graphics;self.selected=0;self.cache=None;return true;}
         if self.open && self.page == Page::Graphics {
             self.leave_graphics();
@@ -361,9 +368,9 @@ impl Panel {
         let step: i8 = match key {
             Key::Up | Key::Down => {
                 self.selected = if key == Key::Down {
-                    (self.selected + 1) % ITEMS
+                    (self.selected + 1) % order(self.page).len() as u8
                 } else {
-                    (self.selected + ITEMS - 1) % ITEMS
+                    (self.selected + order(self.page).len() as u8 - 1) % order(self.page).len() as u8
                 };
                 return Action::Consumed;
             }
@@ -401,7 +408,11 @@ impl Panel {
             Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
             Row::MaterialLook=>on_off(g.materials.look,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Look(on))),
             Row::StreetDetail=>on_off(g.materials.street_detail,step).map_or(Action::Consumed,|on|Action::Edit(Edit::StreetDetail(on))),
-            Row::GroundFine=>chip(if g.materials.ground_fine==4{1}else{0},2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::GroundFine(if i==0{2}else{4}))),
+            Row::RoofControls if step==0=>{self.page=Page::Roofs;self.selected=0;self.cache=None;Action::Consumed},
+            Row::RoofBack if step==0=>{self.page=Page::Materials;self.selected=4;self.cache=None;Action::Consumed},
+            Row::RoofDetail=>on_off(g.materials.roofs,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(on)))),
+            Row::RoofClutter=>on_off(g.materials.clutter,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(on)))),
+            Row::GroundFine=>chip(GROUND_FINE_CHIPS.iter().position(|v|*v==g.materials.ground_fine).unwrap_or(1),GROUND_FINE_CHIPS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::GroundFine(GROUND_FINE_CHIPS[i]))),
             Row::CloseRelief=>on_off(g.materials.close_relief,step).map_or(Action::Consumed,|on|Action::Edit(Edit::CloseRelief(on))),
             Row::MaterialBack if step==0=>{self.back();Action::Consumed},
             Row::ShadowBack if step==0=>{self.back();Action::Consumed},
@@ -454,6 +465,7 @@ impl Panel {
             Page::Graphics => (GRAPHICS_TITLE, GRAPHICS_LABEL),
             Page::Shadows => ("DISPLAY - SHADOWS",28),
             Page::Materials => ("DISPLAY - SURFACES",28),
+            Page::Roofs => ("DISPLAY - ROOFS",28),
         };
         self.lines[0].push_str(t(TITLE[0]));
         self.lines[1].push_str(t(title));
@@ -488,19 +500,21 @@ impl Panel {
             Page::Graphics => GRAPHICS_TITLE,
             Page::Shadows => "DISPLAY - SHADOWS",
             Page::Materials => "DISPLAY - SURFACES",
+            Page::Roofs => "DISPLAY - ROOFS",
         };
         Items {
+            row_count:order(self.page).len(),
             page: self.page,
             title: [t(TITLE[0]), t(title)],
             rows: std::array::from_fn(|i| {
-                let row = order(self.page)[i];
+                let row = order(self.page).get(i).copied().unwrap_or(Row::RoofBack);
                 let (label, value) = cell(row, snapshot);
                 Item {
                     row,
                     label: t(label),
                     value: t(value),
-                    selected: i == usize::from(self.selected),
-                    editable: editable(row, snapshot),
+                    selected: i<order(self.page).len()&&i == usize::from(self.selected),
+                    editable: i<order(self.page).len()&&editable(row, snapshot),
                 }
             }),
             message: t(message(self.selected(), snapshot)),
@@ -519,6 +533,7 @@ pub struct Item {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Items {
+    pub row_count:usize,
     pub page: Page,
     pub title: [&'static str; 2],
     pub rows: [Item; ITEMS as usize],
@@ -571,8 +586,11 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::MaterialLook=>("Grime, leaves and weathering",on(g.materials.look)),
         Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
         Row::StreetDetail=>("Hedges and grass up close",on(g.materials.street_detail)),
-        Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{2=>"2 m",4=>"4 m",_=>"Custom"}),
-        Row::GroundFlat=>("Flat ground spacing",if g.materials.ground_flat==8{"8 m"}else{"Custom"}),
+        Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{1=>"Fine (1 m, demanding)",2=>"Normal (2 m)",4=>"Coarse (4 m)",_=>"Custom"}),
+        Row::RoofControls=>("Roofs","ENTER"),
+        Row::RoofDetail=>("Detailed roofs",on(g.materials.roofs)),
+        Row::RoofClutter=>("Chimneys and roof clutter",on(g.materials.clutter)),
+        Row::RoofBack=>("Back","ENTER"),
         Row::MaterialBack=>("Back","ENTER"),
         Row::SunSize=>("Sun shadows",SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).map_or("Custom",|i|SUN_NAMES[i])),
         Row::ShadowEdges=>("Shadow edges",EDGES.get(usize::from(g.shadows.edges)).copied().unwrap_or("Custom")),
@@ -609,7 +627,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
 }
 /// Whether `Panel::input` can produce an edit or action for this row now.
 fn editable(row: Row, s: Snapshot) -> bool {
-    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
+    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::RoofDetail|Row::RoofClutter|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
         Row::CameraView => s.view_available,
         Row::FirstPerson => s.supports.first_person,
@@ -626,7 +644,8 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::StreetDetail=>s.supports.street_detail,
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
         Row::MaterialLook=>s.graphics.look_ready,
-        Row::GroundFlat=>false,
+        Row::RoofControls|Row::RoofBack=>true,
+        Row::RoofDetail|Row::RoofClutter=>s.supports.roof_quality&&!s.graphics.ground_preparing,
         Row::LampLevel=>s.supports.shadows&&!s.graphics.shadows.lamp_fixed,
         Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize=>s.supports.shadows,
         Row::ShadowBack=>true,
@@ -651,8 +670,9 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::LampLevel if g.shadows.lamp_fixed=>fixed,
         Row::ShadowBack|Row::MaterialBack=>"ENTER RETURNS TO GRAPHICS",
         Row::GroundFine if g.ground_preparing=>"PREPARING GROUND - ESC TO GO BACK",
-        Row::GroundFlat=>"SOURCE TIER SPACING - ALWAYS 8 M",
-        row if matches!(row,Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::RoofClutter if g.ground_preparing=>"PREPARING ROOFS - ESC TO GO BACK",
+        Row::RoofDetail|Row::RoofClutter if !s.supports.roof_quality=>waiting,
+        row if matches!(row,Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::RoofDetail|Row::RoofClutter)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
         Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
         row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",
@@ -672,6 +692,9 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::WetStreets if g.reflections != Reflections::None && !g.wet => {
             "REFLECTIONS SHOW ON WET STREETS"
         }
+        Row::RoofControls=>"ENTER OPENS ROOFS",
+        Row::RoofBack=>"ENTER RETURNS TO SURFACES",
+        Row::GroundFine=>"FINE TERRAIN ONLY - FLAT GROUND STAYS 8 M",
         Row::MotionBlur if !g.post_on => "MOTION BLUR SHOWS WITH GLOW OR AO ON",
         Row::MotionBlur if s.motion_blur && !g.post_ready => waiting,
         _ => match s.save {
@@ -703,6 +726,14 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Physical" => "Fyzikální",
         "Crash slow motion" => "Zpomalení při nehodě",
         "Graphics" => "Grafika",
+        "Roofs"=>"Střechy",
+        "FINE TERRAIN ONLY - FLAT GROUND STAYS 8 M"=>"JEN PODROBNÝ TERÉN - ROVNÝ MÁ VŽDY 8 M",
+        "ENTER OPENS ROOFS"=>"ENTER OTEVŘE STŘECHY",
+        "ENTER RETURNS TO SURFACES"=>"ENTER ZPĚT NA POVRCHY",
+        "DISPLAY - ROOFS"=>"OBRAZ - STŘECHY",
+        "Detailed roofs"=>"Podrobné střechy",
+        "Chimneys and roof clutter"=>"Komíny a věci na střechách",
+        "PREPARING ROOFS - ESC TO GO BACK"=>"PŘIPRAVUJÍ SE STŘECHY - ESC ZPĚT",
         // 'Auto ({tier})' with t(cap(tier)).toLowerCase().
         "Auto (ultra)" => "Auto (nejvyšší)",
         "Auto (high)" => "Auto (vysoká)",
@@ -753,6 +784,9 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "PREPARING GROUND - ESC TO GO BACK"=>"Příprava terénu - ESC pro návrat",
         "SOURCE TIER SPACING - ALWAYS 8 M"=>"Rozestup na rovině - vždy 8 m",
         "Ground spacing"=>"Rozestup bodů terénu",
+        "Coarse (4 m)"=>"Hrubá (4 m)",
+        "Normal (2 m)"=>"Běžná (2 m)",
+        "Fine (1 m, demanding)"=>"Jemná (1 m, náročné)",
         "Flat ground spacing"=>"Rozestup na rovině",
         "Grime, leaves and weathering"=>"Špína, listí a zvětrání",
         "Hedges and grass up close"=>"Živé ploty a tráva zblízka",

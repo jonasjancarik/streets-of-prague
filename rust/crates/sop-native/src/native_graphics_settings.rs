@@ -24,7 +24,7 @@ use sop_render::source_scene::ReadySourceTarget;
 pub const INPUT_CPU_BYTES: usize = std::mem::size_of::<Option<GroundEdit>>() +
     2 * std::mem::size_of::<sop_world::ground_quality::Controls>() + 2 * std::mem::size_of::<Effective>() + std::mem::size_of::<Option<&'static str>>();
 #[derive(Clone,Copy,Debug)]
-struct GroundEdit { inputs:Effective, previous:Option<sop_world::ground_quality::Spacing>, fine:u8, epoch:u32, rollback:bool, cancel:bool }
+struct GroundEdit { roof:Option<sop_app::persistence::graphics::RoofEdit>, previous_clutter:bool, inputs:Effective, previous:Option<sop_world::ground_quality::Spacing>, fine:u8, epoch:u32, rollback:bool, cancel:bool }
 #[derive(Debug)]
 pub struct State {
     pending_ground:Option<GroundEdit>,
@@ -119,6 +119,33 @@ fn source_reflections(r: sop_render::source_mirror::Reflections) -> Reflections 
 }
 
 impl App {
+    pub(super) fn roof_edit_available(&self)->bool{
+        self.material_edit_available()&&self.graphics_settings.pending_ground.is_none()
+            &&self.streaming.as_ref().is_some_and(|s|s.roof_clutter_ready())
+            &&self.gpu.as_ref().is_some_and(|g|g.renderer.native_landmarks_ready()||self.streaming.as_ref().is_some_and(|s|s.cache.residents().filter(|r|r.required()).all(|r|r.payload.as_ref().is_some_and(|p|p.world.landmarks.replacements.is_empty()))))
+    }
+    fn graphics_roof(&mut self,change:sop_app::persistence::graphics::RoofEdit)->Option<Persistence>{
+        use sop_app::persistence::graphics::RoofEdit;
+        let row=match change{RoofEdit::Detail(_)=>Row::RoofDetail,RoofEdit::Clutter(_)=>Row::RoofClutter};
+        let request=(||->Result<Effective>{
+            anyhow::ensure!(self.roof_edit_available(),"actual Source roof owners are busy or unavailable");
+            let next=self.audio_preferences.graphics().with_roof(change).effective().map_err(anyhow::Error::msg)?;
+            let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;
+            match change{RoofEdit::Detail(_)=>compared.roofs=old.roofs,RoofEdit::Clutter(_)=>compared.clutter=old.clutter}
+            anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current roofs kept");Ok(next)
+        })();
+        match request{
+            Ok(inputs)=>match change{
+                RoofEdit::Detail(_)=>{let receipt=self.audio_preferences.set_roof(change);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
+                RoofEdit::Clutter(on)=>{
+                    let stream=self.streaming.as_mut().expect("validated streaming roof owner");
+                    let pending=GroundEdit{roof:Some(change),previous_clutter:stream.roof_clutter_target(),inputs,previous:stream.ground_spacing_target(),fine:0,epoch:self.scene_epoch,rollback:false,cancel:false};
+                    stream.set_roof_clutter(on);self.graphics_settings.pending_ground=Some(pending);self.graphics_settings.refused=None;self.graphics_settings.last_error=None;None
+                }
+            },
+            Err(error)=>{self.graphics_settings.refuse(row,&error);None}
+        }
+    }
     pub(super) fn lamp_shadow_level(&self) -> u8 {
         self.options
             .lamp_shadows
@@ -170,6 +197,7 @@ impl App {
                     ao: Some(level),
                 },
             ),
+            Edit::Roof(change)=>self.graphics_roof(change),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
             Edit::StreetDetail(on)=>self.graphics_street_detail(on),
             Edit::CloseRelief(on)=>self.graphics_close_relief(on),
@@ -242,13 +270,13 @@ impl App {
     fn graphics_ground_fine(&mut self,fine:u8)->Option<Persistence>{
         if self.graphics_settings.pending_ground.is_some(){return None;}
         let request=(||->Result<GroundEdit>{
-            anyhow::ensure!(matches!(fine,2|4)&&self.material_edit_available()&&self.game.paused&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading,"actual ground replacement owner is busy or unavailable");
+            anyhow::ensure!(sop_app::persistence::graphics::GROUND_FINE_CHIPS.contains(&fine)&&self.material_edit_available()&&self.game.paused&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading,"actual ground replacement owner is busy or unavailable");
             let stream=self.streaming.as_ref().context("actual streaming ground owner unavailable")?;
             let next=self.audio_preferences.graphics().with_ground_fine(fine).effective().map_err(anyhow::Error::msg)?;
             let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.ground_fine=old.ground_fine;
             anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current ground kept");
             let spacing=sop_app::ground_controls::from_effective(&next)?.spacing();spacing.validate()?;
-            Ok(GroundEdit{inputs:next,previous:stream.ground_spacing_target(),fine,epoch:self.scene_epoch,rollback:false,cancel:false})
+            Ok(GroundEdit{roof:None,previous_clutter:stream.roof_clutter_target(),inputs:next,previous:stream.ground_spacing_target(),fine,epoch:self.scene_epoch,rollback:false,cancel:false})
         })();
         match request{Ok(p)=>{let target=sop_app::ground_controls::from_effective(&p.inputs).expect("validated ground request").spacing();
             if let Err(e)=self.streaming.as_mut().unwrap().set_ground_spacing(Some(target)){self.graphics_settings.refuse(Row::GroundFine,&e);return None;}
@@ -260,16 +288,17 @@ impl App {
     pub(super) fn poll_ground_spacing(&mut self){
         let Some(mut pending)=self.graphics_settings.pending_ground.take()else{return;};
         if pending.epoch!=self.scene_epoch{return;} // Actual scene reset, not GPU loss.
-        pending.cancel|=!self.settings_panel.is_open()||self.settings_panel.page()!=sop_app::settings::Page::Materials;
+        pending.cancel|=!self.settings_panel.is_open()||self.settings_panel.page()!=if pending.roof.is_some(){sop_app::settings::Page::Roofs}else{sop_app::settings::Page::Materials};
         let Some(stream)=self.streaming.as_mut()else{self.graphics_settings.pending_ground=Some(pending);return;};
+        let row=if pending.roof.is_some(){Row::RoofClutter}else{Row::GroundFine};
         if !pending.rollback && (pending.cancel||stream.ground_spacing_failed().is_some()){
-            if let Some(error)=stream.ground_spacing_failed(){self.graphics_settings.refuse(Row::GroundFine,&anyhow::anyhow!("{error}"));}
-            if let Err(error)=stream.set_ground_spacing(pending.previous){self.graphics_settings.refuse(Row::GroundFine,&error);}
+            if let Some(error)=stream.ground_spacing_failed(){self.graphics_settings.refuse(row,&anyhow::anyhow!("{error}"));}
+            if pending.roof.is_some(){stream.set_roof_clutter(pending.previous_clutter);}else if let Err(error)=stream.set_ground_spacing(pending.previous){self.graphics_settings.refuse(row,&error);}
             pending.rollback=true;
         }
-        if !stream.ground_spacing_ready(){self.graphics_settings.pending_ground=Some(pending);return;}
+        if !stream.ground_spacing_ready()||(pending.roof.is_some()&&!if pending.rollback{stream.roof_clutter_current()}else{stream.roof_clutter_ready()}){self.graphics_settings.pending_ground=Some(pending);return;}
         if pending.rollback{return;} // Real required pages converged to prior descriptor; no write.
-        let receipt=self.audio_preferences.set_ground_fine(pending.fine);
+        let receipt=if let Some(change)=pending.roof{self.audio_preferences.set_roof(change)}else{self.audio_preferences.set_ground_fine(pending.fine)};
         self.settings_receipt=Some(receipt);self.graphics_settings.read_inputs(Ok(pending.inputs));self.graphics_settings.accepted();
     }
     /// New actual Source scene/stream owners recover the saved Custom ground
@@ -277,7 +306,7 @@ impl App {
     pub(super) fn sync_stored_ground_spacing(&mut self){
         if self.graphics_settings.pending_ground.is_some()||self.graphics_settings.input_error.is_some(){return;}
         let target=(self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Custom).then_some(self.graphics_settings.ground.spacing());
-        if let Some(stream)=&mut self.streaming && let Err(error)=stream.sync_ground_spacing(target){self.graphics_settings.refuse(Row::GroundFine,&error);}
+        if let Some(stream)=&mut self.streaming {stream.sync_roof_clutter(self.graphics_settings.inputs.clutter);if let Err(error)=stream.sync_ground_spacing(target){self.graphics_settings.refuse(Row::GroundFine,&error);}}
     }
     fn look_consumers_ready(&self)->bool{
         self.options.stream&&self.options.source_atmosphere
@@ -428,7 +457,7 @@ impl App {
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some(),
             look_ready:self.look_edit_available(),
-            materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:if c.ground_fine==2.{2}else if c.ground_fine==4.{4}else{0},ground_flat:if c.ground_flat==8.{8}else{0}}},
+            materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:sop_app::persistence::graphics::ground_fine_chip(c.ground_fine).unwrap_or(0),ground_flat:if c.ground_flat==8.{8}else{0},roofs:self.graphics_settings.inputs.roofs,clutter:self.graphics_settings.inputs.clutter}},
             shadows: {
                 let q=renderer.map_or_else(||self.effective_shadow_quality(),|r|r.shadow_quality());
                 sop_app::settings::Shadows{sun_size:q.sun_size,edges:if q.soft&&q.sun_blur==2.{2}else if !q.soft&&q.sun_blur==1.{0}else if !q.soft&&q.sun_blur==2.{1}else{3},every_frame:q.sun_every_frame,lamp_size:q.lamp_size,lamp_level:q.lamp_level,lamp_fixed:self.options.lamp_shadows.is_some()}
@@ -469,7 +498,7 @@ impl App {
             },
             "source_inputs": s.inputs,
             "source_input_error": s.input_error,
-            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":self.look_edit_available(),"global_look_consumers_ready":self.look_consumers_ready(),"car_shade":self.car_shade_status()},
+            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"roof_detail":s.inputs.roofs,"roof_clutter":s.inputs.clutter,"roof_quality_ready":self.roof_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":self.look_edit_available(),"global_look_consumers_ready":self.look_consumers_ready(),"car_shade":self.car_shade_status()},
             "shadow_request":s.shadows(),
             "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),
             "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),

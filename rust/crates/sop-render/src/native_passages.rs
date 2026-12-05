@@ -7,7 +7,7 @@ pub fn shader()->Result<String>{
     let mut source=full[..full.find("@fragment").context("passage Source World vertex seam")?].to_owned();
     let at=source.find("struct Output").context("passage Source output")?;
     let end=at+source[at..].find("};").context("passage Source output end")?;
-    source.insert_str(end,"@location(4) passage_uv:vec2<f32>,");
+    source.insert_str(end,"@location(6) passage_uv:vec2<f32>,");
     ensure!(source.matches("@location(2) color: vec3<f32>)").count()==1&&source.matches("out.view_depth=out.clip.w;return out;").count()==1,"passage Source vertex contract");
     source=source.replace("@location(2) color: vec3<f32>)","@location(2) color: vec3<f32>,@location(3) passage_uv:vec2<f32>)").replace("out.view_depth=out.clip.w;return out;","out.passage_uv=passage_uv;out.view_depth=out.clip.w;return out;");
     source.push_str(include_str!("../../../shaders/native_passages.wgsl"));Ok(source)
@@ -20,6 +20,7 @@ impl Ready{
 impl crate::Renderer{
     pub async fn prepare_native_passages(&mut self,source:&assets::Prepared,samples:u32)->Result<()>{
         use wgpu::util::DeviceExt;
+        crate::source_shaders::require_world_extension(&self.device)?;
         let generation=self.next_source_generation()?;ensure!(self.native_passages.is_none(),"passage kit already prepared");
         let shared=self.shared_atmosphere.as_ref().context("passage actual atmosphere")?;
         let light=self.shared_lighting.as_ref().context("passage shared light")?;shared.check(&self.lighting_owner,light.atmosphere_resources().3)?;

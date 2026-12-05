@@ -1423,7 +1423,7 @@ impl Renderer {
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::Paint {
                             stats.world_paint_draws += 1;
                             stats.world_paint_fallback_draws += 1;
-                        } else if matches!(chunk.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding) {
+                        } else if matches!(chunk.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding|sop_world::facade_route::FacadeFamily::RoofSurface) {
                             stats.world_shell_draws+=1;stats.world_shell_fallback_draws+=1;
                         } else {
                             stats.world_atlas_draws += 1;

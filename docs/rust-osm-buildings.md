@@ -23,3 +23,13 @@ The existing World filter `actual_ujezd_osm_no_ipr_shell_roofs_and_single_physic
 ## Return checks
 
 Merged against Root9035480a (complete Look, relief and four existing capture owners). Coherent direct metadata passed Core, World, App, Render and shared Physics; Native feature/default strict and complete World/Render test declarations passed. The original Source CPU producer and generated rule check passed. Metadata scratch is131,443,244 bytes including arguments/logs, below150MiB. No game/device/Cargo/Main link ran in this lane. Full new World execution and Naga/ordinary captures remain Root combined-batch checks. The only Root compatibility corrections included are routing Edit::Look to its existing graphics owner and collapsing the equivalent under-car preparation condition for strict Clippy.
+
+R85 actual-data test correction: `way/381228759` at `[170,-516]` has local
+Source lattice height `12.138879334m`, but its lowest footprint corner
+`[177.36,-526.91]` is `7.282173450m`. `tiles.ts` places the whole extrusion on
+that minimum; `roofLookup` gives the flat roof `10.976239204m` above it
+(`18.258413315m` after the final Float32 placement). The old test's arbitrary
+local-ground +8m inequality was invalid. The same existing actual-data test
+now checks the real minimum-base/Float32-height rule, alongside complete roof
+readiness, genuine empty space, blocked footprint and unchanged physical
+capture. No roof, terrain, material, collision or Source input changed.

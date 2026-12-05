@@ -82,7 +82,9 @@ pub fn shader() -> Result<String> {
     let mut s = all[..at].to_owned();
     let start = s.find("struct Output").context("land World output")?;
     let end = start + s[start..].find("};").context("land output end")?;
-    s.insert_str(end, "@location(4) lay:f32,");
+    // Shared World reserves4/5 for the genuine far-car wear attributes.
+    // Land laying is its own scalar; keep all existing field meanings intact.
+    s.insert_str(end, "@location(6) lay:f32,");
     s.push_str(&include_str!("../../../shaders/native_land_use.wgsl").replace("if(id==4u||id==9u)","if((id==4u||id==9u)&&asphalt_frame.control.z>.5)"));
     Ok(s)
 }
@@ -204,6 +206,7 @@ impl crate::Renderer {
     }
     pub async fn prepare_land_use(&mut self, samples: u32) -> Result<()> {
         ensure!(self.land_use.is_none(), "land bank already prepared");
+        ensure!(self.device.limits().max_inter_stage_shader_variables>=7,"land actual World/fog/wear/lay varying layout");
         self.ensure_ground_mirror().await?;
         let shared = self
             .shared_atmosphere

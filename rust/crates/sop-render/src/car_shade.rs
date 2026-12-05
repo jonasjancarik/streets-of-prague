@@ -33,6 +33,12 @@ impl Ready{
  fn check(&self,r:&Renderer)->Result<()>{ensure!(Arc::ptr_eq(&self.owner,&r.lighting_owner)&&r.shared_atmosphere.as_ref().is_some_and(|s|Arc::ptr_eq(&self.shared,&s.token))&&r.source_scene.as_ref().is_some_and(|s|s.sample_count()==self.samples),"Source under-car device/atmosphere owner");r.device_loss.check_owner(&self.owner)}
  pub(crate) fn draw<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,d:&mut DrawStats){let p=self.picture.lock().unwrap();let count=p.current.len()as u32;if p.map.strong_count()==0||count==0{return;}let slot=p.slot;drop(p);pass.set_pipeline(&self.pipeline);pass.set_bind_group(1,&self.bind,&[]);pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_vertex_buffer(1,self.poses[slot].slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint16);pass.draw_indexed(0..30,0,0..count);d.car_shade_draws+=1;d.car_shade_instances+=u64::from(count);d.triangles+=u64::from(count)*10;}
 }
+/// Renderer status remains typed; hosts choose their own serialization format.
+#[derive(Clone,Copy,Debug,serde::Serialize)]
+pub struct Status{
+ pub ready:bool,pub rows:usize,pub pending:bool,pub epoch:u32,pub sequence:u64,
+ pub gpu_allowance:usize,pub cpu_allowance:usize,
+}
 impl Renderer{
  /// Caller holds the exact same-Cache GPU region and CPU allowance BEFORE this allocates.
  pub async fn prepare_car_shade(&mut self)->Result<()>{
@@ -58,5 +64,5 @@ impl Renderer{
  pub fn rebind_car_shade(&self,map:&Arc<sop_world::MapIndex>,old:u32,next:u32)->Result<()>{self.can_rebind_car_shade(map,old,next)?;if let Some(b)=&self.car_shade{let mut p=b.picture.lock().unwrap();if !p.current.is_empty(){p.epoch=next;}}Ok(())}
  pub fn clear_car_shade(&self){if let Some(b)=&self.car_shade{let mut p=b.picture.lock().unwrap();p.current.clear();p.next.clear();p.map=Weak::new();p.sequence=0;p.dirty=false;}}
  pub(crate) fn flush_car_shade(&self,dig:[f32;4])->Result<(u64,u64)>{let Some(b)=&self.car_shade else{return Ok((0,0));};b.check(self)?;ensure!(dig.iter().all(|v|v.is_finite())&&dig[2]>=0.,"Source under-car DIG");let mut p=b.picture.lock().unwrap();if p.map.strong_count()==0||p.current.is_empty(){return Ok((0,0));}let mut bytes=16;let mut calls=1;if p.dirty{p.slot^=1;self.queue.write_buffer(&b.poses[p.slot],0,bytemuck::cast_slice(&p.current));bytes+=(p.current.len()*size_of::<Instance>())as u64;calls+=1;p.dirty=false;}self.queue.write_buffer(&b.uniform,0,bytemuck::cast_slice(&dig));Ok((bytes,calls))}
- pub fn car_shade_status(&self)->Option<serde_json::Value>{let b=self.car_shade.as_ref()?;let p=b.picture.lock().unwrap();Some(serde_json::json!({"ready":b.check(self).is_ok(),"rows":p.current.len(),"pending":p.dirty,"epoch":p.epoch,"sequence":p.sequence,"gpu_allowance":GPU_BYTES,"cpu_allowance":CPU_BYTES}))}
+ pub fn car_shade_status(&self)->Option<Status>{let b=self.car_shade.as_ref()?;let p=b.picture.lock().unwrap();Some(Status{ready:b.check(self).is_ok(),rows:p.current.len(),pending:p.dirty,epoch:p.epoch,sequence:p.sequence,gpu_allowance:GPU_BYTES,cpu_allowance:CPU_BYTES})}
 }

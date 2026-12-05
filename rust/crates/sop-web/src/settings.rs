@@ -34,6 +34,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
+        roof_quality:false,
         first_person: true,
         motion_blur: false,
         minimap,
@@ -281,7 +282,7 @@ impl<S: Storage> Settings<S> {
         ])
     }
     /// Settings > Game rows for the current Core Weather choice. `drawn`: the
-    /// host draws falling rain/snow (the browser does not yet).
+    /// host has the genuine admitted falling rain/snow bank.
     pub fn game_items(&self, choice: weather::Choice, drawn: bool) -> serde_json::Value {
         weather::items(choice, drawn, self.prefs.lang)
     }
@@ -381,7 +382,7 @@ impl<S: Storage> Settings<S> {
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
                 Edit::MotionBlur(_) | Edit::Glow(_) | Edit::Ambient(_)
-                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_),
+                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),

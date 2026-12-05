@@ -1,4 +1,5 @@
 //! Bounded Stage 2 CPU world: immutable terrain, source polygons and a 0.5m collision raster.
+pub mod roof_projection;
 use crate::{HeightGrid, MapIndex, Mesh, TileMetadata};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -74,6 +75,7 @@ pub struct TileSurfaces {
     pub original_ipr_digest:Option<[u8;32]>,
     pub source_shelters_expected:bool,
     pub ground_spacing:Option<crate::ground_quality::Spacing>,
+    pub roof_clutter:Option<bool>,
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
     pub markings_requested:bool,
     pub landmarks:crate::landmarks::Outcome,
@@ -97,6 +99,7 @@ pub struct World {
     source_metadata_digest:[u8;32],
     source_ipr_digest:Option<[u8;32]>,
     pub render_spacing:Option<crate::ground_quality::Spacing>,
+    pub render_roof_clutter:bool,
     pub sheds:crate::sheds::Stats,
     pub utility:crate::utility_covers::Stats,
     pub sports:crate::sports_ground::Stats,
@@ -428,6 +431,7 @@ impl World {
             source_metadata_digest:surfaces.source_metadata_digest,
             source_ipr_digest:surfaces.ipr_source.as_ref().map(|b|crate::asset_hash::sha256(b)).or(surfaces.original_ipr_digest),
             render_spacing:surfaces.ground_spacing.map(crate::ground_quality::Spacing::validate).transpose()?,
+            render_roof_clutter:surfaces.roof_clutter.unwrap_or(true),
             sheds:Default::default(),
             utility:Default::default(),
             sports:Default::default(),
