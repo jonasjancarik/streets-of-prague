@@ -66,6 +66,26 @@ fn actual_source_shrub_and_conifer_rules_keep_counted_grid_and_retained_pose() {
             }
             let mut floor=Floor{worlds};let mut build=crate::street_vegetation::litter::Builder::new(list,service).unwrap();while !build.step(&mut floor,24).unwrap(){}let leaves=build.finish().unwrap().leaves();
             eprintln!("actual service approach accepted litter={leaves}");assert!(leaves>0,"actual Source floor/open/curvature must admit genuine service-road leaves");
+            if ordinal==96{
+                // Recorded R71 service-litter-eye.png. Same Source pair/profile,
+                // read-only geometry ownership; no pixel/material conclusion
+                // without the actual prepared chunk hit. Paint is requested.
+                let painted=|id|ready(TileBytes::fetch(&files,&index,id)).unwrap().with_standing_request(Request::Requested).with_land_use_request(crate::land_use::Request::Requested).build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();
+                let north=painted(TileId(2,1));let south=painted(TileId(2,0));
+                let eye=glam::DVec3::new(-48.652680597621554,14.008613081692035,307.46671791689977);
+                let target=glam::DVec3::new(-48.56643017200843,13.609873833890408,308.3797173015349);
+                let forward=(target-eye).normalize();let right=forward.cross(glam::DVec3::Y).normalize();let up=right.cross(forward);let tangent=(55f64.to_radians()/2.).tan();
+                for (name,pixel)in [("gray",[300.,480.]),("white",[700.,484.]),("join",[415.,484.])]{
+                    let x=((pixel[0]+0.5)/960.*2.-1.)*1.5*tangent;let y=(1.-(pixel[1]+0.5)/640.*2.)*tangent;let ray=(forward+right*x+up*y).normalize();let mut hits=Vec::new();
+                    for(tile,page)in [(TileId(2,1),&north),(TileId(2,0),&south)]{for chunk in page.chunks.iter(){for ids in chunk.indices.as_chunks::<3>().0{
+                        let v=ids.map(|i|chunk.vertices[i as usize]);let p=v.map(|v|glam::DVec3::from_array(v.position.map(f64::from)));let a=p[1]-p[0];let b=p[2]-p[0];let h=ray.cross(b);let det=a.dot(h);if det.abs()<1e-10||(!chunk.double_sided&&det<=0.){continue;}
+                        let q=eye-p[0];let u=q.dot(h)/det;if !(0.0..=1.0).contains(&u){continue;}let k=q.cross(a);let w=ray.dot(k)/det;if w<0.||u+w>1.{continue;}let distance=b.dot(k)/det;if !(0.2..20.).contains(&distance){continue;}
+                        hits.push((distance,tile,chunk.material,chunk.role,v[0].normal,v[0].color,(eye+ray*distance).to_array()));
+                    }}}
+                    hits.sort_by(|a,b|a.0.total_cmp(&b.0));hits.truncate(4);eprintln!("recorded service kerb owner {name} pixel={pixel:?} hits={hits:?}");assert!(!hits.is_empty(),"actual recorded ground ray lacks prepared Source geometry");
+                }
+            }
+
         }
         assert_eq!(standing.source_kind(ordinal), Some(kind));
         let original = standing.instances.matrices[ordinal];
