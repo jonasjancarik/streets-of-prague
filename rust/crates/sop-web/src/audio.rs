@@ -3,8 +3,10 @@
 //! footfalls/landings are shared Source recipes the page plays as recorded
 //! one-shots; engine/drivetrain/tyres, crashes and the weather (rain, snow
 //! wind, thunder), the passing traffic (`traffic_audio`, the actual Traffic
-//! agents) and the traffic horns and bicycle bells (`foreground_audio::horns`,
-//! once per accepted step) are the shared native Source graphs (`foreground_audio`)
+//! agents), the traffic horns and bicycle bells (`foreground_audio::horns`,
+//! once per accepted step) and the player's own held horn/bicycle bell
+//! (`foreground_audio::player_horn`, on input edges) are the shared native
+//! Source graphs (`foreground_audio`)
 //! rendered here into bounded PCM blocks; the city ambience is the shared
 //! Source rules and inputs (`world_audio`) whose recorded loops the page
 //! plays. All events carry one epoch/sequence stamp; status reads never
@@ -107,7 +109,8 @@ struct Paid {
 }
 impl Paid {
     /// The whole permanent audio invoice: the shared synth (engine, crash,
-    /// weather, passing traffic and toot graphs, all ten block channels) plus
+    /// weather, passing traffic, toot and player horn graphs, all ten block
+    /// channels) plus
     /// the fixed `around` scratch of the Source tyre (20 m) and ambience
     /// (150 m) queries, the passing traffic input scratch (one entry per
     /// possible agent) and the honk origin index (one row per possible origin).
@@ -164,6 +167,8 @@ pub struct Audio {
     traffic: crate::traffic_audio::State,
     /// Source traffic horns/bells adapter (accepted steps; counters only).
     horns: fg::horns::State,
+    /// The player's own horn/bell input (Source honk; counters only).
+    player_horn: fg::player_horn::State,
     /// The page's output readiness (sop_app::sound_settings::Output).
     output: sop_app::sound_settings::Output,
 }
@@ -197,6 +202,7 @@ impl Default for Audio {
             weather_error: None,
             traffic: crate::traffic_audio::State::default(),
             horns: fg::horns::State::default(),
+            player_horn: fg::player_horn::State::default(),
             output: sop_app::sound_settings::Output::AwaitingGesture,
         }
     }
@@ -349,6 +355,9 @@ impl Audio {
         self.shelter_error = None;
         self.passage.reset();
         self.tyre = TyreLatch::default();
+        // Native Events::reset: the horn is no longer held; the synth epoch
+        // retires the player's Horn graph.
+        self.player_horn.reset();
         if let Some(p) = self.synth.as_mut() {
             p.synth.begin_epoch(self.epoch);
         }
@@ -637,6 +646,23 @@ impl Audio {
             .consume(step, events, origins, cycles, ear, device, || random.draw());
         self.horns.outcome()
     }
+    /// Source `honk(on)` for the player's own horn or bicycle bell: one
+    /// press or release edge of Q, controller Y or the touch Horn (and the
+    /// host's releases on pause, focus loss and suspend), with the actual
+    /// controlled body's kind. No random draw; nothing before the synth.
+    pub fn horn(&mut self, on: bool, game: &Game) -> Option<fg::horns::HornSubmit> {
+        let synth = self.synth.as_mut().map(|p| &mut *p.synth);
+        self.player_horn.input(on, game, synth)
+    }
+    /// Source per-frame horn rule: held after leaving the vehicle stops.
+    pub fn horn_frame(&mut self, game: &Game) {
+        let synth = self.synth.as_mut().map(|p| &mut *p.synth);
+        self.player_horn.frame(game, synth);
+    }
+    /// The player's horn voice exists (prepaid synth) and its input is wired.
+    pub fn player_horn_ready(&self) -> bool {
+        self.synth.is_some()
+    }
     pub fn ambience_targets(&self, out: &mut [f64; world::TARGET_WORDS]) {
         self.world.write_targets(out);
     }
@@ -755,6 +781,7 @@ impl Audio {
             "world":self.world.status(),
             "traffic":self.traffic.status(self.synth.as_ref().map(Paid::traffic_bytes)),
             "horns":self.horns.status(self.synth.as_ref().map(|p|p.honk_index.bytes())),
+            "player_horn":self.player_horn.status(self.player_horn_ready()),
             "ledger":{"synth":self.synth.as_ref().map(|p|p.charge.bytes()),"density":self.world.density_bytes(),
                 "total":self.synth.as_ref().map_or(0,|p|p.charge.bytes())+self.world.density_bytes()},
             "output":format!("{:?}",self.output),
@@ -762,7 +789,7 @@ impl Audio {
             "tyre":{"surface":self.tyre.last().and_then(Result::ok),"error":self.tyre.last().and_then(Result::err).map(|e|format!("{e:?}")),
                 "refresh_in":self.tyre.refresh_in(),"revision":self.tyre.revision(),"queries":self.tyre_queries,
                 "tiles":self.synth.as_ref().map(|p|p.tyre_tiles.entries().len()),"source":"tile_street_receipts"},
-            "scope":"shared_source_doors_footfalls_engine_tyres_crashes_weather_city_ambience_passing_traffic_horns_bells"})
+            "scope":"shared_source_doors_footfalls_engine_tyres_crashes_weather_city_ambience_passing_traffic_horns_bells_player_horn"})
     }
 }
 

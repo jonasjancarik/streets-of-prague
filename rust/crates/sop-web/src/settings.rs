@@ -4,10 +4,10 @@
 //! `firstPersonOptions`, a nested page with the shared sop_app::first_person
 //! rows) and, where it draws a minimap, Minimap (Source `minimap`). Every other
 //! row the shared panel lists shows its stored value and an explicit gate: the
-//! browser applies Source glow only with its current prepared HDR target. Driving
-//! motion blur, AO and wet-street
-//! reflections remain gated; their stored values stay opaque. The real Glow
-//! row writes only the existing graphics/graphicsCustom Source keys.
+//! browser applies glow and driving motion with the prepared HDR/depth kit.
+//! Ambient shading stages the genuine shared GTAO kit and replacement target
+//! before committing its existing graphics/graphicsCustom Source keys. Wet-street
+//! reflections remain gated; their stored values stay opaque.
 //! Sound (Source's Sound tab: Sound, Car radio, Noise cancelling, Mixer) is a
 //! sibling page of the main rows, as Source keeps it on its own tab, with the
 //! shared sop_app::sound_settings rows; Car radio stays read-only until a
@@ -51,9 +51,10 @@ pub fn supports(minimap: bool) -> Supports {
 /// producer on Engine, Tyres, City and birds, Rain and wind, and Bangs.
 /// Traffic around you only while the last passing update actually fed it
 /// (`traffic_audio::fed`). Horns and sirens is NOT complete: traffic horns
-/// and bicycle bells may play (`horns::fed`, shown by the row's partial note
-/// and `status().sound.horns`), but there is no siren voice, so the whole
-/// group stays unfed here. Trams have no browser producer.
+/// and bicycle bells may play (`horns::fed`) and so may your own horn or
+/// bell (`player_horn`, while the synth exists), shown by the row's partial
+/// note and `status().sound.horns`, but there is no siren voice, so the
+/// whole group stays unfed here. Trams have no browser producer.
 pub fn sound_supports(traffic: Option<crate::traffic_audio::Outcome>) -> sound::Supports {
     let traffic = crate::traffic_audio::fed(traffic);
     let fed = |b: Bus| match b {
@@ -66,14 +67,25 @@ pub fn sound_supports(traffic: Option<crate::traffic_audio::Outcome>) -> sound::
         fed: sop_app::persistence::preferences::BUSES.map(fed),
     }
 }
-/// The Horns and sirens row note while horns and bells are fed: the Source
-/// group label stays; the note says exactly which part plays.
-fn horns_note(lang: sop_app::persistence::preferences::Lang) -> &'static str {
-    if lang == sop_app::persistence::preferences::Lang::En {
-        "HORNS AND BICYCLE BELLS PLAY HERE - NO SIRENS YET"
-    } else {
-        "Klaksony a zvonky kol tu hrají - sirény zatím ne"
-    }
+/// The Horns and sirens row note while any horn part plays: the Source
+/// group label stays; the note says exactly which parts play (`player` is
+/// your own horn/bell, `traffic` the traffic horns and bells). None while
+/// neither plays (the panel's own "nothing plays" note stays).
+fn horns_note(
+    lang: sop_app::persistence::preferences::Lang,
+    player: bool,
+    traffic: bool,
+) -> Option<&'static str> {
+    let en = lang == sop_app::persistence::preferences::Lang::En;
+    Some(match (player, traffic, en) {
+        (true, true, true) => "YOUR HORN, TRAFFIC HORNS AND BICYCLE BELLS PLAY HERE - NO SIRENS YET",
+        (true, true, false) => "Váš klakson, klaksony provozu a zvonky kol tu hrají - sirény zatím ne",
+        (true, false, true) => "YOUR HORN AND BICYCLE BELL PLAY HERE - NO TRAFFIC HORNS OR SIRENS YET",
+        (true, false, false) => "Váš klakson a zvonek kola tu hrají - klaksony provozu a sirény zatím ne",
+        (false, true, true) => "HORNS AND BICYCLE BELLS PLAY HERE - NO SIRENS YET",
+        (false, true, false) => "Klaksony a zvonky kol tu hrají - sirény zatím ne",
+        (false, false, _) => return None,
+    })
 }
 
 /// What a Settings input changed for the host to apply.
@@ -125,6 +137,7 @@ pub struct Settings<S> {
     /// Cached only from the actual current renderer+target, never a stored claim.
     glow_ready: bool,
     motion_ready:bool,blur_asked_off:bool,
+    ambient_ready:bool,ambient_asked:Option<u8>,ambient_pending:Option<u8>,ambient_refused:bool,
     post_asked:Option<bool>,
     last: Option<PersistenceOutcome>,
     /// The last passing-traffic update the host ran (None before the first):
@@ -133,6 +146,9 @@ pub struct Settings<S> {
     /// The last accepted-step horn consumption (None before the first): with
     /// `traffic`, whether horns and bells play (never sirens).
     horns: Option<crate::foreground_audio::horns::Outcome>,
+    /// The player's own horn/bell voice exists and its input is wired
+    /// (`Audio::player_horn_ready`, set by the host each render frame).
+    player_horn: bool,
 }
 
 pub fn key(name: &str) -> Option<Key> {
@@ -187,17 +203,25 @@ impl<S: Storage> Settings<S> {
             sound,
             game: false,
             reduced_motion: None,
-            glow_ready:false,post_asked:None,motion_ready:false,blur_asked_off:false,
+            glow_ready:false,post_asked:None,motion_ready:false,blur_asked_off:false,ambient_ready:false,ambient_asked:None,ambient_pending:None,ambient_refused:false,
             last: None,
             traffic: None,
             horns: None,
+            player_horn: false,
         }
     }
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
     pub fn set_motion_ready(&mut self,ready:bool,asked_off:bool){self.motion_ready=ready;self.blur_asked_off=asked_off;}
     pub fn motion_blur(&self)->bool{self.prefs.motion_blur&&!self.blur_asked_off}
+    pub fn set_ambient_ready(&mut self,ready:bool,asked:Option<u8>){self.ambient_ready=ready;self.ambient_asked=asked;}
+    pub fn ambient(&self)->u8{self.ambient_asked.unwrap_or(self.prefs.graphics.drawn().ao)}
+    pub fn pending_ambient(&self)->Option<u8>{self.ambient_pending}
+    pub fn finish_ambient(&mut self,level:u8,accepted:bool){
+        if self.ambient_pending!=Some(level){return;}self.ambient_pending=None;self.ambient_refused = !accepted;
+        if accepted{self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:None,ao:Some(level)}));}
+    }
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
-    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s}
+    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none();s}
     /// The host's passing-traffic outcome of this render frame. Display
     /// support only: never stored, never an edit.
     pub fn set_traffic(&mut self, outcome: crate::traffic_audio::Outcome) {
@@ -209,6 +233,10 @@ impl<S: Storage> Settings<S> {
     }
     fn horns_fed(&self) -> bool {
         crate::foreground_audio::horns::fed(self.horns, self.traffic)
+    }
+    /// The host's player-horn readiness this render frame. Display only.
+    pub fn set_player_horn(&mut self, ready: bool) {
+        self.player_horn = ready;
     }
     /// Same shared start rule as native: only a stored choice replaces TPV.
     pub fn startup_view(&self) -> Option<View> {
@@ -431,10 +459,15 @@ impl<S: Storage> Settings<S> {
                 Applied::default()
             }
             Action::Edit(Edit::MotionBlur(on))=>{if self.motion_ready{self.edit(PreferenceEdit::MotionBlur(on));}Applied::default()}
+            Action::Edit(Edit::Ambient(level))=>{
+                self.ambient_refused=false;
+                if self.ambient_ready||level==0{self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:None,ao:Some(level)}));}
+                else{self.ambient_pending=Some(level);}
+                Applied::default()
+            }
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::Ambient(_)
-                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -462,14 +495,15 @@ impl<S: Storage> Settings<S> {
     /// Other unsupported effects remain explicit in Supports.
     fn graphics(&self) -> Graphics {
         let g = &self.prefs.graphics;
-        let drawn = g.drawn();
+
         Graphics {
             choice: g.choice,
             auto_tier: AUTO_TIER,
             glow: self.glow(),
             glow_fixed:self.post_asked.is_some(),
-            post_ready:self.glow_ready,post_on:self.glow(),
-            ambient: drawn.ao,
+            post_ready:self.glow_ready,post_on:self.glow()||self.ambient()>0,
+            ambient: self.ambient(),ambient_ready:self.ambient_ready,ambient_fixed:self.ambient_asked.is_some(),
+            refused:self.ambient_refused.then_some(Row::Ambient),
             reflections: g.reflections,
             water: g.water(),
             ..Graphics::default()
@@ -486,12 +520,15 @@ impl<S: Storage> Settings<S> {
     ) -> serde_json::Value {
         if self.sound.is_open() {
             let mut items = self.sound.items(self.sound_snapshot(output));
-            // Horns and sirens stays unfed as a group (no sirens); while horns
-            // and bells play, its note says so instead of "nothing plays".
-            if self.horns_fed() {
+            // Horns and sirens stays unfed as a group (no sirens); while your
+            // horn or traffic horns and bells play, its note says which
+            // instead of "nothing plays".
+            if let Some(note) =
+                horns_note(self.prefs.lang, self.player_horn, self.horns_fed())
+            {
                 for row in &mut items.rows {
                     if row.row == sound::Row::Mix(Bus::Horns) {
-                        row.note = Some(horns_note(self.prefs.lang));
+                        row.note = Some(note);
                     }
                 }
             }
@@ -507,6 +544,7 @@ impl<S: Storage> Settings<S> {
         let mut items = self
             .panel
             .items(self.snapshot(view, view_available, minimap));
+        if self.ambient_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI STÍNOVÁNÍ"}else{"PREPARING SHADING"};}
         // The native "F11" shortcut is not a browser key: the row opens its page.
         for row in &mut items.rows {
             if row.row == Row::FirstPerson {
@@ -527,7 +565,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Materials => "Materials",
                 sop_app::settings::Page::Roofs => "Roofs",
             } },
-            "graphics": self.graphics(),
+            "graphics": self.graphics(),"ambient_pending":self.ambient_pending,
             "lang": self.prefs.lang.as_str(),
             "stored_view": self.prefs.view.as_str(),
             "first_person": {
@@ -556,11 +594,13 @@ impl<S: Storage> Settings<S> {
                     "muted": !self.prefs.audio.on || self.prefs.audio.volume(Bus::Traffic) == 0.,
                 },
                 // Horns and sirens: `partial` while traffic horns and bicycle
-                // bells are fed (sirens still required), else `unavailable`.
-                // The group's `supports.fed` entry stays false either way.
+                // bells are fed or your own horn/bell is installed (sirens
+                // still required), else `unavailable`. The group's
+                // `supports.fed` entry stays false either way.
                 "horns": {
-                    "producer": if self.horns_fed() { "partial" } else { "unavailable" },
+                    "producer": if self.horns_fed() || self.player_horn { "partial" } else { "unavailable" },
                     "horns_and_bells": if self.horns_fed() { "installed" } else { "unavailable" },
+                    "player_horn": if self.player_horn { "installed" } else { "unavailable" },
                     "sirens": "required",
                     "last": self.horns.map_or_else(|| "NotConsumed".to_owned(), |o| format!("{o:?}")),
                     "muted": !self.prefs.audio.on || self.prefs.audio.volume(Bus::Horns) == 0.,

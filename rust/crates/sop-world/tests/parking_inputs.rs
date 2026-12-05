@@ -279,7 +279,7 @@ fn actual_cold_job_accounts_receipt_and_cache_retirement_drops_it() {
     let lifetime = receipt.lifetime();
     let mut cache = Cache::new(Budget::default()).unwrap();
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: TileId(0, 0),
             priority: 0,
             required: true,
@@ -318,7 +318,7 @@ fn accepted_recipe_witness_does_not_keep_retired_world_or_retarget_replacement()
     let (index, source) = tiny(minimal());
     let prepared = page(&index, &source);
     let mut cache = Cache::new(Budget::default()).unwrap();
-    let demand = Demand { tile: TileId(0, 0), priority: 0, required: true };
+    let demand = Demand { cpu_required: false, gpu_requested: true, tile: TileId(0, 0), priority: 0, required: true };
     cache.reconcile([demand]).unwrap();
     let ticket = cache.requests()[0];
     let bytes = prepared.cpu_budget_bytes;

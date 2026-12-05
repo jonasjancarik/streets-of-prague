@@ -380,6 +380,9 @@ mod tests {
             ("ShelterChips",crate::shelter_chips::shader(true)),
             ("ShelterChipsBase",crate::shelter_chips::shader(false)),
             ("LightFx",Ok(crate::light_fx::shader())),
+            ("PostAmbientHigh",crate::source_post::module_source(crate::source_post::Module::HighAmbient,1,crate::grade::WGSL)),
+            ("PostAmbientOutput",crate::source_post::module_source(crate::source_post::Module::OutputAmbient,1,crate::grade::WGSL)),
+            ("PostGtao",crate::source_post::module_source(crate::source_post::Module::Gtao,1,crate::grade::WGSL)),
             ("PostGlowHigh",crate::source_post::module_source(crate::source_post::Module::HighGlow,1,crate::grade::WGSL)),
             ("PostGlowOutput",crate::source_post::module_source(crate::source_post::Module::OutputGlow,1,crate::grade::WGSL)),
         ] {

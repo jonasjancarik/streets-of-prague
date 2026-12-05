@@ -7,7 +7,7 @@ use sop_world::{
 use std::{path::PathBuf, sync::Arc};
 
 fn demand(i: u32, required: bool) -> Demand {
-    Demand {
+    Demand { cpu_required: false, gpu_requested: true,
         tile: TileId(i32::try_from(i).unwrap(), 0),
         priority: i as u64,
         required,

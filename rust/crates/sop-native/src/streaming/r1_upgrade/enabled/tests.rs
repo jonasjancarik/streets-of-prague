@@ -50,7 +50,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     })
     .unwrap();
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: id,
             priority: 0,
             required: true,
@@ -69,9 +69,9 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     credit_wait.required_credit_wait=Some(Ticket{generation:ticket.generation+1,..ticket});
     assert!(!credit_wait.requires_cpu_room(&cache),"stale full ticket cannot retain priority");
     credit_wait.required_credit_wait=Some(ticket);
-    cache.reconcile([Demand{tile:id,priority:100,required:false}]).unwrap();
+    cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:id,priority:100,required:false}]).unwrap();
     assert!(!credit_wait.requires_cpu_room(&cache),"distant optional content cannot evict current support");
-    cache.reconcile([Demand{tile:id,priority:0,required:true}]).unwrap();
+    cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:id,priority:0,required:true}]).unwrap();
     assert!(credit_wait.requires_cpu_room(&cache));
     let permit = cache
         .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)

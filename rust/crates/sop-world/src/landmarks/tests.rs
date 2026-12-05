@@ -477,7 +477,7 @@ fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget()
     })
     .unwrap();
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: id,
             priority: 0,
             required: true,
@@ -646,7 +646,7 @@ fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget()
     drop(coverage);
     cache.reconcile([]).unwrap();
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: id,
             priority: 0,
             required: true,

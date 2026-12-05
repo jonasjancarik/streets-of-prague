@@ -103,3 +103,23 @@ near/wide overhead views show the expected projection with readable controls.
 Run the existing browser smoke with `--zoom`; the native OS/shared zoom checks
 join the next combined native batch. No physical phone/controller or XR receipt,
 full streamed browser/Rapier capability or overall platform completion is claimed.
+
+## Player horn and bicycle bell input, 5 December
+
+Source `honk(on)` now reaches the browser. The horn key is **Q**, not H (H only
+folds the Source help card). Every path sends press and release edges to
+`WebGame::horn`, which is audio only:
+
+- Q keydown without repeat, and Q keyup. The help line now reads `Q horn`.
+- Controller Y (standard button 3). The shared pad maps it to `KeyQ`;
+  `WebGame::gamepad` passes those changes on, as Source gamepad.ts dispatches
+  them as key events. The controller hint reads `Y horn`.
+- A touch **Horn** button, shown only while driving, as in Source touch.ts.
+  The first finger or key sounds it and the last one releases it. Pointer
+  cancel, capture loss, blur and `touch.clear()` also release it.
+
+`WebGame::pause` (pause, Settings, focus or visibility holds, recovery and
+resize), `gamepad_suspend` and a Source load release the horn, as native's
+pause, focus and reset paths do. A keyup skipped during a host hold is covered
+by those releases. Tram bell, crowd scare-ahead and the `tick` haptic are not
+part of this audio slice. See `rust-browser-host.md` for the sound.

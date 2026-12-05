@@ -32,3 +32,45 @@ errors or GPU faults. Twenty constructor/candidate pages retain authenticated
 CPU owners but currently also require full GPU residency. The separate repair
 must preserve these full tickets/floors while separating CPU query readiness
 from actual view/caster/reflection GPU residency, within existing budgets.
+
+
+## CPU support and render residency
+
+The follow-on retains constructor/cohort and chosen initial-scatter support as
+CPU-required demand. It does not require that support's distant render page.
+Demand still occupies24B: the two flags use its existing padding. All production
+and tracked test callers provide explicit flags; ordinary browser demand retains
+its existing GPU behavior. Duplicate demands OR CPU retention and actual render
+interest independently. The protected CPU/GPU union refuses slot overflow before
+changing the cache. Replacement-room eviction also respects CPU-required owners.
+
+Ground queries authenticate the same prepared World/ticket and original authored,
+close and bench overlays. Missing CPU remains unready/solid; no replacement raster
+or fabricated floor is introduced. Controlled actor/camera readiness still requires
+Coarse/Fine through actors_playable, and physical Scene/R2 support is independently
+required. Existing coupled passage/physical Source upgrades retain their complete
+publisher contract; this change does not waive their geometry readiness.
+
+Only actual view/caster/reflection requests upload pages. A CPU-only retained page
+may release its GPU resources without retiring its World, source recipes, ticket,
+Nav or actor lease. Matching wire/shade/water/tram GPU receipts reset independently
+of their CPU recipes. Its entire previous GPU charge moves without a release gap
+to the same-cache TemporaryGpu loan. Queue completion drops that loan; until then
+another page cannot reuse those bytes. The boxed callback and pinned wgpu callback
+capacity/current-drain overlap are prepaid128B in the same CPU ledger before any
+resource mutation. There is no new persistent registry or cap increase.
+
+Focused filters for the combined batch:
+
+- World lib: streaming::signed_grid_tests::cpu_constructor_support_and_queue_retirement_preserve_the_same_owner
+- Native unit: streaming::tests::held_contact_keeps_current_actor_floor_while_admitting_its_missing_neighbor
+- Existing native_crowd_support carrier: accepted_constructor_support_survives_candidate_until_fixed_handoff
+
+The World case checks missing-CPU refusal, unchanged24B layout, same Arc/ticket,
+GPU-required retirement refusal, actual queued-credit exhaustion then acknowledgement
+progress, CPU-protected replacement refusal, duplicate-demand merge and protected
+slot overflow. The existing actual-map SupportPins case now also checks that GPU
+retirement preserves the authenticated candidate-support tickets. Native production,
+unit declarations and strict Clippy pass in the isolated coherent graph; actual
+execution/device acceptance remains the Root combined batch. The historical R97
+failure is preserved. No GPU or performance claim is made by this lane.

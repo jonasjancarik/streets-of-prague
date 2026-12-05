@@ -101,6 +101,11 @@ export async function checkPointerSettings({call, shot}) {
   await ui.shortcut('help', 'KeyC'); s = await ui.ready('help');
   assert(s.controls_help.credits, 'pointer did not open Source credits');
   if (shot) await shot('pointer-credits');
+  await ui.shortcut('help', 'KeyC');
+  await ui.shortcut('help', 'KeyW'); s = await ui.ready('help');
+  assert(s.controls_help.services && !s.controls_help.credits, 'pointer did not open web services');
+  assert.equal(s.controls_help.rows[13], 'https://play.streetsofprague.com/?menu');
+  if (shot) await shot('pointer-web-services');
   await ui.shortcut('help', 'KeyC'); await ui.shortcut('help', 'Escape');
   // The actual catalogue/confirmation owner remains in charge. A first click
   // arms a real load; Back discards it without replacing the current scene.
@@ -112,7 +117,7 @@ export async function checkPointerSettings({call, shot}) {
   assert(!s.saved_games.state.open && s.pause_menu.state.open);
   assert.deepEqual({elapsed: s.game.elapsed, clock: s.progress.clock, car: s.game.car, walker: s.game.walker}, frozen, 'modal pointer changed gameplay');
   await ui.item('pause', 0);
-  receipt.scope = 'published ordinary pointer; pause, CS/EN, audio, graphics, numeric camera, help/credits and real saved-list confirmation/back';
+  receipt.scope = 'published ordinary pointer; pause, CS/EN, audio, graphics, numeric camera, help/credits/web services and real saved-list confirmation/back';
   receipt.cpu_bytes = s.pointer_ui.cpu_bytes;
   receipt.os_pointer_delivery_qualified = false;
   return receipt;

@@ -557,7 +557,7 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
     })
     .unwrap();
     cache
-        .reconcile([sop_world::streaming::Demand {
+        .reconcile([sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
             tile: north,
             priority: 0,
             required: true,

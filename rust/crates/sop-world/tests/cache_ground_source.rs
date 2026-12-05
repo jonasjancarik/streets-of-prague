@@ -54,7 +54,7 @@ fn actual_source_three_tile_ground_ticket_retirement_and_gameplay() {
     .unwrap();
     let ids = [TileId(2, 1), TileId(2, 2), TileId(1, 1)];
     let demands = || {
-        ids.map(|tile| Demand {
+        ids.map(|tile| Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,

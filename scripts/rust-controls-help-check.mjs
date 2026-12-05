@@ -1,9 +1,9 @@
 // Adds only actual installed help/menu actions to an existing owned scenario.
 import assert from'node:assert/strict';
 const frozen=s=>({game:s.game,progress:s.progress,weather_time:s.weather_fx?.time,scene_steps:s.physics?.scene?.steps,epoch:s.physics?.epoch});
-export async function checkControlsHelp({call,step,shot,mark},mode,{languages=false,openCredits=false}={}){
+export async function checkControlsHelp({call,step,shot,mark},mode,{languages=false,openCredits=false,openNewsletter=false}={}){
  let s=await call({op:'status'});const original={view:s.game.view,lang:s.pause_menu.state.language,paused:s.game.paused};
- const receipts=[];let browserOpened=false;
+ const receipts=[];let browserOpened=false,newsletterOpened=false;
  async function language(lang){
   s=await call({op:'status'});if(s.pause_menu.state.language===lang)return;
   assert(!s.pause_menu.state.open,'help observer must own its menu');await call({op:'pause_menu',action:'toggle'});
@@ -29,7 +29,15 @@ export async function checkControlsHelp({call,step,shot,mark},mode,{languages=fa
    assert.equal(s.source_links.destination,'https://github.com/jonasjancarik/streets-of-prague#credits');assert.deepEqual(frozen(s),held);browserOpened=true;
   }
   s=await call({op:'controls_help',action:'credits'});assert(!s.controls_help.credits&&s.controls_help.open);assert.deepEqual(frozen(s),held);
-  receipts.push({label,view,mode,language:lang,paused_game_retained:true,credits_connected:true,external_browser_requested:browserOpened,page_availability_qualified:false,visual_review_required:true});
+  s=await call({op:'controls_help',action:'services'});assert(s.controls_help.services&&s.controls_help.open&&!s.controls_help.credits&&s.game.paused);assert.deepEqual(frozen(s),held);
+  assert.equal(s.controls_help.rows[13],'https://play.streetsofprague.com/?menu');
+  assert(s.controls_help.rows[2].startsWith('N '));
+  const services=await shot('web-services-'+mode+'-'+lang,view);assert(services.capture_draw.hud_draws>0);assert.deepEqual(frozen(await call({op:'status'})),held);
+  if(openNewsletter&&!newsletterOpened){
+   s=await call({op:'controls_help',action:'open_newsletter'});assert.equal(s.source_links.last_opened,'newsletter');assert(!s.source_links.launch_failed);assert.equal(s.source_links.destination,'https://play.streetsofprague.com/?menu');assert.deepEqual(frozen(s),held);newsletterOpened=true;
+  }
+  s=await call({op:'controls_help',action:'credits'});assert(s.controls_help.open&&!s.controls_help.services&&!s.controls_help.credits);assert.deepEqual(frozen(s),held);
+  receipts.push({label,view,mode,language:lang,paused_game_retained:true,credits_connected:true,newsletter_panel_connected:true,newsletter_browser_requested:newsletterOpened,external_browser_requested:browserOpened,page_availability_qualified:false,visual_review_required:true});
   s=await call({op:'controls_help',action:'close'});assert(!s.controls_help.open);assert.equal(s.game.paused,original.paused);
   assert.deepEqual({...s.game,paused:true},held.game);mark(label,s);
  }

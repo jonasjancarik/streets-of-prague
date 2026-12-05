@@ -281,7 +281,7 @@ mod tests {
             (TileId(3,3),1_782_411,401_304,false),
         ];
         let demands = rows.iter().enumerate().map(|(i,&(tile,_,_,required))|
-            Demand { tile, priority:i as u64, required }).collect::<Vec<_>>();
+            Demand { cpu_required: false, gpu_requested: true, tile, priority:i as u64, required }).collect::<Vec<_>>();
         cache.reconcile(demands.iter().copied()).unwrap();
         let shared = cache.reserve_temporary_cpu(287_605_471).unwrap();
         let mut accepted = Vec::new();
@@ -291,7 +291,7 @@ mod tests {
             assert!(cache.finish(t,Ok(((),cpu))));
             if gpu!=0 { assert!(cache.coarse_ready(t,gpu)); accepted.push(t); }
         }
-        let queued=Demand { tile:TileId(3,2), priority:100, required:false };
+        let queued=Demand { cpu_required: false, gpu_requested: true, tile:TileId(3,2), priority:100, required:false };
         cache.reconcile(demands.iter().copied().chain([queued])).unwrap();
         assert_eq!(cache.counts().cpu_bytes,419_710_138);
         assert_eq!(cache.cpu_headroom(),385_596_230);
@@ -309,7 +309,7 @@ mod tests {
         assert!(unpublished_victim(&cache,|_|false).is_none());
         cache.reconcile(demands.iter().copied().chain([queued])).unwrap();
         let remaining=cache.residents().filter(|r|r.ticket!=victim)
-            .map(|r|Demand { tile:r.ticket.tile,priority:r.priority(),required:r.required() }).collect::<Vec<_>>();
+            .map(|r|Demand { cpu_required: false, gpu_requested: true, tile:r.ticket.tile,priority:r.priority(),required:r.required() }).collect::<Vec<_>>();
         assert_eq!(cache.reconcile(remaining).unwrap(),[victim]);
         let worker=cache.reserve_temporary_cpu(JOB).unwrap();
         assert!(cache.owns_temporary_cpu(&worker));

@@ -108,7 +108,7 @@ fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
     })
     .unwrap();
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: TileId(2, 1),
             priority: 0,
             required: true,

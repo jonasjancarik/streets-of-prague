@@ -462,6 +462,9 @@ impl State {
             r.uploaded = false;
         }
     }
+    pub fn retire_render(&mut self, ticket: Ticket) {
+        for row in &mut self.rows { if row.home.value.ticket == ticket { row.uploaded = false; } }
+    }
     pub fn retire(&mut self, ticket: Ticket) {
         if let Some(p) = &self.pending
             && p.signature.contains(ticket)
@@ -527,7 +530,7 @@ impl State {
     pub fn pole_neighbor_demands(&self,cache:&Cache<PreparedTile>,homes:&[Option<Ticket>])->Result<Vec<Demand>,Error>{
         let mut out=Vec::with_capacity(MAX_HOMES);
         for row in &self.rows{if !homes.contains(&Some(row.home.value.ticket))||!row.home.current(cache)||self.receipt(cache,row.home.value.ticket).is_some(){continue;}
-            for &tile in &row.needed{if !out.iter().any(|d:&Demand|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{tile,priority:0,required:true});}}
+            for &tile in &row.needed{if !out.iter().any(|d:&Demand|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{ cpu_required: false, gpu_requested: true,tile,priority:0,required:true});}}
         }Ok(out)
     }
     pub fn neighbor_demands(&self, cache: &Cache<PreparedTile>) -> Vec<Demand> {
@@ -538,7 +541,7 @@ impl State {
             }
             for &tile in &r.needed {
                 if !out.iter().any(|d: &Demand| d.tile == tile) && out.len() < MAX_HOMES {
-                    out.push(Demand {
+                    out.push(Demand { cpu_required: false, gpu_requested: true,
                         tile,
                         priority: u64::MAX - 1,
                         required: false,

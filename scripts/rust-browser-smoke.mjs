@@ -45,6 +45,7 @@ if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a','public/aud
  ...['crowd','crowd2','traffic','night','blackbird','garden','morning'].map(n=>'public/audio/amb-'+n+'.m4a'),'rust/crates/sop-web/src/world_audio.rs','rust/crates/sop-web/src/settings.rs','rust/crates/sop-web/src/foreground_audio/mixer.rs','rust/crates/sop-native/src/audio/weather.rs','rust/crates/sop-native/src/audio/mixer/queue.rs',
  'rust/crates/sop-native/src/audio/ambience/targets.rs','rust/crates/sop-world/src/ambience_spatial.rs','rust/crates/sop-app/src/sound_settings.rs',
  'rust/crates/sop-app/src/weather_settings.rs','rust/crates/sop-core/src/weather.rs','rust/crates/sop-web/src/session.rs');
+if(args.includes('--audio'))pinned.push('rust/crates/sop-web/src/foreground_audio/horns.rs','rust/crates/sop-web/src/foreground_audio/player_horn.rs','rust/crates/sop-native/src/audio/horn.rs','rust/crates/sop-native/src/audio/oneshot/filter.rs','rust/crates/sop-native/src/audio/wave.rs','rust/crates/sop-app/src/gamepad.rs');
 if(args.includes('--audio')&&args.includes('--traffic'))pinned.push('rust/crates/sop-web/src/traffic_audio.rs','rust/crates/sop-native/src/audio/passing.rs','rust/crates/sop-native/src/audio/wave.rs',
  'rust/crates/sop-web/src/foreground_audio/horns.rs','rust/crates/sop-native/src/audio/honk.rs','rust/crates/sop-native/src/audio/toot.rs','rust/crates/sop-native/src/audio/horn.rs','rust/crates/sop-native/src/audio/oneshot/filter.rs');
 if(['sedan','coupe'].includes(ordinary))pinned.push('rust/assets/formed-road-v1.json','rust/assets/formed-'+ordinary+'-v1.bin.gz','rust/crates/sop-web/src/formed.rs','rust/crates/sop-world/src/models/formed_'+ordinary+'.rs');
@@ -112,6 +113,35 @@ async function observeEngine(page,record){
   blocks:l.a.foreground.blocks-b.a.foreground.blocks,underruns:l.a.foreground.underruns,render_avg_ms:l.a.foreground.renderAvgMs,render_max_ms:l.a.foreground.renderMax,
   cpu_charge:s.cpu_charge,crash_recordings:l.a.crash,tyre:{material:t,unknown_before_material:unknown,during_slide:during,after:sl.s.audio.tyre,max_slip:slip,
    squeal_blocks:sl.a.foreground.tyreBlocks-sb.a.foreground.tyreBlocks,tyre_peak:sl.a.foreground.tyrePeak,positive_squeal_qualified:squealObserved}};
+}
+// The player's own horn on REAL frames (Source main.ts honk: Q held ->
+// Sound.horn with the actual controlled body's kind): the same native horn.rs
+// Control and DSP, mono into horns channels 8/9 beside the traffic toots. A
+// bicycle rings once per press; the bell is checked only when the controlled
+// body actually is a Bike, otherwise recorded as not available.
+async function observeHorn(page,record){
+ await page.evaluate(()=>__rust.resume());await page.waitForTimeout(100);
+ const b=await both(page);
+ await page.keyboard.down('KeyQ');await page.waitForTimeout(500);const d=await both(page);
+ await page.keyboard.up('KeyQ');await page.waitForTimeout(400);const u=await both(page);
+ const p0=b.s.audio.player_horn,pd=d.s.audio.player_horn,pu=u.s.audio.player_horn,v0=b.s.audio.synth.player_horn,vd=d.s.audio.synth.player_horn,vu=u.s.audio.synth.player_horn;
+ assert(d.s.game.driving&&pd.ready,'horn check needs the occupied vehicle and the prepared synth: '+JSON.stringify(pd));
+ const bell=pd.kind==='Bike';
+ assert(pd.held&&pd.presses===p0.presses+1&&pd.last===`Queued { bell: ${bell} }`,'ordinary Q press did not reach the Source horn: '+JSON.stringify({before:p0,down:pd}));
+ assert(!pu.held&&pu.releases===pd.releases+1&&pu.last==='Queued { bell: false }','ordinary Q release did not release the Source horn: '+JSON.stringify(pu));
+ assert.equal(vu.calls,v0.calls+2,'one Horn.set per Q edge');
+ assert(vd.dsp_frames>v0.dsp_frames&&vd.sounding_frames>v0.sounding_frames&&vd.peak>0,'player horn DSP must sound on the synth clock: '+JSON.stringify({before:v0,down:vd}));
+ assert(d.a.foreground.hornBlocks>b.a.foreground.hornBlocks&&d.a.foreground.hornPeak>0,'player horn PCM must reach the horns bus: '+JSON.stringify(d.a.foreground));
+ for(const k of ['queue_full','bell_full'])assert.equal(vu.stats[k],0,'player horn '+k);
+ assert.equal(vu.retained_bytes,vu.bound_bytes,'player horn retained storage equals its static invoice');
+ // Muted: Source Sound.horn only releases; a press starts nothing.
+ await page.keyboard.press('KeyM');await page.keyboard.down('KeyQ');await page.waitForTimeout(150);const m=await both(page);await page.keyboard.up('KeyQ');await page.keyboard.press('KeyM');
+ assert(!m.a.on&&m.s.audio.player_horn.last==='Unchanged','muted Q must not start the horn: '+JSON.stringify(m.s.audio.player_horn));
+ const after=await page.evaluate(()=>__rust.step(1));record('player-horn-real-frames',after);
+ assert(!after.audio.player_horn.held,'horn still held after release');
+ return {kind:pd.kind,bell:bell?'rung':'not available: controlled body is '+pd.kind,presses:pu.presses-p0.presses,releases:pu.releases-p0.releases,
+  sounding_frames:vd.sounding_frames-v0.sounding_frames,peak:vd.peak,page:{blocks:d.a.foreground.hornBlocks-b.a.foreground.hornBlocks,peak:d.a.foreground.hornPeak},
+  retained_bytes:vu.retained_bytes,muted_last:m.s.audio.player_horn.last};
 }
 async function observeFeet(page,record){
  await page.evaluate(()=>{__rust.pause(false);__rust.view('eye');__rust.step(1);});
@@ -221,10 +251,13 @@ async function observeWorld(page,record){
  assert.equal(fed[2],tr.producer==='installed');assert.equal(!st.items.rows[5].note,fed[2],'Traffic note follows the actual passing producer');
  if(args.includes('--traffic'))assert.equal(tr.producer,'installed','the passing voices feed Traffic around you: '+JSON.stringify(tr));
  // Horns and sirens is never complete here (no siren voice): the group stays
- // unfed; its note is the partial horns/bells note exactly while horns are fed.
- const hn=st.sound.horns,partial=/^HORNS AND BICYCLE BELLS PLAY HERE/.test(st.items.rows[6].note||'');
+ // unfed; its note names exactly the parts that play (your horn/bell, traffic
+ // horns and bells) while either is installed.
+ const hn=st.sound.horns,partial=/PLAY HERE - NO (?:TRAFFIC HORNS OR )?SIRENS YET$/.test(st.items.rows[6].note||'');
  assert(!fed[3]&&!fed[4]&&st.items.rows[6].note&&st.items.rows[7].note,'Horns and sirens and Trams stay unfed as groups');
- assert.equal(hn.sirens,'required');assert.equal(hn.producer==='partial',hn.horns_and_bells==='installed');
+ assert.equal(hn.sirens,'required');assert.equal(hn.producer==='partial',hn.horns_and_bells==='installed'||hn.player_horn==='installed');
+ assert.equal(hn.player_horn,'installed','the prepared synth installs your horn');
+ assert.equal(/^YOUR HORN/.test(st.items.rows[6].note||''),true,'the note names your horn: '+st.items.rows[6].note);
  assert.equal(partial,hn.producer==='partial','Horns note follows the actual horn producer: '+JSON.stringify({hn,note:st.items.rows[6].note}));
  if(args.includes('--traffic'))assert.equal(hn.producer,'partial','accepted traffic steps feed horns and bells: '+JSON.stringify(hn));
  assert.equal(hn.muted,!st.sound.on||st.sound.volumes[3]===0);
@@ -387,7 +420,7 @@ try{
  if(ordinary)result.saved_ordinary=await beginSavedRoad(page,out,record,ordinary);
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  if(args.includes('--settings')&&args.includes('--materials')&&!ordinary&&!args.includes('--owned-van')&&!args.includes('--traffic'))result.motion_blur=await observeDrivingPost(page,out,record);
- if(args.includes('--audio')&&args.includes('--source-world'))result.audio_engine=await observeEngine(page,record);
+ if(args.includes('--audio')&&args.includes('--source-world')){result.audio_engine=await observeEngine(page,record);result.audio_horn=await observeHorn(page,record);}
  if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
  // Keep the existing Clear driving route as its own workload, then exercise
  // Rain through ordinary controls and subsequent save/recovery. The combined
@@ -437,7 +470,7 @@ try{
   assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'off','M must store the Source sound preference');
   if(baseline.audio.foreground.prepare?.ok){const ms=await page.evaluate(()=>__rust.step(2));assert(!ms.audio.synth.gate.on&&ms.audio.synth.foreground.last==='Held','muted Sound.update must not drive the graph');}
   await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);assert.equal(await page.evaluate(()=>localStorage.getItem('sound')),'');
-  result.audio_mute_controls=true;result.audio_scope='Trusted activation; actual shared door, eye-view footfall/landing recipes; Source engine/drivetrain/tyre graph and crash control/recipes/DSP rendered by Rust into prepaid blocks on real frames; pause hold, mute and stored Source sound preference; Source tyre material (surfaceT/surfaceUnder) from the resident tiles\' street receipts and squeal PCM from a real handbrake slide. Source city Ambience (shared targets/inputs from the resident tiles, footfall density and Source clock; seven recorded loops played by the page at Rust offsets) and WeatherSound (shared DSP on the one session-stepped Core Weather: silent under the start\'s fixed Clear, rain PCM after the ordinary Settings > Game > Weather choice, held by pause and mute); Settings > Sound rows (sound, ANC, nine-bus mixer; Car radio read-only), stored Source keys, context hold.'+(args.includes('--traffic')?' Source passing traffic (shared native passing DSP on the actual Traffic agents, nearest four within 60 m, into the traffic bus; held by mute).':'')+' Traffic horns, tram/passenger/radio audio'+(args.includes('--traffic')?'':', passing traffic without --traffic')+', falling rain/snow particles, local mist, umbrellas and spray, a heard thunderstorm strike,hardware loudness and performance remain required.';
+  result.audio_mute_controls=true;result.audio_scope='Trusted activation; actual shared door, eye-view footfall/landing recipes; Source engine/drivetrain/tyre graph and crash control/recipes/DSP rendered by Rust into prepaid blocks on real frames; pause hold, mute and stored Source sound preference; Source tyre material (surfaceT/surfaceUnder) from the resident tiles\' street receipts and squeal PCM from a real handbrake slide. Source city Ambience (shared targets/inputs from the resident tiles, footfall density and Source clock; seven recorded loops played by the page at Rust offsets) and WeatherSound (shared DSP on the one session-stepped Core Weather: silent under the start\'s fixed Clear, rain PCM after the ordinary Settings > Game > Weather choice, held by pause and mute); Settings > Sound rows (sound, ANC, nine-bus mixer; Car radio read-only), stored Source keys, context hold.'+(args.includes('--traffic')?' Source passing traffic (shared native passing DSP on the actual Traffic agents, nearest four within 60 m, into the traffic bus; held by mute).':'')+' Your own held Q horn (the bell only when actually riding a bicycle) through the shared native horn.rs into the horns bus.'+(args.includes('--traffic')?'':' Traffic horns,')+' Sirens, tram/passenger/radio audio'+(args.includes('--traffic')?'':', passing traffic without --traffic')+', falling rain/snow particles, local mist, umbrellas and spray, a heard thunderstorm strike,hardware loudness and performance remain required.';
  }
  if(args.includes('--owned-van')){const returned=await observeVanReturn(page,out,record);result.saved_van={...result.saved_van,...returned.receipt};exited=returned.exited;}
  if(ordinary){const returned=await observeRoadReturn(page,out,record,ordinary);result.saved_ordinary={...result.saved_ordinary,...returned.receipt};exited=returned.exited;}

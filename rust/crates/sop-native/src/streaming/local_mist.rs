@@ -251,8 +251,9 @@ impl Streaming {
                     (f64::from(x) + 0.5) * i.tile - i.origin[0],
                     (f64::from(y) + 0.5) * i.tile - i.origin[1],
                 ];
-                if self.coverage.at(p) == Some(tile) && !demand.iter().any(|d| d.tile == tile) {
-                    demand.push(sop_world::streaming::Demand {
+                if self.coverage.at(p) == Some(tile) {
+                    if let Some(row)=demand.iter_mut().find(|d|d.tile==tile){row.gpu_requested=true;continue;}
+                    demand.push(sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
                         tile,
                         priority: 1950,
                         required: false,

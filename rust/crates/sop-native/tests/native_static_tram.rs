@@ -88,7 +88,7 @@ fn actual_tram_ground_cohort_projection_and_owner_release() -> Result<()> {
                 p.static_tram.as_ref().map(|b| b.as_ref().map(|p| p.stats))
             );
             let bytes = p.cpu_budget_bytes;
-            demands.push(Demand {
+            demands.push(Demand { cpu_required: false, gpu_requested: true,
                 tile: id,
                 priority: 0,
                 required: true,

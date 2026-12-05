@@ -368,8 +368,14 @@ fn to_uint8(v: f64) -> u8 {
 /// GTAONode generateMagicSquare (Siamese method, odd size).
 pub fn magic_square(size: usize) -> Vec<usize> {
     let odd = if size.is_multiple_of(2) { size + 1 } else { size };
-    let n = odd as i64;
-    let mut square = vec![0usize; (n * n) as usize];
+    let n=odd as i64;
+    let mut square=vec![0usize;(n*n)as usize];
+    fill_magic_square(odd,&mut square);
+    square
+}
+fn fill_magic_square(odd:usize,square:&mut [usize]){
+    let n=odd as i64;
+    debug_assert_eq!(square.len(),odd*odd);
     let (mut i, mut j) = (n / 2, n - 1);
     let mut num = 1usize;
     while num as i64 <= n * n {
@@ -395,11 +401,11 @@ pub fn magic_square(size: usize) -> Vec<usize> {
         j += 1;
         i -= 1;
     }
-    square
 }
 /// GTAONode generateMagicSquareNoise(5) texels as a shader samples them.
 pub fn magic_noise() -> [[f32; 4]; MAGIC * MAGIC] {
-    let square = magic_square(MAGIC);
+    let mut square=[0usize;MAGIC*MAGIC];
+    fill_magic_square(MAGIC,&mut square);
     std::array::from_fn(|inx| {
         let angle = 2. * std::f64::consts::PI * square[inx] as f64 / (MAGIC * MAGIC) as f64;
         let (s, c) = angle.sin_cos();

@@ -419,7 +419,7 @@ mod tests {
         })
         .unwrap();
         cache
-            .reconcile([Demand {
+            .reconcile([Demand { cpu_required: false, gpu_requested: true,
                 tile: TileId(0, 0),
                 priority: 0,
                 required: true,

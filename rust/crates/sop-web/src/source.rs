@@ -336,7 +336,7 @@ impl State {
             .context("actual initial Source home")?;
         let sources = Arc::new(TileSources::fetch(&data).await?);
         let mut physics=if physics_requested{Some(crate::rapier::State::new(&cache,index.clone(),1)?)}else{None};
-        cache.reconcile([Demand {
+        cache.reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: id,
             priority: 0,
             required: true,
@@ -495,7 +495,7 @@ impl State {
     fn shed_optional(&mut self)->Result<Vec<Ticket>>{
         // Recovery only: the lost renderer's upload/Queue copies went with it.
         ensure!(self.upload.is_none()&&self.queue_hold.is_none(),"Source optional retirement during an upload");
-        let mut demand:Vec<Demand>=self.cache.residents().filter(|r|r.required()).map(|r|Demand{tile:r.ticket.tile,priority:r.priority(),required:true}).collect();
+        let mut demand:Vec<Demand>=self.cache.residents().filter(|r|r.required()).map(|r|Demand{ cpu_required: false, gpu_requested: true,tile:r.ticket.tile,priority:r.priority(),required:true}).collect();
         if let Some(physics)=self.physics.as_mut(){
             demand.extend(physics.demands());
             let retiring=self.cache.residents().filter(|r|!physics.demands().any(|d|d.tile==r.ticket.tile)).map(|r|r.ticket).collect::<Vec<_>>();
@@ -522,7 +522,7 @@ impl State {
             let Some(victim) = victim else { break; };
             // All remaining priorities, required flags and generations survive.
             let demand = self.cache.residents().filter(|r| r.ticket != victim)
-                .map(|r| Demand { tile:r.ticket.tile, priority:r.priority(), required:r.required() })
+                .map(|r| Demand { cpu_required: false, gpu_requested: true, tile:r.ticket.tile, priority:r.priority(), required:r.required() })
                 .collect::<Vec<_>>();
             if let Some(physics) = self.physics.as_mut() { physics.retire(victim)?; }
             let retired = self.cache.reconcile(demand)?;
@@ -574,6 +574,26 @@ impl State {
             None=>self.presentation_gpu=Some(reserve_gpu(&self.cache,add,what)?),
         }
         Ok(())
+    }
+    /// Existing accepted AO kit owes only208B recurring Queue; noise creation
+    /// temporarily needs4096B. Same cache, returned only after real acknowledgement.
+    pub fn ambient_noise_credit(&self)->Result<TemporaryGpu>{reserve_gpu(&self.cache,usize::try_from(sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES-sop_render::source_post::AMBIENT_QUEUE_BYTES)?,"Source AO noise cold Queue")}
+    pub fn ambient_preparation_credit(&self)->Result<(TemporaryCpu,TemporaryGpu)>{
+        let cpu=self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("Source AO shader/target CPU credit")?;
+        let bytes=usize::try_from(sop_render::source_post::GLOW_GPU_BYTES+sop_render::source_post::AMBIENT_GPU_BYTES+sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES)?;
+        Ok((cpu,reserve_gpu(&self.cache,bytes,"Source AO current/candidate/noise Queue")?))
+    }
+    /// Both transfers validate while old/new resources are still funded. Their
+    /// infallible publication occurs only after the matching renderer swap.
+    pub fn prepare_ambient_publication<'a>(&'a mut self,bytes:usize,post:&'a mut TemporaryGpu)->Result<(sop_world::streaming::GpuTransfer<'a>,sop_world::streaming::GpuTransfer<'a>)>{
+        let shadow=self.material_shadow.context("Source AO material recipe")?;
+        let retained=material_bound(shadow)?.checked_add(bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source AO target invoice")?;
+        let target=self.target_candidate.as_mut().context("Source AO target reservation")?;
+        let material=self.material_gpu.as_mut().context("Source AO material reservation")?;
+        let presentation=self.presentation_gpu.as_mut().context("Source AO presentation reservation")?;
+        let extra=usize::try_from(sop_render::source_post::AMBIENT_GPU_BYTES+sop_render::source_post::AMBIENT_QUEUE_BYTES)?;
+        let total=presentation.bytes().checked_add(extra).context("Source AO retained invoice")?;
+        Ok((material.prepare_transfer(target,retained)?,presentation.prepare_transfer(post,total)?))
     }
     /// A saved road/bus family's actual GPU, added to the actor recipe (x2)
     /// before the renderer creating it exists. `queue_free` of those bytes are
@@ -711,7 +731,7 @@ impl State {
                 for dx in [-8., 0., 8.] {
                     for dy in [-8., 0., 8.] {
                         if let Some(tile) = self.coverage.at([p[0] + dx, p[1] + dy]) {
-                            demand.push(Demand {
+                            demand.push(Demand { cpu_required: false, gpu_requested: true,
                                 tile,
                                 priority: 0,
                                 required: true,
@@ -728,7 +748,7 @@ impl State {
             for dx in [-8., 0., 8.] {
                 for dy in [-8., 0., 8.] {
                     if let Some(tile) = self.coverage.at([p[0] + dx, p[1] + dy]) {
-                        demand.push(Demand {
+                        demand.push(Demand { cpu_required: false, gpu_requested: true,
                             tile,
                             priority: 0,
                             required: true,

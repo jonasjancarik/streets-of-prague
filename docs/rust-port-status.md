@@ -1,5 +1,43 @@
 # Rust engine port: remaining-stage ledger
 
+## Combined candidate, 5 December at 21:12 CET
+
+R100 common Native release graph PASS; emitted production binarye82118dd/source
+264944ec is immutable. All7 affected World/Native/support/bank/air cases PASS.
+Actual GLES300 now also passes AO High/Output/GTAO at4/5/1 combined sampler slots.
+Fresh native1796502180381-12220 still FAILS: after full249 parked preparation and
+rendering, vehicle lights panic at ordinal245 with185 current light bodies.
+Shared shade/light scratch was interpreted across two different cohorts. Root
+665af40c rebuilds each namespace in the existing paid scratch (no new allocation),
+removes push-time mixed indices and adds the actual ordering regression to the
+existing pool-owner case. New binary/startup acceptance is pending. This failure
+is preserved; neither first fixed step nor whole parking lifecycle is accepted.
+
+
+Root264944ec integrates the complete native bootstrap CPU/GPU ownership correction,
+browser gesture-independent authentic pedestrian population/atomic Source arrival,
+and shared browser GTAO/denoise/settings/recovery. The common Native release/test
+build is running; actual new cold-start/fit/device qualification is pending. No
+caps, actors, Source saves or physical authority were reduced.
+
+The preceding a638567b browser package passes its production link and strict
+release Wasm check. Its actual WebGPU1796500662844-31252 completes the streamed Bus,
+Rain/Snow and genuine E walking cancellation/re-entry/return with the same body.
+The whole receipt remains failed at a stale observer clock (one actual screenshot
+step);0d34ec7c fixes the reference without changing save rules. GL2 actual route
+1796500419277-19488 draws the Bus boundary/Rain/post then reports host graphics
+unavailable; shorter1796500909368-13884 times out because the observer stopped RAF
+before waiting for paused motion updates.1df5eaf0 resumes rendering while pause
+holds gameplay. Both failed receipts remain failed; new backend gates stay open.
+
+The existing GLES300 exact depth/motion/reflection/sampler case and all coherent
+Source shader families pass on the prior package. The new AO aggregate extends
+those same checks; actual new shader execution belongs to the combined batch.
+Claude player horn/bell runs only after specific private-source approval, isolated
+from the three Codex feature worktrees. Native startup acceptance leads the next
+GPU run; full remaining stages and platform/browser completion are still required.
+
+
 ## Combined playable state, 5 December at 20:46 CET
 
 The matching R97 browser candidate completes the real streamed Bus route, Source

@@ -75,7 +75,7 @@ fn actual_water_cancel_ack_replace_and_complete_weir_pair() -> Result<()> {
         if id == TileId(2, 1) {
             weak = Some(Arc::downgrade(&p.world));
         }
-        demands.push(Demand {
+        demands.push(Demand { cpu_required: false, gpu_requested: true,
             tile: id,
             priority: 0,
             required: true,
