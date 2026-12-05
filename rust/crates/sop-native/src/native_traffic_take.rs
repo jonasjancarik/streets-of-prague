@@ -69,7 +69,7 @@ impl State {
     pub(crate) fn prepare(
         &mut self,
         epoch: u32,
-        player: &sop_app::road_player::NativePlayerVehicle,
+        player: &crate::native_player_vehicle::NativePlayerVehicle,
         game: &sop_core::play::Game,
         world: &impl sop_core::play::Ground,
         graph: &sop_core::network::WalkGraph,
@@ -139,7 +139,7 @@ impl State {
     pub(crate) fn finish(
         &mut self,
         epoch: u32,
-        player: &mut sop_app::road_player::NativePlayerVehicle,
+        player: &mut crate::native_player_vehicle::NativePlayerVehicle,
     ) -> anyhow::Result<()> {
         let p = self
             .pending
