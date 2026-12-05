@@ -248,3 +248,18 @@ fn actual_2_1_surveyed_utility_covers_use_same_ground_and_render_only_role()->Re
  // hydrant/box or extra collision obstacle.
  assert_eq!(p.world.cell_at(7.1,-206.8,0,p.world.capture_height(7.1,-206.8)),0);Ok(())
 }
+
+#[test]
+#[ignore="requires genuine Home sports ground; Root batches actual TileBytes+land packet"]
+fn actual_home_sports_ground_has_real_palette_marks_and_physical_support()->Result<()>{
+ let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+ let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+ let p=ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(2,1)))?.with_land_use_request(crate::land_use::Request::Requested).build_r1(index,None,None,||false)?;
+ let stats=p.world.sports;assert!(stats.requested);assert_eq!((stats.lines,stats.source_points,stats.segments),(5,13,8));assert!(stats.triangles>=16&&stats.bytes<=crate::sports_ground::OUTPUT_BYTES&&stats.work<=20_000_000&&stats.phase_bytes<=384*1024*1024);
+ let chunks=p.chunks.iter().filter(|c|c.role==crate::render_roles::Role::GroundCourtPaint).collect::<Vec<_>>();assert!(!chunks.is_empty());assert_eq!(chunks.iter().map(|c|c.indices.len()/3).sum::<usize>(),stats.triangles);
+ for c in &chunks{assert_eq!(c.material,crate::MaterialFamily::CourtPaint);assert!(c.double_sided);for v in &c.vertices{assert_eq!(v.normal,[0.,1.,0.]);assert!(v.position.iter().chain(v.uv.iter()).all(|v|v.is_finite()));}}
+ let land=p.land_use.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("required real sports surfaces")?;
+ for name in ["pitch_sand","pitch_red","pitch_turf"]{let layer=crate::land_use::SPECS.iter().position(|s|s.name==name).unwrap();assert!(land.parts.iter().any(|p|usize::from(p.layer)==layer),"missing actual {name}");}
+ assert!(p.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.is_some());let point=[132.34799201616207,-294.52591202504846];assert_eq!(p.world.cell_at(point[0],point[1],0,p.world.capture_height(point[0],point[1])),0);
+ let gpu=chunks.iter().map(|c|c.bytes()).sum::<usize>();let largest=chunks.iter().map(|c|c.bytes()).max().unwrap();eprintln!("actual sports2_1 stats={stats:?}, paint_gpu={gpu}, current_candidate_queue={}, land_cpu={}, land_gpu={}",2*gpu+largest,land.heap_bytes(),land.gpu_bytes());Ok(())
+}

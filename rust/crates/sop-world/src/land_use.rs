@@ -92,7 +92,25 @@ pub const SPECS: &[Spec] = &[
     spec!("wood_clearing", 13, [110, 138, 78], 2),
     spec!("pitch", 7, [98, 138, 80], 4),
     spec!("pool", 0, [98, 174, 194], 0),
+    // Append-only indices: draw/prepare in Source order through source_layers().
+    spec!("pitch_site", 5, [127, 161, 82], 0),
+    spec!("pitch_tartan", 9, [178, 80, 62], 0),
+    spec!("pitch_sand", 8, [216, 197, 143], 0),
+    spec!("pitch_play", 9, [168, 159, 140], 0),
+    spec!("pitch_clay", 8, [191, 106, 68], 0),
+    spec!("pitch_grey", 9, [141, 144, 141], 0),
+    spec!("pitch_blue", 9, [79, 119, 168], 0),
+    spec!("pitch_green", 9, [77, 138, 94], 0),
+    spec!("pitch_red", 9, [181, 88, 74], 0),
+    spec!("pitch_turf", 7, [63, 138, 69], 4),
 ];
+/// Original layer IDs stay unchanged; the Source's ten court looks precede pitch.
+pub fn source_layers()->impl Iterator<Item=(usize,&'static Spec)>{
+ let pitch=SPECS.iter().position(|s|s.name=="pitch").expect("Source pitch layer");
+ let appended=SPECS.len()-10;
+ (0..pitch).chain(appended..SPECS.len()).chain(pitch..appended).map(|i|(i,&SPECS[i]))
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -355,7 +373,7 @@ pub fn prepare(
         parts: Vec::new(),
         stats: Stats::default(),
     };
-    for (layer, spec) in SPECS.iter().enumerate() {
+    for (layer, spec) in source_layers() {
         let polys = tile.areas.get(spec.name).map_or(&[][..], Vec::as_slice);
         if polys.is_empty() {
             continue;
@@ -475,6 +493,7 @@ pub fn prepare(
         meter.stats.bytes <= meter.retained,
         "land remaining packet budget"
     );
+    prepared.parts.sort_unstable_by_key(|p|p.layer);
     prepared.stats = meter.stats;
     Ok(prepared)
 }
