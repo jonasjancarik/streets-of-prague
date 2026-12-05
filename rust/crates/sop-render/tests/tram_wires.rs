@@ -4,6 +4,12 @@
 //! the actual prepared wires of a real tile. No GPU device is created.
 #[path = "../src/portable_depth.rs"]
 mod portable_depth;
+#[path = "../src/shadow_quality/soft.rs"]
+mod shadow_filter;
+mod shadow_quality {
+    pub use sop_render::shadow_quality::Quality;
+    pub(crate) use crate::shadow_filter::adapt;
+}
 use sop_render::{ground_bags, source_scene, sun_shadows};
 #[allow(dead_code)]
 #[path = "../../sop-world/src/tram_wires.rs"]
