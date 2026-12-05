@@ -187,6 +187,7 @@ impl Ready {
 }
 impl crate::Renderer {
     pub async fn prepare_native_landmarks(&mut self, samples: u32) -> Result<()> {
+        crate::source_shaders::require_world_extension(&self.device)?;
         let generation = self.next_source_generation()?;
         ensure!(
             self.native_landmarks.is_none() && [1, 2, 4, 8].contains(&samples),

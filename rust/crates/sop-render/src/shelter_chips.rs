@@ -15,7 +15,7 @@ pub(crate) fn shader(atmosphere: bool) -> Result<String> {
         source_shaders::shader(Family::World)?
     };
     for (old, new) in [
-        ("struct Output {", "struct Output { @location(4) alpha:f32,"),
+        ("struct Output {", "struct Output { @location(6) alpha:f32,"),
         (
             "@location(2) color: vec3<f32>)",
             "@location(2) color: vec3<f32>, @location(3) alpha:f32)",
@@ -59,6 +59,7 @@ impl Renderer {
         if vertices.is_empty() && self.shelter_chips.is_none() {
             return Ok(());
         }
+        crate::source_shaders::require_world_extension(&self.device)?;
         let camera = CameraUniform::new(camera, aspect);
         let source = self
             .source_scene

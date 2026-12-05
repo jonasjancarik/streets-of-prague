@@ -68,7 +68,7 @@ pub fn shader(pavement: bool) -> Result<String> {
             .find("struct Output")
             .context("tram actual World output")?;
         let end = start + s[start..].find("};").context("tram output end")?;
-        s.insert_str(end, "@location(4) lay:f32,");
+        s.insert_str(end, "@location(6) lay:f32,");
     }
     let fragment = include_str!("../../../shaders/static_tram.wgsl").replace("let paved=id==20u||id>=22u;","let paved=id==18u||id==20u||id>=22u;").replace("var lit=source_ground_lit(c,n,i.world,shine);","let geometry=tram_normal(i.world,front);let rough=surface_roughness(id,p,i.lay,geometry);let geometry_rough=surface_geometry_roughness(geometry);var lit:vec3<f32>;if(id==18u||id==20u){lit=surface_standard(c,n,i.world,rough,geometry_rough,shine);}else{lit=source_ground_lit(c,n,i.world,shine);}").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");
     s.push_str(if pavement {
@@ -350,6 +350,7 @@ impl crate::Renderer {
             .sum()
     }
     pub async fn prepare_static_tram(&mut self, samples: u32) -> Result<()> {
+        crate::source_shaders::require_world_extension(&self.device)?;
         ensure!(self.static_tram.is_none(), "tram bank already prepared");
         let shared = self
             .shared_atmosphere
