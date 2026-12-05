@@ -1,6 +1,6 @@
 //! Linear post-contact population phase; legacy step wrappers execute it inline.
 use super::*;
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Meta {
     sequence: u64,
     dt: f64,
@@ -73,6 +73,22 @@ impl DeferredStep {
     }
 }
 impl NativeTraffic {
+    /// A retained Population is the sole authority to keep the preceding
+    /// picture while genuine retire/refill/life callbacks are unpublished.
+    /// This does not resolve old picture IDs against the partially changed
+    /// live roster, or authorize any simulation/contact use of those pictures.
+    pub(crate) fn check_population_picture(&self, population: &Population, dt: f64) -> Result<(), NetworkError> {
+        if let Some(error) = self.fault { return Err(error); }
+        if !Arc::ptr_eq(&self.population_owner, &population.owner)
+            || self.pending_population != Some(population.meta)
+            || self.steps != population.meta.sequence
+            || dt != population.meta.dt
+            || !dt.is_finite() || dt <= 0.
+        {
+            return Err(NetworkError::Invalid("stale native population picture owner"));
+        }
+        Ok(())
+    }
     #[allow(clippy::too_many_arguments, dead_code)]
     pub fn step_owned_with_vehicles_deferred(
         &mut self,

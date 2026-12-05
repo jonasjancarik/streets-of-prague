@@ -168,6 +168,11 @@ impl View {
         });
         Ok(())
     }
+    /// Reclassify the accepted immutable inputs for the actual current camera;
+    /// do not advance wheels/doors/skin clocks or inspect unpublished owners.
+    pub fn refresh_camera(&self, assets: &Assets, renderer: &mut Renderer, camera: Camera, aspect: f32) -> Result<()> {
+        renderer.update_police_cars(&assets.bodies, camera, aspect, &self.input)
+    }
     pub fn body_count(police: &State, traffic: &NativeTraffic, motion: &NativeMotion) -> usize {
         traffic
             .agents()
