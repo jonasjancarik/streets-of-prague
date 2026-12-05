@@ -6,6 +6,7 @@ import { existsSync, lstatSync, mkdirSync, opendirSync, readFileSync, realpathSy
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFeatureSelection, confirmFeatureSelection } from './cargo-feature-selection.mjs';
+import {authenticatedNaga,NAGA,NAGA_EVIDENCE,NAGA_DIAGNOSTIC} from './rust-vendored-naga.mjs';
 
 export const TARGET = 'x86_64-pc-windows-gnullvm';
 const REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index';
@@ -164,15 +165,17 @@ export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection =
     check(SAFE.test(pkg.name) && SAFE.test(pkg.version), 'Unsafe crate identity');
     const identity = `${pkg.name}@${pkg.version}`;
     check(pkg.license === null || publicText(pkg.license), 'Unsafe declared licence text');
-    if (pkg.source === null) {
+    let vendor=null;
+    if(pkg.source===null&&(!workspace.has(pkg.id)||pkg.name===NAGA.name))vendor=authenticatedNaga(pkg,workspaceRoot,lockBytes,meter);
+    if (pkg.source === null && !vendor) {
       check(workspace.has(pkg.id) && inside(realpathSync(workspaceRoot), realpathSync(pkg.manifest_path)), 'Nonworkspace local dependency refused');
       local.push({ name: pkg.name, version: pkg.version, roles, declared_license: pkg.license });
       continue;
     }
-    check(pkg.source === REGISTRY, 'Only the public crates.io registry is supported');
+    check(vendor || pkg.source === REGISTRY, 'Only the public crates.io registry is supported');
     sourceRoots.push(realpathSync(dirname(pkg.manifest_path)));
     const checksum = checksums.get(identity);
-    check(checksum, 'Resolved registry package absent from Cargo.lock');
+    check(vendor || checksum, 'Resolved registry package absent from Cargo.lock');
     const texts = [];
     for (const source of legalFiles(pkg, meter)) {
       check(!PRIVATE_FILE.test(source.relative), 'Private/configuration notice path refused');
@@ -186,24 +189,44 @@ export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection =
       const record = { path: destination, bytes: bytes.length, sha256: sha(bytes) };
       files.push({ ...record, data: bytes }); texts.push(record);
     }
+    const evidence=[];
+    if(vendor)for(const path of NAGA_EVIDENCE){
+      const bytes=vendor.evidence.get(path);total+=bytes.length;
+      check(total<=LIMITS.bytes&&files.length<LIMITS.files,'Aggregate notice file/byte cap');
+      check(!PRIVATE_PATH.test(bytes.toString('utf8')),'Private source path in vendored evidence');
+      const destination='crates/naga-30.0.2/'+path;
+      check(!destinations.has(destination.toLowerCase()),'Case-insensitive notice output collision');
+      destinations.add(destination.toLowerCase());
+      const record={path:destination,bytes:bytes.length,sha256:sha(bytes)};
+      files.push({...record,data:bytes});evidence.push(record);
+    }
     crates.push({ name: pkg.name, version: pkg.version, roles, declared_license: pkg.license,
-      source: 'crates.io', archive_url: `https://crates.io/api/v1/crates/${pkg.name}/${pkg.version}/download`,
-      lock_checksum_sha256: checksum, texts,
+      source: vendor?'vendored':'crates.io', archive_url: `https://crates.io/api/v1/crates/${pkg.name}/${pkg.version}/download`,
+      lock_checksum_sha256: vendor?null:checksum, texts,
+      ...(vendor?{provenance:{...vendor.provenance,evidence}}:{}),
       diagnostics: [...(!texts.length ? ['No selected licence/notice text found in installed crate'] : []),
-        ...(!pkg.license ? ['No declared licence expression'] : [])] });
+        ...(!pkg.license ? ['No declared licence expression'] : []),...(vendor?[NAGA_DIAGNOSTIC]:[])] });
   }
-  const manifest = { schema: featureProof ? 'sop-windows-dependency-notices/2' : 'sop-windows-dependency-notices/1', target: TARGET, root_package: 'sop-native',
+  const vendored=crates.filter(c=>c.source==='vendored').length;
+  const gaps=vendored?[...GAPS,'Pinned vendored Naga evidence is included; full source-archive and exact linked-content review remain separate.']:GAPS;
+  const manifest = { schema: vendored?'sop-windows-dependency-notices/3':featureProof ? 'sop-windows-dependency-notices/2' : 'sop-windows-dependency-notices/1', target: TARGET, root_package: 'sop-native',
     collection: collectionCommand(featureProof?.selection),
     ...(featureProof ? {feature_proof:featureProof} : {}),
     cargo_lock_sha256: sha(lockBytes), metadata_sha256: sha(metadataBytes),
     third_party_crates: crates, workspace_packages: local,
     missing_licenses: crates.filter(c => !c.texts.length).map(c => `${c.name}@${c.version}`),
-    totals: { registry_crates: crates.length, workspace_packages: local.length, scanned_entries: meter.entries, copied_files: files.length, copied_bytes: total },
-    release_gaps: GAPS };
-  const index = ['Windows native dependency notice inventory', '', `Target: ${TARGET}`, '', ...GAPS.map(g => `- ${g}`), '',
-    ...crates.flatMap(c => [`${c.name} ${c.version} [${c.roles.join(', ')}]`, `Declared: ${c.declared_license ?? '(missing)'}`,
-      c.archive_url, ...c.texts.map(t => `  ${t.path}`), ...c.diagnostics.map(d => `  REVIEW: ${d}`), ''])].join('\n');
+    totals: { registry_crates: crates.length-vendored,...(vendored?{vendored_crates:vendored}:{}), workspace_packages: local.length, scanned_entries: meter.entries, copied_files: files.length, copied_bytes: total },
+    release_gaps: gaps };
+  const index=renderNoticeIndex(manifest);
   return { manifest, files, index, sourceRoots };
+}
+
+export function renderNoticeIndex(m){
+  return ['Windows native dependency notice inventory','',`Target: ${TARGET}`,'',...m.release_gaps.map(g=>`- ${g}`),'',
+    ...m.third_party_crates.flatMap(c=>[`${c.name} ${c.version} [${c.roles.join(', ')}]`,`Declared: ${c.declared_license??'(missing)'}`,c.archive_url,
+      ...(c.source==='vendored'?[`Vendored: ${c.provenance.vendor_path}; upstream archive SHA256 ${c.provenance.upstream_archive_sha256}`]:[]),
+      ...c.texts.map(t=>`  ${t.path}`),...(c.provenance?.evidence??[]).map(t=>`  Evidence: ${t.path}`),
+      ...c.diagnostics.map(d=>`  REVIEW: ${d}`),''])].join('\n');
 }
 
 export function writeNotices(plan, output) {

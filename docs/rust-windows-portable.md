@@ -1005,3 +1005,16 @@ Affected CPU packaging checks:31 pass,7 optional-input cases skipped,0 fail in
 3.70s. The restricted junction-fixture failure is retained separately; the normal
 Windows-permission run passes. This is packaging support, not an assembled full
 Praha distribution or portable/device/audio/global release qualification.
+
+
+### Authenticated vendored shader compiler notices
+
+The dependency-notice importer accepts schema3 for the one authenticated
+`rust/vendor/naga` version30.0.2 fork. It preserves both actual licenses and its
+Cargo/upstream/local-change/patch evidence in the existing third-party folder,
+then rechecks the exact provenance through build, verify and archive. Arbitrary
+local paths remain refused. Use the existing notice collector and
+`--dependency-notices`; no new packaging or launcher option is needed. See
+[rust-windows-notices.md](rust-windows-notices.md#pinned-vendored-naga-5-december).
+Full corresponding-source archive, exact linked-content and release review
+remain required; this adapter makes no legal or full-package completion claim.
