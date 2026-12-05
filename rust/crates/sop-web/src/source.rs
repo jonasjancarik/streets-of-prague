@@ -213,10 +213,16 @@ impl State {
         ensure!(self.materials_requested&&self.material.is_none(),"Source materials request/owner");
         ensure!(sop_render::source_material_assets::Prepared::cold_bound()<COLD,"Source material cold child envelope");
         sop_render::source_material_assets::Prepared::validate_tunnels(tunnels)?;
-        let cold=self.cache.reserve_temporary_cpu(COLD).context("Source material decode cold credit")?;
+        let mut cold=self.cache.reserve_temporary_cpu(COLD).context("Source material decode cold credit")?;
         let pixels=Arc::new(sop_render::source_material_assets::Prepared::fetch(assets,4096).await?);
-        let permit=self.cache.reserve_temporary_cpu(pixels.retained_bytes()+sop_render::source_material_assets::META_CPU_BYTES).context("Source material retained CPU credit")?;
-        self.material=Some(MaterialHold{pixels,_permit:permit});drop(cold);Ok(())
+        // fetch has returned only the completed pixels; all encoded inputs,
+        // decoder scratch and earlier scan futures have dropped. Those pixels
+        // are already owned by this SAME cold credit, so transfer it rather
+        // than charging a second copy while the384MiB loan is still held.
+        let retained=pixels.retained_bytes().checked_add(sop_render::source_material_assets::META_CPU_BYTES).context("Source material retained CPU invoice overflow")?;
+        ensure!(self.cache.owns_temporary_cpu(&cold)&&retained<=cold.bytes(),"Source completed material CPU invoice {retained} exceeds its same-cache cold owner {}",cold.bytes());
+        cold.shrink_to(retained)?;
+        self.material=Some(MaterialHold{pixels,_permit:cold});Ok(())
     }
     pub fn materials(&self)->Option<Arc<sop_render::source_material_assets::Prepared>>{self.material.as_ref().map(|m|m.pixels.clone())}
     pub fn actor_preparation_credit(&self)->Result<TemporaryCpu>{

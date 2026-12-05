@@ -79,3 +79,24 @@ joint-profile fit and serialized performance remain Root-owned gates. Parsing or
 GLSL generation is not WebGL2 completion, and there is no speed claim. Heavy/
 service/two-wheel classes, scheduled passengers/living world, audio/mobile and
 full browser parity remain required.
+
+## R63 actual Bus cold-to-retained repair
+
+WebGPU receipt `1796435976801-30892` failed before publishing `__rust` with
+`Source material retained CPU credit`; it remains failed. The complete material
+fetch had finished, but its384MiB cold permit was still held while a second
+permit attempted to charge those same completed pixels plus4MiB metadata.
+The Bus model/catalogue made this redundant handoff refuse. The old receipt has
+no cache-counter totals, so no complete historical used-byte value is claimed.
+
+After the actual fetch future returns, all encoded input Vecs, decoder/scan
+scratch and child futures are gone. Only the completed `Prepared` pixels remain.
+The loader checks the actual target's `retained_bytes()+4MiB` and same-cache
+owner against that existing permit, then monotonically shrinks the SAME permit
+into `MaterialHold`. Pixels drop before their retained permit on cancellation
+or retirement. There is no uncharged gap, new reservation, hidden copy or cap
+increase. The original canonical decode recorded124,008,496B pixels; runtime
+uses the current target's actual getter, not that historical header size.
+Existing `material_cpu_bytes` reports the transferred charge. Every following
+GPU/cold/page allocation still passes its existing real credit gate; later joint
+admission and the ordinary Bus device rerun remain required.
