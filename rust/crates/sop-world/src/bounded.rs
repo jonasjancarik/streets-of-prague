@@ -496,7 +496,7 @@ impl World {
             world.osm_buildings=Some(Arc::new(prepared));
             let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
             let available=limit.checked_sub(held).context("OSM same worker roof-table remaining")?;
-            world.roofs=world.roofs.append_osm(world.osm_buildings.as_ref().unwrap(),available)?;
+            if n>0{world.roofs=world.roofs.append_osm(world.osm_buildings.as_ref().unwrap(),available)?;}
             if let Some(c)=capture.as_deref_mut(){let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,c.observed_stats().retained_bytes])?;c.source_buildings(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),world.tiles[0].metadata.ipr.as_ref(),limit.checked_sub(held).context("OSM actual capture worker remaining")?)?;}
         }else if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_landmarks(raw,counts,world.passages.prepared.as_deref(),Some(&world.landmarks))?;}
 
