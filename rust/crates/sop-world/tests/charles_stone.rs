@@ -52,7 +52,7 @@ fn actual_charles_stone_same_source_faces_deck_indices_and_lifetimes() {
     let mut selected = 0;
     let mut stone_vertices = 0;
     for tile in [TileId(52, 64), TileId(53, 64), TileId(54, 64)] {
-        let p = ready(TileBytes::fetch(&files, &map, tile))
+        let mut p = ready(TileBytes::fetch(&files, &map, tile))
             .unwrap()
             .with_source_ground()
             .with_static_tram_request(sop_world::static_tram::Request::Requested)
@@ -99,7 +99,7 @@ fn actual_charles_stone_same_source_faces_deck_indices_and_lifetimes() {
                 }
             }
         }
-        let bank = p.static_tram.as_ref().unwrap().as_ref().unwrap();
+        let bank = std::mem::replace(&mut p.static_tram, Ok(None)).unwrap().unwrap();
         assert!(bank.is_live());
         assert_eq!(bank.tile, tile);
         for part in &bank.parts {
@@ -127,6 +127,8 @@ fn actual_charles_stone_same_source_faces_deck_indices_and_lifetimes() {
             bank.stats,
             p.cpu_budget_bytes
         );
+        drop(p);
+        assert!(!bank.is_live(),"finish cannot keep a retired World/support alive");
     }
     assert!(stone_vertices > 0 && selected > 0);
     assert_eq!(std::mem::size_of::<sop_world::Vertex>(), 44);
