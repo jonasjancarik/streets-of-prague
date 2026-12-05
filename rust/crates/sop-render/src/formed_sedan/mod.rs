@@ -521,7 +521,14 @@ mod tests {
             assert!(code.contains(
                 "let color=shade(i,front,true);if(i.glass_hidden!=0u){discard;}return color;"
             ));
-            assert!(!code.contains("o.coat"));
+            let (_,output)=module.types.iter().find(|(_,t)|t.name.as_deref()==Some("Out")).unwrap();
+            let wgpu::naga::TypeInner::Struct{members,..}=&output.inner else{panic!("formed output ABI");};
+            for(name,location)in[("coat",12),("car_area",13)]{
+                let field=members.iter().find(|m|m.name.as_deref()==Some(name)).unwrap();
+                assert!(matches!(field.binding,Some(wgpu::naga::Binding::Location{location:actual,..}) if actual==location));
+            }
+            assert!(code.contains("o.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness))"));
+            assert!(code.contains("finish*car_coat(c,n,v,"));
         }
         fn send<T: Send>(_: T) {}
         fn future(r: &Renderer, s: &PreparedFormedSedan) {
