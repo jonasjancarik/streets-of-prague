@@ -217,7 +217,7 @@ impl<S: Storage> Settings<S> {
     pub fn ambient(&self)->u8{self.ambient_asked.unwrap_or(self.prefs.graphics.drawn().ao)}
     pub fn pending_ambient(&self)->Option<u8>{self.ambient_pending}
     pub fn finish_ambient(&mut self,level:u8,accepted:bool){
-        if self.ambient_pending!=Some(level){return;}self.ambient_pending=None;self.ambient_refused=!accepted;
+        if self.ambient_pending!=Some(level){return;}self.ambient_pending=None;self.ambient_refused = !accepted;
         if accepted{self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:None,ao:Some(level)}));}
     }
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
