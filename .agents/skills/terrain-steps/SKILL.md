@@ -350,6 +350,26 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   A railway near the track and not along it crosses under (the line in the valley there,
   laid on the deck at first). A way along the track the outline's length is on the deck at
   the track's height: Branický most's footway put the railway bridge 5 m over the Vltava.
+- A tram's bridge the same: the map's tram tracks aren't structure ways (only highways
+  are), so an outline carrying nothing but trams had no ends of its own and took IPR's
+  top over all of it, one height: the tram viaduct over Krejcárek in Libeň, 465 m long
+  and falling 22 m, lay flat at 223.5 m (IPR's faces there take in the road bridge over
+  it), 10–25 m over the streets the trams run on into. Where tram tracks run along an
+  outline and no railway does, its ends are where they come off it (`track_ends` on the
+  tram lines, `trams` in `structures.build`), and IPR's faces give its height only point
+  by point, near the line between them (`deck_at`), not as one height for the deck.
+  The same goes for a railway's outline: with its track's ends known, IPR's top over it
+  all no longer makes it one height (Vysočany's bridge, falling 7 m, lay at its lower end).
+  Only tracks leaving through the outline's two ends count (`TRACK_END`, a fifth of its
+  length at either end): at Vysočany branches leave its side over the valley at 206 m and
+  outvoted the main tracks' embankment at its end, 213.6 m, a step of 7.5 m onto the deck.
+- The tiles keep every bridge's outline in one area with no layers, and the terrain joins
+  them up across tiles. An outline the map puts over others (`layer` 2 and up) comes from
+  the streets layer apart (`raised` in each chunk, `structures.raised_outlines`) and stays
+  apart from what's under it (`layered_outlines`): at Michle the main line's bridge
+  (layer 2) over Záběhlická's (layer 1) was one deck at the street's height, and the
+  railway was laid on it, 8.3 m under the track coming onto it. Adding a field to the
+  streets layer needs it rebuilt: `build_tiles.py praha --layers streets`.
 - A rampart has a wall on each face, and a battered wall is surveyed along its crown
   and along its foot: the ground at the foot of one line is on the high side of the
   other. What one wall has put at its foot no other wall lifts (`lowered` in
@@ -517,6 +537,25 @@ it runs in the street `IN_STREET` (15 m) or more on end: a footway or a track on
 that only crosses under a deck covers a few metres of it, and the tram ramp up to
 Barrandov had 4–7 m of both its tracks laid 20–29 m down at each one
 (`scripts/check-rails.mjs` finds such gaps).
+A deck is paved as one with streets (`deckLayers`) wherever it carries a car road, in
+every tile it's in: a tile has only the streets clipped to it, and a corner of a deck with
+none of them was dark asphalt between two paved tiles (the tram ramp up to Barrandov,
+on one level with K Barrandovu). `layers.DeckRoads` marks a tile's piece of a level
+`roads` when a car road's bridge way of that level runs on the same deck, its outlines in
+the tiles round it joined up.
+Those rules still put a tram's track on a deck it only crosses under at an angle (Těšnov,
+7 m up for a few metres) and under a deck it runs on where the street there is paved as a
+street (Hlávkův most over Štvanice, 7 m down). Heights settle it (`structures.settle_levels`,
+with the tiles' heights from `tile_heights.py`): a run on one level that makes a step of
+more than 1 m with the runs either side takes their level, shortest first, if that level is
+there all along it (inside its outline), meets them within 1 m and runs on without a step
+of its own (so a tram doesn't go down into a dip under a real bridge). Runs of up to 80 m;
+one out to the tile's edge only up to 30 m and after the rest, as it goes on beyond (the foot
+of the ramp up to Barrandov had a 53 m deck run there that went down onto the ground); a
+track's ends are held by the tracks that meet it, at their ends or partway along them.
+In praha: tram steps over 0.5 m 142 → 43. What's left are mostly the bridges' own heights
+against the ground at their ends (Branické nádraží, 2–3 m; the Barrandov ramp's foot) and an
+outline at Libeň with no ways on it, flat at 223.5 m over a tram on the ground 25 m below.
 
 ## Check which game you're photographing
 
