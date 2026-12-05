@@ -1271,6 +1271,7 @@ impl App {
         let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
         if self.metro_trip.active() { return self.metro_action(native_metro_trip::Key::Confirm,false); }
+        if self.traffic_take.active()&&self.game.paused{return Ok(true);}
         if self.traffic_take.preparing()&&!self.traffic_take.cancelling(){return Ok(true);}
         if (self.bus_service.driver.is_some()||self.refuse.driver.is_some()||self.traffic_take.active()) && self.game.boarding.walking(){self.bus_cancel_entry()?;return Ok(true);}
         if self.player_air_interact()?{return Ok(true)}

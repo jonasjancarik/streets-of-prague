@@ -48,16 +48,18 @@ impl State {
         self.pending.as_mut().map(|p| &mut p.driver)
     }
     pub(crate) fn reserve(budget: &GraphBudget) -> Result<GraphMemory> {
-        Ok(budget.reserve_memory(
-            std::mem::size_of::<Self>()
-                + std::mem::size_of::<Pending>()
-                + 2 * std::mem::size_of::<usize>(),
-        )?)
+        Ok(budget.reserve_memory(Self::reservation_bytes())?)
+    }
+    const fn reservation_bytes() -> usize {
+        std::mem::size_of::<Self>()
+            + std::mem::size_of::<Pending>()
+            + 2 * std::mem::size_of::<usize>()
     }
     pub(crate) fn status(&self) -> serde_json::Value {
-        serde_json::json!({"pending":self.pending.as_ref().map(|p|serde_json::json!({"epoch":p.epoch,"car":p.id,"support":p.region,"birth_started":p.anchor.is_some(),"cancel":p.cancel,"cursor_work":p.cursor.as_ref().map(|c|c.work()),"graph_bytes":p._memory.bytes()})),"last_car":self.last_car,"last_driver":self.last_driver,"takeovers":self.takeovers,"evictions":self.evictions,"cancellations":self.cancellations})
+        serde_json::json!({"record_capacity_bytes":Self::reservation_bytes(),"pending":self.pending.as_ref().map(|p|serde_json::json!({"epoch":p.epoch,"car":p.id,"support":p.region,"birth_started":p.anchor.is_some(),"cancel":p.cancel,"cursor_work":p.cursor.as_ref().map(|c|c.work()),"graph_bytes":p._memory.bytes()})),"last_car":self.last_car,"last_driver":self.last_driver,"takeovers":self.takeovers,"evictions":self.evictions,"cancellations":self.cancellations})
     }
 }
+
 impl App {
     /// Receives the SAME unfiltered nearest-car result that the generic E path
     /// will use on false; never searches for a more convenient occupied car.
@@ -373,5 +375,38 @@ impl App {
         }
         self.traffic_take.pending.take();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_ordinary_takeover_storage_is_prepaid_before_detach() {
+        let bytes = State::reservation_bytes();
+        let budget = GraphBudget::new(sop_core::network::GraphLimits {
+            bytes,
+            ..Default::default()
+        });
+        let memory = State::reserve(&budget).unwrap();
+        assert_eq!(memory.bytes(), bytes);
+        assert_eq!(budget.usage().bytes, bytes);
+        assert!(State::reserve(&budget).is_err());
+        drop(memory);
+        assert_eq!(budget.usage().bytes, 0);
+        let tight = GraphBudget::new(sop_core::network::GraphLimits {
+            bytes: bytes - 1,
+            ..Default::default()
+        });
+        assert!(State::reserve(&tight).is_err());
+        assert_eq!(tight.usage().bytes, 0);
+        assert!(!State::default().active());
+        eprintln!(
+            "ordinary takeover State{}B/Pending{}B/paid{}B; same-Scene candidate overlap{}B before separately paid Source cursor topology",
+            std::mem::size_of::<State>(),
+            std::mem::size_of::<Pending>(),
+            bytes,
+            bytes * 2
+        );
     }
 }

@@ -172,6 +172,7 @@ fn occupied_traffic_cancel_releases_one_actual_driver_and_remounts_same_lease() 
     player.preflight_ordinary_entry(&game,vehicle,&Flat,Look::SOURCE_SELF).unwrap();
     let original=serde_json::to_value(&game.car).unwrap();let before=ids.available();
     let mut motion=NativeMotion::new(Default::default()).unwrap();
+    assert_eq!(player.interaction_choice(&game,&motion,traffic.agents(),&Flat,&[],&Default::default()).unwrap(),native_player_vehicle::InteractionChoice::Vehicle(Some(Key::City(id))));
     let reservation=motion.reserve_city_control_slot(id).unwrap();
     let (vehicle,driver)=traffic.detach_ordinary_driver(id).unwrap();
     let source=serde_json::to_value(&vehicle.car).unwrap();

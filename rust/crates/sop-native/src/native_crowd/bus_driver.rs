@@ -264,11 +264,11 @@ mod tests {
         let _batch=graph.add_batch(serde_json::from_value(f["cases"][0]["definition"]["edges"].clone()).unwrap()).unwrap();
         let ids=CityIds::new(graph.budget(),16).unwrap();
         let mut c=NativeCrowd::new_with_capacity(&graph,ids.clone(),1,8).unwrap();
+        c.core.set_source_room(1).unwrap();
         c.sync_graph(&graph,1).unwrap();
         let at=graph.edges()[0].path().at(2.);
         c.prepare_first(&graph,&Clear,[at.x,at.y],Wardrobe::default(),&mut||0.4).unwrap();
         let original=c.admit(&Clear,&mut |_|true).unwrap().unwrap();
-        c.core.set_source_room(1).unwrap();
         c.note_shared_person(original,super::super::shared_admission::Role::Stop).unwrap();
         let before=ids.available();let revision=c.core.people()[0].pose_revision();
         let car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Hatch,None).unwrap(),at.x,at.y,at.ang).unwrap();
