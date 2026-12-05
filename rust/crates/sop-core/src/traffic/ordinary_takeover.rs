@@ -33,7 +33,7 @@ impl Traffic {
                         .car
                         .four_wheel()
                         .is_some_and(|p| p.class.ordinary())
-                    && self.ids.owns(&a.vehicle.identity)
+                    && (self.ids.owns(&a.vehicle.identity)||self.ids.parked_pool().is_some_and(|p|p.owns(&a.vehicle.identity)))
             })
     }
     pub fn detach_ordinary_driver(
@@ -45,13 +45,8 @@ impl Traffic {
         }
         let mut vehicle = self.detach(id).expect("validated actual Traffic owner");
         vehicle.cabin = CabinProvenance::OrdinaryDriverPending;
-        Ok((
-            vehicle,
-            OrdinaryDriver {
-                id,
-                ids: self.ids.clone(),
-            },
-        ))
+        let ids=if self.ids.owns(&vehicle.identity){self.ids.clone()}else{self.ids.parked_pool().expect("validated actual parked driver pool")};
+        Ok((vehicle,OrdinaryDriver{id,ids}))
     }
 }
 impl CityVehicle {

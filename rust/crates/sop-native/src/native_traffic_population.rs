@@ -28,6 +28,7 @@ impl Meta {
 )]
 pub(crate) enum BusRefill{Complete(Option<CityActorId>),Pending}
 pub(crate) type BusRefillFn<'a>=dyn FnMut(&mut Traffic,&mut dyn FnMut()->f64,&mut dyn FnMut(f64,f64)->bool,usize)->Result<BusRefill,NetworkError>+'a;
+pub(crate) type BeforeLifeFn<'a>=dyn FnMut(&CityLife,&mut Traffic,&mut dyn FnMut()->f64,usize)->Result<bool,NetworkError>+'a;
 pub struct CityLife {
     pub(super) sequence: u64,
     pub(super) clock: f64,
@@ -233,6 +234,7 @@ impl NativeTraffic {
         on_city_life: &mut impl FnMut(&CityLife, &mut dyn FnMut() -> f64) -> Result<bool, NetworkError>,
         mut on_bus_refill:Option<&mut BusRefillFn<'_>>,
         on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,
+        before_life:&mut Option<&mut BeforeLifeFn<'_>>,
     ) -> Result<Option<Population>, NetworkError> {
         if !Arc::ptr_eq(&self.population_owner, &population.owner) {
             return Err(NetworkError::Invalid("foreign native population owner"));
@@ -267,6 +269,7 @@ impl NativeTraffic {
             on_city_life,
             &mut on_bus_refill,
             on_retired,
+            before_life,
         );
         if !self.latch(result)? {return Ok(Some(population));}
         self.pending_population = None;
@@ -340,10 +343,10 @@ impl NativeTraffic {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn advance_population_with_sources(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:impl FnOnce(&CityLife,&mut dyn FnMut()->f64)->Result<(),NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let mut once=Some(on_city_life);
-        self.advance_population_polling(graph,world,frame,random,ready,receipt,&mut|life,random|{once.take().ok_or(NetworkError::Invalid("replayed immediate city life"))?(life,random)?;Ok(true)},on_bus_refill,on_retired).and_then(|done|if done{Ok(())}else{Err(NetworkError::Invalid("immediate life consumer held"))})
+        self.advance_population_polling(graph,world,frame,random,ready,receipt,&mut|life,random|{once.take().ok_or(NetworkError::Invalid("replayed immediate city life"))?(life,random)?;Ok(true)},on_bus_refill,on_retired,&mut None).and_then(|done|if done{Ok(())}else{Err(NetworkError::Invalid("immediate life consumer held"))})
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn advance_population_polling(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:&mut impl FnMut(&CityLife,&mut dyn FnMut()->f64)->Result<bool,NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>)->Result<bool,NetworkError>{
+    pub(super) fn advance_population_polling(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:&mut impl FnMut(&CityLife,&mut dyn FnMut()->f64)->Result<bool,NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,before_life:&mut Option<&mut BeforeLifeFn<'_>>)->Result<bool,NetworkError>{
         let g = frame.game;
         // A resource/readiness-interrupted batch resumes its remaining attempts.
         // Population timers freeze while interrupted; real admitted cars still move.
@@ -351,11 +354,14 @@ impl NativeTraffic {
             if self.bus_refill_pending&&!self.run_bus_refill(world,frame,random,receipt,on_bus_refill)?{return Ok(true);}
             self.continue_batch(graph, world, frame, random, ready, receipt)?;
         } else {
-            if !self.population_life {self.life_t -= frame.dt;}
-            if self.life_t < 0. || self.population_life {
+            if !self.population_life&&!self.population_before_life {self.life_t -= frame.dt;}
+            if self.life_t < 0. || self.population_life||self.population_before_life {
                 if !self.population_life {
-                self.life_t = 0.5;
-                self.life_rounds += 1;
+                if !self.population_before_life{self.life_t = 0.5;self.life_rounds += 1;self.population_before_life=true;}
+                let life=CityLife{sequence:self.steps,clock:frame.clock};
+                let used=self.external_bodies.len()+self.traffic.agents().len();let available=1024usize.saturating_sub(used);
+                if let Some(before)=before_life.as_deref_mut()&& !before(&life,&mut self.traffic,random,available)?{return Ok(false);}
+                self.population_before_life=false;
                 let [x, y] = actor(g);
                 self.retire.clear();
                 for a in self.traffic.agents() {

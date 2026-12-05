@@ -107,7 +107,7 @@ impl Sources<'_> {
         }
         Ok(())
     }
-    fn visit(&self, mut visit: impl FnMut(Post) -> Result<()>) -> Result<()> {
+    pub(crate) fn visit(&self, mut visit: impl FnMut(Post) -> Result<()>) -> Result<()> {
         let mut result = Ok(());
         let mut add=|post| {if result.is_ok(){result=visit(post);}};
         if let Some(epoch)=self.page.candidate_epoch(){
@@ -175,5 +175,27 @@ impl Sources<'_> {
             stamp: hash(&posts),
             posts,
         })
+    }
+}
+/// Borrowed current live furniture/ground owners for the rare Source pavement
+/// departure check. No render visibility, copied raster or second World owner.
+pub struct DepartureContext<'a>{pub loose_original:Option<&'a sop_core::driving::Car>,pub epoch:u32,pub stream:&'a crate::streaming::Streaming,pub ground:&'a crate::streaming::GroundView<'a>,pub lamps:&'a native_street_lamps::State,pub signals:Option<&'a native_signal_placement::State>,pub physics:&'a crate::native_physics_main::State,pub stops:Option<&'a native_departures::Prepared>}
+impl DepartureContext<'_>{
+    pub fn clear(&self,source:&native_street_lamps::Placement,p:[f64;2],n:[f64;2],half:f64)->Result<Option<bool>>{
+        use sop_core::play::Ground;
+        #[cfg(not(feature="rapier-physics"))]let _=self.physics;
+        let a=[p[0]+n[0]*half,p[1]+n[1]*half];let b=[p[0]-n[0]*half,p[1]-n[1]*half];
+        if [p,a,b].into_iter().any(|q|!self.ground.ready(q[0],q[1])){return Ok(None);}
+        if self.ground.solid(a[0],a[1])||self.ground.solid(b[0],b[1]){return Ok(Some(false));}
+        let mut covered=false;let radius=half+0.2;
+        for resident in self.stream.cache.residents(){let Some(prepared)=&resident.payload else{continue;};let bounds=prepared.world.bounds;if p[0]+radius<bounds[0]-10.||p[1]+radius<bounds[1]-10.||p[0]-radius>bounds[2]+10.||p[1]-radius>bounds[3]+10.{continue;}
+            if !self.stream.cache.playable(resident.ticket.tile){continue;}
+            if !self.lamps.parking_recipe_ready(source,&prepared.world){return Ok(None);}
+            let page=Page::from_prepared(self.stream.index(),resident.ticket,prepared)?;let Some(wire)=self.stream.parking_wire_receipt(resident.ticket)else{return Ok(None);};
+            if p[0]>=bounds[0]&&p[0]<bounds[2]&&p[1]>=bounds[1]&&p[1]<bounds[3]{covered=true;}
+            if prepared.world.pavement_fences_blocked(p[0],p[1],radius){return Ok(Some(false));}
+            let context=Sources{epoch:self.epoch,page,lamps:self.lamps,lamp_source:source,#[cfg(feature="rapier-physics")]wires:&self.stream.wire_poles,#[cfg(feature="rapier-physics")]physics:self.physics,wire_receipt:wire,signals:self.signals,stops:self.stops};let mut blocked=false;context.visit(|post|{blocked|=(p[0]-post.point[0]).hypot(p[1]-post.point[1])<radius+post.radius;Ok(())})?;if blocked{return Ok(Some(false));}
+        }
+        if covered{Ok(Some(true))}else{Ok(None)}
     }
 }

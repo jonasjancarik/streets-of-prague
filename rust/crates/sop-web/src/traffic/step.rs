@@ -408,6 +408,7 @@ impl City {
                     drop(v);
                     Ok(())
                 },
+                |_,_,_,_,_|Ok(true),
             )?;
             if let Some(population) = rest {
                 pending.population = Some(population);

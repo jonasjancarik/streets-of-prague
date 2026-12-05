@@ -39,6 +39,9 @@ pub(super) struct State {
     picture_memory:Option<TemporaryCpu>,
 }
 impl State {
+    pub fn initialize_departures(&mut self,epoch:u32,random:&mut sop_core::random::SessionRandom)->Result<()>{if let Some(c)=self.candidate_mut(epoch)?{c.registry.initialize_departures(random)?;}Ok(())}
+    #[allow(clippy::too_many_arguments,reason="Reuses the genuine Population phase and live source owners without a second movement path")]
+    pub fn on_pavement_life(&mut self,life:&native_traffic::CityLife,traffic:&mut sop_core::traffic::Traffic,motion:&mut native_motion::NativeMotion,graph:&sop_core::network::DriveGraph,world:&impl sop_core::play::Ground,at:[f64;2],available:usize,random:&mut dyn FnMut()->f64,seen:&mut impl FnMut(f64,f64)->bool,context:&native_parking_context::DepartureContext<'_>)->Result<bool>{let Some(registry)=&mut self.live else{return Ok(true);};anyhow::ensure!(registry.owns(context.stream.index(),context.epoch),"pavement live source epoch/map");let source=self.placement.as_ref().context("pavement authentic post placement owner")?;registry.pavement_life(life.sequence(),traffic,motion,graph,world,at,available,context.loose_original,random,seen,&mut|p,n,half|context.clear(&source.source,p,n,half))}
     pub fn primary_ids(&self)->Option<&CityIds>{self.candidate.as_ref().map(|c|&c.ids)}
     pub fn candidate_ids(&self, epoch: u32, target: [f64; 2]) -> Option<&CityIds> {
         self.candidate.as_ref().filter(|c| c.epoch == epoch && c.target == target).map(|c| &c.ids)
@@ -235,6 +238,7 @@ impl App {
                 match ids.ensure_parked_available(census.accepted){Ok(())=>{},Err(sop_core::network::NetworkError::Limit(_))=>{self.parking.wait=Some("actual parked namespace credit");return Ok(false);},Err(e)=>return Err(e.into())}
                 let queries=(||->Result<()>{self.person_contacts.as_mut().context("parking actual person queries")?.prepare_parked_queries(&stream.cache,total.accepted)?;self.city_traffic.as_mut().context("parking actual Traffic query owner")?.prepare_parked_count(&stream.cache,total.accepted)?;Ok(())})();
                 if let Err(e)=queries{if parking_credit_refusal(&e){self.parking.wait=Some("actual parked query credit");return Ok(false);}return Err(e);}
+                if let Err(e)=self.parking.live.as_mut().unwrap().prepare_departure_capacity(&stream.cache,census.accepted){if parking_credit_refusal(&e){self.parking.wait=Some("actual pavement live order credit");return Ok(false);}return Err(e);}
                 let next=match native_parking_registry::Registry::prepare(&mut self.parking.cold,stream.index(),&stream.cache,ids){Ok(r)=>r,Err(e) if parking_credit_refusal(&e)=>{self.parking.wait=Some("actual parked registry credit");return Ok(false);},Err(e)=>return Err(e)};
                 let registry=self.parking.live.as_mut().unwrap();registry.append(next)?;
                 self.city_traffic.as_mut().unwrap().install_parked_sources(&stream.cache,stream.index(),epoch,registry.banks())?;

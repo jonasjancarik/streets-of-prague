@@ -78,9 +78,9 @@ pass; no device result is claimed here.
 The Native accepted census and main/shadow/river selected draw union still need
 the combined runtime measurement. CPU census growth alone does not establish
 GPU fit: the existing near/cycle banks enforce 1024 inputs before culling and
-must refuse real overflow rather than omit cars. Source natural pavement
-departures/offscreen policy remain the ordered follow-on; retained pavement
-edge/station data is not a claim that the departure scheduler is connected.
+must refuse real overflow rather than omit cars. Actual accepted census/render fit and ordinary device acceptance remain with
+the combined candidate. Natural pavement departures are connected below;
+remaining admitted-class and offscreen-policy coverage stays an explicit audit.
 
 Source references: `src/tiles.ts` builds the sorted 3x3 neighbourhood and tile RNG;
 `src/parking.ts` owns offers, demand, constructor and placement order;
@@ -106,6 +106,41 @@ These are source/type checks; the accepted Native census, rendered cohort fit,
 parking Moto interaction and ordinary reset/menu/fresh device flow remain the
 combined candidate acceptance work.
 
+Natural pavement departures now use Source pavement.ts cadence: initial seeded
+10–25s wait before startup Hatch/Bike, existing half-second city-life credits,
+3s retry, then25–60s after success. Only visible undamaged stationary pavement
+four-wheel cars15–80m away qualify. The same chosen10–30m run and complete
+width/post/fence/loose-car checks survive real support waits. Native uses a
+deterministic bounded interpretation of Source's nontransitive random sort;
+V8 private-sort draw parity is intentionally not claimed.
+
+The same lease moves from logical parking or Motion into Traffic.adopt before
+Source retirement/refill. Actual route/cruise draws finish before detachment.
+No driver person is invented: ordinary Traffic driver authority remains implicit
+until the existing genuine eviction cursor. The non-vacant cabin/import marker
+keeps historical parked-body proof distinct from an empty car. Departures enter
+the sole finite Rapier roster even beyond the primary camera catchment, keeping
+normal Source crawl/merge/steering/stop rules through existing pedals. The first
+sole step may remain stopped before its normal AI intent arrives; no velocity
+servo, route teleport or second solve compensates for that adapter ordering.
+
+Candidate order stores full IDs in24B entries and is paid from the same Cache
+for current/candidate lifetimes before allocation. The fixed1024 picture bank
+now uses a paid full-ID-to-slot map (bounded2048 hash buckets); its new Graph
+loan precedes allocation, while held IDs reuse their sorted existing storage.
+Primary/Crowd/Parked addresses never enlarge the car-body domain. The physical
+1024-car union includes Original; a pure count/Graph/current-route refusal keeps
+the selected run but lets the existing tail make progress. Actual missing path
+ground retains the same positive Population token. Later held Crowd callbacks
+cannot repeat the earlier pavement cadence.
+
+Source save fields, money and crime rules are unchanged. A naturally departing
+car uses existing occupied E/ejection/return, same-body reset/import and arrival
+retirement. The existing city runner adds --pavement-check (optionally together
+with --parked-check), observing real cadence and same-ID finite movement without
+placing cars, editing clocks, forcing heat or applying NPC controls. A genuine
+absence of a suitable local Source subject remains an explicit observation gap.
+
 The parking worker invoice uses its own qualified 384MiB aggregate bound and
 actual retained loan, while each individual JSON/World keeps the existing
 read/decoded limit. The nine-JSON plus bus staging quote alone is253MiB plus
@@ -114,3 +149,13 @@ read/decoded limit. The nine-JSON plus bus staging quote alone is253MiB plus
 startup before the first parking read or accepted census. No budget or content
 limit is increased, and no invoice component is removed. Actual retained inputs
 and completed recipes are still checked against their same paid Cache loans.
+
+Departure source checks: the isolated coherent feature metadata chain passed
+before the latest Root reconciliation. Reconciled Core, World, App and Physics
+production declarations and Core unit declarations pass; the Render step then
+reported the unrelated SourceGlow uniform-size cast, fixed upstream by109576ee.
+The remaining combined Native/default/external declarations and actual tests are
+Root batch work. Existing runner parser/self-test passes; no departure device,
+census or performance result is claimed here. The bounded metadata set is
+128,798,579 bytes, using captured unchanged third-party dependencies and own
+coherent Source metadata only.

@@ -111,7 +111,7 @@ impl Riders {
                     }) {
                         return Err(Error::ForeignSource);
                     }
-                } else if p.vehicle.car.external_motion.is_some()&&!p.vehicle.car.stopped_external_matches(Some(id),epoch)&&!(matches!(p.intent,Some(Intent::Parked))&&p.vehicle.source_parked_readback(epoch,sequence))
+                } else if p.vehicle.car.external_motion.is_some()&&!p.vehicle.car.stopped_external_matches(Some(id),epoch)&&!((matches!(p.intent,Some(Intent::Parked))||p.vehicle.pavement_import(epoch,sequence))&&p.vehicle.source_parked_readback(epoch,sequence))
                     || (p.vehicle.car.two_wheel().is_some() && p.vehicle.car.cycle_rider().is_none()&&!matches!(p.intent,Some(Intent::SourceLoose|Intent::Parked)))
                 {
                     return Err(Error::ForeignSource);
@@ -146,7 +146,7 @@ impl Riders {
                 .iter()
                 .position(Option::is_none)
                 .ok_or(Error::Limit)?;
-            let mut bike = if p.vehicle.car.requires_external_import(){Controller::insert_stopped(backend,&p.vehicle.car,p.matrix,epoch,Some(id),sequence)?}else if matches!(p.intent,Some(Intent::Parked)){Controller::insert_source_parked(backend,p.vehicle,p.matrix,epoch,sequence)?}else if matches!(p.intent,Some(Intent::SourceLoose)){Controller::insert_source_loose(backend,&p.vehicle.car,p.matrix,sequence)?}else{Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?};
+            let mut bike = if p.vehicle.car.requires_external_import(){Controller::insert_stopped(backend,&p.vehicle.car,p.matrix,epoch,Some(id),sequence)?}else if matches!(p.intent,Some(Intent::Parked))||p.vehicle.pavement_import(epoch,sequence){Controller::insert_source_parked(backend,p.vehicle,p.matrix,epoch,sequence)?}else if matches!(p.intent,Some(Intent::SourceLoose)){Controller::insert_source_loose(backend,&p.vehicle.car,p.matrix,sequence)?}else{Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?};
             let body = Body {
                 body: bike.body(),
                 collider: bike.collider(),

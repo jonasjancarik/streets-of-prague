@@ -350,6 +350,7 @@ impl App {
                 self.parking.bind_queries(stream,cold.epoch,&mut traffic,&mut people)?;
                 // Every added query/active-owner credit exists before the
                 // genuine Hatch and Bike advance this private Source cursor.
+                self.parking.initialize_departures(cold.epoch,&mut cold.random)?;
                 let player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch),target),&mut game,&world,&mut cold.random)?;
                 let foot=stock.foot().context("Source foot absent")?;game.walker.x=foot[0];game.walker.y=foot[1];game.walker.h=stock.heading().context("Source heading absent")?;game.refresh_support(&world);
                 let starter=native_startup_stock_main::prepare_starter(stock,&stream.navigation,&cold.ids,&world,&mut cold.random)?;
