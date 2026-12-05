@@ -61,6 +61,7 @@ pub enum Provenance {
     TunnelWall,
     TunnelRoof,
     Shed,
+    OsmBuilding,
 }
 impl Provenance {
     fn kind(self) -> Kind {
@@ -70,7 +71,7 @@ impl Provenance {
             Self::Kerb => Kind::Kerb,
             Self::StepWall => Kind::StepWall,
             Self::SurveyedStair => Kind::SurveyedStair,
-            Self::PristineIpr | Self::PassageLining | Self::Landmark => Kind::Building,
+            Self::PristineIpr | Self::PassageLining | Self::Landmark | Self::OsmBuilding => Kind::Building,
             Self::Barrier => Kind::Barrier,
             Self::BridgeDeck => Kind::BridgeDeck,
             Self::BridgeWall => Kind::BridgeWall,
@@ -277,6 +278,7 @@ pub struct Collector<'a> {
     cancelled: Option<&'a dyn Fn() -> bool>,
     terrain_provenance: Provenance,
     ipr_counts: Option<(u32, u32)>,
+    osm_digest:Option<[u8;32]>,
     vertex_index: Option<vertex_index::Index>,
     #[cfg(test)]
     reference_faces: Vec<(usize, [[u64; 3]; 3])>,
@@ -359,6 +361,7 @@ impl<'a> Collector<'a> {
             cancelled: None,
             terrain_provenance,
             ipr_counts: None,
+            osm_digest:None,
             vertex_index: None,
             #[cfg(test)]
             reference_faces: Vec::new(),
@@ -649,6 +652,9 @@ impl<'a> Collector<'a> {
         self.pristine_ipr_with_landmarks(bytes,counts,passages,None)
     }
     pub fn pristine_ipr_with_landmarks(&mut self,bytes:&[u8],counts:&IprCounts,passages:Option<&crate::passages::Prepared>,landmarks:Option<&crate::landmarks::Outcome>)->Result<()> {
+        self.pristine_ipr_inner(bytes,counts,passages,landmarks,true)
+    }
+    fn pristine_ipr_inner(&mut self,bytes:&[u8],counts:&IprCounts,passages:Option<&crate::passages::Prepared>,landmarks:Option<&crate::landmarks::Outcome>,finalize:bool)->Result<()> {
         let result = (|| {
             self.take(1)?;
             if bytes.len() < 8 || bytes.len() > crate::MAX_ASSET_BYTES {
@@ -674,7 +680,7 @@ impl<'a> Collector<'a> {
             }
             self.ipr_counts = Some((counts.triangles, counts.buildings));
             if n == 0 && landmarks.is_none_or(|p|p.replacements.is_empty()) {
-                return self.absent(Kind::Building);
+                return if finalize{self.absent(Kind::Building)}else{Ok(())};
             }
             for t in 0..n {
                 if landmarks.is_some_and(|p|p.excludes(t as u32)){continue;}
@@ -702,8 +708,26 @@ impl<'a> Collector<'a> {
                 let points=tri.map(|i|{let p=model.positions[i as usize];[p[0],-p[2],p[1]]});
                 self.triangle_inner(Kind::Building,Provenance::Landmark,0,Role::Solid,points)?;
             }}}
-            self.complete(Kind::Building)
+            if finalize{self.complete(Kind::Building)}else{Ok(())}
         })();
+        self.reject(result)
+    }
+    pub(crate) fn source_buildings(&mut self,world:&World,raw:Option<&[u8]>,counts:Option<&IprCounts>,available:usize)->Result<()> {
+        let prior_limit=self.limits.bytes;
+        self.limits.bytes=self.limits.bytes.min(self.owned.checked_add(available).ok_or(Error::Limit("OSM worker scope overflow"))?);
+        let result=(||{
+            let osm=world.osm_buildings.as_ref().ok_or(Error::Missing(Kind::Building))?;
+            if !Arc::ptr_eq(&self.index,&world.index)||self.tile!=osm.tile()||!osm.belongs(world){return Err(Error::Identity);}
+            match (raw,counts){
+                (Some(raw),Some(counts))=>self.pristine_ipr_inner(raw,counts,world.passages.prepared.as_deref(),Some(&world.landmarks),false)?,
+                (None,None)=>{for source in &world.landmarks.replacements{let model=&source.model;for tri in &model.triangles{self.triangle_inner(Kind::Building,Provenance::Landmark,0,Role::Solid,tri.map(|i|{let p=model.positions[i as usize];[p[0],-p[2],p[1]]}))?;}}},
+                _=>return Err(Error::Identity),
+            }
+            for tri in osm.physical(){self.triangle_inner(Kind::Building,Provenance::OsmBuilding,0,Role::Solid,*tri)?;}
+            self.osm_digest=Some(osm.metadata_digest());
+            if self.layers.iter().any(|l|l.kind==Kind::Building){self.complete(Kind::Building)}else{self.absent(Kind::Building)}
+        })();
+        self.limits.bytes=prior_limit;
         self.reject(result)
     }
     /// Existing prepaid physical construction ceiling, including Vec growth.
@@ -758,9 +782,10 @@ impl<'a> Collector<'a> {
         match (&meta.ipr, self.ipr_counts) {
             (Some(counts), Some((triangles, buildings)))
                 if counts.triangles == triangles && counts.buildings == buildings => {}
-            (None, None) if self.coverage[Kind::Building as usize] == Coverage::SourceAbsent => {}
+            (None, None) if self.coverage[Kind::Building as usize] == Coverage::SourceAbsent || world.osm_buildings.as_ref().is_some_and(|p|p.belongs(&world)&&self.osm_digest==Some(p.metadata_digest())) => {}
             _ => return Err(Error::Identity),
         }
+        if world.osm_buildings.as_ref().is_some_and(|p|p.stats.triangles>0&&(!p.belongs(&world)||self.osm_digest!=Some(p.metadata_digest()))){return Err(Error::Missing(Kind::Building));}
         let road = meta.roads.values().any(|ps| !ps.is_empty());
         let bridge = meta
             .structures

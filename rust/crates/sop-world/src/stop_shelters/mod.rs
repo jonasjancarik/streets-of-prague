@@ -45,6 +45,7 @@ pub struct Inputs {
     raw: Raw,
     glass: Vec<(u32, Shape)>,
     drawn: Vec<(u32, Shape)>,
+    osm_excluded:Vec<u32>,
     digest: [u8; 32],
     metadata_hash: [u8; 32],
     map: Weak<MapIndex>,
@@ -138,6 +139,11 @@ impl Inputs {
             .enumerate()
             .filter(|(_, b)| b.own && (raw.ipr.is_none() || b.no_ipr) && !given_way(b))
             .collect();
+        let mut osm_excluded=Vec::new();
+        osm_excluded.try_reserve_exact(raw.buildings.len())?;
+        for (row,b) in raw.buildings.iter().enumerate(){
+            if b.own&&(raw.ipr.is_none()||b.no_ipr)&&!extrude.iter().any(|(i,_)|*i==row){osm_excluded.push(row as u32);}
+        }
         let marked = extrude.iter().any(|(_, b)| b.shelter == Some(1));
         let mut drawn = Vec::new();
         for (row, b) in extrude {
@@ -145,7 +151,7 @@ impl Inputs {
                 drawn.push((row as u32, s));
             }
         }
-        let bytes = size_of::<Self>()
+        let bytes = size_of::<Self>()+osm_excluded.capacity()*4
             + raw.buildings.capacity() * size_of::<source::Building>()
             + raw
                 .buildings
@@ -177,6 +183,7 @@ impl Inputs {
             raw,
             glass,
             drawn,
+            osm_excluded,
             digest: [0; 32],
             metadata_hash: crate::asset_hash::sha256(json),
             map: Arc::downgrade(index),
@@ -187,6 +194,7 @@ impl Inputs {
         self.digest = digest;
         self
     }
+    pub fn osm_excluded_rows(&self)->impl Iterator<Item=u32>+'_ {self.osm_excluded.iter().copied().chain(self.drawn.iter().map(|p|p.0))}
     pub fn glass_rows(&self) -> impl Iterator<Item = u32> + '_ {
         self.glass.iter().map(|v| v.0)
     }

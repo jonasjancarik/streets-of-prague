@@ -228,7 +228,7 @@ impl Renderer {
             })
             .sum()
     }
-    pub fn world_shell_chunks(&self)->usize{self.pages.values().filter(|p|p.ready).flat_map(|p|&p.stone).filter(|c|c.family==sop_world::facade_route::FacadeFamily::Shell).count()}
+    pub fn world_shell_chunks(&self)->usize{self.pages.values().filter(|p|p.ready).flat_map(|p|&p.stone).filter(|c|matches!(c.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding)).count()}
     pub fn world_triangles(&self) -> u64 {
         self.vertex_count as u64 / 3
             + self
@@ -410,6 +410,7 @@ impl Renderer {
         if family==sop_world::facade_route::FacadeFamily::Shell {
             anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail[0]==-1.&&a.detail[1]==1.&&a.detail[2]==1.&&matches!(a.detail[3],-1.|0.)&&a.facade[2]>0.&&(0.0..5.0).contains(&a.facade[3])&&a.sky.is_finite()),"shell Source attributes/exclusions");
         }
+        if family==sop_world::facade_route::FacadeFamily::OsmBuilding{anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail[0]==-1.&&a.detail[1]==1.&&a.detail[2]==1.&&matches!(a.detail[3],-1.|0.)&&a.facade[2]>=0.&&(0.0..14.0).contains(&a.facade[3])&&a.sky.is_finite()),"OSM actual Source wall/roof/equipment attributes");}
         if family==sop_world::facade_route::FacadeFamily::RoofClutter{anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade[2]==0.&&matches!(a.facade[3],0.|1.|2.|3.|4.|5.)&&a.sky.is_finite()),"roof clutter complete Source material attributes");}
         if family==sop_world::facade_route::FacadeFamily::Shelter {
             anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade[2]==0.&&(a.facade[3]==0.||(a.facade[3]==5.&&a.facade[0]==0.))&&a.sky.is_finite()),"shelter actual Source BLANK/roof attributes");

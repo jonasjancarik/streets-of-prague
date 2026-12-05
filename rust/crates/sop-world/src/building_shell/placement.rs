@@ -1,5 +1,5 @@
 use super::*;
-type Placed = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>, Vec<u32>,Vec<crate::building_close::GroupSpec>,Vec<StoneChunk>,super::roof_clutter::Stats);
+pub(super) type Placed = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>, Vec<u32>,Vec<crate::building_close::GroupSpec>,Vec<StoneChunk>,super::roof_clutter::Stats);
 type Split = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>);
 use std::{
     collections::{HashMap, HashSet},
@@ -130,7 +130,7 @@ fn hits(input: &Inputs, p: [f64; 2], work: &mut u64) -> Result<Vec<usize>> {
     }
     Ok(out)
 }
-fn parties(walls: &[Wall], input: &Inputs, work: &mut u64) -> Result<HashSet<usize>> {
+fn parties(walls: &[Wall], input: &Inputs, work: &mut u64,footprints:bool) -> Result<HashSet<usize>> {
     let turns = rnd(std::f64::consts::PI / 0.03) as i64;
     let mut buckets = HashMap::<(i64, i64), Vec<usize>>::new();
     let key = |w: &Wall| {
@@ -173,7 +173,7 @@ fn parties(walls: &[Wall], input: &Inputs, work: &mut u64) -> Result<HashSet<usi
                 }
             }
         }
-        if party.contains(&i) || w.length < 2. {
+        if !footprints || party.contains(&i) || w.length < 2. {
             continue;
         }
         let steps = (rnd(w.length / 2.) as usize).max(3);
@@ -205,7 +205,7 @@ fn coords(
     world: &World,
     input: &Inputs,
     v: &[Vertex],
-    stats: &mut Stats,
+    stats: &mut Stats,footprints:bool,
 ) -> Result<(Vec<[f32; 4]>, Vec<Wall>)> {
     let n = v.len() / 3;
     let mut parent = vec![usize::MAX; n];
@@ -366,7 +366,7 @@ fn coords(
             bay: 0.,
         });
     }
-    let party = parties(&walls, input, &mut stats.work)?;
+    let party = parties(&walls, input, &mut stats.work,footprints)?;
     for &i in &party {
         for &t in &walls[i].tris {
             for a in &mut attrs[t * 3..t * 3 + 3] {
@@ -516,9 +516,16 @@ pub(super) fn place(
     raw: &[u8],
     mut vertices: Vec<Vertex>,
     stats: &mut Stats,
+    osm:Option<&crate::osm_buildings::Prepared>,
 ) -> Result<Placed> {
     let n = vertices.len() / 3;
     charge(&mut stats.work, n as u64 * 64)?;
+    let osm_codes;let osm_base;
+    let (codes,base)=if let Some(source)=osm {
+        ensure!(source.belongs(world)&&source.body_vertices==vertices.len(),"OSM actual facade source");
+        osm_codes=vec![0u8;n];osm_base=(0..n).map(|t|vertices[t*3].color.map(|c|(f64::from(c)*255.+0.5).floor()as u8)).collect::<Vec<_>>();
+        (&osm_codes[..],&osm_base[..])
+    }else{
     let color = (8 + n * 18 + 3) & !3;
     let material = color + n * 3;
     ensure!(
@@ -529,7 +536,10 @@ pub(super) fn place(
     let base = (0..n)
         .map(|t| raw[color + t * 3..color + t * 3 + 3].try_into().unwrap())
         .collect::<Vec<[u8; 3]>>();
-    let (mut attrs, mut walls) = coords(world, input, &vertices, stats)?;
+    osm_base=base;
+    (codes,&osm_base[..])
+    };
+    let (mut attrs, mut walls) = coords(world, input, &vertices, stats,osm.is_none())?;
     for t in 0..n {
         let code = (codes[t] >> 4) as usize;
         if code > 0 && code < style().codes.len() && attrs[t * 3][2] > 0. {
@@ -541,7 +551,7 @@ pub(super) fn place(
             }
         }
     }
-    let owners = owner(&vertices, &attrs, &base, |_| false);
+    let owners = owner(&vertices, &attrs, base, |_| false);
     let flats = pitched(&vertices, &attrs, &walls, &owners);
     let mut picks = HashMap::new();
     // Source look selection, storey fitting and row masks share building seeds.
@@ -633,8 +643,9 @@ pub(super) fn place(
             rows(&mut attrs, wall, s, 0.8 + fit * 0.45 / 31.);
         }
     }
+    if osm.is_none(){
     // Source measured walls/chimneys retain their original linear photographic colour.
-    let own = owner(&vertices, &attrs, &base, |t| {
+    let own = owner(&vertices, &attrs, base, |t| {
         [11, 15].contains(&(codes[t] & 15))
     });
     let mut at = HashMap::<usize, (f64, f64, usize)>::new();
@@ -678,6 +689,7 @@ pub(super) fn place(
             }
         }
     }
+    }
     // Survey roof windows/chimneys and party walls never acquire facade modules.
     for t in 0..n {
         if [10, 11].contains(&(codes[t] & 15)) {
@@ -685,6 +697,10 @@ pub(super) fn place(
                 a[2] = 0.;
             }
         }
+    }
+    if let Some(source)=osm {
+        for (range,finish) in &source.flat{for a in &mut attrs[range.clone()]{a[3]=*finish as f32;}}
+        for range in &source.modeled{attrs[range.clone()].fill([0.;4]);}
     }
     let mut mapped = Vec::new();
     for wall in &walls {
@@ -712,7 +728,7 @@ pub(super) fn place(
         RoofWall{nx:w.nx,nz:w.nz,a:w.a,t,from:w.from,length:w.length,top:w.top_y,bays:if w.rows.is_empty(){bays(f64::from(attrs[w.tris[0]*3][3]),w.length)}else{w.rows.len()}}
     }).collect::<Vec<_>>();
     let roof_room=stats.preparation_limit.checked_sub(stats.preparation_bound).context("roof clutter same shell remaining credit")?;
-    let (roof,roof_stats)=super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w),&vertices,codes,&roof_walls,&hidden,roof_room)?;
+    let (roof,roof_stats)=if osm.is_some(){(Vec::new(),super::roof_clutter::Stats::default())}else{super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w),&vertices,codes,&roof_walls,&hidden,roof_room)?};
     stats.preparation_bound=stats.preparation_bound.checked_add(roof_stats.preparation_bytes).context("roof clutter full shell peak")?;
     let (v, a, p) = split(vertices, attrs, walls, stats)?;
     Ok((v, a, p, mapped,specs,roof,roof_stats))
