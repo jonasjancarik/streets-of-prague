@@ -280,6 +280,7 @@ impl App {
             self.progress.weather.conditions().wet as f32,
             [camera.eye[0], -camera.eye[2]],
             &visible,
+            &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
         )
     }
 }

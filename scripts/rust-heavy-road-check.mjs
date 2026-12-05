@@ -10,6 +10,7 @@ export const heavyRoad=c=>['truck','artic','garbage'].includes(c);
 export function heavyProfile(c){const b=bank.bodies.find(b=>b.type===c);assert(b,'canonical heavy body');return {class:c,body_style:'default',variant:null,spec:b.spec,axles:b.axles,length:b.spec.L,width:b.spec.W,doors:b.doors};}
 export function heavyEye(c){const b=bank.bodies.find(b=>b.type===c);assert(b);return[b.spec.L/2-b.vr_cab[0],b.vr_cab[1],-(b.spec.W/2-.6)];}
 export function heavyCapture(s,c,view,seated){
+ if(s.car_environment?.renderer?.staged)assert(s.car_environment.renderer.heavy_consumer,'Heavy material lost the actual shared environment owner');
  const h=s.heavy_roads;assert(h?.assets_ready&&!h.loading&&!h.error&&!h.gpu_error&&h.cpu_credit>0&&h.view_cpu_bytes>0,'complete heavy model/CPU owner');
  assert(h.render?.instances>0&&h.render.buffer_bytes===8303692&&h.renderer_cpu_bytes>0,'actual heavy geometry/poses not resident');
  if(seated){assert(same(h.owned?.id,s.player_vehicle.id)&&h.owned.class===c,'actual owned heavy picture ID');serviceDents(s,h.owned.draw_dents);const id=s.player_vehicle.id,key=id.generation*4294967296+id.slot+3;assert.equal(h.render.cockpit,view==='eye'?key:null);assert.equal(s.cockpit.render.heavy,view==='eye'?key:null);}

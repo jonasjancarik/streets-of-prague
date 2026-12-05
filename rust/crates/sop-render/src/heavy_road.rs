@@ -10,6 +10,8 @@ use anyhow::{Context, Result, ensure};
 use sop_world::models::{ModelIdentity, heavy_road::PreparedHeavyRoad};
 use std::{mem::size_of, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
+pub const POSE_BYTES:usize=384;
+pub const ENVIRONMENT_CPU_BYTES:usize=2*size_of::<Arc<()>>();
 pub const MAX_INSTANCES: usize = 1024 * 3;
 pub const GPU_BYTES: u64 = 16 * 1024 * 1024;
 pub const PREPARATION_CPU_BYTES: usize = 64 * 1024 * 1024;
@@ -40,7 +42,7 @@ struct Packed {
     driver_dent: [f32; 4],
     blows: Dents,
 }
-const _: () = assert!(size_of::<Packed>() == 384);
+const _: () = assert!(size_of::<Packed>() == POSE_BYTES);
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Fittings {
@@ -94,6 +96,7 @@ impl Frame {
         for i in input {
             ensure!(
                 i.kind < 3
+                    && i.lamps<crate::car_environment::frame::PACKED_LIMIT
                     && i.surface < 4
                     && i.model
                         .iter()
@@ -161,6 +164,7 @@ impl Frame {
     }
 }
 pub struct ReadyHeavyRoad {
+    environment:Arc<()>,
     asset: ModelIdentity,
     renderer: Arc<()>,
     generation: u64,
@@ -172,7 +176,7 @@ pub struct ReadyHeavyRoad {
     amber:wgpu::Buffer,
     amber_led:wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
-    empty: wgpu::BindGroup,
+    environment_bind: wgpu::BindGroup,
     opaque: crate::sun_shadows::Pipeline,
     glass: crate::sun_shadows::Pipeline,
     geometry: [Range<u32>; DRAWS],
@@ -182,8 +186,9 @@ impl ReadyHeavyRoad {
     pub(crate) fn cockpit_id(&self) -> Option<u64> {
         self.frame.status.cockpit
     }
-    fn check(&self, r: &Renderer) -> Result<()> {
+    pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(Arc::ptr_eq(&self.environment,&r.car_environment()?.token),"heavy car environment owner replaced");
         let s = r.source_scene.as_ref().context("heavy Source scene")?;
         ensure!(
             Arc::ptr_eq(&self.renderer, &r.hatch_owner)
@@ -219,7 +224,7 @@ impl ReadyHeavyRoad {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(2, &self.environment_bind, &[]);
         if let Some(s) = shared {
             p.set_bind_group(3, s, &[]);
         }
@@ -266,7 +271,7 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("heavy Source shader seam")?;
     Ok(format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
@@ -280,7 +285,8 @@ pub fn shader() -> Result<String> {
                 "dents_bank[instance].rows",
                 "heavy_poses[instance].blows.rows"
             ),
-        format_args!("{}\n{}",include_str!("heavy_road.wgsl"),include_str!("refuse_beacons.wgsl"))
+        format_args!("{}\n{}",include_str!("heavy_road.wgsl"),include_str!("refuse_beacons.wgsl")),
+        crate::car_environment::frame::wgsl()
     ))
 }
 
@@ -344,6 +350,9 @@ fn amber_pipeline(r:&Renderer,module:&wgpu::ShaderModule,layout:&wgpu::PipelineL
 }
 impl Renderer {
     pub async fn prepare_heavy_roads(&self, source: &PreparedHeavyRoad) -> Result<ReadyHeavyRoad> {
+        let environment=self.car_environment()?;
+        let limits=self.device.limits();
+        ensure!(limits.max_inter_stage_shader_variables>=9&&limits.max_sampled_textures_per_shader_stage>=13&&limits.max_samplers_per_shader_stage>=6,"heavy shared environment adapter limits");
         let scene = self.source_scene.as_ref().context("heavy Source scene")?;
         self.check_source_owner(scene)?;
         ensure!(
@@ -507,17 +516,7 @@ impl Renderer {
                 wgpu::BindGroupEntry{binding:2,resource:amber.as_entire_binding()},
             ],
         });
-        let empty_layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("heavy unused group"),
-                entries: &[],
-            });
-        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("heavy unused group"),
-            layout: &empty_layout,
-            entries: &[],
-        });
+        let environment_bind=environment.bind.clone();
         let pipeline_layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -525,7 +524,7 @@ impl Renderer {
                 bind_group_layouts: &[
                     Some(&self.camera_layout),
                     Some(&layout),
-                    Some(&empty_layout),
+                    Some(&environment.layout),
                     Some(shared),
                 ],
                 immediate_size: 0,
@@ -566,6 +565,7 @@ impl Renderer {
         let mut frame = Frame::new();
         frame.status.buffer_bytes = buffer_bytes;
         Ok(ReadyHeavyRoad {
+            environment:environment.token.clone(),
             asset: source.identity(),
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
@@ -576,7 +576,7 @@ impl Renderer {
             _fittings: fitted,
             amber,amber_led,
             bind,
-            empty,
+            environment_bind,
             opaque,
             glass,
             geometry,

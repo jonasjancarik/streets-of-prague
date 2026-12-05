@@ -409,8 +409,9 @@ pub fn shader(profile: SourceProfile) -> String {
         "fn formed_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}"
     };
     let sun=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::sun_shadows::WGSL}else{"fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}"};
+    let lamps=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::street_lamps::WGSL}else{"fn source_lamp_light(world:vec3<f32>,normal:vec3<f32>,roofs:bool)->vec3<f32>{return vec3(0.);}"};
     format!(
-        "{sun}\n{}\n{}\n{}\n{}\n{atmosphere}\n{}",
+        "{sun}\n{lamps}\n{}\n{}\n{}\n{}\n{atmosphere}\n{}",
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
         include_str!("formed.wgsl").replace("*cloud_at(world)","*cloud_at(world)*source_sun_visibility(world,n)").replace("cloud_at(i.world)","(cloud_at(i.world)*source_sun_visibility(i.world,n))"),crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","cars[instance].blows.rows"),

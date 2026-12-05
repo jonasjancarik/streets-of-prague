@@ -60,6 +60,7 @@ impl View {
         night: bool,
         time: f64,
         visible: &impl Fn([f64; 2]) -> bool,
+        pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         ensure!(
             renderer.ambulances_ready(&state.assets().body),
@@ -90,6 +91,7 @@ impl View {
                     street,
                     false,
                     night,
+                    pack,
                 )?;
             }
         }
@@ -107,6 +109,7 @@ impl View {
                     street,
                     false,
                     night,
+                    pack,
                 )?;
             }
         }
@@ -128,6 +131,7 @@ impl View {
                 street,
                 eye && game.driving,
                 night,
+                pack,
             )?;
         }
         renderer.update_ambulances(&state.assets().body, &self.input)?;
@@ -155,6 +159,7 @@ impl View {
         street: bool,
         hide_glass: bool,
         night: bool,
+        pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         ensure!(
             crate::native_medical::source_body(id,car)
@@ -222,12 +227,14 @@ impl View {
             } else {
                 0
             };
-        let pose = HatchPose::new(
+        let mut pose = HatchPose::new(
             transform.render_matrix(),
             HatchAppearance::from_hex(CityVehicle::SOURCE_AMBULANCE_PAINT, lamps)?,
             [0.; 4],
             wheels,
         )?;
+        pose.paint[3]=pack(id,[car.x,car.y],lamps)? as f32;
+        pose.validate()?;
         self.input.push(Instance {
             dents:sop_render::city_cars::near::dents::Dents::from_car(car),
             id,
@@ -277,14 +284,15 @@ mod tests {
             origin: [car.x, car.y, 0.],
             axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
         };
-        view.body(&source, lease.id(), &car, transform(&car), [1., 0.], true, false, false).unwrap();
+        view.body(&source, lease.id(), &car, transform(&car), [1., 0.], true, false, false,&mut|id,at,lamps|{assert_eq!(id,lease.id());assert_eq!(at,[car.x,car.y]);sop_render::car_environment::frame::pack_area(lamps,6)}).unwrap();
         assert_eq!(view.input.len(), 1);
+        assert_eq!(sop_render::car_environment::frame::unpack_area(view.input[0].pose.paint[3] as u32).1,6);
         assert_eq!(view.input[0].id, lease.id());
         assert_eq!(view.wheels.len(), 1);
         let first = view.input[0].pose.roll;
         view.input.clear();
         car.x += 2.;
-        view.body(&source, lease.id(), &car, transform(&car), [0., 1.], true, false, false).unwrap();
+        view.body(&source, lease.id(), &car, transform(&car), [0., 1.], true, false, false,&mut|_,_,lamps|Ok(lamps)).unwrap();
         assert_eq!(view.wheels.len(), 1, "same actual City ID keeps its wheel history");
         assert_ne!(view.input[0].pose.roll, first);
         assert!(view.input[0].pose.roll.iter().all(|v| v.is_finite()));

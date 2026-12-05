@@ -368,6 +368,7 @@ impl App {
             self.progress.clock.night(),
             self.progress.clock.t,
             &visible,
+            &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
         )?;
         if let Some(particles) = &mut self.fire.particles {
             let tint = self

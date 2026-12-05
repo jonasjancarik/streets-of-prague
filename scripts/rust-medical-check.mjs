@@ -15,6 +15,7 @@ const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 export function medical(s,{ready=false}={}){
  checkLocalR2(s,{ready:ready&&s.physics?.scene?.steps>0});const m=s.medical;assert(m?.requested,'actual ambulance profile absent');
  assert(!m.error&&!m.gpu_error&&!m.runtime?.fault,'actual medical owner/model fault');
+ if(m.render?.body?.buffers>0&&s.car_environment?.renderer?.staged)assert(s.car_environment.renderer.medical_consumer,'Medical material lost the actual shared environment owner');
  const p=s.police;assert(!p?.error&&!p?.gpu_error&&!p?.runtime?.fault&&!p?.arrest?.fault,
   'required clinical police owner/model fault: '+(p?.error??p?.gpu_error??p?.runtime?.fault??p?.arrest?.fault));
  if(m.runtime){assert.equal(m.runtime.profile,'source_ambulance');assert(m.runtime.rigs.length<=4&&m.runtime.crew.length<=1024);const ids=m.runtime.crew.map(p=>p.id.slot);assert.equal(new Set(ids).size,ids.length,'medical full-ID slot duplicated');}

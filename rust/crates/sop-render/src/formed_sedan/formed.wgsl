@@ -1,7 +1,7 @@
 // Source car.ts + webgpu/vehicles.ts coachwork/coachglass material semantics.
 // NativeSunHemi: actual shared sun/hemi/cloud/fog, and the Source car
 // environment atlas (car.ts carCoat: coachPaint x finish, coachGlass x 1).
-// No probe (High) or local lamp light. HDR, no OETF.
+// No probe (High). Actual shared local lamp lookup; HDR, no OETF.
 // Three187 GGX/clearcoat portions MIT: rust/licenses/three-LICENSE.txt.
 struct Camera {view_projection:mat4x4<f32>,eye:vec4<f32>};
 struct Pose {model:mat4x4<f32>,paint:vec4<f32>,doors:vec4<f32>,roll:vec4<f32>,level:vec4<f32>,shift:vec4<f32>,controls:vec4<f32>,blows:DentRows};
@@ -107,10 +107,11 @@ fn shade(i:Out,front:bool,glass:bool)->vec4<f32>{
  // carCoat before the glass/paint branch (uniform control flow for its mips).
  let code=round(i.finish);
  let finish=select(select(select(select(i.coat,.085,code==6.),.065,code==4.),.018,code==3.),1.,glass);
- let mirrored=finish*car_coat(c,n,v,vec3(0.),f32(i.car_area));
+ let lamp=source_lamp_light(i.world,n,false);
+ let mirrored=finish*car_coat(c,n,v,lamp,f32(i.car_area));
  var lit:vec3<f32>;var alpha=1.;
  if(glass){lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud_at(i.world),1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud_at(i.world));let code=round(i.finish);let cover=step(7.5,code);let rear=select(0.,.18,code==7.);let grazing=pow(1.-abs(dot(n,v)),3.);alpha=mix(.39+smoothstep(1.22,1.41,i.local_y)*.15+rear,.085,cover)+grazing*mix(.32,.26,cover);}else{lit=physical(c,n,v,i.world,round(i.finish),geometry_rough);}
- lit+=i.color*max(i.lit,0.)*1.6+mirrored;return formed_fog(vec4(lit,alpha),i.depth);
+ lit+=i.color*max(i.lit,0.)*1.6+mirrored+c*lamp;return formed_fog(vec4(lit,alpha),i.depth);
 }
 @fragment fn fs_opaque(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return shade(i,front,false);}
 @fragment fn fs_glazing(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let color=shade(i,front,true);if(i.glass_hidden!=0u){discard;}return color;}
