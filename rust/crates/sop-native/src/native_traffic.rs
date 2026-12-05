@@ -530,9 +530,11 @@ impl Snapshot {
         self.circles
             .sort_unstable_by_key(|c| (c.resting, c.cell, c.order));
     }
+    #[cfg(test)]
     fn near(&self, p: [f64; 2], radius: f64, out: &mut ObstacleBuffer) -> Result<(), NetworkError> {
         self.visit(p, radius, &mut |c| out.push(c.value))
     }
+    #[cfg(any(test,feature="rapier-physics"))]
     fn visit(
         &self,
         p: [f64; 2],
@@ -2066,7 +2068,7 @@ impl NativeTraffic {
                 })
             })
             .collect();
-        serde_json::json!({"profile":"native_known_actors","missing":["signals","scheduled_buses","city_parked_cars","full_crowd_population","trams","responders","furniture"],
+        serde_json::json!({"parked_query_credit":self.parked_query_credit_bytes(),"profile":"native_known_actors","missing":["signals","scheduled_buses","parked_natural_departures","full_crowd_population","trams","responders","furniture"],
             "profiles":profiles,"signals":self.signal_status(),
             "people_snapshot":self.people.len(),"emergency_snapshot":self.emergencies.len(),"cycles":self.mounted_riders(),"mounted_riders":self.mounted_riders(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,

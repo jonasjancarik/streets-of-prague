@@ -186,6 +186,10 @@ impl State {
         );
         Ok(s)
     }
+    pub fn can_rebind_accepted_shades(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.shade_scope.is_none_or(|epoch|epoch==old)}
+    /// Picture namespace only: retain accepted world-space rows and sequence.
+    /// This does not turn a Car readback into current physical authority.
+    pub fn rebind_accepted_shades(&mut self,old:u32,next:u32)->Result<()>{ensure!(self.can_rebind_accepted_shades(old,next),"actual accepted shade stopped namespace");if self.shade_scope.is_some(){self.shade_scope=Some(next);}Ok(())}
     pub fn begin_source(&mut self,epoch:u32){
         if self.shade_scope!=Some(epoch){self.shade_current.clear();self.shade_next.clear();self.shade_sum=f64::NAN;self.shade_sequence=0;self.shade_scope=Some(epoch);}
         self.begin();

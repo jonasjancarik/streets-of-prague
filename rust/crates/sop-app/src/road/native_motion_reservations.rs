@@ -149,17 +149,17 @@ impl NativeMotion {
         }
     }
     pub fn available_source_slots(&self)->usize{self.limits.loose.saturating_sub(self.loose.len()+self.reserved_returns())}
-    pub fn source_parked_ready(&self,parked:&sop_core::traffic::ParkedCar,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),Error>{
+    pub fn source_parked_ready(&self,epoch:u32,parked:&sop_core::traffic::ParkedCar,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),Error>{
         self.return_phase()?;self.source_loose_room()?;
-        if !parked.has_city_owner(ids)||self.indices.contains_key(&parked.id()){return Err(Error::Provider);}
+        if parked.car().requires_external_import()&&!parked.car().stopped_external_matches(Some(parked.id()),u64::from(epoch))||!parked.has_city_owner(ids)||self.indices.contains_key(&parked.id()){return Err(Error::Provider);}
         body_contact::validate(parked.car()).map_err(Error::Contact)?;
         if !native_car::ready(parked.car(),world,0.05){return Err(Error::Unready);}
         presentation::car_transform(parked.car(),parked.support(),world).map_err(|_|Error::Unready)?;Ok(())
     }
     #[allow(clippy::result_large_err,reason="Refusal retains actual unpublished parked owner")]
-    pub fn insert_source_parked(&mut self,vehicle:CityVehicle,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),RejectedVehicle>{
+    pub fn insert_source_parked(&mut self,epoch:u32,vehicle:CityVehicle,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),RejectedVehicle>{
         if let Err(error)=self.return_phase(){return Err(RejectedVehicle{error,vehicle});}
-        if !vehicle.source_parked_origin()||native_coast::moving(&vehicle.car)||vehicle.car.external_motion.is_some()||vehicle.car.physical.is_some(){return Err(RejectedVehicle{error:Error::Provider,vehicle});}
+        if !vehicle.source_parked_origin()||native_coast::moving(&vehicle.car)||vehicle.car.external_motion.is_some_and(|m|!vehicle.source_parked_readback(m.owner,m.sequence)&&!vehicle.car.stopped_external_matches(Some(vehicle.id()),u64::from(epoch)))||vehicle.car.physical.is_some(){return Err(RejectedVehicle{error:Error::Provider,vehicle});}
         let id=vehicle.id();self.insert_source_loose(vehicle,ids,world)?;let i=self.index(id).expect("published same parked ID");self.loose[i].settled=true;self.loose[i].active=false;Ok(())
     }
     pub fn source_loose_room(&self)->Result<(),Error>{

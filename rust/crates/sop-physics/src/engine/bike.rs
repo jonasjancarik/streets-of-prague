@@ -52,11 +52,21 @@ impl Bike {
         if car.two_wheel().is_none()||car.cycle_rider().is_some(){return Err(Error::ForeignSource);}
         Self::insert_policy(backend,car,matrix,sequence,true,true)
     }
+    pub(super) fn insert_parked_snapshot(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        let mut bike=Self::insert_policy_parked(backend,car,matrix,sequence,true,true,true)?;bike.steer=car.steer;
+        if let Some(m)=car.external_motion{for (i,w) in bike.vehicle.controller_mut().wheels_mut().iter_mut().enumerate(){w.rotation=m.wheel_rotation[i];w.steering=m.wheel_steering[i];}}
+        if let Some(m)=car.external_motion{let b=&mut backend.world.bodies[bike.body()];let w=Vector::new(m.angular_velocity[0],m.angular_velocity[2],-m.angular_velocity[1]);let velocity=Vector::new(m.linear_velocity[0],m.linear_velocity[2],-m.linear_velocity[1])+w.cross(b.center_of_mass()-b.position().translation);b.set_angvel(w,false);b.set_linvel(velocity,false);if m.sleeping{b.sleep();}}
+        Ok(bike)
+    }
+    pub(super) fn pending_landing(&self)->bool{self.landing.is_some()}
     fn insert_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64,npc:bool,source_loose:bool)->Result<Self,Error>{
+        Self::insert_policy_parked(backend,car,matrix,sequence,npc,source_loose,false)
+    }
+    fn insert_policy_parked(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64,npc:bool,source_loose:bool,parked:bool)->Result<Self,Error>{
         let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind() else{return Err(Error::ForeignSource);};
         // Source courier boxes are visual attachments, with the SAME cycle
         // specification/mass/circles/wheels already used by admitted NPCs.
-        if car.external_motion.is_some()
+        if car.external_motion.is_some()&&!parked
             || car.physical.is_some()
             || car
                 .two_wheel()

@@ -220,6 +220,7 @@ pub struct Block {
     closed: bool,
 }
 impl Identity {
+    pub(crate) fn rebind(mut self,car:&Car,old:u32,next:u32,id:CityActorId)->Result<Self,NetworkError>{if self.key.epoch!=old||self.id!=id||!self.profile_matches(car)||old.checked_add(1)!=Some(next){return Err(NetworkError::Invalid("stopped Source block owner"));}self.key.epoch=next;Ok(self)}
     fn profile_matches(self, car: &Car) -> bool {
         car.four_wheel()
             .is_some_and(|c| c.class == FourWheelClass::Police)
@@ -237,6 +238,8 @@ impl Identity {
     }
 }
 impl Block {
+    pub fn can_rebind_epoch(&self,old:u32,next:u32)->bool{self.key.epoch==old&&old.checked_add(1)==Some(next)&&self.members.iter().flatten().all(|m|m.key.epoch==old)}
+    pub fn rebind_epoch(&mut self,old:u32,next:u32)->Result<(),NetworkError>{if !self.can_rebind_epoch(old,next){return Err(NetworkError::Invalid("stopped Source block lifecycle"));}self.key.epoch=next;for m in self.members.iter_mut().flatten(){m.key.epoch=next;}Ok(())}
     pub fn new(key: Key, spot: Spot) -> Result<Self, NetworkError> {
         if key.epoch == 0
             || key.serial == 0

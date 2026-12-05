@@ -433,6 +433,7 @@ impl State{
         for f in self.crew.iter().filter(|f|usize::from(f.policy.member)%2==role){if !visible(f){continue;}let(packet,gear)=self.scratch.picture(&self.assets,f,life_size).map_err(|_|NetworkError::Invalid("Fire actual Source crew/equipment picture"))?;packets.push(f.id(),packet)?;self.gear.push(gear);}Ok(())
     }
     pub fn gear(&self)->&[sop_render::fire_gear::Instance]{&self.gear}
+    pub fn can_rebind_physics(&self)->bool{self.credit.is_none()&&self.impacts.iter().all(Option::is_none)}
     pub fn rebind_physics(&mut self)->anyhow::Result<()>{
         anyhow::ensure!(self.credit.is_none()&&self.impacts.iter().all(Option::is_none),"settle actual Fire Source prefix before rebind");self.r2_movers=None;self.retired.fill(None);#[cfg(feature="rapier-physics")]{self.r2_people=Default::default();}Ok(())
     }

@@ -77,7 +77,7 @@ impl Plan {
             if Some(id)==owned{continue;}
             let near=centres.clone().into_iter().any(|at|(v.car.x-at[0]).abs()<=16.+v.car.speed()/60.&&(v.car.y-at[1]).abs()<=16.+v.car.speed()/60.);
             let kept=old.contains(&Some(id));
-            let initial=near&&(matches!(candidate.intent,Some(Intent::Parked))||v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
+            let initial=v.car.requires_external_import()||matches!(candidate.intent,Some(Intent::Parked))||near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
             if kept||initial{select(&mut out,&mut counts,candidate,kept,false,world,support)?;}
         }
         // Primary bodies and every already-selected finite body seed the SAME

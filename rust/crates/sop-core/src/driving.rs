@@ -12,6 +12,9 @@ pub mod bridge;
 mod chassis;
 #[path = "driving_cycle.rs"]
 pub mod cycle;
+#[path="external_stop.rs"]
+mod external_stop;
+pub use external_stop::StoppedExternal;
 
 /// Fixed readback of a host-owned six-DOF body, in map axes [east,north,up].
 /// No integration, retained World handle, or logical-save representation.
@@ -198,6 +201,8 @@ pub struct Car {
     /// controller or alternative handling mode; legacy advancement refuses it.
     #[serde(skip)]
     pub external_motion: Option<ExternalMotion>,
+    #[serde(skip)]
+    external_stop:Option<std::sync::Arc<external_stop::Stopped>>,
     /// Source transient object references, omitted by source saves. The world
     /// owns raster admission; ordinary Physical never creates this controller.
     #[serde(skip)]
@@ -437,6 +442,7 @@ impl Car {
             travel: [0.; 4],
             physical: None,
             external_motion: None,
+            external_stop:None,
             tree_escape: None,
         }
     }

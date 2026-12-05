@@ -31,6 +31,7 @@ pub(super) struct State {
     placement: Option<PlacementOwner>,
     placement_pending: Option<(u64, Weak<sop_world::MapIndex>)>,
     serial: u64,
+    live_mode:bool,
     needed:Option<[[f64;2];2]>,
     pub wait: Option<&'static str>,
     pub error: Option<String>,
@@ -46,7 +47,7 @@ impl State {
         anyhow::ensure!(self.candidate.as_ref().is_none_or(|c| c.epoch == epoch), "parking candidate epoch");
         Ok(self.candidate.as_deref_mut())
     }
-    pub fn cancel_candidate(&mut self) { self.cold = None; self.candidate = None; self.wait = None; }
+    pub fn cancel_candidate(&mut self) { self.cold = None; self.candidate = None; self.live_mode=false; self.wait = None; }
     pub fn bind_queries(&mut self,stream:&Streaming,epoch:u32,traffic:&mut native_traffic::NativeTraffic,people:&mut native_person_contacts::NativePersonContacts)->Result<()>{
         let Some(c)=self.candidate_mut(epoch)? else{return Ok(());};
         anyhow::ensure!(c.registry.owns(stream.index(),epoch),"parking same candidate query source");
@@ -74,8 +75,8 @@ impl State {
         }Ok(())
     }
     pub fn visit_accepted_ground(&self,visit:&mut dyn FnMut(sop_core::city_identity::CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,f64)->Result<()>)->Result<()>{if let Some(live)=&self.live{live.visit_accepted_ground(visit)?;}Ok(())}
-    pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"wait":self.wait,"error":self.error,"placement_loading":self.placement_pending.is_some(),"picture_credit":self.picture_memory.as_ref().map(|p|p.bytes()),"cold":self.cold.as_ref().map(|c|c.status()),"candidate":self.candidate.as_ref().map(|c|c.registry.status()),"live":self.live.as_ref().map(|r|r.status())})
+    pub fn status(&self,point:[f64;2],motion:Option<&native_motion::NativeMotion>) -> serde_json::Value {
+        serde_json::json!({"wait":self.wait,"error":self.error,"placement_loading":self.placement_pending.is_some(),"picture_credit":self.picture_memory.as_ref().map(|p|p.bytes()),"cold":self.cold.as_ref().map(|c|c.status()),"candidate":self.candidate.as_ref().map(|c|c.registry.status(point,None)),"live":self.live.as_ref().map(|r|r.status(point,motion))})
     }
 }
 impl App {
@@ -84,7 +85,11 @@ impl App {
     }
     fn prepare_parking_picture_capacity(&mut self)->Result<bool>{
         let Some(c)=&self.parking.candidate else{return Ok(false);};
-        let Some(stream)=&self.streaming else{return Ok(false);};let census=c.registry.census();
+        let census=c.registry.census();
+        self.prepare_parking_picture_census(census)
+    }
+    fn prepare_parking_picture_census(&mut self,census:native_parking_cohort::Census)->Result<bool>{
+        let Some(stream)=&self.streaming else{return Ok(false);};
         let count=census.accepted.checked_add(1024).context("parking picture count overflow")?;
         if count>self.near_instances.capacity(){
             let bytes=std::mem::size_of::<Vec<sop_render::near_city_cars::Instance>>()+count*std::mem::size_of::<sop_render::near_city_cars::Instance>()+64;
@@ -147,32 +152,93 @@ impl App {
     }
     /// Called before the first full Crowd/Traffic/startup constructor stream.
     pub(super) fn poll_parking_constructors(&mut self, epoch: u32, target: [f64; 2], night: bool) -> Result<bool> {
+        self.poll_parking_work(epoch,target,night,false)
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(super) fn retire_parking_tiles(&mut self)->Result<bool>{
+        let Some(registry)=self.parking.live.as_mut()else{return Ok(true);};
+        let (Some(stream),Some((motion,_)),Some(traffic))=(&self.streaming,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking retirement actual scene owners");};
+        anyhow::ensure!(registry.owns(stream.index(),self.scene_epoch),"parking retirement actual map/epoch");
+        if !self.physics.r2_acknowledged(u64::from(self.scene_epoch))?{return Ok(false);}
+        while let Some(home)=registry.stale_home(stream.index(),&stream.cache){
+            traffic.parked_handback_ready()?;let mut retained=0;
+            // Every refusal is checked before the first actual owner is removed.
+            for row in 0..registry.home_count(home){if let Some(id)=registry.home_active_at(home,row){
+                let Some(v)=motion.vehicle(id)else{return Ok(false);};
+                match motion.parked_handback_ready(id){Ok(())=>{},Err(native_motion::Error::Sequence)=>return Ok(false),Err(e)=>anyhow::bail!("parking tile retirement phase: {e:?}")}
+                traffic.source_loose_retirement_ready(v)?;
+                let key=sop_core::fire::Key::City(id);let referenced=self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key));
+                if referenced{let source=self.fire.sources.as_ref().context("parking retained actual Fire source")?;source.preflight_retire_actual(id)?;retained+=1;}
+            }}
+            if let Some(source)=&self.fire.sources{source.preflight_retire_count(retained)?;}
+            for row in 0..registry.home_count(home){if let Some(id)=registry.home_active_at(home,row){
+                let v=motion.vehicle(id).unwrap();traffic.mark_source_loose_retired(v)?;
+                self.physics.retire_r2_car(u64::from(self.scene_epoch),Some(id))?;
+                let v=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parking same-lease tile drop: {e:?}"))?;
+                let key=sop_core::fire::Key::City(id);let referenced=self.fire.owner.as_ref().is_some_and(|f|f.references(key));
+                if let (Some(source),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){source.retire_actual(v,fires,referenced,false)?;}else{drop(v);}
+                registry.retired_active(home,row,id)?;traffic.forget_parked_active_snapshot(id);
+            }}
+            registry.retire_home(home)?;
+            traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
+        }Ok(true)
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(super) fn poll_live_parking(&mut self)->Result<bool>{
+        if self.parking.live.is_none(){return Ok(true);}
+        let target=self.player_air.current().map_or_else(||if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]},|(_,s)|s.point);
+        self.poll_parking_work(self.scene_epoch,target,self.progress.clock.night(),true)
+    }
+    fn poll_parking_work(&mut self,epoch:u32,target:[f64;2],night:bool,live:bool)->Result<bool>{
         if !self.parking_requested() { return Ok(true); }
         if self.parking._memory.is_none(){let Some(stream)=&self.streaming else{return Ok(false);};self.parking._memory=Some(stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<State>()+std::mem::size_of::<Candidate>()+128)?); }
         let crowd_capacity=if self.options.crowd{self.source_crowd_settings().capacity()}else{0};
         if let Some(error) = &self.parking.error { anyhow::bail!("Source parking: {error}"); }
-        if self.parking.candidate_ids(epoch, target).is_some() { return self.prepare_parking_picture_capacity(); }
+        if !live&&self.parking.candidate_ids(epoch, target).is_some() { return self.prepare_parking_picture_capacity(); }
         let Some(signals)=self.traffic_signals.source().cloned()else{self.parking.wait=Some("actual parking signal catalogue");return Ok(false);};
         if !self.prepare_parking_lamp_source()? { return Ok(false); }
         let (Some(stream), Some(mvp)) = (&mut self.streaming, &self.mvp) else { return Ok(false); };
-        if self.parking.cold.as_ref().is_some_and(|c| !c.matches(stream.index(), epoch, target)) { self.parking.cancel_candidate(); }
+        if self.parking.cold.as_ref().is_some_and(|c|if live{!c.same_scene(stream.index(),epoch)||!self.parking.live_mode}else{!c.matches(stream.index(),epoch,target)||self.parking.live_mode}) { self.parking.cancel_candidate(); }
         if self.signal_head_placement.is_none(){self.signal_head_placement=Some(native_signal_placement::State::new(signals,stream.index(),&stream.navigation.drive)?);}
         self.signal_head_placement.as_mut().unwrap().sync_graph(&stream.navigation.drive,stream.navigation.revision())?;
         let source = &self.parking.placement.as_ref().unwrap().source;
         let env = native_street_lamps_main::Env { world: &mvp.world, stream: Some(&stream.cache), navigation: Some(&stream.navigation) };
         if !self.street_lamps.prepare_parking_recipes(source, &env, &stream.cache, stream.cache.residents().filter_map(|r|r.payload.as_ref().map(|p| &p.world)))? { return Ok(false); }
         if self.parking.cold.is_none() {
-            self.source_crowd.begin_parking_support(stream, epoch)?;
-            self.parking.cold = Some(Box::new(Cohort::new(stream.index(), epoch, target, night, &stream.cache, stream.navigation.drive.budget())?));
+            if live{
+                let known=self.parking.live.as_ref().unwrap().known_tiles();
+                let Some(next)=Cohort::live(stream.index(),&stream.cache,stream.navigation.drive.budget(),(epoch,target,night,self.parking.serial),&known)?else{return Ok(true);};
+                self.parking.cold=Some(Box::new(next));self.parking.live_mode=true;
+            }else{
+                self.source_crowd.begin_parking_support(stream, epoch)?;
+                let mut next=Cohort::new(stream.index(), epoch, target, night, &stream.cache, stream.navigation.drive.budget())?;next.seed_serial(self.parking.serial)?;
+                self.parking.cold=Some(Box::new(next));self.parking.live_mode=false;
+            }
         }
+        if live&&self.parking.cold.as_ref().is_some_and(|c|!c.tickets_current(&stream.cache)){self.parking.cold=None;self.parking.live_mode=false;self.parking.wait=Some("actual parking source page retired");return Ok(false);}
         let cohort = self.parking.cold.as_mut().unwrap();
+        if stream.parking_should_yield(){cohort.yield_required_world();self.parking.wait=Some("actual required World worker before parking");return Ok(false);}
         if let Some(replacement) = stream.crowd_constructor_replacement() { cohort.follow_published(&stream.cache, replacement)?; }
         if let Some(done) = cohort.waiting_publication() {
-            let current = parking_posts_current(&self.street_lamps, source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, done)?;
+            let current = parking_posts_current(&self.street_lamps, source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.departures.prepared.as_ref(), done)?;
             cohort.retry_publication(stream.index(), &stream.cache, current)?;
         }
         if cohort.ready() {
             let census = cohort.census(stream.index(), &stream.cache)?;
+            if live{
+                let mut total=self.parking.live.as_ref().unwrap().census();total.accepted+=census.accepted;total.four_wheel+=census.four_wheel;total.moto+=census.moto;
+                // Release the mutable Streaming borrow before preparing actual views.
+                if !self.prepare_parking_picture_census(total)?{return Ok(false);}
+                let stream=self.streaming.as_ref().unwrap();let ids=self.city_ids.as_ref().context("parking actual live namespace")?;
+                ids.ensure_parked_available(census.accepted)?;
+                self.person_contacts.as_mut().context("parking actual person queries")?.prepare_parked_queries(&stream.cache,total.accepted)?;
+                self.city_traffic.as_mut().context("parking actual Traffic query owner")?.prepare_parked_count(&stream.cache,total.accepted)?;
+                let next=native_parking_registry::Registry::prepare(*self.parking.cold.take().unwrap(),stream.index(),&stream.cache,ids)?;
+                let registry=self.parking.live.as_mut().unwrap();registry.append(next)?;
+                self.city_traffic.as_mut().unwrap().install_parked_sources(&stream.cache,stream.index(),epoch,registry.banks())?;
+                self.parking.live_mode=false;self.parking.wait=None;return Ok(true);
+            }
+            tracing::info!(epoch,accepted=census.accepted,four_wheel=census.four_wheel,moto=census.moto,pavement=census.pavement,recipe_bytes=census.recipe_bytes,"actual accepted Source parked cohort before identity publication");
             let ids = CityIds::new_with_parked_pool(stream.navigation.drive.budget(), 1024,
                 crowd_capacity, census.accepted)?;
             let registry = native_parking_registry::Registry::prepare(*self.parking.cold.take().unwrap(), stream.index(), &stream.cache, &ids)?;
@@ -200,21 +266,21 @@ impl App {
         let Some(wires) = stream.parking_wire_receipt(ticket).cloned() else { self.parking.wait = Some("actual parking wire recipe"); return Ok(false); };
         let posts = self.street_lamps.parking_recipe_count_bound(source) + wires.geometry.standing.len() + self.signal_head_placement.as_ref().map_or(0, |s|s.parking_recipe_count_bound());
         let post_bytes = posts.checked_mul(std::mem::size_of::<sop_world::parking_inputs::producer::Post>()).and_then(|n|n.checked_add(std::mem::size_of::<native_parking_context::Snapshot>())).context("parking original post bound")?;
-        let home_bytes = Home::pristine_pin_bytes(prepared)?;
+        let home_bytes = if live{Home::pin_bytes(prepared)?}else{Home::pristine_pin_bytes(prepared)?};
         let mut bytes = Work::initial_credit(home_bytes, post_bytes)?;
         let assets = stream.parking_source();
         if assets.dynamic_country().is_some() && assets.needs_country_worker(ticket.tile) { bytes = bytes.max(sop_world::tile_job::physics_budget::WORKER_BYTES); }
         let Some(permit) = stream.parking_credit(bytes) else { self.parking.wait = Some("actual parking cold worker credit"); return Ok(false); };
         let prepared = stream.cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
-        let home = Home::pin_pristine(stream.index(), epoch, ticket, prepared, home_bytes)?;
+        let home = if live{Home::pin(stream.index(),ticket,prepared,home_bytes)?}else{Home::pin_pristine(stream.index(), epoch, ticket, prepared, home_bytes)?};
         let context = native_parking_context::Sources { epoch, page: home.page(), lamps: &self.street_lamps, lamp_source: source,
             #[cfg(feature="rapier-physics")] wires: &stream.wire_poles,
             #[cfg(feature="rapier-physics")] physics: &self.physics,
-            wire_receipt: &wires, signals: self.signal_head_placement.as_ref(), stops: None };
+            wire_receipt: &wires, signals: self.signal_head_placement.as_ref(), stops: if live{self.departures.prepared.as_ref()}else{None} };
         let snapshot = context.snapshot(post_bytes)?;
         let work = Work::new(Start { epoch, serial: cohort.next_serial()?, home, index: stream.index().clone(), source: assets, snapshot,
             night: cohort.night(), graph: stream.navigation.drive.budget().clone(), cancel: Arc::new(AtomicBool::new(false)), permit })?;
-        cohort.begin(&work, stream.index())?;
+        cohort.begin(&work, stream.index())?;self.parking.serial=work.key.serial;
         self.launch_parking_work(work, true);
         Ok(false)
     }
@@ -233,17 +299,18 @@ impl App {
     pub(super) fn parking_finished(&mut self, result: ResultKind) -> Result<()> {
         let (Some(stream), Some(cohort), Some(source)) = (&self.streaming, &mut self.parking.cold, &self.parking.placement) else { return Ok(()); };
         let current = if let ResultKind::Complete(done) = &result {
-            parking_posts_current(&self.street_lamps, &source.source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, done)?
+            parking_posts_current(&self.street_lamps, &source.source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.departures.prepared.as_ref(), done)?
         } else { None };
         cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())
     }
 }
 fn missing_source(error:&anyhow::Error)->bool { error.chain().any(|e|e.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)||e.downcast_ref::<reqwest::Error>().is_some_and(|e|e.status()==Some(reqwest::StatusCode::NOT_FOUND))) }
-fn parking_posts_current(lamps:&native_street_lamps::State,source:&native_street_lamps::Placement,signals:Option<&native_signal_placement::State>,#[cfg(feature="rapier-physics")]wires:&native_wire_poles::State,physics:&native_physics_main::State,stream:&Streaming,done:&native_parking_job::Completed)->Result<Option<bool>> {
+fn parking_posts_current(lamps:&native_street_lamps::State,source:&native_street_lamps::Placement,signals:Option<&native_signal_placement::State>,#[cfg(feature="rapier-physics")]wires:&native_wire_poles::State,physics:&native_physics_main::State,stream:&Streaming,stops:Option<&native_departures::Prepared>,done:&native_parking_job::Completed)->Result<Option<bool>> {
+    #[cfg(not(feature="rapier-physics"))]let _=physics;
     if !lamps.parking_recipe_ready(source,done.home.page().world()){return Ok(None);}
     let Some(receipt)=stream.parking_wire_receipt(done.home.page().ticket())else{return Ok(None);};
     native_parking_context::Sources{epoch:done.key.epoch,page:done.home.page(),lamps,lamp_source:source,
         #[cfg(feature="rapier-physics")]wires,
         #[cfg(feature="rapier-physics")]physics,
-        wire_receipt:receipt,signals,stops:None}.matches(&done.posts).map(Some)
+        wire_receipt:receipt,signals,stops:if done.home.page().candidate_epoch().is_none(){stops}else{None}}.matches(&done.posts).map(Some)
 }

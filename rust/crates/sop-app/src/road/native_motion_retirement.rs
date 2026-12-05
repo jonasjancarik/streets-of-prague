@@ -12,6 +12,12 @@ impl NativeMotion {
         self.retire_external_body(Key::City(id));self.active.retain(|v|*v!=id);let body=self.loose.remove(index);self.indices.remove(&id);
         for (i,b) in self.loose.iter().enumerate().skip(index){self.indices.insert(b.vehicle.id(),i);}Ok(body.vehicle)
     }
+    /// Unsealed, acknowledged parked handback has no pending approach/return.
+    pub fn parked_handback_ready(&self,id:CityActorId)->Result<(),Error>{
+        self.return_phase()?;self.mission_retirement_ready(id)?;
+        let body=self.vehicle(id).ok_or(Error::MissingBody)?;
+        if !body.source_parked_origin(){return Err(Error::Provider);}Ok(())
+    }
     pub fn taken_ready(&self) -> Result<(), Error> {
         self.return_phase()
     }

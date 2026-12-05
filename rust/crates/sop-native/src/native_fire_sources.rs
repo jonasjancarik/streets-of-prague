@@ -102,6 +102,7 @@ impl Sources {
         self.push(Self::entry(key, car, support, driven, reserved)?)
     }
     pub(crate) fn checked_body(key:Key,car:&Car,support:&Support)->Result<native_fires::Body,NetworkError>{Ok(Self::entry(key,car,support,false,true)?.body)}
+    pub(crate) fn preflight_retire_count(&self,count:usize)->Result<(),NetworkError>{if count>self.retired.capacity()-self.retired.len(){return Err(NetworkError::Limit("actual Source retained retirement cohort"));}Ok(())}
     pub(crate) fn preflight_retire_actual(&self,id:sop_core::city_identity::CityActorId)->Result<(),NetworkError>{if self.retired.iter().any(|v|v.id()==id)||self.retired.len()>=self.retired.capacity(){return Err(NetworkError::Limit("actual Source retirement destination"));}Ok(())}
     fn entry(
         key: Key,

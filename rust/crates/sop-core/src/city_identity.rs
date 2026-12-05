@@ -80,6 +80,7 @@ impl CityIds {
         if let Some(scope)=state.parked.upgrade(){return Some(Self(scope));}
         let scope=Arc::new(Scope{state:self.0.state.clone(),pool:2});state.parked=Arc::downgrade(&scope);Some(Self(scope))
     }
+    pub fn graph_budget(&self)->GraphBudget{self.0.state.lock().expect("city identity lock")._allocation.budget().clone()}
     pub fn same_namespace(&self,other:&Self)->bool{Arc::ptr_eq(&self.0.state,&other.0.state)}
     /// Extend ONLY the parked pool for an actual accepted new-tile shortfall.
     /// Existing vacant places are reused first. Reserve the complete new bank

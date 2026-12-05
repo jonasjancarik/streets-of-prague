@@ -1,57 +1,87 @@
 # Native parked cars
 
-Source parked-car generation is still being connected. The cold input receipt
-now retains genuine `areas.parking` polygons as the fallback when `lots` is
-absent/null; an explicit empty lots array disables it, as in parking.ts. The
-borrowed effective-lot iterator preserves original order, orientation and inner
-markers without cloning geometry. Original demand buildings retain id, kind,
-height, minimum height and rings before collision/landmark masking; only the
-Source minimum-height <3m filter is applied by the demand iterator.
+Native parking now connects the original Source tile producer to cold startup,
+menu candidates and later loaded tiles. It uses authenticated full nine-JSON
+neighbour inputs, the Source sorted drive graph and buildings, actual lots
+(`areas.parking` only when `lots` is absent/null), original constructor weights
+and private per-tile RNG. An explicit empty lots array stays empty. Original
+lamp/wire/sign recipes, real bus exclusions, trunks and same-ticket accepted
+World ground feed placement. No second raster, fake floor or alternate mover
+is introduced. Native's accepted ground/raster differs from the browser Canvas
+implementation; it is not labelled an exact browser tileGrid reproduction.
 
-Every retained nested capacity is included in the existing cold receipt byte
-invoice and original JSON/map identity checks remain strict. This input return
-does not certify placement, create a Car/City lease, clear the existing missing
-land/post/stop/neighbour/terrain gates, or expand any identity/physics cap.
+Cold reconstruction uses the original immutable furniture/tree/sign recipes
+with its candidate epoch. A live later tile uses the current mutable context.
+The current scene remains intact while a candidate prepares. All escaping
+JSON, graph, recipe, post snapshots and old/new result overlap stay paid by the
+existing cold worker/Cache owners. Cancellation drops only that actual job;
+replacement publication must authenticate the same map, source and full ticket.
 
-The next placement environment uses actual same-ticket accepted Native
-World/Rapier support, current trunks, real lamp/wire-post recipes, bus-stop
-no-parking zones and the Source sorted 3x3 drive/building inputs. Native raster
-differences remain explicit; it does not invent an exact TS tileGrid receipt or
-a second collision authority. Accepted counts must precede any larger ID design.
+The completed accepted census funds a separate Parked pool within the same
+CityIds issuer/generation state, alongside unchanged primary and Crowd pools.
+The actual count is logged before any ID publication. No prototype1024 parked
+limit is substituted for the census. Logical cars own the canonical Car and
+linear lease; paid immutable full-ID query DTOs and cached ground pictures do
+not create another controller. Current and candidate namespaces remain charged
+until the actual scene swap. The Source startup order remains tile cars,
+Crowd/Trams, seeded Hatch, then seeded Bike.
 
-Read-only Source offers on the real Praha Home25 are3,573 lot/kerb offers
-(2,452 zoned); Source zoned wanted day2,217/night1,992 before placement.
-Home49 has7,433 offers/wanted4,396/3,900. These are NOT accepted cars: terrain,
-obstacles, car constructors, touching, clearances and Source RNG can reject them.
-The offline-city helper intentionally omits relevant inputs and cannot establish
-the accepted namespace requirement.
+A real swept/contact/Walker/camera query promotes every relevant parked car,
+including bare Moto, into the existing Motion/R2 admission. There is no nearest-N
+physics selection. The same1024 admitted car-body union and sparse pair guards
+remain; overflow refuses before effects. Active/taken rows leave the logical
+query and draw banks. Ordinary E uses the existing single nearest selector,
+GetIn/ControlTransfer and same-ID body. Cancelling an approach keeps the tile
+association; actual takeSeat clears it. Empty-car entry does not invent a
+CrimeCarjack report. Existing canonical cabin, coat, wheel/dent, SELF and Source
+save consumers handle the same car.
 
-Own production World metadata passed against exact immutable R69b Core/third-
-party declarations, with no codegen/link/GPU. The focused existing test added
-is `actual_areas_fallback_and_original_demand_records_keep_source_selection`
-in `sop-world --test parking_inputs`; execution remains for the shared batch.
+An untaken settled car may return to its tile only at the unsealed acknowledged
+boundary, after contact/gameplay notices are consumed and while no actual query,
+door/return or retained Fire reference requires its body. The same lease and
+actual post-shunt pose, orientation, wheels and damage move back once. The paid
+DTO/picture revision is published before obsolete support is released. Taken
+cars stay outside this handback path. Tile retirement retains the same actual
+car only when genuine Fire references require it.
 
-The pure foundation now includes the ordered nine-JSON `neighbors` cohort,
-Source offers/demand/clearance/obstacles, and the complete private per-tile Car
-constructor. `producer::prepare` requires the genuine accepted `context::Home`,
-current posts and actual bus exclusions; it cannot substitute stripped movement
-metadata or empty missing fields. Its result has no City lease/body/controller.
+Ordinary R reset now checks the actual Scene, Source continuations, service
+credits, doors, pending returns and mission cleanup before game.reset mutates
+anything. Unsafe pending boundaries defer. Surviving Traffic/Motion/response and
+active parked cars retain their identity and genuine stopped state; old external
+readbacks remain historical. A shared private once-only token authenticates the
+new Scene epoch. The new body restores actual orientation, model-origin linear
+and angular velocity and wheel state, then publishes a fresh sole-step readback.
+Ordinary Car cloning shares the claim and cannot import a second body. The token
+is serde-skipped; Source save fields are unchanged. Controlled-city reset still
+refuses before mutation; Original reset keeps its intentional new Game pose.
+Accepted CPU pictures and actual stopped support remain until the new Scene
+handoff, including through GPU recovery.
 
-The actual generator ID grammar uses a bounded allocation-free cold comparator
-for `localeCompare` punctuation-before-digit ordering, including signed country
-coordinates. Unrecognized legacy label bytes use a stable internal order rather
-than an operating-system locale. This intentional internal difference does not
-change map content or create a new locale dependency. Equal IDs retain source
-occurrence order.
+Typed metadata measurements: Car800B (was792), CityVehicle1008B, ParkedCar968B,
+Agent1728B; allocated stopped record432B including the Arc header. Traffic,
+Motion, service rigs, retained Fire cars and parked recipes use actual typed
+capacity invoices before allocation. The fixed Medical/Fire wrapper is37584B,
+Refuse44672B; existing Scene guards are unchanged. The actual live/candidate
+namespace, recipe/query and view loans overlap honestly. Historical all-service
+Graph evidence does not automatically qualify these additional owners.
 
-A completed source witness is weak: the existing accepted support tickets keep
-real initial floors until publication, while the finished car recipe does not
-pin obsolete Worlds forever. Full ticket, actual map/World/receipt identity,
-source digest and pre-publication tree/shelter revisions are checked. Mutable
-post-publication trees do not regenerate an existing parked-car population.
+Feature metadata for Core→World→App→Physics→Render→Native and the existing
+real-Home test declarations pass in the isolated bounded graph. The same
+`real_home_two_chassis_share_one_step_keys_support_and_wheels` case now covers
+post-shunt handback, new-epoch import and clone replay refusal; execution belongs
+to the shared batch. The existing runner accepts `--parked-check` to exercise
+real empty-car E/cancel/remount, road driving, cabin/recovery, Source save and R
+reset before its existing Foot menu/fresh continuation. This is separate from
+occupied-traffic theft. JS parsing and its original profile/selector self-test
+pass; no device result is claimed here.
 
-This remains a foundation checkpoint, not an accepted census or playable parking
-claim. Native worker, namespace/count funding, same-body publication, ordinary
-E/save/return and natural pavement departures are the continuing owned queue.
-The existing `parking_inputs` tests cover fallback/order/invoice and checked
-witness retirement; execution of the new witness case awaits the combined graph.
+The Native accepted census and main/shadow/river selected draw union still need
+the combined runtime measurement. CPU census growth alone does not establish
+GPU fit: the existing near/cycle banks enforce1024 inputs before culling and
+must refuse real overflow rather than omit cars. Source natural pavement
+departures/offscreen policy remain the ordered follow-on; retained pavement
+edge/station data is not a claim that the departure scheduler is connected.
+
+Source references: `src/tiles.ts` builds the sorted3x3 neighbourhood and tile RNG;
+`src/parking.ts` owns offers, demand, constructor and placement order;
+`src/main.ts` installs tile cars and clears tile association only at takeSeat.

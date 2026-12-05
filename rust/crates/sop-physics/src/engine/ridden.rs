@@ -32,10 +32,10 @@ pub fn empty_inputs<'a>()->Inputs<'a>{std::iter::repeat_with(||None).take(CAPACI
 /// Exact cold body witness. Resource/IO retries cannot demand a readback from
 /// a body whose first solve has not yet been admitted.
 #[derive(Clone,Copy)]
-pub(super) struct Birth { id:CityActorId,epoch:u64,sequence:u64,matrix:[[f64;4];4],pose:[f64;10] }
+pub(super) struct Birth { id:CityActorId,epoch:u64,sequence:u64,matrix:[[f64;4];4],pose:[f64;10],external:Option<(u64,u64)> }
 impl Birth {
-    pub fn new(id:CityActorId,c:&Car,matrix:[[f64;4];4],epoch:u64,sequence:u64)->Self{Self{id,epoch,sequence,matrix,pose:[c.x,c.y,c.h,c.vx,c.vy,c.w,c.pitch,c.roll,c.lean(),c.mass()]}}
-    pub fn matches(self,id:CityActorId,c:&Car,matrix:[[f64;4];4],epoch:u64,sequence:u64)->bool{c.external_motion.is_none()&&c.physical.is_none()&&self.id==id&&self.epoch==epoch&&self.sequence==sequence&&self.matrix==matrix&&self.pose==Self::new(id,c,matrix,epoch,sequence).pose}
+    pub fn new(id:CityActorId,c:&Car,matrix:[[f64;4];4],epoch:u64,sequence:u64)->Self{Self{id,epoch,sequence,matrix,external:c.external_motion.map(|m|(m.owner,m.sequence)),pose:[c.x,c.y,c.h,c.vx,c.vy,c.w,c.pitch,c.roll,c.lean(),c.mass()]}}
+    pub fn matches(self,id:CityActorId,c:&Car,matrix:[[f64;4];4],epoch:u64,sequence:u64)->bool{c.external_motion.map(|m|(m.owner,m.sequence))==self.external&&c.physical.is_none()&&self.id==id&&self.epoch==epoch&&self.sequence==sequence&&self.matrix==matrix&&self.pose==Self::new(id,c,matrix,epoch,sequence).pose}
 }
 pub(super) struct Rider {
     pub id: CityActorId,
@@ -111,7 +111,7 @@ impl Riders {
                     }) {
                         return Err(Error::ForeignSource);
                     }
-                } else if p.vehicle.car.external_motion.is_some()
+                } else if p.vehicle.car.external_motion.is_some()&&!p.vehicle.car.stopped_external_matches(Some(id),epoch)&&!(matches!(p.intent,Some(Intent::Parked))&&p.vehicle.source_parked_readback(epoch,sequence))
                     || (p.vehicle.car.two_wheel().is_some() && p.vehicle.car.cycle_rider().is_none()&&!matches!(p.intent,Some(Intent::SourceLoose|Intent::Parked)))
                 {
                     return Err(Error::ForeignSource);
@@ -146,7 +146,7 @@ impl Riders {
                 .iter()
                 .position(Option::is_none)
                 .ok_or(Error::Limit)?;
-            let mut bike = if matches!(p.intent,Some(Intent::Parked)){Controller::insert_source_parked(backend,&p.vehicle.car,p.matrix,sequence)?}else if matches!(p.intent,Some(Intent::SourceLoose)){Controller::insert_source_loose(backend,&p.vehicle.car,p.matrix,sequence)?}else{Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?};
+            let mut bike = if p.vehicle.car.requires_external_import(){Controller::insert_stopped(backend,&p.vehicle.car,p.matrix,epoch,Some(id),sequence)?}else if matches!(p.intent,Some(Intent::Parked)){Controller::insert_source_parked(backend,p.vehicle,p.matrix,epoch,sequence)?}else if matches!(p.intent,Some(Intent::SourceLoose)){Controller::insert_source_loose(backend,&p.vehicle.car,p.matrix,sequence)?}else{Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?};
             let body = Body {
                 body: bike.body(),
                 collider: bike.collider(),
@@ -163,6 +163,7 @@ impl Riders {
                 backend.remove(body);
                 return Err(e);
             }
+            if p.vehicle.car.requires_external_import()&&p.vehicle.car.claim_external_stop(Some(id),epoch).is_err(){backend.remove(body);return Err(Error::ForeignSource);}
             let birth=(!bike.legacy_import_pending()).then(||Birth::new(id,&p.vehicle.car,p.matrix,epoch,sequence));
             self.slots[i] = Some(Rider { id, bike, birth });
         }
@@ -206,6 +207,7 @@ impl Riders {
                 .find(|p| p.vehicle.id() == r.id)
                 .ok_or(Error::ForeignSource)?;
             r.bike.publish(backend, epoch, &mut p.vehicle.car)?;
+            p.vehicle.car.finish_external_stop(Some(r.id),epoch).map_err(|_|Error::ForeignSource)?;
             r.birth=None;
         }
         Ok(())

@@ -30,6 +30,15 @@ fn prop_relevant(
 }
 
 impl Scene {
+    /// A dormant parked car cannot create a fixed/fixed contact. Retain every
+    /// dynamic/kinematic prop, including sleeping ones, as an activation seed.
+    pub fn r2_parked_prop_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool,Error>{
+        self.check_epoch(epoch)?;let radius=driver::contact_radius(car);
+        let Some(height)=car.external_motion.map(|_|car.origin[2]).or(height)else{return Ok(true);};
+        if !radius.is_finite()||!height.is_finite(){return Err(Error::Invalid);}
+        let centre=Vector::new(car.x,height,-car.y);
+        for p in &self.props{if !self.backend.world.bodies[p.body.body].is_fixed()&&prop_relevant(&self.backend,p.body.collider,centre,radius)?{return Ok(true);}}Ok(false)
+    }
     pub fn r2_prop_proxy_relevant(
         &self,
         epoch: u64,

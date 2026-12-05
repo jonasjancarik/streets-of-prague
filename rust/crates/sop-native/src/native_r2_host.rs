@@ -186,6 +186,7 @@ impl PeoplePrimitives {
 }
 impl App {
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
+        if !self.retire_parking_tiles()?||!self.poll_live_parking()?{self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));return Ok(false);}
         if !self.prepare_parked_r2()?{return Ok(false);}
         if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){
             contacts.cancel_external(crowd)?;
@@ -851,10 +852,11 @@ pub fn tick(
 }
 
 impl App {
-    fn prepare_parked_r2(&mut self)->Result<bool>{
+    pub(super) fn prepare_parked_r2(&mut self)->Result<bool>{
         let external_walker=self.play_options().external_walker_motion;
-        let Some(registry)=self.parking.live.as_mut()else{return Ok(true);};
-        let (Some(stream),Some(mvp),Some((motion,_)))=(&self.streaming,&self.mvp,&mut self.city_motion)else{anyhow::bail!("parking actual live scene owners absent");};
+        if self.parking.live.is_none(){return Ok(true);}
+        let (Some(stream),Some(mvp),Some((motion,_)),Some(traffic))=(&self.streaming,&self.mvp,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking actual live scene owners absent");};
+        let registry=self.parking.live.as_mut().unwrap();
         ensure!(registry.owns(stream.index(),self.scene_epoch),"parking actual live map/epoch");
         let world=GroundView::new(&mvp.world,Some(stream));
         if self.r2_people.as_ref().is_none_or(|p|!mvp.avatar.owns(&p.owner)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
@@ -863,16 +865,24 @@ impl App {
             Some(Snapshot{key:ActorKey::Walker,primitive:self.r2_people.as_ref().unwrap().primitive(w.down>0.,w.animation),matrix:glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(w.h),glam::DVec3::new(w.x,h,-w.y)).to_cols_array_2d(),velocity:[w.vx,0.,-w.vy],angular_velocity:[0.;3],mass:0.})
         }else{None};
         let original=self.player_vehicle.original_present().then(||self.player_vehicle.original_storage(&self.game));
-        let owned=self.player_vehicle.city_id().and_then(|id|self.player_vehicle.body(&self.game,Key::City(id)));
+        let owned_id=self.player_vehicle.city_id();
+        let owned=owned_id.and_then(|id|self.player_vehicle.body(&self.game,Key::City(id)));
         let me=self.player_air.current().map_or([self.game.walker.x,self.game.walker.y],|(_,s)|s.point);
-        let planned=registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|{
-            let car=p.car();let height=p.support().height;
+        let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,physics:&State|->Result<bool>{
+            let height=support.height;
             if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_reachable(c,s.height,car,height))
-                ||self.city_traffic.iter().flat_map(|t|t.agents()).any(|a|crate::native_physics::driver::contact_reachable(&a.vehicle().car,a.vehicle().support.height,car,height))
-                ||motion.loose().iter().any(|v|crate::native_physics::driver::contact_reachable(&v.vehicle().car,v.vehicle().support.height,car,height))
+                ||traffic.agents().iter().any(|a|crate::native_physics::driver::contact_reachable(&a.vehicle().car,a.vehicle().support.height,car,height))
+                ||motion.loose().iter().filter(|v|v.vehicle().id()!=id).filter(|v|{
+                    // A connected set of sleeping tile cars has no mover. The
+                    // first actual query/awake participant seeds its full closure.
+                    let v=v.vehicle();!v.source_parked_origin()||v.car.external_motion.is_none_or(|m|!m.sleeping||m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])
+                }).any(|v|crate::native_physics::driver::contact_reachable(&v.vehicle().car,v.vehicle().support.height,car,height))
                 ||self.police.owner.iter().flat_map(|p|p.cars()).any(|c|crate::native_physics::driver::contact_reachable(&c.vehicle.car,c.vehicle.support.height,car,height))
                 ||self.medical.owner.iter().flat_map(|m|m.rigs()).any(|r|crate::native_physics::driver::contact_reachable(&r.vehicle.car,r.vehicle.support.height,car,height))
                 ||self.fire.owner.iter().flat_map(|f|f.rigs()).any(|r|crate::native_physics::driver::contact_reachable(&r.vehicle.car,r.vehicle.support.height,car,height)){return Ok(true);}
+            // Same actual interaction catchment used by finite nearby ownership;
+            // no nearest-N filter, and no removal while a door/approach is active.
+            if !self.game.driving&&!external_walker&&(car.x-me[0]).hypot(car.y-me[1])<=16.+car.dimensions().length{return Ok(true);}
             if walker.as_ref().map(|w|w.car_query_relevant(car,height)).transpose().map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false){return Ok(true);}
             if self.player_air.owner.iter().flat_map(|o|o.contact_centres(me)).any(|p|(car.x-p[0]).abs()<=8.+car.dimensions().length&&(car.y-p[1]).abs()<=8.+car.dimensions().length){return Ok(true);}
             if let Some(camera)=self.camera{
@@ -880,8 +890,28 @@ impl App {
                 let c=glam::DVec3::new(car.x,height.unwrap_or(a.y),-car.y);let t=if delta.length_squared()>0.{((c-a).dot(delta)/delta.length_squared()).clamp(0.,1.)}else{0.};
                 if c.distance_squared(a+delta*t)<=crate::native_physics::driver::contact_radius(car).powi(2){return Ok(true);}
             }
-            self.physics.r2_prop_proxy_relevant(u64::from(self.scene_epoch),car,height)
-        })?;
+            physics.r2_parked_prop_relevant(u64::from(self.scene_epoch),car,height)
+        };
+        // A taken car loses its Source tileCars association only at takeSeat;
+        // an approach/cancellation retains it and the same reserved Motion owner.
+        if self.game.driving&&let Some(id)=owned_id&&registry.linked(id){registry.taken(id)?;}
+        for row in 0..registry.count(){
+            let Some(id)=registry.active_at(row)else{continue;};
+            let Some(v)=motion.vehicle(id)else{continue;};
+            let key=sop_core::fire::Key::City(id);
+            if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||relevant(id,&v.car,&v.support,motion,traffic,&self.physics)?{continue;}
+            match motion.parked_handback_ready(id){Ok(())=>{},Err(crate::native_motion::Error::Sequence)=>continue,Err(e)=>anyhow::bail!("parked handback Motion owner: {e:?}")}
+            if !self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{continue;}
+            traffic.parked_handback_ready()?;
+            let sequence=v.car.external_motion.context("parked settled readback")?.sequence;
+            let plan=registry.prepare_handback(stream.index(),&stream.cache,v,sequence)?;
+            let witness=self.physics.handback_r2_parked(u64::from(self.scene_epoch),v)?;
+            let vehicle=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parked same-lease handback: {e:?}"))?;
+            registry.commit_handback(plan,witness,vehicle)?;
+            traffic.forget_parked_active_snapshot(id);
+            traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
+        }
+        let planned=registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics)})?;
         if !planned{self.physics.r2_consumer_wait(Some("actual_parked_vehicle_support"));return Ok(false);}
         registry.publish_promotions(motion,&world)?;
         Ok(true)

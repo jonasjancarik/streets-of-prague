@@ -9,6 +9,7 @@ pub struct ParkedCar {
     car: Car,
     support: Support,
     paint: &'static str,
+    cabin:CabinProvenance,
 }
 pub struct ParkedActivation {
     id: CityActorId,
@@ -57,6 +58,7 @@ impl ParkedCar {
             car,
             support,
             paint,
+            cabin:CabinProvenance::SourcePlaced,
         })
     }
     pub fn id(&self) -> CityActorId {
@@ -93,9 +95,41 @@ impl ParkedCar {
     /// readback, controller, paint allocation or actor generation is replaced.
     #[allow(clippy::result_large_err,reason="Refusal retains the same canonical car and lease")]
     pub fn restore_unpublished(vehicle:CityVehicle,ids:&CityIds)->Result<Self,CityVehicle>{
-        if !ids.is_parked_pool()||!vehicle.has_city_owner(ids)||!vehicle.source_parked_origin()||vehicle.car.physical.is_some()||vehicle.car.external_motion.is_some()||!vehicle.has_empty_cabin()||!matches!(vehicle.paint,Cow::Borrowed(_)){return Err(vehicle);}
+        if !ids.is_parked_pool()||!vehicle.has_city_owner(ids)||!vehicle.source_parked_origin()||vehicle.car.physical.is_some()||vehicle.car.external_motion.is_some_and(|m|!vehicle.car.unconsumed_external_stop(Some(vehicle.id()))&&!vehicle.source_parked_readback(m.owner,m.sequence))||!(vehicle.has_empty_cabin()||vehicle.car.two_wheel().is_some()&&vehicle.car.rider.is_none())||!matches!(vehicle.paint,Cow::Borrowed(_)){return Err(vehicle);}
+        let CityVehicle{identity,car,support,paint,cabin,_allocation}=vehicle;let Cow::Borrowed(paint)=paint else{unreachable!()};drop(_allocation);
+        Ok(Self{identity,ids:ids.clone(),car,support,paint,cabin})
+    }
+    /// The host must first consume the actual Scene handback witness. The same
+    /// private issuer/lease and immutable suspended readback then travel together.
+    #[allow(clippy::result_large_err,reason="Refusal keeps the one actual car/lease")]
+    pub fn restore_settled(mut vehicle:CityVehicle,ids:&CityIds,epoch:u64,sequence:u64)->Result<Self,CityVehicle>{
+        if !Self::settled_ready(&vehicle,ids,epoch,sequence){return Err(vehicle);}
+        vehicle.cabin=CabinProvenance::SourceParkedReturned{epoch,sequence};
+        let CityVehicle{identity,car,support,paint,cabin,_allocation}=vehicle;let Cow::Borrowed(paint)=paint else{unreachable!()};drop(_allocation);
+        Ok(Self{identity,ids:ids.clone(),car,support,paint,cabin})
+    }
+    pub fn settled_ready(vehicle:&CityVehicle,ids:&CityIds,epoch:u64,sequence:u64)->bool{
+        let c=&vehicle.car;
+        let ordinary=c.four_wheel().is_some_and(|p|p.class.ordinary())||c.kind()==VehicleKind::TwoWheel(crate::two_wheel::Kind::Moto);
+        if !ids.is_parked_pool()||!vehicle.has_city_owner(ids)||!vehicle.source_parked_origin()||!ordinary||c.physical.is_some()||c.rider.is_some()||!matches!(&vehicle.paint,Cow::Borrowed(_))
+            ||c.door.is_some_and(|d|d.into_iter().any(|a|a!=0.))
+            ||c.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=sequence||!m.sleeping||!m.valid_wheels()||m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])
+            ||c.burnt==Some(true)&&!c.source_burn_matches(epoch as u32,crate::fire::Key::City(vehicle.id())){return false;}
+        true
+    }
+    pub fn external_stop_preflight(&self,old:u32,next:u32)->Result<(),NetworkError>{
+        if self.car.external_motion.is_some()&&!self.car.requires_external_import()&&!matches!(self.cabin,CabinProvenance::SourceParkedReturned{epoch,sequence} if epoch==u64::from(old)&&self.car.external_motion.is_some_and(|m|m.owner==epoch&&m.sequence==sequence&&m.sleeping&&m.valid_wheels())){return Err(NetworkError::Invalid("parked stopped historical owner"));}
+        self.car.external_stop_preflight(Some(self.id()),u64::from(old),u64::from(next))
+    }
+    pub fn apply_external_stop(&mut self,proof:Option<crate::driving::StoppedExternal>,old:u32,next:u32)->Result<(),NetworkError>{
+        self.external_stop_preflight(old,next)?;self.car.apply_external_stop(proof,Some(self.id()),u64::from(old),u64::from(next))?;self.cabin=CabinProvenance::SourcePlaced;Ok(())
+    }
+    #[allow(clippy::result_large_err,reason="Refusal retains the real same-lease stopped car")]
+    pub fn restore_stopped(vehicle:CityVehicle,ids:&CityIds,next:u32)->Result<Self,CityVehicle>{
+        let c=&vehicle.car;
+        if !vehicle.source_parked_origin()||!vehicle.has_city_owner(ids)||c.physical.is_some()||c.rider.is_some()||c.door.is_some_and(|d|d.into_iter().any(|a|a!=0.))||!matches!(&vehicle.paint,Cow::Borrowed(_))||c.external_motion.is_some()&&!c.stopped_external_matches(Some(vehicle.id()),u64::from(next)){return Err(vehicle);}
         let CityVehicle{identity,car,support,paint,_allocation,..}=vehicle;let Cow::Borrowed(paint)=paint else{unreachable!()};drop(_allocation);
-        Ok(Self{identity,ids:ids.clone(),car,support,paint})
+        Ok(Self{identity,ids:ids.clone(),car,support,paint,cabin:CabinProvenance::SourcePlaced})
     }
     pub fn activate(self, proof: ParkedActivation) -> Result<CityVehicle, ParkedRejection> {
         if !self.activation_matches(&proof) {
@@ -110,7 +144,7 @@ impl ParkedCar {
             car: self.car,
             support: self.support,
             paint: Cow::Borrowed(self.paint),
-            cabin: CabinProvenance::SourcePlaced,
+            cabin: self.cabin,
             _allocation: proof.allocation,
         })
     }

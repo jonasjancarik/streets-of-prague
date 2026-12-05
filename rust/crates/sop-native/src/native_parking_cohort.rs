@@ -138,6 +138,16 @@ impl Cohort {
             _memory: memory,
         })
     }
+    /// Same original around() order, restricted to genuinely new accepted Worlds.
+    /// A shared monotonically increasing serial rejects old jobs in this epoch.
+    pub fn live(index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,budget:&GraphBudget,scope:(u32,[f64;2],bool,u64),known:&[Option<sop_world::streaming::TileId>;49])->Result<Option<Self>>{
+        let mut next=Self::new(index,scope.0,scope.1,scope.2,cache,budget)?;
+        next.homes.retain(|t|!known.contains(&Some(t.tile)));next.recipes.truncate(next.homes.len());next.serial=scope.3;
+        Ok((!next.homes.is_empty()).then_some(next))
+    }
+    pub fn seed_serial(&mut self,serial:u64)->Result<()>{ensure!(self.serial==0&&self.pending.is_none()&&self.waiting.is_none(),"parking unused job serial owner");self.serial=serial;Ok(())}
+    pub fn tickets_current(&self,cache:&Cache<PreparedTile>)->bool{self.homes.iter().all(|t|cache.resident(t.tile).filter(|r|r.ticket==*t).and_then(|r|r.payload.as_ref()).is_some_and(accepted_world))}
+    pub fn same_scene(&self,index:&Arc<MapIndex>,epoch:u32)->bool{self.epoch==epoch&&self.map.ptr_eq(&Arc::downgrade(index))}
     pub fn matches(&self, index: &Arc<MapIndex>, epoch: u32, target: [f64; 2]) -> bool {
         self.epoch == epoch && self.target == target && self.map.ptr_eq(&Arc::downgrade(index))
     }
@@ -424,7 +434,7 @@ impl Cohort {
     pub fn recipes(&self)->impl Iterator<Item=&Recipe>{self.recipes.iter().flatten()}
     pub fn take_recipe(&mut self,slot:usize)->Option<Recipe>{self.recipes.get_mut(slot).and_then(Option::take)}
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"epoch":self.epoch,"ready":self.ready(),"homes":self.homes.len(),"prepared":self.recipes.iter().flatten().count(),"wait":self.wait,"error":self.error,"pending":self.pending.as_ref().map(|p|p.key.tile),"accepted":self.recipes.iter().flatten().map(|r|r.output.counts.accepted).sum::<usize>(),"four_wheel":self.recipes.iter().flatten().map(|r|r.output.counts.four_wheel).sum::<usize>(),"moto":self.recipes.iter().flatten().map(|r|r.output.counts.moto).sum::<usize>(),"recipes":self.recipes.iter().flatten().map(|r|serde_json::json!({"ticket":r.stamp.ticket(),"counts":r.output.counts})).collect::<Vec<_>>()})
+        serde_json::json!({"epoch":self.epoch,"serial":self.serial,"ready":self.ready(),"homes":self.homes.len(),"prepared":self.recipes.iter().flatten().count(),"wait":self.wait,"error":self.error,"pending":self.pending.as_ref().map(|p|p.key.tile),"accepted":self.recipes.iter().flatten().map(|r|r.output.counts.accepted).sum::<usize>(),"four_wheel":self.recipes.iter().flatten().map(|r|r.output.counts.four_wheel).sum::<usize>(),"moto":self.recipes.iter().flatten().map(|r|r.output.counts.moto).sum::<usize>(),"recipes":self.recipes.iter().flatten().map(|r|serde_json::json!({"ticket":r.stamp.ticket(),"counts":r.output.counts})).collect::<Vec<_>>()})
     }
 }
 
