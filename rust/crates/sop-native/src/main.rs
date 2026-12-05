@@ -2898,7 +2898,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -2955,6 +2955,7 @@ impl App {
                 ambient: atmosphere,
                 reflections: atmosphere,
                 water:atmosphere&&self.gpu.as_ref().is_some_and(|g|g.renderer.mapped_water_ready()),
+                shadows:self.shadow_edit_available(),
             },
             save: match prefs.profile_mode() {
                 ProfileMode::Disabled => Save::SessionOnly,

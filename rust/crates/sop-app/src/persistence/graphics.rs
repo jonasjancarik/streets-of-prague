@@ -122,6 +122,9 @@ const LIMITS: DecodeLimits = DecodeLimits {
     max_members: 1024,
 };
 
+/// Existing Source settings.ts Custom shadow chips, no renderer schema.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum ShadowEdit { SunSize(u32), Edges{blur:u8,soft:bool}, EveryFrame(bool), LampSize(u32), LampLevel(u8) }
 /// What the post chain draws from the graphics choice: Source POST.value
 /// (`post`) and POST.aoValue (`ao`, 0..3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -454,6 +457,25 @@ impl GraphicsPrefs {
         } else {
             PersistenceOutcome::Failed
         }
+    }
+    pub fn with_shadow(&self,edit:ShadowEdit)->Self{let mut next=self.clone();next.shadow_memory(edit);next}
+    fn shadow_memory(&mut self,edit:ShadowEdit)->bool{
+        let switched=self.custom_memory(CustomEdit::default());
+        let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
+        let mut set=|key,value:String|{o.set(key,raw(&value)).expect("Source shadow key");};
+        match edit{
+            ShadowEdit::SunSize(n)=>set("shadowSize",n.to_string()),
+            ShadowEdit::Edges{blur,soft}=>{set("shadowBlur",blur.to_string());set("softShadows",soft.to_string());},
+            ShadowEdit::EveryFrame(on)=>set("sunEveryFrame",on.to_string()),
+            ShadowEdit::LampSize(n)=>set("lampMap",n.to_string()),ShadowEdit::LampLevel(n)=>set("cars",n.to_string()),
+        }
+        self.custom=Some(o.encode());self.refresh();switched
+    }
+    pub fn edit_shadow(&mut self,edit:ShadowEdit,store:&mut impl Storage)->PersistenceOutcome{
+        let switched=self.shadow_memory(edit);
+        let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
+        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }
     /// Source setReflections: memory first, then its caught write.
     pub fn set_reflections(

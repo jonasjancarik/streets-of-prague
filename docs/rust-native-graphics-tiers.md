@@ -162,3 +162,67 @@ that same scenario. Actual image/coverage/performance qualification is Root's
 serialized device gate. The full preset, same-device live filter transaction,
 remaining material/presentation consumers, density, Auto and browser tiers stay
 required.
+
+
+Same-device Native shadow controls now use the existing Settings > Graphics row
+(Enter opens Shadows; full presets remain pending). The six actual HUD rows use
+the shared keyboard/controller/pointer commands and Source CS/EN labels. Source
+`graphics`/`graphicsCustom` are written only after accepted resource publication;
+unknown Custom siblings remain intact. A stored Custom that would also change
+other unprepared consumers is refused without writing. Launch lamp-level
+options remain fixed. Browser live changes remain explicitly unsupported.
+
+The compatible transaction retains the exact atmosphere layout/token, shared
+lighting owner, buffers, sampler objects, caster camera bindings, posed atlas and
+all material pipelines. Only changed sun/low/high/open/near textures and the two
+complete group-3 bind groups are candidates. All receivers, reflection/alpha
+passes and casters fetch those current binds at draw time; they do not retain a
+private copied atmosphere bind. No `install_atmosphere` call or material-kit
+invalidation occurs. A filter specialization change still refuses (old preference
+and ready kits retained); same-filter blur, cadence, map sizes and lamp levels
+are live. A successful publication invalidates the old fit and lamp input so
+that the next real picture recomputes coverage, width and texel snapping.
+
+The previous fixed shadow carve is now a reservation in the SAME World cache's
+GPU ledger. All page admission paths (including pending uploads and replacement)
+subtract that reservation. Other existing family carves remain unchanged, and
+World pages plus shadow current/candidate/Queue stay inside the same512MiB
+World-family envelope. This does not claim an all-driver/global renderer cap.
+The current family prepays its selected allowance before cold allocation. A live
+candidate reserves actual changed texture bytes, or the positive retained delta
+if larger, before allocation. Clearing new attachments has no CPU texture/Queue
+pixel upload; the existing current family already covers bounded uniform Queue
+staging. Both error scopes pop LIFO before the bounded acknowledgement. That
+submission also acknowledges all earlier draw work before old handles retire.
+Only after a checked device/atmosphere/request witness does an infallible publish
+drop old texture/bind handles and transfer the positive delta from the SAME loan
+without any drop/re-reserve gap. Cancellation drops only its own acknowledged
+candidate. An acknowledged validation/allocation refusal keeps the old ready renderer. An
+expired/failed Queue wait is typed separately: its candidate credit stays charged
+through actual old-device destruction/retirement, then the existing recovery path
+recreates the accepted request. The paused Game/CPU Scene is retained. Such work
+cannot escape its loan through a later scene/cache replacement.
+
+Exact current allowance is `50,974,996 + sun²*4 + lampMaps(lampSize)` bytes:
+High2048/2048 is153,735,444B;1024/1024 is76,665,108B. Replacing both between these
+sizes has179,425,556B current+new-texture peak before residual candidate refund,
+beside actual page allocations. Larger edits may honestly refuse available
+headroom. The fixed ledger heap is24B on64-bit (AtomicUsize plus Arc header);
+Native additionally charges three actual TemporaryGpu records (current, retained
+failed candidate and active candidate) in its existing CPU admission. Prepared
+plus retired renderer handles are compile-bounded below16KiB in the already paid
+512KiB cold host allowance. No per-frame manager, clock, material update, texture
+mutation or new Scene/physics owner is added.
+
+The existing `--settings-check` water walk now edits both map sizes/cadence/lamp
+level, verifies Source writes and unchanged physical scene/device generation,
+exercises explicit filter refusal, retains the accepted maps through its already
+scheduled paused GPU destruction/recovery, then restores the original shadow
+fields. It uses the original route, deadline and ten-picture quota. Existing F11
+settings checking opens/backtracks the new page without writing. Root executes
+compiler/declarations, actual shader checks and device acceptance; lane evidence
+is Rust parsing, script syntax/source checks and whitespace only. Focused cases:
+`same_cache_gpu_replacement_counts_pending_pages_and_transfers_without_gap`,
+`shadow_controls_use_source_chips_actual_owner_and_localized_bounded_rows`, and
+`shadow_custom_preview_is_read_only_and_commit_keeps_opaque_source_members`.
+Whole preset/material/population/geometry/Auto/filter/browser gates remain open.

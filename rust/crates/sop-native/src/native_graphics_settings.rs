@@ -9,12 +9,13 @@
 //! preparation and rollback) and `App::set_reflections` (street and river
 //! mirror preparation/release and rollback). An edit is applied first and
 //! written only once its owner accepted it; a refusal puts the previous typed
-//! state back, writes nothing and says so on the row. Nothing here creates a
-//! GPU resource, and nothing in the game, its clock, physics or the player's
-//! body changes: the game stays paused under the menu throughout.
+//! state back, writes nothing and says so on the row. Compatible shadow maps
+//! stage through the existing renderer and same Cache GPU loan; current kits
+//! remain usable until publication. The game, clock, physics and player body
+//! stay paused and unchanged throughout.
 use crate::{App, native_audio_preferences::Persistence, native_post_main::PostState};
 use anyhow::Result;
-use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Effective, Reflections};
+use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Effective, Reflections, ShadowEdit};
 use sop_app::settings::{Edit, Graphics, Row};
 use sop_render::source_scene::ReadySourceTarget;
 
@@ -157,6 +158,7 @@ impl App {
                     ao: Some(level),
                 },
             ),
+            Edit::Shadows(change)=>self.graphics_shadows(change),
             Edit::Reflections(r) => self.graphics_reflections(r),
             Edit::Water(on) => {
                 let ready = self.options.source_atmosphere
@@ -218,6 +220,67 @@ impl App {
         self.apply_motion_blur();
         Some(receipt)
     }
+    pub(super) fn shadow_edit_available(&self)->bool {
+        self.options.source_atmosphere && self.game.paused && !self.initializing && !self.suspended
+            && !self.menu_loading && self.menu_candidate.is_none() && self.pending_restore.is_none()
+            && self.cold_startup.is_none() && self.streaming.as_ref().is_some_and(|s|
+                s.shadow_failed_gpu.is_none() && s.cache.owns_temporary_gpu(&s.shadow_gpu))
+            && self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some())
+    }
+    fn graphics_shadows(&mut self,change:ShadowEdit)->Option<Persistence> {
+        let row=match change {ShadowEdit::SunSize(_)=>Row::SunSize,ShadowEdit::Edges{..}=>Row::ShadowEdges,
+            ShadowEdit::EveryFrame(_)=>Row::SunUpdates,ShadowEdit::LampSize(_)=>Row::LampSize,ShadowEdit::LampLevel(_)=>Row::LampLevel};
+        let request=(||->Result<Effective>{
+            anyhow::ensure!(!matches!(change,ShadowEdit::LampLevel(_))||self.options.lamp_shadows.is_none(),"lamp level is fixed for this run");
+            let next=self.audio_preferences.graphics().with_shadow(change).effective().map_err(anyhow::Error::msg)?;
+            // Source may retain an older Custom. A shadow edit must not implicitly
+            // change any other unprepared resource/population/geometry consumer.
+            let old=*self.graphics_settings.inputs();let mut compared=next;
+            compared.tier=old.tier;compared.shadow_size=old.shadow_size;compared.shadow_blur=old.shadow_blur;
+            compared.sun_every_frame=old.sun_every_frame;compared.lamp_map=old.lamp_map;
+            compared.cars=old.cars;compared.soft_shadows=old.soft_shadows;
+            anyhow::ensure!(compared==old,"stored Custom also requires other graphics consumers; previous settings kept");
+            let mut quality=shadow_request(next);quality.lamp_level=self.options.lamp_shadows.unwrap_or(quality.lamp_level);
+            self.replace_shadow_resources(quality)?;Ok(next)
+        })();
+        match request {Ok(inputs)=>{let receipt=self.audio_preferences.set_shadow(change);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
+            Err(error)=>{self.graphics_settings.refuse(row,&error);None}}
+    }
+    fn replace_shadow_resources(&mut self,q:sop_render::shadow_quality::Quality)->Result<()> {
+        anyhow::ensure!(self.shadow_edit_available(),"actual shadow owner is busy or unavailable");
+        q.validate()?;
+        let epoch=self.scene_epoch;let generation=self.generation;
+        let gpu=self.gpu.as_mut().unwrap();let stream=self.streaming.as_mut().unwrap();
+        let retained=usize::try_from(q.gpu_allowance_bytes())?;
+        let actual=usize::try_from(gpu.renderer.shadow_replacement_bytes(q)?)?;
+        let needed=actual.max(retained.saturating_sub(stream.shadow_gpu.bytes()));
+        let mut candidate=stream.cache.reserve_temporary_gpu(needed).ok_or_else(||anyhow::anyhow!("same-cache shadow current/candidate GPU credit refused"))?;
+        let prepared=match self.runtime.block_on(gpu.renderer.prepare_shadow_maps(q)){
+            Ok(ready)=>ready,
+            Err(error)=>{
+                if sop_render::shadow_quality::unacknowledged(&error){
+                    // A timed-out Queue cannot escape via a later map reset.
+                    // Retire that actual device while its loan is still charged;
+                    // the accepted Source request/CPU Scene and pause survive.
+                    stream.shadow_failed_gpu=Some(candidate);
+                    let retired=crate::native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted");
+                    if let Some((_,gpu))=retired{gpu.renderer.device.destroy();drop(gpu);}
+                    self.streaming.as_mut().unwrap().shadow_failed_gpu=None;
+                    self.initialize();
+                }
+                return Err(error);
+            }
+        };
+        anyhow::ensure!(usize::try_from(prepared.allocated_bytes)?==actual,"shadow candidate allocation invoice changed");
+        anyhow::ensure!(epoch==self.scene_epoch&&generation==self.generation,"shadow candidate scene/device retired");
+        let publication=gpu.renderer.shadow_publication(prepared)?;
+        let transfer=stream.shadow_gpu.prepare_transfer(&mut candidate,retained)?;
+        publication.publish(); // drops acknowledged old textures/binds, keeps kit identities
+        transfer.publish(); // no fallible operation or reserve gap after publication
+        drop(candidate);
+        self.street_lamps.input=None; // recompute real lamp snapping/width on the next picture
+        Ok(())
+    }
     /// Source setReflections through the mirror/river owner.
     fn graphics_reflections(&mut self, r: Reflections) -> Option<Persistence> {
         let previous = self.reflections;
@@ -245,6 +308,10 @@ impl App {
         let river = shown == sop_render::source_mirror::Reflections::None
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
+            shadows: {
+                let q=renderer.map_or_else(||self.effective_shadow_quality(),|r|r.shadow_quality());
+                sop_app::settings::Shadows{sun_size:q.sun_size,edges:if q.soft&&q.sun_blur==2.{2}else if !q.soft&&q.sun_blur==1.{0}else if !q.soft&&q.sun_blur==2.{1}else{3},every_frame:q.sun_every_frame,lamp_size:q.lamp_size,lamp_level:q.lamp_level,lamp_fixed:self.options.lamp_shadows.is_some()}
+            },
             choice: prefs.choice,
             auto_tier: AUTO_TIER,
             glow: drawn.glow,
@@ -286,7 +353,9 @@ impl App {
             "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),
             "current_shadow_quality":self.gpu.as_ref().map(|g|g.renderer.shadow_quality()),
             "shadow_level_override":self.options.lamp_shadows,
+            "shadow_live_map_swap_ready":self.shadow_edit_available(),
             "shadow_live_filter_swap_ready":false,
+            "shadow_gpu_credit":self.streaming.as_ref().map(|s|serde_json::json!({"current":s.shadow_gpu.bytes(),"unacknowledged":s.shadow_failed_gpu.as_ref().map_or(0,|p|p.bytes()),"world_capacity":s.cache.gpu_capacity(),"world_pages":s.cache.counts().gpu_bytes,"external":s.cache.counts().external_gpu_bytes})),
             "whole_preset_ready": false,
             "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],
             "input_cpu_bytes": INPUT_CPU_BYTES,

@@ -286,8 +286,12 @@ async function checkGraphics({call,held,shot,profile,state}) {
   assert.equal(state.settings.selected,'Quality');
   const before=stored();
   // Graphics level: shown with its Source value, never a dead preset.
-  for(const a of ['left','right','activate'])await act(a);
-  assert.deepEqual(stored(),before,'graphics level gate wrote a preference');
+  for(const a of ['left','right'])await act(a);
+  await act('activate');
+  assert.deepEqual(stored(),before,'opening shadow controls wrote a preference');
+  if(g().shadow_live_map_swap_ready){
+    assert.equal(state.settings.page,'Shadows');await act('back');
+  }
   assert.equal(state.settings.page,'Graphics');
   await select('Water');
   const water=view().water,waterOwner=state.mapped_water?.requested&&state.mapped_water.ready&&state.mapped_water.error===null;

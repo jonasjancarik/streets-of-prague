@@ -337,6 +337,11 @@ where
         let outcome = self.prefs.edit(PreferenceEdit::GraphicsCustom(change), &mut self.store);
         self.persistence(outcome)
     }
+    /// Called only after the actual same-device shadow publication succeeded.
+    pub fn set_shadow(&mut self, edit:sop_app::persistence::graphics::ShadowEdit)->Persistence {
+        let outcome=self.prefs.edit(PreferenceEdit::Shadows(edit),&mut self.store);
+        self.persistence(outcome)
+    }
     /// Source setWater: memory first, then its caught on/off write.
     pub fn set_water(&mut self,on:bool)->Persistence{
         let outcome=self.prefs.edit(PreferenceEdit::Water(on),&mut self.store);self.persistence(outcome)

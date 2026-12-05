@@ -305,10 +305,10 @@ pub struct ReadyAtmosphere {
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) bind: wgpu::BindGroup,
     pub(crate) shadow_bind:wgpu::BindGroup,
-    _textures: [wgpu::Texture; 2],
+    pub(crate) _textures: [wgpu::Texture; 2],
     pub(crate) lamps:crate::street_lamps::Maps,
     pub(crate) sun_shadows:crate::sun_shadows::Maps,
-    _point_sampler: Option<wgpu::Sampler>,
+    pub(crate) _point_sampler: Option<wgpu::Sampler>,
 }
 impl ReadyAtmosphere {
     pub const fn bytes(&self) -> AtmosphereBytes {
@@ -346,7 +346,7 @@ impl Renderer {
             .shared_lighting
             .as_ref()
             .context("prepare/install source lighting before atmosphere")?;
-        let (light_buffer, light_textures, samplers, light_token) = light.atmosphere_resources();
+        let (_, _, _, light_token) = light.atmosphere_resources();
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = self
@@ -424,62 +424,10 @@ impl Renderer {
             compare:Some(wgpu::CompareFunction::LessEqual),..Default::default()
         }));
         let sun_view=sun_shadows.texture.create_view(&Default::default());
-        let lamp_views=lamps.textures.each_ref().map(|t|t.create_view(&Default::default()));
-        let views = [
-            light_textures[0].create_view(&Default::default()),
-            light_textures[1].create_view(&Default::default()),
-            bank.create_view(&Default::default()),
-            noise.create_view(&Default::default()),
-        ];
         let close_view=lamps.close.texture.create_view(&Default::default());
-        let make_bind = |sun_view:&wgpu::TextureView,close_view:&wgpu::TextureView| self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("source complete atmosphere group3 with Source lamps"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: light_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&views[0]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&samplers[0]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&views[1]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&samplers[1]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: wgpu::BindingResource::TextureView(&views[2]),
-                },
-                wgpu::BindGroupEntry {binding:7,resource:wgpu::BindingResource::TextureView(&views[3])},
-                wgpu::BindGroupEntry {binding:8,resource:lamps.uniform.as_entire_binding()},
-                wgpu::BindGroupEntry {binding:9,resource:wgpu::BindingResource::TextureView(&lamp_views[0])},
-                wgpu::BindGroupEntry {binding:10,resource:wgpu::BindingResource::TextureView(&lamp_views[1])},
-                wgpu::BindGroupEntry {binding:11,resource:wgpu::BindingResource::Sampler(&lamps.sampler)},
-                wgpu::BindGroupEntry {binding:15,resource:wgpu::BindingResource::TextureView(&lamp_views[2])},
-                wgpu::BindGroupEntry {binding:16,resource:wgpu::BindingResource::TextureView(&lamp_views[3])},
-                wgpu::BindGroupEntry{binding:12,resource:sun_shadows.uniform.as_entire_binding()},
-                wgpu::BindGroupEntry{binding:13,resource:wgpu::BindingResource::TextureView(sun_view)},
-                wgpu::BindGroupEntry{binding:14,resource:wgpu::BindingResource::Sampler(&sun_shadows.sampler)},
-                wgpu::BindGroupEntry{binding:17,resource:wgpu::BindingResource::TextureView(close_view)},
-                wgpu::BindGroupEntry{binding:18,resource:wgpu::BindingResource::Sampler(point_sampler.as_ref().unwrap_or(&sun_shadows.sampler))},
-            ],
-        });
-        let bind=make_bind(&sun_view,&close_view);
-        let fallback_view=sun_shadows.fallback.create_view(&Default::default());let shadow_bind=make_bind(&fallback_view,&fallback_view);
+        let fallback_view=sun_shadows.fallback.create_view(&Default::default());
+        let bind=shadow_bind(self,&layout,&uniform,&bank,&noise,&lamps,&sun_shadows,&lamps.textures,point_sampler.as_ref(),&sun_view,&close_view)?;
+        let shadow_bind=shadow_bind(self,&layout,&uniform,&bank,&noise,&lamps,&sun_shadows,&lamps.textures,point_sampler.as_ref(),&fallback_view,&fallback_view)?;
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
@@ -529,4 +477,60 @@ impl Renderer {
             .as_ref()
             .map_or(0, |x| x.bytes().total())
     }
+}
+
+#[allow(clippy::too_many_arguments,reason="One exact group3 resource/layout declaration shared by cold and staged preparation")]
+pub(crate) fn shadow_bind(r:&Renderer,layout:&wgpu::BindGroupLayout,uniform:&wgpu::Buffer,
+ bank:&wgpu::Texture,noise:&wgpu::Texture,lamps:&crate::street_lamps::Maps,sun_shadows:&crate::sun_shadows::Maps,
+ lamp_textures:&[wgpu::Texture;4],point_sampler:Option<&wgpu::Sampler>,sun_view:&wgpu::TextureView,close_view:&wgpu::TextureView)->Result<wgpu::BindGroup>{
+ let light=r.shared_lighting.as_ref().context("Source lighting owner absent")?;
+ let (light_buffer,light_textures,samplers,_)=light.atmosphere_resources();
+ let views=[light_textures[0].create_view(&Default::default()),light_textures[1].create_view(&Default::default()),bank.create_view(&Default::default()),noise.create_view(&Default::default())];
+ let lamp_views=lamp_textures.each_ref().map(|t|t.create_view(&Default::default()));
+ Ok(r.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("source complete atmosphere group3 with Source lamps"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: light_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&samplers[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&views[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&samplers[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&views[2]),
+                },
+                wgpu::BindGroupEntry {binding:7,resource:wgpu::BindingResource::TextureView(&views[3])},
+                wgpu::BindGroupEntry {binding:8,resource:lamps.uniform.as_entire_binding()},
+                wgpu::BindGroupEntry {binding:9,resource:wgpu::BindingResource::TextureView(&lamp_views[0])},
+                wgpu::BindGroupEntry {binding:10,resource:wgpu::BindingResource::TextureView(&lamp_views[1])},
+                wgpu::BindGroupEntry {binding:11,resource:wgpu::BindingResource::Sampler(&lamps.sampler)},
+                wgpu::BindGroupEntry {binding:15,resource:wgpu::BindingResource::TextureView(&lamp_views[2])},
+                wgpu::BindGroupEntry {binding:16,resource:wgpu::BindingResource::TextureView(&lamp_views[3])},
+                wgpu::BindGroupEntry{binding:12,resource:sun_shadows.uniform.as_entire_binding()},
+                wgpu::BindGroupEntry{binding:13,resource:wgpu::BindingResource::TextureView(sun_view)},
+                wgpu::BindGroupEntry{binding:14,resource:wgpu::BindingResource::Sampler(&sun_shadows.sampler)},
+                wgpu::BindGroupEntry{binding:17,resource:wgpu::BindingResource::TextureView(close_view)},
+                wgpu::BindGroupEntry{binding:18,resource:wgpu::BindingResource::Sampler(point_sampler.unwrap_or(&sun_shadows.sampler))},
+            ],
+        }))
 }
