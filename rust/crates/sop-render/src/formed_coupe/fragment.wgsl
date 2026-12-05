@@ -1,5 +1,6 @@
 // Actual Coupe: cars-close (.065/68), passengerGlass, coachGlass, CAR_WEAR.
-// NativeSunHemi: no fabricated source environment/probe/local lamps/dents.
+// NativeSunHemi plus car.ts carCoat (the Source car environment atlas):
+// coupePaint x vWheelCoat, passengerGlass and coachGlass x 1. No probe (High).
 fn coupe_fog(c:vec4<f32>,depth:f32)->vec4<f32>{COUPE_FOG}
 fn wear_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q+=vec3(dot(q,q.yzx+vec3(33.33)));return fract((q.x+q.y)*q.z);}
 fn wear_noise(p:vec2<f32>)->f32{let i=floor(p);let t=p-i;let u=t*t*(t*(-2.)+vec2(3.));return mix(mix(wear_hash(i),wear_hash(i+vec2(1.,0.)),u.x),mix(wear_hash(i+vec2(0.,1.)),wear_hash(i+vec2(1.)),u.x),u.y);}
@@ -26,7 +27,8 @@ fn coupe_shade(i:Output,front:bool,glass:bool)->vec4<f32>{
  c*=mix(1.,.85,weather.x*smoothstep(.35,.9,n.y));
  c=car_wear(c,i.local,i.world,i.original_color);
  let cloud=source_cloud(i.world)*source_sun_visibility(i.world,n);let spec=select(.065*i.coat,.22,glass);let shine=select(68.,45.,glass);
- let lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(spec),shine,cloud)+c*max(i.lit,0.)*1.6;
+ let lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(spec),shine,cloud)+c*max(i.lit,0.)*1.6
+  +select(i.coat,1.,glass)*car_coat(c,n,v,CAR_LAMP,f32(i.car_area));
  var alpha=1.;if(glass){alpha=.7;if(round(i.finish)==8.){let grazing=pow(1.-abs(dot(n,v)),3.);alpha=.085+grazing*.26;}}
  return coupe_fog(vec4(lit,alpha),i.view_depth);
 }

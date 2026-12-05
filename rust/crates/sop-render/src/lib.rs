@@ -49,6 +49,8 @@ pub mod source_post;
 pub mod source_mirror;
 pub mod source_river_mirror;
 pub mod source_streaks;
+/// Source car environment atlas (reflections.ts strips, car paint/glass gloss).
+pub mod car_environment;
 mod shelter_chips;
 mod source_shaders;
 use actors::{Actor, Pose};
@@ -188,6 +190,8 @@ pub struct Renderer {
     source_river: Option<source_river_mirror::ReadyRiver>,
     /// Source "Lights reflect" streak bank (streaks.ts, the default).
     source_streaks: Option<source_streaks::Ready>,
+    /// Source car environment (strips + 16 B frame) shared by every car family.
+    car_environment: Option<car_environment::CarEnvironment>,
     shelter_chips:Option<shelter_chips::Ready>,
     native_stone: Option<native_stone::ReadyNativeStone>,
     native_display: Option<native_display::ReadyNativeDisplay>,
@@ -385,6 +389,8 @@ impl Renderer {
                 | wgpu::TextureFormatFeatureFlags::FILTERABLE,
         ))
         .then(|| minimap::Gpu::new(&device, format));
+        let car_environment =
+            car_environment::CarEnvironment::stand_in(&device, &queue, &lighting_owner);
         if let Some(error) = scope.pop().await {
             anyhow::bail!("mesh pipeline validation: {error}");
         }
@@ -473,6 +479,7 @@ impl Renderer {
             source_mirror: None,
             source_river: None,
             source_streaks: None,
+            car_environment: Some(car_environment),
             shelter_chips:None,
             native_stone: None,
             native_display: None,
@@ -1116,6 +1123,7 @@ impl Renderer {
             + self.retained_source_mirror_buffer_bytes()
             + self.retained_source_river_buffer_bytes()
             + self.retained_source_streak_buffer_bytes()
+            + self.retained_car_environment_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
@@ -1176,6 +1184,7 @@ impl Renderer {
             + self.retained_source_post_texture_bytes()
             + self.retained_source_mirror_texture_bytes()
             + self.retained_source_river_texture_bytes()
+            + self.retained_car_environment_texture_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_TEXTURE_BYTES)
             + if self.local_mist_ready(){sop_world::local_mist::NOISE_BYTES as u64}else{0}
             + self.retained_native_pavement_gpu_bytes()

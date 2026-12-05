@@ -820,7 +820,9 @@ impl WebGame {
                     ..Default::default()
                 });
                 if self.materials {
-                    self.material_draws=Some(gpu.material_frame(&view,camera,Self::source_input(&self.session,&self.game))?);
+                    let input=Self::source_input(&self.session,&self.game);
+                    gpu.renderer.stage_car_environment(input.car_environment())?;
+                    self.material_draws=Some(gpu.material_frame(&view,camera,input)?);
                 }else{gpu.renderer.draw_frame(&view,gpu.depth.as_ref().context("legacy depth")?,camera,gpu.config.width,gpu.config.height,None);}
                 gpu.renderer.queue.present(output);
                 self.frames += 1;

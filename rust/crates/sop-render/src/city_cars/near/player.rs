@@ -130,7 +130,7 @@ impl ControlledMotion {
                     .chain([&input.heading, &input.steering, &input.forward_speed])
                     .chain(input.travel.iter())
                     .all(|v| v.is_finite())
-                && input.lamps < 256,
+                && input.lamps < crate::car_environment::frame::PACKED_LIMIT,
             "controlled motion input invalid"
         );
         ensure!(
