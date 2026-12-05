@@ -16,6 +16,7 @@ pub mod carriageway;
 pub mod cache_ground;
 pub mod chunks;
 pub mod chimney_smoke;
+pub mod countryside;
 #[cfg(feature = "compat")]
 pub mod codecs;
 pub mod drape;
@@ -89,6 +90,9 @@ pub mod mapped_water;
 pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub trait AssetSource {
     fn read(&self, path: &str) -> impl Future<Output = Result<Vec<u8>>>;
+    /// Only a host that authenticated the actual archive/join/elevation recipe
+    /// supplies this immutable extension; ordinary map sources remain unchanged.
+    fn countryside(&self)->Option<std::sync::Arc<countryside::Extent>>{None}
     /// Only an actual absent resource is None. Transport/decode/permission
     /// failures must remain errors; hosts override this when they can prove it.
     fn read_optional(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> {
@@ -142,6 +146,8 @@ pub struct TerrainMetadata {
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct MapIndex {
+    #[serde(skip)]
+    pub countryside:Option<std::sync::Arc<countryside::Extent>>,
     pub format: u32,
     pub area: String,
     pub built: String,
@@ -167,6 +173,29 @@ pub struct TinMetadata {
     pub tiles: Vec<String>,
 }
 impl MapIndex {
+    pub async fn fetch(source:&impl AssetSource)->Result<Self>{
+        let raw=source.read("index.json").await?;let mut index=Self::decode(&raw)?;
+        if let Some(country)=source.countryside(){country.check_index(&raw,&index)?;index.countryside=Some(country);}
+        Ok(index)
+    }
+    pub fn contains_tile(&self,id:streaming::TileId)->bool{self.tiles.iter().any(|t|i64::from(t[0])==i64::from(id.0)&&i64::from(t[1])==i64::from(id.1))||self.countryside.as_ref().is_some_and(|c|c.tile(id).is_some())}
+    pub fn tile_ids(&self)->impl Iterator<Item=streaming::TileId>+'_ {
+        self.tiles.iter().map(|t|streaming::TileId(t[0] as i32,t[1] as i32)).chain(self.countryside.iter().flat_map(|c|c.recipe().records.iter()).filter(|t|!t.partial).map(|t|streaming::TileId(t.tile[0],t.tile[1])))
+    }
+    pub fn effective_grid(&self)->[u32;2]{
+        self.countryside.iter().flat_map(|c|c.recipe().records.iter()).fold([self.cols,self.rows],|[x,y],t|[x.max((i64::from(t.tile[0])+1).max(0) as u32),y.max((i64::from(t.tile[1])+1).max(0) as u32)])
+    }
+    pub fn grid_limits(&self)->[[i32;2];2]{
+        let mut lo=[0,0];let mut hi=[self.cols.saturating_sub(1)as i32,self.rows.saturating_sub(1)as i32];
+        for t in self.countryside.iter().flat_map(|c|c.recipe().records.iter()){for a in 0..2{lo[a]=lo[a].min(t.tile[a]);hi[a]=hi[a].max(t.tile[a]);}}
+        [lo,hi]
+    }
+    pub fn tile_bounds(&self,id:streaming::TileId)->Option<[f64;4]>{
+        if let Some(t)=self.countryside.as_ref().and_then(|c|c.tile(id)){return Some(t.r#box);}
+        if id.0<0||id.1<0||i64::from(id.0)>=i64::from(self.cols)||i64::from(id.1)>=i64::from(self.rows){return None;}
+        let x=f64::from(id.0)*self.tile-self.origin[0];let y=f64::from(id.1)*self.tile-self.origin[1];
+        Some([x,y,(x+self.tile).min(self.size[0]-self.origin[0]),(y+self.tile).min(self.size[1]-self.origin[1])])
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let this: Self =
             serde_json::from_slice(&unpack(bytes)?).context("invalid map index JSON")?;
@@ -267,8 +296,8 @@ pub struct TileMetadata {
     pub bridge_tracks:Option<Vec<static_tram::DeckRail>>,
     #[serde(default)]
     pub station:Option<static_tram::StationDeckTracks>,
-    pub i: u32,
-    pub j: u32,
+    pub i: i32,
+    pub j: i32,
     pub r#box: [f64; 4],
     pub ipr: Option<IprCounts>,
     #[serde(default)]
@@ -301,20 +330,13 @@ pub struct TileMetadata {
     pub weirs: Vec<Vec<[f64; 2]>>,
 }
 impl TileMetadata {
-    pub fn decode(bytes: &[u8], index: &MapIndex, i: u32, j: u32) -> Result<Self> {
+    pub fn decode(bytes: &[u8], index: &MapIndex, i: i32, j: i32) -> Result<Self> {
         let t: Self = serde_json::from_slice(&unpack(bytes)?).context("invalid tile JSON")?;
         ensure!(
             t.i == i && t.j == j,
             "tile coordinates disagree with requested {i}_{j}"
         );
-        let x = i as f64 * index.tile - index.origin[0];
-        let y = j as f64 * index.tile - index.origin[1];
-        for (actual, expected) in t.r#box.iter().zip([
-            x,
-            y,
-            (x + index.tile).min(index.size[0] - index.origin[0]),
-            (y + index.tile).min(index.size[1] - index.origin[1]),
-        ]) {
+        for (actual, expected) in t.r#box.iter().zip(index.tile_bounds(streaming::TileId(i,j)).context("tile outside authenticated map/country domain")?) {
             ensure!(
                 actual.is_finite() && (actual - expected).abs() < 0.02,
                 "tile box disagrees with map origin/scale"

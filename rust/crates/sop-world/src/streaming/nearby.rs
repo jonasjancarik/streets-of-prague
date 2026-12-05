@@ -59,10 +59,10 @@ impl Coverage {
         );
         for i in lo[0] as i64..=hi[0] as i64 {
             for j in lo[1] as i64..=hi[1] as i64 {
-                if i < 0 || j < 0 || i > u32::MAX as i64 || j > u32::MAX as i64 {
+                if i < i64::from(i32::MIN) || j < i64::from(i32::MIN) || i > i64::from(i32::MAX) || j > i64::from(i32::MAX) {
                     continue;
                 }
-                let id = TileId(i as u32, j as u32);
+                let id = TileId(i as i32, j as i32);
                 if !self.available.contains(&id) {
                     continue;
                 }

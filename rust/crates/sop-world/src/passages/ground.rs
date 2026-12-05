@@ -8,8 +8,8 @@ impl Prepared{
             // Same floor-selected home tile as Source groundAt, including exact
             // shared edges. A clamped home sampler is never neighbor readiness.
             let i=((x+world.index.origin[0])/world.index.tile).floor();let j=((y+world.index.origin[1])/world.index.tile).floor();
-            ensure!(i>=0.&&j>=0.&&i<f64::from(world.index.cols)&&j<f64::from(world.index.rows),"passage ground outside actual map");
-            let id=TileId(i as u32,j as u32);
+            ensure!(i>=f64::from(i32::MIN)&&j>=f64::from(i32::MIN)&&i<=f64::from(i32::MAX)&&j<=f64::from(i32::MAX),"passage signed ground coordinate");
+            let id=TileId(i as i32,j as i32);ensure!(world.index.contains_tile(id),"passage ground outside actual map");
             ensure!(id.0.abs_diff(self.tile[0])<=1&&id.1.abs_diff(self.tile[1])<=1,"passage ground outside actual3x3 bound");
             if id!=TileId(self.tile[0],self.tile[1])&&!required.contains(&id){ensure!(required.len()<8,"passage neighbor count");required.try_reserve_exact(1)?;required.push(id);}
             let owner=if id==TileId(self.tile[0],self.tile[1]){Some(world)}else{

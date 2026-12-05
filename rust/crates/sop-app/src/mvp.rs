@@ -24,7 +24,7 @@ pub struct Mvp {
     pub traffic_bodies: Option<Arc<sop_world::models::traffic::PreparedTrafficBodies>>,
 }
 pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<Mvp> {
-    let index = MapIndex::decode(&data.read("index.json").await?)?;
+    let index = MapIndex::fetch(data).await?;
     ensure!(
         index.area == "ujezd" && index.tiles.len() <= 25,
         "Stage 2 requires the bounded Újezd map (at most 25 tiles)"
@@ -34,7 +34,7 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
     let mut terrain_triangles = 0;
     let mut building_triangles = 0;
     for entry in &index.tiles {
-        let (i, j) = (entry[0], entry[1]);
+        let (i, j) = (i32::try_from(entry[0])?, i32::try_from(entry[1])?);
         let base = format!("tiles/{i}_{j}");
         let suffix = if index.gzip { ".gz" } else { "" };
         let m = TileMetadata::decode(&data.read(&format!("{base}.json")).await?, &index, i, j)
@@ -141,7 +141,7 @@ pub async fn load_streamed_with_facades_bins_physics_and_standing<D:AssetSource,
 }
 #[allow(clippy::too_many_arguments)]
 pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:AssetSource>(data:&D,assets:&A,at:[f64;2],facades:Option<&C>,prepare_bins:bool,capture_physics:bool,standing:sop_world::standing_trees::Request,shell:sop_world::building_shell::Request)->Result<(Mvp,sop_world::tile_job::PreparedTile)> {
-    let index = Arc::new(MapIndex::decode(&data.read("index.json").await?)?);
+    let index = Arc::new(MapIndex::fetch(data).await?);
     let coverage = sop_world::streaming::Coverage::new(&index);
     let id = coverage
         .at(at)

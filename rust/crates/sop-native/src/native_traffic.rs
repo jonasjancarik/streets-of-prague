@@ -2143,6 +2143,8 @@ mod r2_mover_tests {
         }).unwrap().join().unwrap();
     }
 }
+
+impl AsRef<[sop_core::traffic::Agent]> for NativeTraffic {fn as_ref(&self)->&[sop_core::traffic::Agent]{self.agents()}}
 #[cfg(test)]
 mod source_retirement_tests {
  use super::*;

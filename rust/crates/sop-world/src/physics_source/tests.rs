@@ -81,7 +81,7 @@ fn actual_clipped_ujezd_edge_bounds_use_the_index_extent() {
     let index =
         Arc::new(MapIndex::decode(&std::fs::read(path.join("index.json")).unwrap()).unwrap());
     let row = index.tiles.iter().find(|t| t[0] == index.cols - 1).unwrap();
-    let id = TileId(row[0], row[1]);
+    let id = TileId(i32::try_from(row[0]).unwrap(), i32::try_from(row[1]).unwrap());
     let raw = std::fs::read(path.join(format!("tiles/{}_{}.json", id.0, id.1))).unwrap();
     let meta = TileMetadata::decode(&raw, &index, id.0, id.1).unwrap();
     assert!(meta.r#box[2] - meta.r#box[0] < index.tile);

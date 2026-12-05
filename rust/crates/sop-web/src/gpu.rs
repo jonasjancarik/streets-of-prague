@@ -10,7 +10,7 @@ pub(super) struct BrowserGpu {
     pub target:Option<sop_render::source_scene::ReadySourceTarget>,
 }
 impl BrowserGpu {
-    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool,materials:bool,detailed:Option<&crate::detailed::State>)->Result<Self> {
+    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Self> {
         let backends = match backend {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
             "webgl2" => wgpu::Backends::GL,
@@ -27,11 +27,21 @@ impl BrowserGpu {
             if materials{Profile::PortableSource}else{Profile::Portable},
         )
         .await?;
+        // The plain streamed host starts with an empty renderer mesh. Its
+        // double-sided and authentic tunnel pipelines precede page readiness;
+        // the HDR material path prepares its own complete source pipeline set.
+        if streamed && !materials {
+            renderer.prepare_streaming().await?;
+            let tunnels=mvp.tunnel_finishes.as_ref().context("Source tunnel inputs absent")?;
+            sop_render::source_material_assets::Prepared::validate_tunnels(tunnels)?;
+            renderer.prepare_tunnel_finishes(&tunnels[0],&tunnels[1]).await?;
+            renderer.wait_source_preparation().await?;
+        }
         // The Stage2 host retains one complete bounded scene, not a streaming
         // tile cache. Its page lease lasts exactly as long as this WebGame.
         let first = &mvp.world.index.tiles[0];
         let ticket = sop_world::streaming::Ticket {
-            tile: sop_world::streaming::TileId(first[0], first[1]),
+            tile: sop_world::streaming::TileId(i32::try_from(first[0])?, i32::try_from(first[1])?),
             generation: 1,
         };
         if !streamed { renderer
@@ -39,6 +49,7 @@ impl BrowserGpu {
             .await?; }
         renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
         if let Some(state)=detailed{state.prepare_gpu(mvp,&mut renderer).await?;}
+        if let Some(source)=owned{source.prepare_far(&mut renderer).await?;}
         let width = canvas.width().clamp(1, 4096);
         let height = canvas.height().clamp(1, 4096);
         let mut config = surface

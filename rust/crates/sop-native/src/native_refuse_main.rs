@@ -204,7 +204,7 @@ impl<'a, 'b> native_refuse::Environment for Environment<'a, 'b> {
         let Some(hi) = self.stream.coverage.at([p[0] + padding, p[1] + padding]) else {
             return Err(NetworkError::Invalid("Refuse indexed Source region absent"));
         };
-        if u64::from(hi.0 - lo.0 + 1) * u64::from(hi.1 - lo.1 + 1) > 16 {
+        if lo.cells_through(hi).unwrap_or(u64::MAX) > 16 {
             return Err(NetworkError::Limit(
                 "actual Refuse chosen Source tile envelope",
             ));

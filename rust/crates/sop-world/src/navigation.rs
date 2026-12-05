@@ -1,6 +1,6 @@
 //! Worker-owned source graph inputs, separate from collision/render readiness.
 use crate::{MapIndex, TileMetadata, streaming::TileId};
-use anyhow::{Result, ensure};
+use anyhow::{Result, ensure,Context};
 use sop_core::network::RawStreetEdge;
 pub struct Input {
     pub drive: Vec<RawStreetEdge>,
@@ -88,13 +88,13 @@ impl Input {
         ensure!(bytes.len() <= 512 * 1024, "navigation metadata read limit");
         ensure!(!cancel(), "navigation metadata cancelled");
         ensure!(
-            index.tiles.iter().any(|t| t[0] == id.0 && t[1] == id.1),
+            index.contains_tile(id),
             "navigation tile absent from map index"
         );
         #[derive(serde::Deserialize)]
         struct Header<'a> {
-            i: u32,
-            j: u32,
+            i: i32,
+            j: i32,
             r#box: [f64; 4],
             #[serde(borrow)]
             drive: &'a serde_json::value::RawValue,
@@ -106,14 +106,7 @@ impl Input {
             h.i == id.0 && h.j == id.1,
             "navigation tile coordinates disagree"
         );
-        let x = f64::from(id.0) * index.tile - index.origin[0];
-        let y = f64::from(id.1) * index.tile - index.origin[1];
-        for (actual, expected) in h.r#box.into_iter().zip([
-            x,
-            y,
-            (x + index.tile).min(index.size[0] - index.origin[0]),
-            (y + index.tile).min(index.size[1] - index.origin[1]),
-        ]) {
+        for (actual, expected) in h.r#box.into_iter().zip(index.tile_bounds(id).context("navigation authenticated tile bounds")?) {
             ensure!(
                 actual.is_finite() && (actual - expected).abs() < 0.02,
                 "navigation box disagrees with map origin/scale"
@@ -232,8 +225,8 @@ mod tests {
         let index = MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
         for p in [[-4373.75, 2443.97], [-3314.47, 1871.]] {
             let id = TileId(
-                ((p[0] + index.origin[0]) / index.tile).floor() as u32,
-                ((p[1] + index.origin[1]) / index.tile).floor() as u32,
+                ((p[0] + index.origin[0]) / index.tile).floor() as i32,
+                ((p[1] + index.origin[1]) / index.tile).floor() as i32,
             );
             let raw = std::fs::read(root.join(format!("tiles/{}_{}.json", id.0, id.1))).unwrap();
             let full =

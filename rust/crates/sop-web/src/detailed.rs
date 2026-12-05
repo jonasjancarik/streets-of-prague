@@ -70,21 +70,26 @@ impl State {
         dt: f64,
         night: bool,
     ) -> Result<()> {
-        let frame = sop_core::presentation::try_extract(game, ground)
-            .map_err(|e| anyhow::anyhow!("detailed foreground support: {e:?}"))?;
-        let car = &game.car;
+        self.update_with_owner(mvp,game,ground,camera,dt,night,None)
+    }
+    #[allow(clippy::too_many_arguments,reason="Actual same-frame source foreground and owned seat inputs")]
+    pub fn update_with_owner(&mut self,mvp:&Mvp,game:&Game,ground:&impl Ground,camera:Camera,dt:f64,night:bool,owned:Option<(&crate::van::Owner,&crate::van::Assets)>)->Result<()> {
+        let frame = if let Some((owner,_))=owned {owner.foreground(game,ground)?}else{sop_core::presentation::try_extract(game, ground)
+            .map_err(|e| anyhow::anyhow!("detailed foreground support: {e:?}"))?};
+        let car = owned.map_or(&game.car,|(owner,_)|owner.player.original_storage(game).0);
         let formed = mvp.formed_hatch.as_ref().context("formed source")?;
-        let on = car.burnt != Some(true) && night && (game.driving || car.speed() >= 0.5);
+        let on = car.burnt != Some(true) && night && (game.driving && owned.is_none_or(|(o,_)|o.player.city_id().is_none()) || car.speed() >= 0.5);
         let lamps = if car.burnt == Some(true) { 128 } else { 0 }
             + u32::from(car.damage_state().map_or(0, |d| d.broken()))
             + if on { 16 } else { 0 }
-            + if car.braking && game.driving {
+            + if car.braking && game.driving && owned.is_none_or(|(o,_)|o.player.city_id().is_none()) {
                 64
             } else if on {
                 32
             } else {
                 0
             };
+        if owned.is_none_or(|(o,_)|o.player.original_present()) {
         let wheels=if let Some(e)=car.external_motion{
             self.motion.external([car.x,car.y],car.steer,e.wheel_rotation[0])?
         }else{self.motion.update([car.x,car.y],car.h,car.steer,car.travel)?};
@@ -96,6 +101,7 @@ impl State {
             frame.actors[1].animation.door_angles,
             wheels,
         )?);
+        }
         let prepared = mvp
             .detailed_avatar
             .as_ref()
@@ -104,7 +110,9 @@ impl State {
             self.controller.release(&prepared.source)?;
             return Ok(());
         }
-        let seat = if game.driving {
+        let seat = if game.driving && let Some((owner,assets))=owned && owner.player.city_id().is_some() {
+            owner.draw.as_ref().context("actual same-frame owned Van picture absent")?.seat(&assets.near,mvp.driver_seats.as_ref().context("owned SELF donor seats")?)?
+        } else if game.driving {
             let l = &formed.fittings.cabin_layout;
             Some(AvatarSeat {
                 seat: mvp
@@ -182,12 +190,15 @@ impl State {
         Ok(())
     }
     pub fn publish(&self, mvp: &Mvp, game: &Game, renderer: &mut Renderer) -> Result<()> {
+        self.publish_with_original(mvp,&game.car,game,renderer)
+    }
+    pub fn publish_with_original(&self,mvp:&Mvp,original:&sop_core::driving::Car,game:&Game,renderer:&mut Renderer)->Result<()> {
         let formed = mvp.formed_hatch.as_ref().context("formed source")?;
         renderer.hatch_pose_with_damage(
             &formed.model,
             self.pose.as_ref().context("actual Hatch pose")?,
             self.external,
-            sop_render::near_city_cars::dents::Dents::from_car(&game.car),
+            sop_render::near_city_cars::dents::Dents::from_car(original),
         )?;
         let source = mvp.detailed_avatar.as_ref().context("detailed source")?;
         if game.view == View::Overhead {

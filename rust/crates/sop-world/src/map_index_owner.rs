@@ -14,6 +14,7 @@ impl MapIndex {
         };
         add(self.area.capacity())?;
         add(self.built.capacity())?;
+        if let Some(country)=&self.countryside{add(country.retained_bytes()?.checked_add(2*size_of::<usize>()).context("country shared owner header")?)?;}
         add(self.tiles.capacity() * size_of::<Vec<u32>>())?;
         for tile in &self.tiles {
             add(tile.capacity() * size_of::<u32>())?;

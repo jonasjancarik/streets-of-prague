@@ -50,7 +50,7 @@ impl App {
     pub(super) fn mapped_fence_status(&self) -> serde_json::Value {
         #[derive(Clone, Copy, serde::Serialize)]
         struct Sample {
-            tile: [u32; 2],
+            tile: [i32; 2],
             ordinal: usize,
             kind: u32,
             endpoints: [f32; 4],

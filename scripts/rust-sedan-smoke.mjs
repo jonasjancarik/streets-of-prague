@@ -48,6 +48,28 @@ export function deriveSeed(seed,vehicle='sedan',area='ujezd',sourceName=SOURCE_N
   if(area==='ujezd')assert.equal(seed.clock,43200,'supply genuine noon seed; no clock patch');
   else assert(Number.isFinite(seed.clock)&&seed.clock>=0&&seed.clock<604800,'genuine Source week clock required');
   assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
+  return deriveCarFields(seed,vehicle,sourceName);
+}
+// Browser fixtures derive only car identity/heading from the same authentic
+// Source descriptor. The actual live map, position, clock and opaque fields
+// remain untouched; native noon-seed qualification above remains unchanged.
+export function deriveBrowserVan(seed){
+  sourceVariant('van',null);assert.equal(seed.v,2);assert.equal(seed.area,'ujezd');assert.equal(seed.car,null);
+  assert(Number.isFinite(seed.clock)&&seed.clock>=0&&seed.clock<604800);
+  assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
+  return deriveCarFields(seed,'van',null);
+}
+// Same actual descriptor factory for the already prepared ordinary browser kit.
+export const BROWSER_ORDINARY_NAMES=Object.freeze({hatch:'Nordwerk|Vento|1.6',suv:SOURCE_NAMES.suv,estate:SOURCE_NAMES.estate,pickup:SOURCE_NAMES.pickup,taxi:SOURCE_NAMES.taxi});
+export function deriveBrowserOrdinary(seed,vehicle){
+  assert(Object.hasOwn(BROWSER_ORDINARY_NAMES,vehicle),'browser class needs its real additional consumer');
+  const name=BROWSER_ORDINARY_NAMES[vehicle];sourceVariant(vehicle,name);
+  assert.equal(seed.v,2);assert.equal(seed.area,'ujezd');assert.equal(seed.car,null);
+  assert(Number.isFinite(seed.clock)&&seed.clock>=0&&seed.clock<604800);
+  assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
+  return deriveCarFields(seed,vehicle,name);
+}
+function deriveCarFields(seed,vehicle,sourceName){
   const result={...structuredClone(seed),car:{type:vehicle,paint:vehicle==='taxi'?TAXI_PAINT:vehicle==='garbage'?'#e8701e':'#12AbEF',variant:sourceName,damage:0,broken:0,blows:[],ram:false,radio:3},heading:180};
   if(vehicle!=='sedan')delete result.car.ram;
   const unowned=s=>{const c=structuredClone(s);delete c.car;delete c.heading;return c;};

@@ -14,21 +14,7 @@ use sop_core::{
     support::ROOFTOP,
 };
 pub use sop_core::funicular::contact as funicular;
-#[derive(Clone, Copy, Debug)]
-pub enum Event {
-    PlayerHurt {
-        points: f64,
-    },
-    Shake {
-        amount: f64,
-    },
-    PersonCrash {
-        car: Key,
-        point: [f64; 2],
-        speed: f64,
-        mass: f64,
-    },
-}
+pub use player_cars::Event;
 /// Diagnostic source mutations, not invented global gameplay/audio events.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub enum Mutation {
@@ -258,12 +244,7 @@ struct Body {
 }
 // The external tag fits the existing role/alignment word of each source body.
 const _:()=assert!(std::mem::size_of::<Body>()<=std::mem::size_of::<Key>()+std::mem::size_of::<Capsule>()+8);
-#[derive(Clone, Copy)]
-struct Carrier {
-    key: Key,
-    position: [f64; 2],
-    heading: f64,
-}
+use player_cars::Carrier;
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Receipt {
     pub updated: bool,
@@ -963,141 +944,10 @@ impl NativePersonContacts {
                         break;
                     }
                 }}
-                if let Some(carrier) = self.carrier
-                    && game.walker.down <= 0.
-                    && game.walker.perch > 0.3
-                {
-                    let body = self.body(carrier.key)?;
-                    let c = body.capsule;
-                    let dh = c.heading - carrier.heading;
-                    let cs = dh.cos();
-                    let sn = dh.sin();
-                    let rx = game.walker.x - carrier.position[0];
-                    let ry = game.walker.y - carrier.position[1];
-                    let to = [
-                        c.position[0] + rx * cs - ry * sn,
-                        c.position[1] + rx * sn + ry * cs,
-                    ];
-                    if self.walker_free(ground, game, to)? {
-                        let from = [game.walker.x, game.walker.y];
-                        self.record()?;
-                        [game.walker.x, game.walker.y] = to;
-                        self.mutation(Mutation::PlayerCarry {
-                            car: body.key,
-                            from,
-                            to,
-                        })?;
-                    }
-                    game.walker.h += dh;
-                    if c.speed > 8. {
-                        let lx = -c.heading.sin();
-                        let ly = c.heading.cos();
-                        let side = if (game.walker.x - c.position[0]) * lx
-                            + (game.walker.y - c.position[1]) * ly
-                            >= 0.
-                        {
-                            1.
-                        } else {
-                            -1.
-                        };
-                        let velocity = [
-                            c.velocity[0] * 0.6 + side * lx * 3.,
-                            c.velocity[1] * 0.6 + side * ly * 3.,
-                        ];
-                        self.record()?;
-                        game.walker.knock(velocity[0], velocity[1]);
-                        self.mutation(Mutation::PlayerKnock {
-                            car: body.key,
-                            velocity,
-                            carried: true,
-                        })?;
-                        self.event(Event::Shake { amount: 0.6 })?;
-                    }
-                }
-                let mut top = 0.;
-                let mut under = None;
-                self.query(traffic, [game.walker.x, game.walker.y])?;
-                for i in 0..self.candidates.len() {
-                    self.charge()?;
-                    let body = self.body(self.candidates[i])?;
-                    let c = body.capsule;
-                    let Some(hit) = c.hit(
-                        [game.walker.x, game.walker.y],
-                        game.walker_support.height,
-                        0.35,
-                    )?
-                    else {
-                        continue;
-                    };
-                    self.last.hits += 1;
-                    let on = game.walker.perch > 0.3;
-                    if !c.two_wheel
-                        && game.walker.down <= 0.
-                        && if c.speed < 2. {
-                            game.walker.jumping() || on
-                        } else {
-                            self.carrier.is_some_and(|old| old.key == body.key) && on
-                        }
-                    {
-                        if hit.distance < c.radius {
-                            let height = c.top_at([game.walker.x, game.walker.y])?;
-                            if height > top {
-                                top = height;
-                                under = Some(body)
-                            }
-                        }
-                        continue;
-                    }
-                    if c.speed > 4. && game.walker.down <= 0. && !game.walker.airborne() {
-                        let velocity = [
-                            c.velocity[0] + hit.normal[0] * 2.,
-                            c.velocity[1] + hit.normal[1] * 2.,
-                        ];
-                        self.record()?;
-                        game.walker.knock(velocity[0], velocity[1]);
-                        self.mutation(Mutation::PlayerKnock {
-                            car: body.key,
-                            velocity,
-                            carried: false,
-                        })?;
-                        self.event(Event::PlayerHurt {
-                            points: c.speed * 2.5,
-                        })?;
-                        self.event(Event::Shake { amount: 0.6 })?;
-                        self.event(Event::PersonCrash {
-                            car: body.key,
-                            point: [game.walker.x, game.walker.y],
-                            speed: c.speed,
-                            mass: c.mass,
-                        })?;
-                    }
-                    if self.free(ground, hit.target)? {
-                        let from = [game.walker.x, game.walker.y];
-                        self.record()?;
-                        [game.walker.x, game.walker.y] = hit.target;
-                        self.mutation(Mutation::PlayerPush {
-                            car: body.key,
-                            from,
-                            to: hit.target,
-                        })?;
-                    }
-                }
-                game.walker.perch = if top > game.walker.perch {
-                    game.walker.perch + (top - game.walker.perch) * (dt * 14.).min(1.)
-                } else {
-                    top.max(game.walker.perch - dt * 5.)
-                };
-                self.carrier = under
-                    .filter(|_| game.walker.down <= 0.)
-                    .map(|body| Carrier {
-                        key: body.key,
-                        position: body.capsule.position,
-                        heading: body.capsule.heading,
-                    });
-                if ground.ready(game.walker.x, game.walker.y) {
-                    game.walker_support
-                        .track(ground, game.walker.x, game.walker.y);
-                }
+                let mut carrier=self.carrier;
+                let result=player_cars::apply(game,ground,dt,&mut carrier,&mut PlayerCars{state:self,traffic});
+                self.carrier=carrier;
+                result?;
             } else {
                 self.carrier = None
             }
@@ -1268,4 +1118,25 @@ mod officer_projection_tests {
             contacts.last.work
         );
     }
+}
+
+#[cfg(not(test))] use sop_app::road_people as player_cars;
+#[cfg(test)] #[path="../../sop-app/src/road_people.rs"] mod player_cars;
+struct PlayerCars<'a>{state:&'a mut NativePersonContacts,traffic:&'a NativeTraffic}
+impl player_cars::Context for PlayerCars<'_>{
+ fn body(&self,key:Key)->Result<player_cars::Body,NetworkError>{let b=self.state.body(key)?;Ok(player_cars::Body{key:b.key,capsule:b.capsule})}
+ fn query(&mut self,p:[f64;2])->Result<(),NetworkError>{self.state.query(self.traffic,p)}
+ fn candidates(&self)->usize{self.state.candidates.len()}
+ fn candidate(&self,i:usize)->Result<Key,NetworkError>{self.state.candidates.get(i).copied().ok_or(NetworkError::Invalid("SELF candidate index"))}
+ fn charge(&mut self)->Result<(),NetworkError>{self.state.charge()}
+ fn record(&self)->Result<(),NetworkError>{self.state.record()}
+ fn hit(&mut self)->Result<(),NetworkError>{self.state.last.hits+=1;Ok(())}
+ fn event(&mut self,e:Event)->Result<(),NetworkError>{self.state.event(e)}
+ fn mutation(&mut self,m:player_cars::Mutation)->Result<(),NetworkError>{self.state.mutation(match m{
+  player_cars::Mutation::PlayerCarry{car,from,to}=>Mutation::PlayerCarry{car,from,to},
+  player_cars::Mutation::PlayerPush{car,from,to}=>Mutation::PlayerPush{car,from,to},
+  player_cars::Mutation::PlayerKnock{car,velocity,carried}=>Mutation::PlayerKnock{car,velocity,carried},
+ })}
+ fn free(&mut self,g:&impl Ground,p:[f64;2])->Result<bool,NetworkError>{self.state.free(g,p)}
+ fn walker_free(&mut self,g:&impl Ground,game:&Game,p:[f64;2])->Result<bool,NetworkError>{self.state.walker_free(g,game,p)}
 }

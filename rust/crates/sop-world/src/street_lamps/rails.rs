@@ -33,7 +33,7 @@ struct Canonical {
 }
 #[derive(Deserialize)]
 struct Input {
-    id: [u32; 2],
+    id: [i32; 2],
     input_hash: [u8; 32],
     bounds: [f64; 4],
     structures: Vec<Structure>,

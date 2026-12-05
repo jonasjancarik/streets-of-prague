@@ -16,9 +16,10 @@ export async function observeSourceWorld(page,out,record){
  record('source-2_1-to-2_2-ordinary-drive',state);
  if(first.streaming.physics?.requested){
   const a=first.streaming.physics,b=state.streaming.physics;
-  assert(b.r2.original_present&&!b.r2.pending_contacts,'real Original Hatch readback not acknowledged');
+  assert(!b.r2.pending_contacts,'real Source road readback not acknowledged');
+  const owned=a.owned;assert.equal(!!b.owned,!!owned);if(owned){assert(b.r2.owned_four_wheel&&b.owned.live);assert.equal(b.r2.owned_four_wheel.class,a.r2.owned_four_wheel.class);assert.deepEqual(b.owned.id,owned.id);assert.equal(b.r2.original_present,b.owned.original_present);}else{assert(b.r2.original_present);}
   assert.equal(b.epoch,a.epoch,'tile streaming replaced the CPU Scene');
-  assert.deepEqual(b.r2.body_handle,a.r2.body_handle,'tile crossing duplicated/replaced actual body');
+  assert.deepEqual(owned?b.r2.owned_four_wheel.body_handle:b.r2.body_handle,owned?a.r2.owned_four_wheel.body_handle:a.r2.body_handle,'tile crossing duplicated/replaced actual body');
   assert.equal(b.scene.steps-a.scene.steps,state.fixed_steps-first.fixed_steps,'multiple/no Scene steps per shared Game step');
   assert(b.scene.chunks>=1&&b.scene.props===0,'bounded Original road profile created foreign props');
  }
@@ -37,7 +38,7 @@ export async function observeSourceWorld(page,out,record){
  await page.evaluate(async raw=>{await __rust.importSource(raw);},raw);
  const restored=await page.evaluate(()=>__rust.status());
  assert(restored.game.driving);
- if(state.streaming.physics?.requested){assert.equal(restored.streaming.physics.epoch,state.streaming.physics.epoch+1,'Source reload did not publish new candidate Scene');assert.equal(restored.streaming.physics.scene.steps,0,'reload advanced candidate before ordinary input');assert(restored.streaming.physics.r2.original_present);}
+ if(state.streaming.physics?.requested){assert.equal(restored.streaming.physics.epoch,state.streaming.physics.epoch+1,'Source reload did not publish new candidate Scene');assert.equal(restored.streaming.physics.scene.steps,0,'reload advanced candidate before ordinary input');assert(restored.streaming.physics.owned?restored.streaming.physics.r2.owned_four_wheel:restored.streaming.physics.r2.original_present);}
  assert(Math.hypot(restored.game.car.x-state.game.car.x,restored.game.car.y-state.game.car.y)<.003,'Source geographic save roundtrip exceeded the existing 3mm placement allowance');
  const after=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000008))),before=JSON.parse(raw);
  for(const field of ['at','area','v','clock','money','health','heat','car','jobs','rep','weather','street'])assert.deepEqual(after[field],before[field],'Source streamed save changed '+field);

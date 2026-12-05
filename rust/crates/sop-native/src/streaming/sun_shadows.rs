@@ -17,16 +17,17 @@ impl Streaming {
  pub fn clear_sun_shadow_interest(&self){*self.shadow_interest.lock().unwrap()=None;}
  pub fn sun_shadow_status(&self,epoch:u32)->Status{
   let state=self.shadow_interest.lock().unwrap();
-  let mut status=Status{requested:state.is_some(),current_epoch:state.as_ref().is_some_and(|s|s.epoch==epoch),clipped_map_edges:state.as_ref().is_some_and(|s|(0..2).any(|a|s.interest.bounds[0][a]< -self.index.origin[a]||s.interest.bounds[1][a]>self.index.size[a]-self.index.origin[a])),undeclared_cells:0,current_owner:state.as_ref().is_some_and(|s|s.map.ptr_eq(&Arc::downgrade(&self.index))),epoch:state.as_ref().map(|s|s.epoch),interest:state.as_ref().map(|s|s.interest),tiles:0,resident:0,ready:0,bounds_valid:false,coverage_ready:false};
+  let bounds=self.index.countryside.as_ref().map_or([-self.index.origin[0],-self.index.origin[1],self.index.size[0]-self.index.origin[0],self.index.size[1]-self.index.origin[1]],|c|c.bounds());
+  let mut status=Status{requested:state.is_some(),current_epoch:state.as_ref().is_some_and(|s|s.epoch==epoch),clipped_map_edges:state.as_ref().is_some_and(|s|(0..2).any(|a|s.interest.bounds[0][a]<bounds[a]||s.interest.bounds[1][a]>bounds[a+2])),undeclared_cells:0,current_owner:state.as_ref().is_some_and(|s|s.map.ptr_eq(&Arc::downgrade(&self.index))),epoch:state.as_ref().map(|s|s.epoch),interest:state.as_ref().map(|s|s.interest),tiles:0,resident:0,ready:0,bounds_valid:false,coverage_ready:false};
   if let Some(s)=state.as_ref().filter(|_|status.current_owner&&status.current_epoch){status.bounds_valid=self.visit_shadow_tiles(s.interest,|id,available|{if !available{status.undeclared_cells+=1;return;}status.tiles+=1;if let Some(r)=self.cache.resident(id){status.resident+=usize::from(r.payload.is_some());status.ready+=usize::from(r.payload.is_some()&&matches!(r.readiness,Readiness::Coarse|Readiness::Fine));}});}
   status.coverage_ready=status.requested&&status.current_owner&&status.current_epoch&&!status.clipped_map_edges&&status.undeclared_cells==0&&status.bounds_valid&&status.tiles>0&&status.ready==status.tiles;
   status
  }
  fn visit_shadow_tiles(&self,interest:Interest,mut visit:impl FnMut(TileId,bool))->bool{
-  let index=&self.index;let mut lo=[0u32;2];let mut hi=[0u32;2];
-  for a in 0..2 {let end=((index.size[a]/index.tile).ceil()as u32).saturating_sub(1);lo[a]=((interest.bounds[0][a]+index.origin[a])/index.tile).floor().clamp(0.,f64::from(end))as u32;hi[a]=((interest.bounds[1][a]+index.origin[a])/index.tile).floor().clamp(0.,f64::from(end))as u32;}
-  if (u64::from(hi[0]-lo[0])+1)*(u64::from(hi[1]-lo[1])+1)>49{return false;}
-  for i in lo[0]..=hi[0]{for j in lo[1]..=hi[1]{let tile=TileId(i,j);let bounds=[[f64::from(i)*index.tile-index.origin[0],f64::from(j)*index.tile-index.origin[1]],[(f64::from(i)+1.)*index.tile-index.origin[0],(f64::from(j)+1.)*index.tile-index.origin[1]]];let mid=std::array::from_fn(|a|((bounds[0][a]+bounds[1][a])*0.5).clamp(-index.origin[a],index.size[a]-index.origin[a]-0.000001));if interest.intersects(bounds){visit(tile,self.coverage.at(mid)==Some(tile));}}}
+  let index=&self.index;let limits=index.grid_limits();let mut lo=[0i32;2];let mut hi=[0i32;2];
+  for a in 0..2 {lo[a]=((interest.bounds[0][a]+index.origin[a])/index.tile).floor().clamp(f64::from(limits[0][a]),f64::from(limits[1][a]))as i32;hi[a]=((interest.bounds[1][a]+index.origin[a])/index.tile).floor().clamp(f64::from(limits[0][a]),f64::from(limits[1][a]))as i32;}
+  if !TileId(lo[0],lo[1]).cells_through(TileId(hi[0],hi[1])).is_some_and(|n|n<=49){return false;}
+  for i in lo[0]..=hi[0]{for j in lo[1]..=hi[1]{let tile=TileId(i,j);let bounds=[[f64::from(i)*index.tile-index.origin[0],f64::from(j)*index.tile-index.origin[1]],[(f64::from(i)+1.)*index.tile-index.origin[0],(f64::from(j)+1.)*index.tile-index.origin[1]]];if interest.intersects(bounds){let available=index.tile_bounds(tile).is_some_and(|b|self.coverage.at([(b[0]+b[2])*0.5,(b[1]+b[3])*0.5])==Some(tile));visit(tile,available);}}}
   true
  }
  pub(super) fn add_shadow_demands(&self,demand:&mut Vec<sop_world::streaming::Demand>){

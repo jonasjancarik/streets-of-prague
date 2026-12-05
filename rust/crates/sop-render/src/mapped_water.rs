@@ -153,9 +153,14 @@ pub(crate) struct Ready {
     _atlas: wgpu::Texture,
     view: wgpu::TextureView,
     sampler: wgpu::Sampler,
+    /// Source RIVER_MIRROR target/uniform the open water reads (bindings 4, 5).
+    river: crate::source_river_mirror::RiverSink,
     overlays: Vec<Overlay>,
 }
 impl Ready {
+    pub(crate) fn river(&self) -> &crate::source_river_mirror::RiverSink {
+        &self.river
+    }
     pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
         ensure!(
             Arc::ptr_eq(&self.owner, &r.lighting_owner)
@@ -288,10 +293,11 @@ impl crate::Renderer {
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let river = crate::source_river_mirror::sink_layout_entries();
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Source river atlas/frame/layer"),
+                label: Some("Source river atlas/frame/layer/model mirror"),
                 entries: &[
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
@@ -329,6 +335,8 @@ impl crate::Renderer {
                         },
                         count: None,
                     },
+                    river[0],
+                    river[1],
                 ],
             });
         let frame = crate::buffer_upload::create(
@@ -371,6 +379,7 @@ impl crate::Renderer {
             },
         );
         let view = atlas.create_view(&Default::default());
+        let river = crate::source_river_mirror::RiverSink::new(&self.device);
         let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Source river linear clamp, no mips"),
             min_filter: wgpu::FilterMode::Linear,
@@ -511,6 +520,7 @@ impl crate::Renderer {
             _atlas: atlas,
             view,
             sampler,
+            river,
             overlays: Vec::new(),
         });
         Ok(())
@@ -582,6 +592,7 @@ impl crate::Renderer {
         let r = self.mapped_water.as_ref().unwrap();
         let mut parts = Vec::new();
         parts.try_reserve_exact(bank.parts.len())?;
+        let river = crate::source_river_mirror::sink_entries(&r.river);
         for p in &bank.parts {
             let vertices = crate::buffer_upload::create(
                 &self.device,
@@ -621,6 +632,8 @@ impl crate::Renderer {
                         binding: 3,
                         resource: uniform.as_entire_binding(),
                     },
+                    river[0].clone(),
+                    river[1].clone(),
                 ],
             });
             parts.push(GpuPart {

@@ -10,23 +10,31 @@ import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.
 import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {observeSettings} from './rust-browser-settings-check.mjs';
+import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
 import {observeSourceWorld} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned)=.+$/.test(a)));
 
+assert(!args.includes('--owned-van')||!['--gamepad','--touch','--xr','--haptics'].some(a=>args.includes(a)),'saved Van observer uses the bounded ordinary keyboard route; device combinations remain their separate existing checks');
+assert(!args.includes('--owned-van')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'saved Van requires actual joint Source profile');
 assert(!args.includes('--rapier')||args.includes('--source-world'),'Rapier authority requires actual streamed Source support');
 assert(!args.includes('--detailed')||args.includes('--materials'),'detailed actors require the connected Source material consumer');
 assert(!args.includes('--materials')||args.includes('--source-world'),'Source materials require the actual streamed Source profile');
 assert(!args.includes('--materials')||!args.includes('--xr'),'off-axis Source material XR remains a required separate consumer');
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
+const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
+assert(!ordinary||!args.includes('--owned-van'),'select one saved road scenario');
+assert(!ordinary||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'ordinary road bodies require joint Source profile');
+assert(!ordinary||!['--gamepad','--touch','--xr','--haptics'].some(a=>args.includes(a)),'selected road observer uses bounded ordinary keyboard flow');
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
 assert(Number.isInteger(port)&&port>0&&port<65536);
 const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
+if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs');
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
@@ -46,7 +54,7 @@ try{
  if(args.includes('--xr'))await installXRProbe(page);
  result.optional_asset_misses=[];result.console_404_count=0;
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error'){if(m.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')result.console_404_count++;else result.errors.push(m.text());}});
- const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':''),{waitUntil:'domcontentloaded'});
+ const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned=ordinary':''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
  await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
@@ -84,6 +92,8 @@ try{
   // its analogue value as pressure eases below the device's pressed threshold.
   await pad(1<<7,[0,1]);await page.evaluate(()=>__rust.step(1));await pad(0,[0,.4]);
  }
+ if(args.includes('--owned-van'))result.saved_van=await beginSavedVan(page,out,record);
+ if(ordinary)result.saved_ordinary=await beginSavedRoad(page,out,record,ordinary);
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
  if(args.includes('--haptics')){
@@ -116,13 +126,15 @@ try{
  if(args.includes('--gamepad'))await pad(1);
  const braked=record('braked',await page.evaluate(pad=>__rust.step(180,pad?{}:{brake:true}),args.includes('--gamepad')));assert(Math.hypot(braked.game.car.vx,braked.game.car.vy)<.5);
  const carSave=args.includes('--source-saves')?await saveOccupied(page):null;
- if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()));const exited=record('exited',await page.evaluate(()=>__rust.step(180)));assert(!exited.game.driving&&!exited.game.boarding.play);
+ if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()));let exited=record('exited',await page.evaluate(()=>__rust.step(180)));assert(!exited.game.driving&&!exited.game.boarding.play);
  if(args.includes('--gamepad')){await pad();result.controller_scope='Synthetic standard device readings through actual browser polling and shared native/Rust input: X entry/hold/exit, RT driving, A handbrake. Hardware, haptics, touch and XR remain unqualified.';result.controller_hardware_qualified=false;}
  if(args.includes('--audio')){
   const baseline=await page.evaluate(()=>({game:__rust.status().game,audio:__rust.audioStatus()}));await page.keyboard.press('m');
   const muted=await page.evaluate(()=>({game:__rust.status().game,audio:__rust.audioStatus()}));assert(!muted.audio.on&&muted.audio.voices===0);assert.deepEqual(muted.game,baseline.game);assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false');
   await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);result.audio_mute_controls=true;result.audio_scope='Trusted-gesture activation, actual shared door recording/recipes, pause/mute and bounded voice retirement; engine/gait/world sounds remain required.';
  }
+ if(args.includes('--owned-van')){const returned=await observeVanReturn(page,out,record);result.saved_van={...result.saved_van,...returned.receipt};exited=returned.exited;}
+ if(ordinary){const returned=await observeRoadReturn(page,out,record,ordinary);result.saved_ordinary={...result.saved_ordinary,...returned.receipt};exited=returned.exited;}
  if(carSave){result.source_saves=await observeSourceSaves(page,carSave,braked,exited);result.source_saves_connected=true;}
  for(const view of ['eye','third','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},view);await page.screenshot({path:join(out,view+'.png')});}
  if(args.includes('--gamepad')){

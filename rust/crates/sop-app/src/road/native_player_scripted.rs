@@ -221,7 +221,7 @@ impl NativePlayerVehicle {
     }
 }
 impl bodies::Bodies<'_> {
-    pub(crate) fn arrest_with_car_walker<T>(
+    pub fn arrest_with_car_walker<T>(
         &mut self,
         key: Key,
         f: impl FnOnce(&Car, &mut sop_core::player::Walker) -> T,
@@ -238,17 +238,17 @@ impl bodies::Bodies<'_> {
         Err(Error::NotControlled)
     }
 
-    pub(crate) fn arrest_cancel(
+    pub fn arrest_cancel(
         &mut self,
         motion: &mut NativeMotion,
         step: Option<&mut ScriptReturn>,
     ) -> Result<(), Error> {
         self.player.cancel_for_script_step(self.game, motion, step)
     }
-    pub(crate) fn arrest_keep(&self, epoch: u64) -> Result<Option<KeptVehicle>, Error> {
+    pub fn arrest_keep(&self, epoch: u64) -> Result<Option<KeptVehicle>, Error> {
         self.player.keep_if_driving(epoch, self.game)
     }
-    pub(crate) fn arrest_leave(
+    pub fn arrest_leave(
         &mut self,
         motion: &mut NativeMotion,
         world: &impl Ground,
@@ -258,7 +258,7 @@ impl bodies::Bodies<'_> {
         self.player
             .leave_for_script_step(self.game, motion, world, at, step)
     }
-    pub(crate) fn arrest_take(
+    pub fn arrest_take(
         &mut self,
         epoch: u64,
         motion: &mut NativeMotion,

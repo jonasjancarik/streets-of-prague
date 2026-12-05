@@ -5,7 +5,13 @@
 // wrote, then a new game with Source Time/Weather/View choices. Character
 // (src/characters.ts): the picker's Esc/pick/take, the stored exact AVATARS
 // name, the actual body prepared and installed on the player before play,
-// kept for the next launch, then Random (key removed).
+// kept for the next launch, then Random (key removed). Picker pictures: the
+// fourteen authored heads and the focused one's large portrait on the native
+// HUD within the exact 6,362,496 B GPU invoice, latest preview wins, released
+// with the screen, never allocated when the picker stays closed. Place
+// (startscreen.ts/startmap.ts/main.ts STARTS): the launch loads at its random
+// street; the new game picks a spot on the map with the panel keys, the held
+// unpublished start moves there, and the game begins at that spot's kerb.
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -25,6 +31,14 @@ const LABELS = {
   cs: {go: 'Pokračovat', fresh: 'Nová hra', start: 'Začít novou hru', saved: 'Uložená hra', night: 'Noc', cloudy: 'Oblačno'},
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Source main.ts STARTS names and the Place / startmap.ts strings (cs.ts).
+const STARTS = ['Újezd', 'Malostranské náměstí', 'Pařížská', 'Masarykovo nábřeží', 'Václavské náměstí',
+  'Karlovo náměstí', 'Náměstí Míru', 'Anděl', 'Letenské náměstí', 'Náměstí Jiřího z Poděbrad'];
+const PLACE = {
+  en: {random: 'Random street', title: 'Where do you want to start?'},
+  cs: {random: 'Náhodná ulice', title: 'Kde chcete začít?'},
+};
+const near = (a, b, m) => !!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1]) <= m;
 
 export async function checkStartScreen({call, start, stop, out, profile, exited}) {
   assert(existsSync(autoPath(profile)), 'the exit save wrote no Source auto slot');
@@ -70,6 +84,32 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
     await call({op: 'capture', path: join(out, `${name}.png`)});
     return JSON.parse(readFileSync(join(out, `${name}.json`)));
   }
+  // The open picker's authored pictures (Source headOf / bigOf): all fourteen
+  // heads and the one in view on the renderer, within the agreed invoice,
+  // while the screen keeps the pause. `?` (someone new) needs no large one.
+  async function pictures(label) {
+    const until = Date.now() + 30000;
+    for (;;) {
+      const s = await call({op: 'status'});
+      const v = s.start_screen.screen.picker, p = s.start_screen.portraits;
+      assert(v, `${label}: picker closed`);
+      assert(s.start_screen.holds && s.game.paused, `${label}: the start screen lost the pause`);
+      assert.equal(p.unavailable, null, `${label}: ${p.unavailable}`);
+      assert.equal(p.error, null, `${label}: ${p.error}`);
+      assert.deepEqual(p.heads_failed, [], label);
+      const shown = v.tiles.find(t => t.character === v.shown)?.id ?? null;
+      if (p.ready && p.heads_resident === 14 && p.renderer?.heads === 0x3fff
+        && (shown === null || (p.large === shown && p.renderer.large === v.shown))) {
+        assert.equal(p.renderer.texture_bytes + p.renderer.buffer_bytes, 6362496, `${label}: GPU invoice`);
+        assert.equal(p.invoice.gpu_bytes, 6362496);
+        assert(p.tile >= 40, `${label}: heads ${p.tile}px are not readable`);
+        assert(p.quads > 14 && p.quads <= 128 && p.renderer.quads === p.quads, `${label}: quads ${p.quads}`);
+        return {s, shown};
+      }
+      assert(Date.now() < until, `${label}: portraits timeout ${JSON.stringify(p)}`);
+      await sleep(50);
+    }
+  }
 
   // 1. Continue.
   await start(['--start-screen', 'on']);
@@ -104,30 +144,60 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   s = await act('activate');
   assert(!s.start_screen.resuming);
   assert.equal(s.start_screen.screen.items[0].value, L.start);
-  for (const item of ['season', 'time', 'weather', 'view', 'character'])
+  for (const item of ['place', 'season', 'time', 'weather', 'view', 'character'])
     assert(s.start_screen.screen.items.some(i => i.item === item && i.editable), `${item} is not live`);
-  for (const item of ['place', 'graphics'])
+  for (const item of ['graphics'])
     assert(s.start_screen.screen.items.some(i => i.item === item && !i.editable), `${item} gate missing`);
+  // Source randomStart: this launch's one draw from STARTS, and the held,
+  // unpublished startup was loaded there (Continue moves it to the save).
+  {
+    const p = s.start_screen.place;
+    assert(p.offered && p.random, `no random street was drawn: ${JSON.stringify(p)}`);
+    assert(STARTS.includes(p.random.name), `random street ${p.random.name} is not a Source start`);
+    assert.equal(s.start_screen.screen.items.find(i => i.item === 'place').value, PLACE[lang].random);
+    assert(near(p.held, p.random.at, 1e-6), `the held start is not the random street: ${JSON.stringify(p)}`);
+    receipt.random_street = {name: p.random.name, at: p.random.at};
+  }
   s = await act('back');
   assert(s.start_screen.resuming && s.start_screen.selected === 'go');
   // Character: the Source picker over the start screen.
   const target = s.start_screen.character.dressed === 'male-adult-04' ? 'female-adult-08' : 'male-adult-04';
   const storedBefore = stored(characterPath(profile));
   s = await select(s, 'character');
+  // Nothing is allocated for pictures until the picker opens (Source builds
+  // the dialog on first use).
+  assert.equal(s.start_screen.portraits.prepared, false, 'portraits prepared before the picker opened');
+  assert.equal(s.start_screen.portraits.renderer, null);
   s = await act('activate');
   let picker = s.start_screen.screen.picker;
   assert(picker, 'Character did not open the picker');
   assert.equal(picker.title, PICKER[lang].title);
   assert.equal(picker.tiles.length, 15);
   assert.equal(picker.tiles[9].id, 'male-adult-04');
+  ({s} = await pictures('picker-open'));
+  const generation = s.start_screen.portraits.generation;
   // Esc/B closes it without a change, and without leaving the saved game.
   s = await act('down');
   s = await act('back');
   assert(!s.start_screen.screen.picker && s.start_screen.resuming);
   assert.equal(stored(characterPath(profile)), storedBefore, 'closing the picker wrote a character');
   s = await act('activate');
+  // Reopened: the heads stayed with the screen (no reload, same generation).
+  assert.equal(s.start_screen.portraits.generation, generation, 'reopening reloaded the pictures');
+  const uploadsBefore = s.start_screen.portraits.renderer.uploads;
   for (let i = 0; i < 16 && s.start_screen.screen.picker.tiles.find(t => t.focused)?.id !== target; i++)
     s = await act('down');
+  // Focus previews: after passing several tiles the latest one's large
+  // portrait is the one resident (stale decodes are dropped unseen).
+  let view;
+  ({s, shown: view} = await pictures('picker-preview'));
+  assert.equal(view, target, 'the large portrait is not the focused tile');
+  const p = s.start_screen.portraits;
+  assert(p.renderer.uploads - uploadsBefore <= 16, `re-uploaded heads: ${p.renderer.uploads - uploadsBefore}`);
+  receipt.portraits = {tile: p.tile, quads: p.quads, gpu_bytes: p.invoice.gpu_bytes,
+    uploads: p.renderer.uploads, upload_bytes: p.renderer.upload_bytes,
+    max_frame_upload_bytes: p.invoice.max_frame_upload_bytes,
+    capture_samples: (await shot('start-screen-picker')).capture_samples ?? null};
   s = await act('activate');
   assert.equal(s.start_screen.screen.picker.tiles.find(t => t.checked)?.id, target, 'first Enter picks');
   s = await act('activate');
@@ -162,6 +232,21 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   for (const field of ['clock', 'money', 'health', 'season'])
     assert.equal(s.progress[field], exited.progress[field], `Continue ${field}`);
   assert.equal(s.detailed_avatar.body, target, 'the continued game is not in the chosen body');
+  // The screen closed: its pictures were released (GPU set dropped, nothing
+  // held for upload); any late worker's credit returns when its result drops.
+  {
+    const p = s.start_screen.portraits;
+    assert.equal(p.prepared, false, 'portraits kept after the start screen closed');
+    assert.equal(p.renderer, null, 'the renderer kept the portrait textures');
+    assert.equal(p.invoice.gpu_bytes, 0);
+    assert.equal(p.invoice.held_credit_bytes, 0);
+    assert.equal(p.quads, 0);
+    const until = Date.now() + 10000;
+    while ((await call({op: 'status'})).start_screen.portraits.invoice.worker_credit_bytes !== 0) {
+      assert(Date.now() < until, 'a portrait worker kept its CPU credit');
+      await sleep(50);
+    }
+  }
   receipt.continued = {clock: s.progress.clock, walker: [s.game.walker.x, s.game.walker.y]};
   await stop();
 
@@ -169,6 +254,15 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   await start(['--start-screen', 'on']);
   s = await held('new-held');
   assert(s.start_screen.resuming, 'the continued game was not saved for the next start');
+  // The picker stays closed on this screen: no picture is read or allocated.
+  const pictureless = () => {
+    const p = s.start_screen.portraits;
+    assert.equal(p.prepared, false, 'portraits prepared without the picker');
+    assert.equal(p.renderer, null);
+    assert.equal(p.invoice.workers, 0);
+    return true;
+  };
+  pictureless();
   // The pick was kept for this launch: shown on its row, then dressed at launch.
   assert.equal(s.start_screen.character.chosen, target);
   assert.equal(s.start_screen.screen.items.find(i => i.item === 'character').value, LOOKS[target][lang]);
@@ -182,6 +276,72 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   s = await act('down');
   s = await act('activate');
   assert(!s.start_screen.resuming);
+  // Place (startscreen.ts / startmap.ts pickStart): the map over the held
+  // screen; Esc changes nothing; then a spot picked with the same keys a
+  // keyboard or controller sends, named from the real map, and the held,
+  // unpublished startup re-aimed there before the press.
+  const random = s.start_screen.place.random;
+  assert(random && STARTS.includes(random.name), 'no random street was drawn');
+  assert(near(s.start_screen.place.held, random.at, 1e-6), 'the new game is not held at the random street');
+  async function map(state, label) {
+    const until = Date.now() + 30000;
+    for (;;) {
+      const s = await call({op: 'status'});
+      const p = s.start_screen.place;
+      assert(s.start_screen.holds && s.game.paused, `${label}: the start screen lost the pause`);
+      assert.equal(p.error, null, `${label}: ${p.error}`);
+      if (p.map === state && (state !== 'open' || s.navigation_map.active)) return s;
+      assert(Date.now() < until, `${label}: map ${JSON.stringify(p)}`);
+      await sleep(50);
+    }
+  }
+  s = await select(s, 'place');
+  s = await act('activate');
+  s = await map('open', 'map-open');
+  assert(s.navigation_map.render?.visible !== false, 'the start map picture is not drawn');
+  assert.equal(s.satnav.goal ?? null, null, 'the start map set a satnav goal');
+  s = await act('back');
+  s = await map('closed', 'map-esc');
+  assert(!s.navigation_map.active, 'Esc left the map open');
+  assert.equal(s.start_screen.place.place, 'random', 'Esc changed the place');
+  assert.equal(s.start_screen.place.retargets, 0, 'Esc moved the held start');
+  s = await act('activate');
+  s = await map('open', 'map-reopen');
+  for (let i = 0; i < 3; i++) {
+    s = await call({op: 'map', action: 'zoom_in'});
+    assert(!s.error, s.error);
+  }
+  // Three steps north stay on the route's small map from either of its starts;
+  // the pick follows the middle of the map (Enter would pick it too).
+  for (let i = 0; i < 3; i++) s = await act('up');
+  {
+    const until = Date.now() + 45000;
+    while (!s.start_screen.place.map_view?.selected || s.start_screen.place.map_view.pending) {
+      assert(Date.now() < until, `pick name readiness ${JSON.stringify(s.start_screen.place)}`);
+      assert.notEqual(s.start_screen.place.map_view?.note, 'outside', 'the pick fell outside Prague');
+      await sleep(50);
+      s = await call({op: 'status'});
+    }
+  }
+  const picked = s.start_screen.place.map_view.selected;
+  assert(!near(picked.point, random.at, 450), 'the pick did not leave the random street');
+  receipt.map_capture = (await shot('start-screen-map')).capture_samples ?? null;
+  s = await act('activate'); // Source "Start here"
+  s = await map('closed', 'map-start-here');
+  assert(!s.navigation_map.active && (s.satnav.goal ?? null) === null, 'Start here used the satnav');
+  assert.equal(s.start_screen.place.place, 'map');
+  assert.equal(s.start_screen.place.spot.name, picked.name);
+  assert.equal(s.start_screen.screen.items.find(i => i.item === 'place').value, picked.name);
+  {
+    const until = Date.now() + 10000;
+    while (!near(s.start_screen.place.held, picked.point, 1e-6)) {
+      assert(Date.now() < until, `the held start did not move: ${JSON.stringify(s.start_screen.place)}`);
+      await sleep(50);
+      s = await call({op: 'status'});
+    }
+  }
+  assert(s.start_screen.place.settled && s.start_screen.place.retargets === 1);
+  assert(s.restoring && s.start_screen.holds, 'the re-aimed start published under the screen');
   s = await select(s, 'time');
   for (let i = 0; i < 4; i++) s = await act('right');
   assert.equal(s.start_screen.screen.items.find(i => i.item === 'time').value, L.night);
@@ -193,6 +353,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   s = await act('left');
   assert.equal(s.start_screen.view, 'overhead');
   s = await select(s, 'go');
+  receipt.new_game_picker_unopened = pictureless();
   const autoHeld = readFileSync(autoPath(profile), 'utf8');
   s = await act('activate');
   assert.equal(s.start_screen.phase, 'starting');
@@ -207,6 +368,16 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   assert.equal(readFileSync(viewPath(profile), 'utf8'), 'overhead', 'the start View was not kept for next time');
   assert.equal(s.detailed_avatar.body, s.start_screen.character.wanted, 'someone new: this launch\'s body');
   assert(s.start_screen.character.settled);
+  // The game began at the picked spot (Source standAtStart: the nearest
+  // street's kerb, on actual loaded ground), not at the random street.
+  {
+    const at = [s.game.walker.x, s.game.walker.y];
+    assert(near(at, picked.point, 200), `walker ${at} is not at the picked spot ${picked.point}`);
+    assert(!near(at, random.at, 250), 'the new game began at the random street');
+    assert(s.ground_ready, 'no actual ground under the start');
+    receipt.place = {random: random.name, spot: picked.name, spot_point: picked.point, walker: at,
+      from_spot: Math.hypot(at[0] - picked.point[0], at[1] - picked.point[1])};
+  }
   receipt.new_game = {seconds, weather: s.progress.weather.kind, view: s.game.view,
     capture_samples: (await shot('start-screen-new-game-overhead')).capture_samples ?? null};
   await stop();

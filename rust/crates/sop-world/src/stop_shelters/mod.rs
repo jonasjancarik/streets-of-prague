@@ -29,8 +29,8 @@ pub const MAX_PANES: usize = crate::native_benches::MAX_INSTANCES;
 const MAX_WORK: u64 = 100_000_000;
 #[derive(Deserialize)]
 struct Raw {
-    i: u32,
-    j: u32,
+    i: i32,
+    j: i32,
     r#box: [f64; 4],
     #[serde(default)]
     buildings: Vec<source::Building>,
@@ -70,17 +70,8 @@ impl Inputs {
         crate::native_bins::json_preflight(json, 4 * 1024 * 1024)?;
         let raw: Raw = serde_json::from_slice(json)?;
         ensure!(TileId(raw.i, raw.j) == tile, "shelter actual tile identity");
-        let x = f64::from(tile.0) * index.tile - index.origin[0];
-        let y = f64::from(tile.1) * index.tile - index.origin[1];
         ensure!(
-            raw.r#box
-                .into_iter()
-                .zip([
-                    x,
-                    y,
-                    (x + index.tile).min(index.size[0] - index.origin[0]),
-                    (y + index.tile).min(index.size[1] - index.origin[1])
-                ])
+            raw.r#box.into_iter().zip(index.tile_bounds(tile).context("shelter authenticated tile bounds")?)
                 .all(|(a, b)| a.is_finite() && (a - b).abs() < 0.02),
             "shelter actual map bounds"
         );

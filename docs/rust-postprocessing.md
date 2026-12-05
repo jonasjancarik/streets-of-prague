@@ -214,8 +214,6 @@ layer at a quarter of the pixels; Source calls this setting demanding. Native
 timings are not claimed.
 
 **Not covered by this:**
-- Source's default `lights` (streaks.ts, the lights' streaks in wet streets) and
-  the ground's lamp-mirror term.
 - The river's model mirror (`RIVER_MODEL_LAYER`: boats, ferries, bridge
   fixtures).
 - The paved river banks and the static tram deck, whose group 2 is already in
@@ -224,10 +222,166 @@ timings are not claimed.
 
 These remain separate capabilities.
 
+## Lights reflect (Settings "Wet streets: Lights", the default)
+
+Source `src/streaks.ts` with the WebGPU material in `src/webgpu/glows.ts`
+(`setStreakShade`), and the ground's `LAMP_MIRROR` term in `src/webgpu.ts`
+(`groundGraph`, shading.ts `LAMP_MIRROR = [0.8, 1.5]`).
+
+**What players see.** On a wet night, each lit lamp head, car and tram light,
+traffic-light flare and lit crossing light leaves a soft streak on the ground,
+where its mirror image falls. The streak starts a little towards the camera
+from the light's foot and is smeared out towards the camera; higher lights give
+longer streaks. It is brightest in the puddles (the ground's own puddle
+pattern) and flickers while it rains. Separately, on every wet ground, where
+the lamps' light is bright the wet shine now also mirrors the lamps themselves.
+This applies with every reflections setting, as in Source.
+
+**Rules (as Source).**
+- Streaks are drawn only with `lights` chosen (the default; `--reflections
+  lights` or `tier`), never with `none` or `mirror`. They are drawn only while
+  `wet >= 0.03` and the lamps' `on >= 0.03`. Day, dry streets and Full mirror
+  draw none.
+- Inputs are exactly what this frame drew, in Source order:
+  1. the lamp bank's glows (lamp heads, then the cars', then the trams'
+     lights, as appended);
+  2. the car signal heads' flares (the lowest lit lamp; red and amber together
+     flare from the amber), from the placed pole root;
+  3. the crossings' glows (green man or red man).
+- Each light within the lamps' own view radius (Source `viewRadius() + 10`) and
+  at least 0.2 m over its ground gets a quad, with the camera at least 1 m over
+  that ground. The quad is at `k = up / (high + up)` of the way towards the
+  camera, `0.3 + 0.1 up` wide and `0.9 + 0.5 up + 0.05 far` long. At most 4096
+  quads are drawn.
+- Ground height is `world.heightAt` (deck-aware `GroundView`). Natively, a
+  light over ground that isn't ready yet is skipped and counted as `pending`.
+- The streaks are drawn additively without depth writes, after the opaque
+  scene and before the lamps' panes and glows (renderOrder 3). The lamps'
+  actual `on` is read from their frame uniform, as the glows read it.
+- The streaks are staged for the camera that is drawn: the live frame and every
+  Photo capture stage their own. A draw whose camera isn't the staged one draws
+  none and counts `stale`; it never shows another view's streaks.
+- The ground term: every Source ground (asphalt, setts, pavement, land, the
+  static tram deck and the paved river banks) lights through
+  `source_ground_lit`. It is derived from the assembled `source_lambert`
+  itself, reads the lamps' light `l` once, and adds
+  `l * smoothstep(0.8, 1.5, luma(l)) * 0.85 * shine`.
+- Open water (webgpu/water.ts `waterShine`) reads the lamps' light once, at its
+  wave-offset point (`world + slope * 6`). It lights the water's colour with it
+  and adds `l * smoothstep(0.05, 0.2, |slope|) * 0.45`, after the mirror and
+  before the sun glints. Only facets that lean catch a lamp: broken streaks on
+  the river, not a lit sheet.
+
+**Resources.**
+
+| Resource | Lifetime | Size |
+| --- | --- | --- |
+| Streak instances (storage, 4096 × 48 B) | retained with the renderer (startup, GPU recovery) | 196,608 B |
+| Streak frame uniform (wet, rain, time, gain) | retained | 16 B |
+| CPU list the streaks are built into | retained, reserved once | 196,608 B |
+| Per drawn frame | | `48 n + 16` B written, 2 calls (only when the list changed) |
+
+No per-frame allocation and no new texture. The ground term adds no binding and
+no texture read beyond the lamp lookup it already did (now read once).
+
+Status reports `shared_lighting.streaks`: the setting, wet, lamps' `on`, the
+gate, readiness, the gather (`offered`, `drawn`, `unlit`, `far`, `low`,
+`pending`, `capped`), `stale` and bytes. Draw statistics are
+`capture_draw.streak_draws` and `capture_draw.streaks`.
+
+## River model mirror (every reflections setting but `none`)
+
+Source `src/mirror.ts` `renderRiverMirror` (and its `drawPlane`), the
+`riverLevel` gate in `src/main.ts`, `src/riverReflection.ts` (the bank
+stations), and the `model` term of `waterShine` in `src/webgpu/water.ts`.
+
+**What players see.** On the Vltava, seen from a quay, a bridge or a boat, the
+hulls of the sightseeing, pedal and swan boats, the ferries and their pontoons,
+and the gas lamps on the bridge parapets have reflections that meet them at the
+waterline. The reflections waver with the waves. Where they are solid, they
+cover the water's mirror of the sky and the photographed banks. Seen from
+above, the river shows its sky and banks as before.
+
+**Rules (as Source).**
+- Drawn with the reflections set to `lights` (the default) or `mirror`, never
+  `none`, and never on the Low tier (the native atmosphere profile is High).
+- It also needs all of these:
+  - the open or still water drew in the last scene (`waterDrawn`);
+  - the banks' strength is over 0.05, which needs a street view near the
+    river;
+  - the camera is at least 0.08 m above the plane.
+
+  The plane is `lerp(a.y, b.y, mix) - 0.35` of the selected bank stations,
+  i.e. the surveyed water level.
+- Only Source's `RIVER_MODEL_LAYER`:
+  - boat hulls (the far or street model with its glass), but not the cruise
+    boats' occupants and not the wakes;
+  - ferry bodies and their pontoon piers;
+  - the lamp model used on bridge parapets (`models[ON_PARAPET]`), far and
+    close.
+
+  The camera is reflected in the plane, as for the wet-street mirror, with the
+  oblique near plane. The picture is cleared transparent and has no sky.
+- Cadence: never twice within 65 ms. The last picture is reused for up to
+  140 ms while the plane moved less than 0.15 m, the eye less than 1 m and the
+  view turned less than 0.08 rad. Otherwise it is drawn again.
+  - A Photo capture draws its own picture for its own camera.
+  - The live view then redraws its retained frame (the sink holds the
+    capture's picture).
+- The size is the longest side 320 px (`min(0.5, 320 / max(w, h))` of the
+  drawing buffer, `Math.round` per side). It is drawn into the top-left of the
+  water's one 320 × 320 sink.
+- The water reads it as Source does:
+  - It projects with `RIVER_MIRROR.matrix` and offsets by the slope
+    (`(s.x + .27 s.y, s.y) * (.20, .145)`). It reads only inside the picture,
+    clamped to the picture's own edge texels.
+  - Where `model.a >= 0.97` it skips the detailed sky and the banks.
+  - It then composes `seen * (1 - .85 a) + rgb * (.81, .84, .82)`. Still water
+    never reads it.
+
+**Not yet drawn (required, not done).** These families are on Source's layer
+but are not drawn natively, so the reflections lack them:
+- The Charles Bridge arches (`charles-arches.glb`). Its producer is in the
+  rust-charles-arches lane; the exact one-line hook is in `integration-notes`.
+- The Charles Bridge statues and Nepomuk (`statues.ts`). There is no native
+  producer.
+- The bridge deck slabs (`surface.ts` `l.slab`). Natively their triangles carry
+  no render role.
+
+Status says so in `shared_lighting.river_mirror.families` and
+`complete_family: false`.
+
+**Resources.**
+
+| Resource | Lifetime | Size |
+| --- | --- | --- |
+| Water sink: Rgba16Float 320 × 320, the water samples it | retained with the mapped water (startup, GPU recovery) | 819,200 B |
+| Water river uniform (matrix + active, rect, texel) | retained with the mapped water | 80 B |
+| River camera uniform (its own, never the scene's or the wet-street mirror's) | retained with the river owner | 80 B |
+| River owner 4× Rgba16Float + 4× Depth32Float, 320 × 320 | retained with the river owner (startup, recovery; released with `none`) | 4,915,200 B (409,600 B single-sampled) |
+| Per frame | | 80 B water uniform (only while active, once on turning off); 80 B camera on draw frames |
+
+There is no per-frame allocation and nothing per scene target, so resize and
+capture allocate nothing. The water's fragment stage binds one more uniform
+(7 → 8) and one more sampled texture (11 → 12). It binds no new sampler (it
+reuses the bank sampler, Source's LinearFilter clamp). Other stages are
+unchanged. The measured delta is in
+`.codex-attachments/post-metadata/river-water-limits.json`.
+
+Status reports `shared_lighting.river_mirror`:
+- readiness and `decided` (`off`, `inactive`, `draw` or `reuse`);
+- `level`, `bank`, `water_drawn`, the serials, extent and plane;
+- live `draws`/`reuses` and the family readiness.
+
+`mapped_water.scene_model_mirror_ready` and `river_sink_gpu_bytes` are on the
+water status. Draw statistics are `capture_draw.river_mirror_passes`,
+`river_mirror_reused`, `river_mirror_boat_draws`, `river_mirror_ferry_draws`,
+`river_mirror_lamp_draws` and `river_mirror_triangles`.
+
 ## Checks
 
 - `node .codex-attachments/check-post.cjs all` (lane-local) runs rustc metadata
-  type checks of all five crates and a linked CPU carrier. The carrier runs naga
+  type checks of all six crates (with sop-physics) and a linked CPU carrier. The carrier runs naga
   validation of every assembled module at 1× and 4× and checks that the WGSL
   and Rust uniform layouts agree. It also checks bloom geometry and bytes,
   Three's Gaussian kernels, day/night/wet bloom, blur gating, nearest-vehicle
@@ -260,7 +414,28 @@ These remain separate capabilities.
   fresh restore. Add `--mirror` to run the same wet night drive with Full mirror.
   Every wet picture must then have drawn the reflected pass into its own
   half-size target, and the ground must have read it. A dry picture must draw
-  neither.
+  neither. Every picture also checks Lights reflect: under Source's gate the
+  staged streaks are drawn for the captured camera, and every light offered is
+  accounted for. Outside the gate, and always with Full mirror, none are drawn.
+- River model mirror:
+  - The carrier checks the gate and plane, the river extents and bytes, the
+    cadence (65 ms, 140/180 ms, 0.15 m, 1 m and 0.08 rad with three's
+    `angleTo`), and that a hull point reads, on the water, the sink texel where
+    the river camera drew it.
+  - It validates the verbatim water assembly with the model term and measures
+    the per-stage binding delta.
+  - `node scripts/rust-water-smoke.mjs` now requires a river picture in every
+    street picture of the Vltava (eye, third, rain, after GPU recreation) and
+    none from above.
+  - `node scripts/rust-boat-smoke.mjs` records each picture's river mirror and
+    requires a street picture on the river that reflects boat hulls.
+- The carrier also validates the assembled streak shader (records 48/16 B as in
+  Rust). It checks the streak geometry against `streaks.ts` (mirror point,
+  width, length, way, skips, cap, and the quad equal to three's instance matrix
+  × PlaneGeometry), the gates, and signal flares and crossing glows with their
+  linear colours. It checks that `source_ground_lit` is the assembled lambert
+  with one lamp read and the `LAMP_MIRROR` term, and that every ground still
+  validates.
 
 This does not include device, performance or browser acceptance. The browser host
 still uses the legacy direct draw, which has no Source HDR scene, so browser post

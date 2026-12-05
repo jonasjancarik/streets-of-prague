@@ -17,6 +17,7 @@ pub const SCENE_BYTES: usize = sop_physics::R2_OWNER_RECORD_BYTES + sop_physics:
 pub struct State {
     pub scene: Box<Scene>,
     pub epoch: u64,
+    pub owner:Option<Box<crate::van::Owner>>,
     input: Inputs,
     required: Vec<TileId>,
     pub wait: Option<&'static str>,
@@ -62,6 +63,7 @@ impl State {
         Ok(Self {
             scene,
             epoch,
+            owner:None,
             input: Inputs::default(),
             required: Vec::with_capacity(9),
             wait: Some("source_colliders"),
@@ -80,24 +82,19 @@ impl State {
     }
     pub fn plan(&mut self, coverage: &Coverage, game: &Game) -> Result<()> {
         self.required.clear();
-        let car = &game.car;
-        for p in [[car.x, car.y], [car.x + car.vx, car.y + car.vy]] {
-            for dx in [-8., 0., 8.] {
-                for dy in [-8., 0., 8.] {
-                    if let Some(tile) = coverage.at([p[0] + dx, p[1] + dy])
-                        && !self.required.contains(&tile)
-                    {
-                        ensure!(
-                            self.required.len() < 9,
-                            "complete Source Rapier support tile bound"
-                        );
-                        self.required.push(tile);
-                    }
+        let mut positions=[None;2];let mut n=0;
+        if let Some(owner)=self.owner.as_ref(){owner.positions(game,&mut|p,v|{positions[n]=Some((p,v));n+=1;})?;}
+        else{let c=&game.car;positions[0]=Some(([c.x,c.y],[c.vx,c.vy]));}
+        for (p,v) in positions.into_iter().flatten(){
+            for at in [p,[p[0]+v[0],p[1]+v[1]]]{for dx in [-8.,0.,8.]{for dy in [-8.,0.,8.]{
+                if let Some(tile)=coverage.at([at[0]+dx,at[1]+dy])&&!self.required.contains(&tile){
+                    ensure!(self.required.len()<9,"complete Source Rapier actual body support tile bound");self.required.push(tile);
                 }
-            }
+            }}}
         }
         Ok(())
     }
+
     pub fn needs(&self, ticket: Ticket, tile: &PreparedTile) -> bool {
         (self.required.contains(&ticket.tile)
             || self.scene.support_demands().any(|d| d.tile == ticket.tile))
@@ -109,6 +106,7 @@ impl State {
                 .is_none_or(|p| !self.scene.matches_source(ticket, p))
     }
     pub fn ready(&mut self, game: &Game, ground: &impl Ground) -> Result<bool> {
+        if let Some(owner)=self.owner.as_mut(){let ready=owner.ready(&mut self.scene,game,ground,&self.input)?;self.wait=if ready{None}else{Some("saved_van_real_support")};return Ok(ready);}
         if !game.step_ready_with_options(ground, 1. / 60., PlayOptions::default()) {
             self.wait = Some("source_ground");
             return Ok(false);
@@ -139,6 +137,7 @@ impl State {
         controls: Controls,
         road: sop_core::vehicle::RoadConditions,
     ) -> Result<bool> {
+        if let Some(owner)=self.owner.as_mut(){return owner.step(&mut self.scene,game,ground,&self.input,controls,road);}
         let options = PlayOptions {
             road_conditions: road,
             ..Default::default()
@@ -183,8 +182,11 @@ impl State {
         cache: &Cache<PreparedTile>,
         index: Arc<MapIndex>,
         coverage: &Coverage,
-        game: &Game,
+        game: &mut Game,
         ground: &impl Ground,
+        restored:Option<sop_app::persistence::four_wheel::Restored>,
+        assets:Option<&crate::van::Assets>,
+        mvp:&sop_app::mvp::Mvp,
     ) -> Result<Self> {
         let mut candidate = Self::new(
             cache,
@@ -193,6 +195,7 @@ impl State {
                 .checked_add(1)
                 .context("Source physics epoch overflow")?,
         )?;
+        if let Some(restored)=restored{candidate.owner=Some(Box::new(crate::van::Owner::restore(cache,assets.context("requested saved Van assets absent")?,mvp,game,restored,ground,candidate.epoch)?));}
         candidate.plan(coverage, game)?;
         for resident in cache
             .residents()
@@ -232,7 +235,7 @@ impl State {
         Ok(candidate)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"cpu_reservation":self._charge.bytes(),"scene_category_bytes":SCENE_BYTES,"remaining_full_browser_gameplay":true})
+        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"cpu_reservation":self._charge.bytes(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
     }
 }
 pub fn cold_bytes(

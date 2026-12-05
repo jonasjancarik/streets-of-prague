@@ -155,12 +155,12 @@ impl State {
             let mut bounds=self.approach.filter(|a|a.id==id&&a.bank==bank).map_or([bank,bank],|a|a.bounds);
             for axis in 0..2{bounds[0][axis]=bounds[0][axis].min(point[axis]-1.);bounds[1][axis]=bounds[1][axis].max(point[axis]+1.);}
             let lo=coverage.at(bounds[0]).context("boat approach support outside map")?;let hi=coverage.at(bounds[1]).context("boat approach support outside map")?;
-            ensure!(u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=16,"actual boat approach residency envelope");
+            ensure!(lo.cells_through(hi).unwrap_or(u64::MAX)<=16,"actual boat approach residency envelope");
             self.approach=Some(ApproachDemand{id,bank,bounds});
         }else if let crate::native_mission_walk::boat::Approach::Ready{points,..}=&reply{
             let mut bounds=[bank,bank];for point in points{for axis in 0..2{bounds[0][axis]=bounds[0][axis].min(point[axis]-1.);bounds[1][axis]=bounds[1][axis].max(point[axis]+1.);}}
             let lo=coverage.at(bounds[0]).context("boat approach support outside map")?;let hi=coverage.at(bounds[1]).context("boat approach support outside map")?;
-            ensure!(u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=16,"actual boat approach residency envelope");self.approach=Some(ApproachDemand{id,bank,bounds});
+            ensure!(lo.cells_through(hi).unwrap_or(u64::MAX)<=16,"actual boat approach residency envelope");self.approach=Some(ApproachDemand{id,bank,bounds});
         }else{self.approach=None;}
         Ok(reply)
     }

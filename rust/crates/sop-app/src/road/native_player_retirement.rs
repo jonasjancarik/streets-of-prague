@@ -52,8 +52,8 @@ impl CityRetired {
     pub fn vehicle(&self) -> &CityVehicle {
         &self.vehicle
     }
-    pub(crate) fn vehicle_mut(&mut self)->&mut CityVehicle{&mut self.vehicle}
-    pub(crate) fn into_vehicle(self)->CityVehicle{self.vehicle}
+    pub fn vehicle_mut(&mut self)->&mut CityVehicle{&mut self.vehicle}
+    pub fn into_vehicle(self)->CityVehicle{self.vehicle}
 }
 #[derive(Debug)]
 #[allow(
@@ -141,12 +141,12 @@ impl NativePlayerVehicle {
     }
     /// Actual storage, distinct from a world body. Presentation may retain its
     /// last genuine hidden frame after retirement, without querying terrain.
-    pub(crate) fn original_storage<'a>(&'a self, game: &'a Game) -> (&'a Car, &'a Support) {
+    pub fn original_storage<'a>(&'a self, game: &'a Game) -> (&'a Car, &'a Support) {
         self.parked
             .as_ref()
             .map_or((&game.car, &game.car_support), |p| (&p.car, &p.support))
     }
-    pub(crate) fn retired_original_pose(&self) -> Option<sop_core::presentation::Transform> {
+    pub fn retired_original_pose(&self) -> Option<sop_core::presentation::Transform> {
         self.original_absent
             .then_some(self.original_motion.transform)
             .flatten()

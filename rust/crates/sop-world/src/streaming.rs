@@ -17,7 +17,14 @@ pub use nearby::NearbyTiles;
 pub use replacement::{Replacement, ReplacementBacking, ReplacementCommit, ReservedReplacementCommit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub struct TileId(pub u32, pub u32);
+pub struct TileId(pub i32, pub i32);
+impl TileId {
+    /// Inclusive source-grid work, with no unsigned underflow at negative cells.
+    pub fn cells_through(self,hi:Self)->Option<u64>{
+        let w=i64::from(hi.0)-i64::from(self.0)+1;let h=i64::from(hi.1)-i64::from(self.1)+1;
+        if w<=0||h<=0{return None;}(w as u64).checked_mul(h as u64)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Ticket {
@@ -490,6 +497,7 @@ mod source_support;
 /// Indexed tile membership avoids scanning the entire city every redraw.
 pub struct Coverage {
     available: BTreeSet<TileId>,
+    country:Option<Arc<crate::countryside::Extent>>,
     tile: f64,
     origin: [f64; 2],
     size: [f64; 2],
@@ -502,12 +510,14 @@ impl Coverage {
     }
     pub fn matches_index(&self,index:&MapIndex)->bool {
         self.tile==index.tile && self.origin==index.origin && self.size==index.size
-            && self.available.len()==index.tiles.len()
-            && index.tiles.iter().all(|t|t.len()>=2&&self.available.contains(&TileId(t[0],t[1])))
+            && (match(&self.country,&index.countryside){(None,None)=>true,(Some(a),Some(b))=>Arc::ptr_eq(a,b),_=>false})
+            && self.available.len()==index.tile_ids().count()
+            && index.tile_ids().all(|t|self.available.contains(&t))
     }
     pub fn new(index: &MapIndex) -> Self {
         Self {
-            available: index.tiles.iter().map(|t| TileId(t[0], t[1])).collect(),
+            available: index.tile_ids().collect(),
+            country:index.countryside.clone(),
             tile: index.tile,
             origin: index.origin,
             size: index.size,
@@ -517,15 +527,21 @@ impl Coverage {
         if point.iter().any(|p| !p.is_finite()) {
             return None;
         }
-        if (0..2).any(|a| point[a] < -self.origin[a] || point[a] >= self.size[a] - self.origin[a]) {
+        let bounds=self.country.as_ref().map_or([-self.origin[0],-self.origin[1],self.size[0]-self.origin[0],self.size[1]-self.origin[1]],|c|c.bounds());
+        if (0..2).any(|a| point[a] < bounds[a] || point[a] >= bounds[a+2]) {
             return None;
         }
         let i = ((point[0] + self.origin[0]) / self.tile).floor();
         let j = ((point[1] + self.origin[1]) / self.tile).floor();
-        if i < 0. || j < 0. || i > u32::MAX as f64 || j > u32::MAX as f64 {
+        if i < i32::MIN as f64 || j < i32::MIN as f64 || i > i32::MAX as f64 || j > i32::MAX as f64 {
             return None;
         }
-        let id = TileId(i as u32, j as u32);
+        let id = TileId(i as i32, j as i32);
+        let bounds=self.country.as_ref().and_then(|c|c.tile(id)).map(|t|t.r#box).unwrap_or_else(||{
+            let x=i*self.tile-self.origin[0];let y=j*self.tile-self.origin[1];
+            [x,y,(x+self.tile).min(self.size[0]-self.origin[0]),(y+self.tile).min(self.size[1]-self.origin[1])]
+        });
+        if (0..2).any(|a|point[a]<bounds[a]||point[a]>=bounds[a+2]){return None;}
         self.available.contains(&id).then_some(id)
     }
     /// Separate player/occupied-vehicle ground from camera-driven render demand.
@@ -558,10 +574,10 @@ impl Coverage {
                 for di in -reach..=reach {
                     let i = center.0 as i64 + di;
                     let j = center.1 as i64 + dj;
-                    if i < 0 || j < 0 || i > u32::MAX as i64 || j > u32::MAX as i64 {
+                    if i < i64::from(i32::MIN) || j < i64::from(i32::MIN) || i > i64::from(i32::MAX) || j > i64::from(i32::MAX) {
                         continue;
                     }
-                    let id = TileId(i as u32, j as u32);
+                    let id = TileId(i as i32, j as i32);
                     if self.available.contains(&id) {
                         out.push(Demand {
                             tile: id,
@@ -590,4 +606,19 @@ pub fn checked_bytes(parts: impl IntoIterator<Item = usize>) -> Result<usize> {
         "prepared tile exceeds decoded byte budget"
     );
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod signed_grid_tests {
+    use super::*;
+    #[test]
+    fn signed_keys_preserve_positive_format_and_bound_span_work() {
+        assert_eq!(std::mem::size_of::<TileId>(),8);
+        assert_eq!(serde_json::to_string(&TileId(52,61)).unwrap(),"[52,61]");
+        assert_eq!(serde_json::to_string(&TileId(-1,2)).unwrap(),"[-1,2]");
+        assert_ne!(TileId(-1,2),TileId(1,2));
+        assert_eq!(TileId(-1,1).cells_through(TileId(1,3)),Some(9));
+        assert_eq!(TileId(1,1).cells_through(TileId(-1,3)),None);
+        assert_eq!(TileId(i32::MIN,i32::MIN).cells_through(TileId(i32::MAX,i32::MAX)),None);
+    }
 }

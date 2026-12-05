@@ -178,7 +178,7 @@ impl TileBytes {
 
     pub async fn fetch(source: &impl AssetSource, index: &MapIndex, id: TileId) -> Result<Self> {
         ensure!(
-            index.tiles.iter().any(|t| t[0] == id.0 && t[1] == id.1),
+            index.contains_tile(id),
             "requested tile is not in map index"
         );
         let key = format!("tiles/{}_{}", id.0, id.1);
@@ -370,8 +370,8 @@ impl TileBytes {
         let raw = unpack(&self.metadata).map_err(|_| Error::Invalid("home metadata encoding"))?;
         #[derive(serde::Deserialize)]
         struct Identity {
-            i: u32,
-            j: u32,
+            i: i32,
+            j: i32,
             r#box: [f64; 4],
         }
         let identity: Identity =

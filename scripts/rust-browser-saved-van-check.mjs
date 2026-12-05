@@ -1,0 +1,55 @@
+// Existing browser route extension: actual Source ordinary save -> same shared
+// Rapier body -> normal E return/cancel/re-entry; no pose or physics injection.
+import assert from 'node:assert/strict';
+import {join} from 'node:path';
+import {deriveBrowserVan,deriveBrowserOrdinary,TAXI_PAINT} from './rust-sedan-smoke.mjs';
+import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
+const physics=s=>s.streaming.physics;
+const owner=(s,kind='van')=>{const p=physics(s);assert(p.owned?.live&&p.r2.owned_four_wheel,'actual saved road owner/controller absent');assert.equal(p.r2.owned_four_wheel.class,kind);if(kind==='van')assert(p.r2.owned_van);assert.deepEqual(p.owned.id,p.r2.owned_four_wheel.id);assert.equal(p.r2.original_present,p.owned.original_present);return p.owned;};
+const body=s=>physics(s).r2.owned_four_wheel.body_handle;
+export async function beginSavedVan(page,out,record){return beginSavedRoad(page,out,record,'van');}
+export async function beginSavedRoad(page,out,record,kind){
+ assert(await page.evaluate(()=>__rust.interact()),'ordinary Original Hatch exit failed before saved road fixture');
+ const foot=record('saved-'+kind+'-genuine-foot-seed',await page.evaluate(()=>__rust.step(180)));
+ assert(!foot.game.driving&&!foot.game.boarding.play);
+ const seed=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000100)));
+ assert.equal(seed.car,null);
+ const derived=kind==='van'?deriveBrowserVan(seed):deriveBrowserOrdinary(seed,kind),validator=await sourceValidator();
+ // Source ignores requested Taxi paint. Exercise the real lossless UTF16 path,
+ // with generic descriptor matching still strict on every other family.
+ if(kind==='taxi')derived.car.paint='\ud800';assert(validator.upgrade(structuredClone(derived)),'Source rejects genuine saved road fixture');
+ await page.evaluate(raw=>__rust.importSource(raw),JSON.stringify(derived));
+ const restored=record('saved-'+kind+'-candidate-published',await page.evaluate(()=>__rust.step(1)));
+ const o=owner(restored,kind);assert(restored.game.driving&&o.return_reserved&&o.controlled,'saved road body did not receive linear controlled/return ownership');
+ assert((restored.saved_road_gpu_ready||restored.saved_van_gpu_ready)&&(restored.saved_road||restored.saved_van)?.catalogue===8,'actual complete near/far bank not ready');
+ const saved=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000101)));
+ assert.equal(saved.car.type,kind);assert.equal(saved.car.variant,derived.car.variant);assert.equal(saved.car.paint,kind==='taxi'?TAXI_PAINT:derived.car.paint);assert(!Object.hasOwn(saved.car,'ram'));
+ for(const field of ['clock','money','health','heat','weather','street','jobs','rep'])assert.deepEqual(saved[field],derived[field]);
+ for(const v of ['third','eye','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},v);await page.screenshot({path:join(out,'saved-'+kind+'-seated-'+v+'.png')});}
+ await page.evaluate(()=>__rust.view('third'));
+ return {source_validator_sha256:validator.sha256,genuine_saved_road_class:kind,genuine_saved_base_van:kind==='van',all8catalogue_preserved:true,initial_full_id:o.id,initial_body:body(restored),placement_source:'Actual ordinary Hatch exit Source capture; only canonical car descriptor and heading derived by existing native helper. Clock/geography/opaque fields preserved.',audio_scope:'Actual shared door recipes; impact/engine/world recordings remain required.',full_browser_parity:false};
+}
+export async function observeVanReturn(page,out,record){return observeRoadReturn(page,out,record,'van');}
+export async function observeRoadReturn(page,out,record,kind){
+ const parked=await page.evaluate(()=>__rust.status()),p=physics(parked),o=owner(parked,kind);
+ assert(!parked.game.driving&&!parked.game.boarding.play&&o.parked&&!o.controlled&&!o.return_reserved,'normal saved road exit did not return the same linear lease');
+ const id=o.id,handle=body(parked),epoch=p.epoch;
+ // A real E approach cancellation returns the exact same parked body/lease.
+ assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select same parked road body');
+ const entering=record('saved-'+kind+'-reentry-approach',await page.evaluate(()=>__rust.step(1)));owner(entering,kind);
+ assert(!entering.game.driving&&entering.game.boarding.play,'real road get-in approach missing');
+ assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not cancel actual road approach');
+ const canceled=record('saved-'+kind+'-canceled-approach',await page.evaluate(()=>__rust.step(2)));
+ assert(!canceled.game.driving&&!canceled.game.boarding.play&&owner(canceled,kind).parked);
+ assert.deepEqual(owner(canceled,kind).id,id);assert.deepEqual(body(canceled),handle);assert.equal(physics(canceled).epoch,epoch);
+ assert(await page.evaluate(()=>__rust.interact()),'same parked road body no longer selectable after cancellation');
+ const entered=record('saved-'+kind+'-same-body-reentered',await page.evaluate(()=>__rust.step(180)));
+ assert(entered.game.driving&&!entered.game.boarding.play&&owner(entered,kind).return_reserved);
+ assert.deepEqual(owner(entered,kind).id,id);assert.deepEqual(body(entered),handle);assert.equal(physics(entered).epoch,epoch);
+ assert(await page.evaluate(()=>__rust.interact()),'second ordinary same-body road exit failed');
+ const exited=record('saved-'+kind+'-same-body-returned',await page.evaluate(()=>__rust.step(180)));
+ assert(!exited.game.driving&&!exited.game.boarding.play&&owner(exited,kind).parked);
+ assert.deepEqual(owner(exited,kind).id,id);assert.deepEqual(body(exited),handle);assert.equal(physics(exited).epoch,epoch);
+ await page.evaluate(()=>{__rust.view('third');__rust.step(1);});await page.screenshot({path:join(out,'saved-'+kind+'-parked-and-self-third.png')});
+ return {exited,receipt:{actual_canceled_entry_returned_same_lease:true,actual_parked_reentry_same_body:true,final_full_id:id,final_body:handle}};
+}

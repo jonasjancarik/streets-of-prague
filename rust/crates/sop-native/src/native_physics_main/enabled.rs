@@ -181,7 +181,7 @@ impl State {
         let coverage=self.coverage.as_ref().context("aircraft Source coverage absent")?;
         let lo=coverage.at(bounds[0]).context("aircraft Source demand outside map")?;
         let hi=coverage.at(bounds[1]).context("aircraft Source demand outside map")?;
-        ensure!(hi.0>=lo.0&&hi.1>=lo.1&&u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=9,"aircraft chosen query Source envelope");
+        ensure!(hi.0>=lo.0&&hi.1>=lo.1&&lo.cells_through(hi).unwrap_or(u64::MAX)<=9,"aircraft chosen query Source envelope");
         let mut wanted=self.air_required;
         for x in lo.0..=hi.0 {for y in lo.1..=hi.1 {
             let tile=TileId(x,y);
