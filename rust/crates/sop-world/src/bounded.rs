@@ -830,7 +830,7 @@ impl World {
             // Same held worker, including every still-live Source/render owner.
             // The finish's guide/rail/UV scratch is prepaid before its first
             // allocation; it never becomes a permanent capture recipe pad.
-            if pavement_budget.is_some() {
+            if pavement_budget.is_some() && world.index.bbox_wgs84.is_some() && world.tiles[0].metadata.structures.iter().any(|s|s.kind==crate::levels::Kind::Bridge) {
                 let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),crate::bridge_stone::PREPARATION_BYTES]);
                 ensure!(scope.held()?<=scope.limit,"Charles finish same held Source worker envelope");
             }

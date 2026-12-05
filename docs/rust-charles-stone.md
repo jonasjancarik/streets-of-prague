@@ -22,6 +22,8 @@ Overhead retains the original concrete. The river pass binds its own camera,
 sample count and frustum to the same stone kit and slab pages. Its reflected
 view never overwrites a scene camera cache. The existing opaque sun-depth
 consumer uses the same geometry; sandstone does not need another caster.
+Until the authenticated kit is prepared, both views retain the existing
+concrete/asphalt fallback. Local-only or non-Charles bridge recipes keep it.
 
 The footbridge walk reuses the already paid `static_tram::DeckAsphalt` part:
 only actual generic deck order −599 triangles whose centroid is within 12m
@@ -90,3 +92,12 @@ GPU/visual acceptance and performance remain unclaimed until Root's serialized
 run. This slice does not replace the other authentic bridge families: arches,
 all procedural statues/cutwaters, Nepomuk and the general slab/deck roles remain
 their existing owners. Remaining city/world/vehicle/stage work stays required.
+
+Final private metadata passes include Core, World, App, Render, shared Physics,
+Native feature/default, Main test declarations and both focused test
+declarations after merging Root `ba116a76`. The syntax check, existing runner
+self-test and actual sandstone/source-file audit pass. These are compile and
+read-only asset checks; actual Naga execution and actual World case execution
+remain for Root. Ignored working receipts/argument files are under
+`.codex-attachments/charles-stone/`; private metadata totals about 118.3MB,
+below the 150MB scratch bound.

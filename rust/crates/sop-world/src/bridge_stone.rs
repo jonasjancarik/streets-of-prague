@@ -14,6 +14,16 @@ pub struct Recipe {
 }
 impl Recipe {
     pub fn prepare(index: &Arc<MapIndex>, tile: &TileMetadata) -> Result<Option<Self>> {
+        // A generic/local-only bridge is still its original concrete slab.
+        // Only a geographically placed Source bridge can own this finish.
+        if index.bbox_wgs84.is_none()
+            || !tile
+                .structures
+                .iter()
+                .any(|s| s.kind == crate::levels::Kind::Bridge)
+        {
+            return Ok(None);
+        }
         let Some(bridge) = Bridge::prepare(index)? else {
             return Ok(None);
         };
