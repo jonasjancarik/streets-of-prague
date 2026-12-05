@@ -1,5 +1,34 @@
 # Rust parallel implementation
 
+## Current owners, 5 December at 10:47 CET
+
+- Integration: R74b/c2528828 checks the larger complete ground/audio/world batch,
+  reusing unchanged R72/R73 evidence. Freeze one Native candidate, then ordinary
+  recovery/theft and affected ground/settings/surface routes; link matching new
+  Wasm for the browser Bus/audio route. Never mix old R65 Wasm with new host code.
+- Vehicles, codex/rust-ambient-parking: paid full ordered parking JSON and cold
+  jobs are connected privately; finish genuine accepted census, initial cohort,
+  same-body Motion/E/save publication. No IDs/capacity decision before real counts.
+- World, codex/rust-standing-traffic-signs: finish actual sign/atlas/post runtime
+  and existing knock path. Missing Source OSM/no-IPR walls/roofs are a required
+  building-family follow-on, not recorded as absent or fake mount geometry.
+- Presentation, codex/rust-native-base-kerb-uv-20261205: returned ground controls
+  are integrated; next authentic along-coordinate/kerb material retains the same
+  physical geometry and existing frame/bind resources. Full global Look/presets
+  and other material consumers remain required.
+- Claude audio, codex/rust-browser-weather-events: process28640 continues the
+  specifically approved world/weather audio task with genuine weather inputs
+  and ordinary controls. Slice11 is merged; actual output/device checks pending.
+- Claude traffic, codex/rust-browser-ambient-traffic: bounded end-to-end task
+  prepared, no process. Automatic review requires separate payload-specific
+  source-to-Anthropic approval; user question pending. Do not bypass the review.
+
+The Source64/Source ordering/capacity work must serve real playable behavior;
+do not expand private-implementation corpora or add locale/observer frameworks.
+Essential save/data/money/order/collision/crash/ownership checks remain. Keep
+compatible slices batched and device/performance runs serialized. Actual Codex
+concurrency remains4 including integration; configured8 is for future sessions.
+
 ## Current critical path, 5 December at 10:17 CET
 
 1. Integration owns R72b: one combined Native/browser check/build for held-spray
