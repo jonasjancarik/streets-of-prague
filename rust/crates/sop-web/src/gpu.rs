@@ -24,7 +24,7 @@ impl BrowserGpu {
             &instance,
             Some(&surface),
             &sop_world::Mesh::default(),
-            if materials{Profile::PortableSource}else{Profile::Portable},
+            if materials{if owned.is_some(){Profile::PortableSourceRoad}else{Profile::PortableSource}}else{Profile::Portable},
         )
         .await?;
         // The plain streamed host starts with an empty renderer mesh. Its

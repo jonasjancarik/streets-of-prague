@@ -328,8 +328,10 @@ impl Renderer {
             enabled_features=?capabilities.enabled_features(),
             "GPU capability profile"
         );
+        let descriptor=capabilities.device_descriptor();
+        anyhow::ensure!(profile!=Profile::PortableSourceRoad||descriptor.required_limits.check_limits(&adapter.limits()),"Source road GPU storage/binding limits unavailable");
         let (device, queue) = adapter
-            .request_device(&capabilities.device_descriptor())
+            .request_device(&descriptor)
             .await
             .context("GPU device creation")?;
         let device_ready = Instant::now();
