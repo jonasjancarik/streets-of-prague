@@ -149,7 +149,39 @@ struct Frame {
     camera: Option<CameraUniform>,
     player: Option<CityActorId>,
 }
+pub(super) struct LogicalCapacity {
+    history:Vec<History>,next_history:Vec<History>,ids:Vec<u64>,far:Vec<super::Instance>,
+}
+impl LogicalCapacity {
+    pub(super) fn bytes(count:usize)->usize{size_of::<Self>()+count*(2*size_of::<History>()+size_of::<u64>()+size_of::<super::Instance>())}
+    pub(super) fn new(count:usize)->Result<Self>{
+        fn vector<T>(count:usize)->Result<Vec<T>>{let mut out=Vec::new();out.try_reserve_exact(count)?;ensure!(out.capacity()==count,"logical car CPU reservation");Ok(out)}
+        Ok(Self{history:vector(count)?,next_history:vector(count)?,ids:vector(count)?,far:vector(count)?})
+    }
+}
 impl Frame {
+    fn install_logical(&mut self,mut next:LogicalCapacity)->Result<()>{
+        ensure!(next.ids.capacity()>=self.ids.capacity(),"logical car capacity cannot shrink");
+        next.ids.extend_from_slice(&self.ids);next.history.extend_from_slice(&self.history);
+        next.next_history.extend_from_slice(&self.next_history);next.far.extend_from_slice(&self.far);
+        self.ids=next.ids;self.history=next.history;self.next_history=next.next_history;self.far=next.far;Ok(())
+    }
+    fn preflight_near(&self,camera:Camera,view:NearView,instances:&[Instance],player:Option<&player::DrivenInstance>)->Result<()>{
+        self.preflight_selection(camera,view,instances.iter().map(|i|super::capacity::Selection{id:Some(i.id),position:i.position,ordinary:i.paint[3]==1.&&i.lamps&128==0}),player)
+    }
+    fn preflight_selection(&self,camera:Camera,view:NearView,candidates:impl IntoIterator<Item=super::capacity::Selection>,player:Option<&player::DrivenInstance>)->Result<()>{
+        let player_selection=player.map(|p|super::capacity::Selection{id:Some(p.id()),position:p.instance.position,ordinary:p.instance.paint[3]==1.&&p.instance.lamps&128==0});
+        let mut selected=0;
+        for i in candidates.into_iter().chain(player_selection){
+            let old=i.id.and_then(|id|self.history.binary_search_by_key(&id.encoded(),|h|h.id.encoded()).ok()).map(|n|self.history[n]);
+            let driven=player.filter(|p|i.id==Some(p.id()));
+            let reach=f64::from(if driven.is_some(){view.reach.max(24.)}else{view.reach})*if old.is_some_and(|h|h.near){1.15}else{1.};
+            let d=(i.position[0]-camera.eye[0]).powi(2)+(i.position[1]+camera.eye[2]).powi(2);
+            let near=driven.map_or(view.street&&d<reach*reach,|p|p.near())&&i.ordinary;
+            selected+=usize::from(near);
+        }
+        if selected>MAX_INSTANCES{return Err(super::capacity::NearCapacity{selected}.into());}Ok(())
+    }
     fn replaces_body(&self, class: usize, source: bool) -> bool {
         source
             && ((self.formed_active && CLASSES[class] == FourWheelClass::Sedan)
@@ -196,15 +228,13 @@ impl Frame {
         player: Option<&player::DrivenInstance>,
         collect_formed: bool,
     ) -> Result<(Status, [Range<u32>; 8])> {
+        ensure!(instances.len()+usize::from(player.is_some())<=self.ids.capacity(),"near traffic logical input capacity");
+        view.validate()?;
+        self.preflight_near(camera,view,instances,player)?;
         self.pending = true;
         ensure!(
             self.sequence < u64::MAX,
             "near traffic frame sequence exhausted"
-        );
-        view.validate()?;
-        ensure!(
-            instances.len() + usize::from(player.is_some()) <= MAX_INSTANCES,
-            "near traffic actor capacity"
         );
         ensure!(
             camera.eye.iter().all(|v| v.is_finite()),
@@ -377,7 +407,7 @@ impl Frame {
                 Err(_) => {
                     // A temporarily missing pose retains its visual wheel/plate
                     // identity. A recycled actual CityId slot retires the old
-                    // generation; current native CityIds has 1024 total slots.
+                    // generation; logical parked slots share the same full issuer.
                     if let Some(n) = self
                         .next_history
                         .iter()
@@ -386,7 +416,7 @@ impl Frame {
                         self.next_history.remove(n);
                     }
                     ensure!(
-                        self.next_history.len() < MAX_INSTANCES,
+                        self.next_history.len() < self.next_history.capacity(),
                         "near traffic retained identity budget"
                     );
                     let at = self
@@ -642,6 +672,12 @@ pub struct ReadyNearCityCars {
     environment: Arc<()>,
 }
 impl ReadyNearCityCars {
+    pub(super) fn model_identity(&self)->&ModelIdentity{&self.owner}
+    pub(super) fn preflight_selection(&self,camera:Camera,view:NearView,candidates:impl IntoIterator<Item=super::capacity::Selection>,player:Option<&player::DrivenInstance>)->Result<()>{
+        self.frame.preflight_selection(camera,view,candidates,player)
+    }
+    pub(super) fn logical_capacity(&self)->usize{self.frame.ids.capacity()}
+    pub(super) fn install_logical(&mut self,next:LogicalCapacity)->Result<()>{self.frame.install_logical(next)}
     /// Read-only shared pose resources for an additional complete source body.
     /// The caller must retain/check `token()` and use the published class range.
     pub(crate) fn formed_pose_resources(
@@ -1402,6 +1438,62 @@ impl Renderer {
 }
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn full_parked_census_keeps_far_shadow_rows_and_holds_dense_near_before_mutation() {
+        let count = MAX_INSTANCES * 2;
+        let ids = CityIds::new_with_parked_pool(&GraphBudget::new(GraphLimits::default()), 1024, 0, count).unwrap();
+        let parked = ids.parked_pool().unwrap();
+        let leases: Vec<_> = (0..count).map(|_| parked.allocate().unwrap()).collect();
+        assert!(leases.last().unwrap().id().slot() > 1024);
+        let mut input: Vec<_> = leases.iter().enumerate().map(|(i,l)|
+            instance(l.id(),FourWheelClass::Hatch,if i<2 {i as f64+1.} else {10000.+i as f64})).collect();
+        let mut frame=Frame::new();
+        frame.install_logical(LogicalCapacity::new(count).unwrap()).unwrap();
+        let view=NearView{street:true,reach:12.,cockpit:None};
+        let (status,ranges)=frame.prepare(camera(),view,&mounts(),&input).unwrap();
+        assert_eq!((status.candidates,status.near,status.far),(count,2,count-2));
+        frame.commit(status,ranges,CameraUniform::new(camera(),1.));
+        let accepted_sequence=frame.sequence;
+        let accepted_ids:Vec<_>=frame.history.iter().map(|h|h.id).collect();
+        frame.install_logical(LogicalCapacity::new(count+1024).unwrap()).unwrap();
+        assert_eq!(frame.sequence,accepted_sequence);
+        assert_eq!(frame.history.iter().map(|h|h.id).collect::<Vec<_>>(),accepted_ids);
+        assert_eq!(frame.status.near,2);
+
+        // These are actual retained far rows, even outside the primary camera.
+        // Both sun and river consumers retain the complete class span.
+        let mut far=super::super::Frame::new();
+        far.scratch=Vec::with_capacity(count);
+        far.packed=Vec::with_capacity(count);
+        let bounds=[[[-2.,-1.,-1.],[2.,1.,1.]];8];
+        let (_,status,_)=far.prepare(camera(),1.,&bounds,frame.far.iter().copied()).unwrap();
+        assert_eq!(status.candidates,count-2);
+        assert_eq!(status.culled,count-2);
+        assert_eq!(far.packed.len(),count-2);
+        assert_eq!(far.shadow_ranges.iter().map(|r|r.len()).sum::<usize>(),count-2);
+
+        for row in &mut input {
+            row.position=[1.,0.];
+            row.model=glam::Mat4::from_translation(glam::vec3(1.,0.,0.)).to_cols_array_2d();
+        }
+        let error=frame.prepare(camera(),view,&mounts(),&input).unwrap_err();
+        assert_eq!(error.downcast_ref::<super::super::capacity::NearCapacity>().unwrap().selected,count);
+        assert!(!frame.pending);
+        assert_eq!(frame.sequence,accepted_sequence);
+        assert_eq!((frame.status.near,frame.status.far),(2,count-2));
+        assert_eq!(frame.history.iter().map(|h|h.id).collect::<Vec<_>>(),accepted_ids);
+
+        // Ordinary overhead visibility can retry the same untouched cohort.
+        let top=NearView{street:false,..view};
+        let (status,ranges)=frame.prepare(camera(),top,&mounts(),&input).unwrap();
+        assert_eq!((status.candidates,status.near,status.far),(count,0,count));
+        frame.commit(status,ranges,CameraUniform::new(camera(),1.));
+        input[1]=input[0];
+        let error=frame.prepare(camera(),top,&mounts(),&input).unwrap_err();
+        assert!(error.to_string().contains("duplicate near traffic identity"));
+    }
+
     #[test]
     fn actual_controlled_glazing_keeps_all_peer_rows_and_refuses_outside_range(){
         use super::glazing_spans;

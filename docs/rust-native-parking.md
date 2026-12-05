@@ -159,3 +159,41 @@ Root batch work. Existing runner parser/self-test passes; no departure device,
 census or performance result is claimed here. The bounded metadata set is
 128,798,579 bytes, using captured unchanged third-party dependencies and own
 coherent Source metadata only.
+
+
+The R103 live-tile append exposed a separate picture limit: the initial249-car
+cohort fitted the old1024 logical input vectors, but the complete later Source
+cohort did not. The render error occurred before distance selection. The Source
+census, car/ID ownership, detailed1024-car bank and physical1024-car union remain
+unchanged.
+
+Before a candidate or live append publishes, Native now reserves complete host
+Instance/area/Moto staging and requests census+1024 logical renderer capacity,
+bounded by the existing16384 candidate-work limit. The renderer quote pays
+Request/Ready headers, all far Tagged+80B Packed rows, near full-ID/two-history/
+far-fallback vectors, and the complete new80B GPU buffer plus one full Queue
+upload. Native also pays its completion/future envelope and Queue callback.
+Current and replacement loans overlap; old GPU credit releases only after the
+actual Queue acknowledgement. Immutable meshes, textures, detailed poses,
+dents and pipelines stay shared. GPU recovery repeats the same preparation for
+the already-published census before the next fixed step.
+
+Main, sun and independent river visibility keep all logical far rows. The
+existing exact near selector (full-ID hysteresis, Source street/reach, player
+priority and char/body flags) refuses an overfull detailed selection before
+changing accepted history, cockpit masks or uploads. Native keeps the accepted
+picture and holds actual parking admission/sole-step readiness; there is no
+nearest-N truncation. Missing model/identity errors retain their strict errors.
+An old scene and a cold replacement have separate paid lifetimes and separate
+picture selections.
+
+Focused regression:
+`city_cars::near::tests::full_parked_census_keeps_far_shadow_rows_and_holds_dense_near_before_mutation`
+uses2048 real separately pooled Parked IDs, preserves all offscreen sun/river
+ranges, verifies dense-near refusal leaves accepted history/sequence/counts
+untouched, then retries the same cohort in ordinary overhead view. It also
+retains duplicate full-ID rejection. Affected Render production/unit and Native
+feature/default declarations pass strict Clippy metadata against the exact
+immutable r103b artifact graph; no Cargo, codegen, link or GPU run was performed
+in this lane. Execution and the next actual first-tick/census/selected-union
+acceptance belong to the combined Root candidate.

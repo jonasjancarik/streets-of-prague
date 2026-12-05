@@ -1,0 +1,210 @@
+//! Census-funded logical car pictures. The detailed/physical1024 bank is unchanged.
+use super::*;
+use crate::city_cars::near::{self, NearView};
+use crate::{Renderer, RendererOwner};
+use std::fmt;
+
+#[derive(Debug)]
+pub struct NearCapacity {
+    pub selected: usize,
+}
+impl fmt::Display for NearCapacity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "selected near car capacity: {} > {}",
+            self.selected, MAX_INSTANCES
+        )
+    }
+}
+impl std::error::Error for NearCapacity {}
+#[derive(Clone, Copy)]
+pub struct Selection {
+    pub id: Option<sop_core::city_identity::CityActorId>,
+    pub position: [f64; 2],
+    pub ordinary: bool,
+}
+#[derive(Clone, Copy)]
+pub struct Quote {
+    pub count: usize,
+    pub cpu_bytes: usize,
+    pub gpu_bytes: usize,
+}
+pub struct Request {
+    device: wgpu::Device,
+    owner: RendererOwner,
+    generation: u64,
+    near_model: Option<sop_world::models::ModelIdentity>,
+    quote: Quote,
+}
+pub struct Ready {
+    owner: RendererOwner,
+    generation: u64,
+    near_model: Option<sop_world::models::ModelIdentity>,
+    count: usize,
+    buffer: wgpu::Buffer,
+    scratch: Vec<Tagged>,
+    packed: Vec<Packed>,
+    near: Option<near::LogicalCapacity>,
+}
+fn vector<T>(count: usize) -> Result<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(count)?;
+    ensure!(out.capacity() == count, "logical car allocated census");
+    Ok(out)
+}
+impl Request {
+    pub async fn prepare(self) -> Result<Ready> {
+        let count = self.quote.count;
+        let scratch = vector(count)?;
+        let packed = vector(count)?;
+        let near = self
+            .near_model
+            .as_ref()
+            .map(|_| near::LogicalCapacity::new(count))
+            .transpose()?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("paid complete logical city car census80"),
+            size: (count * INSTANCE_BYTES) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Pop both scopes synchronously/LIFO before yielding to any other GPU job.
+        let v = validation.pop();
+        let o = oom.pop();
+        let v = v.await;
+        let o = o.await;
+        ensure!(
+            v.is_none() && o.is_none(),
+            "logical car buffer preparation refused: {v:?} {o:?}"
+        );
+        Ok(Ready {
+            owner: self.owner,
+            generation: self.generation,
+            near_model: self.near_model,
+            count,
+            buffer,
+            scratch,
+            packed,
+            near,
+        })
+    }
+}
+impl Ready {
+    pub fn current(&self, r: &Renderer) -> bool {
+        self.owner.current(r)
+            && self.generation == r.source_generation
+            && match (&self.near_model, &r.near_city_cars) {
+                (None, None) => true,
+                (Some(m), Some(n)) => m.same_asset(n.model_identity()),
+                _ => false,
+            }
+    }
+}
+impl Renderer {
+    pub fn city_car_logical_capacity(&self) -> usize {
+        self.city_cars
+            .as_ref()
+            .map_or(0, |f| f.frame.scratch.capacity())
+            .min(
+                self.near_city_cars
+                    .as_ref()
+                    .map_or(usize::MAX, |n| n.logical_capacity()),
+            )
+    }
+    pub fn city_car_capacity_quote(&self, count: usize) -> Result<Quote> {
+        ensure!(
+            (MAX_INSTANCES..=MAX_CANDIDATES).contains(&count),
+            "logical car census exceeds existing candidate work bound"
+        );
+        ensure!(
+            (count * INSTANCE_BYTES) as u64 <= self.device.limits().max_buffer_size,
+            "logical car buffer device bound"
+        );
+        let cpu_bytes = size_of::<Request>()
+            + size_of::<Ready>()
+            + count * (size_of::<Tagged>() + size_of::<Packed>())
+            + self
+                .near_city_cars
+                .as_ref()
+                .map_or(0, |_| near::LogicalCapacity::bytes(count));
+        // Complete new buffer plus one full-prefix Queue upload, old owner stays paid.
+        Ok(Quote {
+            count,
+            cpu_bytes,
+            gpu_bytes: count * INSTANCE_BYTES * 2,
+        })
+    }
+    pub fn city_car_capacity_request(&self, quote: Quote) -> Result<Request> {
+        ensure!(
+            self.city_cars.is_some(),
+            "logical car source bank unprepared"
+        );
+        let expected = self.city_car_capacity_quote(quote.count)?;
+        ensure!(
+            expected.cpu_bytes == quote.cpu_bytes && expected.gpu_bytes == quote.gpu_bytes,
+            "logical car exact paid quote"
+        );
+        Ok(Request {
+            device: self.device.clone(),
+            owner: self.owner_stamp(),
+            generation: self.source_generation,
+            near_model: self
+                .near_city_cars
+                .as_ref()
+                .map(|n| n.model_identity().clone()),
+            quote,
+        })
+    }
+    pub fn install_city_car_capacity(&mut self, mut next: Ready) -> Result<()> {
+        ensure!(
+            next.current(self),
+            "logical car capacity renderer/model changed"
+        );
+        ensure!(
+            self.city_car_logical_capacity() <= next.count,
+            "logical car stale smaller capacity"
+        );
+        let far = self
+            .city_cars
+            .as_ref()
+            .context("logical car far bank absent")?;
+        ensure!(
+            far.frame.scratch.len() <= next.scratch.capacity()
+                && far.frame.packed.len() <= next.packed.capacity(),
+            "logical car retained picture overflow"
+        );
+        next.scratch.extend_from_slice(&far.frame.scratch);
+        next.packed.extend_from_slice(&far.frame.packed);
+        // Preserve the complete accepted picture before exposing the new buffer.
+        if !next.packed.is_empty() {
+            self.queue
+                .write_buffer(&next.buffer, 0, bytemuck::cast_slice(&next.packed));
+        }
+        if let Some(data) = next.near {
+            self.near_city_cars
+                .as_mut()
+                .unwrap()
+                .install_logical(data)?;
+        }
+        let far = self.city_cars.as_mut().unwrap();
+        far.frame.scratch = next.scratch;
+        far.frame.packed = next.packed;
+        far.instances = next.buffer;
+        Ok(())
+    }
+    pub fn preflight_city_car_near(
+        &self,
+        camera: Camera,
+        view: NearView,
+        candidates: impl IntoIterator<Item = Selection>,
+        player: Option<&near::player::DrivenInstance>,
+    ) -> Result<()> {
+        if let Some(n) = &self.near_city_cars {
+            n.preflight_selection(camera, view, candidates, player)?;
+        }
+        Ok(())
+    }
+}
