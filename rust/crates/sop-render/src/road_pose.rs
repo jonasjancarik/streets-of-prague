@@ -391,6 +391,10 @@ mod tests {
         ];
         for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow", "M013"].into_iter().zip(sources) {
             let source = crate::portable_depth::posed(source.into()).into_owned();
+            if family=="M013"{
+                assert!(source.contains("city_top.w+city_bottom.w"),"Source dye-presence guard must read both original words");
+                assert!(source.contains("dyed(diffuse.rgb,in.uv,city_top,city_bottom)"),"Source dye calculation must receive those same words");
+            }
             assert!(!source.contains("var<storage"));
             if !matches!(family,"mist sheets"|"rain snow") { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }
             assert!(!source.contains("textureLoad(lamp_close"),"{family}: posed depth load must lower");
