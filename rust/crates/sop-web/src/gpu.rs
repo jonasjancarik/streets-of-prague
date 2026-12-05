@@ -111,9 +111,10 @@ impl BrowserGpu {
         self.renderer.prepare_canopy().await?;
         self.renderer.prepare_rain_snow(1).await?;
         let scene=self.renderer.prepare_source_scene_with_actors(SourceProfile::BaseLightingAtmosphereNoPost,&packet,1,if mvp.detailed_avatar.is_some(){SourceActors::NativeDetailed}else{SourceActors::PortableCanonical}).await?;
-        // Same Source post owner/math as Native, with only requested glow dependencies.
+        // Same Source glow/motion owner/math; pinned GLSL raw-depth lowering
+        // preserves the actual depth resource. AO remains unrequested.
         const _:()=assert!(sop_render::source_post::GLOW_CPU_COLD_BYTES<=sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES);
-        let post=if self.renderer.device.as_webgpu().is_some(){self.renderer.prepare_source_motion(1).await?}else{self.renderer.prepare_source_glow(1).await?};
+        let post=self.renderer.prepare_source_motion(1).await?;
         self.renderer.install_source_post(post)?;
         let target=self.renderer.prepare_source_target(&scene,extent).await?;
         self.renderer.wait_source_preparation().await?;

@@ -1,5 +1,7 @@
 # Browser Source driving motion blur
 
+This records the original WebGPU stage. The following connected GLES implementation is documented in rust-browser-gl2-depth.md; actual backend qualification remains Root-owned.
+
 WebGPU consumes the existing Source post math. Native's post preparation/shader, B1 and plain Source are unchanged. Materials on an actual WebGPU device prepare the existing shared depth-capable post owner. GLES keeps its accepted glow-only owner and reports motion unavailable. Browser AO/full post and GLES motion compatibility remain required.
 
 One paid accepted recipe reads the genuine parked Original/loose owners, then Traffic agents (including admitted cycles) in Source allCars order, excludes the controlled full ID, and reuses stable nearest-four /60m /velocity-squared>1 selection. Only selected ground recipes are evaluated. The fallible form of that SAME helper leaves its old Native API/order intact. Unknown selected support holds the previous screen/recipe; no floor is invented. No per-frame Vec, model/World pin, second movement owner or RNG. Held prefixes retain the old recipe; current-camera matrices are produced by shared PostFrame. Actual namespace publication clears only the obsolete recipe; GPU recovery keeps the CPU owner and re-prepares the same dependency.
