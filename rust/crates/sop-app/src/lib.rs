@@ -26,6 +26,7 @@ pub mod recovery;
 pub mod settings;
 pub mod start;
 pub mod sound;
+pub mod sound_settings;
 pub mod touch;
 
 /// Prove text/layout/tessellation without choosing final native UI styling.

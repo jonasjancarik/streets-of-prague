@@ -548,18 +548,8 @@ fn weather_frame(
     conditions: sop_core::weather::Conditions,
     shelter: Option<f64>,
 ) -> Result<audio::WeatherFrame, &'static str> {
-    let shelter = shelter.ok_or("source shelter inputs are unavailable")?;
-    // Source's counter is a JavaScript Number. Do not silently round a foreign
-    // integer snapshot before scheduling an audible strike transition.
-    if conditions.strikes > (1u64 << 53) - 1 {
-        return Err("source strike counter exceeds exact Number range");
-    }
-    Ok(audio::WeatherFrame {
-        rain: conditions.rain,
-        snow: conditions.snow,
-        shelter,
-        strikes: Some(conditions.strikes as f64),
-    })
+    // Shared with the browser host (audio/weather.rs), behaviour unchanged.
+    audio::WeatherFrame::from_conditions(conditions, shelter)
 }
 
 pub fn foreground(

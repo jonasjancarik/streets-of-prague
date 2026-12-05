@@ -1,10 +1,14 @@
 //! Browser playback consumes shared Source recipes and actual presentation
-//! events. One owner for the foreground family: door shuts and footfalls/
-//! landings are shared Source recipes the page plays as recorded one-shots;
-//! engine/drivetrain/tyres and crashes are the shared native Source graph and
-//! crash DSP (`foreground_audio`) rendered here into bounded PCM blocks. All
-//! events carry one epoch/sequence stamp; status reads never advance anything.
+//! events. One owner for the browser's Source sound: door shuts and
+//! footfalls/landings are shared Source recipes the page plays as recorded
+//! one-shots; engine/drivetrain/tyres, crashes and the weather (rain, snow
+//! wind, thunder) are the shared native Source graphs (`foreground_audio`)
+//! rendered here into bounded PCM blocks; the city ambience is the shared
+//! Source rules and inputs (`world_audio`) whose recorded loops the page
+//! plays. All events carry one epoch/sequence stamp; status reads never
+//! advance anything.
 use crate::foreground_audio::{self as fg, Synth};
+use crate::world_audio::{self as world, World};
 use anyhow::{Context, Result, ensure};
 use sop_app::sound::{
     Contact, DoorSpatial, EventStamp, FootfallInput, FootfallPicker, Footing, Gate, Listener,
@@ -76,23 +80,28 @@ impl<T: Copy, const N: usize> Ring<T, N> {
     }
 }
 
-/// The synth, the Source tyre query scratch and the one Source-cache loan
-/// that paid for both (dropped after them).
+/// The synth, the Source tyre and ambience query scratch and the one
+/// Source-cache loan that paid for all three (dropped after them).
 struct Paid {
     synth: Synth,
     tyre_tiles: NearbyTiles,
+    world_tiles: NearbyTiles,
     charge: TemporaryCpu,
 }
 impl Paid {
-    /// The whole permanent foreground audio invoice: the shared synth plus
-    /// the fixed `around` scratch of the Source tyre query.
+    /// The whole permanent audio invoice: the shared synth (engine, crash and
+    /// weather graphs) plus the fixed `around` scratch of the Source tyre
+    /// (20 m) and ambience (150 m) queries.
     fn invoice() -> Result<usize> {
         Synth::retained_bytes_bound()?
             .checked_add(NearbyTiles::retained_bytes_bound(TYRE_TILES)?)
-            .context("foreground audio invoice overflow")
+            .and_then(|n| n.checked_add(NearbyTiles::retained_bytes_bound(world::TILES).ok()?))
+            .context("audio invoice overflow")
     }
     fn retained_bytes(&self) -> usize {
-        self.synth.retained_bytes() + self.tyre_tiles.retained_bytes()
+        self.synth.retained_bytes()
+            + self.tyre_tiles.retained_bytes()
+            + self.world_tiles.retained_bytes()
     }
 }
 
@@ -121,6 +130,12 @@ pub struct Audio {
     /// with the synth.
     tyre: TyreLatch,
     tyre_queries: u64,
+    /// Source city Ambience rules and inputs (loops played by the page).
+    world: World,
+    weather_calls: u64,
+    weather_error: Option<&'static str>,
+    /// The page's output readiness (sop_app::sound_settings::Output).
+    output: sop_app::sound_settings::Output,
 }
 impl Default for Audio {
     fn default() -> Self {
@@ -147,6 +162,10 @@ impl Default for Audio {
             door_total: 0,
             tyre: TyreLatch::default(),
             tyre_queries: 0,
+            world: World::default(),
+            weather_calls: 0,
+            weather_error: None,
+            output: sop_app::sound_settings::Output::AwaitingGesture,
         }
     }
 }
@@ -154,7 +173,8 @@ impl Audio {
     /// Page context state. `running` is the actual running context with play
     /// not held (pause, hidden page, graphics/restore holds); `on` the Source
     /// sound preference; `paused` the Game pause; the two recording lengths are
-    /// 0 until their decode is ready.
+    /// 0 until their decode is ready; `output` the page's output readiness
+    /// (0 ready, 1 awaiting a gesture, 2 loading, 3 failed).
     pub fn state(
         &mut self,
         running: bool,
@@ -162,7 +182,16 @@ impl Audio {
         door: f64,
         feet: f64,
         paused: bool,
+        output: u8,
     ) -> Result<()> {
+        use sop_app::sound_settings::Output;
+        self.output = match output {
+            0 => Output::Ready,
+            1 => Output::AwaitingGesture,
+            2 => Output::Loading,
+            3 => Output::Error,
+            _ => anyhow::bail!("unknown audio output readiness"),
+        };
         for s in [door, feet] {
             ensure!(
                 s.is_finite() && (0. ..=8.).contains(&s),
@@ -187,6 +216,9 @@ impl Audio {
     pub fn on(&self) -> bool {
         self.on
     }
+    pub fn output(&self) -> sop_app::sound_settings::Output {
+        self.output
+    }
     fn gate(&self) -> Gate {
         Gate {
             running: self.running,
@@ -207,6 +239,7 @@ impl Audio {
         // Independent audio stream seed (never gameplay randomness).
         let seed = (self.random.draw() * 2_147_483_646.) as u64 + 1;
         let (gate, held, epoch) = (self.gate(), !self.running, self.epoch);
+        let random = &mut self.random;
         let result = (|| {
             ensure!(
                 rate == fg::RATE,
@@ -224,8 +257,9 @@ impl Audio {
                 "foreground audio loan owner"
             );
             let mut paid = Paid {
-                synth: Synth::new(seed)?,
+                synth: Synth::new(seed, || random.draw())?,
                 tyre_tiles: NearbyTiles::new(TYRE_TILES)?,
+                world_tiles: NearbyTiles::new(world::TILES)?,
                 charge,
             };
             ensure!(
@@ -465,6 +499,65 @@ impl Audio {
         frame.wet = Some(wet);
         self.synth.as_mut().map(|p| p.synth.foreground(frame))
     }
+    /// Source WeatherSound.update (native Events::weather): the owned Weather
+    /// conditions with the latched shelter, once per render frame on the
+    /// Source world. An unavailable shelter is reported, never a dry frame.
+    pub fn weather(&mut self, conditions: sop_core::weather::Conditions) {
+        match fg::WeatherFrame::from_conditions(conditions, self.shelter) {
+            Ok(frame) => {
+                self.weather_error = None;
+                let random = &mut self.random;
+                if let Some(p) = self.synth.as_mut() {
+                    self.weather_calls += 1;
+                    p.synth.weather(frame, || random.draw());
+                }
+            }
+            Err(e) => self.weather_error = Some(e),
+        }
+    }
+    /// Source city Ambience update (native order: after weather). Its 150 m
+    /// query scratch is paid with the synth, so nothing runs before that.
+    pub(crate) fn ambience(
+        &mut self,
+        dt: f64,
+        game: &Game,
+        progress: &sop_app::progress::Progress,
+        view: &crate::source::View<'_>,
+    ) {
+        let gate = self.gate();
+        let shelter = self.shelter;
+        if let Some(p) = self.synth.as_mut() {
+            self.world
+                .update(dt, game, progress, view, shelter, &mut p.world_tiles, gate);
+        }
+    }
+    /// Source footfall density (footfall.json, the encoded footfall.png and
+    /// the page's decoded pixels), paid from the Source cache first.
+    pub fn density(
+        &mut self,
+        cache: Option<&Cache<PreparedTile>>,
+        meta: &[u8],
+        png: &[u8],
+        rgba: &[u8],
+    ) -> Result<()> {
+        self.world.admit_density(cache, meta, png, rgba)
+    }
+    /// The page decoded the seven Source ambience loops for one context:
+    /// exact admission, then the Source start offsets from the audio stream.
+    pub fn ambience_attach(
+        &mut self,
+        generation: u32,
+        frames: &[u32],
+    ) -> Result<[f64; world::LOOPS]> {
+        let random = &mut self.random;
+        self.world.attach(generation, frames, || random.draw())
+    }
+    pub fn ambience_detach(&mut self) {
+        self.world.detach();
+    }
+    pub fn ambience_targets(&self, out: &mut [f64; world::TARGET_WORDS]) {
+        self.world.write_targets(out);
+    }
     /// One actual ordered crash notification at the listener of that moment.
     pub fn crash(&mut self, input: fg::CrashInput, listener: fg::Listener) -> Result<()> {
         let stamp = self.stamp()?;
@@ -573,12 +666,18 @@ impl Audio {
             "crashes":{"observed":self.crashes.total,"recent":crashes},
             "synth":self.synth.as_ref().map(|p|{let mut s=p.synth.status();
                 s["synth_retained_bytes"]=s["retained_bytes"].take();s["retained_bytes"]=p.retained_bytes().into();
-                s["tyre_query_bytes"]=p.tyre_tiles.retained_bytes().into();s["cpu_charge"]=p.charge.bytes().into();s["invoice"]=Paid::invoice().ok().into();s}),
+                s["tyre_query_bytes"]=p.tyre_tiles.retained_bytes().into();s["world_query_bytes"]=p.world_tiles.retained_bytes().into();
+                s["cpu_charge"]=p.charge.bytes().into();s["invoice"]=Paid::invoice().ok().into();s}),
+            "weather":{"calls":self.weather_calls,"input_error":self.weather_error,"source":"progress.weather+shelter"},
+            "world":self.world.status(),
+            "ledger":{"synth":self.synth.as_ref().map(|p|p.charge.bytes()),"density":self.world.density_bytes(),
+                "total":self.synth.as_ref().map_or(0,|p|p.charge.bytes())+self.world.density_bytes()},
+            "output":format!("{:?}",self.output),
             "synth_error":self.synth_error,
             "tyre":{"surface":self.tyre.last().and_then(Result::ok),"error":self.tyre.last().and_then(Result::err).map(|e|format!("{e:?}")),
                 "refresh_in":self.tyre.refresh_in(),"revision":self.tyre.revision(),"queries":self.tyre_queries,
                 "tiles":self.synth.as_ref().map(|p|p.tyre_tiles.entries().len()),"source":"tile_street_receipts"},
-            "scope":"shared_source_doors_footfalls_engine_tyres_crashes"})
+            "scope":"shared_source_doors_footfalls_engine_tyres_crashes_weather_city_ambience"})
     }
 }
 

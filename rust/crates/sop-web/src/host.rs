@@ -46,6 +46,8 @@ pub struct WebGame {
     audio: crate::audio::Audio,
     /// The page's retained planar PCM array for `audio_render`.
     audio_block: Option<js_sys::Float32Array>,
+    /// The page's retained Source Ambience target array (`audio_ambience`).
+    audio_world: Option<js_sys::Float64Array>,
     /// Throttle of the latest fixed step's actual merged controls (Source
     /// Sound.update reads the driving input once per render update).
     audio_throttle: f64,
@@ -254,9 +256,36 @@ impl WebGame {
     }
 
     /// Page context state: running context with play not held, the Source
-    /// sound preference, and the decoded door/footfall recording lengths.
-    pub fn audio_state(&mut self, running: bool, on: bool, door_seconds: f64, feet_seconds: f64) -> Result<(), JsValue> {
-        self.audio.state(running, on, door_seconds, feet_seconds, self.game.paused).map_err(js_error)
+    /// sound preference, the decoded door/footfall recording lengths and the
+    /// output readiness (0 ready, 1 awaiting a gesture, 2 loading, 3 failed).
+    pub fn audio_state(&mut self, running: bool, on: bool, door_seconds: f64, feet_seconds: f64, output: u8) -> Result<(), JsValue> {
+        self.audio.state(running, on, door_seconds, feet_seconds, self.game.paused, output).map_err(js_error)
+    }
+    /// Source loadFootfall for the city ambience: footfall.json, the encoded
+    /// footfall.png (its profile is qualified in Rust) and the browser's
+    /// decoded RGBA pixels at the PNG's own size; paid from the Source cache.
+    pub fn audio_density(&mut self, meta: &[u8], png: &[u8], rgba: &[u8]) -> Result<(), JsValue> {
+        self.audio.density(self.source.as_ref().map(|s| &s.cache), meta, png, rgba).map_err(js_error)
+    }
+    /// The page decoded the seven Source ambience loops for audio context
+    /// `generation` (frame counts, Source order). Returns the Source start
+    /// offsets in seconds; refused unless every length is the qualified one.
+    pub fn audio_ambience_attach(&mut self, generation: u32, frames: &[u32]) -> Result<js_sys::Float64Array, JsValue> {
+        let offsets = self.audio.ambience_attach(generation, frames).map_err(js_error)?;
+        Ok(js_sys::Float64Array::from(&offsets[..]))
+    }
+    /// The page's context (and with it the loops) closed.
+    pub fn audio_ambience_detach(&mut self) {
+        self.audio.ambience_detach();
+    }
+    /// The latest Source Ambience targets in one retained array: sequence
+    /// (0 = none yet), seven gains, seven lowpass cutoffs (Source order).
+    pub fn audio_ambience(&mut self) -> js_sys::Float64Array {
+        let mut words = [0.; crate::world_audio::TARGET_WORDS];
+        self.audio.ambience_targets(&mut words);
+        let out = self.audio_world.get_or_insert_with(|| js_sys::Float64Array::new_with_length(crate::world_audio::TARGET_WORDS as u32));
+        out.copy_from(&words);
+        out.clone()
     }
     pub fn take_audio(&mut self) -> Result<String, JsValue> {
         self.audio.take().map_err(js_error)
@@ -392,9 +421,43 @@ impl WebGame {
         if !self.game.paused || !settings.is_open() {
             return Err(js_error("settings are not open"));
         }
-        if let Some(view) = settings.input(key, self.game.view, available, minimap).view {
+        let applied = settings.input(key, self.game.view, available, minimap);
+        if let Some(view) = applied.view {
             // Same camera change as the page's V key.
             self.game.view = view;
+        }
+        if applied.audio && !settings.audio().on {
+            self.audio.clear();
+        }
+        self.settings_state()
+    }
+    /// The Source tab list: `sound` (Settings > Sound) or `main`.
+    pub fn settings_page(&mut self, page: &str) -> Result<String, JsValue> {
+        let sound = match page {
+            "sound" => true,
+            "main" => false,
+            _ => return Err(js_error("unknown settings page")),
+        };
+        let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
+        if !self.game.paused || !settings.is_open() {
+            return Err(js_error("settings are not open"));
+        }
+        settings.page(sound);
+        self.settings_state()
+    }
+    /// Pointer/touch on a Sound control (`sound`, `radio`, `anc`, `mix.<bus>`)
+    /// with its value (`on`/`off`, or the slider's percent).
+    pub fn settings_sound(&mut self, row: &str, value: &str) -> Result<String, JsValue> {
+        let row = sop_app::sound_settings::Row::parse(row).ok_or_else(|| js_error("unknown sound control"))?;
+        if value.len() > 32 {
+            return Err(js_error("bounded sound control value"));
+        }
+        let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
+        if !self.game.paused || !settings.is_open() {
+            return Err(js_error("settings are not open"));
+        }
+        if settings.set_sound(row, value) && !settings.audio().on {
+            self.audio.clear();
         }
         self.settings_state()
     }
@@ -425,7 +488,10 @@ impl WebGame {
         let view = self.game.view;
         let settings = self.settings.as_ref().ok_or_else(|| js_error("settings not started"))?;
         let mut state = settings.status(minimap);
-        state["items"] = settings.items(view, available, minimap);
+        state["items"] = settings.items(view, available, minimap, self.audio.output());
+        state["tabs"] = settings.tabs();
+        // The stored Source sound/mix/anc the page's output graph applies.
+        state["audio_prefs"] = serde_json::from_str(&self.audio_preferences()?).map_err(js_error)?;
         state["view"] = serde_json::json!(web_view(view));
         state["view_available"] = serde_json::json!(available);
         serde_json::to_string(&state).map_err(js_error)
@@ -764,6 +830,7 @@ impl WebGame {
             session,
             audio: crate::audio::Audio::default(),
             audio_block: None,
+            audio_world: None,
             audio_throttle: 0.,
             haptic_impact: 0.,
             pad: sop_app::gamepad::State::default(),
@@ -954,6 +1021,11 @@ impl WebGame {
         // tiles' own street receipts (shared TyreLatch), then the one update.
         self.audio.tyre_material(&ground,&self.game,dt);
         self.audio.foreground(crate::foreground_audio::Frame::from_game(&self.game,self.audio_throttle,car_key,dt),self.session.progress.weather.conditions().wet);
+        // Source WeatherSound then city Ambience (native update_audio_frame
+        // order, Source world only): the owned Weather with the shelter latch,
+        // then the ambience inputs from the resident Source tiles.
+        if matches!(ground,crate::source::View::Source(_)) {self.audio.weather(self.session.progress.weather.conditions());}
+        self.audio.ambience(dt,&self.game,&self.session.progress,&ground);
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
         let immersive=self.xr_graphics.is_some();

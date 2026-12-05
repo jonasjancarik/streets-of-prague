@@ -250,7 +250,7 @@ impl Default for Panel {
 }
 /// Source onOff chip order is On, Off: Left picks On, Right picks Off, Enter
 /// flips. Returns the new value only when it differs (no redundant write).
-fn on_off(current: bool, step: i8) -> Option<bool> {
+pub(crate) fn on_off(current: bool, step: i8) -> Option<bool> {
     let on = match step {
         0 => !current,
         -1 => true,
