@@ -53,13 +53,12 @@ pub fn shader() -> Result<String> {
             .find("fn stop_lambert")
             .context("shared Standard end")?];
     let standard=crate::stop_signs::shader::standard_body().replace("let rough=material.control.x;","let dx=abs(dpdx(n));let dy=abs(dpdy(n));let d=max(dx,dy);let rough=min(1.,material.control.x+max(d.x,max(d.y,d.z)));");
-    let shadow = crate::sun_shadows::WGSL;
     let standard = standard.replace(
         "let radiance=light.radiance.xyz*source_cloud(w);",
         "let radiance=light.radiance.xyz*source_cloud(w)*source_sun_visibility(w,n);",
     );
     Ok(format!(
-        "{prefix}\n{shadow}\n{}",
+        "{prefix}\n{}",
         include_str!("../../../shaders/charles_arches.wgsl")
             .replace("GGX_BODY", ggx)
             .replace("STANDARD_BODY", &standard)

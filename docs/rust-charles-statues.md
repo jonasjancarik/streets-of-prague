@@ -1,0 +1,24 @@
+# Authentic Charles Bridge statues and Nepomuk
+
+The Native Source scene now draws all31 original `statues.ts` procedural templates and the28 actual cutwater groups when their own loaded tiles provide real declared deck samples. Templates preserve the original Three geometry, per-name seeded visual RNG, stone/bronze/gilding colors and weathered normal shading. `rust-prepare-charles-statues.mjs --check` reproduces the4,507,532-byte bank (125,148 vertices); it adds no scene RNG draws. Runtime placement uses the canonical live MapIndex, original geographic source, Source facing and the exact ordered0–6m declared-level search from `Tiles.statueFixtures`. Missing or retired decks reveal no replacement floor or floating fixture. Each group carries its current full cache ticket and weak World owner; the frame checks both before drawing.
+
+The original660,568-byte `street-nepomuk.glb` contains8,306 vertices/8,660 triangles and genuine1024² JPEG base color plus256² PNG metallic/roughness. Its original opaque double-sided Standard material remains textured metal; procedural groups retain FrontSide, roughness.95 and Source furniture cut/lamp contribution. Detailed bronze has no added cutaway/lamp override. Street distance75m enters the detail request and90m retains it. The small Nepomuk range stays drawn until the complete detailed CPU/GPU bank is installed, then only that range hides. Overhead/leave restores the fallback. Other30 groups and all cutwaters remain unchanged. Lazy input decode uses the same canonical map/epoch/serial lifetime; stale results cannot publish, and real CPU owners/credits survive GPU recovery.
+
+Every color pass gets its own camera, atmosphere, matrix, sample count and current group/detail selection. It performs its own frustum tests; no cached main-camera visibility or camera-buffer writes leak into reflection. Current Source sun/moon depth uses the same current group selection and its own caster matrix. The river producer consumes the same immutable buffers separately. Bridge slab/parapet render-role integration, all other bridge families and their physical support remain separate required work; this change adds no collider, actor, movement, floor or solver.
+
+## Resource accounting
+
+The complete family upper invoice (all real current deck groups and detailed bronze) is135,125 vertices/152,799 indices. At the existing48-byte world vertex this is7,097,196B geometry,5,941,928B mip textures and64B material uniforms:13,039,188B retained GPU buffers/textures. Old+new+both actual RGBA Queue uploads+bounded mip/cut uniforms is30,534,888B, within a separately prepaid32MiB statue allowance. Arches retain their own32MiB. Together they reserve64MiB **inside** the existing512MiB Static/Streaming envelope, reducing the tile GPU budget by the added32MiB. Their combined full retained logical GPU invoice is25,320,780B; conservative joint old+new+all texture Queue uploads is63,486,744B. These are buffer/texture invoices, not allocator/RSS or performance claims.
+
+Before allocation, same-cache CPU loans reserve32MiB template/binding/decode and32MiB image/shader upload phases. They shrink only after temporary inputs actually drop. The generated static bank plus64KiB bounded Native/Renderer/cohort metadata is permanently charged through existing Streaming admission. Actual retained template, current bank and bronze capacities keep separate loans, including old/new overlap. The background bronze worker additionally pays its bounded input and escaping actual MapIndex pin. Ready headers, current-ticket metadata and small frame cut uploads are covered; neither GPU recovery nor map replacement drops live ownership credit early.
+
+## Focused checks
+
+Owner checks use a coherent private Core/World/App/Render/shared-physics metadata graph and Native feature/default production metadata, plus actual Source producer check and script syntax. No Cargo, rlib/game linking, GPU or performance run occurs in this lane. Ignored arguments/logs are in `.codex-attachments/charles-statues`.
+
+Root warm filters:
+
+- World `--test charles_statues actual_charles_statue_family_decks_current_owners_bronze_and_joint_invoice --ignored`, with `SOP_TEST_PRAHA_DATA`/`SOP_TEST_ASSETS` pointing at real data/assets.
+- Render `--test charles_statues charles_statues_actual_material_cut_lamp_shadow_shader_and_joint_upload` (actual Naga and full GPU invoice).
+
+Practical existing runner: `node scripts/rust-street-lamp-smoke.mjs --charles --statues --binary=FILE`. It extends the accepted real Na Kampě walk along an actual16m ground edge, then checks day/night, Eye/Third/overhead fallback,75/90m swap, paused GPU recovery and genuine Foot save/fresh. Device/visual acceptance remains open until Root runs and reviews it; no hidden actor placement or new observer framework.
