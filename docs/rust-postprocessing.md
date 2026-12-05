@@ -314,9 +314,21 @@ above, the river shows its sky and banks as before.
   The plane is `lerp(a.y, b.y, mix) - 0.35` of the selected bank stations,
   i.e. the surveyed water level.
 - Only Source's `RIVER_MODEL_LAYER`:
+  - the bridges' slab layers (`ground.ts` `deckSlab`, `slab: true`, which
+    `surface.ts` enables on the layer): the deck, its fascia, the parapets or
+    stone balustrades and the lightwell steel. Natively these are exactly the
+    World's `bridges::slab` triangles. `add_bridges` (and the captured R1
+    branch, after its collision faces are emitted) tags them with the
+    render-only role `BridgeSlab`. The page chunks that carry it are drawn
+    first, in the scene's own DoubleSide world material, and culled by the
+    river camera's own frustum. Nothing is chosen by bounds or material, and
+    roads, deck surfaces and the ground are not included. Collision, support
+    and the main picture are unchanged;
   - boat hulls (the far or street model with its glass), but not the cruise
     boats' occupants and not the wakes;
   - ferry bodies and their pontoon piers;
+  - the Charles Bridge arches (`charles-arches.glb`), with this camera's own
+    bounds;
   - the lamp model used on bridge parapets (`models[ON_PARAPET]`), far and
     close.
 
@@ -339,14 +351,15 @@ above, the river shows its sky and banks as before.
   - It then composes `seen * (1 - .85 a) + rgb * (.81, .84, .82)`. Still water
     never reads it.
 
-**Not yet drawn (required, not done).** These families are on Source's layer
-but are not drawn natively, so the reflections lack them:
-- The Charles Bridge arches (`charles-arches.glb`). Its producer is in the
-  rust-charles-arches lane; the exact one-line hook is in `integration-notes`.
-- The Charles Bridge statues and Nepomuk (`statues.ts`). There is no native
-  producer.
-- The bridge deck slabs (`surface.ts` `l.slab`). Natively their triangles carry
-  no render role.
+**Not yet drawn (required, not done).** This family is on Source's layer but
+is not drawn natively, so the reflections lack it:
+- The Charles Bridge statues and Nepomuk (`statues.ts`). Their owner adds them
+  to this pass.
+
+Source re-skins Charles Bridge's plain parapet with its sandstone
+(`bridgeStone.ts`, `charlesStone`). Natively the parapet keeps the plain slab
+colour in the scene and in the reflection alike. That is a separate gap in the
+scene.
 
 Status says so in `shared_lighting.river_mirror.families` and
 `complete_family: false`.
@@ -375,8 +388,18 @@ Status reports `shared_lighting.river_mirror`:
 
 `mapped_water.scene_model_mirror_ready` and `river_sink_gpu_bytes` are on the
 water status. Draw statistics are `capture_draw.river_mirror_passes`,
-`river_mirror_reused`, `river_mirror_boat_draws`, `river_mirror_ferry_draws`,
-`river_mirror_lamp_draws` and `river_mirror_triangles`.
+`river_mirror_reused`, `river_mirror_slab_draws`, `river_mirror_slab_culled`,
+`river_mirror_boat_draws`, `river_mirror_ferry_draws`,
+`river_mirror_arch_draws`, `river_mirror_lamp_draws` and
+`river_mirror_triangles`.
+
+The bridge slabs add no GPU resource and no upload. Their chunks are already
+on the GPU for the scene. The only cost is one more indexed draw per slab
+chunk inside the river frustum, on draw frames. On the CPU, each tile with a
+bridge holds one more 24 B role range. Its slab triangles no longer share a
+chunk with other double-sided plain-material triangles in the same 64 m cell,
+so a few more chunks may exist. The vertex bytes are the same, apart from
+fewer shared vertices at those splits.
 
 ## Checks
 

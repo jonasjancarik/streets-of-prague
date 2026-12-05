@@ -92,7 +92,12 @@ export function riverExtent(width, height) {
   const scale = Math.min(0.5, 320 / Math.max(1, width, height));
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
 }
-export function riverPicture(s, label, {expect = null} = {}) {
+// `slabs`: the camera stands on a bridge over the river, so the river pass
+// must meet that bridge's slab chunks (surface.ts l.slab on RIVER_MODEL_LAYER,
+// World role BridgeSlab), each drawn or culled by the river camera's own
+// frustum. Whether they land in the picture depends on the view (a planar
+// mirror shows mostly what lies beyond); the drawn count is reported.
+export function riverPicture(s, label, {expect = null, slabs: wantSlabs = false} = {}) {
   const r = s.shared_lighting?.river_mirror, d = s.capture_draw;
   assert(r && d, `capture lacks river mirror status/draw receipt at ${label}`);
   const passes = d.river_mirror_passes ?? 0, view = s.game?.view;
@@ -107,12 +112,16 @@ export function riverPicture(s, label, {expect = null} = {}) {
   }
   if (none || view === 'overhead') assert.equal(passes, 0, `no river picture ${none ? "with reflections 'none'" : 'from above'} at ${label}`);
   const boats = d.river_mirror_boat_draws ?? 0, ferries = d.river_mirror_ferry_draws ?? 0, lamps = d.river_mirror_lamp_draws ?? 0, triangles = d.river_mirror_triangles ?? 0;
-  if (!passes) assert.equal(boats + ferries + lamps + triangles, 0, `river family draws without the pass at ${label}`);
-  else assert.equal(triangles > 0, boats + ferries + lamps > 0, `river triangles follow its draws at ${label}`);
+  const slabs = d.river_mirror_slab_draws ?? 0, slabsCulled = d.river_mirror_slab_culled ?? 0, arches = d.river_mirror_arch_draws ?? 0;
+  const draws = boats + ferries + lamps + slabs + arches;
+  if (!passes) assert.equal(draws + slabsCulled + triangles, 0, `river family draws without the pass at ${label}`);
+  else assert.equal(triangles > 0, draws > 0, `river triangles follow its draws at ${label}`);
   if (expect !== null) assert.equal(passes, expect ? 1 : 0, `river mirror at ${label}: level ${r.level}, bank ${JSON.stringify(r.bank)}, water drawn ${r.water_drawn}, decided ${r.decided}`);
-  // Charles arches, statues and bridge slabs still lack their native producers.
+  if (passes) assert(String(r.families?.slabs ?? '').startsWith('ready'), `bridge slab family ready at ${label}`);
+  if (wantSlabs && passes) assert(slabs + slabsCulled > 0, `bridge slab chunks reach the river pass at ${label}: ${slabs} drawn, ${slabsCulled} culled by the river camera`);
+  // The Charles Bridge statues still lack their native producer.
   assert.equal(r.complete_family, false);
-  return {label, view, passes, boats, ferries, lamps, triangles, level: r.level ?? null, bank: r.bank ?? null, water_drawn: r.water_drawn, decided: r.decided, draws: r.draws, reuses: r.reuses};
+  return {label, view, passes, boats, ferries, lamps, slabs, slabs_culled: slabsCulled, arches, triangles, level: r.level ?? null, bank: r.bank ?? null, water_drawn: r.water_drawn, decided: r.decided, draws: r.draws, reuses: r.reuses};
 }
 // Source post.ts ?ao: on -> medium (2), 1|2|3 as given.
 export const aoLevelOf = (ao) => (ao == null ? 0 : ao === 'on' ? 2 : Number(ao));
@@ -243,10 +252,18 @@ export function selfTest() {
   assert.deepEqual(riverExtent(600, 400), [300, 200]);
   assert.equal(riverOwnerBytes(), 4915200);
   const riverState = {reflections: 'lights', wanted: true, owner_ready: true, renderer_ready: true, renderer: {samples: 4, sink: 320, texture_bytes: riverOwnerBytes()},
-    water_drawn: true, level: 190.12, bank: [190.4, 190.5, 0.3, 1], decided: 'draw', draws: 9, reuses: 0, complete_family: false};
+    water_drawn: true, level: 190.12, bank: [190.4, 190.5, 0.3, 1], decided: 'draw', draws: 9, reuses: 0, complete_family: false,
+    families: {slabs: 'ready: surface.ts l.slab'}};
   const quay = {...s, game: {...s.game, view: 'eye'}, shared_lighting: {...s.shared_lighting, river_mirror: riverState},
-    capture_draw: {...draw, river_mirror_passes: 1, river_mirror_boat_draws: 3, river_mirror_ferry_draws: 0, river_mirror_lamp_draws: 2, river_mirror_triangles: 5400}};
+    capture_draw: {...draw, river_mirror_passes: 1, river_mirror_boat_draws: 3, river_mirror_ferry_draws: 0, river_mirror_lamp_draws: 2, river_mirror_slab_draws: 4, river_mirror_slab_culled: 7, river_mirror_triangles: 5400}};
   assert.equal(riverPicture(quay, 'self-river', {expect: true}).boats, 3);
+  assert.equal(riverPicture(quay, 'self-river-bridge', {expect: true, slabs: true}).slabs, 4);
+  assert.equal(riverPicture({...quay, capture_draw: {...quay.capture_draw, river_mirror_slab_draws: 0}}, 'self-bridge-all-culled', {slabs: true}).slabs_culled, 7);
+  assert.throws(() => riverPicture({...quay, capture_draw: {...quay.capture_draw, river_mirror_slab_draws: 0, river_mirror_slab_culled: 0}}, 'bridge without slabs', {slabs: true}));
+  assert.throws(() => riverPicture({...quay, capture_draw: {...draw, river_mirror_slab_culled: 2}}, 'slabs culled without a pass'));
+  assert.throws(() => riverPicture({...quay, shared_lighting: {...quay.shared_lighting, river_mirror: {...riverState, families: {slabs: 'missing'}}}}, 'slab family missing'));
+  const slabOnly = {...quay, capture_draw: {...draw, river_mirror_passes: 1, river_mirror_slab_draws: 2, river_mirror_triangles: 900}};
+  assert.equal(riverPicture(slabOnly, 'self-river-slabs-only', {slabs: true}).triangles, 900);
   assert.throws(() => riverPicture({...quay, capture_draw: {...quay.capture_draw, river_mirror_reused: 1}}, 'capture reused'));
   assert.throws(() => riverPicture({...quay, game: {...quay.game, view: 'overhead'}}, 'river from above'));
   assert.throws(() => riverPicture({...quay, capture_draw: {...quay.capture_draw, river_mirror_triangles: 0}}, 'draws without triangles'));

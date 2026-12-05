@@ -93,6 +93,50 @@ fn actual_2_2_bridge_source_preserves_default_and_never_seals_partial_world() {
         Err(Error::Missing(Kind::Terrain))
     ));
 }
+/// Source surface.ts admits exactly the deckSlab layers (slab + steel) to
+/// RIVER_MODEL_LAYER. The render role covers the actual bridges::slab output in
+/// both the default and the captured R1 builds, and nothing else.
+#[test]
+fn actual_2_2_bridge_slab_role_is_exactly_the_slab_output() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let tile = crate::streaming::TileId(2, 2);
+    let slabs = |chunks: &[crate::chunks::Chunk]| {
+        let mut triangles = 0;
+        let mut n = 0;
+        for c in chunks.iter().filter(|c| c.role == crate::render_roles::Role::BridgeSlab) {
+            assert!(c.double_sided, "slab material is DoubleSide");
+            assert_eq!(c.material, crate::MaterialFamily::default());
+            assert!(c.visibility == crate::Visibility::default());
+            triangles += c.indices.len() / 3;
+            n += 1;
+        }
+        (triangles, n)
+    };
+    let plain = ready(TileBytes::fetch(&files, &index, tile))
+        .unwrap()
+        .build(index.clone())
+        .unwrap();
+    let baseline = plain.world.bridge_mesh(None).unwrap();
+    assert!(baseline.render_roles.is_empty(), "the producer itself stays unmarked");
+    let (triangles, n) = slabs(&plain.chunks);
+    assert!(n > 0 && triangles > 0);
+    assert_eq!(triangles, baseline.vertices.len() / 3);
+    assert_eq!(triangles, plain.world.structure_triangles);
+    let full = ready(TileBytes::fetch(&files, &index, tile))
+        .unwrap()
+        .build_r1(index, None, None, || false)
+        .unwrap();
+    let (captured, _) = slabs(&full.chunks);
+    assert_eq!(captured, full.world.structure_triangles);
+    assert_eq!(captured, triangles);
+    // Collision keeps its own source faces: complete deck and wall layers.
+    let source = full.physics.as_ref().unwrap().as_ref().unwrap();
+    for kind in [Kind::BridgeDeck, Kind::BridgeWall] {
+        assert_eq!(source.coverage(kind), crate::physics_source::Coverage::Complete);
+    }
+}
 #[test]
 fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
     let files =
