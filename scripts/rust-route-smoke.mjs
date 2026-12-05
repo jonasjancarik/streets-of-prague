@@ -1,3 +1,4 @@
+import{auditRoadPaint,checkRoadPaint,roadPaintStatus,roadPaintCapture}from'./rust-road-paint-check.mjs';
 import{auditZebras,checkZebras,zebraStatus,zebraCapture}from'./rust-zebra-check.mjs';
 import{auditSportsGround,checkSportsGround,sportsStatus,sportsCapture}from'./rust-sports-ground-check.mjs';
 import{auditUtilityCovers,checkUtilityCovers,utilityStatus,utilityCapture}from'./rust-utility-covers-check.mjs';
@@ -101,6 +102,7 @@ const landUseCheck=process.argv.includes('--land-use-check');const landUseSource
 const fencesCheck=process.argv.includes('--mapped-fences-check');const fencesSource=fencesCheck?auditMappedFences(root):null;let fencesReceipt=null;const fencesEvidence=()=>fencesCheck?{source:fencesSource,receipt:fencesReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-mapped-fences-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const staticTramCheck=process.argv.includes('--static-tram-check');assert(!staticTramCheck||option('seed-profile'),'--static-tram-check requires genuine noon --seed-profile');const staticTramSource=staticTramCheck?auditStaticTram(root):null;let staticTramReceipt=null;const staticTramEvidence=()=>staticTramCheck?{source:staticTramSource,receipt:staticTramReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-static-tram-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const standingCheck=process.argv.includes('--standing-trees-check')||landUseCheck;const standingSource=standingCheck?auditStandingTrees(root):null;let standingReceipt=null;const standingObserverSha=standingCheck?createHash('sha256').update(readFileSync(new URL('./rust-standing-trees-check.mjs',import.meta.url))).digest('hex'):null;const standingEvidence=()=>standingCheck?{source:standingSource,observer_sha256:standingObserverSha,receipt:standingReceipt}:undefined;
+const roadPaintCheck=process.argv.includes('--road-paint-check');assert(!roadPaintCheck||option('seed-profile'),'--road-paint-check requires actual Home Foot seed');const roadPaintSource=roadPaintCheck?auditRoadPaint(root):null;let roadPaintReceipt=null;const roadPaintEvidence=()=>roadPaintCheck?{source:roadPaintSource,receipt:roadPaintReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-road-paint-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const zebraCheck=process.argv.includes('--zebra-check');assert(!zebraCheck||option('seed-profile'),'--zebra-check requires genuine Home Foot seed');const zebraSource=zebraCheck?auditZebras(root):null;let zebraReceipt=null;const zebraEvidence=()=>zebraCheck?{source:zebraSource,receipt:zebraReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-zebra-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const sportsGroundCheck=process.argv.includes('--sports-ground-check');assert(!sportsGroundCheck||option('seed-profile'),'--sports-ground-check requires genuine Home Foot seed');const sportsSource=sportsGroundCheck?auditSportsGround(root):null;let sportsReceipt=null;const sportsEvidence=()=>sportsGroundCheck?{source:sportsSource,receipt:sportsReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-sports-ground-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const utilityCoversCheck=process.argv.includes('--utility-covers-check');assert(!utilityCoversCheck||option('seed-profile'),'--utility-covers-check requires genuine noon --seed-profile');const utilitySource=utilityCoversCheck?auditUtilityCovers(root):null;let utilityReceipt=null;const utilityEvidence=()=>utilityCoversCheck?{source:utilitySource,receipt:utilityReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-utility-covers-check.mjs',import.meta.url))).digest('hex')}:undefined;
@@ -202,7 +204,7 @@ function record(label, s = last) {
       on: s.audio_on, context: s.audio_context, foreground: s.audio.foreground_submission},
     preferences: s.audio_preferences, facades: s.facades, stone_material: s.stone_material, wires: s.wires, cockpit:s.cockpit,
     bins: binsCheck||rapierCheck ? s.bins : undefined,
-    road_markings:zebraCheck?s.road_markings:undefined,sports_ground:sportsGroundCheck?s.sports_ground:undefined,land_use_material:sportsGroundCheck?s.land_use_material:undefined,utility_covers:utilityCoversCheck?s.utility_covers:undefined,physics: rapierCheck||utilityCoversCheck?s.physics:undefined, tile_errors:rapierCheck?s.tile_errors:undefined,
+    road_paint:roadPaintCheck?s.road_paint:undefined,road_markings:zebraCheck?s.road_markings:undefined,sports_ground:sportsGroundCheck?s.sports_ground:undefined,land_use_material:sportsGroundCheck?s.land_use_material:undefined,utility_covers:utilityCoversCheck?s.utility_covers:undefined,physics: rapierCheck||utilityCoversCheck?s.physics:undefined, tile_errors:rapierCheck?s.tile_errors:undefined,
     save: s.save, progress: s.progress});
 }
 const actor = s => s.game.driving ? [s.game.car.x, s.game.car.y] : [s.game.walker.x, s.game.walker.y];
@@ -371,7 +373,7 @@ async function start(extra = []) {
   await new Promise((r, j) => reservation.close(e => e ? j(e) : r()));
   const args = ['--stream', '--source-atmosphere', '--scripted', ...(fast?['--mute','--test-render-hz','5']:[]), '--diagnostics', 'basic',
     '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
-    ...((utilityCoversCheck||sportsGroundCheck||zebraCheck)?['--rapier-r1','--rapier-r2']:rapierCheck?['--rapier-r1']:[]),
+    ...((utilityCoversCheck||sportsGroundCheck||zebraCheck||roadPaintCheck)?['--rapier-r1','--rapier-r2']:rapierCheck?['--rapier-r1']:[]),
     '--save-dir', profile, '--test-port', String(port), '--width', viewportWidth, '--height', viewportHeight,
     ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []),
     ...(seedProfile&&children.length===0?['--resume','hand:1']:[]), ...extra];
@@ -790,6 +792,7 @@ try {
   if(standingCheck){if(landUseCheck)await waitLandUse({call,step:steps});standingReceipt=await checkStandingTrees({call,step:steps,shot:async(name,view)=>{const picture=await capture(name,view);if(landUseCheck){landUseCapture(picture,{groundVisible:!['standing-tree-eye','standing-tree-third'].includes(name)});if(name==='standing-tree-eye')landGroundEye=await groundLandEye({call,step:steps,shot:capture,source:landUseSource});}return picture;},mark:record,out,source:standingSource});s=await call({op:'status'});if(landUseCheck)landUseReceipt={source:landUseSource,ground_eye:landGroundEye,material:landUseStatus(s),visual_review_required:true,precision_parity_claim:false,performance_qualified:false};}
   if(fencesCheck){fencesReceipt=await checkMappedFences({call,step:steps,shot:capture,mark:record,out,source:fencesSource});s=await call({op:'status'});}
   if(staticTramCheck){staticTramReceipt=await checkStaticTram({call,step:steps,shot:capture,mark:record,out,source:staticTramSource});s=await call({op:'status'});}
+  if(roadPaintCheck){roadPaintReceipt=await checkRoadPaint({call,step:steps,shot:capture,mark:record,out,source:roadPaintSource});s=await call({op:'status'});}
   if(zebraCheck){zebraReceipt=await checkZebras({call,step:steps,shot:capture,mark:record,out,source:zebraSource});s=await call({op:'status'});}
   if(sportsGroundCheck){sportsReceipt=await checkSportsGround({call,step:steps,shot:capture,mark:record,out,source:sportsSource});s=await call({op:'status'});}
   if(utilityCoversCheck){utilityReceipt=await checkUtilityCovers({call,step:steps,shot:capture,mark:record,out,source:utilitySource});s=await call({op:'status'});}
@@ -813,7 +816,7 @@ try {
     if(pavementCheck)s=await waitForPavement({call,step:steps});
     if(fencesCheck)s=await waitFences({call,step:steps});if(standingCheck)s=await waitStanding({call,step:steps});if(landUseCheck)s=await waitLandUse({call,step:steps});
     if(pavedGroundCheck)s=await waitForPavedGround({call,step:steps});
-    if(zebraCheck)zebraStatus(s);
+    if(zebraCheck)zebraStatus(s);if(roadPaintCheck)roadPaintStatus(s);
     if(sportsGroundCheck)sportsStatus(s);
     if(utilityCoversCheck)utilityStatus(s);
     if(footShadeCheck)s=await waitForFootShade({call,step:steps});
@@ -826,7 +829,7 @@ try {
     assert(s.stone_material.ready && (fast || (s.audio.device && s.audio_context.running)));
     if(staticTramCheck)s=await waitStaticTram({call,step:steps});
     const recovered=await capture('recreated-third');
-    if(zebraCheck)zebraCapture(recovered,{draw:false});
+    if(zebraCheck)zebraCapture(recovered,{draw:false});if(roadPaintCheck)roadPaintCapture(recovered);
     if(sportsGroundCheck)sportsCapture(recovered,{draw:false});
     if(utilityCoversCheck)utilityCapture(recovered);
     if(staticTramCheck)staticTramCapture(recovered,{draw:false});
@@ -894,7 +897,7 @@ try {
     await capture('quick-restored-pedestrian-eye','eye');
     await stop();
     writeFileSync(join(out,'result.json'),JSON.stringify({passed:true,correctness_only:true,
-      performance_qualified:false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),audio_output_checked:!fast,fast_correctness:fast,
+      performance_qualified:false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),road_paint_check:roadPaintEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),audio_output_checked:!fast,fast_correctness:fast,
       scope:'ordinary timed Hatch entry, exact-clock immediate menu/fresh restore, ordinary timed exit and pedestrian Eye',
       binary,binary_sha256:binaryHash,fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed native immediate occupied restore and ordinary timed exit: ${out}`);
@@ -943,7 +946,7 @@ try {
     assert.equal(s.audio_preferences.radio_station_index,station);
     await capture('radio-process-resumed','eye');record('radio-process-resumed-real-pcm',s);
     await stop();
-    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
+    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),road_paint_check:roadPaintEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
       scope:'native real source radio PCM, R/F10, hold/mute, exit/reentry, exact save, menu audio-context recreation and fresh occupied resume',
       binary,binary_sha256:binaryHash,radio:result.receipt,station,trace},null,2));
     console.log(`Passed native real radio controls and saved-station reload: ${out}`);
@@ -1098,7 +1101,7 @@ try {
   if(pavementCheck)s=await waitForPavement({call,step:steps});
   if(fencesCheck)s=await waitFences({call,step:steps});if(standingCheck)s=await waitStanding({call,step:steps});if(landUseCheck)s=await waitLandUse({call,step:steps});
     if(pavedGroundCheck)s=await waitForPavedGround({call,step:steps});
-    if(zebraCheck)zebraStatus(s);
+    if(zebraCheck)zebraStatus(s);if(roadPaintCheck)roadPaintStatus(s);
     if(sportsGroundCheck)sportsStatus(s);
     if(utilityCoversCheck)utilityStatus(s);
   if(footShadeCheck)s=await waitForFootShade({call,step:steps});
@@ -1108,7 +1111,7 @@ try {
   const exited=startScreenCheck?await call({op:'status'}):null;
   await stop();
   if(startScreenCheck)startScreenReceipt=await checkStartScreen({call,start,stop,out,profile,exited,pointerInput:pointerCheck});
-  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
+  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),road_paint_check:roadPaintEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
@@ -1138,7 +1141,7 @@ try {
     }
   }
   for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
-  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
+  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),road_paint_check:roadPaintEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
   if(rapierCheck&&existsSync(join(out,'result.json'))) {
     const result=JSON.parse(readFileSync(join(out,'result.json')));
     result.cleanup=children.map(a=>({run:a.number,exited:a.exited}));

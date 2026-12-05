@@ -10,6 +10,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 pub(crate) mod zebra;
+pub(crate) mod paint;
+pub(crate) mod road;
+pub use road::Stats as RoadStats;
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Stats {
     pub requested: bool,
@@ -148,6 +151,7 @@ impl Finish<'_> {
                 work_limit: WORK - self.stats.work,
                 hold,
                 street: family == MaterialFamily::ZebraPaint,
+                level:None,
                 family,
                 role,
             },

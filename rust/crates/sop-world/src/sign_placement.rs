@@ -52,7 +52,7 @@ fn decimal_digits(s: &str) -> bool {
 fn digits_or_dots(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit() || c == b'.')
 }
-fn ecma_space(c: char) -> bool {
+pub(crate) fn ecma_space(c: char) -> bool {
     matches!(c,'\u{9}'..='\u{d}'|'\u{20}'|'\u{a0}'|'\u{1680}'|'\u{2000}'..='\u{200a}'|'\u{2028}'|'\u{2029}'|'\u{202f}'|'\u{205f}'|'\u{3000}'|'\u{feff}')
 }
 /// Actual signStyle, including its lexical numeric patterns, not validation of

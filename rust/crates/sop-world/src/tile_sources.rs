@@ -14,6 +14,8 @@ use serde::Deserialize;
 pub struct TileSources {
     shelters:std::sync::Arc<crate::stop_shelters::Runtime>,
     known: bool,
+    pub(crate) paint_turns: Option<Vec<crate::sign_placement::raw::JunctionTurns>>,
+    pub(crate) paint_turns_digest: [u8;32],
     manifest_digest: [u8;32],
     hus: Vec<Hus>,
     solid: Vec<LandmarkEntry>,
@@ -48,7 +50,16 @@ struct Hus {
 }
 impl TileSources {
     pub async fn fetch(source: &impl AssetSource) -> Result<Self> {
-        Self::decode(source.read_optional("landmarks.json").await?.as_deref())
+        let mut result=Self::decode(source.read_optional("landmarks.json").await?.as_deref())?;
+        let raw=source.read_optional("traffic-signs.json").await?;
+        result.paint_turns=Some(if let Some(bytes)=raw.as_deref(){
+            // Same bounded Source reader, including String/Number coercion and ordered duplicates.
+            let limits=crate::sign_placement::raw::ReaderLimits::default();
+            ensure!(bytes.len()<=limits.raw_bytes,"road-paint turn transport bound");
+            result.paint_turns_digest=crate::asset_hash::sha256(bytes);
+            crate::sign_placement::raw::decode_source(bytes,limits).map_err(|e|anyhow::anyhow!("road-paint turns: {e:?}"))?.map_or_else(Vec::new,|r|r.into_paint_turns())
+        }else{Vec::new()});
+        Ok(result)
     }
     /// None is a positively absent optional manifest, never an arbitrary error.
     pub fn decode(bytes: Option<&[u8]>) -> Result<Self> {
@@ -56,6 +67,7 @@ impl TileSources {
             return Ok(Self {
                 shelters:Default::default(),
                 known: true,
+                paint_turns: None, paint_turns_digest:[0;32],
                 manifest_digest: [0;32],
                 hus: Vec::new(),
                 solid: Vec::new(),
@@ -170,6 +182,7 @@ impl TileSources {
         let result = Self {
             shelters:Default::default(),
             known: true,
+                paint_turns: None, paint_turns_digest:[0;32],
             manifest_digest: crate::asset_hash::sha256(bytes),
             hus,
             solid,
@@ -211,6 +224,7 @@ impl TileSources {
     pub(crate) fn manifest_digest(&self)->[u8;32]{self.manifest_digest}
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            +self.paint_turns.as_ref().map_or(0,|rows|rows.capacity()*std::mem::size_of::<crate::sign_placement::raw::JunctionTurns>()+rows.iter().map(|r|r.key.capacity()*2+r.rows.capacity()*std::mem::size_of::<crate::sign_placement::raw::Turn>()+r.rows.iter().map(|t|t.text.capacity()*2).sum::<usize>()).sum::<usize>())
             +memorial::source_bytes(!self.hus.is_empty())
             +self.shelters.retained_bytes()
             + self.solid.capacity() * std::mem::size_of::<LandmarkEntry>()
