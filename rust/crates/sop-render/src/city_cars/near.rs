@@ -588,10 +588,13 @@ fn validate_dent_limits(l:&wgpu::Limits)->Result<()> {
     ensure!(l.max_storage_buffers_per_shader_stage>=3 && l.max_storage_buffer_binding_size>=rows && l.max_buffer_size>=rows,"near Hatch Source blow storage limits");Ok(())
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
+    validate_limits_mode(l,crate::road_pose::Mode::Storage)
+}
+pub(crate) fn validate_limits_mode(l:&wgpu::Limits,mode:crate::road_pose::Mode)->Result<()>{
     ensure!(
-        l.max_storage_buffers_per_shader_stage >= 2
+        (mode==crate::road_pose::Mode::UintTexture||l.max_storage_buffers_per_shader_stage >= 2
             && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
-            && l.max_buffer_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
+            && l.max_buffer_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64)
             && l.max_vertex_attributes >= 7
             && l.max_vertex_buffers >= 1
             && l.max_vertex_buffer_array_stride >= 52
@@ -624,9 +627,9 @@ pub struct ReadyNearCityCars {
     scene: Option<Scene>,
     bodies: Vec<Body>,
     mounts: [[f64; 16]; 8],
-    instances: wgpu::Buffer,
-    external:wgpu::Buffer,
-    dents:wgpu::Buffer,
+    instances: crate::road_pose::Bank,
+    external:crate::road_pose::Bank,
+    dents:crate::road_pose::Bank,
     pose_layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
     material: wgpu::BindGroup,
@@ -683,13 +686,14 @@ impl ReadyNearCityCars {
         s.owns(&self.owner)
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.instances.size()+self.external.size()+self.dents.size()
+        self.instances.buffer_bytes()+self.external.buffer_bytes()+self.dents.buffer_bytes()
             + self
                 .bodies
                 .iter()
                 .map(|b| b.vertices.size() + b.indices.size())
                 .sum::<u64>()
     }
+    pub fn pose_texture_bytes(&self)->u64{self.instances.texture_bytes()+self.external.texture_bytes()+self.dents.texture_bytes()}
     pub fn retained_cpu_bytes(&self) -> usize {
         size_of::<Self>() - size_of::<Frame>()
             + self.frame.cpu_bytes()
@@ -915,8 +919,9 @@ impl Renderer {
     ) -> Result<ReadyNearCityCars> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        validate_limits(&self.device.limits())?;
-        validate_dent_limits(&self.device.limits())?;
+        let mode=crate::road_pose::Mode::for_renderer(self);
+        validate_limits_mode(&self.device.limits(),mode)?;
+        if mode==crate::road_pose::Mode::Storage{validate_dent_limits(&self.device.limits())?;}
         ensure!(
             self.city_cars.is_some() && s.bodies().len() == 8,
             "near car original far bank/all classes required"
@@ -965,10 +970,10 @@ impl Renderer {
             .as_ref()
             .context("near car actual registration atlas not prepared")?;
         let (texture, sampler, registration_bytes) = hatch.registration_resources();
-        let legacy_code = shader(None)?;
+        let legacy_code = crate::road_pose::near(shader(None)?,mode)?;
         let source_code = scene
             .as_ref()
-            .map(|s| shader(Some(s.profile)))
+            .map(|s| crate::road_pose::near(shader(Some(s.profile))?,mode))
             .transpose()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -976,7 +981,7 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("near traffic shared source pose storage"),
-                entries: &{let mut entries=pose_layout_entries(MAX_INSTANCES).to_vec();entries.push(wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((MAX_INSTANCES*size_of::<dents::Dents>())as u64)},count:None});entries},
+                entries: &{let mut entries=if mode==crate::road_pose::Mode::Storage{pose_layout_entries(MAX_INSTANCES).to_vec()}else{vec![mode.entry(0,(MAX_INSTANCES*INSTANCE_BYTES)as u64),mode.entry(1,(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64)]};entries.push(mode.entry(2,(MAX_INSTANCES*size_of::<dents::Dents>())as u64));entries},
             });
         let material_layout =
             self.device
@@ -1002,21 +1007,17 @@ impl Renderer {
                     ]),
                 });
         let environment = self.car_environment()?;
-        let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("near traffic retained 1024 poses"),
-            size: (MAX_INSTANCES * INSTANCE_BYTES) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let external=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("near actual four-wheel readback"),size:(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-        let dents=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("near actual Hatch Source blow rows"),size:(MAX_INSTANCES*size_of::<dents::Dents>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+        let instances=crate::road_pose::Bank::new(&self.device,"near actual source poses",(MAX_INSTANCES*INSTANCE_BYTES)as u64,mode)?;
+        let external=crate::road_pose::Bank::new(&self.device,"near actual four-wheel readback",(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64,mode)?;
+        let dents=crate::road_pose::Bank::new(&self.device,"near actual blow rows",(MAX_INSTANCES*size_of::<dents::Dents>())as u64,mode)?;
+
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one near traffic pose binding"),
             layout: &pose_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: instances.as_entire_binding(),
-            },wgpu::BindGroupEntry{binding:1,resource:external.as_entire_binding()},wgpu::BindGroupEntry{binding:2,resource:dents.as_entire_binding()}],
+                resource: instances.binding(),
+            },wgpu::BindGroupEntry{binding:1,resource:external.binding()},wgpu::BindGroupEntry{binding:2,resource:dents.binding()}],
         });
         let view = texture.create_view(&Default::default());
         let [e0, e1, e2] = environment.entries();
@@ -1194,7 +1195,7 @@ impl Renderer {
     /// Shared source atlas is already charged to foreground while it owns it.
     pub fn retained_near_city_car_texture_bytes(&self) -> u64 {
         self.near_city_cars.as_ref().map_or(0, |c| {
-            if self
+            c.pose_texture_bytes()+if self
                 .hatch
                 .as_ref()
                 .is_some_and(|h| h.registration_resources().0 == &c.registration)
@@ -1205,6 +1206,7 @@ impl Renderer {
             }
         })
     }
+    pub fn retained_near_city_car_pose_texture_bytes(&self)->u64{self.near_city_cars.as_ref().map_or(0,|c|c.pose_texture_bytes())}
     pub fn retained_near_city_car_cpu_bytes(&self) -> usize {
         self.near_city_cars
             .as_ref()
@@ -1335,19 +1337,16 @@ impl Renderer {
         }
         self.device_loss.check_owner(&self.lighting_owner)?;
         // Every old/far/new cohort is complete before the first GPU write.
-        if !near.frame.packed.is_empty() {
-            self.queue
-                .write_buffer(&near.instances, 0, bytemuck::cast_slice(&near.frame.packed));
-            self.queue.write_buffer(&near.external,0,bytemuck::cast_slice(&near.frame.external));
-            self.queue.write_buffer(&near.dents,0,bytemuck::cast_slice(&near.frame.dents));
-        }
+        let near_calls=near.instances.write(&self.queue,bytemuck::cast_slice(&near.frame.packed))
+            +near.external.write(&self.queue,bytemuck::cast_slice(&near.frame.external))
+            +near.dents.write(&self.queue,bytemuck::cast_slice(&near.frame.dents));
         if !far.frame.packed.is_empty() {
             self.queue
                 .write_buffer(&far.instances, 0, bytemuck::cast_slice(&far.frame.packed));
         }
-        if let (Some(installed), Some(frame)) = (&mut self.formed_sedan, formed_frame) {
-            installed.ready.publish(&self.queue, frame);
-        }
+        let formed_calls=if let (Some(installed), Some(frame)) = (&mut self.formed_sedan, formed_frame) {
+            installed.ready.publish(&self.queue, frame)
+        }else{0};
         let coupe_upload =
             if let (Some(installed), Some(frame)) = (&mut self.formed_coupe, coupe_frame) {
                 installed.ready.publish(&self.queue, &frame)
@@ -1359,10 +1358,10 @@ impl Renderer {
             u.0 += (near.frame.packed.len() * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>())
                 + far.frame.packed.len() * super::INSTANCE_BYTES) as u64;
             u.1 +=
-                3*u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
+                near_calls + u64::from(!far.frame.packed.is_empty());
             if formed_frame.is_some() {
                 u.0 += (near.frame.formed.len() * crate::formed_sedan::POSE_BYTES) as u64 + 16;
-                u.1 += 1 + u64::from(!near.frame.formed.is_empty());
+                u.1 += formed_calls;
             }
             u.0 += coupe_upload;
             u.1 += u64::from(coupe_upload > 0);

@@ -11,7 +11,8 @@ pub enum Profile {
     /// Optional posed lamp maps use6144 only when the adapter supports it.
     PortableSource,
     /// Explicit authentic road banks: same Source materials with their actual
-    /// fixed read-only pose/external/dent storage, on capable adapters only.
+    /// fixed read-only pose/external/dent storage, or the lossless Uint texture
+    /// transport after actual adapter validation when storage is unavailable.
     PortableSourceRoad,
 }
 
@@ -54,6 +55,10 @@ mod tests {
         assert!(!road.check_limits(&unavailable));
         let gl2=wgpu::Limits{max_texture_dimension_2d:c.available_limits.max_texture_dimension_2d,..wgpu::Limits::downlevel_webgl2_defaults()};
         assert!(!road.check_limits(&gl2));assert!(plain.check_limits(&gl2));
+        c.available_limits=gl2;c.backend=wgpu::Backend::Gl;
+        let fallback=c.device_descriptor().required_limits;
+        assert_eq!(fallback.max_storage_buffers_per_shader_stage,0);assert_eq!(fallback.max_storage_buffer_binding_size,0);
+        assert_eq!(fallback.max_sampled_textures_per_shader_stage,16);assert!(fallback.check_limits(&c.available_limits));assert!(c.enabled_features().is_empty());
     }
 }
 #[derive(Debug)]
@@ -82,7 +87,7 @@ impl Capabilities {
                 Profile::PortableSource | Profile::PortableSourceRoad => {
                     let mut limits=wgpu::Limits::downlevel_webgl2_defaults();
                     limits.max_texture_dimension_2d=if self.available_limits.max_texture_dimension_2d>=6144 {6144}else{self.available_limits.max_texture_dimension_2d.clamp(crate::sky_textures::BANK_WIDTH,4096)};
-                    if self.profile==Profile::PortableSourceRoad{
+                    if self.profile==Profile::PortableSourceRoad&&crate::road_pose::Mode::storage_available(&self.available_limits){
                         limits.max_storage_buffers_per_shader_stage=3;
                         limits.max_storage_buffer_binding_size=(crate::bus_service::MAX_INSTANCES*crate::bus_service::POSE_BYTES)as u64;
                     }
