@@ -23,6 +23,7 @@ struct Recipe {
     time: f64,
 }
 pub(crate) struct Candidate {
+    view: View,
     origin: ViewOrigin,
     map: Weak<MapIndex>,
     epoch: u32,
@@ -43,6 +44,7 @@ pub(crate) struct Context {
     pub detail: bool,
 }
 pub(crate) struct State {
+    view: Option<View>,
     origin: ViewOrigin,
     map: Weak<MapIndex>,
     epoch: Option<u32>,
@@ -67,6 +69,7 @@ impl State {
             .reserve_temporary_cpu(bytes)
             .context("Source default mist current/candidate CPU credit")?;
         Ok(Self {
+            view: None,
             origin: ViewOrigin::default(),
             map: Weak::new(),
             epoch: None,
@@ -82,6 +85,7 @@ impl State {
     }
     pub fn clear(&mut self) {
         self.origin = ViewOrigin::default();
+        self.view = None;
         self.map = Weak::new();
         self.epoch = None;
         self.recipe = None;
@@ -165,6 +169,7 @@ impl State {
             None
         };
         Ok(Candidate {
+            view,
             origin,
             map: Arc::downgrade(map),
             epoch,
@@ -176,12 +181,19 @@ impl State {
     }
     pub fn publish(&mut self, c: Candidate) {
         self.origin = c.origin;
+        self.view = Some(c.view);
         self.map = c.map;
         self.epoch = Some(c.epoch);
         self.recipe = c.recipe;
         self.wanted = c.wanted;
         self.detail = c.detail;
         self.pending = c.pending;
+    }
+    pub fn view(&self, map: &Arc<MapIndex>, epoch: u64) -> Option<View> {
+        if self.epoch != u32::try_from(epoch).ok() || !self.map.ptr_eq(&Arc::downgrade(map)) {
+            return None;
+        }
+        self.view
     }
     pub fn picture(&self, map: &Arc<MapIndex>, epoch: u64) -> Option<([f64; 3], f64)> {
         if self.epoch != u32::try_from(epoch).ok() || !self.map.ptr_eq(&Arc::downgrade(map)) {

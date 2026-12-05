@@ -40,6 +40,8 @@ pub struct WebGame {
     umbrellas:Option<crate::umbrella_picture::State>,umbrella_renderer_cpu:Option<sop_world::streaming::TemporaryCpu>,
     spray:Option<crate::spray::State>,spray_renderer_cpu:Option<sop_world::streaming::TemporaryCpu>,
     mist:Option<crate::mist::State>,
+    volume:Option<crate::mist_volume::State>,
+    mist_mode:sop_render::local_mist::Mode,volume_renderer_cpu:Option<sop_world::streaming::TemporaryCpu>,
     detailed:Option<crate::detailed::State>,
     van:Option<crate::van::Assets>,
     traffic_assets:Option<crate::traffic::assets::Assets>,
@@ -97,7 +99,7 @@ impl WebGame {
         season: f64,
     ) -> Result<WebGame, JsValue> {
         let session = crate::session::Session::new(day, seconds, season).map_err(js_error)?;
-        Self::prepare(canvas, data, assets, backend, session, Profile::Base,None)
+        Self::prepare(canvas, data, assets, backend, session, Profile::Base,ColdEffects::default())
             .await
             .map_err(js_error)
     }
@@ -105,53 +107,53 @@ impl WebGame {
     /// Opt-in real Source geometry streamed through the shared tile cache.
     pub async fn create_source(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue> {
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Source,None).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Source,ColdEffects::default()).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
-    pub async fn create_source_materials(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
+    pub async fn create_source_materials(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Materials,ao).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Materials,ColdEffects::new(ao,mist)).await.map_err(js_error)
     }
     pub fn install_meshopt_decoder(decoder:js_sys::Function)->Result<(),JsValue>{
         sop_world::models::meshopt_browser::install(decoder).map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
-    pub async fn create_source_detailed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
+    pub async fn create_source_detailed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Detailed,ao).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Detailed,ColdEffects::new(ao,mist)).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Explicit opt-in Source profile flags; existing B1 constructors stay compatible")]
-    pub async fn create_source_rapier(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,materials:bool,detailed:bool,ao:Option<String>)->Result<WebGame,JsValue>{
+    pub async fn create_source_rapier(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,materials:bool,detailed:bool,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{
         ensure_browser_profile(materials,detailed).map_err(js_error)?;
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Rapier{materials,detailed},ao).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Rapier{materials,detailed},ColdEffects::new(ao,mist)).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
-    pub async fn create_source_van(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
+    pub async fn create_source_van(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Van,ao).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Van,ColdEffects::new(ao,mist)).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
-    pub async fn create_source_ordinary(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
+    pub async fn create_source_ordinary(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Ordinary,ao).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Ordinary,ColdEffects::new(ao,mist)).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Explicit selected formed family; existing browser constructors stay compatible")]
-    pub async fn create_source_formed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,class:String,ao:Option<String>)->Result<WebGame,JsValue>{
+    pub async fn create_source_formed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,class:String,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{
         let request=match class.as_str(){"sedan"=>crate::van::Request::Sedan,"coupe"=>crate::van::Request::Coupe,_=>return Err(js_error("actual selected formed class required"))};
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Formed(request),ao).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Formed(request),ColdEffects::new(ao,mist)).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Explicit selected Source bus family; existing browser constructors stay compatible")]
-    pub async fn create_source_bus(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,class:String,ao:Option<String>)->Result<WebGame,JsValue>{
+    pub async fn create_source_bus(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,class:String,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{
         let request=match class.as_str(){"bus"=>crate::van::Request::Bus,"minibus"=>crate::van::Request::Minibus,_=>return Err(js_error("actual selected bus class required"))};
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Bus(request),ao).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Bus(request),ColdEffects::new(ao,mist)).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
-    pub async fn create_source_traffic(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
+    pub async fn create_source_traffic(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Traffic,ao).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Traffic,ColdEffects::new(ao,mist)).await.map_err(js_error)
     }
     /// Called only by the existing drained graphics hold. Preference publication
     /// follows successful same-device post+target publication, never preparation.
@@ -700,7 +702,8 @@ impl WebGame {
             let _cold=if deferred==0{source.begin_material_gpu(bytes,shadow)}else{source.begin_material_gpu_deferred(bytes,deferred,shadow)}.map_err(js_error)?;
             let _weather_cold=source.precipitation_preparation_credit().map_err(js_error)?;
             let _ao_noise=if self.ambient_prepared{Some(source.ambient_noise_credit().map_err(js_error)?)}else{None};
-            next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera,self.ambient_prepared).await.map_err(js_error)?;
+            let _volume_cold=if self.mist_mode==sop_render::local_mist::Mode::Volume{Some(source.cache.reserve_temporary_cpu(sop_render::local_mist::PORTABLE_PREPARATION_CPU_BYTES).ok_or_else(||js_error("Source volume recovery CPU credit"))?)}else{None};
+            next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera,self.ambient_prepared,self.mist_mode==sop_render::local_mist::Mode::Volume).await.map_err(js_error)?;
             drop(_ao_noise);
             drop(_weather_cold);
             source.material_ready(bytes).map_err(js_error)?;
@@ -728,6 +731,11 @@ impl WebGame {
             let sky=input.sky(camera).map_err(js_error)?;
             let epoch=source.physics.as_ref().and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch);
             spray.project(&source.index,epoch,&next.renderer,camera,[next.config.width,next.config.height],&sky).map_err(js_error)?;
+        }
+        if let Some(volume)=self.volume.as_mut(){
+            let source=self.source.as_ref().ok_or_else(||js_error("volume recovery Source owner"))?;
+            let epoch=source.physics.as_ref().and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch);
+            volume.reupload(&source.index,epoch,&next.renderer).map_err(js_error)?;
         }
         // The retained minimap picture is redrawn into the new renderer's
         // masks on the next frame; only the capability is re-read here.
@@ -792,6 +800,7 @@ impl WebGame {
         if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}
         if let Some(spray)=self.spray.as_mut(){spray.clear();}
         if let Some(mist)=self.mist.as_mut(){mist.clear();}
+        if let Some(volume)=self.volume.as_mut(){volume.clear();}
         if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();gpu.renderer.clear_spray();}
         session.base_car=physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         self.session=session;self.game=game;self.detailed=detailed;self.post_picture.clear();
@@ -855,6 +864,10 @@ impl WebGame {
         self.import_source(&raw)
     }
 }
+
+#[derive(Default)]
+struct ColdEffects{ao:Option<String>,mist:sop_render::local_mist::Mode}
+impl ColdEffects{fn new(ao:Option<String>,mist:Option<String>)->Self{Self{ao,mist:if mist.as_deref()==Some("volume"){sop_render::local_mist::Mode::Volume}else{sop_render::local_mist::Mode::Sheets}}}}
 
 fn slot_key(slot: &str) -> Result<()> {
     ensure!(
@@ -925,11 +938,14 @@ impl WebGame {
         backend: String,
         session: crate::session::Session,
         profile:Profile,
-        ao_query:Option<String>,
+        effects:ColdEffects,
     ) -> Result<Self> {
+        let mist_mode=effects.mist;
         let streamed=profile!=Profile::Base;
         let materials=matches!(profile,Profile::Materials|Profile::Detailed|Profile::Rapier{materials:true,..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_)|Profile::Traffic);
-        let post_request=if materials{crate::post::Request::from_source(&WebStorage(storage().ok()),ao_query.as_deref())}else{Default::default()};
+        ensure!(materials||mist_mode==sop_render::local_mist::Mode::Sheets,"Mist volumes require the Source weather material owner");
+        let post_request=if materials{crate::post::Request::from_source(&WebStorage(storage().ok()),effects.ao.as_deref())}else{Default::default()};
+        drop(effects);
         let physics=matches!(profile,Profile::Rapier{..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_)|Profile::Traffic);
         let foreground=if matches!(profile,Profile::Detailed|Profile::Rapier{detailed:true,..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_)|Profile::Traffic){sop_app::mvp::ForegroundRequest::Detailed{character:0}}else{sop_app::mvp::ForegroundRequest::PortableCanonical};
         let assets=FetchAssets(assets);
@@ -945,6 +961,10 @@ impl WebGame {
             if materials{let bytes=usize::try_from(sop_render::precipitation::GPU_BUFFER_BYTES+sop_render::precipitation::GPU_TEXTURE_BYTES)?;state.charge_presentation_gpu(bytes,bytes,"Source rain snow buffers cover and Queue")?;}
             if materials{state.charge_presentation_gpu(usize::try_from(sop_render::source_post::GLOW_GPU_BYTES)?,usize::try_from(sop_render::source_post::GLOW_QUEUE_BYTES)?,"Source glow uniform and rendered-frame Queue")?;}
             if materials&&post_request.level>0{state.charge_presentation_gpu(usize::try_from(sop_render::source_post::AMBIENT_GPU_BYTES)?,usize::try_from(sop_render::source_post::AMBIENT_QUEUE_BYTES)?,"Source AO uniform/noise/frame Queue")?;}
+        }
+        if mist_mode==sop_render::local_mist::Mode::Volume{
+            source.as_mut().context("volume Source Cache")?.enable_weather_volume()?;
+            source.as_mut().context("volume Source Cache")?.charge_presentation_gpu(usize::try_from(sop_render::local_mist::GPU_RETAINED_BYTES)?,usize::try_from(sop_render::local_mist::GPU_ALLOWANCE_BYTES-sop_render::local_mist::GPU_RETAINED_BYTES)?,"Source complete local mist current/candidate/cold Queue")?;
         }
         let car_areas=if materials&&mvp.detailed_avatar.is_some()&&profile!=Profile::Traffic{let state=source.as_ref().context("foreground car areas Source owner")?;Some(crate::car_environment::Owner::prepare(&state.cache,&state.index,state.asset_base()).await?)}else{None};
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Traffic=>Some(crate::van::Request::Traffic),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
@@ -974,6 +994,7 @@ impl WebGame {
         let mut gpu = crate::gpu::BrowserGpu::prepare_world(canvas.clone(), &mvp, &backend,streamed,materials,detailed.as_ref(),van.as_ref()).await?;
         if streamed{crate::minimap::check_renderer(&gpu.renderer)?;}
         drop(actor_cold);
+        let mut volume_renderer_cpu=None;
         if materials {
             let state=source.as_mut().context("Source material scope")?;
             state.load_materials(&assets,mvp.tunnel_finishes.as_ref().context("Source tunnel inputs")?).await?;
@@ -986,7 +1007,11 @@ impl WebGame {
             let input=Self::source_input(&session,&query);
             let _weather_cold=state.precipitation_preparation_credit()?;
             let _ao_noise=if post_request.level>0{Some(state.ambient_noise_credit()?)}else{None};
-            gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera,post_request.level>0).await?;
+            if mist_mode==sop_render::local_mist::Mode::Volume{
+                volume_renderer_cpu=Some(state.cache.reserve_temporary_cpu(sop_render::local_mist::RETAINED_CPU_BYTES+sop_render::local_mist::PORTABLE_PREPARATION_CPU_BYTES).context("Source volume renderer cold CPU credit")?);
+            }
+            gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera,post_request.level>0,mist_mode==sop_render::local_mist::Mode::Volume).await?;
+            if let Some(loan)=volume_renderer_cpu.as_mut(){loan.shrink_to(sop_render::local_mist::RETAINED_CPU_BYTES)?;}
             drop(_ao_noise);
             drop(_weather_cold);
             state.material_ready(bytes)?;
@@ -1025,6 +1050,7 @@ impl WebGame {
             memory.shrink_to(sop_render::spray::RETAINED_CPU_BYTES)?;
             spray=Some(current);spray_renderer_cpu=Some(memory);
         }
+        let volume=if mist_mode==sop_render::local_mist::Mode::Volume{Some(crate::mist_volume::State::new(&source.as_ref().context("volume actual Cache")?.cache)?)}else{None};
         let mist=if materials{Some(crate::mist::State::new(&source.as_ref().context("Source mist actual Cache")?.cache)?)}else{None};
         let minimap_capable = gpu.renderer.minimap_status().is_some();
         Ok(Self {
@@ -1035,7 +1061,7 @@ impl WebGame {
             previous_loss_callback: false,
             mvp,
             source,
-            materials,post_asked:None,post_request,ambient_prepared:materials&&post_request.level>0,blur_asked_off:false,blur_full:false,post_picture:Default::default(),car_areas,umbrellas,umbrella_renderer_cpu,spray,spray_renderer_cpu,mist,detailed,van,traffic_assets,material_draws:None,
+            materials,post_asked:None,post_request,ambient_prepared:materials&&post_request.level>0,blur_asked_off:false,blur_full:false,post_picture:Default::default(),car_areas,umbrellas,umbrella_renderer_cpu,spray,spray_renderer_cpu,mist,volume,mist_mode,volume_renderer_cpu,detailed,van,traffic_assets,material_draws:None,
             game,
             avatar,
             car,
@@ -1181,6 +1207,7 @@ impl WebGame {
             if let Some(id)=source.coverage.at(p) && source.cache.playable(id) {
                 self.mvp.world=source.cache.resident(id).and_then(|r|r.payload.as_ref()).context("Source home payload")?.world.clone();
             }
+            source.weather_volume_interest(self.volume.as_ref().and_then(|v|v.interest));
             let conditions=self.session.progress.weather.conditions();source.weather_interest(self.materials&&self.game.view!=View::Overhead&&(conditions.rain>0.01||conditions.snow>0.01));
             source.plan(&self.game,self.last_camera.map(|c|[c.eye[0],-c.eye[2]]),&mut gpu.renderer)?;
             source.upload(&mut gpu.renderer)?;
@@ -1344,9 +1371,9 @@ impl WebGame {
         let post=self.post_settings();
         let weather_detail=self.settings.as_ref().is_none_or(crate::settings::Settings::weather_detail);
         let input=Self::source_input(&self.session,&self.game);
-        let (ground,mut owner,mut weather,mut city)=if let Some(source)=self.source.as_mut(){
-            (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut())
-        }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None)};
+        let (ground,mut owner,mut weather,mut city,volume_sources)=if let Some(source)=self.source.as_mut(){
+            (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut(),source.weather_grounds.as_ref())
+        }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None,None)};
         if let Some(owner)=owner.as_deref_mut(){
             if let Some(city)=city.as_deref_mut()&&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
             owner.player.advance_presentation(&mut self.game,presentation_dt).map_err(|e|anyhow::anyhow!("same controlled cycle visual clock: {e:?}"))?;
@@ -1573,7 +1600,14 @@ impl WebGame {
             spray.project(&self.mvp.world.index,epoch,&gpu.renderer,camera,[gpu.config.width,gpu.config.height],sky)?;
         }
         if let Some(candidate)=mist_candidate{self.mist.as_mut().expect("actual mist candidate owner").publish(candidate);}
-        let mist_origin=self.mist.as_ref().and_then(|m|m.picture(&self.mvp.world.index,owner.as_deref().map_or(0,|o|o.epoch)));
+        let epoch=owner.as_deref().map_or(0,|o|o.epoch);
+        let mist_origin=self.mist.as_ref().and_then(|m|m.picture(&self.mvp.world.index,epoch));
+        let volume_bank=if let Some(volume)=self.volume.as_mut(){
+            let crate::source::View::Source(s)=&ground else{anyhow::bail!("volume actual Source providers absent");};
+            let sources=crate::mist_volume::Sources{cache:s.cache,index:s.index,coverage:s.coverage,inputs:s.sources,traffic:s.grounds,weather:volume_sources};
+            let view=self.mist.as_ref().and_then(|m|m.view(&self.mvp.world.index,epoch)).context("volume accepted Source view")?;
+            volume.prepare(sources,epoch,view,weather.as_deref().context("volume existing visual phase")?.time,weather_detail&&input.weather.mist>0.01,&gpu.renderer)?
+        }else{None};
         self.last_camera=Some(camera);
         if let Some(city)=city{
             self.audio.doors(door_events,&self.game,camera)?;
@@ -1599,7 +1633,7 @@ impl WebGame {
                     let height=if input.street{100.}else{camera.eye[1]-camera.target[1]};
                     let radius=height*(camera.fov.to_radians()/2.).tan()*1f64.hypot(gpu.config.width as f64/gpu.config.height as f64)+15.;
                     if support.is_none(){weather.pending=true;}
-                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,mist_origin,self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?)?);
+                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,mist_origin,(epoch,volume_bank),self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?)?);
                 }else{gpu.renderer.draw_frame(&view,gpu.depth.as_ref().context("legacy depth")?,camera,gpu.config.width,gpu.config.height,None);}
                 gpu.renderer.queue.present(output);
                 self.frames += 1;
@@ -1626,6 +1660,8 @@ impl WebGame {
             "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
         status["mist"]=self.mist.as_ref().map(|m|m.status(&self.mvp.world.index,self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch),self.material_draws.as_ref().map_or(0,|d|d.mist_sheets))).into();
+        status["mist_mode"]=self.mist_mode.to_string().into();
+        status["mist_volume"]=self.volume.as_ref().zip(self.source.as_ref()).zip(self.gpu.as_ref()).map(|((v,s),gpu)|v.status(crate::mist_volume::Sources{cache:&s.cache,index:&s.index,coverage:&s.coverage,inputs:&s.sources,traffic:s.grounds.as_ref(),weather:s.weather_grounds.as_ref()},&gpu.renderer)).into();
         status["spray"]=serde_json::json!({"requested":self.spray.is_some(),"picture":self.spray.as_ref().map(crate::spray::State::status),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.spray_status())});
         status["umbrellas"]=serde_json::json!({"requested":self.umbrellas.is_some(),"pending":self.umbrellas.is_some()&&self.game.view!=View::Overhead&&self.session.progress.weather.conditions().rain>0.2&&self.source.as_ref().is_none_or(|s|!s.weather.coverage_ready||s.weather.pending||s.weather.cover[3]<=0.),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.umbrella_status()),"picture":self.umbrellas.as_ref().zip(self.source.as_ref()).and_then(|(u,s)|s.traffic.as_ref().and_then(|c|u32::try_from(c.epoch).ok().map(|epoch|u.status(epoch,&s.index,self.last_camera.map(|c|c.eye)))))});
         status["car_environment"]=serde_json::json!({"renderer":self.gpu.as_ref().and_then(|g|g.renderer.car_environment_status()),"foreground":self.car_areas.as_ref().map(crate::car_environment::Owner::status),"traffic":self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.pictures.as_ref()).map(|p|p.areas.status())});
@@ -1667,6 +1703,8 @@ impl WebGame {
             ("spray",self.spray.as_ref().map_or(0,crate::spray::State::bytes)),
             ("spray_renderer",self.spray_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
             ("mist",self.mist.as_ref().map_or(0,crate::mist::State::bytes)),
+            ("mist_volume_picture",self.volume.as_ref().map_or(0,crate::mist_volume::State::bytes)),
+            ("mist_volume_renderer",self.volume_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
             ("foreground_car_areas",self.car_areas.as_ref().map_or(0,crate::car_environment::Owner::bytes)),
             ("minimap_header", header),
             ("minimap_picture", picture),

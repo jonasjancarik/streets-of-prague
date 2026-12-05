@@ -1,5 +1,6 @@
 //! Bounded Stage 2 CPU world: immutable terrain, source polygons and a 0.5m collision raster.
 pub mod roof_projection;
+pub mod weather_projection;
 use crate::{HeightGrid, MapIndex, Mesh, TileMetadata};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -1371,18 +1372,8 @@ impl World {
             .as_ref()
             .map_or(0., |k| k.drop_at(x, y).unwrap_or(f64::NAN))
     }
-    fn base_ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
-        if self.perimeter {
-            return self.raw_ground_on(x, y, side);
-        }
-        self.grades.sample(
-            &self.tiles[0].metadata.magistrala,
-            || self.raw_ground_on(x, y, side),
-            [x, y],
-            0,
-            side,
-            self.index.reference(),
-        )
+    fn base_ground_on(&self,x:f64,y:f64,side:Option<u8>)->f64{
+        weather_projection::base(self.perimeter,&self.grades,||&self.tiles[0].metadata.magistrala,||self.raw_ground_on(x,y,side),[x,y],side,self.index.reference())
     }
     /// Source tiles.ts tinRelief's `sample`: tinSampler over this tile's TIN,
     /// heightSampler's clamped lattice (labels, terraces, step lines) off it,
@@ -1417,34 +1408,8 @@ impl World {
     pub fn relief_has_tin(&self) -> bool {
         self.tin.is_some()
     }
-    fn raw_ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
-        if let Some(tin) = &self.tin
-            && let Some(h) = tin.sample(x, y, side, self.index.reference())
-        {
-            return h;
-        }
-        self.tiles
-            .iter()
-            .enumerate()
-            .find_map(|(i, t)| {
-                let b = t.metadata.r#box;
-                (x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3]).then(|| {
-                    self.terrain_samplers.get(i).map_or_else(
-                        || t.grid.sample(x - b[0], y - b[1]),
-                        |s| {
-                            s.sample(
-                                &t.grid,
-                                t.metadata.terraces.as_deref().unwrap_or_default(),
-                                [b[0], b[1]],
-                                x,
-                                y,
-                                side,
-                            )
-                        },
-                    )
-                })
-            })
-            .unwrap_or(0.)
+    fn raw_ground_on(&self,x:f64,y:f64,side:Option<u8>)->f64{
+        weather_projection::raw(self.tin.as_ref(),self.index.reference(),&self.terrain_samplers,self.tiles.iter().map(|t|weather_projection::TileView{bounds:t.metadata.r#box,grid:&t.grid,terraces:t.metadata.terraces.as_deref().unwrap_or_default()}),[x,y],side)
     }
     fn add_steps(
         &mut self,
