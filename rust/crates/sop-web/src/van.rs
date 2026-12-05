@@ -44,8 +44,8 @@ impl Request {
             Self::None=>false,
             Self::Van=>p.class==FourWheelClass::Van&&p.variant.is_none(),
             Self::Ordinary=>matches!(p.class,FourWheelClass::Hatch|FourWheelClass::Van|FourWheelClass::Suv|FourWheelClass::Estate|FourWheelClass::Pickup|FourWheelClass::Taxi),
-            Self::Sedan=>p.class==FourWheelClass::Sedan,
-            Self::Coupe=>p.class==FourWheelClass::Coupe,
+            Self::Sedan=>p.class==FourWheelClass::Sedan&&p.variant.is_some(),
+            Self::Coupe=>p.class==FourWheelClass::Coupe&&p.variant.is_some(),
         }
     }
 }

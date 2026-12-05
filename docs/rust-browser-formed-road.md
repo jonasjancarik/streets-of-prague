@@ -6,7 +6,8 @@ It uses the shared Source save/profile codec, linear player/return owner,
 canonical class cabin, wheels, doors, dents and sole Rapier controller. B1,
 plain Source, BASE Van and ordinary profiles remain selectable. Other road
 classes, all traffic/jobs/audio/mobile and complete browser parity remain required.
-Unsupported box/armour options still refuse before mutation; no model substitution
+Only real named Source profiles are admitted here; null-constructor RNG support
+remains required. Unsupported box/armour options still refuse before mutation; no model substitution
 or implicit downgrade is allowed.
 
 World already owns both complete formation decoders. Portable preparation adds
