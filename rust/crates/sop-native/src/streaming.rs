@@ -44,7 +44,10 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+/// Ground relief/sky-view atlas slots: the 49 resident pages, the one R1
+/// replacement page that coexists with its old page, and one spare.
+pub(crate) const GROUND_RELIEF_CAPACITY:u32=51;
+const CPU_ADMISSION_BYTES:usize=sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -66,6 +69,9 @@ pub struct StreamView {
 enum SupportRegion { Rider([[f64;2];2]), SourceCrowd([[f64;2];2]) }
 impl SupportRegion { fn bounds(self)->[[f64;2];2]{match self{Self::Rider(b)|Self::SourceCrowd(b)=>b}} }
 pub struct Streaming {
+    pub(crate) shadow_gpu:sop_world::streaming::TemporaryGpu,
+    /// A failed submission may still own Queue resources. Held until device retirement.
+    pub(crate) shadow_failed_gpu:Option<sop_world::streaming::TemporaryGpu>,
     pub(crate) spray:Option<crate::native_spray::State>,
     pub(crate) umbrellas:Option<crate::native_umbrellas::State>,
     local_mist:std::cell::RefCell<local_mist::State>,
@@ -98,6 +104,8 @@ pub struct Streaming {
     country_places:crate::native_country_places::State,
     built_up:crate::native_built_up::State,
     shell_request:sop_world::building_shell::Request,
+    /// Source ground relief/sky view, requested with the seed's profile.
+    pub(crate) ground_relief_request:sop_world::ground_relief::Request,
     standing_request:sop_world::standing_trees::Request,
     land_use_request:sop_world::land_use::Request,
     mapped_fences_request:sop_world::mapped_fences::Request,
@@ -476,7 +484,11 @@ impl Streaming {
     )->Result<Self> {
         quality.validate()?;
         anyhow::ensure!(!r2||physics,"R2 Scene reservation requires physics");
-        let shell_request=if seed.shell_requested{sop_world::building_shell::Request::Requested}else{Default::default()};let standing_request=seed.world.standing_request;let land_use_request=seed.world.land_use_request;let mapped_fences_request=seed.world.mapped_fences_request;let static_tram_request=seed.world.static_tram_request;
+        let shell_request=if seed.shell_requested{sop_world::building_shell::Request::Requested}else{Default::default()};
+        // Requested exactly when the seed was (Ok(None) is the unrequested receipt).
+        let ground_relief_request=if matches!(seed.ground_relief,Ok(None)){Default::default()}else{sop_world::ground_relief::Request::Requested};
+        let relief_gpu=if ground_relief_request==sop_world::ground_relief::Request::Requested{usize::try_from(sop_render::ground_relief::gpu_bytes(GROUND_RELIEF_CAPACITY,seed.world.index.tile)?)?}else{0};
+        let standing_request=seed.world.standing_request;let land_use_request=seed.world.land_use_request;let mapped_fences_request=seed.world.mapped_fences_request;let static_tram_request=seed.world.static_tram_request;
         let index = seed.world.index.clone();
         let sources = seed.source_context.clone();
         let bin_catalogue = seed.bin_catalogue().cloned();
@@ -491,8 +503,9 @@ impl Streaming {
             cpu_bytes: cpu_budget(r2),
             // Prepaid independent post actor buffers; tile GPU budget remains
             // a tile cache envelope, not an all-renderer memory guarantee.
-            gpu_bytes: (512usize * 1024 * 1024).checked_sub(sop_render::mapped_water::QUALITY_GPU_ALLOWANCE_BYTES as usize + sop_render::charles_stone::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_statues::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize + sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize + sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize + sop_render::spray::GPU_ALLOWANCE_BYTES as usize + sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize + sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize + usize::try_from(quality.gpu_allowance_bytes()).context("Source shadow GPU invoice")? + sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize + sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize).context("Source shadow/current world GPU envelope")?,
+            gpu_bytes: (512usize * 1024 * 1024).checked_sub(sop_render::mapped_water::QUALITY_GPU_ALLOWANCE_BYTES as usize + sop_render::charles_stone::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_statues::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize + sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize + sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize + sop_render::spray::GPU_ALLOWANCE_BYTES as usize + sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize + sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize + sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize + sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize + relief_gpu).context("Source shadow/current world GPU envelope")?,
         })?;
+        let shadow_gpu=cache.reserve_temporary_gpu(usize::try_from(quality.gpu_allowance_bytes()).context("Source shadow GPU invoice")?).context("Source current shadow GPU reservation")?;
         let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
         let map_scope=if physics {
             Some(crate::native_physics_main::MapScope::prepare_for_mode(index.clone(),coverage.clone(),sources.clone(),
@@ -534,7 +547,7 @@ impl Streaming {
             constructor_required:true,
             constructor_replacement:None,
             shelter_effects,
-            shell_request,standing_request,land_use_request,mapped_fences_request,static_tram_request,
+            shell_request,ground_relief_request,standing_request,land_use_request,mapped_fences_request,static_tram_request,
             cache,
             coverage,
             navigation,
@@ -590,6 +603,7 @@ impl Streaming {
             cpu_admission_attempts:0,
             cpu_admission_recent:[None;8],
             _cpu_admission_charge:cpu_admission_charge,
+            shadow_gpu,shadow_failed_gpu:None,
             map_scope,
         })
     }
@@ -896,7 +910,7 @@ impl Streaming {
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
             let source_worker=capture||self.source.inner.needs_country_worker(ticket.tile);
-            let shell_request=self.shell_request;let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;
+            let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
             let map_scope=self.map_scope.clone();
@@ -911,8 +925,10 @@ impl Streaming {
                 let result=async {
                     let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?)}else{None};
                     let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
-                    bytes=bytes.with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request);
+                    bytes=bytes.with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
                     if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else if source_worker{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}else{bytes.fetch_shell(&*source,&index,shell_request).await;}
+                    // After the shell: its neighbour shapes are reused for the sky view.
+                    if let Some(scope)=&country{bytes.fetch_ground_relief(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index).await;}else if source_worker{bytes.fetch_ground_relief(&crate::native_physics_io::Capped(&source),&index).await;}else{bytes.fetch_ground_relief(&*source,&index).await;}
                     if let Some(cache)=facades {if let Some(scope)=&country{bytes.fetch_facades(&*cache,&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}).await;}else{bytes.fetch_facades(&*cache,&*source).await;}}
                     drop(country);if source_worker{bytes=bytes.with_worker_budget(worker_budget);}
                     let trace=source.trace.clone();
@@ -973,20 +989,27 @@ impl Streaming {
             let tram=tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready());renderer.expect_tile_static_tram(ticket,tram)?;
             renderer.expect_tile_landmarks(ticket,&tile.world)?;
             let smoke=tile.chimney_smoke.as_ref().filter(|_|renderer.chimney_smoke_ready());renderer.expect_tile_chimney_smoke(ticket,smoke)?;
+            // The Source relief/sky view is one more part of the same page.
+            let relief=tile.ground_relief.as_ref().ok().and_then(Option::as_ref).filter(|_|renderer.ground_relief_ready());renderer.expect_tile_ground_relief(ticket,relief)?;
             let normal=tile.chunks.len();let typed=tile.facade_chunks.len();
             let land_end=normal+typed+land.map_or(0,|p|p.parts.len());
             let fence_end=land_end+fences.map_or(0,|p|p.upload_parts());
             let tram_end=fence_end+tram.map_or(0,|p|p.upload_parts());
-            let smoke_end=tram_end+smoke.map_or(0,|p|p.upload_parts());
+            let relief_end=tram_end+usize::from(relief.is_some());
+            let smoke_end=relief_end+smoke.map_or(0,|p|p.upload_parts());
             let count=smoke_end+tile.world.landmarks.replacements.len();
             while *at < count {
                 if *at>=smoke_end {
                     if !renderer.upload_landmark_model_bounded(ticket,&tile.world,*at-smoke_end,&mut bytes_left)?{break;}
                     *at+=1;continue;
                 }
+                if *at>=relief_end {
+                    let source=smoke.unwrap();let bytes=std::mem::size_of_val(source.part(*at-relief_end)?);
+                    if bytes>bytes_left{break;}renderer.upload_chimney_smoke_part(ticket,source,*at-relief_end)?;bytes_left-=bytes;*at+=1;continue;
+                }
                 if *at>=tram_end {
-                    let source=smoke.unwrap();let bytes=std::mem::size_of_val(source.part(*at-tram_end)?);
-                    if bytes>bytes_left{break;}renderer.upload_chimney_smoke_part(ticket,source,*at-tram_end)?;bytes_left-=bytes;*at+=1;continue;
+                    let source=relief.unwrap();let bytes=source.upload_bytes();
+                    if bytes>bytes_left{break;}renderer.upload_ground_relief(ticket,source)?;bytes_left-=bytes;*at+=1;continue;
                 }
                 let bytes = if *at < tile.chunks.len() {
                     tile.chunks[*at].bytes()
@@ -1082,6 +1105,8 @@ impl Streaming {
             .collect()
     }
     pub fn device_reset(&mut self) {
+        // Called only after the old renderer/device retired and a new one published.
+        self.shadow_failed_gpu=None;
         self.uploads.clear();
         self.wires.gpu_reset();
         self.water.reset_render();self.shades.reset_render();self.tram_rails.reset_render();self.tram_bed.reset_render();self.close.reset_render();

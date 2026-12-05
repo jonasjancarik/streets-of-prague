@@ -100,6 +100,9 @@ impl BrowserGpu {
         self.renderer.prepare_car_environment(Some(&pixels.displays)).await?;
         self.renderer.prepare_native_displays(&pixels.displays,packet.native_display_frame().context("Source display frame")?).await?;
         self.renderer.prepare_native_windows(&pixels.atlas,packet.native_window_frame().context("Source window frame")?).await?;
+        // Source ground relief/sky view: group 2 of every ground material below.
+        let grid=&mvp.world.index;
+        self.renderer.prepare_ground_relief(crate::source::RELIEF_CAPACITY,[-grid.origin[0],-grid.origin[1],grid.tile]).await?;
         self.renderer.prepare_native_asphalt(&pixels.asphalt,1).await?;
         self.renderer.prepare_native_pavement(&pixels.pavement,1).await?;
         self.renderer.prepare_native_setts(&pixels.setts,1).await?;

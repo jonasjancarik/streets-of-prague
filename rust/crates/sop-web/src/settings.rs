@@ -31,6 +31,7 @@ pub fn supports(minimap: bool) -> Supports {
         ambient: false,
         reflections: false,
         water: false,
+        shadows:false,
     }
 }
 
@@ -199,7 +200,7 @@ impl<S: Storage> Settings<S> {
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
                 Edit::MotionBlur(_) | Edit::Glow(_) | Edit::Ambient(_)
-                | Edit::Reflections(_) | Edit::Water(_),
+                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),

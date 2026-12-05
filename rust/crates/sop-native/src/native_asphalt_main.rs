@@ -37,6 +37,6 @@ impl App {
             &self.progress,
             self.game.view != sop_core::play::View::Overhead,
         );
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"error":self.gpu.as_ref().and_then(|g|g.asphalt_error.as_deref()),"input_ready":input.is_ok(),"input_error":input.err().map(|e|e.to_string()),"cpu_bytes":self.asphalt_source.as_ref().map(|s|s.retained_bytes()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.retained_native_asphalt_gpu_bytes()),"chunks":self.gpu.as_ref().map_or(0,|g|g.renderer.world_asphalt_chunks()),"relief_skyview_ready":false,"scene_lamp_mirrors_ready":false})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"error":self.gpu.as_ref().and_then(|g|g.asphalt_error.as_deref()),"input_ready":input.is_ok(),"input_error":input.err().map(|e|e.to_string()),"cpu_bytes":self.asphalt_source.as_ref().map(|s|s.retained_bytes()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.retained_native_asphalt_gpu_bytes()),"chunks":self.gpu.as_ref().map_or(0,|g|g.renderer.world_asphalt_chunks()),"relief_skyview_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.ground_relief_ready()),"ground_relief":self.gpu.as_ref().and_then(|g|g.renderer.ground_relief_status()),"scene_lamp_mirrors_ready":false})
     }
 }

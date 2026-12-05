@@ -1,0 +1,278 @@
+//! Same-device compatible resource transaction. No model/pipeline recreation.
+use super::Quality;
+use crate::{Renderer, shared_atmosphere::shadow_bind};
+use anyhow::{Context, Result, ensure};
+use std::{sync::Arc, time::Duration};
+/// Distinguishes an uncertain Queue lifetime from a rejected acknowledged
+/// candidate. Hosts must retire the actual device before refunding this loan.
+#[derive(Debug)]
+struct Unacknowledged(anyhow::Error);
+impl std::fmt::Display for Unacknowledged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "shadow Queue acknowledgement: {:#}", self.0)
+    }
+}
+impl std::error::Error for Unacknowledged {
+    fn source(&self)->Option<&(dyn std::error::Error+'static)>{Some(self.0.as_ref())}
+}
+pub fn unacknowledged(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<Unacknowledged>().is_some()
+}
+pub struct Prepared {
+    owner: Arc<()>,
+    atmosphere: Arc<()>,
+    previous: Quality,
+    wanted: Quality,
+    sun: Option<wgpu::Texture>,
+    lamps: Option<[wgpu::Texture; 4]>,
+    bind: wgpu::BindGroup,
+    shadow_bind: wgpu::BindGroup,
+    pub allocated_bytes: u64,
+}
+struct Retired {
+    _sun: Option<wgpu::Texture>,
+    _lamps: Option<[wgpu::Texture; 4]>,
+    _bind: wgpu::BindGroup,
+    _shadow_bind: wgpu::BindGroup,
+}
+pub struct Publication<'a> {
+    renderer: &'a mut Renderer,
+    ready: Prepared,
+}
+impl Publication<'_> {
+    /// Prechecked, synchronous and infallible. Previous queue work was acknowledged
+    /// during prepare; all old texture/bind handles drop before its GPU loan frees.
+    pub fn publish(self) {
+        let r = self.renderer;
+        let ready = self.ready;
+        let a = r.shared_atmosphere.as_mut().unwrap();
+        let retired = Retired {
+            _sun: ready
+                .sun
+                .map(|t| std::mem::replace(&mut a.sun_shadows.texture, t)),
+            _lamps: ready
+                .lamps
+                .map(|t| std::mem::replace(&mut a.lamps.textures, t)),
+            _bind: std::mem::replace(&mut a.bind, ready.bind),
+            _shadow_bind: std::mem::replace(&mut a.shadow_bind, ready.shadow_bind),
+        };
+        a.sun_shadows.size = a.sun_shadows.texture.width();
+        a.sun_shadows.blur = ready.wanted.sun_blur;
+        a.sun_shadows.every_frame = ready.wanted.sun_every_frame;
+        *a.sun_shadows.last.lock().unwrap() = None;
+        a.sun_shadows
+            .coverage
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        a.lamps.size = a.lamps.textures[0].width();
+        r.shadow_quality = ready.wanted;
+        drop(retired);
+    }
+}
+const _: () = assert!(std::mem::size_of::<Prepared>() + std::mem::size_of::<Retired>() < 16 * 1024);
+impl Renderer {
+    pub fn shadow_replacement_bytes(&self, q: Quality) -> Result<u64> {
+        q.validate()?;
+        ensure!(
+            !cfg!(target_arch = "wasm32"),
+            "live shadow maps await browser admission"
+        );
+        ensure!(
+            q.soft == self.shadow_quality.soft,
+            "Source shadow filter change requires cold renderer preparation"
+        );
+        let a = self
+            .shared_atmosphere
+            .as_ref()
+            .context("Source atmosphere owner unavailable")?;
+        ensure!(
+            q.lamp_level < 3 || a.lamps.close.available,
+            "Source posed lamp maps unavailable"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let size = q
+            .sun_size
+            .min(self.device.limits().max_texture_dimension_2d);
+        Ok(if size != a.sun_shadows.size {
+            u64::from(size).pow(2) * 4
+        } else {
+            0
+        } + if q.lamp_size != a.lamps.size {
+            super::lamp_texture_bytes(q.lamp_size)
+        } else {
+            0
+        })
+    }
+    /// Caller must own the same-cache old+candidate GPU credit before this method.
+    pub async fn prepare_shadow_maps(&self, q: Quality) -> Result<Prepared> {
+        let allocated_bytes = self.shadow_replacement_bytes(q)?;
+        let a = self.shared_atmosphere.as_ref().unwrap();
+        let size = q
+            .sun_size
+            .min(self.device.limits().max_texture_dimension_2d);
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let sun = (size != a.sun_shadows.size).then(|| {
+            self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Source staged directional map"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        });
+        let lamps = (q.lamp_size != a.lamps.size).then(|| {
+            std::array::from_fn(|i| {
+                self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("Source staged low/high/open/near maps"),
+                    size: wgpu::Extent3d {
+                        width: if i == 2 { q.lamp_size / 4 } else { q.lamp_size },
+                        height: if i == 2 {
+                            q.lamp_size / 4
+                        } else if i == 3 {
+                            q.lamp_size / 2
+                        } else {
+                            q.lamp_size
+                        },
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+            })
+        });
+        let sun_view = sun
+            .as_ref()
+            .unwrap_or(&a.sun_shadows.texture)
+            .create_view(&Default::default());
+        let fallback = a.sun_shadows.fallback.create_view(&Default::default());
+        let close = a.lamps.close.texture.create_view(&Default::default());
+        let build = || -> Result<_> {
+            Ok((
+                shadow_bind(
+                    self,
+                    &a.layout,
+                    &a.uniform,
+                    &a._textures[0],
+                    &a._textures[1],
+                    &a.lamps,
+                    &a.sun_shadows,
+                    lamps.as_ref().unwrap_or(&a.lamps.textures),
+                    a._point_sampler.as_ref(),
+                    &sun_view,
+                    &close,
+                )?,
+                shadow_bind(
+                    self,
+                    &a.layout,
+                    &a.uniform,
+                    &a._textures[0],
+                    &a._textures[1],
+                    &a.lamps,
+                    &a.sun_shadows,
+                    lamps.as_ref().unwrap_or(&a.lamps.textures),
+                    a._point_sampler.as_ref(),
+                    &fallback,
+                    &fallback,
+                )?,
+            ))
+        };
+        let binds = build();
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        if let Some(t) = &sun {
+            let view = t.create_view(&Default::default());
+            let _p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Source staged sun clear"),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+        }
+        if let Some(ts) = &lamps {
+            for t in ts {
+                let view = t.create_view(&Default::default());
+                let _p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Source staged lamps clear"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
+        }
+        let submission = self.queue.submit([encoder.finish()]);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let ack = crate::gpu_ready::wait(
+            &self.device,
+            &self.queue,
+            submission,
+            &self.device_loss,
+            &self.lighting_owner,
+            Duration::from_secs(20),
+            "Source staged shadow maps",
+        )
+        .await;
+        ack.map_err(|error| anyhow::Error::new(Unacknowledged(error)))?;
+        let validation = validation.await;
+        let oom = oom.await;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "Source staged shadow maps refused: {validation:?} {oom:?}"
+        );
+        let (bind, shadow_bind) = binds?;
+        Ok(Prepared {
+            owner: self.lighting_owner.clone(),
+            atmosphere: a.token.clone(),
+            previous: self.shadow_quality,
+            wanted: q,
+            sun,
+            lamps,
+            bind,
+            shadow_bind,
+            allocated_bytes,
+        })
+    }
+    pub fn shadow_publication(&mut self, ready: Prepared) -> Result<Publication<'_>> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        ensure!(
+            Arc::ptr_eq(&ready.owner, &self.lighting_owner)
+                && self
+                    .shared_atmosphere
+                    .as_ref()
+                    .is_some_and(|a| Arc::ptr_eq(&a.token, &ready.atmosphere))
+                && ready.previous == self.shadow_quality,
+            "Source shadow candidate owner/filter retired"
+        );
+        Ok(Publication {
+            renderer: self,
+            ready,
+        })
+    }
+}

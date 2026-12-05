@@ -4,8 +4,8 @@ use anyhow::{Context, Result, ensure};
 use sop_core::play::{Game, Ground};
 use sop_world::{
     AssetSource, MapIndex,
-    streaming::{Budget, Cache, Coverage, Demand, Readiness, TemporaryCpu, Ticket},
-    tile_job::{PreparedTile, TileBytes},
+    streaming::{Budget, Cache, Coverage, Demand, Readiness, TemporaryCpu, Ticket, TileId},
+    tile_job::{PreparedTile, TileBytes, physics_budget::WorkerBudget},
     tile_sources::TileSources,
 };
 use std::sync::{
@@ -13,8 +13,20 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use wasm_bindgen::{JsCast, prelude::*};
+/// Material decode's cold child envelope (`load_materials`), unchanged.
 pub(crate) const COLD: usize = 384 * 1024 * 1024;
+/// The Source tile worker recipe. This browser never fetches the offline facade
+/// cache, so it holds World's existing qualified no-facade recipe (capture
+/// 336MiB + Source pavement scratch 32MiB), exactly as native's
+/// `WorkerBudget::for_facade_cache(false)`. World's checked profile refuses any
+/// facade buffer under it, and every phase is checked against this same loan.
+pub(crate) const RECIPE: WorkerBudget = WorkerBudget::for_facade_cache(false);
+/// The loan each seed/build job holds: exactly the recipe it builds with.
+pub(crate) const JOB: usize = RECIPE.bytes();
+const _: () = assert!(JOB == 368 * 1024 * 1024 && JOB < COLD);
 pub(crate) const FRAME: usize = 4 * 1024 * 1024;
+/// Ground relief/sky-view atlas slots: the 9 resident pages and one spare.
+pub(crate) const RELIEF_CAPACITY: u32 = 10;
 const CPU: usize = 768 * 1024 * 1024;
 const GPU: usize = 512 * 1024 * 1024;
 const METADATA: usize = 256 * 1024;
@@ -66,6 +78,30 @@ use job::{Work,Finished};
 fn check_shell(tile:&PreparedTile,index:&Arc<MapIndex>)->Result<()>{
     let receipt=tile.shell.as_ref().map_err(|e|anyhow::anyhow!("Source material Shell: {e}"))?.as_ref().context("requested Source Shell producer absent")?;ensure!(receipt.owns(index),"Source material Shell owner");Ok(())
 }
+/// Every mandatory Source producer this profile requested, before a packet is
+/// admitted (and so before its page can be shown): the Shell and ground
+/// relief/sky view with materials, the actual physics IR with physics. A
+/// failure is the tile's explicit failure receipt, never a page without it.
+fn check_required(tile:&PreparedTile,index:&Arc<MapIndex>,materials:bool,physics:bool)->Result<()>{
+    if materials{
+        check_shell(tile,index)?;
+        let relief=tile.ground_relief.as_ref().map_err(|e|anyhow::anyhow!("Source ground relief/sky view: {e}"))?.as_ref().context("requested Source ground relief absent")?;
+        let m=&tile.world.tiles.first().context("Source relief World tile")?.metadata;
+        ensure!(relief.tile==TileId(m.i,m.j),"Source ground relief belongs to another tile");
+    }
+    if physics{
+        tile.physics.as_ref().map_err(|e|anyhow::anyhow!("Source physics IR: {e}"))?.as_ref().context("requested Source physics IR absent")?;
+    }
+    Ok(())
+}
+/// The page's relief: mandatory whenever this profile requested materials,
+/// whose preparation creates the atlas before any page. Ok(None) = no materials.
+fn page_relief(materials:bool,p:&PreparedTile,renderer:&sop_render::Renderer)->Result<Option<Arc<sop_world::ground_relief::Prepared>>>{
+    if !materials{return Ok(None);}
+    ensure!(renderer.ground_relief_ready(),"Source page before its ground relief atlas");
+    let relief=p.ground_relief.as_ref().map_err(|e|anyhow::anyhow!("Source page ground relief: {e}"))?.as_ref().context("Source page ground relief absent")?;
+    Ok(Some(relief.clone()))
+}
 struct MaterialHold {pub pixels:Arc<sop_render::source_material_assets::Prepared>,_permit:TemporaryCpu}
 struct Upload {
     ticket: Ticket,
@@ -91,6 +127,8 @@ pub(crate) struct State {
     materials_requested:bool,
     material:Option<MaterialHold>,
     pub material_gpu_charge:usize,
+    /// The Source material profile's relief/sky-view atlas (renderer-owned).
+    relief_gpu:usize,
 }
 impl Drop for State {
     fn drop(&mut self) {
@@ -115,8 +153,8 @@ impl State {
             gpu_bytes: GPU,
         })?;
         let cold = cache
-            .reserve_temporary_cpu(COLD)
-            .context("Source initial cold credit")?;
+            .reserve_temporary_cpu(JOB)
+            .context("Source initial worker-recipe credit")?;
         let data = Data {
             base: crate::browser::FetchAssets(base.clone()),
             signal: None,
@@ -138,10 +176,13 @@ impl State {
             required: true,
         }])?;
         let ticket = cache.requests()[0];
-        let mut tile_bytes=TileBytes::fetch(&data,&index,id).await?.with_source_ground().with_worker_budget(sop_world::tile_job::physics_budget::WorkerBudget::Maximum);
+        let mut tile_bytes=TileBytes::fetch(&data,&index,id).await?.with_source_ground().with_worker_budget(RECIPE);
         if materials{tile_bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;}
+        // The same Source ground relief/sky view as native, after the shell.
+        if materials{tile_bytes=tile_bytes.with_ground_relief_request(sop_world::ground_relief::Request::Requested);tile_bytes.fetch_ground_relief(&data,&index).await;}
+        let relief_gpu=if materials{usize::try_from(sop_render::ground_relief::gpu_bytes(RELIEF_CAPACITY,index.tile)?)?}else{0};
         let tile=tile_bytes.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,physics_requested,||false)?;
-        if materials{check_shell(&tile,&index)?;}
+        check_required(&tile,&index,materials,physics_requested)?;
         let (mvp, tile) = sop_app::mvp::finish_prepared_home_with_foreground(assets, tile,foreground).await?;
         let (foreground_cpu, portable_gpu) =
             sop_render::Renderer::portable_foreground_residency(&mvp.avatar, &mvp.car)?;
@@ -167,6 +208,9 @@ impl State {
                 .map_or(0, |a| a.iter().map(Vec::capacity).sum())
             + foreground_cpu
             + crate::detailed::cpu_bytes(&mvp)
+            // The renderer's relief/sky-view directory, slot records and
+            // uniform image (the atlas itself is in the material GPU charge).
+            + if materials { sop_render::ground_relief::CPU_ALLOWANCE_BYTES } else { 0 }
             + METADATA;
         let shared = cache
             .reserve_temporary_cpu(retained)
@@ -204,7 +248,7 @@ impl State {
                 holds: 0,
                 restore_target: None,
                 restore_parked: None,
-                materials_requested:materials,material:None,material_gpu_charge:0,
+                materials_requested:materials,material:None,material_gpu_charge:0,relief_gpu,
             },
             mvp,
         ))
@@ -234,7 +278,7 @@ impl State {
     }
     pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize)->Result<TemporaryCpu>{
         let current=self.actor_gpu.checked_sub(deferred).context("deferred road GPU exceeds actual actor recipe")?;
-        let charge=usize::try_from(sop_render::source_material_assets::Prepared::gpu_bound()+sop_render::source_material_assets::Prepared::upload_overlap_bound())?.checked_add(target_bytes).context("Source material GPU charge overflow")?;
+        let charge=usize::try_from(sop_render::source_material_assets::Prepared::gpu_bound()+sop_render::source_material_assets::Prepared::upload_overlap_bound())?.checked_add(target_bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
         ensure!(self.cache.counts().gpu_bytes+current*2+charge<=GPU,"Source whole current material/target GPU cold admission");
         let permit=self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("Source GPU preparation CPU credit")?;
         self.material_gpu_charge=charge;Ok(permit)
@@ -250,7 +294,7 @@ impl State {
     pub fn admit_actor_gpu(&self)->Result<()>{
         ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+self.material_gpu_charge<=GPU,"Source complete actor/current-material/page GPU admission");Ok(())
     }
-    pub fn material_ready(&mut self,target_bytes:usize){self.material_gpu_charge=sop_render::source_material_assets::Prepared::gpu_bound()as usize+target_bytes;}
+    pub fn material_ready(&mut self,target_bytes:usize){self.material_gpu_charge=sop_render::source_material_assets::Prepared::gpu_bound()as usize+target_bytes+self.relief_gpu;}
     pub fn begin_target(&mut self,new_bytes:usize)->Result<usize>{
         ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+self.material_gpu_charge+new_bytes<=GPU,"Source HDR target old/current overlap budget");
         let prior=self.material_gpu_charge;self.material_gpu_charge+=new_bytes;Ok(prior)
@@ -366,14 +410,16 @@ impl State {
         if selected.is_none(){
             let mut permit=None;
             let mut refused_required=false;
+            // The loan is the exact recipe the worker builds with (Work::Build
+            // carries it); the job re-checks the pairing before any phase.
             let tickets=self.cache.requests_admitted(0,|cache,ticket|{
-                permit=cache.reserve_temporary_cpu(COLD);
+                permit=cache.reserve_temporary_cpu(JOB);
                 refused_required|=permit.is_none()&&cache.resident(ticket.tile).is_some_and(|r|r.required());
                 permit.is_some()
             });
             let Some(ticket)=tickets.first().copied() else{self.cold_wait=refused_required;return Ok(None);};
             let install=self.physics.as_ref().is_some_and(|p|p.demands().any(|d|d.tile==ticket.tile));
-            selected=Some((ticket,permit.context("Source admitted loan")?,Work::Build{physics:self.physics.is_some(),install}));
+            selected=Some((ticket,permit.context("Source admitted loan")?,Work::Build{physics:self.physics.is_some(),install,recipe:RECIPE}));
         }
         let (ticket,permit,work)=selected.context("Source selected job")?;
         let flag=Arc::new(AtomicBool::new(false));
@@ -427,25 +473,46 @@ impl State {
             c.stop();
         }
     }
+    /// A Collision page may be shown once its mandatory Source parts exist: its
+    /// packet passed check_required at admission, and a physics-demanded
+    /// page's actual cooked payload is installed in the Scene (its cook job
+    /// runs first). Materials precede every page (host order); a page before
+    /// its relief atlas is page_relief's explicit error, never a silent wait.
+    fn showable(&self, ticket: Ticket, p: &PreparedTile) -> bool {
+        self.physics.as_ref().is_none_or(|s| !s.needs(ticket, p))
+    }
+    fn showable_pending(&self) -> usize {
+        self.cache
+            .residents()
+            .filter(|r| r.readiness == Readiness::Collision && r.payload.as_ref().is_some_and(|p| self.showable(r.ticket, p)))
+            .count()
+    }
     pub fn upload(&mut self, renderer: &mut sop_render::Renderer) -> Result<()> {
         if self.upload.is_none() {
-            let Some(r) = self
-                .cache
-                .residents()
-                .find(|r| r.readiness == Readiness::Collision)
-            else {
+            let Some(r) = self.cache.residents().find(|r| {
+                r.readiness == Readiness::Collision
+                    && r.payload.as_ref().is_some_and(|p| self.showable(r.ticket, p))
+            }) else {
                 return Ok(());
             };
             let ticket = r.ticket;
             let p = r.payload.as_ref().context("Source collision payload")?;
             let bytes = p.chunks.iter().map(|c| c.bytes()).sum::<usize>()
                 + p.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>();
+            // The page's relief/sky view goes up with it, before commit: its
+            // atlas slot is prepaid in the material charge, its Queue copy here.
+            let relief = page_relief(self.materials_requested, p, renderer)?;
+            let queue = bytes
+                .checked_mul(2)
+                .and_then(|n| n.checked_add(relief.as_ref().map_or(0, |r| r.upload_bytes())))
+                .context("Source page Queue invoice overflow")?;
             let used = self.cache.counts().gpu_bytes;
-            if bytes * 2 > GPU.saturating_sub(used + self.actor_gpu * 2 + self.material_gpu_charge)
-                || !self.cache.reserve_upload(ticket, bytes * 2)
+            if queue > GPU.saturating_sub(used + self.actor_gpu * 2 + self.material_gpu_charge)
+                || !self.cache.reserve_upload(ticket, queue)
             {
                 return Ok(());
             }
+            renderer.expect_tile_ground_relief(ticket, relief.as_ref())?;
             self.upload = Some(Upload {
                 ticket,
                 normal: 0,
@@ -480,6 +547,15 @@ impl State {
             renderer.upload_facade_chunk(u.ticket, c)?;
             debit += c.bytes();
             u.facades += 1;
+        }
+        if let Some(relief) = page_relief(self.materials_requested, p, renderer)?
+            .filter(|_| !renderer.ground_relief_uploaded(u.ticket))
+        {
+            ensure!(relief.upload_bytes() <= FRAME, "Source relief exceeds frame debit");
+            if debit + relief.upload_bytes() > FRAME {
+                return Ok(());
+            }
+            renderer.upload_ground_relief(u.ticket, &relief)?;
         }
         renderer.commit_tile_with_facades(u.ticket, u.normal, u.facades)?;
         let bytes = p.chunks.iter().map(|c| c.bytes()).sum::<usize>()
@@ -529,17 +605,14 @@ impl State {
         self.cache.reset_render();
     }
     pub async fn restore_pages(&mut self, renderer: &mut sop_render::Renderer) -> Result<()> {
-        while self
-            .cache
-            .residents()
-            .any(|r| r.readiness == Readiness::Collision)
-        {
-            // collision_ready includes Coarse/Fine payloads too. Only the
-            // exact Collision stage is unfinished GPU publication work.
-            let before = self.cache.residents().filter(|r|r.readiness==Readiness::Collision).count();
+        // collision_ready includes Coarse/Fine payloads too. Only the exact
+        // Collision stage whose mandatory parts exist is publication work; a
+        // physics-demanded page still awaiting its cook is shown after it.
+        while self.showable_pending() > 0 {
+            let before = self.showable_pending();
             self.upload(renderer)?;
             ensure!(
-                self.upload.is_some() || self.cache.residents().filter(|r|r.readiness==Readiness::Collision).count() < before,
+                self.upload.is_some() || self.showable_pending() < before,
                 "Source GPU admission refused during recovery"
             );
             yield_browser().await?;
@@ -547,7 +620,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_ground_streaming","physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":COLD,"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu_charge,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"page_upload_pending":self.upload.is_some(),"source_job_pending":self.active.is_some(),"holds":self.holds,"resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
+        serde_json::json!({"profile":"source_ground_streaming","physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu_charge,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"page_upload_pending":self.upload.is_some(),"source_job_pending":self.active.is_some(),"holds":self.holds,"resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
     }
 }
 

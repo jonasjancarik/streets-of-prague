@@ -816,7 +816,7 @@ try {
     if(staticTramCheck)staticTramCapture(recovered,{draw:false});
     if(fencesCheck)fenceCapture(recovered,{draw:false});
     if(footShadeCheck)checkFootShadeCapture(recovered,'third');
-    if(asphaltCheck)checkAsphaltCapture(recovered);
+    if(asphaltCheck)checkAsphaltCapture(recovered,asphaltSource);
     if(pavementCheck)checkPavementCapture(recovered);
     if(pavedGroundCheck)checkPavedGroundCapture(recovered);if(standingCheck)standingCapture(recovered,'third');if(landUseCheck)landUseCapture(recovered);
     if(masonryCheck)checkMasonryCapture(recovered,'third');
@@ -1085,7 +1085,7 @@ try {
   if(footShadeCheck)s=await waitForFootShade({call,step:steps});
   if(weatherCheck){await call({op:'view',view:'eye'});s=await waitWeather({call},weatherExpected);const p=await capture('weather-'+weatherExpected+'-fresh-eye','eye');weatherReceipt.fresh=weatherCapture(p,weatherExpected,'eye');}
   if(staticTramCheck)s=await waitStaticTram({call,step:steps});
-  const resumedThird=await capture('resumed-third', 'third');if(staticTramCheck)staticTramCapture(resumedThird,{draw:false});if(fencesCheck)fenceCapture(resumedThird,{draw:false});if(footShadeCheck)checkFootShadeCapture(resumedThird,'third');if(asphaltCheck)checkAsphaltCapture(resumedThird);if(pavementCheck)checkPavementCapture(resumedThird);if(pavedGroundCheck)checkPavedGroundCapture(resumedThird);if(standingCheck)standingCapture(resumedThird,'third');if(landUseCheck)landUseCapture(resumedThird);record('resumed-foot-and-settings',s);
+  const resumedThird=await capture('resumed-third', 'third');if(staticTramCheck)staticTramCapture(resumedThird,{draw:false});if(fencesCheck)fenceCapture(resumedThird,{draw:false});if(footShadeCheck)checkFootShadeCapture(resumedThird,'third');if(asphaltCheck)checkAsphaltCapture(resumedThird,asphaltSource);if(pavementCheck)checkPavementCapture(resumedThird);if(pavedGroundCheck)checkPavedGroundCapture(resumedThird);if(standingCheck)standingCapture(resumedThird,'third');if(landUseCheck)landUseCapture(resumedThird);record('resumed-foot-and-settings',s);
   const exited=startScreenCheck?await call({op:'status'}):null;
   await stop();
   if(startScreenCheck)startScreenReceipt=await checkStartScreen({call,start,stop,out,profile,exited,pointerInput:pointerCheck});

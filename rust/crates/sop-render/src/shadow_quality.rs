@@ -62,6 +62,8 @@ pub const fn lamp_texture_bytes(size: u32) -> u64 {
 /// Only Ultra uses it; no retained pixel data or extra GPU resource.
 pub const SHADER_CPU_BYTES: usize = 512 * 1024;
 mod soft;
+mod maps;
+pub use maps::{Prepared as PreparedShadowMaps,Publication as ShadowPublication,unacknowledged};
 pub(crate) use soft::adapt;
 impl crate::Renderer {
     /// Before dependent Source kits: the same request is retained on this owner

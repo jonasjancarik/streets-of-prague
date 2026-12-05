@@ -357,3 +357,18 @@ fn exact_source_tier_inputs_and_water_write_keep_independent_opaque_custom(){
     assert!(p.water());assert!(!p.water_effective());assert_eq!(s.map["water"],"on");assert_eq!(s.map["graphicsCustom"],before);
     s.fail=true;assert_eq!(p.set_water(false,&mut s),PersistenceOutcome::Failed);assert!(!p.water());assert_eq!(s.map["water"],"on");
 }
+
+#[test]
+fn shadow_custom_preview_is_read_only_and_commit_keeps_opaque_source_members() {
+    let mut saved=store(&[("graphics","high"),("graphicsCustom",r#"{"future":{"keep":7},"street":"high"}"#)]);
+    let mut prefs=GraphicsPrefs::load(&saved);
+    let preview=prefs.with_shadow(ShadowEdit::SunSize(1024));
+    assert!(saved.log.is_empty());assert_eq!(prefs.choice,Choice::High);
+    assert_eq!(preview.effective().unwrap().shadow_size,1024);
+    assert_eq!(prefs.edit_shadow(ShadowEdit::SunSize(1024),&mut saved),PersistenceOutcome::Stored);
+    assert!(saved.log[0].starts_with("graphics=custom"));assert!(saved.log[1].starts_with("graphicsCustom="));
+    assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
+    saved.fail=true;
+    assert_eq!(prefs.edit_shadow(ShadowEdit::EveryFrame(true),&mut saved),PersistenceOutcome::Failed);
+    assert!(prefs.effective().unwrap().sun_every_frame);
+}

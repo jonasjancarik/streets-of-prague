@@ -12,6 +12,7 @@ pub mod road_player;
 pub mod road_people;
 pub mod character;
 pub mod gamepad;
+pub mod ground_controls;
 pub mod credits;
 pub mod first_person;
 pub mod hud;

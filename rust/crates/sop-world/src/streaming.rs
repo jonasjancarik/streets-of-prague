@@ -97,6 +97,7 @@ pub struct Counts {
     pub required_missing: usize,
     pub cpu_bytes: usize,
     pub gpu_bytes: usize,
+    pub external_gpu_bytes: usize,
     pub stale_results: u64,
 }
 
@@ -109,6 +110,7 @@ pub struct Cache<T> {
     generation: u64,
     stale_results: u64,
     temporary_cpu: Arc<AtomicUsize>,
+    temporary_gpu: Arc<AtomicUsize>,
 }
 /// A bounded worker pin/staging reservation. It remains charged even when the
 /// originating tile retires, and releases on worker/event cancellation as well.
@@ -136,6 +138,27 @@ impl Drop for TemporaryCpu {
         debug_assert!(previous >= self.bytes);
     }
 }
+/// Same-cache external resource reservation, including actual old/new overlap.
+/// Dropping cancelled preparation refunds only its own still-owned credit.
+pub struct TemporaryGpu {used:Arc<AtomicUsize>,bytes:usize}
+pub const GPU_LEDGER_CPU_BYTES:usize=std::mem::size_of::<AtomicUsize>()+2*std::mem::size_of::<usize>();
+impl TemporaryGpu {
+ pub fn bytes(&self)->usize{self.bytes}
+ /// Validate before resource publication. The accepted transfer is infallible
+ /// and never drops/re-reserves credit between old and new resource owners.
+ pub fn prepare_transfer<'a>(&'a mut self,candidate:&'a mut Self,new_bytes:usize)->Result<GpuTransfer<'a>>{
+  ensure!(Arc::ptr_eq(&self.used,&candidate.used),"foreign GPU reservation transfer");
+  ensure!(new_bytes.saturating_sub(self.bytes)<=candidate.bytes,"GPU candidate does not cover retained delta");
+  Ok(GpuTransfer{current:self,candidate,new_bytes})
+ }
+}
+impl Drop for TemporaryGpu {fn drop(&mut self){let previous=self.used.fetch_sub(self.bytes,Ordering::AcqRel);debug_assert!(previous>=self.bytes);}}
+pub struct GpuTransfer<'a>{current:&'a mut TemporaryGpu,candidate:&'a mut TemporaryGpu,new_bytes:usize}
+impl GpuTransfer<'_>{pub fn publish(self){
+ if self.new_bytes>=self.current.bytes{self.candidate.bytes-=self.new_bytes-self.current.bytes;}
+ else{let previous=self.current.used.fetch_sub(self.current.bytes-self.new_bytes,Ordering::AcqRel);debug_assert!(previous>=self.current.bytes-self.new_bytes);}
+ self.current.bytes=self.new_bytes;
+}}
 impl<T> Cache<T> {
     pub fn owns_temporary_cpu(&self,permit:&TemporaryCpu)->bool {
         Arc::ptr_eq(&self.temporary_cpu,&permit.used)
@@ -156,6 +179,7 @@ impl<T> Cache<T> {
             generation: 0,
             stale_results: 0,
             temporary_cpu: Arc::new(AtomicUsize::new(0)),
+            temporary_gpu: Arc::new(AtomicUsize::new(0)),
         })
     }
     pub fn reserve_temporary_cpu(&self, bytes: usize) -> Option<TemporaryCpu> {
@@ -175,7 +199,16 @@ impl<T> Cache<T> {
     pub fn job_limit(&self)->usize { self.budget.jobs }
     pub fn tile_limit(&self)->usize { self.budget.tiles }
     pub fn cpu_limit(&self)->usize { self.budget.cpu_bytes }
-    pub fn gpu_limit(&self)->usize { self.budget.gpu_bytes }
+    /// Page admission headroom after the same-budget external resources.
+    pub fn gpu_limit(&self)->usize { self.budget.gpu_bytes.saturating_sub(self.temporary_gpu.load(Ordering::Acquire)) }
+    pub fn gpu_capacity(&self)->usize{self.budget.gpu_bytes}
+    pub fn owns_temporary_gpu(&self,p:&TemporaryGpu)->bool{Arc::ptr_eq(&self.temporary_gpu,&p.used)}
+    pub fn reserve_temporary_gpu(&self,bytes:usize)->Option<TemporaryGpu>{
+        let pages=self.entries.values().map(|e|e.gpu_bytes).sum::<usize>();
+        let available=self.budget.gpu_bytes.saturating_sub(pages);
+        self.temporary_gpu.try_update(Ordering::AcqRel,Ordering::Acquire,|used|used.checked_add(bytes).filter(|n|*n<=available)).ok()?;
+        Some(TemporaryGpu{used:self.temporary_gpu.clone(),bytes})
+    }
     /// Charge additional retained fine CPU data under the SAME cache budget.
     /// Call only after its worker reservation has been released at publication.
     pub fn add_fine_cpu_bytes(&mut self, ticket: Ticket, bytes: usize) -> bool {
@@ -220,6 +253,7 @@ impl<T> Cache<T> {
     /// A separately retained optional bank shares the existing GPU budget and
     /// does not consume/change the coarse/fine readiness transition.
     pub fn add_fine_gpu_bytes(&mut self, ticket: Ticket, bytes: usize) -> bool {
+        let limit=self.gpu_limit();
         let used: usize = self.entries.values().map(|e| e.gpu_bytes).sum();
         let Some(e) = self.entries.get_mut(&ticket.tile) else {
             return false;
@@ -227,7 +261,7 @@ impl<T> Cache<T> {
         if e.ticket != ticket
             || e.payload.is_none()
             || !matches!(e.readiness, Readiness::Coarse | Readiness::Fine)
-            || bytes > self.budget.gpu_bytes.saturating_sub(used)
+            || bytes > limit.saturating_sub(used)
         {
             return false;
         }
@@ -404,13 +438,14 @@ impl<T> Cache<T> {
     /// Called only after the renderer has installed a complete, usable coarse mesh.
     /// A failed reservation leaves collision data available and coarse readiness false.
     pub fn coarse_ready(&mut self, ticket: Ticket, gpu_bytes: usize) -> bool {
+        let limit=self.gpu_limit();
         let used: usize = self.entries.values().map(|e| e.gpu_bytes).sum();
         let Some(e) = self.entries.get_mut(&ticket.tile) else {
             return false;
         };
         if e.ticket != ticket
             || e.readiness != Readiness::Collision
-            || gpu_bytes > self.budget.gpu_bytes.saturating_sub(used - e.gpu_bytes)
+            || gpu_bytes > limit.saturating_sub(used - e.gpu_bytes)
         {
             return false;
         }
@@ -420,13 +455,14 @@ impl<T> Cache<T> {
     }
     /// Pending GPU allocations consume the budget before becoming playable.
     pub fn reserve_upload(&mut self, ticket: Ticket, bytes: usize) -> bool {
+        let limit=self.gpu_limit();
         let used: usize = self.entries.values().map(|e| e.gpu_bytes).sum();
         let Some(e) = self.entries.get_mut(&ticket.tile) else {
             return false;
         };
         if e.ticket != ticket
             || e.readiness != Readiness::Collision
-            || bytes > self.budget.gpu_bytes.saturating_sub(used - e.gpu_bytes)
+            || bytes > limit.saturating_sub(used - e.gpu_bytes)
         {
             return false;
         }
@@ -435,13 +471,14 @@ impl<T> Cache<T> {
     }
     /// Fine completion has its own generation gate; keep coarse visible until this.
     pub fn fine_ready(&mut self, ticket: Ticket, additional_gpu_bytes: usize) -> bool {
+        let limit=self.gpu_limit();
         let used: usize = self.entries.values().map(|e| e.gpu_bytes).sum();
         let Some(e) = self.entries.get_mut(&ticket.tile) else {
             return false;
         };
         if e.ticket != ticket
             || e.readiness != Readiness::Coarse
-            || additional_gpu_bytes > self.budget.gpu_bytes.saturating_sub(used)
+            || additional_gpu_bytes > limit.saturating_sub(used)
         {
             return false;
         }
@@ -469,6 +506,7 @@ impl<T> Cache<T> {
             pending_jobs: self.in_flight.len(),
             stale_results: self.stale_results,
             cpu_bytes: self.temporary_cpu.load(Ordering::Acquire),
+            external_gpu_bytes:self.temporary_gpu.load(Ordering::Acquire),
             ..Default::default()
         };
         for e in self.entries.values() {
@@ -614,6 +652,36 @@ pub fn checked_bytes(parts: impl IntoIterator<Item = usize>) -> Result<usize> {
 #[cfg(test)]
 mod signed_grid_tests {
     use super::*;
+    #[test]
+    fn same_cache_gpu_replacement_counts_pending_pages_and_transfers_without_gap() {
+        let budget=Budget{tiles:2,jobs:1,cpu_bytes:128,gpu_bytes:100};
+        let mut cache=Cache::<()>::new(budget).unwrap();
+        cache.reconcile([Demand{tile:TileId(0,0),priority:0,required:true}]).unwrap();
+        let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok(((),8))));
+        assert!(cache.reserve_upload(ticket,30)); // unpublished allocation counts too
+        let mut current=cache.reserve_temporary_gpu(40).unwrap();
+        assert!(cache.reserve_temporary_gpu(31).is_none());
+        let mut candidate=cache.reserve_temporary_gpu(30).unwrap();
+        assert!(!cache.reserve_upload(ticket,31));
+        assert_eq!(cache.counts().external_gpu_bytes,70);
+        assert!(cache.owns_temporary_gpu(&current));
+        let other=Cache::<()>::new(budget).unwrap();
+        let mut foreign=other.reserve_temporary_gpu(10).unwrap();
+        assert!(current.prepare_transfer(&mut foreign,50).is_err());
+        {let _cancel=current.prepare_transfer(&mut candidate,50).unwrap();}
+        assert_eq!((current.bytes(),candidate.bytes()),(40,30));
+        current.prepare_transfer(&mut candidate,50).unwrap().publish();
+        assert_eq!((current.bytes(),candidate.bytes()),(50,20));
+        assert_eq!(cache.counts().external_gpu_bytes,70); // no drop/reserve gap
+        drop(candidate);assert_eq!(cache.gpu_limit(),50);
+        assert!(cache.coarse_ready(ticket,30));assert!(cache.fine_ready(ticket,20));
+        assert!(!cache.add_fine_gpu_bytes(ticket,1));
+        let mut empty=cache.reserve_temporary_gpu(0).unwrap();
+        current.prepare_transfer(&mut empty,20).unwrap().publish();
+        assert_eq!(cache.counts().external_gpu_bytes,20);assert_eq!(cache.gpu_capacity(),100);
+        drop(current);assert_eq!(cache.counts().external_gpu_bytes,0);
+        assert!(cache.add_fine_gpu_bytes(ticket,50));
+    }
     #[test]
     fn signed_keys_preserve_positive_format_and_bound_span_work() {
         assert_eq!(std::mem::size_of::<TileId>(),8);

@@ -1,5 +1,11 @@
 #[path = "../src/portable_depth.rs"]
 mod portable_depth;
+#[path = "../src/shadow_quality/soft.rs"]
+mod shadow_filter;
+mod shadow_quality {
+    pub use sop_render::shadow_quality::Quality;
+    pub(crate) use crate::shadow_filter::adapt;
+}
 #[allow(dead_code)] // Same cold acknowledgement used by the included mip producer.
 #[path = "../src/gpu_ready.rs"]
 mod gpu_ready;
