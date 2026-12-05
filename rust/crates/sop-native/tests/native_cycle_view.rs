@@ -185,7 +185,18 @@ mod native_cycle_view {
             assert_eq!(tables,(8,7,10));assert_eq!(MAX_MOUNTED,7);
             for street in [true,false]{let mut tier=input();tier.street=street;
                 v.plan_claims(poses(&cars),tier,ready()).unwrap();v.finish_claims().unwrap();
-                v.update_with_people(&a.model,poses(&cars),people.iter().copied(),&[],1./60.).unwrap();
+                let mut queried=Vec::new();
+                v.update_with_people_and_areas(&a.model,poses(&cars),people.iter().copied(),&[],1./60.,&mut |id,at,lamps|{
+                    queried.push((id,at,lamps));
+                    sop_render::car_environment::frame::pack_area(lamps,6)
+                }).unwrap();
+                assert_eq!(queried.len(),cars.len());
+                for(id,at,lamps)in queried{
+                    let n=leases.iter().position(|l|l.id()==id).unwrap();
+                    assert_eq!(at,[cars[n].x,cars[n].y]);
+                    let packet=v.frames.iter().find(|p|p.id==id).unwrap();
+                    assert_eq!(sop_render::car_environment::frame::unpack_area(packet.lamps),(lamps,6));
+                }
                 assert_eq!(v.status().extra_people,3);assert_eq!(v.simple.len()+usize::from(v.instance().is_some()),8);
                 assert_eq!(v.retained_bytes(),capacity);assert_eq!((v.people.capacity(),v.pending.capacity(),v.simple.capacity()),tables);
                 let expected:std::collections::BTreeSet<_>=leases[..8].iter().map(|l|l.id().encoded()).collect();

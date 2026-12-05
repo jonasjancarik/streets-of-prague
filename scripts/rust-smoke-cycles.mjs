@@ -14,6 +14,7 @@ export function validateCycles(s) {
   const c = s.cycles;
   assert(c?.requested, '--cycles must expose the actual installed cycle path');
   assert.equal(c.contacts?.fault, null, 'cycle contact/bag owner faulted');
+  if(c.ready&&s.car_environment?.renderer?.staged)assert(c.environment_ready,'cycle body lost the same prepared car-environment owner');
   const poses = cyclePoses(s);
   assert(poses.length <= 1024 && poses.filter(p => p.rider).length <= 7, 'cycle riders exceeded the genuine ejection reserve');
   for (const p of poses) {

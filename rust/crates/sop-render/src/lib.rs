@@ -1429,7 +1429,7 @@ impl Renderer {
                 drivers.draw(&mut pass, &mut stats, false);
             }
             if let Some(cycles) = &self.city_cycles {
-                cycles.draw(&mut pass, &mut stats, false);
+                cycles.draw(&mut pass, &mut stats, false,None);
             }
             if let Some(people) = &self.simple_people {
                 people.draw(&mut pass, &mut stats, false);

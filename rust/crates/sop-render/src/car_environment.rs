@@ -254,7 +254,8 @@ impl crate::Renderer {
             return Ok(());
         };
         ensure!(
-            self.near_city_cars.is_none()
+            self.city_cycles.is_none()
+                && self.near_city_cars.is_none()
                 && self.police_cars.is_none()
                 && self.formed_sedan.is_none()
                 && self.formed_coupe.is_none()
@@ -403,6 +404,7 @@ mod tests {
             reads_environment("near", &crate::city_cars::near::shader(Some(profile)).unwrap());
             reads_environment("coupe", &crate::formed_coupe::shader(profile).unwrap());
             reads_environment("sedan", &crate::formed_sedan::shader(profile));
+            reads_environment("Bike/Moto", &crate::city_cycles::shader(Some(profile)).unwrap());
             // The Original Hatch, exactly as SourceScene assembles it.
             let family = if profile == SourceProfile::BaseLightingAtmosphereNoPost {
                 crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::Hatch)

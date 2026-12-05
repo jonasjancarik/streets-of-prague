@@ -2102,7 +2102,7 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(cycles) = &self.city_cycles {
-                cycles.draw(&mut pass, &mut stats, true);
+                cycles.draw(&mut pass, &mut stats, true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
@@ -2506,7 +2506,7 @@ impl Renderer {
   if let Some(p)=&self.fire_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(p)=&self.tram_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Two-wheelers (CarPool's bikes/motorbikes and their parcels) and cycleCranks.
-  if let Some(cycles)=&self.city_cycles{cycles.draw(&mut pass,&mut d,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(cycles)=&self.city_cycles{cycles.draw(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_mirror_hatch(&mut pass,source,false,&mut d)?{pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Trees (vegetation.ts).
   if let Some(trees)=&self.standing_trees{trees.draw(&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
@@ -2599,7 +2599,7 @@ impl Renderer {
   if let Some(p)=&self.ambulance_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let (Some(p),Some(n))=(&self.formed_coupe,&self.near_city_cars)&&n.formed_coupe_active(){for glass in [false,true]{let counts=p.ready.draw_sun_shadow(&mut pass,n,glass);d.actor_draws+=counts.draws;d.triangles+=counts.triangles;}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.near_city_drivers{p.draw_sun_shadow(&mut pass,&mut d,true);}
-  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.city_cycles{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.city_cycles{p.draw_sun_shadow(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.simple_people{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.ground_bags{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_bins{p.draw_sun_shadow(&mut pass,&mut d);}

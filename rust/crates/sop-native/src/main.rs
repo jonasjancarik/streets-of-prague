@@ -5871,6 +5871,7 @@ impl App {
             render_detail, life_size,
             self.lighting_state
                 .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
+            (&mut self.car_areas,ground.as_ref()),
         )?;
         self.refresh_umbrella_picture()?;
         self.update_vehicle_lights()?;self.refresh_spray_picture()?;self.update_lamp_shadows()?;
@@ -7165,6 +7166,7 @@ impl App {
             "ready":renderer.is_some_and(|r|native_cycle_view::Ready::from_renderer(r).basic()),"error":self.cycle_error,
             "view":self.cycle_visuals.as_ref().map(|v|v.status()),"contacts":self.cycle_contacts.as_ref().map(|c|c.status()),
             "render":renderer.and_then(|r|r.city_cycle_status()),"simple_people":renderer.and_then(|r|r.simple_people_status()),
+            "environment_ready":renderer.is_some_and(|r|r.city_cycle_environment_ready()),
             "ground_bags":renderer.and_then(|r|r.ground_bag_status()),
             "carried_bag":{"carried":self.carried_bag.carried(),"parcel":self.carried_bag.parcel(),
                 "back":self.carried_bag.back(),"interaction_ready":self.cycle_contacts.as_ref().is_some_and(|c|c.bag_interaction_ready())},
@@ -8101,7 +8103,7 @@ impl App {
                 contacts,
             )
             .map_err(|e| anyhow::anyhow!("cycle post-claim poses: {e:?}"))?;
-        view.update_with_people(
+        view.update_with_people_and_areas(
             &mvp.avatar,
             bridge.merged_cycle_poses(traffic).copied(),
             self.city_crowd
@@ -8117,6 +8119,7 @@ impl App {
                 }),
             contacts.bags(),
             dt,
+            &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
         )?;
         Ok(())
     }
@@ -8136,6 +8139,7 @@ impl App {
         street: bool,
         life_size: bool,
         night: bool,
+        environment:(&mut native_car_environment::CarAreas,Option<&GroundView<'_>>),
     ) -> Result<()> {
         if let Some(error) = error {
             anyhow::bail!("cycle presentation: {error}");
@@ -8150,7 +8154,8 @@ impl App {
         if let Some(view) = cycles {
             let mvp = mvp.context("cycle model absent")?;
             let cycle = bodies.and_then(|b| b.cycle);
-            let cycle_packet = cycle.map(|c| c.cycle_instance_with_policy(street, life_size, night)).transpose()?;
+            let mut cycle_packet = cycle.map(|c| c.cycle_instance_with_policy(street, life_size, night)).transpose()?;
+            if let Some(packet)=&mut cycle_packet{let c=cycle.unwrap();let world=environment.1.context("actual SELF cycle environment ground")?;packet.lamps=environment.0.pack(c.id.encoded(),[c.frame.origin[0],c.frame.origin[1]],packet.lamps,world)?;}
             let simple_packet = cycle
                 .filter(|_| !life_size || mvp.detailed_avatar.is_none())
                 .map(|c| c.simple_instance(&mvp.avatar, life_size))
@@ -10110,6 +10115,7 @@ impl ApplicationHandler<Event> for App {
                     photo_detail, photo_life_size,
                     self.lighting_state
                         .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
+            (&mut self.car_areas,ground.as_ref()),
                 ) {
                     self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
