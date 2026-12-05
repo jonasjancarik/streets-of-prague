@@ -36,6 +36,11 @@ impl State {
         CAP * (Lamp::reservation_bytes() + 256 + size_of::<Arc<Lamp>>())
             + physics.lamp_post_construction_bytes()
     }
+    fn whole_family_bytes(runtime:usize,construction:usize)->usize{
+        runtime+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES
+            +Self::metadata_bytes()+2*CAP*(Lamp::reservation_bytes()+size_of::<Kept>())
+            +CAP*(Lamp::reservation_bytes()+256+size_of::<Arc<Lamp>>())+construction
+    }
     pub fn waiting_source(&self) -> bool {
         self.source_wait
     }
@@ -131,11 +136,7 @@ impl State {
         }
         // Includes current+candidate descriptors and the whole charged cold
         // phase; existing fixed8MiB family ceiling is unchanged.
-        let whole = lamps.status.cpu_bytes
-            + sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES
-            + Self::metadata_bytes()
-            + 2 * CAP * (Lamp::reservation_bytes() + size_of::<Kept>())
-            + Self::cold_bytes(physics);
+        let whole = Self::whole_family_bytes(lamps.status.cpu_bytes,physics.lamp_post_construction_bytes());
         self.whole_cpu_bytes=whole;
         ensure!(
             whole <= 8 * 1024 * 1024,
@@ -255,5 +256,21 @@ impl State {
         self.source_revision = Some(lamps.post_revision());
         self.error = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod family_budget_tests{
+    #[test]
+    fn complete_source_lamp_runtime_current_candidate_and_cold_stay_in_eight_mib(){
+        let runtime=crate::native_street_lamps::State::new().unwrap();
+        let construction=crate::native_physics::Scene::lamp_post_construction_bytes();
+        let whole=super::State::whole_family_bytes(runtime.status.cpu_bytes,construction);
+        assert!(whole<=8*1024*1024,"complete Source lamp family {whole}");
+        // Same28080 offers/matrices, with one final64B GPU-layout bank. This
+        // is the only removed duplicate; all weak-owner/cold terms stay billed.
+        let saved=28080*(64-16);
+        assert!(whole+saved>8*1024*1024,"regression no longer exercises the captured over-limit old representation");
+        eprintln!("complete lamp family runtime={} cold-construction={} whole={} saved={} limit={}",runtime.status.cpu_bytes,construction,whole,saved,8*1024*1024);
     }
 }
