@@ -5,6 +5,8 @@ use super::*;
 use crate::physics_source::{Collector, Kind, Provenance, Role, kerbs};
 use crate::stair_ground::{Limits, Mask, SOURCE_GROUND_WORK};
 mod render_parts;
+mod ground_render;
+pub(super) use ground_render::GroundPicture;
 pub(crate) use render_parts::{RenderParts,StageScope};
 pub(super) const TRIANGLES: usize = 131_072;
 /// Authenticated render-only span from the actual pristine IPR append. This
@@ -497,12 +499,14 @@ impl World {
     /// emission is optional; omitting it never changes the produced faces.
     pub(super) fn source_ground(
         &self,
-        mut c:Option<&mut Collector<'_>>,
+        c:Option<&mut Collector<'_>>,
         k:&kerbs::Prepared,
         stairs:&[[[f64;3];3]],
         cut:&mut Option<crate::terrain_cut::Index>,
         cancel:Option<&dyn Fn()->bool>,
-    )->Result<Ground>{
+    )->Result<Ground>{self.source_ground_mode(c,k,stairs,cut,cancel,GroundPicture::Default)}
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture)->Result<Ground>{
         let cancelled = || cancel.is_some_and(|f| f());
         let mut work = 0u64;
         let tile = &self.tiles[0].metadata;
@@ -564,16 +568,23 @@ impl World {
             None,
         )
         .context("R1 terrain coverage")?;
+        // Real source input-growth bound + one existing8MiB mask, paid beside
+        // current output meshes before any optional refinement allocation.
+        let fixed=crate::streaming::checked_bytes([2*TRIANGLES*72,8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
+        let mut render_work=0u64;
+        let terrain_picture=picture.remaining(fixed)?;
         let mut input = Vec::new();
         let mut terrain_source=|t| {
             ensure!(!cancelled(), "R1 lattice cancelled");
             push(&mut input, t)
         };
-        if let Some(tin)=&self.tin {
+        if matches!(picture,GroundPicture::Quality{..}) {
+            let b=self.bounds;
+            terrain_picture.surface(self,[[b[0],b[1]],[b[2],b[1]],[b[0],b[3]]],0.,cut,cancel,&mut render_work,&mut terrain_source)?;
+            terrain_picture.surface(self,[[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]],0.,cut,cancel,&mut render_work,&mut terrain_source)?;
+        } else if let Some(tin)=&self.tin {
             tin.terrain_source(self.index.reference(),&mut terrain_source)?;
-        } else {
-            self.lattice_source(cut,&mut terrain_source)?;
-        }
+        } else {self.lattice_source(cut,&mut terrain_source)?;}
         let provenance=if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice};
         let mut out = Ground {
             work:0,
@@ -584,7 +595,7 @@ impl World {
         terrain_mask
             .clip_source_cancellable(&input, cancel, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;}
-                render(
+                terrain_picture.render(
                     &mut out.terrain,
                     t,
                     [crate::linear(145), crate::linear(158), crate::linear(122)],
@@ -597,9 +608,12 @@ impl World {
         drop(terrain_mask);
         drop(input);
         for (i, (name, p)) in ordered.iter().enumerate() {
+            let others=crate::streaming::checked_bytes([fixed,crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.kerb)])?;
+            let road_picture=picture.remaining(others)?;
+            let surface_picture=road_picture.remaining(crate::pavement_laying::mesh_bytes(&out.road))?;
             let mut input = Vec::new();
             polygon(p, &mut |t| {
-                self.surface_source(t, 0., cut, &mut |mut t| {
+                surface_picture.surface(self,t,0.,cut,cancel,&mut render_work,&mut |mut t| {
                     ensure!(!cancelled(), "R1 road capture cancelled");
                     if matches!(*name, "parking" | "sett" | "road" | "trambed") {
                         for p in &mut t {
@@ -650,7 +664,7 @@ impl World {
             mask.clip_source_cancellable(&input, cancel, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)
                     .with_context(|| format!("R1 actual road {name} polygon {i}"))?;}
-                render(&mut out.road, t, color, true)
+                road_picture.render(&mut out.road, t, color, true)
             })
             .with_context(|| format!("R1 {name} subtraction {i}; prior work={work}, scans={scans}, mask work={}, mask peak={} /8MiB",mask.work(),mask.peak_bytes()))?;
             if matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"parking") && out.road.vertices.len() > render_first {
@@ -662,16 +676,18 @@ impl World {
         if let Some(c)=c.as_deref_mut(){c.complete(Kind::Road)?;}
         let (mut stair_mask, scans) =
             coverage(std::iter::empty(), stairs, cancel, SOURCE_GROUND_WORK - work, None)?;
+        let kerb_picture=picture.remaining(crate::streaming::checked_bytes([fixed,crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.road)])?)?;
+        let surface_picture=kerb_picture.remaining(crate::pavement_laying::mesh_bytes(&out.kerb))?;
         let mut input = Vec::new();
         for t in tops {
-            self.surface_source(t.map(|p| [p[0], p[1]]), 0., cut, &mut |t| {
+            surface_picture.surface(self,t.map(|p| [p[0], p[1]]),0.,cut,cancel,&mut render_work,&mut |t| {
                 push(&mut input, t)
             })?;
         }
         let granite = [crate::linear(154), crate::linear(152), crate::linear(147)];
         stair_mask.clip_source_cancellable(&input, cancel, |t| {
             if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)?;}
-            render(&mut out.kerb, t, granite, true)
+            kerb_picture.render(&mut out.kerb, t, granite, true)
         })?;
         work += scans + stair_mask.work();
         ensure!(work <= SOURCE_GROUND_WORK, "R1 aggregate ground work");
@@ -687,7 +703,7 @@ impl World {
             |t, n| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)
                     .map_err(|_| kerbs::Error::Limit)?;}
-                render(&mut out.kerb, t, granite, false).map_err(|_| kerbs::Error::Limit)?;
+                kerb_picture.render(&mut out.kerb, t, granite, false).map_err(|_| kerbs::Error::Limit)?;
                 for v in out.kerb.vertices.iter_mut().rev().take(3) {
                     v.normal = [n[0] as f32, n[2] as f32, -(n[1] as f32)];
                 }
@@ -695,7 +711,8 @@ impl World {
             },
         )?;
         if let Some(c)=c{c.complete(Kind::Kerb)?;}
-        out.work=work;
+        out.work=work.checked_add(render_work).context("ground combined render work overflow")?;
+        ensure!(out.work<=SOURCE_GROUND_WORK,"ground combined render work limit");
         Ok(out)
     }
 }

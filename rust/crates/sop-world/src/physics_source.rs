@@ -214,6 +214,15 @@ impl Prepared {
     pub fn source_digest(&self) -> [u8; 32] {
         self.source_digest
     }
+    /// A render-quality request may replace its prepared World, never its
+    /// authoritative Source recipe. Compare exact ordered f64 bits/indices,
+    /// including signed zeros and all physical families, without another copy.
+    pub fn same_geometry(&self,other:&Self)->bool {
+        let bits=|a:&[f64],b:&[f64]|a.len()==b.len()&&a.iter().zip(b).all(|(a,b)|a.to_bits()==b.to_bits());
+        Arc::ptr_eq(&self.index,&other.index)&&self.tile==other.tile&&self.source_digest==other.source_digest&&bits(&self.bounds,&other.bounds)&&self.coverage==other.coverage&&self.layers.len()==other.layers.len()
+            &&self.layers.iter().zip(&other.layers).all(|(a,b)|a.kind==b.kind&&a.provenance==b.provenance&&a.level==b.level&&a.role==b.role&&a.degenerate==b.degenerate&&a.bounds.iter().zip(&b.bounds).all(|(a,b)|bits(a,b))&&bits(&a.origin,&b.origin)&&a.positions.len()==b.positions.len()&&a.positions.iter().zip(&b.positions).all(|(a,b)|bits(a,b))&&a.triangles==b.triangles)
+    }
+
     /// Covered map [min_east,min_north,max_east,max_north], not a claim that
     /// individual source faces are clipped to that box.
     pub fn bounds(&self) -> [f64; 4] {

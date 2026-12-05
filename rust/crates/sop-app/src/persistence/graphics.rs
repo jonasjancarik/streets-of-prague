@@ -458,6 +458,18 @@ impl GraphicsPrefs {
             PersistenceOutcome::Failed
         }
     }
+    pub fn with_ground_fine(&self,fine:u8)->Self{let mut next=self.clone();next.ground_memory(fine);next}
+    fn ground_memory(&mut self,fine:u8)->bool{
+        let switched=self.custom_memory(CustomEdit::default());
+        let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
+        o.set("ground",raw(&fine.to_string())).expect("Source ground key");self.custom=Some(o.encode());self.refresh();switched
+    }
+    pub fn edit_ground_fine(&mut self,fine:u8,store:&mut impl Storage)->PersistenceOutcome{
+        if !matches!(fine,2|4){return PersistenceOutcome::Failed;}
+        let switched=self.ground_memory(fine);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
+        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    }
     pub fn with_close_relief(&self,on:bool)->Self{let mut next=self.clone();next.close_relief_memory(on);next}
     fn close_relief_memory(&mut self,on:bool)->bool{
         let switched=self.custom_memory(CustomEdit::default());

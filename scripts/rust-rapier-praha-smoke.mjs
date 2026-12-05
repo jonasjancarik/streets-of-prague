@@ -19,6 +19,7 @@ import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 import {westernPlan,observeWestern,westernWalkingAllowance} from './rust-rapier-underpass-check.mjs';
 import {selfTest as treeWalkTest} from './rust-rapier-underpass-tree-walk.mjs';
 import {waitWeather,weatherCapture} from './rust-weather-check.mjs';
+import {checkGroundSpacing} from './rust-first-person-check.mjs';
 import {checkControlsHelp} from './rust-controls-help-check.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
@@ -122,8 +123,9 @@ export async function main(argv,scenario=null){
   const renderHz=scenario?.renderHz??5;assert(Number.isInteger(renderHz)&&renderHz>=1&&renderHz<=60,'bounded correctness redraw cadence');
   const observerProfile=scenario?.profile??'r1',checkPhysics=scenario?.check??checkR1;
   const helpCheck=argv.includes('--controls-help-check');
-  const resumeCheck=argv.includes('--resume-check');
-  assert(argv.every(a=>a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||/^--(binary|seed-profile|seed-slot|facade-cache)=.+$/.test(a)),'unsupported R1 observer option');
+  const groundSpacingCheck=argv.includes('--ground-spacing-check');
+  const resumeCheck=argv.includes('--resume-check')||groundSpacingCheck;
+  assert(argv.every(a=>a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||/^--(binary|seed-profile|seed-slot|facade-cache)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const mapped=JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024));
@@ -140,6 +142,7 @@ export async function main(argv,scenario=null){
   const inputs=Object.fromEntries(['index.json','street-furniture.json','lamps.bin.gz','tiles/52_61.json','tiles/52_61.height.bin.gz','tiles/52_61.tin.bin.gz','tiles/52_61.levels.bin.gz','tiles/52_61.ipr.bin.gz',...(source.western?['tiles/51_61.json','tiles/51_61.height.bin.gz','tiles/51_61.tin.bin.gz','tiles/51_61.levels.bin.gz','tiles/51_61.ipr.bin.gz']:[])].map(p=>{const b=read(join(data,p),2*1024*1024);return[p,{bytes:b.length,sha256:hash(b)}];}));
   const sourceHashes=Object.fromEntries(['rust/Cargo.lock','rust/crates/sop-native/src/main.rs','rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-physics/src/engine/mod.rs','rust/crates/sop-physics/src/engine/backend.rs','rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/map_scope.rs','rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-world/src/native_bins.rs','rust/crates/sop-world/src/tin.rs','rust/crates/sop-world/src/tin/capture.rs','rust/crates/sop-world/src/tin/delaunay.rs','rust/crates/sop-world/src/bounded/tunnels.rs','rust/crates/sop-world/src/tunnel_interior.rs','rust/crates/sop-world/src/tunnel_earth.rs','rust/crates/sop-physics/src/engine/cook.rs','rust/crates/sop-world/src/tile_job.rs','src/looseFurniture.ts','scripts/rust-rapier-praha-smoke.mjs','scripts/rust-rapier-r1-check.mjs','scripts/rust-rapier-underpass-check.mjs','scripts/rust-courier-walk.mjs','scripts/rust-rapier-underpass-tree-walk.mjs','scripts/rust-driving-controls.mjs','scripts/rust-fixed-steps.mjs','scripts/game-lock.mjs','public/data/ujezd_now/index.json',...(scenario?.source_paths??[])].map(p=>[p,hash(read(join(root,p),evidenceInputLimit(p)))]));
   const out=join(root,scenario?'docs/evidence/rust-rapier-r2-smoke':'docs/evidence/rust-rapier-praha-smoke',Date.now()+'-'+process.pid);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(slotPath(profile,seedSlot),seedRaw,{flag:'wx'});
+  if(groundSpacingCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/streaming/ground_spacing.rs','rust/crates/sop-native/src/streaming/r1_upgrade/enabled.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-world/src/bounded/physics/ground_render.rs','src/graphics.ts','src/tileWorker.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(helpCheck)for(const p of ['scripts/rust-controls-help-check.mjs','rust/crates/sop-native/src/native_controls_help.rs','rust/crates/sop-native/src/native_game_hud.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   const trace=[],runs=[],walkDirections=[],preparingCaptures=[],sceneHomes=new Map();let active,last,error,result,passed=false,savedRaw,deadline;
   const signals=['SIGINT','SIGTERM','SIGHUP'],prior=new Map(signals.map(s=>[s,process.listeners(s)]));let interrupted=false;
@@ -267,6 +270,7 @@ export async function main(argv,scenario=null){
     if(resumeCheck){
       s=await step({handbrake:true},60);checkPhysics(s);
       result={resume_check_only:true,seed_slot:seedSlot,position:initial,scope:'Genuine unchanged Source saved-Foot startup, constructor/readiness, two views and60 ordinary fixed steps; prior route/menu/save evidence reused, no full lifecycle claim'};
+      if(groundSpacingCheck){result.ground_spacing=await checkGroundSpacing({call,shot,profile});s=await call({op:'status'});}
       mark('saved-foot-resume-checked',s);await stop();passed=true;
     }else{
     if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},'foot',{languages:true}));
