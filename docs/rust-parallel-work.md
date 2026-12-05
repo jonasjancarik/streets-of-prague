@@ -1,5 +1,27 @@
 # Rust parallel implementation
 
+## Ordered completion blockers and owners, 5 December06:12 CET
+
+1. **City rider/physics owner**, codex/rust-logical-riders: complete genuine saved-Foot startup beyond the eighth logical rider, with Source full-person reuse, stale-pose protection, actual-contact ejection funds and shared mounted detail/simple fallback. Invoice the actual Bridge and view resources; preserve the historical failed all-service coexistence limit. Next observable behavior: the unchanged genuine Source Foot save publishes its complete roster and walks. Then ordinary occupied-traffic theft/parking follows the established owner/boarding contracts.
+2. **Integration owner**: collect compatible complete returns with already-passing Water/density/inspector shared gates into one release candidate. While owners work, reuse frozen1a5149dc for focused actual pointer/F11/Source-start acceptance; accepted driving evidence is reused through existing runner --ui-only. No per-helper release/freeze/full lifecycle. Actual GPU/device runs remain serialized; clean performance waits for its checkpoint.
+3. **Private ground/streaming Opus-high owner**, codex/rust-postprocessing-native: preserve the returned authentic relief/sky-view family and remove the proven Bus required-tile cold-credit deadlock without arbitrary caps or removed assets. Coordinate actual current/candidate/Queue invoices and shared World controls; return complete Native/browser wiring.
+4. **Private browser UI Opus-high owner**, codex/rust-ui-accessibility-native: preserve returned shared first-person controls/minimap and finish its paid CPU/GPU lifetimes plus genuine seated-eye camera. Next observable behavior: ordinary Settings/persistence, correctly placed seated eye and visible minimap survive Source reload/recovery. Root owns existing route/E-cancel observer.
+5. **World owner**, codex/rust-country-kerbs: Source kerb comparison proves no port defect; now implement the authentic utility-cover/drain family through the existing paid ground mesh/material/publication path. Additive metadata/new module only; no relief overlap. Next observable behavior: the real Home drain and three supported cover kinds appear in the existing route views.
+6. **Graphics owner**, codex/rust-native-shadow-quality-20261205: finish actual cold/recovery Source shadow sizes/cadence/filter and paid resources, then a genuinely staged live preset transaction with all consumers. Water observer correctionac3ddcf2 is integrated separately without a build; no new lifecycle ceremony. Full presets remain gated until genuinely supported.
+
+Both private follow-ons actually launched06:03/06:04 after their previous code returned. Configured future Codex limit8 does not change this session's4 actual slots. Complete scope, native TPV/wgpu priority, Physical-only Rapier, compatible Source saves and independent required browser/platform gates remain unchanged.
+
+## Active completion blockers and owners, 5 December05:44 CET
+
+- **Integration:** frozen1a5149dc/source776 and actual negative country route pass. Batch Water/density/inspector with the complete logical-rider correction; next ordinary proof is fresh saved-Foot startup, then pointer/SourceStart and shared night/bridge/browser routes. Reuse unchanged gates/evidence and serialize GPU/device runs.
+- **Vehicle/physics owner:** unblock eighth logical cycle by separating real logical storage, Source detail/simple fallback and actual-contact ejection reservations/Source full-person reuse. Same car/person pools and actual prepaid ownership; no actor clipping or arbitrary cap. Occupied ordinary theft WIP remains isolated until this contract is fixed; parking census/provenance follows.
+- **World owner:** Source density/ambience returned and integrated; now compare the actual negative-route stair/curb endcaps with Source, then repair only a proven geometry/builder gap. Relief/sky shading is owned separately.
+- **Graphics owner:** Water/typed inputs/reaches returned and integrated; staged cold/recovery shadow size/filter consumers proceed. A live preset needs a real same-device candidate transaction; recovery is not a falsely atomic replacement. Whole presets remain gated.
+- **Private Claude Opus high:** browser first-person/minimap and authentic ground relief/sky-view, each in its existing separate feature tree. Both actually resumed04:33 after reset; no network/credential/permission expansion. World stays independent of App, with agreed five quality inputs. Root owns all shared wiring/commits/GPU/combined builds.
+
+The configured future Codex limit is8; this session still exposes4 actual slots. Two additional Claude processes run independently under the user's private-task authorization. Tracker workstreams/capabilities are not a live process count. Keep end-to-end returns, focused development checks and larger compatible integration batches; do not build a new observer/corpus project.
+
+
 ## Current critical path, 5 December03:35 CET
 
 1. **Integration:** combine the real GL2 shader repair with integrated Native carrier/Coupe fixes, then one required Native/Wasm build. Reuse unchanged stone and56 App results; next observable behavior is fresh saved-Foot restore and ordinary start/graphics on that candidate.

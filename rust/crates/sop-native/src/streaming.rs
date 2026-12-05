@@ -4,7 +4,7 @@ use crate::{
     assets::Assets,
     profiling::{Trace, TrackedAssets},
 };
-use anyhow::Result;
+use anyhow::{Context,Result};
 use sop_core::play::Ground;
 use sop_render::Renderer;
 use sop_world::{
@@ -44,7 +44,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -96,6 +96,7 @@ pub struct Streaming {
     source: Arc<TrackedAssets>,
     country_charge:Option<Arc<sop_world::streaming::TemporaryCpu>>,
     country_places:crate::native_country_places::State,
+    built_up:crate::native_built_up::State,
     shell_request:sop_world::building_shell::Request,
     standing_request:sop_world::standing_trees::Request,
     land_use_request:sop_world::land_use::Request,
@@ -161,10 +162,26 @@ impl Streaming {
         self.source=Arc::new(TrackedAssets{inner:source,trace:self.source.trace.clone(),kind:"country-dynamic"});self.country_charge=Some(credit);
         Ok(self)
     }
+    pub fn built_up_status(&self,point:[f64;2])->serde_json::Value{
+        use sop_world::ambience_spatial::Beyond;
+        let mut value=self.built_up.status(self.navigation.revision());value["ready"]=self.built_up_ready().into();
+        value["sample"]=match self.built_up_at(point[0],point[1]){
+            Beyond::BuiltUp(f)=>serde_json::json!({"point":point,"kind":"owned_building_area","fraction":f,"beyond":f*0.01}),
+            Beyond::CheckedSourceAbsent=>serde_json::json!({"point":point,"kind":"source_map_key_absent","fraction":0.,"beyond":0.}),
+            Beyond::Missing=>serde_json::json!({"point":point,"kind":"foreign_or_invalid"})
+        };value
+    }
+    pub fn built_up_ready(&self)->bool{self.built_up.ready(self.navigation.revision())}
+    pub fn built_up_at(&self,x:f64,y:f64)->sop_world::ambience_spatial::Beyond{self.built_up.at(&self.index,x,y)}
+    pub fn built_up_busy(&self,x:f64,y:f64)->Result<f64,sop_core::network::NetworkError>{
+        use sop_world::ambience_spatial::Beyond;
+        if !self.built_up.ready(self.navigation.revision()){return Err(sop_core::network::NetworkError::Limit("built-up publication readiness"));}
+        match self.built_up_at(x,y){Beyond::BuiltUp(v)=>Ok(v*0.01),Beyond::CheckedSourceAbsent=>Ok(0.),Beyond::Missing=>Err(sop_core::network::NetworkError::Limit("built-up publication readiness"))}
+    }
     pub fn country_place(&self,p:[f64;2])->Option<&str>{self.country_places.at(p)}
     pub fn complete_country_places(&mut self,done:crate::native_country_places::Finished){self.country_places.complete(done,&self.index);}
     pub fn countryside_status(&self)->serde_json::Value{
-        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size(),"dynamic":c.dynamic_source().is_some(),"generation_phase_bytes":sop_world::countryside::memory::WORKING_BYTES,"places":self.country_places.status()}))
+        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size(),"dynamic":c.dynamic_source().is_some(),"generation_phase_bytes":sop_world::countryside::memory::WORKING_BYTES,"places":self.country_places.status(),"built_up":self.built_up.status(self.navigation.revision())}))
     }
     fn poles_cpu_wait(&self)->bool{
         #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()||self.lamp_posts.preparation_cpu_bytes().is_some()||self.lamp_posts.waiting_source()}
@@ -222,6 +239,7 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) {
+        if self.built_up.waiting(){return;}
         if let Err(error) = crate::native_navigation_io::start(
             &mut self.navigation,
             self.source.clone(),
@@ -288,6 +306,7 @@ impl Streaming {
         self.joined
     }
     pub fn geometry_changed(&mut self) {
+        self.built_up.changed();
         self.joined = self
             .joined
             .checked_add(1)
@@ -450,6 +469,12 @@ impl Streaming {
     pub fn new_with_physics_mode(
         seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,r2:bool,
     )->Result<Self> {
+        Self::new_with_shadow_quality(seed,location,facade_cache,trace,physics,r2,Default::default())
+    }
+    pub fn new_with_shadow_quality(
+        seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,r2:bool,quality:sop_render::shadow_quality::Quality,
+    )->Result<Self> {
+        quality.validate()?;
         anyhow::ensure!(!r2||physics,"R2 Scene reservation requires physics");
         let shell_request=if seed.shell_requested{sop_world::building_shell::Request::Requested}else{Default::default()};let standing_request=seed.world.standing_request;let land_use_request=seed.world.land_use_request;let mapped_fences_request=seed.world.mapped_fences_request;let static_tram_request=seed.world.static_tram_request;
         let index = seed.world.index.clone();
@@ -466,7 +491,7 @@ impl Streaming {
             cpu_bytes: cpu_budget(r2),
             // Prepaid independent post actor buffers; tile GPU budget remains
             // a tile cache envelope, not an all-renderer memory guarantee.
-            gpu_bytes: 512 * 1024 * 1024 - sop_render::charles_stone::GPU_ALLOWANCE_BYTES as usize - sop_render::charles_statues::GPU_ALLOWANCE_BYTES as usize - sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize - sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize - sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize - sop_render::spray::GPU_ALLOWANCE_BYTES as usize - sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize - sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize - sop_render::lamp_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::sun_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize-sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize,
+            gpu_bytes: (512usize * 1024 * 1024).checked_sub(sop_render::mapped_water::QUALITY_GPU_ALLOWANCE_BYTES as usize + sop_render::charles_stone::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_statues::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize + sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize + sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize + sop_render::spray::GPU_ALLOWANCE_BYTES as usize + sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize + sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize + usize::try_from(quality.gpu_allowance_bytes()).context("Source shadow GPU invoice")? + sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize + sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize).context("Source shadow/current world GPU envelope")?,
         })?;
         let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
         let map_scope=if physics {
@@ -498,6 +523,8 @@ impl Streaming {
         let water_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_water_jobs::COORDINATOR_BYTES).ok_or_else(||anyhow::anyhow!("water coordinator CPU budget"))?)}else{None};
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
         let shelter_effects=crate::native_shelter_effects::State::new(&cache,&index)?;
+        let mut built_up=crate::native_built_up::State::new(&index,&cache,crate::navigation::BUILT_UP_RECEIPTS)?;
+        built_up.refresh(&index,&cache,navigation.revision(),navigation.built_up_receipts())?;
         Ok(Self {
             umbrellas:None,spray:None,
             shadow_interest:std::sync::Mutex::new(None),
@@ -521,6 +548,7 @@ impl Streaming {
             index,
             country_charge:None,
             country_places:Default::default(),
+            built_up,
             source: Arc::new(TrackedAssets {
                 inner: Assets::new(location)?,
                 trace: trace.clone(),
@@ -670,6 +698,8 @@ impl Streaming {
         proxy: &EventLoopProxy<Event>,
         mut physics: Option<&mut crate::native_physics_main::State>,
     ) -> Result<()> {
+        let density_ready=self.built_up.refresh(&self.index,&self.cache,self.navigation.revision(),self.navigation.built_up_receipts())?;
+        if !density_ready{self.last_demand=None;}
         let StreamView {
             eye,
             photo_target,
@@ -720,7 +750,7 @@ impl Streaming {
                 // GPU reset retains these accepted CPU/collision payloads while
                 // Coarse/Fine becomes Collision. Their actual current actors
                 // must keep the same support ticket until reupload completes.
-                |tile| (self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
+                |tile| (!density_ready||self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
             // Source anywhere loads its real initial380m cohort before Crowd,
             // stock and Footfall may observe it. These are World demands only;
@@ -767,7 +797,7 @@ impl Streaming {
             // A refused mandatory actor transaction needs residency room, not
             // the source cooker's entire worker reservation. The typed exact
             // byte request remains with its real owner until admission.
-            let mandatory_residency=self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
+            let mandatory_residency=!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
             if mandatory_residency {
                 demand.retain(|d| d.required);
             }
@@ -1022,7 +1052,7 @@ impl Streaming {
         g: &sop_core::play::Game,
         options: sop_core::play::PlayOptions,
     ) -> bool {
-        actors_playable(&self.coverage, &self.cache, g, options)
+        self.built_up.ready(self.navigation.revision()) && actors_playable(&self.coverage, &self.cache, g, options)
     }
     pub fn retry(&mut self) {
         self.navigation.retry();

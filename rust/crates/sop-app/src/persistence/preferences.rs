@@ -103,6 +103,12 @@ pub struct FirstPersonEdit {
     pub vr_short_view: Option<bool>,
 }
 impl FirstPersonPrefs {
+    /// The values setFirstPersonOptions would keep for this pick (a preview;
+    /// nothing is stored).
+    pub fn applied(mut self, pick: FirstPersonEdit) -> Self {
+        self.apply(pick);
+        self
+    }
     fn apply(&mut self, pick: FirstPersonEdit) {
         if let Some(v) = pick.vr_short_view {
             self.vr_short_view = v;
@@ -334,6 +340,7 @@ impl Preferences {
                 return self.graphics.edit_custom(change, store);
             }
             PreferenceEdit::Reflections(r) => return self.graphics.set_reflections(r, store),
+            PreferenceEdit::Water(on) => return self.graphics.set_water(on,store),
             _ => {}
         }
         let (key, value) = match edit {
@@ -372,7 +379,7 @@ impl Preferences {
             PreferenceEdit::Radio(_)
             | PreferenceEdit::Character(_)
             | PreferenceEdit::GraphicsCustom(_)
-            | PreferenceEdit::Reflections(_) => unreachable!(),
+            | PreferenceEdit::Reflections(_)|PreferenceEdit::Water(_) => unreachable!(),
             PreferenceEdit::Tab(v) => {
                 self.tab = v;
                 ("settingsTab", v.as_str().into())
@@ -410,6 +417,8 @@ pub enum PreferenceEdit {
     GraphicsCustom(super::graphics::CustomEdit),
     /// Source Graphics.setReflections (Settings > Wet streets).
     Reflections(super::graphics::Reflections),
+    /// Source waterChoice (water=on/off), independent of the stored tier.
+    Water(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PersistenceOutcome {

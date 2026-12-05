@@ -18,7 +18,6 @@ pub(crate) struct Token {
 }
 pub(crate) struct Reservation {
     pub(super) stamp: (u64, u64),
-    pub(super) requests: [Option<Request>; 8],
     pub(super) capacity: ActorCapacity,
 }
 impl Reservation {
@@ -36,6 +35,7 @@ pub(crate) fn retained_capacity_bytes() -> usize {
         + std::mem::size_of::<bool>()
         + std::mem::size_of::<usize>()
         + std::mem::size_of::<Option<sop_core::network::NetworkError>>()
+        + 1024 * std::mem::size_of::<Option<Request>>()
         + 8 * (std::mem::size_of::<Option<sop_core::crowd::Look>>()
             + std::mem::size_of::<Option<(u64, u64)>>())
 }

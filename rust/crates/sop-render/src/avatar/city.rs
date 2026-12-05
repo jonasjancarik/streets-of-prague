@@ -499,10 +499,10 @@ fn pipelines(
             bind_group_layouts: &layouts,
             immediate_size: 0,
         });
-    let module = crate::portable_depth::create(&renderer.device, wgpu::ShaderModuleDescriptor {
+    let module = crate::portable_depth::create_with_quality(&renderer.device, wgpu::ShaderModuleDescriptor {
             label: Some("retained instanced civilian source variant"),
             source: wgpu::ShaderSource::Wgsl(code.into()),
-        });
+        },renderer.shadow_quality());
     [false, true].map(|phone| {
         crate::sun_shadows::Pipeline::new(&renderer.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("shared civilian body/phone instanced"),

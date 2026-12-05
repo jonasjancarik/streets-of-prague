@@ -346,6 +346,7 @@ pub struct SourceTarget<'a> {
     /// The shared lighting (or lighting+atmosphere) layout bound at group 3.
     pub shared_layout: &'a wgpu::BindGroupLayout,
     pub samples: u32,
+    pub quality:crate::shadow_quality::Quality,
 }
 #[derive(Clone, Copy)]
 pub struct Inputs<'a> {
@@ -391,16 +392,17 @@ fn pipeline(
     groups: &[Option<&wgpu::BindGroupLayout>],
     format: wgpu::TextureFormat,
     samples: u32,
+    quality:crate::shadow_quality::Quality,
 ) -> Pipelines {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("standing tram wire layouts"),
         bind_group_layouts: groups,
         immediate_size: 0,
     });
-    let module = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
+    let module = crate::portable_depth::create_with_quality(device, wgpu::ShaderModuleDescriptor {
         label: Some("source wires.ts materials"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
-    });
+    },quality);
     let [wire, pole] = layouts();
     let make = |label, vs, fs, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], cull| {
         crate::sun_shadows::Pipeline::new(device,&wgpu::RenderPipelineDescriptor {
@@ -515,6 +517,7 @@ impl ReadyTramWires {
             &[Some(i.camera_layout), Some(&material_layout)],
             i.surface_format,
             1,
+            Default::default(),
         );
         let source = i.source.zip(source_code).map(|(s, code)| {
             let groups = [
@@ -526,7 +529,7 @@ impl ReadyTramWires {
             (
                 s.profile,
                 s.samples,
-                pipeline(device, &code, &groups, SCENE_FORMAT, s.samples),
+                pipeline(device, &code, &groups, SCENE_FORMAT, s.samples,s.quality),
             )
         });
         let actors=poles::Actors::new(device);

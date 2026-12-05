@@ -93,6 +93,7 @@ pub enum Edit {
     Ambient(u8),
     /// Source setReflections.
     Reflections(Reflections),
+    Water(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -111,7 +112,7 @@ pub enum Save {
 }
 /// Which Source settings this host can actually apply right now. A false flag
 /// keeps the row visible, read-only, with the stored value preserved. Source
-/// graphics levels and Water have no Rust owner yet: those rows are always gates.
+/// Graphics presets remain gated until every required tier consumer is ready.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Supports {
     /// The host has the first-person field of view/look/walking camera panel.
@@ -126,6 +127,8 @@ pub struct Supports {
     pub ambient: bool,
     /// The host draws the wet streets' reflections from the Source setting.
     pub reflections: bool,
+    /// Genuine prepared Source water, with its current/recovery shader input.
+    pub water:bool,
 }
 /// The graphics state the host reports for the Graphics page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -372,6 +375,7 @@ impl Panel {
                     Action::Edit(Edit::Reflections(REFLECTIONS[n]))
                 })
             }
+            Row::Water => on_off(g.water,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Water(on))),
             Row::MotionBlur => on_off(s.motion_blur, step)
                 .map_or(Action::Consumed, |on| Action::Edit(Edit::MotionBlur(on))),
             Row::Minimap => on_off(s.minimap, step)
@@ -549,7 +553,8 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::Ambient => s.supports.ambient,
         Row::WetStreets => s.supports.reflections,
         Row::MotionBlur => s.supports.motion_blur,
-        Row::CarHandling | Row::CrashSlowMo | Row::Quality | Row::Water => false,
+        Row::Water=>s.supports.water,
+        Row::CarHandling | Row::CrashSlowMo | Row::Quality => false,
     }
 }
 fn message(selected: Row, s: Snapshot) -> &'static str {
@@ -564,7 +569,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         }
         Row::Graphics => "ENTER OPENS GRAPHICS",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
-        Row::Quality if g.choice == Choice::Custom => "ONLY GLOW AND AO OF CUSTOM APPLY HERE YET",
+        Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
         Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
         row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",
         Row::Glow if g.refused == Some(Row::Glow) => "COULD NOT CHANGE THIS - KEPT AS BEFORE",
@@ -646,8 +651,8 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "PHYSICAL IS THE ONLY HANDLING" => "Jediný jízdní model je fyzikální",
         "NOT AVAILABLE IN THIS GAME YET" => "V této hře zatím nedostupné",
         "GRAPHICS LEVELS ARE NOT IN THIS GAME YET" => "Úrovně grafiky v této hře zatím nejsou",
-        "ONLY GLOW AND AO OF CUSTOM APPLY HERE YET" => {
-            "Z vlastní grafiky tu zatím platí jen záře a AO"
+        "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET" => {
+            "Některá vlastní nastavení zatím nejsou dostupná"
         }
         "CHANGING THIS CHOOSES CUSTOM GRAPHICS" => "Změna zvolí vlastní grafiku",
         "SET FOR THIS RUN BY A LAUNCH OPTION" => "Pro toto spuštění dáno parametrem",

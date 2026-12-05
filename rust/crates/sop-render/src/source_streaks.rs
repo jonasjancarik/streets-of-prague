@@ -137,10 +137,10 @@ impl Renderer {
             bind_group_layouts: &[Some(&self.camera_layout), Some(&layout), Some(&empty), Some(&shared.layout)],
             immediate_size: 0,
         });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source streaks additive"),
             source: wgpu::ShaderSource::Wgsl(code.into()),
-        });
+        },self.shadow_quality());
         let pipeline = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Source streaks after opaque"),
             layout: Some(&pl),

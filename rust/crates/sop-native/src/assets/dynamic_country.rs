@@ -768,6 +768,10 @@ mod tests {
             source.scoped_country(index.clone(), id, cancel.clone(), Credit::Metadata(&credit))?;
         let header = nav.read_bounded("tiles/-1_2.json", 512 * 1024).await?;
         let decoded = sop_world::TileMetadata::decode(&header, &index, -1, 2)?;
+        let scalar=sop_world::built_up::Receipt::decode_metadata(&index,id,&header,32*1024*1024)?;
+        assert_eq!(scalar,prepared.world.built_up.iter().find(|r|r.tile()==id).copied());
+        assert!(scalar.is_some());
+        assert!(sop_world::built_up::Receipt::decode_metadata(&index,id,&header,0).is_err());
         assert_eq!(
             decoded.walk.len(),
             prepared

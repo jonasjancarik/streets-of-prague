@@ -101,10 +101,10 @@ impl Effects {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source guns/LightFx"),
             source: wgpu::ShaderSource::Wgsl(shader()?.into()),
-        });
+        },r.shadow_quality());
         let additive = wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::One,

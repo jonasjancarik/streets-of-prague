@@ -290,10 +290,10 @@ impl crate::Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source trees/season/bark/cards"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
-            });
+            },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x2,7=>Float32x4,8=>Float32x3];
         let pipeline = self
             .device

@@ -1,5 +1,4 @@
-//! Actual source spawnAt/knock/revive. Native ambient target and reserved
-//! ejection capacity are separate host decisions; no full-capacity actor reuse.
+//! Actual source spawnAt/knock/revive. Source callback reuses the same person at the authenticated Figure capacity.
 use super::*;
 use crate::driving::cycle::RiderLook;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +14,21 @@ pub(super) fn revive(p: &mut Person) {
     }
 }
 impl Crowd {
+    /// Source Figure capacity is independent of Native callback staging slots.
+    pub fn set_source_room(&mut self,room:usize)->Result<(),Error>{
+        if room==0||room>self.capacity()||!self.people.is_empty()||self.pending.is_some(){return Err(Error::Invalid("Source Crowd room phase"));}
+        self.source_room=Some(room);Ok(())
+    }
+    pub fn source_reuses(&self)->bool { self.source_room.is_some_and(|n|self.people.len()>=n) }
+    pub fn source_vacancies(&self)->usize { self.source_room.unwrap_or(self.capacity()).saturating_sub(self.people.len()+usize::from(self.pending.is_some()&&self.pending_reuse.is_none())) }
+    pub(super) fn admit_reused(&mut self,ids:&CityIds)->Result<Option<CityActorId>,Error>{
+        let (id,revision)=self.pending_reuse.ok_or(Error::Invalid("Source reused person receipt"))?;
+        let actor=self.people.iter_mut().find(|p|p.id()==id).ok_or(Error::Invalid("Source reused person retired"))?;
+        if actor.revision!=revision||!ids.owns(&actor.lease){return Err(Error::Invalid("Source reused person owner/pose"));}
+        let next=revision.0.checked_add(1).ok_or(Error::Limit("Source person pose revision"))?;
+        actor.data=self.pending.take().ok_or(Error::Invalid("Source reused person candidate"))?;
+        actor.revision=PoseRevision(next);self.pending_spawn=None;self.pending_reuse=None;Ok(Some(id))
+    }
     pub fn preflight_spawn_at(&self, graph: &WalkGraph, ids: &CityIds) -> Result<(), Error> {
         self.preflight_spawn_at_inner(graph, ids, None)
     }
@@ -39,7 +53,7 @@ impl Crowd {
             || ids.available() > 0,
             |c| ids.owns_capacity(c) && c.remaining() > 0,
         );
-        if self.pending.is_some() || self.available() == 0 || !id_ready {
+        if self.pending.is_some() || !self.source_reuses() && (self.available() == 0 || !id_ready) {
             return Err(Error::Limit("source spawnAt reserved capacity"));
         }
         if self.indexed.is_empty()
@@ -102,6 +116,11 @@ impl Crowd {
                 .pending
                 .as_ref()
                 .ok_or(Error::Invalid("pending source spawnAt"));
+        }
+        if self.source_reuses(){
+            let mut cursor=self.begin_spawn_at_cursor(graph,point,rider)?;
+            if !matches!(self.advance_spawn_at_cursor(&mut cursor,env,wardrobe,r,&mut |_|true)?,SpawnProgress::Ready){return Err(Error::Invalid("Source synchronous reuse support"));}
+            return self.pending.as_ref().ok_or(Error::Invalid("Source reused candidate"));
         }
         if self.people.len() >= self.limits.people {
             return Err(Error::Limit("crowd ejection capacity"));
@@ -167,7 +186,7 @@ impl Crowd {
         Ok(self.pending.as_ref().unwrap())
     }
     pub fn available(&self) -> usize {
-        self.limits.people - self.people.len() - usize::from(self.pending.is_some())
+        self.limits.people - self.people.len() - usize::from(self.pending.is_some()&&self.pending_reuse.is_none())
     }
     pub fn knock(
         &mut self,
@@ -271,3 +290,7 @@ impl Crowd {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path="reuse_tests.rs"]
+mod reuse_tests;

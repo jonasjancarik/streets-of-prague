@@ -546,10 +546,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("actual standing signal materials"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
-            });
+            },self.shadow_quality());
         let pipelines = std::array::from_fn(|lod| {
             std::array::from_fn(|role| {
                 pipeline(self, &module, &layout, lod == 1, role, scene.sample_count())

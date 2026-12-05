@@ -41,7 +41,7 @@ impl NativeCrowd {
         stamp: (u64, u64),
         graph: &WalkGraph,
         world: &impl Ground,
-        requests: &[Option<Request>; 8],
+        requests: &[Option<Request>],
         support: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
     ) -> Result<(Token, crowd::SpawnRegionReceipt), NetworkError> {
         let n = requests.iter().flatten().count();
@@ -49,7 +49,8 @@ impl NativeCrowd {
             || stamp.1 == 0
             || n == 0
             || self.riders.is_some()
-            || n > self.spare_ejections()
+            || n>1024
+            || self.source_population.is_none() && n > self.spare_ejections()
         {
             return Err(NetworkError::Limit("R2 rider actual capacity"));
         }
@@ -65,10 +66,11 @@ impl NativeCrowd {
         // the actual Source ejection callback, using its retained chosen birth.
         let _ = (world, support);
         let prepared = crowd::SpawnRegionReceipt::default();
-        let capacity = self.ids.reserve_capacity(n)?;
+        let people=if self.source_population.is_some(){n.min(self.core.source_vacancies())}else{n};
+        let capacity = self.ids.reserve_capacity(people)?;
+        self.rider_requests.clear();self.rider_requests.extend_from_slice(requests);
         self.riders = Some(Reservation {
             stamp,
-            requests: *requests,
             capacity,
         });
         Ok((
@@ -178,8 +180,8 @@ impl NativeCrowd {
     ) -> Result<(), NetworkError> {
         self.check_r2_token(t)?;
         let r = self.riders.as_ref().unwrap();
-        let request = r
-            .requests
+        let request = self
+            .rider_requests
             .iter()
             .flatten()
             .find(|r| r.id == id)
@@ -190,7 +192,7 @@ impl NativeCrowd {
         if look.look != request.rider.look || car.courier.is_some() != request.bag {
             return Err(NetworkError::Invalid("R2 rider actual appearance/bag"));
         }
-        if r.capacity.remaining() == 0 {
+        if r.capacity.remaining() == 0 && !self.core.source_reuses() {
             return Err(NetworkError::Limit("R2 rider consumed capacity"));
         }
         if self.core.pending().is_none() {
@@ -202,7 +204,7 @@ impl NativeCrowd {
     }
     pub(crate) fn release_r2_ejections(&mut self, t: Token) -> Result<(), NetworkError> {
         self.check_r2_token(&t)?;
-        self.riders.take();
+        self.riders.take();self.rider_requests.clear();
         Ok(())
     }
     #[allow(
@@ -261,8 +263,8 @@ impl NativeCrowd {
                 .run_with_capacity(car, velocity, hurt, &mut context, &mut r.capacity)
         };
         if let Ok(Some(out)) = result {
-            let request = r
-                .requests
+            let request = self
+                .rider_requests
                 .iter_mut()
                 .find(|r| r.is_some_and(|r| r.id == id))
                 .unwrap();
@@ -368,4 +370,34 @@ mod tests {
         );
         a.release_r2_ejections(token).unwrap();
     }
+    #[test]
+    fn actual_contact_requests_use_crowd_pool_beyond_seven_without_issuing_people(){
+        let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();
+        let mut graph=WalkGraph::default();let _batch=graph.add_batch(serde_json::from_value(fixture["cases"][0]["definition"]["edges"].clone()).unwrap()).unwrap();
+        let settings=crowd::population::Settings::default();let ids=CityIds::new_with_crowd_pool(graph.budget(),1024,settings.capacity()).unwrap();
+        let people=ids.crowd_pool().unwrap();let mut c=NativeCrowd::new_source(&graph,ids.clone(),MAX_CIVILIANS,settings).unwrap();
+        let leases:Vec<_>=(0..13).map(|_|ids.allocate().unwrap()).collect();
+        let mut car=Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,0.,0.,0.).unwrap();car.seat_cycle(crowd::Look::SOURCE_SELF).unwrap();
+        let requests:Vec<_>=leases.iter().map(|l|Some(Request{id:l.id(),rider:car.cycle_rider().unwrap(),region:[[0.;2];2],bag:false})).collect();
+        let primary=ids.available();let free=people.available();
+        let (token,_)=c.reserve_r2_ejections((9,1),&graph,&Flat,&requests,&mut |_|panic!("no speculative Source place query")).unwrap();
+        assert_eq!(people.available(),free-13);assert_eq!(ids.available(),primary);assert!(c.core.people().is_empty());
+        c.preflight_r2_ejection(&token,leases[12].id(),&car,&graph).unwrap();c.release_r2_ejections(token).unwrap();
+        assert_eq!(people.available(),free);assert_eq!(ids.available(),primary);
+    }
+    #[test]
+    fn same_prefix_reused_civilian_cannot_consume_the_solved_old_pose(){
+        let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();
+        let mut graph=WalkGraph::default();let _batch=graph.add_batch(serde_json::from_value(fixture["cases"][0]["definition"]["edges"].clone()).unwrap()).unwrap();
+        let ids=CityIds::new(graph.budget(),8).unwrap();let mut c=NativeCrowd::new_with_capacity(&graph,ids.clone(),1,8).unwrap();
+        c.core.set_source_room(1).unwrap();let p=graph.edges()[0].path().at(2.);
+        c.prepare_first(&graph,&Flat,[p.x,p.y],Wardrobe::default(),&mut||0.4).unwrap();let id=c.admit(&Flat,&mut |_|true).unwrap().unwrap();
+        let mut keys=[None;MAX_CIVILIANS];keys[0]=Some(id);let mut revisions=[Default::default();MAX_CIVILIANS];revisions[0]=c.contact_revision(id).unwrap();
+        c.rigid_contacts.begin_with_revisions((9,1),keys,revisions).unwrap();
+        let env=NativeEnvironment{ground:&Flat,traffic:None,velocities:&[],foreground:None};
+        c.core.prepare_spawn_at(&graph,&env,[p.x+1.,p.y],None,Wardrobe::default(),&mut||0.4).unwrap();assert_eq!(c.core.admit(&ids,&mut |_|true).unwrap(),Some(id));
+        let revision=c.contact_revision(id);assert_eq!(c.rigid_contacts.consume_with_revision((9,1),id,revision).unwrap(),rigid_contacts::Outcome::ReusedBeforeEffects);
+        assert!(c.rigid_contacts.consume_with_revision((9,1),id,revision).is_err());assert_eq!(c.core.people().len(),1);
+    }
+
 }

@@ -2,6 +2,10 @@
 pub mod assets;
 mod pair;
 use anyhow::{Context, Result};
+pub const FRAME_BYTES:u64=80;
+/// Additional current16B + candidate16B settings and actual16B Queue staging, prepaid
+/// from the existing World tile GPU envelope before family allocation.
+pub const QUALITY_GPU_ALLOWANCE_BYTES:u64=48;
 pub fn shader() -> Result<String> {
     let source = crate::native_asphalt::shader()?;
     let at = source
@@ -41,6 +45,11 @@ mod tests {
         )
         .validate(&m)
         .unwrap();
+        let (_,ty)=m.types.iter().find(|(_,t)|t.name.as_deref()==Some("WaterFrame")).expect("actual water frame type");
+        let wgpu::naga::TypeInner::Struct{span,..}=ty.inner else{panic!("actual water frame struct")};
+        assert_eq!(u64::from(span),super::FRAME_BYTES);
+        assert!(s.contains("fn water_slope(p:vec2<f32>,time:f32,quiet:bool)->vec2<f32>{if(water_frame.settings.x<.5){return vec2(0.);}"));
+        assert!(s.contains("quiet:bool,lamps:vec3<f32>)->vec3<f32>{if(water_frame.settings.x<.5){return vec3(0.);}"));
     }
 }
 
@@ -53,9 +62,11 @@ use std::sync::{Arc, Weak};
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     map: usize,
-    values: [[f32; 4]; 4],
+    values: [[f32; 4]; 5],
 }
 impl Input {
+    pub fn with_water(mut self,on:bool)->Self{self.values[4][0]=f32::from(on);self}
+    pub fn water_enabled(self)->bool{self.values[4][0]>0.5}
     pub fn from_source(
         index: &Arc<sop_world::MapIndex>,
         controls: [f64; 4],
@@ -90,6 +101,7 @@ impl Input {
                 a.map(|v| v as f32),
                 b.map(|v| v as f32),
                 cut.unwrap_or([0.; 4]),
+                [1.,0.,0.,0.],
             ],
         })
     }
@@ -156,6 +168,7 @@ pub(crate) struct Ready {
     /// Source RIVER_MIRROR target/uniform the open water reads (bindings 4, 5).
     river: crate::source_river_mirror::RiverSink,
     overlays: Vec<Overlay>,
+    quality_queued:std::sync::atomic::AtomicU8,
 }
 impl Ready {
     pub(crate) fn river(&self) -> &crate::source_river_mirror::RiverSink {
@@ -178,6 +191,7 @@ impl Ready {
     }
     pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
         q.write_buffer(&self.frame, 0, bytemuck::cast_slice(&input.values));
+        self.quality_queued.store(if input.water_enabled(){2}else{1},std::sync::atomic::Ordering::Relaxed);
     }
     pub(crate) fn draw<'a>(
         &'a self,
@@ -254,6 +268,7 @@ impl crate::Renderer {
                     .sum::<usize>()
         })
     }
+    pub fn mapped_water_effects_queued(&self)->Option<bool>{self.mapped_water.as_ref().and_then(|r|match r.quality_queued.load(std::sync::atomic::Ordering::Relaxed){1=>Some(false),2=>Some(true),_=>None})}
     pub fn mapped_water_texture_bytes(&self) -> u64 {
         self.mapped_water
             .as_ref()
@@ -291,6 +306,7 @@ impl crate::Renderer {
         asphalt.check(&self.lighting_owner, &shared.token, samples)?;
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let code=shader()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let river = crate::source_river_mirror::sink_layout_entries();
@@ -305,7 +321,7 @@ impl crate::Renderer {
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
                             has_dynamic_offset: false,
-                            min_binding_size: std::num::NonZeroU64::new(64),
+                            min_binding_size: std::num::NonZeroU64::new(FRAME_BYTES),
                         },
                         count: None,
                     },
@@ -342,7 +358,7 @@ impl crate::Renderer {
         let frame = crate::buffer_upload::create(
             &self.device,
             "actual Source water frame",
-            bytemuck::cast_slice(&[0f32; 16]),
+            bytemuck::cast_slice(&[0f32; 20]),
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         )?;
         let atlas = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -386,10 +402,10 @@ impl crate::Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source mapped water/waves/banks"),
-                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
-            });
+                source: wgpu::ShaderSource::Wgsl(code.into()),
+            },self.shadow_quality());
         let pl = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -520,6 +536,7 @@ impl crate::Renderer {
             sampler,
             river,
             overlays: Vec::new(),
+            quality_queued:std::sync::atomic::AtomicU8::new(0),
         });
         Ok(())
     }

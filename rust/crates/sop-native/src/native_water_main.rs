@@ -92,13 +92,13 @@ impl App {
         let input = self.water_banks.borrow_mut().frame(
             index,
             camera.eye,
-            self.render_life_size(),
+            self.render_life_size()&&self.audio_preferences.graphics().water_effective(),
             bare,
             self.standing_tree_cut()?,
         )?;
-        packet.with_mapped_water(input)
+        packet.with_mapped_water(input.with_water(self.audio_preferences.graphics().water_effective()))
     }
     pub(super) fn water_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.mapped_water_ready()),"error":self.gpu.as_ref().and_then(|g|g.water_error.as_deref()),"cpu":self.streaming.as_ref().map(|s|s.water.status()),"atlas_cpu_bytes":self.water_source.as_ref().map_or(0,|p|p.retained_bytes()),"atlas_gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_water_texture_bytes()),"buffer_gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_water_buffer_bytes()),"renderer_cpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_water_cpu_bytes()),"bank_frame":self.water_banks.borrow().last_control,"station_cpu_bytes":self.water_banks.borrow().retained_bytes(),"atlas_sha256":sop_render::mapped_water::assets::SHA256_HEX,"weir_view_depth_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.mapped_water_weir_ready()),"river_sink_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.river_sink_gpu_bytes()),"scene_model_mirror_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_river_mirror_ready()),"scene_lamp_reflection_ready":false,"support_ir_changed":false})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.mapped_water_ready()),"error":self.gpu.as_ref().and_then(|g|g.water_error.as_deref()),"cpu":self.streaming.as_ref().map(|s|s.water.status()),"atlas_cpu_bytes":self.water_source.as_ref().map_or(0,|p|p.retained_bytes()),"atlas_gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_water_texture_bytes()),"buffer_gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_water_buffer_bytes()),"renderer_cpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.mapped_water_cpu_bytes()),"bank_frame":self.water_banks.borrow().last_control,"station_cpu_bytes":self.water_banks.borrow().retained_bytes(),"atlas_sha256":sop_render::mapped_water::assets::SHA256_HEX,"weir_view_depth_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.mapped_water_weir_ready()),"river_sink_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.river_sink_gpu_bytes()),"scene_model_mirror_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_river_mirror_ready()),"scene_lamp_reflection_ready":false,"support_ir_changed":false,"water_preference":self.audio_preferences.graphics().water(),"effects_wanted":self.audio_preferences.graphics().water_effective(),"effects_queued":self.gpu.as_ref().and_then(|g|g.renderer.mapped_water_effects_queued()),"frame_bytes":sop_render::mapped_water::FRAME_BYTES,"quality_gpu_allowance_bytes":sop_render::mapped_water::QUALITY_GPU_ALLOWANCE_BYTES})
     }
 }

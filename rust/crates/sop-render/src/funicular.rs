@@ -288,10 +288,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("authentic funicular materials"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
-            });
+            },self.shadow_quality());
         let opaque = pipeline(self, &module, &layout, scene.sample_count(), false);
         let glass = pipeline(self, &module, &layout, scene.sample_count(), true);
         // wgpu scopes are a LIFO stack; create both pop futures before waiting.

@@ -140,6 +140,13 @@ assert(!photoCheck||(!rapierCheck&&!radioCheck&&!occupiedRestoreCheck),'--photo-
 const binsCheck = process.argv.includes('--bins-check');
 const menuLang = option('menu-lang');
 const seedProfile = option('seed-profile');
+// Reuse accepted route evidence when only modal controls/start-screen wiring changed.
+const uiOnly = process.argv.includes('--ui-only');
+assert(!uiOnly || (fast && seedProfile && (firstPersonCheck || pointerCheck)
+  && !rapierCheck && !radioCheck && !occupiedRestoreCheck && !gamepadCheck
+  && !asphaltCheck && !pavementCheck && !pavedGroundCheck && !standingCheck
+  && !fencesCheck && !staticTramCheck && !footShadeCheck && !binsCheck && !weatherCheck),
+  '--ui-only requires a genuine noon foot seed, --fast and affected controls; no content/drive acceptance');
 assert(!menuLang || menuLang === 'cs', 'this observer supports a canonical Czech menu preference');
 assert(!(fast && radioCheck), 'live radio requires real output and wall time');
 assert(!(radioCheck && occupiedRestoreCheck), 'select one occupied restore scenario');
@@ -734,6 +741,29 @@ async function inspectMappedBins(s) {
 
 try {
   let s = await start();
+  if (uiOnly) {
+    assert(!s.game.driving && !s.game.paused, 'UI check needs the genuine saved foot state');
+    if (firstPersonCheck) {
+      const checked = await checkFirstPerson({call,step:steps,shot:capture,mark:record,profile,deviceLoss});
+      s = checked.state; firstPersonReceipt = checked.receipt;
+    }
+    s = await saved('hand:1');
+    if (pointerCheck) {
+      pointerReceipt = await checkPointerSettings({call,shot:capture});
+      s = await call({op:'status'});
+    }
+    const exited = s;
+    await stop();
+    if (startScreenCheck)
+      startScreenReceipt = await checkStartScreen({call,start,stop,out,profile,exited,pointerInput:pointerCheck});
+    writeFileSync(join(out,'result.json'), JSON.stringify({passed:true,correctness_only:true,
+      scope:'Focused real saved-foot controls and Source start screen; accepted driving evidence reused separately',
+      performance_qualified:false,audio_output_checked:false,binary,binary_sha256:binaryHash,
+      source_seed_sha256:seedHash,first_person_check:firstPersonReceipt,
+      pointer_ui_check:pointerReceipt,start_screen_check:startScreenReceipt,
+      fixed_steps:fixed.stats,trace},null,2));
+    console.log(`Passed focused native controls/start screen: ${out}`);
+  } else {
   if (facadeCache) {
     assert.equal(s.facades?.errors.length, 0, 'derived facade cache was rejected');
     assert(s.facades.tiles.length >= 2, 'route facade tiles are not resident');
@@ -1072,6 +1102,7 @@ try {
     tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));
   console.log(`Passed native playable Prague route, streamed Physical drive, settings and reload: ${out}`);
+  }
   }
 } catch(error) {
   if(rapierCheck)writeFileSync(join(out,'result.json'),JSON.stringify({passed:false,correctness_only:true,

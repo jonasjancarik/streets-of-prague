@@ -337,6 +337,10 @@ where
         let outcome = self.prefs.edit(PreferenceEdit::GraphicsCustom(change), &mut self.store);
         self.persistence(outcome)
     }
+    /// Source setWater: memory first, then its caught on/off write.
+    pub fn set_water(&mut self,on:bool)->Persistence{
+        let outcome=self.prefs.edit(PreferenceEdit::Water(on),&mut self.store);self.persistence(outcome)
+    }
     /// Source setReflections: memory first, then its caught write.
     pub fn set_reflections(&mut self, r: sop_app::persistence::graphics::Reflections) -> Persistence {
         let outcome = self.prefs.edit(PreferenceEdit::Reflections(r), &mut self.store);

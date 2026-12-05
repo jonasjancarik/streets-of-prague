@@ -54,6 +54,9 @@ impl Input {
     pub(crate) fn check(&self,camera:&crate::CameraUniform)->Result<()> {ensure!(bytemuck::bytes_of(&self.camera)==bytemuck::bytes_of(camera),"sun shadow final camera/source frame mismatch");Ok(())}
 }
 pub(crate) struct Maps {
+    pub size:u32,
+    pub blur:f32,
+    pub every_frame:bool,
     pub uniform:wgpu::Buffer,
     pub camera:wgpu::Buffer,
     pub camera_bind:wgpu::BindGroup,
@@ -67,16 +70,18 @@ pub(crate) struct Maps {
 }
 impl Maps {
     pub fn new(r:&crate::Renderer)->Result<Self>{
+        let quality=r.shadow_quality();quality.validate()?;
+        let size=quality.sun_size.min(r.device.limits().max_texture_dimension_2d);
         let f=r.adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float);
-        ensure!(r.device.limits().max_texture_dimension_2d>=SIZE&&f.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING),"Source High2048 sampled depth unavailable");
+        ensure!(r.device.limits().max_texture_dimension_2d>=size&&f.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING),"Source directional sampled depth unavailable");
         let uniform=r.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source sun/moon matrix and disabled fallback80"),contents:bytemuck::bytes_of(&Uniform::zeroed()),usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST});
         let camera=r.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source separate light camera80"),size:80,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let camera_bind=r.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source caster camera separate from player80"),layout:&r.camera_layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:camera.as_entire_binding()}]});
-        let texture=r.device.create_texture(&wgpu::TextureDescriptor{label:Some("Source High2048 directional sun/moon depth"),size:wgpu::Extent3d{width:SIZE,height:SIZE,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]});
+        let texture=r.device.create_texture(&wgpu::TextureDescriptor{label:Some("Source High2048 directional sun/moon depth"),size:wgpu::Extent3d{width:size,height:size,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]});
         let fallback=r.device.create_texture(&wgpu::TextureDescriptor{label:Some("Source caster non-feedback depth fallback"),size:wgpu::Extent3d{width:1,height:1,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]});
         let sampler=r.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("Source High PCF depth comparison"),compare:Some(wgpu::CompareFunction::LessEqual),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,..Default::default()});
         let mut encoder=r.device.create_command_encoder(&Default::default());for view in [&texture,&fallback].map(|t|t.create_view(&Default::default())){let _pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source disabled shadow map clear"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});}r.queue.submit([encoder.finish()]);
-        Ok(Self{uniform,camera,camera_bind,texture,fallback,sampler,static_kit:Static::new(r),last:std::sync::Mutex::new(None),coverage:std::sync::atomic::AtomicBool::new(false),counts:std::sync::Mutex::new([0;4])})
+        Ok(Self{size,blur:quality.sun_blur,every_frame:quality.sun_every_frame,uniform,camera,camera_bind,texture,fallback,sampler,static_kit:Static::new(r),last:std::sync::Mutex::new(None),coverage:std::sync::atomic::AtomicBool::new(false),counts:std::sync::Mutex::new([0;4])})
     }
 }
 impl Uniform {fn zeroed()->Self{Self{matrix:[[0.;4];4],control:[0.;4]}}}
@@ -99,10 +104,11 @@ pub(crate) fn vertex_pipeline(device:&wgpu::Device,module:&wgpu::ShaderModule,la
  let layout=device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("Source exact caster vertex bindings"),bind_group_layouts:layouts,immediate_size:0});
  pipeline(device,&wgpu::RenderPipelineDescriptor{label:None,layout:Some(&layout),vertex:wgpu::VertexState{module,entry_point:Some(entry),compilation_options:Default::default(),buffers},fragment:None,primitive:wgpu::PrimitiveState{cull_mode:cull,..Default::default()},depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None},alpha)
 }
+#[derive(Clone)]
 pub(crate) struct Static {world:[wgpu::RenderPipeline;2],stone:[wgpu::RenderPipeline;2],landmark:[wgpu::RenderPipeline;2]}
 impl Static{
  pub fn new(r:&crate::Renderer)->Self{
- let module=crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor{label:Some("Source static world-position shadow caster"),source:wgpu::ShaderSource::Wgsl("struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>};@group(0) @binding(0) var<uniform> camera:Camera;@vertex fn vs_main(@location(0)position:vec3<f32>)->@builtin(position) vec4<f32>{return camera.view_projection*vec4(position,1.);}".into())});
+ let module=crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor{label:Some("Source static world-position shadow caster"),source:wgpu::ShaderSource::Wgsl("struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>};@group(0) @binding(0) var<uniform> camera:Camera;@vertex fn vs_main(@location(0)position:vec3<f32>)->@builtin(position) vec4<f32>{return camera.view_projection*vec4(position,1.);}".into())},r.shadow_quality());
  const ATTR:[wgpu::VertexAttribute;1]=wgpu::vertex_attr_array![0=>Float32x3];
  let make=|stride|[false,true].map(|double|vertex_pipeline(&r.device,&module,&[Some(&r.camera_layout)],"vs_main",&[Some(wgpu::VertexBufferLayout{array_stride:stride,step_mode:wgpu::VertexStepMode::Vertex,attributes:&ATTR})],if double{None}else{Some(wgpu::Face::Back)},None));
  Self{world:make(44),stone:make(44),landmark:make(32)}
@@ -145,5 +151,5 @@ impl Interest{
 #[derive(serde::Serialize)]
 pub struct Status{pub map_passes:u64,pub world_draws:u64,pub actor_draws:u64,pub vegetation_draws:u64,pub active:bool,pub coverage_ready:bool,pub size:u32,pub gpu_bytes:u64,pub gpu_allowance_bytes:u64,pub cpu_allowance_bytes:usize,pub owner_epoch:Option<u64>,pub interest:Option<Interest>,pub refresh_ms:u32,pub lamplight_shadows:bool,pub ultra_filter:bool}
 impl crate::Renderer{
- pub fn sun_shadow_status(&self,epoch:u64)->Option<Status>{let maps=&self.shared_atmosphere.as_ref()?.sun_shadows;let last=maps.last.lock().unwrap();let [map_passes,world_draws,actor_draws,vegetation_draws]=*maps.counts.lock().unwrap();Some(Status{map_passes,world_draws,actor_draws,vegetation_draws,active:last.is_some(),coverage_ready:last.is_some_and(|i|i.owner_epoch==epoch)&&maps.coverage.load(std::sync::atomic::Ordering::Relaxed),size:SIZE,gpu_bytes:GPU_BYTES,gpu_allowance_bytes:GPU_ALLOWANCE_BYTES,cpu_allowance_bytes:CPU_BYTES,owner_epoch:last.map(|i|i.owner_epoch),interest:last.map(|i|i.interest),refresh_ms:24,lamplight_shadows:false,ultra_filter:false})}
+ pub fn sun_shadow_status(&self,epoch:u64)->Option<Status>{let maps=&self.shared_atmosphere.as_ref()?.sun_shadows;let last=maps.last.lock().unwrap();let [map_passes,world_draws,actor_draws,vegetation_draws]=*maps.counts.lock().unwrap();Some(Status{map_passes,world_draws,actor_draws,vegetation_draws,active:last.is_some(),coverage_ready:last.is_some_and(|i|i.owner_epoch==epoch)&&maps.coverage.load(std::sync::atomic::Ordering::Relaxed),size:maps.size,gpu_bytes:u64::from(maps.size).pow(2)*4+(GPU_BYTES-TEXTURE_BYTES),gpu_allowance_bytes:u64::from(maps.size).pow(2)*4+(GPU_ALLOWANCE_BYTES-TEXTURE_BYTES),cpu_allowance_bytes:CPU_BYTES,owner_epoch:last.map(|i|i.owner_epoch),interest:last.map(|i|i.interest),refresh_ms:if maps.every_frame{0}else{24},lamplight_shadows:false,ultra_filter:self.shadow_quality().soft})}
 }

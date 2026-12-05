@@ -118,9 +118,9 @@ impl Default for Limits {
         }
     }
 }
-/// Actual mounted allowance after shared civilian/ambient/pending reservations,
-/// supplied by
-/// NativeCrowd. This never declares frame/audio/rider asset readiness.
+/// Shared wardrobe and contact-credit snapshot. Logical car admission uses only
+/// its primary City pool and real body/Look readiness; future ejections reserve
+/// from the actual contact request set independently.
 #[derive(Clone, Copy)]
 pub struct VehicleAdmission {
     pub wardrobe: Wardrobe,
@@ -148,7 +148,7 @@ enum Readiness<'a> {
 impl Readiness<'_> {
     fn validate(&self) -> Result<(), NetworkError> {
         if let Self::Vehicles { admission, .. } = self
-            && (admission.spare_ejections > 7
+            && (admission.spare_ejections > 1024
                 || ![admission.wardrobe.cold, admission.wardrobe.warm]
                     .into_iter()
                     .all(|v| v.is_finite() && (0. ..=1.).contains(&v)))
@@ -665,8 +665,6 @@ pub struct NativeTraffic {
     events: Vec<Event>,
     honk_origins: Vec<HonkOrigin>,
     cycle_honk_origins: Vec<CycleHonkOrigin>,
-    cycle_poses: Vec<CyclePose>,
-    next_cycle_poses: Vec<CyclePose>,
     poses: Vec<Pose>,
     paint_cache: Vec<Option<(CityActorId, [f32; 4], Transform)>>,
     next_poses: Vec<Pose>,
@@ -760,9 +758,7 @@ impl NativeTraffic {
             bus_passenger:None,
             events: Vec::with_capacity(limits.events),
             honk_origins: Vec::with_capacity(limits.agents),
-            cycle_honk_origins: Vec::with_capacity(7),
-            cycle_poses: Vec::with_capacity(7),
-            next_cycle_poses: Vec::with_capacity(7),
+            cycle_honk_origins: Vec::with_capacity(limits.agents),
             poses: Vec::with_capacity(limits.agents),
             paint_cache: vec![None; 1024],
             next_poses: Vec::with_capacity(limits.agents),
@@ -905,13 +901,13 @@ impl NativeTraffic {
         &self.events
     }
     /// Called once per render refresh, never fixed-step. The bounded preview
-    /// reserves at most7 mounted riders, below source simple figure capacity64.
+    /// advances the actual admitted riders; drawing and callback credits are separate.
     #[allow(
         dead_code,
         reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
     )]
     pub fn advance_cycle_presentation(&mut self, dt: f64) -> Result<(), NetworkError> {
-        if self.mounted_riders() > 7 || !dt.is_finite() || dt < 0. {
+        if !dt.is_finite() || dt < 0. {
             return Err(NetworkError::Invalid("native cycle render clock"));
         }
         let result = self
@@ -949,8 +945,22 @@ impl NativeTraffic {
         dead_code,
         reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
     )]
-    pub fn cycle_poses(&self) -> &[CyclePose] {
-        &self.cycle_poses
+    #[cfg(test)]
+    pub fn cycle_poses(&self) -> Vec<CyclePose> {
+        let mut rows=Vec::with_capacity(self.limits.agents);
+        self.append_cycle_poses(&mut rows).expect("successful actual Traffic snapshot");rows
+    }
+    /// Append the current successfully extracted Traffic rows directly into the
+    /// Bridge's already-paid whole City-car snapshot bank. No second rider table.
+    pub fn append_cycle_poses(&self,rows:&mut Vec<CyclePose>)->Result<(),NetworkError>{
+        for a in self.traffic.agents(){let v=a.vehicle();let c=&v.car;let VehicleKind::TwoWheel(kind)=c.kind()else{continue;};
+            if rows.len()==1024||rows.len()==rows.capacity(){return Err(NetworkError::Limit("whole city cycle snapshot bank"));}
+            let (id,color,transform)=self.paint_cache.get(v.id().slot() as usize).copied().flatten().ok_or(NetworkError::Invalid("actual cycle published pose"))?;
+            if id!=v.id(){return Err(NetworkError::Invalid("actual cycle snapshot generation"));}
+            rows.push(CyclePose{wheels:None,id,kind,courier:c.courier,paint:[color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
+                x:c.x,y:c.y,h:c.h,height:v.support.height.ok_or(NetworkError::Invalid("actual cycle support height"))?,level:v.support.level,
+                vx:c.vx,vy:c.vy,angular_velocity:c.w,loose:false,braking:c.braking,transform,ride:c.cycle_animation(),rider:c.cycle_rider()});
+        }Ok(())
     }
     #[allow(
         dead_code,
@@ -1714,7 +1724,7 @@ impl NativeTraffic {
                     class,
                 }),
                 VehicleKind::TwoWheel(kind) => {
-                    if self.cycle_honk_origins.len() == 7 {
+                    if self.cycle_honk_origins.len() == self.limits.agents {
                         return Err(NetworkError::Limit("native mounted rider preview"));
                     }
                     self.cycle_honk_origins.push(CycleHonkOrigin {
@@ -1865,45 +1875,21 @@ impl NativeTraffic {
                 self.pending=Some(Pending{candidate,gate:None});
                 self.batch=Some(batch);return Ok(());
             }
-            let mounted = self.mounted_riders()
-                + self
-                    .external_bodies
-                    .iter()
-                    .filter(|b| b.mounted_rider)
-                    .count();
-            let cycle = matches!(candidate.kind(), "bike" | "moto");
-            // Preserve IDs for every existing mounted rider before admitting
-            // another vehicle; no early person lease/source RNG is consumed.
-            let reserved = mounted + usize::from(cycle);
-            let outcome = if self.ids.available() <= reserved
-                && (mounted != 0 || matches!(ready, Readiness::Vehicles { .. }))
-            {
-                SpawnOutcome::Blocked {
-                    candidate,
-                    gate: AdmissionGate::ActorCapacity,
-                }
+            // A car consumes one PRIMARY lease. Rider identities belong to the
+            // separate Crowd pool only at an actual contact callback; a visual
+            // or future-ejection preview cannot suppress this Source constructor.
+            let outcome = if self.ids.available() == 0 {
+                SpawnOutcome::Blocked { candidate, gate: AdmissionGate::ActorCapacity }
             } else {
                 match ready {
                     Readiness::Legacy(ready) => {
                         self.traffic.admit(graph, candidate, ready, random)?
                     }
                     Readiness::Vehicles { admission, ready, .. } => {
-                        if admission.spare_ejections > 7 {
-                            return Err(NetworkError::Limit("native ejection preview reserve"));
-                        }
-                        if cycle&&mounted>=admission.spare_ejections{
-                            self.pending=Some(Pending{candidate,gate:Some(AdmissionGate::ActorCapacity)});
-                            self.batch=Some(batch);return Ok(());
-                        }
-                        let mut available = |need: VehicleNeed| {
-                            (!matches!(need.kind, VehicleKind::TwoWheel(_))
-                                || mounted < admission.spare_ejections)
-                                && ready(need)
-                        };
                         self.traffic.admit_vehicle(
                             graph,
                             candidate,
-                            &mut available,
+                            ready,
                             random,
                             admission.wardrobe,
                         )?
@@ -1933,7 +1919,6 @@ impl NativeTraffic {
     }
     fn extract(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
         self.next_poses.clear();
-        self.next_cycle_poses.clear();
         for a in self.traffic.agents() {
             let v = a.vehicle();
             let c = &v.car;
@@ -1964,31 +1949,7 @@ impl NativeTraffic {
             };
             *cached = Some((v.id(), color, transform));
             match c.kind() {
-                VehicleKind::TwoWheel(kind) => {
-                    if self.next_cycle_poses.len() == 7 {
-                        return Err(NetworkError::Limit("native cycle pose preview"));
-                    }
-                    self.next_cycle_poses.push(CyclePose {
-                        wheels:None,
-                        id: v.id(),
-                        kind,
-                        courier: c.courier,
-                        paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
-                        x: c.x,
-                        y: c.y,
-                        h: c.h,
-                        height,
-                        level: v.support.level,
-                        vx: c.vx,
-                        vy: c.vy,
-                        angular_velocity: c.w,
-                        loose: false,
-                        braking: c.braking,
-                        transform,
-                        ride: c.cycle_animation(),
-                        rider: c.cycle_rider(),
-                    });
-                }
+                VehicleKind::TwoWheel(_) => {}
                 VehicleKind::FourWheel(class) => self.next_poses.push(Pose {
                     id: v.id(),
                     class,
@@ -2010,7 +1971,6 @@ impl NativeTraffic {
             }
         }
         std::mem::swap(&mut self.poses, &mut self.next_poses);
-        std::mem::swap(&mut self.cycle_poses, &mut self.next_cycle_poses);
         Ok(())
     }
     pub fn refresh_poses(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
@@ -2069,8 +2029,6 @@ impl NativeTraffic {
                 * std::mem::size_of::<Option<CityActorId>>()
             + self.honk_origins.capacity() * std::mem::size_of::<HonkOrigin>()
             + self.cycle_honk_origins.capacity() * std::mem::size_of::<CycleHonkOrigin>()
-            + (self.cycle_poses.capacity() + self.next_cycle_poses.capacity())
-                * std::mem::size_of::<CyclePose>()
             + self.external_bodies.capacity() * std::mem::size_of::<ExternalBody>()
             + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
             + self.emergencies.capacity()*std::mem::size_of::<Emergency>()
@@ -2098,7 +2056,7 @@ impl NativeTraffic {
             .collect();
         serde_json::json!({"profile":"native_known_actors","missing":["signals","scheduled_buses","city_parked_cars","full_crowd_population","trams","responders","furniture"],
             "profiles":profiles,"signals":self.signal_status(),
-            "people_snapshot":self.people.len(),"emergency_snapshot":self.emergencies.len(),"cycles":self.cycle_poses,"mounted_riders":self.mounted_riders(),
+            "people_snapshot":self.people.len(),"emergency_snapshot":self.emergencies.len(),"cycles":self.mounted_riders(),"mounted_riders":self.mounted_riders(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
             "initial_complete":self.initialized && !self.initial_cancelled && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),
             "initial_cancelled":self.initial_cancelled,"arrival_population_cancelled":self.arrival_population_cancelled,

@@ -26,7 +26,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
         let tile=TileId(i,j);let raw=std::fs::read(root.join(format!("tiles/{i}_{j}.json"))).unwrap();
         let input=Input::prepare_metadata_bounded(&index,tile,&raw,&||false,metadata::WORKER_BYTES).unwrap();
         let fingerprint=metadata::fingerprint(&input).unwrap();let batches=nav.add_input(input).unwrap();
-        nav.tiles.insert(tile,TileReceipt{batches,fingerprint,index:index.clone(),worlds:0,metadata:true});
+        nav.tiles.insert(tile,TileReceipt{built_up:None,batches,fingerprint,index:index.clone(),worlds:0,metadata:true});
     }
     let ids=CityIds::new(nav.drive.budget(),1024).unwrap();
 
@@ -77,6 +77,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     // current actual owner in addition to the captured unrelated credit.
     let _police_view=crate::native_police_view::View::new(&budget).unwrap();
     let _heavy_view=crate::native_heavy_road_view::View::new(&budget).unwrap();
+    let _bridge=crate::native_motion_bridge::NativeMotionBridge::new(&budget).unwrap();
     let configured_context=budget.usage().bytes;
     let crowd_delta=configured_context as isize-old_context as isize;
     // Both constructors above already include the new fixed48-person role,
@@ -105,7 +106,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     // its alternative PeopleView is not constructed in this same profile.
     drop(people_assets);
     let cycles=crate::native_cycle_view::CycleView::new_population(cycle_assets,&model,civilian,crate::native_crowd_view::outfit,settings.capacity(),&budget).unwrap();
-    let view_permits=crate::native_cycle_view::CycleView::population_bytes(settings.capacity()+7);
+    let view_permits=crate::native_cycle_view::CycleView::population_bytes(settings.capacity()+64);
     let view_retained=cycles.retained_bytes();
     let new=TileId(53,58);
     assert!(!nav.tiles.contains_key(&new));

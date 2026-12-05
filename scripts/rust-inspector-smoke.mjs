@@ -22,9 +22,10 @@ const savePath=(profile,slot)=>join(profile,`kv-${Buffer.from(`save:${slot}`).to
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,value){const raw=JSON.stringify(value,null,2);assert(Buffer.byteLength(raw)<=16*1024*1024,'evidence bound');writeFileSync(p,raw);}
 export async function main(argv){
-  assert(argv.every(a=>/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot|foot-checkpoint|inspect-action)=.+$/.test(a)),'unsupported Metro option; this is silent fixed1/60 correctness');
+  assert(argv.every(a=>a==='--rapier-r2'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot|foot-checkpoint|inspect-action)=.+$/.test(a)),'unsupported Metro option; this is silent fixed1/60 correctness');
   const option=k=>argv.find(a=>a.startsWith(`--${k}=`))?.slice(k.length+3);
-  assert(['run','pay'].includes(option('inspect-action')??'run'),'inspect-action must be run or pay');
+  assert(['run','pay','escalate'].includes(option('inspect-action')??'run'),'inspect-action must be run, pay or escalate');
+  const rapier=argv.includes('--rapier-r2');assert(option('inspect-action')!=='escalate'||rapier,'new escalation acceptance requires the actual R2 backend');
   assert(option('near-traffic-cache'),'--near-traffic-cache=FILE required');
   const data=resolve(root,option('data')??'public/data/praha_now'),indexRaw=read(join(data,'index.json'),4*1024*1024),index=JSON.parse(indexRaw);
   const checkpointDir=option('foot-checkpoint')?resolve(root,option('foot-checkpoint')):null;
@@ -58,7 +59,7 @@ export async function main(argv){
   const interrupt=()=>{interrupted=true;child?.process.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive game lock; no game started'});lease.out();process.exit(130);}};for(const s of signals)process.on(s,interrupt);
   function bound(){assert(!interrupted&&Date.now()<deadline,'whole Metro observer deadline/interruption');assert(!child?.overflow,'bounded native log exceeded');}
   async function call(command){bound();assert(child?.confirmed&&!child.exited,'only confirmed owned child may receive commands');const s=await send(command,child.port);if(s.game)last=s;return s;}
-  function valid(s){bound();assert.equal(s.handling,'physical');if(!s.metro_trip?.active)assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual player support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));
+  function valid(s){bound();assert.equal(s.handling,'physical');if(rapier){assert(s.physics?.compiled&&s.physics.requested&&s.physics.r2_requested,'actual R2 backend required');assert(!s.physics.error&&!s.physics.scene?.fault&&!s.physics.io?.upgrade?.error,'actual R2 fault');}if(!s.metro_trip?.active)assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual player support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));
     if(s.police){assert.equal(s.police.error,null);assert.equal(s.police.gpu_error,null);if(s.police.runtime)assert.equal(s.police.runtime.fault,null);if(s.police.inspector)assert.equal(s.police.inspector.fault,null);}
     if(s.motion)assert.equal(s.motion.fault,null);if(s.traffic?.state)assert.equal(s.traffic.state.fault,null);if(s.crowd?.state)assert.equal(s.crowd.state.fault,null);
     if(s.metro_trip){assert.equal(s.metro_trip.fault,null);assert.equal(s.metro_trip.error,null);assert.equal(s.metro_trip.gpu_error,null);}return s;}
@@ -70,7 +71,7 @@ export async function main(argv){
   async function start(slot,label){bound();assert(!child);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     if(runs.length===0)assert.equal(hash(read(savePath(profile,seedSlot),1024*1024)),seedHash,'initial copied seed changed before native launch');
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
-    const args=['--stream','--traffic','--crowd','--cycles','--police','--near-traffic-cache',near,'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640'];
+    const args=[...(rapier?['--rapier-r1','--rapier-r2']:[]),'--stream','--traffic','--crowd','--cycles','--police','--near-traffic-cache',near,'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640'];
     const process=spawn(binary,args,{cwd:root,windowsHide:true,env:{...globalThis.process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}}),a=child={process,args,port,number:runs.length,exited:false,confirmed:false,log:''};runs.push(a);
     a.done=new Promise(r=>{process.once('error',e=>{a.exited=true;r({error:String(e)});});process.once('exit',(code,signal)=>{a.exited=true;a.exit={code,signal};r(a.exit);});});
     for(const stream of [process.stdout,process.stderr])stream.on('data',b=>{if(Buffer.byteLength(a.log)+b.length>4*1024*1024){a.overflow=true;process.kill();}else a.log+=b;});a.timer=setTimeout(()=>{a.timeout=true;process.kill();},480000);

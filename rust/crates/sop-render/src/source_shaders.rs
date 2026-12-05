@@ -314,6 +314,12 @@ mod tests {
             super::Family::Output,
         ] {
             let source = super::atmosphere_shader(family).unwrap();
+            for soft in [false,true] {
+                let installed=crate::shadow_quality::adapt(source.clone().into(),soft).unwrap_or_else(|e|panic!("Source {family:?} soft={soft}: {e:#}"));
+                let module=wgpu::naga::front::wgsl::parse_str(&installed).unwrap_or_else(|e|panic!("Source {family:?} soft={soft}: {}",e.emit_to_string(&installed)));
+                wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e|panic!("Source {family:?} soft={soft}: {e:?}"));
+                if !soft {assert_eq!(installed,source);}
+            }
             let module = wgpu::naga::front::wgsl::parse_str(&source)
                 .unwrap_or_else(|e| panic!("atmosphere {family:?}: {}", e.emit_to_string(&source)));
             wgpu::naga::valid::Validator::new(
@@ -329,6 +335,27 @@ mod tests {
                 assert!(source.contains("source_apply_fog("));
                 assert!(!super::shader(family).unwrap().contains("source_atmosphere"));
             }
+        }
+        // Same installed facade/landmark/formed families, no fake header or
+        // geometry fixture. This covers the actual fragment-position declarations.
+        for (family,source) in [
+            ("Stone",crate::native_stone::sun_shader()),
+            ("Display",crate::native_display::sun_shader()),
+            ("Windows",crate::native_windows::sun_shader()),
+            ("RoofClutter",crate::native_windows::roof_shader().unwrap()),
+            ("Masonry",crate::native_masonry::shader()),
+            ("Metals",crate::native_metals::shader()),
+            ("Paint",crate::native_paint::shader()),
+            ("Finish",crate::native_finish::shader()),
+            ("ShopSigns",crate::native_shop_signs::shader()),
+            ("CharlesArches",crate::charles_arches::shader().unwrap()),
+            ("CharlesStatues",crate::charles_statues::shader().unwrap()),
+            ("NearCars",crate::near_city_cars::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)).unwrap()),
+            ("Coupe",crate::formed_coupe::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost).unwrap()),
+        ] {
+            let installed=crate::shadow_quality::adapt(source.into(),true).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:#}"));
+            let module=wgpu::naga::front::wgsl::parse_str(&installed).unwrap_or_else(|e|panic!("Source Ultra {family}: {}",e.emit_to_string(&installed)));
+            wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e|panic!("Source Ultra {family}: {e:?}"));
         }
     }
 }

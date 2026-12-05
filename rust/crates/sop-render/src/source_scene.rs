@@ -882,14 +882,14 @@ impl Renderer {
         let modules: Vec<_> = modules
             .into_iter()
             .map(|source| {
-                crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+                crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                         label: Some(if atmosphere.is_some() {
                             "BaseLightingAtmosphereNoPost source family"
                         } else {
                             "BaseLightingNoPost source family"
                         }),
                         source: wgpu::ShaderSource::Wgsl(source.into()),
-                    })
+                    },self.shadow_quality())
             })
             .collect();
         let build = |module: usize,
@@ -951,7 +951,7 @@ impl Renderer {
         // Native forward adaptation for zero-lift, disjoint authored ground
         // layers: preserve base depth for later genuine contact shade/actors.
         let area_world=[false,true].map(|double|pipeline(&self.device,&modules[0],&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:if double{"fs_double_sided"}else{"fs_main"},buffers:&[Some(mesh_buffer())],format:SCENE_FORMAT,topology:triangles,cull:if double{None}else{Some(wgpu::Face::Back)},depth:Some((false,le)),bias:wgpu::DepthBiasState{constant:-8,slope_scale:-2.,clamp:0.},blend:None}));
-        let chip_module=crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor{label:Some("Source lit alpha chips"),source:wgpu::ShaderSource::Wgsl(chip_shader.into())});
+        let chip_module=crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor{label:Some("Source lit alpha chips"),source:wgpu::ShaderSource::Wgsl(chip_shader.into())},self.shadow_quality());
         let chip_pipeline=pipeline(&self.device,&chip_module,&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:"fs_double_sided",buffers:&[Some(wgpu::VertexBufferLayout{array_stride:40,step_mode:wgpu::VertexStepMode::Vertex,attributes:&CHIP_ATTR})],format:SCENE_FORMAT,topology:triangles,cull:None,depth:Some((true,wgpu::CompareFunction::Less)),bias:Default::default(),blend:Some(wgpu::BlendState::ALPHA_BLENDING)});
         let chip_vertices=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source900 cosmetic chip vertices"),size:crate::shelter_chips::BUFFER_BYTES,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let actor = build(
@@ -1667,7 +1667,7 @@ impl Renderer {
 
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=64;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=crate::mapped_water::FRAME_BYTES;stats.upload_calls+=1;}
         // The water's RIVER_MIRROR uniform (this request's retained frame, or
         // "off" once), and the river camera only when it draws: its own buffer.
         let mut river_upload=(0u64,0u64);
@@ -2544,9 +2544,10 @@ impl Renderer {
 impl Renderer {
  fn encode_sun_shadows(&self,encoder:&mut wgpu::CommandEncoder,packet:&SourceFramePacket,stats:&mut DrawStats)->Result<()> {
   let Some(shared)=&self.shared_atmosphere else{return Ok(());};let maps=&shared.sun_shadows;
-  let Some(input)=packet.sun_shadows else{maps.coverage.store(false,std::sync::atomic::Ordering::Relaxed);*maps.last.lock().unwrap()=None;stats.upload_calls+=1;stats.upload_bytes+=80;self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]}));return Ok(());};
+  let Some(mut input)=packet.sun_shadows else{maps.coverage.store(false,std::sync::atomic::Ordering::Relaxed);*maps.last.lock().unwrap()=None;stats.upload_calls+=1;stats.upload_bytes+=80;self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]}));return Ok(());};
+  input.uniform.control[2]=maps.blur/maps.size as f32;
   maps.coverage.store(input.coverage_ready,std::sync::atomic::Ordering::Relaxed);
-  let mut last=maps.last.lock().unwrap();if last.is_some_and(|p|input.owner_epoch==p.owner_epoch&&input.uniform.matrix==p.uniform.matrix&&input.milliseconds>=p.milliseconds&&input.milliseconds-p.milliseconds<24.&&(0..3).map(|i|(f64::from(input.camera.eye[i])-f64::from(p.camera.eye[i])).powi(2)).sum::<f64>()<=25.){return Ok(());}*last=Some(input);drop(last);
+  let mut last=maps.last.lock().unwrap();if !maps.every_frame&&last.is_some_and(|p|input.owner_epoch==p.owner_epoch&&input.uniform.matrix==p.uniform.matrix&&input.milliseconds>=p.milliseconds&&input.milliseconds-p.milliseconds<24.&&(0..3).map(|i|(f64::from(input.camera.eye[i])-f64::from(p.camera.eye[i])).powi(2)).sum::<f64>()<=25.){return Ok(());}*last=Some(input);drop(last);
   self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&input.uniform));self.queue.write_buffer(&maps.camera,0,bytemuck::bytes_of(&input.caster));stats.upload_calls+=2;stats.upload_bytes+=160;
   let source=self.source_scene.as_ref().context("sun shadow Source scene")?;let view=maps.texture.create_view(&Default::default());let mut d=DrawStats::default();
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});

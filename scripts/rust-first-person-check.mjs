@@ -34,7 +34,7 @@ export function retainedFirstPerson(s, receipt, profile) {
     assert.equal(readSettings(profile,'crashSlowMo'),r.crash_slow_mo,'gated crash value was rewritten');
     assert.equal(readSettings(profile,'motionBlur'),r.motion_blur,'motion blur choice changed during game save/load');
     assert.equal(s.settings.motion_blur_stored,r.motion_blur!=='off','loaded motion blur differs from its Source value');
-    if(r.motion_blur_live)assert.equal(s.settings.motion_blur_applied,s.settings.motion_blur_stored&&!(s.post?.state.blur_asked_off),'reload did not hand motion blur to its owner');
+    if(r.motion_blur_live)assert.equal(s.settings.motion_blur_applied,s.settings.motion_blur_stored&&!(s.shared_lighting.post?.state.blur_asked_off),'reload did not hand motion blur to its owner');
     assert.equal(s.settings.minimap,r.minimap!=='off','loaded minimap differs from its Source value');
     assert.equal(s.minimap.enabled,s.settings.minimap);
     assert.equal(s.settings.handling,'physical');
@@ -259,7 +259,8 @@ export async function checkSettings({call,step,shot,mark,profile}) {
 
 const GRAPHICS_KEYS=['graphics','graphicsCustom','reflections','water'];
 // Settings > Graphics (Source Display rows) under the same held pause. The
-// level and Water are gates; Glow and AO are Source setCustom through
+// level remains gated; ready Water edits its independent Source key, while
+// Glow and AO are Source setCustom through
 // App::set_post_state; Wet streets is setReflections through
 // App::set_reflections. Each change must reach its owner, or be refused with
 // everything kept and nothing written, while gameplay, clock and body stay
@@ -289,15 +290,36 @@ async function checkGraphics({call,held,shot,profile,state}) {
   assert.deepEqual(stored(),before,'graphics level gate wrote a preference');
   assert.equal(state.settings.page,'Graphics');
   await select('Water');
-  for(const a of ['left','right','activate'])await act(a);
-  assert.deepEqual(stored(),before,'water gate wrote a preference');
+  const water=view().water,waterOwner=state.mapped_water?.requested&&state.mapped_water.ready&&state.mapped_water.error===null;
+  if(waterOwner){
+    const refusals=g().refusals;
+    await act('activate');
+    if(g().refusals>refusals){
+      assert.equal(view().refused,'Water');assert.equal(view().water,water);
+      assert.deepEqual(stored(),before,'refused Water edit wrote a preference');
+      assert(g().last_error,'Water refusal lacks its owner error');
+    }else{
+      assert.equal(view().water,!water,'ready Water row did not edit');
+      assert.equal(state.mapped_water.water_preference,!water,'Water did not reach its actual preference owner');
+      assert.equal(readSettings(profile,'water'),water?'off':'on');
+      for(const key of GRAPHICS_KEYS.filter(k=>k!=='water'))assert.equal(stored()[key],before[key],`Water changed ${key}`);
+      await act('activate');
+      assert.equal(view().water,water,'Water did not restore its starting value');
+      assert.equal(state.mapped_water.water_preference,water);
+      assert.equal(readSettings(profile,'water'),water?'on':'off');
+    }
+  }else{
+    for(const a of ['left','right','activate'])await act(a);
+    assert.deepEqual(stored(),before,'unavailable Water owner wrote a preference');
+  }
+  const afterWater=stored();
   await shot('settings-graphics-page');
   if(!live) {
     for(const row of ['Glow','Ambient','WetStreets','MotionBlur']) {
       await select(row);
       for(const a of ['left','right','activate'])await act(a);
     }
-    assert.deepEqual(stored(),before,'gated graphics rows wrote a preference');
+    assert.deepEqual(stored(),afterWater,'gated graphics rows wrote a preference');
     await act('back');
     assert.equal(state.settings.page,'Main');
     return {state,receipt:{...stored(),live:false,drawn:g().stored.drawn}};
@@ -309,13 +331,13 @@ async function checkGraphics({call,held,shot,profile,state}) {
     await act('activate');
     assert.equal(g().refusals,0,`glow refused: ${g().last_error}`);
     assert.equal(view().glow,!glow);assert.equal(view().choice,'custom','Glow did not choose Custom');
-    assert.equal(state.post.state.tier_glow,!glow,'Glow did not reach the post owner');
-    assert.equal(state.post.settings.glow,!glow);
+    assert.equal(state.shared_lighting.post.state.tier_glow,!glow,'Glow did not reach the post owner');
+    assert.equal(state.shared_lighting.post.settings.glow,!glow);
     assert.equal(readSettings(profile,'graphics'),'custom','Source graphics not written');
     assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).post,!glow,'Source graphicsCustom.post not written');
     await shot('settings-graphics-glow-'+(glow?'off':'on'));
     await act('activate');
-    assert.equal(view().glow,glow);assert.equal(state.post.state.tier_glow,glow);
+    assert.equal(view().glow,glow);assert.equal(state.shared_lighting.post.state.tier_glow,glow);
   }
   // AO: one step prepares the GTAO owner/target once through set_post_state.
   await select('Ambient');
@@ -326,19 +348,19 @@ async function checkGraphics({call,held,shot,profile,state}) {
     if(g().refusals>refusals) {
       // Refused: previous kept, nothing written, the row says so.
       assert.equal(view().ambient,ao);assert.equal(view().refused,'Ambient');
-      assert.equal(state.post.state.ao_level,ao,'refused AO left the owner changed');
+      assert.equal(state.shared_lighting.post.state.ao_level,ao,'refused AO left the owner changed');
       assert.equal(readSettings(profile,'graphicsCustom'),custom,'refused AO was written');
       assert(g().last_error,'refusal without its error');
       await shot('settings-graphics-ao-refused');
     } else {
       assert.equal(view().ambient,next);assert.equal(view().choice,'custom');
-      assert.equal(state.post.state.ao_level,next,'AO did not reach the post owner');
+      assert.equal(state.shared_lighting.post.state.ao_level,next,'AO did not reach the post owner');
       assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).ao,next,'Source graphicsCustom.ao not written');
-      if(next>0)assert(view().ambient_ready&&state.post.ambient.renderer_ready&&state.post.ambient.target_ready&&state.post.ambient.drawn,
+      if(next>0)assert(view().ambient_ready&&state.shared_lighting.post.ambient.renderer_ready&&state.shared_lighting.post.ambient.target_ready&&state.shared_lighting.post.ambient.drawn,
         'AO owner/target not prepared or not drawn');
       await shot('settings-graphics-ao-'+next);
       await act(ao<3?'left':'right');
-      assert.equal(view().ambient,ao,'AO did not return');assert.equal(state.post.state.ao_level,ao);
+      assert.equal(view().ambient,ao,'AO did not return');assert.equal(state.shared_lighting.post.state.ao_level,ao);
     }
   }
   // Wet streets: Full mirror prepares the mirror owner and target, No
@@ -351,14 +373,14 @@ async function checkGraphics({call,held,shot,profile,state}) {
       await act(order.indexOf(to)>order.indexOf(view().reflections)?'right':'left');
     if(g().refusals>refusals) {
       assert.equal(view().refused,'WetStreets');
-      assert.equal(state.mirror.reflections,view().reflections,'refused reflections left the owner changed');
+      assert.equal(state.shared_lighting.mirror.reflections,view().reflections,'refused reflections left the owner changed');
       assert.equal(readSettings(profile,'reflections'),stored().reflections);
       return false;
     }
-    assert.equal(view().reflections,to);assert.equal(state.mirror.reflections,to,'reflections did not reach the mirror owner');
+    assert.equal(view().reflections,to);assert.equal(state.shared_lighting.mirror.reflections,to,'reflections did not reach the mirror owner');
     assert.equal(readSettings(profile,'reflections'),to,'Source reflections not written');
-    assert.equal(state.mirror.renderer_ready,to==='mirror','mirror owner not prepared/released with the choice');
-    if(to==='mirror')assert(state.mirror.target_ready&&view().reflections_ready,'mirror target not prepared');
+    assert.equal(state.shared_lighting.mirror.renderer_ready,to==='mirror','mirror owner not prepared/released with the choice');
+    if(to==='mirror')assert(state.shared_lighting.mirror.target_ready&&view().reflections_ready,'mirror target not prepared');
     return true;
   }
   if(await reflect('mirror'))await shot('settings-graphics-mirror');
@@ -367,17 +389,17 @@ async function checkGraphics({call,held,shot,profile,state}) {
   // Motion blur when driving: Source 'motionBlur', same post owner.
   const blurStored=readSettings(profile,'motionBlur');
   await select('MotionBlur');
-  if(!state.post?.state.blur_asked_off) { // (--motion-blur off shows Off for the run)
+  if(!state.shared_lighting.post?.state.blur_asked_off) { // (--motion-blur off shows Off for the run)
     await act('right');
     assert.equal(state.settings.motion_blur_stored,false);
     assert.equal(state.settings.motion_blur_applied,false,'Off did not reach the motion-blur owner');
     assert.equal(readSettings(profile,'motionBlur'),'off','Source motionBlur not written');
-    assert.equal(state.post.state.motion_blur_preference,false);
+    assert.equal(state.shared_lighting.post.state.motion_blur_preference,false);
     await shot('settings-motion-blur-off');
     await act('left');
     assert.equal(state.settings.motion_blur_stored,true);
     assert.equal(readSettings(profile,'motionBlur'),'on');
-    assert.equal(state.post.state.motion_blur_preference,true);
+    assert.equal(state.shared_lighting.post.state.motion_blur_preference,true);
   } else assert.equal(readSettings(profile,'motionBlur'),blurStored);
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
@@ -393,11 +415,11 @@ function retainedGraphics(s,r,profile) {
   assert.equal(g.stored.reflections,r.reflections??'lights','stored reflections not reloaded');
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
   if(!r.live)return;
-  if(s.post.state.asked===null)assert.equal(s.post.state.tier_glow,r.drawn.glow,'reload did not hand the glow to its owner');
-  assert.equal(s.post.state.ao_level,r.drawn.ao,'reload did not hand the AO to its owner');
-  if(s.post.state.ao_asked===null&&r.drawn.ao>0)assert(s.post.ambient.renderer_ready&&s.post.ambient.target_ready,'reload/recovery did not prepare the chosen AO');
-  if(s.mirror.state.asked===null) {
-    assert.equal(s.mirror.reflections,r.reflections??'lights','reload did not hand the reflections to their owner');
-    assert.equal(s.mirror.renderer_ready,s.mirror.reflections==='mirror','reload/recovery did not prepare the chosen mirror');
+  if(s.shared_lighting.post.state.asked===null)assert.equal(s.shared_lighting.post.state.tier_glow,r.drawn.glow,'reload did not hand the glow to its owner');
+  assert.equal(s.shared_lighting.post.state.ao_level,r.drawn.ao,'reload did not hand the AO to its owner');
+  if(s.shared_lighting.post.state.ao_asked===null&&r.drawn.ao>0)assert(s.shared_lighting.post.ambient.renderer_ready&&s.shared_lighting.post.ambient.target_ready,'reload/recovery did not prepare the chosen AO');
+  if(s.shared_lighting.mirror.state.asked===null) {
+    assert.equal(s.shared_lighting.mirror.reflections,r.reflections??'lights','reload did not hand the reflections to their owner');
+    assert.equal(s.shared_lighting.mirror.renderer_ready,s.shared_lighting.mirror.reflections==='mirror','reload/recovery did not prepare the chosen mirror');
   }
 }

@@ -14,20 +14,62 @@
 //! body changes: the game stays paused under the menu throughout.
 use crate::{App, native_audio_preferences::Persistence, native_post_main::PostState};
 use anyhow::Result;
-use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Reflections};
+use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Effective, Reflections};
 use sop_app::settings::{Edit, Graphics, Row};
 use sop_render::source_scene::ReadySourceTarget;
 
 /// What became of the page's last graphics changes (status and the row note).
-#[derive(Debug, Default)]
+/// One retained request plus its admission-time candidate; no per-frame JSON.
+pub const INPUT_CPU_BYTES: usize =
+    2 * std::mem::size_of::<Effective>() + std::mem::size_of::<Option<&'static str>>();
+#[derive(Debug)]
 pub struct State {
+    inputs: Effective,
+    input_error: Option<&'static str>,
     /// The row whose last change an owner refused (kept as before).
     refused: Option<Row>,
     last_error: Option<String>,
     applied: u32,
     refusals: u32,
 }
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            inputs: AUTO_TIER.settings(),
+            input_error: None,
+            refused: None,
+            last_error: None,
+            applied: 0,
+            refusals: 0,
+        }
+    }
+}
 impl State {
+    /// Immutable Source controls for the connected consumers. Unsupported
+    /// opaque Custom requests keep the previously admitted controls.
+    pub(super) const fn inputs(&self) -> &Effective {
+        &self.inputs
+    }
+    pub(super) fn shadows(&self) -> sop_render::shadow_quality::Quality {
+        shadow_request(self.inputs)
+    }
+    fn read_inputs(&mut self, request: Result<Effective, &'static str>) {
+        let request = request.and_then(|inputs| {
+            shadow_request(inputs)
+                .validate()
+                .map(|()| inputs)
+                .map_err(|_| "Source shadow request unsupported")
+        });
+        match request {
+            Ok(inputs) => {
+                self.inputs = inputs;
+                self.input_error = None;
+            }
+            Err(error) => {
+                self.input_error = Some(error);
+            }
+        }
+    }
     fn accepted(&mut self) {
         self.refused = None;
         self.last_error = None;
@@ -45,6 +87,17 @@ impl State {
     }
 }
 
+fn shadow_request(inputs: Effective) -> sop_render::shadow_quality::Quality {
+    sop_render::shadow_quality::Quality {
+        sun_size: inputs.shadow_size,
+        sun_blur: inputs.shadow_blur as f32,
+        sun_every_frame: inputs.sun_every_frame,
+        lamp_size: inputs.lamp_map,
+        lamp_level: inputs.cars,
+        soft: inputs.soft_shadows,
+    }
+}
+
 /// The shared Source id to the renderer's (same three Source strings).
 fn render_reflections(r: Reflections) -> sop_render::source_mirror::Reflections {
     sop_render::source_mirror::Reflections::parse(r.as_str()).expect("the same Source ids")
@@ -54,6 +107,16 @@ fn source_reflections(r: sop_render::source_mirror::Reflections) -> Reflections 
 }
 
 impl App {
+    pub(super) fn lamp_shadow_level(&self) -> u8 {
+        self.options
+            .lamp_shadows
+            .unwrap_or(self.graphics_settings.inputs().cars)
+    }
+    pub(super) fn effective_shadow_quality(&self) -> sop_render::shadow_quality::Quality {
+        let mut q = self.graphics_settings.shadows();
+        q.lamp_level = self.lamp_shadow_level();
+        q
+    }
     /// Startup, before the device: the stored Source graphics choice goes to
     /// the owners, which initialize()/GPU recovery prepare from (Source reads
     /// these keys once at start). `--post`/`--ao` stay one-run overrides; a
@@ -62,6 +125,8 @@ impl App {
         let prefs = self.audio_preferences.graphics();
         let drawn = prefs.drawn();
         let stored = render_reflections(prefs.reflections);
+        let inputs = prefs.effective();
+        self.graphics_settings.read_inputs(inputs);
         self.set_post_state(PostState {
             tier_glow: drawn.glow,
             ao_level: drawn.ao,
@@ -93,6 +158,21 @@ impl App {
                 },
             ),
             Edit::Reflections(r) => self.graphics_reflections(r),
+            Edit::Water(on) => {
+                let ready = self.options.source_atmosphere
+                    && self.gpu.as_ref().is_some_and(|g| {
+                        g.water_error.is_none() && g.renderer.mapped_water_ready()
+                    });
+                if !ready {
+                    self.graphics_settings.refuse(
+                        Row::Water,
+                        &anyhow::anyhow!("actual Source water owner is not ready"),
+                    );
+                    return None;
+                }
+                self.graphics_settings.accepted();
+                Some(self.audio_preferences.set_water(on))
+            }
             Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) => None,
         }
     }
@@ -120,6 +200,21 @@ impl App {
         }
         self.graphics_settings.accepted();
         let receipt = self.audio_preferences.set_graphics_custom(change);
+        let request = self.audio_preferences.graphics().effective();
+        if request.as_ref().is_ok_and(|inputs| {
+            self.gpu.as_ref().is_some_and(|g| {
+                g.renderer.shadow_quality() != {
+                    let mut q = shadow_request(*inputs);
+                    q.lamp_level = self.options.lamp_shadows.unwrap_or(q.lamp_level);
+                    q
+                }
+            })
+        }) {
+            self.graphics_settings.input_error =
+                Some("Source resource change requires a prepared quality transaction");
+        } else {
+            self.graphics_settings.read_inputs(request);
+        }
         self.apply_motion_blur();
         Some(receipt)
     }
@@ -184,6 +279,17 @@ impl App {
                 "reflections": prefs.reflections,
                 "water": prefs.water,
             },
+            "source_inputs": s.inputs,
+            "source_input_error": s.input_error,
+            "shadow_request":s.shadows(),
+            "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),
+            "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),
+            "current_shadow_quality":self.gpu.as_ref().map(|g|g.renderer.shadow_quality()),
+            "shadow_level_override":self.options.lamp_shadows,
+            "shadow_live_filter_swap_ready":false,
+            "whole_preset_ready": false,
+            "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],
+            "input_cpu_bytes": INPUT_CPU_BYTES,
             "applied": s.applied,
             "refusals": s.refusals,
             "last_error": s.last_error,

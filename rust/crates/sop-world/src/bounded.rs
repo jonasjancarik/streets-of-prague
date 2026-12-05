@@ -24,6 +24,8 @@ pub struct Building {
     #[serde(default)]
     pub part: bool,
     #[serde(default)]
+    pub own:bool,
+    #[serde(default)]
     pub minh: f64,
 }
 #[derive(Debug, Deserialize)]
@@ -62,6 +64,7 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub built_up:Vec<crate::built_up::Receipt>,
     pub landmarks:crate::landmarks::Outcome,
     pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
     /// Actual shared f64 ground/render producer; independent of IR emission.
@@ -375,7 +378,10 @@ impl World {
             None
         };
         let pavement_budget=surfaces.pavement_budget;
+        let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
+        for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let mut world = Self {
+            built_up,
             landmarks:surfaces.landmarks,
             shelters:None,
             source_ground,
@@ -1570,6 +1576,7 @@ impl World {
         // Shared MapIndex is counted by the host once. Metadata's serde buffers are
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
+            self.built_up.capacity()*std::mem::size_of::<crate::built_up::Receipt>(),
             self.landmarks.retained_bytes(),
             self.shelters.as_deref().map_or(0,crate::stop_shelters::Prepared::retained_bytes),
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),

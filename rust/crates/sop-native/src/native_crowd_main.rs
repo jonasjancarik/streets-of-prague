@@ -238,6 +238,7 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
     field:&native_footfall::Prepared,at:[f64;2],camera:Camera,radius:f64,only_far:bool,
     wardrobe:sop_core::crowd::Wardrobe,random:&mut dyn FnMut()->f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
     let Some(settings)=crowd.source_population_settings()else{return Ok(true);};
+    if !stream.built_up_ready(){return Ok(false);}
     let world=GroundView::new(&mvp.world,Some(stream));
     if !crowd.source_scatter_active(){
         let mut tiles=sop_world::streaming::NearbyTiles::new(128)?;
@@ -246,7 +247,7 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
         let field=field.field(stream.index(),&stream.navigation.walk)?;
         let mut draw=0.;for edge in demand.walk_shared(){
             let pts=&edge.raw().pts;let p=pts[pts.len()/2];
-            if (p[0]-at[0]).hypot(p[1]-at[1])<330. {draw+=edge.path().length()*field.pull(edge)?;}
+            if (p[0]-at[0]).hypot(p[1]-at[1])<330. {draw+=edge.path().length()*field.pull_with_beyond(edge,|x,y|stream.built_up_busy(x,y))?;}
         }
         let want=settings.wanted(draw,40.)?;
         stream.coverage.around(at,if only_far {330_f64.min(radius+90.)}else{330.*0.6},&mut tiles)?;
@@ -255,7 +256,7 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
         if n==0{crowd.source_empty_scatter(&world)?;return Ok(true);}
         let _memory=stream.navigation.drive.budget().reserve_memory(n*std::mem::size_of::<Arc<sop_core::network::WalkEdge>>()+64)?;
         let mut edges=Vec::new();edges.try_reserve_exact(n)?;edges.extend(near.walk_shared().cloned());
-        let sampler=sop_core::crowd::population::Sampler::new(&stream.navigation.walk,&edges,|e|Ok(e.path().length()*field.pull(e)?))?;
+        let sampler=sop_core::crowd::population::Sampler::new(&stream.navigation.walk,&edges,|e|Ok(e.path().length()*field.pull_with_beyond(e,|x,y|stream.built_up_busy(x,y))?))?;
         crowd.make_source_pass(&stream.navigation.walk,sampler,want,only_far,at)?;
     }
     let mut support_error=None;
@@ -339,7 +340,7 @@ impl App {
                 // The genuine default Hatch constructor belongs here before Bike;
                 // its existing stock factory is intentionally unchanged by Crowd.
                 let starter=native_startup_stock_main::prepare_starter(stock,&stream.navigation,&cold.ids,&world,&mut cold.random)?;
-                let mut motion=None;native_startup_stock_main::attach_starter(&mut motion,starter,&world)?;
+                let mut motion=None;native_startup_stock_main::attach_starter(&mut motion,starter,&world,stream.navigation.drive.budget())?;
                 let traffic=native_traffic::NativeTraffic::new(&stream.navigation.drive,cold.ids.clone(),Default::default())?;
                 let contacts=native_motion_bridge::cycles::NativeCycleContacts::new(stream.navigation.drive.budget())?;
                 let people=native_person_contacts::NativePersonContacts::new_population(Default::default(),cold.crowd.capacity(),stream.navigation.drive.budget())?;
