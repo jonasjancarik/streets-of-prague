@@ -39,7 +39,17 @@ export async function main(args=process.argv.slice(2)){
  const body=s=>s.standing_trees?.nearest?.find(t=>t&&t.ordinal===source.ordinal&&t.tile.join('_')==='2_1');
  const hit=s=>s.physics.trunks?.last_snap?.ordinal===source.ordinal?s.physics.trunks.last_snap:null;
  const valid=s=>{last=s;assert.equal(s.handling,'physical');assert(!s.error&&!s.failure&&!s.physics.error&&!s.physics.scene?.fault);assert(s.ground_ready&&!s.blocked&&!s.camera_blocked&&s.presentation_error===null&&!s.tile_errors?.length,JSON.stringify({ground:s.ground_ready,blocked:s.blocked,camera:s.camera_blocked,presentation:s.presentation_error,tiles:s.tile_errors,point:[s.game.walker.x,s.game.walker.y],batch:s.batch}));assert(!s.standing_trees?.error&&!s.standing_trees?.view_error);if(streetDetail)assert(!s.street_detail?.error,s.street_detail?.error);last=s;return s;};
- const call=async c=>{assert(confirmed&&!exited&&Date.now()<deadline,'bounded owned child');return send(c,port);};const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
+ const call=async c=>{
+  assert(confirmed&&!exited&&Date.now()<deadline,'bounded owned child');let s=await send(c,port);
+  // A read-only walking query may demand new ground. Let its real jobs
+  // acknowledge before checking readiness; do not advance a hidden step.
+  const held=s.game&&[s.progress.clock,s.game.elapsed,s.game.walker.x,s.game.walker.y],until=Date.now()+90000;
+  while(c.op==='walk_route'&&!s.ground_ready){
+   assert(Date.now()<until,'walking query ground preparation remained unready');
+   await waitFor(q=>{assert(!q.error&&!q.failure&&!q.physics.error&&!q.physics.scene?.fault&&!q.tile_errors?.length);return q.ground_ready&&q.physics.ready;},'actual walking query ground');
+   s=await send(c,port);assert.deepEqual([s.progress.clock,s.game.elapsed,s.game.walker.x,s.game.walker.y],held,'read-only ground preparation moved the walker or clock');
+  }return s;
+ };const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
  const mark=(label,s=last)=>{assert(trace.length<32);trace.push({label,game:s.game,physics:s.physics.trunks,standing:s.standing_trees,audio:s.audio.crashes,graphics:s.graphics});};
  async function waitFor(test,label){const end=Date.now()+90000;while(Date.now()<end){const s=await call({op:'status'});last=s;if(s.game&&test(s))return valid(s);await sleep(30);}throw Error('bounded real standing readiness: '+label);}
  // Genuine Core WalkingWay connectors keep the real trees/bench/parked-car
