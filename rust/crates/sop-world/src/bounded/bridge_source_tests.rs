@@ -168,6 +168,19 @@ fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
             .map(crate::chunks::Chunk::bytes)
             .sum::<usize>()
     );
+    // Existing actual whole-page case: quality is a render request only.
+    for fine in [2.,4.] {
+    let next=ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(2,2))).unwrap()
+        .with_ground_spacing(crate::ground_quality::Spacing{fine,flat:8.}).unwrap()
+        .build_r1(index.clone(),None,None,||false).unwrap();
+    assert_eq!(next.world.render_spacing,Some(crate::ground_quality::Spacing{fine,flat:8.}));
+    assert!(source.same_geometry(next.physics.as_ref().unwrap().as_ref().unwrap()),"quality changed ordered authoritative f64 Source geometry");
+    for page in [&full,&next]{let kerbs=page.chunks.iter().filter(|c|c.material==crate::MaterialFamily::KerbStone).collect::<Vec<_>>();assert!(!kerbs.is_empty(),"actual Source kerb material absent");assert!(kerbs.iter().flat_map(|c|c.vertices.iter()).all(|v|v.uv[0].is_finite()));assert!(kerbs.iter().flat_map(|c|c.vertices.iter()).any(|v|v.uv[0]!=0.));}
+    for p in [[-0.5,34.],[-0.5,39.],[-0.5,42.5]] {
+        assert_eq!(full.world.ground(p[0],p[1]).to_bits(),next.world.ground(p[0],p[1]).to_bits(),"quality changed genuine floor sampler");
+        assert_eq!(full.world.cell_at(p[0],p[1],0,0.),next.world.cell_at(p[0],p[1],0,0.),"quality changed Source occupancy");
+    }
+    }
     assert!(source.stats().indexed_vertices);
     assert!(source.stats().vertices <= 262_144 && source.stats().triangles <= 262_144);
     assert_eq!(

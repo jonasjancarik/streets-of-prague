@@ -16,6 +16,8 @@ use passage_neighbors::{GroundNeighbor,ground_neighbors,ground_neighbors_ready};
 
 #[derive(Clone)]
 struct Key {
+    spacing:Option<sop_world::ground_quality::Spacing>,
+    physical:Option<Weak<sop_world::physics_source::Prepared>>,
     capture:bool,
     scene:bool,
     passage_admitted:bool,
@@ -73,15 +75,15 @@ struct Pending {
 impl Pending {
     /// Cancellation is sealed even if demand returns before the worker's ack.
     /// Both update and completion must use this SAME live ownership predicate.
-    fn current(&self,epoch:u64,cache:&Cache<PreparedTile>,required:bool)->bool{
-        !self.cancel.load(Ordering::Acquire)&&required&&self.key.current(epoch,cache)
+    fn current(&self,epoch:u64,cache:&Cache<PreparedTile>,spacing:Option<sop_world::ground_quality::Spacing>,required:bool)->bool{
+        !self.cancel.load(Ordering::Acquire)&&self.key.spacing==spacing&&required&&self.key.current(epoch,cache)
     }
 }
 #[derive(Default)]
 pub(crate) struct State {
     epoch: u64,
     pending: Option<Pending>,
-    failed: Vec<(u64, Ticket)>,
+    failed: Vec<(u64, Ticket, Option<sop_world::ground_quality::Spacing>)>,
     error: Option<String>,
     prepared: u64,
     published: u64,
@@ -100,7 +102,7 @@ impl State {
             cache.resident(ticket.tile).is_some_and(|r|
                 r.ticket==ticket&&r.required()&&r.payload.is_some()))
     }
-    fn fail(&mut self, epoch: u64, old: Ticket, mut error: String) -> Result<()> {
+    fn fail(&mut self, epoch: u64, old: Ticket, spacing:Option<sop_world::ground_quality::Spacing>,mut error: String) -> Result<()> {
         ensure!(self.failed.len() < 9, "R1 failed upgrade record limit");
         if self.failed.capacity() < 9 {
             self.failed.try_reserve_exact(9 - self.failed.len())?;
@@ -113,10 +115,13 @@ impl State {
             error.truncate(end);
             error.push_str("...");
         }
-        self.failed.push((epoch, old));
+        self.failed.push((epoch, old,spacing));
         self.error = Some(error);
         self.wait = Some("failed_source_or_preflight");
         Ok(())
+    }
+    pub(crate) fn spacing_error(&self,cache:&Cache<PreparedTile>,target:Option<sop_world::ground_quality::Spacing>)->Option<&str>{
+        self.failed.iter().any(|(epoch,ticket,spacing)|*epoch==self.epoch&&*spacing==target&&cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket)).then_some(self.error.as_deref().unwrap_or("actual Source candidate refused; prior descriptor retained"))
     }
     pub fn active(&self) -> bool {
         self.pending.is_some()
@@ -171,11 +176,17 @@ impl Work {
             );
             let (standing,standing_admitted,land,fences,tram)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some(),old.land_use_request,old.mapped_fences_request,old.static_tram_request)};
             let bytes=bytes.with_worker_budget(self.budget).with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram);
+            let bytes=if let Some(spacing)=self.key.spacing{bytes.with_ground_spacing(spacing)?}else{bytes};
             let tile=if self.key.capture {
                 bytes.build_r1_with_coverage(index,sources,catalogue,&self.neighbors,||self.cancel.load(Ordering::Acquire))?
             }else{bytes.with_source_ground().build_with_sources_and_coverage_and_bins(index,sources,&self.neighbors,catalogue,||self.cancel.load(Ordering::Acquire))?};
             {let old=self.key.world.upgrade().context("landmark old Source World retired")?;
                 for admitted in &old.landmarks.replacements{ensure!(tile.world.landmarks.replacements.iter().any(|new|new.digest==admitted.digest&&Arc::ptr_eq(&new.model,&admitted.model)),"Source landmark candidate lost admitted model/ownership; retaining old World");}
+            }
+            ensure!(tile.world.render_spacing==self.key.spacing,"ground render descriptor lost before publication");
+            if self.key.world.upgrade().is_some_and(|w|w.render_spacing!=self.key.spacing) && let Some(old)=self.key.physical.as_ref().and_then(Weak::upgrade){
+                let new=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("existing physical source lost")?;
+                ensure!(old.same_geometry(new),"render-only request changed exact authoritative Source geometry");
             }
             ensure!(tile.cpu_budget_bytes<=self.permit.bytes(),"Source candidate exceeds its actual worker reservation");
             {let old=self.key.world.upgrade().context("sign old Source World retired")?;ensure!(old.traffic_signs.get().is_none()||tile.world.traffic_signs.get().is_some(),"Source sign candidate lost admitted family; retaining old World");}
@@ -318,9 +329,9 @@ impl Streaming {
                 self.upgrades.wait = Some("constructor_support_transfer");
                 return Ok(true);
             }
-            let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,
+            let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,
                 pending.key.scene==physics.capture_required(pending.key.replacement.old().tile)
-                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required())));
+                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing))));
             if !current {
                 pending.cancel.store(true, Ordering::Release);
                 // Still-running workers retain their real shared slot/permit
@@ -565,7 +576,7 @@ impl Streaming {
                 self.cancel_upgrade_scene(physics,&mut pending)?;
                 self.upgrades.fail(
                     pending.key.epoch,
-                    pending.key.replacement.old(),
+                    pending.key.replacement.old(),pending.key.spacing,
                     format!("{error:#}"),
                 )?;
                 Ok(())
@@ -595,7 +606,7 @@ impl Streaming {
         if !self.physics_jobs.is_empty(){return Ok(());}
         self.upgrades
             .failed
-            .retain(|(epoch, _)| *epoch == physics::epoch(physics,self.source_epoch));
+            .retain(|(epoch, _, spacing)| *epoch == physics::epoch(physics,self.source_epoch)&&*spacing==self.ground_spacing);
         let mut selected = None;
         let distance=|tile:TileId| {
             let x=(f64::from(tile.0)+0.5)*self.index.tile-self.index.origin[0]-eye[0];
@@ -610,14 +621,15 @@ impl Streaming {
             // their distant detail must not spend the next chosen query's worker
             // credit or evict its neighbors during a held scene replacement.
             // Actual body support and required chosen/donor pages still qualify.
-            if !self.constructor_required && !scene && !r.required(){continue;}
+            let quality_needed=p.world.render_spacing!=self.ground_spacing;
+            if !self.constructor_required && !scene && !r.required()&&!quality_needed{continue;}
             if scene!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));
             let pending=!p.world.passages.pending_ground_neighbors().is_empty();
             let landmark_needed=renderer.native_landmarks_ready()&&self.landmark_assets.is_some()&&(!p.world.landmarks.attempted||!self.landmark_neighbors_current(p))&&self.sources.as_ref().is_some_and(|sources|sources.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|e.home==Some(r.ticket.tile))));
             let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile))
                 ||renderer.native_landmarks_ready()&&self.landmark_ground_required(r.ticket.tile);
-            if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket)){continue;}
+            if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing)){continue;}
             let capture=scene||matches!(&p.physics,Ok(Some(_)));
             let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
             let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(r.ticket.tile))));
@@ -636,6 +648,7 @@ impl Streaming {
             return Ok(());
         };
         let selected_tile=self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).context("selected actual Source owner absent")?;
+        let physical=selected_tile.physics.as_ref().ok().and_then(Option::as_ref).map(Arc::downgrade);
         let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
         let budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
         let mut permit=self.take_r1_worker();
@@ -666,6 +679,8 @@ impl Streaming {
             return Ok(());
         };
         let key = Key {
+            spacing:self.ground_spacing,
+            physical,
             capture,scene,
             passage_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.passages.prepared.is_some()||!p.world.passages.required_ground_neighbors().is_empty()),
             neighbors,
@@ -771,7 +786,7 @@ impl Streaming {
         if !matching {
             return Ok(());
         }
-        let current = self.upgrades.pending.as_ref().unwrap().current(physics::epoch(physics,self.source_epoch),&self.cache,
+        let current = self.upgrades.pending.as_ref().unwrap().current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,
             done.key.scene==physics.capture_required(done.key.replacement.old().tile));
         if !current {
             self.cache.cancel_replacement(&done.key.replacement);
@@ -803,7 +818,7 @@ impl Streaming {
                 self.cache.cancel_replacement(&done.key.replacement);
                 if let Some(mut pending)=self.upgrades.pending.take(){self.cancel_upgrade_scene(physics,&mut pending)?;}
                 self.upgrades
-                    .fail(done.key.epoch, done.key.replacement.old(), error)?;
+                    .fail(done.key.epoch, done.key.replacement.old(),done.key.spacing,error)?;
                 self.upgrades.pending = None;
             }
         }
@@ -815,7 +830,7 @@ impl Streaming {
             "ground_demand_refusals":self.upgrades.ground_demand_refusals,"budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
             "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),
             "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,
-                "old":p.key.replacement.old(),"next":p.key.replacement.next(),"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
+                "old":p.key.replacement.old(),"next":p.key.replacement.next(),"render_spacing":p.key.spacing,"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
                 "cpu_bytes":p.candidate.as_ref().map_or(0,|c|c.tile.cpu_budget_bytes),"uploaded":p.uploaded,
                 "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"worker_reservation_bytes":p.budget.bytes(),"worker_profile":format!("{:?}",p.budget)}))})
     }

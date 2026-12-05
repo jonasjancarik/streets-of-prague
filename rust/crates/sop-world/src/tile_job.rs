@@ -17,6 +17,7 @@ pub struct TileBytes {
     signs_flags:crate::sign_placement::parking::Flags,
     landmarks:Option<crate::landmarks::Inputs>,
     source_ground_requested:bool,
+    ground_spacing:Option<crate::ground_quality::Spacing>,
     worker_budget:physics_budget::WorkerBudget,
     passages:crate::passages::State,
     shell:Result<Option<crate::building_shell::Inputs>,String>,
@@ -165,6 +166,8 @@ impl TileBytes {
     /// Actual Source ground/render producer without an IR Collector. Required
     /// neighboring support uses the same producer; never a readiness flag alone.
     pub fn with_source_ground(mut self)->Self{self.source_ground_requested=true;self}
+    /// Render-only Source subdivision; the physical default recipe stays fixed.
+    pub fn with_ground_spacing(mut self, spacing:crate::ground_quality::Spacing)->Result<Self>{self.ground_spacing=Some(spacing.validate()?);self.source_ground_requested=true;Ok(self)}
     /// Host must hold this SAME validated recipe through worker/completion.
     /// Every cold phase below uses its ceiling before allocating.
     pub fn with_worker_budget(mut self, budget: physics_budget::WorkerBudget) -> Self {
@@ -271,6 +274,7 @@ impl TileBytes {
         let passages=crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared);
         Ok(Self {
             signs:None,signs_flags:Default::default(),
+            ground_spacing:Default::default(),
             landmarks:None,
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
             worker_budget:physics_budget::WorkerBudget::Maximum,
@@ -779,6 +783,7 @@ impl TileBytes {
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),
+            ground_spacing:self.ground_spacing,
             marking_sources:sources.clone(),
             markings_requested:self.land_use_request==crate::land_use::Request::Requested,
             landmarks,

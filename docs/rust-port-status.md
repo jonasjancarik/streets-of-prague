@@ -1,5 +1,60 @@
 # Rust engine port: remaining-stage ledger
 
+## Integrated ground, kerb and browser startup repair, 5 December at 12:35 CET
+
+Actual Ujezd2_2 and Praha52_61 pass both fine2/4 ground preparations, exact authoritative physical geometry and bridge levels (R80, repeated R81). Authentic KerbStone29/source along-distance is integrated. R81 Native feature/default and Wasm strict gates, actual kerb data and exact cached-mask output/order pass. An optional recorded white-edge ray reports no hit and fails its diagnostic assertion; that receipt stays failed and the visible edge remains under investigation. Coherent shaders, worker ownership and the combined Native release are next, reusing unchanged passes. No new Native executable has yet been frozen.
+
+Street detail has reviewed Eye/TPV/top pictures, genuine1122-leaf service station, ordinary preference off/on and paused GPU recovery in the bounded accepted-phase receipt. Its parent1796466164510-22728 remains FAILED on the later ordinary return walk; it is not a full lifecycle pass.
+
+Browser city/weather audio, Sound/Game controls and real weather progression are integrated. R78 linked successfully but actual WebGPU Bus startup1796467540713-31468 fails with Wasm stack exhaustion. The returned prepaid Box<Synth> repair8d08f17f is now integrated, reducing the inline audio owner by52KB without changing DSP, loans or stack flags. Matching R82 Wasm is building; actual startup/audio/Bus/save/recovery and GL2 remain pending.
+
+Critical owners remain Vehicles: actual parked cohort and same-body interactions; World: standing signs then missing no-IPR buildings; Presentation: complete Global Look consumers. Four actual Codex slots include integration, despite future configured8. Claude audio worker returned code0; distinct private browser-traffic sharing approval remains pending. Every remaining stage and required secondary browser/platform/performance/release gate stays open.
+
+## Ground producer correction required, 5 December at 10:54 CET
+
+R74b/c2528828 Native feature/default and unchanged browser gates pass; ground
+preference/chip tests pass. Both real explicit4/8 builds FAIL the existing
+combined ground work limit (Ujezd2_2 and Praha52_61). Repeated per-triangle
+render finishing is being replaced with authentic batched Source preparation;
+caps, content and physical geometry remain unchanged. Downstream Native unit
+codegen was deliberately stopped after these failures; no new candidate froze.
+R73b's earlier Sound/shader passes and unaffected R72 checks remain valid.
+
+Corrected vegetation-route1796464309832-1320 on immutable R71 fails during the
+ordinary service-footway approach before reaching the deciduous tree. The last
+healthy state is64.19m walked with ready physics/ground. The existing observer
+now preserves the actual failing state before assertions to diagnose the real
+route/readiness issue. No litter/device acceptance is claimed from that failure.
+
+## Larger ground/audio candidate, 5 December at 10:47 CET
+
+Complete ground-spacing controls2606ed4f and browser city/weather audio with
+shared Sound settings6b000820 are integrated. The former preserves fixed f64
+physics and uses the existing paid page publisher, real rollback convergence
+and Source `ground` persistence after required pages match. It is page-atomic,
+not an all49-page transaction. Actual TIN fit/physics equality, stale/cancelled
+worker behavior and ordinary device acceptance remain pending R74b/c2528828.
+
+R72d actual shed14 triangles/render/solid/footprint, stair capture and genuine
+deciduous-footway1122 leaves pass. Held-spray camera and six minimap lifetime
+cases pass. R73b shared Sound settings and the corrected coherent shader
+assembly pass. Native feature/default and Wasm strict gates pass before ground;
+whole-ground Wasm passes too. R74's private-field status compile error is fixed
+by the existing read-only TIN getter. Failed receipts remain failed. An early
+74-second Native build was deliberately interrupted to include the returned
+complete ground slice; no executable from that interruption was qualified.
+
+The final combined Native executable and matching new browser package are still
+pending. Next ordinary checks are Police/theft through recovery, real ground
+spacing/persistence/recovery, corrected street detail and affected surfaces.
+Browser audio has real city loops and WeatherSound but previously fixed-clear
+inputs; the approved same-task Opus-high follow-up28640 now owns authentic
+weather events/ordinary choices. The separate browser Traffic task is prepared
+but not running: automatic review requires task-specific private-source sharing
+approval, asked asynchronously. Three Codex owners continue parked cars, standing
+signs then missing no-IPR buildings, and base-city kerb coordinates/materials.
+All stages/browser/platform/performance/release and full presets remain required.
+
 ## Combined native/browser integration, 5 December at 10:17 CET
 
 Actual genuine saved-Foot startup1796457784081-27432 passes ready world/physics

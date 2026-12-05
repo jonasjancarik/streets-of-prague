@@ -190,14 +190,24 @@ impl Prepared {
     }
     pub fn faces_with_normal(
         &self,
-        mut height: impl FnMut(f64, f64) -> Result<f64, Error>,
+        height: impl FnMut(f64, f64) -> Result<f64, Error>,
         mut emit: impl FnMut([[f64; 3]; 3], [f64; 3]) -> Result<(), Error>,
+    ) -> Result<usize, Error> { self.faces_with_coordinates(height,|t,n,_|emit(t,n)) }
+    /// Source kerbStones' same authored faces, normals and seeded along metres.
+    /// Compatibility consumers discard only the render attribute, never faces.
+    pub(crate) fn faces_with_coordinates(
+        &self,
+        mut height: impl FnMut(f64, f64) -> Result<f64, Error>,
+        mut emit: impl FnMut([[f64; 3]; 3], [f64; 3], [f64;3]) -> Result<(), Error>,
     ) -> Result<usize, Error> {
         let Some(raster) = &self.raster else {
             return Ok(0);
         };
         let mut faces = 0usize;
         for line in &self.lines {
+            let Some(first)=line.points.windows(2).next()else{continue;};
+            let dx=first[1][0]-first[0][0];let dy=first[1][1]-first[0][1];
+            let mut along=(first[0][0]*dx+first[0][1]*dy)/{let len=dx.hypot(dy);if len==0.{1.}else{len}};
             for pair in line.points.windows(2) {
                 let [a, b] = [pair[0], pair[1]];
                 let dx = b[0] - a[0];
@@ -241,6 +251,8 @@ impl Prepared {
                         [q[0], q[1], hq],
                         [p[0], p[1], hp],
                     ];
+                    let sp=along+len*i as f64/n as f64;let sq=along+len*(i+1) as f64/n as f64;
+                    let coordinates=[sp,sq,sq,sp];
                     for front in [true, false] {
                         for indices in if front != line.right {
                             [[0, 1, 2], [0, 2, 3]]
@@ -256,11 +268,12 @@ impl Prepared {
                             } else {
                                 [0., 0., 1.]
                             };
-                            emit(indices.map(|i| vertices[i]), normal)?;
+                            emit(indices.map(|i| vertices[i]), normal,indices.map(|i|coordinates[i]))?;
                             faces += 1;
                         }
                     }
                 }
+                along+=len;
             }
         }
         Ok(faces)
@@ -270,7 +283,11 @@ impl Prepared {
     pub fn top(
         &self,
         mut emit: impl FnMut([[f64; 2]; 3]) -> Result<(), Error>,
-    ) -> Result<usize, Error> {
+    ) -> Result<usize, Error> { self.top_with_coordinates(|t,_|emit(t)) }
+    pub(crate) fn top_with_coordinates(
+        &self,
+        mut emit:impl FnMut([[f64;2];3],[f64;3])->Result<(),Error>,
+    )->Result<usize,Error>{
         let mut faces = 0;
         for line in self
             .lines
@@ -281,13 +298,17 @@ impl Prepared {
             let (from, to) = if line.right { (0., 0.3) } else { (-0.3, 0.) };
             let inside = sop_core::network::offset_line(&line.points, from);
             let outside = sop_core::network::offset_line(&line.points, to);
+            let Some(first)=line.points.windows(2).next()else{continue;};
+            let dx=first[1][0]-first[0][0];let dy=first[1][1]-first[0][1];let len=dx.hypot(dy);
+            let mut along=(first[0][0]*dx+first[0][1]*dy)/if len==0.{1.}else{len};
             for i in 1..line.points.len() {
+                let next=along+(line.points[i][0]-line.points[i-1][0]).hypot(line.points[i][1]-line.points[i-1][1]);
                 if faces + 2 > MAX_FACES {
                     return Err(Error::Limit);
                 }
-                emit([inside[i - 1], outside[i - 1], inside[i]])?;
-                emit([outside[i - 1], outside[i], inside[i]])?;
-                faces += 2;
+                emit([inside[i - 1], outside[i - 1], inside[i]],[along,along,next])?;
+                emit([outside[i - 1], outside[i], inside[i]],[along,next,next])?;
+                faces += 2;along=next;
             }
         }
         Ok(faces)
@@ -341,5 +362,12 @@ mod tests {
             .unwrap();
         assert_eq!(count, tops);
         assert!(count > 0);
+        let mut original=Vec::new();prepared.top(|t|{original.push(t);Ok(())}).unwrap();let mut attributed=Vec::new();
+        prepared.top_with_coordinates(|t,uv|{assert!(uv.iter().all(|u|u.is_finite()));attributed.push(t);Ok(())}).unwrap();assert_eq!(original,attributed);
+        let mut original=Vec::new();prepared.faces_with_normal(|_,_|Ok(1.),|t,n|{original.push((t,n));Ok(())}).unwrap();let mut attributed=Vec::new();
+        prepared.faces_with_coordinates(|_,_|Ok(1.),|t,n,uv|{assert!(uv.iter().all(|u|u.is_finite()));attributed.push((t,n));Ok(())}).unwrap();assert_eq!(original,attributed);
+        // The actual first top triangle uses Source's seeded cumulative distance.
+        let line=prepared.lines.iter().find(|l|l.right).or_else(||prepared.lines.first()).unwrap();let a=line.points[0];let b=line.points[1];let d=[b[0]-a[0],b[1]-a[1]];let length=d[0].hypot(d[1]);let start=(a[0]*d[0]+a[1]*d[1])/if length==0.{1.}else{length};
+        let mut first=None;prepared.top_with_coordinates(|_,uv|{if first.is_none(){first=Some(uv);}Ok(())}).unwrap();assert_eq!(first.unwrap().map(f64::to_bits),[start,start,start+length].map(f64::to_bits));
     }
 }

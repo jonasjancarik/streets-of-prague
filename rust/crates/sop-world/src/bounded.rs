@@ -57,6 +57,7 @@ pub struct Tile {
 #[derive(Default)]
 pub struct TileSurfaces {
     pub source_metadata_digest:[u8;32],
+    pub ground_spacing:Option<crate::ground_quality::Spacing>,
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
     pub markings_requested:bool,
     pub landmarks:crate::landmarks::Outcome,
@@ -74,6 +75,7 @@ pub struct World {
     pub traffic_signs_error:std::sync::OnceLock<String>,
     source_metadata_digest:[u8;32],
     source_ipr_digest:Option<[u8;32]>,
+    pub render_spacing:Option<crate::ground_quality::Spacing>,
     pub sheds:crate::sheds::Stats,
     pub utility:crate::utility_covers::Stats,
     pub sports:crate::sports_ground::Stats,
@@ -400,6 +402,7 @@ impl World {
             traffic_signs:Default::default(),traffic_signs_requested:false,traffic_signs_error:Default::default(),
             source_metadata_digest:surfaces.source_metadata_digest,
             source_ipr_digest:surfaces.ipr_source.as_ref().map(|b|crate::asset_hash::sha256(b)),
+            render_spacing:surfaces.ground_spacing.map(crate::ground_quality::Spacing::validate).transpose()?,
             sheds:Default::default(),
             utility:Default::default(),
             sports:Default::default(),
@@ -511,7 +514,29 @@ impl World {
         };
         let mut captured_ground =
             if let Some(k) = source_kerbs.as_ref() {
-                Some(if let Some(c)=capture.as_deref_mut(){world.capture_ground(c,k,&stair_coverage,&mut cut_index)?}else{world.source_ground(None,k,&stair_coverage,&mut cut_index,source_cancel)?})
+                // Default retains its single physical/render traversal. Explicit
+                // detail captures the same physical stream first, using only the
+                // exact immutable bounds optimization, then drops its cut index.
+                let budget=pavement_budget.as_ref().context("ground actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("ground worker: {e:?}"))?;
+                let extra=physics::ground_attribute_bytes()+if world.render_spacing.is_some(){physics::ground_bounds_bytes()}else{0};
+                ensure!(budget.phase_base.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes same capture reservation");
+                let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
+                let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
+                let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
+                let physical_work=if world.render_spacing.is_some(){
+                    let bytes=budget.phase_limit.checked_sub(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?).context("ground physical remaining worker")?;
+                    let work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes})?.work}else{0};
+                    cut_index=None;work
+                }else{0};
+                let held=held_for(capture.as_deref().map_or(0,|c|if world.render_spacing.is_some(){c.observed_stats().retained_bytes}else{c.construction_limit_bytes()}))?;
+                let remaining=budget.phase_limit.checked_sub(held).context("ground actual remaining worker")?;
+                let picture=if let Some(spacing)=world.render_spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
+                let physical=if world.render_spacing.is_some(){None}else{capture.as_deref_mut()};
+                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture)?;
+                let render_work=ground.work;
+                ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
+                ensure!(ground.work<=crate::stair_ground::SOURCE_GROUND_WORK,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,crate::stair_ground::SOURCE_GROUND_WORK,ground.mask_work,ground.refine_work);
+                Some(ground)
             } else {
                 None
             };
@@ -1322,7 +1347,8 @@ impl World {
     pub(crate) fn relief_label(&self, x: f64, y: f64) -> Option<u8> {
         self.tin.as_ref().and_then(|t| t.label_at(x, y))
     }
-    pub(crate) fn relief_has_tin(&self) -> bool {
+    /// Whether this prepared world's render relief uses genuine survey TIN data.
+    pub fn relief_has_tin(&self) -> bool {
         self.tin.is_some()
     }
     fn raw_ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {

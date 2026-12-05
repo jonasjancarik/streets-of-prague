@@ -22,10 +22,22 @@ export async function observeSourceSaves(page,carRaw,braked,exited){
  await page.evaluate(raw=>__rust.importSource(raw),JSON.stringify(augmented));
  assert.deepEqual(JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000004))).opaque,augmented.opaque);
  const rejection=await page.evaluate(async({footRaw,bad})=>{const before=JSON.stringify(__rust.status()),errors=[];
-  for(const changed of [{...JSON.parse(footRaw),v:999},{...JSON.parse(footRaw),area:'praha'},{...JSON.parse(footRaw),weather:{kind:'clear',fixed:false}}]){let error;try{await __rust.importSource(JSON.stringify(changed));}catch(e){error=String(e);}if(!error)throw Error('unsupported save was accepted');errors.push(error);if(JSON.stringify(__rust.status())!==before)throw Error('failed import changed live state');}
+  for(const changed of [{...JSON.parse(footRaw),v:999},{...JSON.parse(footRaw),area:'praha'}]){let error;try{await __rust.importSource(JSON.stringify(changed));}catch(e){error=String(e);}if(!error)throw Error('unsupported save was accepted');errors.push(error);if(JSON.stringify(__rust.status())!==before)throw Error('failed import changed live state');}
   localStorage.setItem('save:'+bad,'corrupt-original');let protectedError;try{__rust.saveSlot(bad,1700000000005);}catch(e){protectedError=String(e);}if(!protectedError||localStorage.getItem('save:'+bad)!=='corrupt-original')throw Error('unreadable original slot was overwritten');
   return {newer_and_other_area_unchanged:true,corrupt_slot_preserved:true,errors};
  },{footRaw,bad:BAD});
+ // Every Source weather kind/mode now loads onto the one browser Weather by
+ // the Source main.ts rule (begin(fixed ? kind : automatic(kind)); fixed);
+ // a capture patches only kind/fixed and keeps sibling raw keys.
+ const weather={};
+ for(const [kind,fixed,want] of [['rain',true,'rain'],['mist',false,'cloudy'],['snow',false,'snow'],['clear',false,'clear']]){
+  await page.evaluate(raw=>__rust.importSource(raw),JSON.stringify({...foot,weather:{kind,fixed,note:{keep:'Žluťoučký'}}}));
+  const s=await page.evaluate(()=>__rust.status());assert.equal(s.weather.kind,want);assert.equal(s.weather.fixed,fixed);assert(!s.weather.live);
+  if(kind==='rain')assert.equal(s.progress.weather.conditions.wet,1,'Source begin settles the wet street');
+  if(kind==='snow')assert.equal(s.progress.weather.conditions.cover,1,'Source begin settles the snow cover');
+  const out=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000008)));assert.deepEqual(out.weather,{kind:want,fixed,note:{keep:'Žluťoučký'}});
+  weather[kind+(fixed?':fixed':':changing')]={kind:s.weather.kind,conditions:s.progress.weather.conditions};
+ }
  // Source v1 has the same position/car fields and gains default jobs/rep.
  const v1={...foot,v:1};delete v1.jobs;delete v1.rep;assert(validator.upgrade(v1));
  await page.evaluate(raw=>__rust.importSource(raw),JSON.stringify(v1));const upgraded=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000006)));
@@ -39,5 +51,5 @@ export async function observeSourceSaves(page,carRaw,braked,exited){
  const uiBefore=await page.evaluate(()=>__rust.status());await page.evaluate(()=>__rust.step(60,{throttle:1}));
  await page.getByRole('button',{name:'Load',exact:true}).click();const uiAfter=await page.evaluate(()=>__rust.status());
  near(uiBefore.game.walker.x,uiAfter.game.walker.x);near(uiBefore.game.walker.y,uiAfter.game.walker.y);
- return {source_validator_sha256:validator.sha256,canonical_keys:['save:'+CAR,'save:'+FOOT],foot_roundtrip:true,occupied_roundtrip:true,opaque_fields_preserved:true,v1_upgraded:true,ordinary_save_load_buttons:true,...rejection};
+ return {source_validator_sha256:validator.sha256,canonical_keys:['save:'+CAR,'save:'+FOOT],foot_roundtrip:true,occupied_roundtrip:true,opaque_fields_preserved:true,v1_upgraded:true,ordinary_save_load_buttons:true,weather_modes_admitted:weather,...rejection};
 }

@@ -49,13 +49,13 @@ function valid(s){
 function mark(label,s=last){assert(trace.length<40);trace.push({label,frame:s.frames,walker:s.game.walker,support:s.game.walker_support,
   terrain:s.terrain,ground:s.ground,level:s.level,camera:s.camera,eye:s.eye_camera,stairs:s.stairs??null});}
 async function step(input={}){return valid(await call({op:'step',dt:1/60,input}));}
-async function shot(name,view,pitch=0){
-  await call({op:'view',view});await call({op:'orbit',yaw:0,pitch});
+async function shot(name,view,pitch=0,yaw=0){
+  await call({op:'view',view});await call({op:'orbit',yaw,pitch});
   for(let i=0;i<30;i++)await step();
   await call({op:'capture',path:join(out,`${name}.png`)});
   const m=JSON.parse(readFileSync(join(out,`${name}.json`)));
   assert(m.capture_draw.world_draws>0,'captured scene omitted the world');
-  if(surfaceSheen){assert(m.world_material_chunks?.[28]>0,'actual prepared granite tread pages absent');assert(m.capture_draw.granite_tread_draws>0&&m.capture_draw.granite_tread_triangles>0,'actual granite material not drawn');assert.equal(m.capture_draw.granite_tread_fallback_draws,0,'granite material used generic fallback');assert(m.settings.graphics.material_controls.surveyed_granite_material_ready,'actual granite material kit unready');}
+  if(surfaceSheen){assert(m.world_material_chunks?.[28]>0,'actual prepared granite tread pages absent');assert(m.capture_draw.granite_tread_draws>0&&m.capture_draw.granite_tread_triangles>0,'actual granite material not drawn');assert(m.world_material_chunks?.[29]>0,"actual same-page base-city kerb absent");if(name==='base-kerb-eye')assert(m.capture_draw.kerb_stone_draws>0&&m.capture_draw.kerb_stone_triangles>0,"actual nearest Source kerb not drawn at pedestrian eye");assert.equal(m.capture_draw.kerb_stone_fallback_draws,0,"Source kerb used generic fallback");assert.equal(m.capture_draw.granite_tread_fallback_draws,0,'granite material used generic fallback');assert(m.settings.graphics.material_controls.surveyed_granite_material_ready,'actual granite material kit unready');}
   if(view==='eye'){
     const s=valid(await call({op:'status'})),height=m.camera.eye[1]-s.ground;
     assert(height>.8&&height<2.4,`eye capture was not at pedestrian height (${height})`);
@@ -94,7 +94,7 @@ async function materialSettingsAndRecovery(){
   const frozen=s=>({clock:s.progress.clock,walker:s.game.walker,car:s.game.car,elapsed:s.game.elapsed,steps:s.physics.scene.steps});
   const held=frozen(before),generation=before.graphics.generation;
   const customFile=join(profile,'kv-'+Buffer.from('graphicsCustom').toString('hex')+'.json');
-  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.shortcut('settings','ArrowRight');
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
   let s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   assert(s.settings.graphics.material_controls.ready,'actual material controls unavailable');
   const original=structuredClone(s.settings.graphics.source_inputs);
@@ -107,14 +107,14 @@ async function materialSettingsAndRecovery(){
     assert.deepEqual(inputs,original,'close relief changed another quality consumer');assert.deepEqual(frozen(s),held,'surface settings moved body or Source clock');
     await shot('granite-relief-'+(on?'on':'off')+'-eye','eye',-.6);
   }
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');
   s=await call({op:'status'});assert(s.pause_menu.state.open&&s.game.paused);
   await call({op:'gpu_destroy'});const until=Date.now()+90000;
   for(;;){s=await call({op:'status'});if(s.ready&&s.graphics.ready&&!s.graphics.initializing&&s.graphics.generation>generation&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'bounded same-source granite recovery');await sleep(30);}
   assert(s.game.paused);assert.deepEqual(frozen(s),held,'GPU recovery changed paused stair body or clock');
   assert.equal(s.settings.graphics.material_controls.close_relief,start);assert.equal(JSON.parse(readFileSync(customFile,'utf8')).closeRelief,start);
   await shot('granite-paused-recovered-eye','eye',-.6);await ui.item('pause',0);
-  materialReceipt={source_close_relief:start,persisted:JSON.parse(readFileSync(customFile,'utf8')),same_paused_body_clock:true,whole_presets_qualified:false,base_kerb_coordinate_qualified:false};
+  materialReceipt={source_close_relief:start,persisted:JSON.parse(readFileSync(customFile,'utf8')),same_paused_body_clock:true,whole_presets_qualified:false,base_kerb_coordinate_qualified:true};
 }
 async function stopOwned(){
   await call({op:'shutdown'});const result=await within(done,20000,'native stair final save/exit timed out');assert.equal(result.code,0,log);
@@ -130,6 +130,13 @@ try{
   assert.equal(s.game.walker.h,Math.PI/2,'stair walk must face north');mark('cold-start',s);
   for(const view of ['third','eye','overhead'])await shot(`before-${view}`,view);
   await shot('before-eye-down','eye',-.6);
+  if(surfaceSheen){
+    // Same cold foot, actual nearest sett boundary(0.2316824,34.0298728),
+    // 0.732292m east: ordinary look input, never a body/geometry placement.
+    const near=[0.23168243352018453,34.02987282763062];const s=await call({op:'status'});const d=[near[0]-s.game.walker.x,near[1]-s.game.walker.y];
+    const yaw=Math.atan2(d[1],d[0])-s.game.walker.h;const pitch=-Math.atan2(s.camera.eye[1]-s.ground,Math.hypot(...d));
+    await shot('base-kerb-eye','eye',pitch,yaw);
+  }
   await call({op:'view',view:'third'});
   s=await walkTo(39,'during-stairs');
   for(const view of ['eye','third','overhead'])await shot(`during-${view}`,view);

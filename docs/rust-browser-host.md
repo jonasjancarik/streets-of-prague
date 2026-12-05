@@ -221,6 +221,99 @@ compositor support. The exact pinned public wgpu/HAL APIs and real headset
 capabilities must be checked before choosing an XR binding or bounded adapter;
 the existing TypeScript game is not counted as Rust XR completion.
 
+## Browser weather events: Settings > Game > Weather, 5 December
+
+Before this change the browser's `Progress.weather` was built as Source fixed
+Clear and never stepped. Now the shared Core `Weather` is stepped, and an
+ordinary Source control changes it.
+
+- **Producer and order.** `Session::advance` is the browser's one Weather
+  producer. It runs once per fixed 1/60 s simulation step, in native order:
+  the clock (step prefix), then `Weather::update(dt, clock.t, dt, …)` on that
+  same clock and step (Source `weather.update(dt * run, clock.t, dt)`; native
+  `update_weather_conditions`), then the wallet. The forecast and season come
+  from the shared clock and `Season::at(season_day)`. No second weather or
+  simulation clock exists. Lightning draws ambient `Math.random`, which is
+  independent of gameplay randomness and of Weather's own forecast stream. A
+  draw is taken only while `storm > 0.3`, and `status().weather.lightning_draws`
+  counts them. Pause, holds and hidden pages run no step, so the forecast,
+  transitions, flash age and lightning stream all stand still.
+- **Selector.** `sop_app::weather_settings` is Source's Settings > Game >
+  Weather row (`settings.ts`): Changing, Clear, Cloudy, Rain, Thunderstorm,
+  Mist, Snow, in EN/CS from `cs.ts`. It reads `fixed ? kind : 'auto'`. Picking
+  a kind is Source `weather.set(k)`: gradual, fixed, and it ends Live
+  following. Changing only clears `fixed`. The browser Settings gains Source's
+  Game tab, first in Source order (Game, Display and controls, Sound). It
+  stores `settingsTab = game` like the other tabs. Left/Right/Enter choose,
+  Left/Right/Home/End move between tabs, LB/RB step through the tabs, and a
+  tap on the row cycles it. Settings only opens while paused, so a choice
+  waits for play, and the transition then runs over Source's 25 s/150 s
+  rates. Settings still opens on the main rows unless the stored tab is
+  Sound. That is the browser's existing behaviour: Source's fallback for an
+  absent `settingsTab` is `game`, and a stored `game` cannot be told apart
+  from it. The weather is not a preference; Source keeps it in the saved game.
+- **Startup default (unchanged).** The browser still starts on the shared
+  `Progress` fixed Clear (forecast seed 11, as native). Source's default with
+  no `?weather` is Changing with a random seed, but this host has no start
+  screen or `?weather` link, and every existing browser reference and observer
+  starts from fixed Clear. Choosing Changing in Settings gives the Source
+  automatic forecast.
+- **Live weather.** Source starts following real weather only from its start
+  screen (`begin(kind, clock, live)`). The Settings row has no Live chip, and
+  Changing keeps Live following when it is already on. The browser has no
+  start screen, so `Weather.live` never becomes true. No report request,
+  timer or network adapter exists, and `status().weather.live_reports` says
+  `unavailable_without_start_screen`. Native keeps its bounded Open-Meteo/ČHMÚ
+  adapter for its own selector.
+- **Consumers (all read the same `Progress.weather.conditions()`).**
+  - WeatherSound: rain hiss and patter, snow wind, and thunder from the strike
+    counter.
+  - Ambience inputs: rain and snow.
+  - Foreground tyre wetness.
+  - Rapier road grip: wet, snow cover, street snow.
+  - Footfall footing: cover/cleared.
+  - Source sky lighting: cloud, mist, cover, lightning flash.
+  - Facade wetness, asphalt wet/rain/snow/cleared, roof snow.
+  - Formed-car wet/snow.
+- **Saves.** Capture over an imported document now patches only
+  `weather.kind`/`weather.fixed` from the live owner, as native does; sibling
+  raw keys stay lossless. A fresh capture already wrote them. Load admits
+  every Source kind and mode. The old "wider browser profile" refusal is gone.
+  Load applies Source `begin(fixed ? kind : automatic(kind), clock.t, false)`
+  and then `fixed`, which settles the wet street or snow cover. Live following
+  is never saved. A failed import keeps the live state.
+- **Not drawn yet (remaining presentation).** The browser has no falling
+  rain/snow particle pass (native `with_precipitation` and its 36x36 exposure
+  cover), no local mist banks or volumes, and no umbrellas, spray or chimney
+  smoke. Rain and snow are heard, and they wet, whiten and change grip, but
+  they are not seen falling. The Game page note says so for Changing, Rain,
+  Thunderstorm and Snow. Snow footfalls with `cover > 0.48` stay
+  `Missing(Exposure)` until a browser roof/precipitation-top provider exists.
+  They are never guessed.
+
+The `--audio --source-world` observer (`observeWorld`/`observeRain`) does the
+following with ordinary controls:
+
+1. Opens Settings > Game and checks that it starts on Clear.
+2. Presses Right twice to pick Rain, and checks the stored `settingsTab=game`
+   and the not-drawn note.
+3. Checks that the paused choice leaves the conditions unchanged.
+4. On real frames, waits for Source's rain ramp (`cloud > 0.8`, then
+   `rain > 0.1`, about 22 s) and asserts:
+   - WeatherSound is `Queued` and weather-bus blocks and peak are above 0;
+   - the Ambience reads the same rain;
+   - no lightning draw happens without a storm.
+5. Checks that pause holds the Weather exactly and that `M` holds WeatherSound.
+6. Picks Clear again through the same row.
+
+The Source save observer imports rain/fixed, mist/changing (→ cloudy),
+snow/changing and clear/changing. It checks the settled conditions, and that
+the export has the live kind/fixed with a sibling key kept. CPU tests are in
+`sop_app::weather_settings`. They cover chip order and keys, the gradual
+choice reaching the shared conditions, storm lightning drawing only the
+supplied stream, Live kept under Changing, and save patches and restore
+fallbacks.
+
 ## Browser world and weather audio, Settings > Sound, 5 December
 
 The browser now has the Source city Ambience and the Source WeatherSound, plus
@@ -235,9 +328,10 @@ Settings > Sound, with one shared implementation of every rule.
   sends the owned Weather conditions with the shelter latch through
   `WeatherFrame::from_conditions`. This is native `weather_frame`, moved into
   `weather.rs`; native now calls it. Thunder follows the Weather's own strike
-  counter. The browser Weather is Source's fixed Clear and nothing advances
-  it yet, so the weather bus is silent. That is the live answer, not a gate.
-  Bursts with no rendered audio defer like the foreground update.
+  counter. The browser starts on Source's fixed Clear, so the weather bus is
+  silent until the player picks other weather (see "Browser weather events"
+  above). That is the live answer, not a gate. Bursts with no rendered audio
+  defer like the foreground update.
 - **City ambience.** `world_audio.rs` compiles the native ambience targets
   (`audio/ambience/targets.rs`: ambienceGains, ambienceMuffle, shelter, aloft,
   moved verbatim out of `ambience.rs`) and runs the native ambience input
@@ -300,6 +394,19 @@ Settings > Sound, with one shared implementation of every rule.
   sixth block channel) plus two 288 B `NearbyTiles`. The wasm32 value is
   `synth.invoice`. The density is a second, separate loan.
   `status().audio.ledger` gives both and their total.
+- **Startup stack (R78 fix).** The `Synth` struct (52,288 B on wasm32,
+  52,776 B on x86-64) is heap-owned in `audio::Paid` as `Box<Synth>`. Inline,
+  it made `Audio`, and so `WebGame`, 52 KB larger even before activation
+  (`Option<Paid>` is `None` then). Every `WebGame` temporary in the
+  `WebGame::prepare` poll and the `future_to_promise` task poll carried it.
+  The R78 WebGPU Bus startup then overran the 1 MiB Wasm stack, ending in
+  `Scene::new_boxed`. The box is the `size_of::<Synth>()` term of the
+  existing invoice, paid before allocation, so the loan is unchanged. Only
+  the pointer, the two scratch headers and the loan stay inline. On x86-64,
+  `Audio` dropped from 56,384 B to 3,616 B. The audio owner is still built
+  only at activation (`audio_prepare` from the page frame path, at the stack
+  base). It survives Source loads, mute, pause and GPU recovery, and is never
+  rebuilt.
 
 `--audio` with `--source-world` now also runs `observeWorld`:
 
@@ -307,7 +414,8 @@ Settings > Sound, with one shared implementation of every rule.
 - Ambience `Queued` on real frames with the Source clock, the Weather and
   `road` 0, and the page applying the latest targets;
 - WeatherSound `Queued` on the live Weather, with the bus silent while it is
-  Clear;
+  Clear (and then rain PCM after the ordinary Settings > Game > Weather
+  choice, see above);
 - the ledger;
 - Settings > Sound tabs, keyboard mixer steps, ANC chips and the Sound row
   writing the Source keys;

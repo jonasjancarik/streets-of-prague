@@ -1,5 +1,44 @@
 # Rust parallel implementation
 
+## Current critical path and owners, 5 December at 12:35 CET
+
+1. Integration: finish one combined Native ground/kerb/shed/sheen/spray candidate using R81 passed production/geometry checks; run remaining coherent shader and worker ownership checks, build once, then affected ordinary recovery/settings/surface routes. R82 matching browser Wasm includes the returned startup stack repair; actual Bus/audio/save/recovery on WebGPU then GL2 is required. No mixed package/host evidence.
+2. Vehicles, codex/rust-ambient-parking: finish real accepted parking census and paid tile registry with actual constructors, same-body Motion/E and Source-save publication. Cold reconstruction uses genuine immutable source receipts and a fresh funded candidate overlay, never relabels mutable accepted Worlds.
+3. World, codex/rust-standing-traffic-signs: finish actual sign atlas/draw/knock/application return. Next required family is authentic OSM/no-IPR extrusion walls and roofs.
+4. Presentation, codex/rust-native-global-look-20261205: complete genuine Look consumers and canonical prebody ground placement for car shades, coordinated with Vehicles. Ground2/4 CPU integrity and base Kerb29 are returned/integrated. Investigate the bounded recorded white-edge diagnostic without expanding a corpus.
+5. Claude Opus high audio startup worker returned code0 and8d08f17f is integrated. Browser traffic owner is prepared, no process, pending task-specific sharing approval. Actual Codex limit4, configured future8; no usage-reset schedule is warranted.
+
+Owners deliver runnable end-to-end slices including application wiring. Batch compatible integration and affected checks; reuse unchanged evidence, preserve failures and serialize device/performance. Source f64/order work serves observable behavior, not incidental helper identity.
+
+## Current owners, 5 December at 10:47 CET
+
+- Integration: R74b/c2528828 checks the larger complete ground/audio/world batch,
+  reusing unchanged R72/R73 evidence. Freeze one Native candidate, then ordinary
+  recovery/theft and affected ground/settings/surface routes; link matching new
+  Wasm for the browser Bus/audio route. Never mix old R65 Wasm with new host code.
+- Vehicles, codex/rust-ambient-parking: paid full ordered parking JSON and cold
+  jobs are connected privately; finish genuine accepted census, initial cohort,
+  same-body Motion/E/save publication. No IDs/capacity decision before real counts.
+- World, codex/rust-standing-traffic-signs: finish actual sign/atlas/post runtime
+  and existing knock path. Missing Source OSM/no-IPR walls/roofs are a required
+  building-family follow-on, not recorded as absent or fake mount geometry.
+- Presentation, codex/rust-native-base-kerb-uv-20261205: returned ground controls
+  are integrated; next authentic along-coordinate/kerb material retains the same
+  physical geometry and existing frame/bind resources. Full global Look/presets
+  and other material consumers remain required.
+- Claude audio, codex/rust-browser-weather-events: process28640 continues the
+  specifically approved world/weather audio task with genuine weather inputs
+  and ordinary controls. Slice11 is merged; actual output/device checks pending.
+- Claude traffic, codex/rust-browser-ambient-traffic: bounded end-to-end task
+  prepared, no process. Automatic review requires separate payload-specific
+  source-to-Anthropic approval; user question pending. Do not bypass the review.
+
+The Source f64/Source ordering/capacity work must serve real playable behavior;
+do not expand private-implementation corpora or add locale/observer frameworks.
+Essential save/data/money/order/collision/crash/ownership checks remain. Keep
+compatible slices batched and device/performance runs serialized. Actual Codex
+concurrency remains4 including integration; configured8 is for future sessions.
+
 ## Current critical path, 5 December at 10:17 CET
 
 1. Integration owns R72b: one combined Native/browser check/build for held-spray
