@@ -185,9 +185,13 @@ async function observeWorld(page,record){
 // WeatherSound PCM and the Ambience; pause holds them; mute holds the graph;
 // the player then chooses Clear again through the same row.
 async function observeRain(page,record){
- const r0=await both(page);await page.evaluate(()=>__rust.resume());
- // Source: cloud reaches 0.8 after 20 s at 1/25 per s, then rain follows.
- await page.waitForFunction(()=>__rust.status().progress.weather.conditions.rain>.1,null,{timeout:60000});
+ const r0=await both(page);
+ // Advance the actual fixed 1/60 Core Weather, not a wall-clock wait for
+ // cloud to reach 0.8. Bursts defer audio by design; real frames below must
+ // still deliver the resulting rain PCM through the ordinary output graph.
+ for(let n=0;n<3;n++)await page.evaluate(()=>__rust.step(600));
+ assert((await both(page)).s.progress.weather.conditions.rain>.1,'ordinary fixed-step rain ramp did not advance');
+ await page.evaluate(()=>__rust.resume());
  await page.waitForTimeout(1000);
  const r=await both(page);await page.evaluate(()=>__rust.step(1));record('weather-rain-real-frames',r.s);
  const c=r.s.progress.weather.conditions,ws=r.s.audio.synth.weather;
