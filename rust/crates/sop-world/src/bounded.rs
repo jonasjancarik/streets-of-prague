@@ -56,6 +56,7 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub source_metadata_digest:[u8;32],
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
     pub markings_requested:bool,
     pub landmarks:crate::landmarks::Outcome,
@@ -68,6 +69,8 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    source_metadata_digest:[u8;32],
+    source_ipr_digest:Option<[u8;32]>,
     pub sheds:crate::sheds::Stats,
     pub utility:crate::utility_covers::Stats,
     pub sports:crate::sports_ground::Stats,
@@ -391,6 +394,8 @@ impl World {
         let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let mut world = Self {
+            source_metadata_digest:surfaces.source_metadata_digest,
+            source_ipr_digest:surfaces.ipr_source.as_ref().map(|b|crate::asset_hash::sha256(b)),
             sheds:Default::default(),
             utility:Default::default(),
             sports:Default::default(),
@@ -1431,6 +1436,8 @@ impl World {
         let row = ((y - self.bounds[1]) * 2.) as usize;
         row >= self.height || col >= self.width || self.cells[row * self.width + col] != 0
     }
+    pub(crate) fn source_metadata_digest(&self)->[u8;32]{self.source_metadata_digest}
+    pub(crate) fn source_ipr_digest(&self)->Option<[u8;32]>{self.source_ipr_digest}
     pub(crate) fn landmark_base_grid(&self) -> &[u8] { &self.cells }
     pub fn landmark_base_grid_digest(&self)->[u8;32]{self.base_grid_digest}
     pub fn cell_at_with_base(&self, x:f64,y:f64,level:i32,z:f64,base:Option<bool>)->u8 {

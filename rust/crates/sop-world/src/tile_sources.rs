@@ -12,6 +12,8 @@ use serde::Deserialize;
 
 #[derive(Default)]
 pub struct TileSources {
+    pub(crate) road_signs: Option<std::sync::Arc<crate::traffic_signs::Source>>,
+    pub(crate) road_signs_known: bool,
     shelters:std::sync::Arc<crate::stop_shelters::Runtime>,
     known: bool,
     pub(crate) paint_turns: Option<Vec<crate::sign_placement::raw::JunctionTurns>>,
@@ -53,18 +55,26 @@ impl TileSources {
         let mut result=Self::decode(source.read_optional("landmarks.json").await?.as_deref())?;
         let raw=source.read_optional("traffic-signs.json").await?;
         result.paint_turns=Some(if let Some(bytes)=raw.as_deref(){
-            // Same bounded Source reader, including String/Number coercion and ordered duplicates.
+            // Decode once: original UTF16 turns remain the paint input; the
+            // complete admitted sign asset/catalogue is a separate paid owner.
             let limits=crate::sign_placement::raw::ReaderLimits::default();
             ensure!(bytes.len()<=limits.raw_bytes,"road-paint turn transport bound");
             result.paint_turns_digest=crate::asset_hash::sha256(bytes);
-            crate::sign_placement::raw::decode_source(bytes,limits).map_err(|e|anyhow::anyhow!("road-paint turns: {e:?}"))?.map_or_else(Vec::new,|r|r.into_paint_turns())
+            if let Some(decoded)=crate::sign_placement::raw::decode_source(bytes,limits).map_err(|e|anyhow::anyhow!("Source signs/turns: {e:?}"))? {
+                let index=source.read("index.json").await?;
+                let (signs,turns)=crate::traffic_signs::Source::decode(&index,bytes,decoded,crate::traffic_signs::PREPARATION_BYTES)?;
+                result.road_signs=Some(signs);
+                turns
+            }else{Vec::new()}
         }else{Vec::new()});
+        result.road_signs_known=true;
         Ok(result)
     }
     /// None is a positively absent optional manifest, never an arbitrary error.
     pub fn decode(bytes: Option<&[u8]>) -> Result<Self> {
         let Some(bytes) = bytes else {
             return Ok(Self {
+                road_signs:None,road_signs_known:false,
                 shelters:Default::default(),
                 known: true,
                 paint_turns: None, paint_turns_digest:[0;32],
@@ -180,7 +190,8 @@ impl TileSources {
             }
         }
         let result = Self {
-            shelters:Default::default(),
+            road_signs:None,road_signs_known:false,
+                shelters:Default::default(),
             known: true,
                 paint_turns: None, paint_turns_digest:[0;32],
             manifest_digest: crate::asset_hash::sha256(bytes),
@@ -201,6 +212,8 @@ impl TileSources {
             .filter(move |s| s.solid&&s.tiles.contains(&id))
             .flat_map(|s| &s.polygons))
     }
+    pub fn traffic_sign_source(&self)->Option<&std::sync::Arc<crate::traffic_signs::Source>>{self.road_signs.as_ref()}
+    pub fn traffic_signs_known(&self)->bool{self.road_signs_known}
     pub fn known(&self) -> bool {
         self.known
     }
