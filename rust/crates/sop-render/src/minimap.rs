@@ -816,6 +816,6 @@ mod goal_tests {
         assert_eq!(GPU_BUFFER_BYTES, 1_048_576 + 196_608 + 32 + 192);
         assert_eq!(GPU_TEXTURE_BYTES, 2_430_000);
         assert_eq!(GPU_BYTES, 3_675_408);
-        assert!(QUEUE_BYTES <= GPU_BUFFER_BYTES);
+        const { assert!(QUEUE_BYTES <= GPU_BUFFER_BYTES); }
     }
 }
