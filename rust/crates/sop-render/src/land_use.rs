@@ -21,6 +21,7 @@ fn colour(c: [u8; 3]) -> [f64; 3] {
     .map(f64::from)
 }
 impl Input {
+    pub(crate) fn park(&self)->[f32;4]{self.values[0]}
     pub fn from_source(day: f64, cut: Option<[f32; 4]>) -> Result<Self> {
         let season = sop_core::season::Season::at(day).context("land actual season")?;
         ensure!(

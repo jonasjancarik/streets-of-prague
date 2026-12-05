@@ -7,7 +7,7 @@ const NATIVE: Supports = Supports {
     glow: true,
     ambient: true,
     reflections: true,
-    water:false,shadows:false,materials:false,
+    water:false,shadows:false,materials:false,street_detail:false,
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
@@ -17,7 +17,7 @@ const BROWSER: Supports = Supports {
     glow: false,
     ambient: false,
     reflections: false,
-    water:false,shadows:false,materials:false,
+    water:false,shadows:false,materials:false,street_detail:false,
 };
 fn snap() -> Snapshot {
     Snapshot {
@@ -786,7 +786,7 @@ fn shadow_controls_use_source_chips_actual_owner_and_localized_bounded_rows() {
     assert_eq!(p.input(Key::Right,ready),Action::Consumed);assert_eq!(p.page(),Page::Graphics);
     assert_eq!(p.input(Key::Activate,ready),Action::Consumed);assert_eq!(p.page(),Page::Shadows);
     assert_eq!(p.input(Key::Left,ready),Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::SunSize(1024))));
-    let busy=Snapshot{supports:Supports{shadows:false,materials:false,..NATIVE},..ready};
+    let busy=Snapshot{supports:Supports{shadows:false,materials:false,street_detail:false,..NATIVE},..ready};
     assert_eq!(p.input(Key::Left,busy),Action::Consumed);
     for lang in [Lang::Cs,Lang::En]{p.set_language(lang);for _ in 0..ITEMS{
         assert!(p.rows(ready).iter().all(|r|r.chars().count()<=WIDTH));
@@ -812,3 +812,6 @@ fn material_controls_preserve_pending_families_and_use_same_localized_pause_comm
     }}
     assert!(p.back());assert_eq!(p.page(),Page::Graphics);assert_eq!(p.selected(),Row::Quality);
 }
+
+#[test]
+fn street_detail_uses_same_material_page_and_refuses_without_actual_family(){let mut p=Panel::default();graphics_page(&mut p);let mut ready=snap();ready.supports.materials=true;ready.supports.street_detail=true;p.input(Key::Right,ready);assert_eq!(p.page(),Page::Materials);p.input(Key::Down,ready);p.input(Key::Down,ready);assert_eq!(p.selected(),Row::StreetDetail);assert_eq!(p.input(Key::Activate,ready),Action::Edit(Edit::StreetDetail(false)));ready.supports.street_detail=false;assert_eq!(p.input(Key::Activate,ready),Action::Consumed);}

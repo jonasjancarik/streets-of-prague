@@ -112,6 +112,7 @@ pub enum Edit {
     Water(bool),
     Shadows(crate::persistence::graphics::ShadowEdit),
     CloseRelief(bool),
+    StreetDetail(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -149,6 +150,7 @@ pub struct Supports {
     pub water:bool,
     pub shadows:bool,
     pub materials:bool,
+    pub street_detail:bool,
 }
 /// The graphics state the host reports for the Graphics page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -390,6 +392,7 @@ impl Panel {
             }
             Row::Quality if step>0&&s.supports.materials=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
             Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
+            Row::StreetDetail=>on_off(g.materials.street_detail,step).map_or(Action::Consumed,|on|Action::Edit(Edit::StreetDetail(on))),
             Row::CloseRelief=>on_off(g.materials.close_relief,step).map_or(Action::Consumed,|on|Action::Edit(Edit::CloseRelief(on))),
             Row::MaterialBack if step==0=>{self.back();Action::Consumed},
             Row::ShadowBack if step==0=>{self.back();Action::Consumed},
@@ -610,7 +613,8 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::Quality=>s.supports.shadows||s.supports.materials,
         Row::CloseRelief=>s.supports.materials,
         Row::MaterialBack=>true,
-        Row::MaterialLook|Row::StreetDetail|Row::GroundFine|Row::GroundFlat=>false,
+        Row::StreetDetail=>s.supports.street_detail,
+        Row::MaterialLook|Row::GroundFine|Row::GroundFlat=>false,
         Row::LampLevel=>s.supports.shadows&&!s.graphics.shadows.lamp_fixed,
         Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize=>s.supports.shadows,
         Row::ShadowBack=>true,
@@ -634,7 +638,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         row if matches!(row,Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::LampLevel if g.shadows.lamp_fixed=>fixed,
         Row::ShadowBack|Row::MaterialBack=>"ENTER RETURNS TO GRAPHICS",
-        Row::CloseRelief if g.refused==Some(Row::CloseRelief)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        row if matches!(row,Row::CloseRelief|Row::StreetDetail)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
         Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
         row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",
