@@ -125,6 +125,7 @@ impl State {
         if !physics.wire_poles_requested() {
             return Ok(());
         }
+        if !physics.post_sources_initialized(epoch)? { return Ok(()); }
         if self.epoch != epoch {
             self.kept.clear();
             self.metadata = None;

@@ -276,6 +276,7 @@ impl State {
         street: bool,
     ) -> Result<bool> {
         use crate::native_physics::sign_posts::LiveSource;
+        if !physics.post_sources_initialized(epoch)? { return Ok(true); }
         physics.plan_lamp_post_sources(epoch)?;
         let mut wanted = Vec::new();
         wanted.try_reserve_exact(CAP)?;

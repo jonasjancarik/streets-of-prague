@@ -3,6 +3,14 @@ use super::*;
 use crate::native_lamp_post_source::Lamp;
 use crate::native_physics::lamp_posts::LiveSource;
 impl State {
+    /// Source page/material preparation precedes a real cold Scene. Only the
+    /// physical transaction waits; an existing foreign Scene still refuses.
+    pub fn post_sources_initialized(&self,epoch:u64)->Result<bool>{
+        ensure!(epoch>0,"post Source invalid epoch");
+        if self.scene.is_none(){return Ok(false);}
+        ensure!(epoch==self.epoch,"post Source foreign initialized Scene epoch");
+        Ok(true)
+    }
     /// Plan real terrain/deck support before trying to construct a descriptor.
     /// A lamp on the next tile must not disappear merely because its World is
     /// not resident yet. The2m rings are the unchanged Source deck search.
