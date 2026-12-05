@@ -35,7 +35,7 @@ impl<G:Ground> Ground for ConstructorGround<'_,G>{
 pub(super) fn construct(arrival:&mut Arrival,crowd:&mut crate::native_crowd::NativeCrowd,roads:&roads::Roads,coverage:&sop_world::streaming::Coverage,at:[f64;2],world:&impl Ground,wardrobe:Wardrobe,picture:&mut dyn FnMut(&Person)->bool)->Result<bool>{
     if crowd.source_constructors_complete(){return Ok(true);}
     if !arrival.roster_started{
-        let edges=roads.walk_candidates(coverage,at,330.)?;
+        let edges=roads.walk_candidates(coverage,at,380.)?;
         if edges.values.is_empty(){return Ok(false);}
         // Crowd.add reads Source's global walk.edges once, in insertion order;
         // scatterPeople below intentionally reads the tile occurrence lists.

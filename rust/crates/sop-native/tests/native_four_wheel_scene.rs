@@ -613,4 +613,22 @@ fn startup_omission_is_exact_known_source_rule_not_missing_support(){
     let mut game=Game::default();let old=[game.car.x,game.car.y,game.elapsed];
     assert!(native_player_vehicle::NativePlayerVehicle::from_source_startup(&mut game,Car::new(10.,10.,0.),[30.,10.],&Known{ready:false,cell:255}).is_err());
     assert_eq!([game.car.x,game.car.y,game.elapsed],old);
+    // Same cold owner: replacement must retain the actual controlled lease,
+    // SELF and return destination, and reject adopted physical state on either
+    // the controlled body or its parked Original before any mutation.
+    let world=Known{ready:true,cell:0};let budget=sop_core::network::GraphBudget::new(Default::default());let ids=CityIds::new(&budget,4).unwrap();
+    let mut game=Game::default();let mut player=native_player_vehicle::NativePlayerVehicle::from_source_startup_with_owned_at(&mut game,Car::new(10.,10.,0.),Some([30.,10.]),&world).unwrap();
+    let mut support=sop_core::support::Support::default();support.place(&world,30.,10.,0);
+    let car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Van,None).unwrap(),30.,10.,0.).unwrap();
+    let body=sop_core::traffic::CityVehicle::from_restored_four_wheel(&budget,&ids,car,support,"#123456").unwrap();let id=body.id();
+    let mut motion=native_motion::NativeMotion::with_graph(Default::default(),&budget).unwrap();let transfer=motion.reserve_control_return(body).unwrap();
+    player.adopt_restored_four_wheel(&mut game,transfer,&motion,&world,sop_core::crowd::Look::SOURCE_SELF).unwrap();
+    let actual=(game.car.x,game.car.y,game.car.mass(),player.controlled_look(),ids.available());
+    player.replace_cold_source_original(&mut game,Car::new(20.,10.,0.),"#abcdef",Some([30.,10.]),&world).unwrap();
+    assert_eq!((game.car.x,game.car.y,game.car.mass(),player.controlled_look(),ids.available()),actual);assert_eq!(player.city_id(),Some(id));assert!(player.return_reservation().is_some());assert_eq!(player.parked().unwrap().car.x,20.);
+    game.car.physical=Some(Box::new(sop_core::physical::Physics::new(&mut game.car,&world).unwrap()));
+    let rejected=player.replace_cold_source_original(&mut game,Car::new(40.,10.,0.),"#123456",Some([30.,10.]),&world).unwrap_err();
+    assert_eq!(rejected.car.x,40.);assert_eq!(player.parked().unwrap().car.x,20.);assert_eq!(player.city_id(),Some(id));assert!(game.car.physical.is_some());
+    game.car.physical=None;let parked=player.parked_mut().unwrap();parked.car.physical=Some(Box::new(sop_core::physical::Physics::new(&mut parked.car,&world).unwrap()));
+    assert!(player.replace_cold_source_original(&mut game,Car::new(40.,10.,0.),"#123456",Some([30.,10.]),&world).is_err());assert!(player.parked().unwrap().car.physical.is_some());assert_eq!(player.original_paint(),Some("#abcdef"));
 }

@@ -11,7 +11,7 @@ import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {observeSettings,observeDrivingPost} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
-import {observeTraffic,preflightPeople} from './rust-browser-traffic-check.mjs';
+import {observeTraffic,preflightPeople,approachSourceOriginal} from './rust-browser-traffic-check.mjs';
 import {observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
@@ -332,11 +332,15 @@ try{
  const first=record('cold',await page.evaluate(()=>__rust.step(1)));if(args.includes('--rapier')){assert(first.streaming.physics?.requested&&first.streaming.physics.r2.original_present,'actual shared Original Hatch Scene absent');assert.equal(first.streaming.physics.r2.pending_contacts,false);}if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
  if(ordinary||args.includes('--owned-van')){assert.equal(first.source_materials.road_transport,backend==='webgl2'?'rgba32uint':'storage');assert.equal(first.source_materials.road_pose_texture_bytes>0,backend==='webgl2');}
  if(args.includes('--traffic')){
-  result.source_people_inputs=preflightPeople(root);
+  const stock=first.streaming.traffic.startup_stock;
+  assert(stock?.ready&&stock.constructor_draws[1]-stock.constructor_draws[0]===2&&stock.constructor_draws[2]-stock.constructor_draws[1]===1,'actual Hatch then Bike constructor draws');
+  result.source_people_inputs=preflightPeople(root,stock.foot,stock.target);
+  assert.equal(stock.selected.edge,result.source_people_inputs.startup_street.edge);
+  stock.selected.pose.forEach((v,i)=>assert(Math.abs(v-result.source_people_inputs.startup_street.pose[i])<.003,'actual Source startup street pose'));
   const c=first.streaming.traffic,p=c?.crowd?.source;
   assert(c?.runtime.initial_complete&&c.arrival?.ready&&p?.initialized&&!p.scatter_pending,'Source people/traffic must finish genuine constructors before first picture');
   assert.equal(p.constructed,2400);assert(c.crowd.ambient===p.wanted&&p.wanted>=40&&p.wanted<=1200,'actual Source demand/room must not be silently clipped');
-  if(first.game.walker.x===2.7&&first.game.walker.y===-184)assert.equal(p.wanted,result.source_people_inputs.wanted,'real Source startup field/edge occurrences must determine population');
+  assert.equal(p.wanted,result.source_people_inputs.wanted,'real Source startup field/edge occurrences must determine population');
   const audio=await page.evaluate(()=>__rust.audioStatus());assert.equal(audio.context.time,null,'initial Crowd must not require an AudioContext gesture');
   assert(first.streaming.footfall.ready&&first.audio.world.density.ready,'Crowd and ambience share the admitted Source raster before audio starts');
   result.pedestrian_cold={constructed:p.constructed,wanted:p.wanted,source_footfall:first.streaming.footfall,no_audio_gesture:true};
@@ -361,9 +365,10 @@ try{
   if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===10,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
   result.audio_prepare=f;
  }
- record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
+ if(args.includes('--traffic'))await approachSourceOriginal(page,record);else record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
+ if(args.includes('--traffic')){const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-source-original',1700000000000));const car=JSON.parse(raw).car;assert(car&&car.type==='hatch');assert.equal(car.paint,entered.streaming.physics.owned.original_paint);assert.equal(car.variant,entered.game.car.variant.name);result.source_original={constructor:entered.streaming.traffic.startup_stock,captured:car};}
  if(args.includes('--gamepad')){assert(!entered.game.boarding.play,'held X repeated entry');await pad();}
  if(args.includes('--audio')){
   const a=await page.evaluate(()=>__rust.audioStatus());assert(entered.audio.door_events>0&&entered.audio.recipes>0&&a.played>0,'actual shared door-shut event did not reach Web Audio');assert(a.voices<=a.capacity&&!a.error);result.audio_entry=a;

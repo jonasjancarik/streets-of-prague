@@ -40,6 +40,9 @@ pub struct RejectedControl {
     pub error: Error,
     pub transfer: ControlTransfer,
 }
+/// A refused cold recipe keeps its same chosen body; no constructor redraw.
+#[derive(Debug)]
+pub struct RejectedOriginal { pub error:Error,pub car:Car }
 #[derive(Debug)]
 pub struct ParkedHatch {
     pub car: Car,
@@ -76,6 +79,35 @@ pub struct NativePlayerVehicle {
     stranded: Option<ControlTransfer>,
 }
 impl NativePlayerVehicle {
+    /// Actual cold host only, AFTER its Scene proves no road body was adopted.
+    /// The caller preserves that proof through this synchronous publication.
+    /// Existing owned body, lease, SELF and return destination are untouched.
+    #[allow(clippy::result_large_err,reason="Refusal returns the exact unconsumed cold Source body without allocation")]
+    #[allow(dead_code,reason="Browser cold Source publication consumes this shared hook before actual Scene adoption")]
+    pub fn replace_cold_source_original(&mut self,game:&mut Game,car:Car,paint:&str,owned_at:Option<[f64;2]>,world:&impl sop_core::play::Ground)->Result<(),RejectedOriginal>{
+        let checked=(||->Result<(Support,[u8;7],bool,Option<sop_core::presentation::Transform>),Error>{
+            let inert=|c:&Car|c.physical.is_none()&&c.external_motion.is_none();
+            if game.elapsed!=0.||game.boarding.active()||!inert(&game.car)||!inert(&car)
+                ||self.parked.as_ref().is_some_and(|p|!inert(&p.car))||self.fault.is_some()||self.stranded.is_some()
+                ||self.phase.is_some_and(|p|p!=ControlPhase::Seated)||self.prepared_elapsed.is_some_and(|t|t!=0.)
+                ||self.city.is_some()!=self.parked.is_some()||self.city.is_some()!=owned_at.is_some()
+                ||owned_at.into_iter().flatten().any(|v|!v.is_finite())
+                ||!car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Hatch&&sop_core::traffic::CityVehicle::supported_player_four_wheel(&car)){return Err(Error::InvalidGame);}
+            let bytes:[u8;7]=paint.as_bytes().try_into().map_err(|_|Error::InvalidGame)?;
+            if bytes[0]!=b'#'||!bytes[1..].iter().all(u8::is_ascii_hexdigit){return Err(Error::InvalidGame);}
+            sop_core::play::native_car::readiness(&car,world,0.).map_err(|e|match e{sop_core::play::native_car::Error::Unready=>Error::Unready,_=>Error::InvalidGame})?;
+            let mut blocked=false;for p in car.world_samples(){if !world.ready(p[0],p[1]){return Err(Error::Unready);}blocked|=world.base_cell(p[0],p[1])!=0;}
+            let mut support=Support::default();support.place(world,car.x,car.y,0);
+            if support.height.is_none_or(|h|!h.is_finite()){return Err(Error::Unready);}
+            let absent=blocked||owned_at.is_some_and(|p|(car.x-p[0]).hypot(car.y-p[1])<5.);
+            let pose=if absent{None}else{Some(sop_core::presentation::car_transform(&car,&support,world).map_err(|e|match e{sop_core::presentation::ExtractError::Unready=>Error::Unready,_=>Error::InvalidGame})?)};
+            Ok((support,bytes,absent,pose))
+        })();
+        let (support,paint,absent,pose)=match checked{Ok(v)=>v,Err(error)=>return Err(RejectedOriginal{error,car})};
+        if self.city.is_some(){self.parked=Some(ParkedHatch{car,support,motion:ReturnMotionState{transform:pose,..Default::default()}});}
+        else{game.car=car;game.car_support=support;game.car_held=false;}
+        self.original_absent=absent;self.original_omitted=absent;self.original_paint=Some(paint);self.original_motion=ReturnMotionState{transform:pose,..Default::default()};Ok(())
+    }
     /// Fresh unpublished Source startup stock only. Known blocking samples or
     /// owned-resume overlap omit this body; unavailable support is a refusal.
     pub fn from_source_startup(game:&mut Game,car:Car,owned_at:[f64;2],world:&impl sop_core::play::Ground)->Result<Self,Error>{Self::from_source_startup_with_owned_at(game,car,Some(owned_at),world)}

@@ -10,7 +10,8 @@ import {pathToFileURL} from 'node:url';
 const city=s=>s.streaming?.traffic;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-export function preflightPeople(root=resolve(import.meta.dirname,'..')){
+export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-184],constructorAt=at){
+ assert(at.length===2&&constructorAt.length===2&&[...at,...constructorAt].every(Number.isFinite));
  const begun=performance.now(),read=(p,cap)=>{const file=process.env.SOP_TEST_UJEZD_DATA&&p.startsWith('public/data/ujezd_now/')?join(process.env.SOP_TEST_UJEZD_DATA,p.slice('public/data/ujezd_now/'.length)):join(root,p);assert(statSync(file).size<=cap);return readFileSync(file);},hash=b=>createHash('sha256').update(b).digest('hex');
  const indexRaw=read('public/data/ujezd_now/index.json',1024*1024),metaRaw=read('public/data/ujezd_now/footfall.json',16384),pngRaw=read('public/data/ujezd_now/footfall.png',8*1024*1024),index=JSON.parse(indexRaw),meta=JSON.parse(metaRaw);
  assert.equal(index.area,'ujezd');assert.deepEqual(meta.box,[-index.origin[0],-index.origin[1],index.size[0]-index.origin[0],index.size[1]-index.origin[1]].map(n=>Math.round(n*100)/100));
@@ -19,16 +20,49 @@ export function preflightPeople(root=resolve(import.meta.dirname,'..')){
  const {PNG}=require(join(dirname(require.resolve('playwright-core/package.json')),'lib/utilsBundle.js')),png=PNG.sync.read(pngRaw);
  assert.deepEqual([png.width,png.height],meta.size);const share=new Float32Array(png.width*png.height);for(let i=0;i<share.length;i++){assert(png.data[4*i]===png.data[4*i+1]&&png.data[4*i+1]===png.data[4*i+2]&&png.data[4*i+3]===255);share[i]=(png.data[4*i]/255)**2;}
  const cache=new Map();function load(p){p=resolve(p);if(cache.has(p))return cache.get(p);const exports={};cache.set(p,exports);const js=ts.transpileModule(readFileSync(p,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(js,{exports,require:n=>n==='./data.ts'?{dataUrl:()=>assert.fail('preflight does not fetch')}:n.startsWith('.')?load(resolve(dirname(p),n)):require(n),Float32Array,Float64Array,Uint32Array,Uint8Array,Math,performance,console},{filename:p});return exports;}
- const {Footfall}=load(join(root,'src/footfall.ts')),{WalkGraph}=load(join(root,'src/network.ts')),field=new Footfall(share,png.width,png.height,meta.box,meta.cell);field.beyond=()=>0;
+ const {Footfall}=load(join(root,'src/footfall.ts')),{WalkGraph,DriveGraph}=load(join(root,'src/network.ts')),field=new Footfall(share,png.width,png.height,meta.box,meta.cell);field.beyond=()=>0;
  const source=readFileSync(join(root,'src/tiles.ts'),'utf8'),method=source.slice(source.indexOf('  around(x: number'),source.indexOf('  // Shared by rendering and the parking halo.'));
  assert(method.startsWith('  around('));const js=ts.transpileModule('export class Around {'+method+'}',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,exports={};vm.runInNewContext(js,{exports,Math});
  const around=new exports.Around();Object.assign(around,{T:index.tile,ox:index.origin[0],oy:index.origin[1],has:(i,j)=>index.tiles.some(t=>t[0]===i&&t[1]===j)});
- const at=[2.7,-184],keys=Array.from(around.around(...at,330)),rows=keys.map(k=>{const b=read('public/data/ujezd_now/tiles/'+k+'.json',512*1024);return{key:k,sha256:hash(b),tile:JSON.parse(b)};});
+ const row=k=>{const b=read('public/data/ujezd_now/tiles/'+k+'.json',512*1024);return{key:k,sha256:hash(b),tile:JSON.parse(b)};};
+ const keys=Array.from(around.around(...at,330)),rows=keys.map(row),constructorRows=Array.from(around.around(...constructorAt,380)).map(row),constructorGraph=new WalkGraph(),drive=new DriveGraph();
+ constructorRows.forEach(r=>{constructorGraph.add(r.tile.walk);drive.add(r.tile.drive);});
+ const main=readFileSync(join(root,'src/main.ts'),'utf8'),stockAt=main.indexOf('  const streetNear ='),stockEnd=main.indexOf('\n  };',stockAt);assert(stockAt>=0&&stockEnd>stockAt);
+ const stockJs=ts.transpileModule(main.slice(stockAt,stockEnd+5)+';exports.streetNear=streetNear;',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,stockExports={};vm.runInNewContext(stockJs,{drive,Math,exports:stockExports});
+ const selected=stockExports.streetNear(...constructorAt),q=selected.q,side=(selected.edge.kerb?.[0]??selected.edge.width/2)+1.2;
  const graph=new WalkGraph(),edges=rows.flatMap(r=>graph.add(r.tile.walk)),draw=edges.reduce((sum,e)=>{const p=e.pts[e.pts.length>>1];if(Math.hypot(p[0]-at[0],p[1]-at[1])>=330)return sum;return sum+e.path.length*field.pull(e);},0),wanted=Math.round(Math.min(1200,40+draw));
  assert(Number.isFinite(draw)&&wanted>=40&&wanted<=1200&&keys.length<=25);assert.equal(new Footfall(null).at(...at),.036);
- return{profile:'actual_ujezd_Source_people_input',at,constructed_room:2400,maximum_usual:1200,wanted,draw,walk_occurrences:edges.length,constructor_edges:graph.edges.length,metadata_rows:rows.map(({key,sha256,tile})=>({key,sha256,walk:tile.walk.length})),footfall:{meta_sha256:hash(metaRaw),png_sha256:hash(pngRaw),size:meta.size,pixels:share.length},source_sha256:Object.fromEntries(['src/footfall.ts','src/tiles.ts','src/network.ts'].map(p=>[p,hash(readFileSync(join(root,p),'utf8').replaceAll('\r\n','\n'))])),cpu_ms:performance.now()-begun};
+ return{profile:'actual_ujezd_Source_people_input',at,constructed_room:2400,maximum_usual:1200,wanted,draw,walk_occurrences:edges.length,constructor_edges:constructorGraph.edges.length,constructor_at:constructorAt,constructor_rows:constructorRows.map(r=>({key:r.key,sha256:r.sha256})),startup_street:{edge:selected.edge.id,pose:[q.x+Math.sin(q.ang)*(side-2.3),q.y-Math.cos(q.ang)*(side-2.3),q.ang],foot_target:[q.x+Math.sin(q.ang)*side,q.y-Math.cos(q.ang)*side]},metadata_rows:rows.map(({key,sha256,tile})=>({key,sha256,walk:tile.walk.length})),footfall:{meta_sha256:hash(metaRaw),png_sha256:hash(pngRaw),size:meta.size,pixels:share.length},source_sha256:Object.fromEntries(['src/footfall.ts','src/tiles.ts','src/network.ts','src/main.ts'].map(p=>[p,hash(readFileSync(join(root,p),'utf8').replaceAll('\r\n','\n'))])),cpu_ms:performance.now()-begun};
 }
 async function advance(page,n,input={}){const s=await page.evaluate(({n,input})=>__rust.step(n,input),{n,input});await wait(12);return s;}
+// Return along the ordinary just-traversed start approach; the endpoint is
+// Source's actual nearestWalkable result, never a fixture/teleport/connector.
+export async function approachSourceOriginal(page,record){
+ let s=await page.evaluate(()=>__rust.status()),stock=city(s)?.startup_stock;
+ assert(stock?.ready&&!stock.omitted,'the real Source stock omitted its Hatch: '+JSON.stringify(stock));
+ const goal=stock.foot;assert(Array.isArray(goal)&&goal.every(Number.isFinite));let last=[s.game.walker.x,s.game.walker.y],stalled=0;
+ for(let n=0;n<600;n+=5){const w=s.game.walker,d=Math.hypot(goal[0]-w.x,goal[1]-w.y);if(d<.3)return record('Source-original-ordinary-foot-approach',s);
+  const wanted=Math.atan2(goal[1]-w.y,goal[0]-w.x),turn=Math.atan2(Math.sin(wanted-w.h),Math.cos(wanted-w.h));await page.evaluate(turn=>__rust.orbit(turn,0),turn);s=await advance(page,5,{throttle:d<1?.3:.8});
+  const moved=Math.hypot(s.game.walker.x-last[0],s.game.walker.y-last[1]);stalled=moved<.005?stalled+5:0;last=[s.game.walker.x,s.game.walker.y];assert(stalled<180,'actual Source Original approach obstructed '+JSON.stringify({goal,walker:s.game.walker,stock,wait:city(s).wait}));
+ }assert.fail('ordinary Source Original approach did not reach its real endpoint');
+}
+async function observeStarter(page,record){
+ let s=await page.evaluate(()=>__rust.status()),stock=city(s)?.startup_stock;
+ if(stock.starter_omitted)return{omitted:stock.starter_omitted,constructor_draws:stock.constructor_draws};
+ const id=stock.starter_id;assert(id&&city(s).starter_body?.source_startup,'authentic Source startup Bike missing');
+ let entered=false,last=[s.game.walker.x,s.game.walker.y],stalled=0;
+ for(let n=0;n<1200;n+=5){
+  const b=city(s).starter_body;assert(b&&same(b.id,id),'Source startup Bike retired before the ordinary encounter');const w=s.game.walker,goal=[b.x-Math.sin(b.h)*.9,b.y+Math.cos(b.h)*.9],d=Math.hypot(goal[0]-w.x,goal[1]-w.y);
+  if(d<.4){assert(await page.evaluate(()=>__rust.interact()));s=await advance(page,180);assert(s.game.driving&&same(s.streaming.physics.owned.controlled,id),'ordinary E selected another actual nearer body');entered=true;break;}
+  const wanted=Math.atan2(goal[1]-w.y,goal[0]-w.x),turn=Math.atan2(Math.sin(wanted-w.h),Math.cos(wanted-w.h));await page.evaluate(turn=>__rust.orbit(turn,0),turn);s=await advance(page,5,{throttle:d<1?.3:.8});
+  const moved=Math.hypot(s.game.walker.x-last[0],s.game.walker.y-last[1]);stalled=moved<.005?stalled+5:0;last=[s.game.walker.x,s.game.walker.y];assert(stalled<180,'actual starter approach obstructed '+JSON.stringify({goal,walker:s.game.walker,bike:b}));
+ }
+ assert(entered,'ordinary Source starter encounter did not reach the genuine Bike');record('Source-starter-same-lease-mounted',s);
+ const before=[s.game.car.x,s.game.car.y];s=await advance(page,90,{throttle:.25});assert(s.game.driving&&Math.hypot(s.game.car.x-before[0],s.game.car.y-before[1])>.5);s=await advance(page,180,{brake:true});
+ const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-source-starter',1700000000007)),car=JSON.parse(raw).car;assert(car&&car.type==='bike');
+ assert(await page.evaluate(()=>__rust.interact()));s=record('Source-starter-same-body-return',await advance(page,1));assert(!s.game.driving&&same(city(s).starter_body?.id,id));
+ return{id,Source_capture:car,same_lease_E_drive_return:true};
+}
 export async function observeTraffic(page,out,record){
  let s=await page.evaluate(()=>__rust.status());assert(city(s)?.runtime.initial_complete&&city(s).arrival.ready,'actual Source people/traffic scatter incomplete');
  const population=city(s).crowd.source;assert.equal(population.constructed,2400);assert.equal(city(s).crowd.ambient,population.wanted);assert(population.initialized&&population.wanted>=40&&population.wanted<=1200);
@@ -43,6 +77,7 @@ export async function observeTraffic(page,out,record){
  assert(city(s).cycles&&city(s).cycles.frames>=0,'real cycle picture coordinator absent');
  if(s.game.driving){assert(await page.evaluate(()=>__rust.interact()));s=await advance(page,180);}
  assert(!s.game.driving&&!s.game.boarding.play,'ordinary traffic approach requires genuine Foot');
+ const starter=await observeStarter(page,record);s=await page.evaluate(()=>__rust.status());
  await page.evaluate(()=>__rust.view('third'));
  let target,approached=false,stalled=0,last=[s.game.walker.x,s.game.walker.y];
  for(let tick=0;tick<1800;tick+=5){
@@ -97,7 +132,7 @@ export async function observeTraffic(page,out,record){
  s=record('traffic-fresh-browser-Source-owned-restored',await page.evaluate(()=>__rust.step(1)));assert(s.game.driving&&s.streaming.physics.owned.live);assert.equal(s.streaming.physics.r2.owned_four_wheel.class,loadedType);assert.equal(s.game.car.damage,saved.car.damage);
  assert.equal(s.traffic_picture?.avatars.capacity,48,'actual same-bank Source rider capacity');assert(s.traffic_picture.avatars.visible<=48);
  const cycles=[];for(const kind of ['bike','moto'])cycles.push(await observeOccupiedCycle(page,out,record,kind));
- return {logical_traffic:count,Source_people:{constructed:population.constructed,wanted:population.wanted,same_ID_motion:true,arrival_cancel_old_scene_rng_and_slot_retained:true},same_ID_motion:true,actual_E_driver_cancel_return:true,Source_capture_restore:true,fresh_browser_reload:true,owned_cycles:cycles,full_browser_parity:false};
+ return {logical_traffic:count,starter,Source_people:{constructed:population.constructed,wanted:population.wanted,same_ID_motion:true,arrival_cancel_old_scene_rng_and_slot_retained:true},same_ID_motion:true,actual_E_driver_cancel_return:true,Source_capture_restore:true,fresh_browser_reload:true,owned_cycles:cycles,full_browser_parity:false};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){assert.equal(process.argv[2],'--source-people');console.log(JSON.stringify(preflightPeople(),null,2));}
 
