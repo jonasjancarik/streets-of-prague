@@ -342,6 +342,7 @@ where
         let outcome=self.prefs.edit(PreferenceEdit::Shadows(edit),&mut self.store);
         self.persistence(outcome)
     }
+    pub fn set_street_detail(&mut self,on:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::StreetDetail(on),&mut self.store);self.persistence(outcome)}
     pub fn set_close_relief(&mut self,on:bool)->Persistence{
         let outcome=self.prefs.edit(PreferenceEdit::CloseRelief(on),&mut self.store);self.persistence(outcome)
     }

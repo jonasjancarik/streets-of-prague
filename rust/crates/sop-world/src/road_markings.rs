@@ -10,6 +10,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 pub(crate) mod zebra;
+pub(crate) mod paint;
+pub(crate) mod road;
+pub use road::Stats as RoadStats;
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Stats {
     pub requested: bool,
@@ -97,6 +100,10 @@ fn polygons(input: &[Polygon]) -> Result<g::Geometry> {
         extra: None,
     })
 }
+fn laying_limits(bytes:usize,remaining_work:u64)->crate::pavement_laying::Limits{
+ let max=crate::pavement_laying::Limits::default();
+ crate::pavement_laying::Limits{bytes:bytes.min(max.bytes),work:remaining_work.min(max.work),..max}
+}
 struct Finish<'a> {
     world: &'a World,
     available: usize,
@@ -144,6 +151,7 @@ impl Finish<'_> {
                 work_limit: WORK - self.stats.work,
                 hold,
                 street: family == MaterialFamily::ZebraPaint,
+                level:None,
                 family,
                 role,
             },
@@ -170,11 +178,7 @@ impl Finish<'_> {
             let info = crate::pavement_laying::apply_family(
                 &mut mesh,
                 self.world.tiles[0].metadata.r#box,
-                crate::pavement_laying::Limits {
-                    bytes: left.min(crate::pavement_laying::Limits::default().bytes),
-                    work: WORK - self.stats.work,
-                    ..Default::default()
-                },
+                laying_limits(left,WORK-self.stats.work),
                 self.cancel,
                 family,
             )
@@ -345,6 +349,13 @@ pub(crate) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tactile_laying_admits_only_remaining_whole_and_existing_operation_credit()->Result<()>{
+        let mut mesh=Mesh::default();mesh.triangle([[-0.2,0.,-1.5],[0.2,0.,-1.5],[0.2,0.,1.5]],[1.;3]);mesh.triangle([[-0.2,0.,-1.5],[0.2,0.,1.5],[-0.2,0.,1.5]],[1.;3]);mesh.materials.push(crate::MaterialRange{vertices:0..6,family:MaterialFamily::TactileStuds});
+        let max=crate::pavement_laying::Limits::default();let limits=laying_limits(usize::MAX,WORK);assert_eq!((limits.bytes,limits.work),(max.bytes,max.work));
+        let stats=crate::pavement_laying::apply_family(&mut mesh,[-10.,-10.,10.,10.],limits,&||false,MaterialFamily::TactileStuds).map_err(|e|anyhow::anyhow!("{e:?}"))?;assert!(stats.work>0&&stats.work<=max.work&&stats.scratch_peak<=max.bytes);assert!(mesh.vertices.iter().all(|v|v.uv[0].is_finite()));
+        let before=mesh.vertices.iter().map(|v|v.uv).collect::<Vec<_>>();let short=laying_limits(max.bytes,0);assert_eq!(short.work,0);assert_eq!(crate::pavement_laying::apply_family(&mut mesh,[-10.,-10.,10.,10.],short,&||false,MaterialFamily::TactileStuds).unwrap_err(),crate::pavement_laying::Error::Limit);assert_eq!(before,mesh.vertices.iter().map(|v|v.uv).collect::<Vec<_>>());Ok(())
+    }
     #[test]
     fn actual_presence_and_no_ipr_are_not_guessed() -> Result<()> {
         let index=crate::MapIndex::decode(br#"{"format":2,"built":"test","area":"fixture","size":[10,10],"origin":[0,0],"tile":10,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":10}}"#)?;

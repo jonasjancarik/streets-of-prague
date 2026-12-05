@@ -42,12 +42,38 @@ replacement receipt. Otherwise the smaller current bank would grow anonymous
 padding and erase its actual saving. Historical723,521-byte and Refuse835
 132,023,659-byte peaks remain historical, not current-layout qualification.
 
-Strict private Core and `police_routes` test declarations pass, using only
-stable third-party dependencies and approximately6.5 MiB metadata output.
-No Cargo, codegen, full graph, Native link, GPU or performance run occurred.
-Root owns execution of the current Native qualification against its next
-coherent new-Core graph; **current all-service peak/progress is not yet claimed
-passed**. The unchanged historical refusals are preserved.
+Strict private Core and `police_routes` test declarations passed with stable
+third-party dependencies and approximately6.5 MiB metadata output. The current
+allocation-only Native case then passed against Root R69b source8807ad8a and
+its exact production rustc invocation/five SOP release externs. No Cargo,
+second graph, Main link, renderer device, simulation or performance run occurred.
+
+The first32MiB metadata worker peaked at132,797,016B and published successfully
+at98,154,130B. After the genuine route query and retained424,312B Fire-birth
+cursor, the successive second worker peaked at133,381,655/134,217,728B
+(836,073B spare), then published. Final retained usage was98,865,502B. Both
+workers are successive, consistent with production's one-pending-job owner;
+this is not a two-concurrent-worker claim. Current plus candidate foundational
+namespace/Traffic/SourceCrowd/paidBridge owners also passed at122,267,286B
+(+23,826,096B over the then-current owners). Unchanged historical refusals and
+old-layout receipts remain preserved.
+
+The existing local leaf adapter is
+`.claude/worktrees/rust-service-graph-progress/.codex-attachments/service-graph/run-current-budget.cjs`.
+It extracts exactly one Native production invocation from Cargo's `-vv` log,
+records its raw line/argv and all source/extern hashes, and uses a rustc response
+file to avoid Windows' command-line limit. It includes actual current production
+modules and extracts only the actual Refuse data header/pure invoice getter;
+there is no surrogate State. The successful invocation was:
+
+```text
+node .claude/worktrees/rust-service-graph-progress/.codex-attachments/service-graph/run-current-budget.cjs --root=C:/Users/janca/projects/streets-of-prague --release-log=C:/Users/janca/projects/streets-of-prague/.codex-attachments/build-complete-batch-20261205-r69b/release-feature.log --run
+```
+
+The immutable successful args, raw invocation, generated-source hashes,
+`build.log`, `run.log` and qualified manifest remain together under the same
+local `service-graph/current/` evidence directory. A later source/dependency
+change requires a fresh explicit release log, never a newest-file glob.
 
 Focused execution:
 

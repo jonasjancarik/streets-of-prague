@@ -163,6 +163,7 @@ impl App {
                     ao: Some(level),
                 },
             ),
+            Edit::StreetDetail(on)=>self.graphics_street_detail(on),
             Edit::CloseRelief(on)=>self.graphics_close_relief(on),
             Edit::Shadows(change)=>self.graphics_shadows(change),
             Edit::Reflections(r) => self.graphics_reflections(r),
@@ -239,6 +240,18 @@ impl App {
         })();
         match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_close_relief(on);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
             Err(error)=>{self.graphics_settings.refuse(Row::CloseRelief,&error);None}}
+    }
+    fn graphics_street_detail(&mut self,on:bool)->Option<Persistence>{
+        let request=(||->Result<Effective>{
+            anyhow::ensure!(self.street_detail_available(),"actual Source material owner is busy or unavailable");
+            anyhow::ensure!(!on||self.streaming.as_ref().and_then(|s|s.street_vegetation.as_ref()).is_some_and(|s|s.error.is_none()),"actual Source street-detail candidate is refused; previous kept");
+            let next=self.audio_preferences.graphics().with_street_detail(on).effective().map_err(anyhow::Error::msg)?;
+            let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.street_detail=old.street_detail;
+            anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current materials kept");
+            sop_app::ground_controls::from_effective(&next)?;Ok(next)
+        })();
+        match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_street_detail(on);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
+            Err(error)=>{self.graphics_settings.refuse(Row::StreetDetail,&error);None}}
     }
     pub(super) fn shadow_edit_available(&self)->bool {
         self.options.source_atmosphere && self.game.paused && !self.initializing && !self.suspended
@@ -369,7 +382,7 @@ impl App {
             },
             "source_inputs": s.inputs,
             "source_input_error": s.input_error,
-            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"spacing_replacement_ready":false,"street_detail_ready":false,"global_look_edit_ready":false},
+            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"spacing_replacement_ready":false,"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":false},
             "shadow_request":s.shadows(),
             "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),
             "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),

@@ -21,6 +21,7 @@ fn colour(c: [u8; 3]) -> [f64; 3] {
     .map(f64::from)
 }
 impl Input {
+    pub(crate) fn park(&self)->[f32;4]{self.values[0]}
     pub fn from_source(day: f64, cut: Option<[f32; 4]>) -> Result<Self> {
         let season = sop_core::season::Season::at(day).context("land actual season")?;
         ensure!(
@@ -102,6 +103,7 @@ pub(crate) struct Ready {
 /// opaque backend memory, not represented by these literal handle sizes.
 pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<wgpu::RenderPipeline>());
+pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<wgpu::RenderPipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<wgpu::RenderPipeline>();
 pub const SPORTS_GPU_BYTES:u64=10*32;
 /// Current plus full candidate plus all ten queued uniform uploads.
