@@ -97,6 +97,16 @@ pub(crate) struct Ready {
     season: wgpu::Buffer,
     _layers: Vec<wgpu::Buffer>,
 }
+/// Additive typed handle/Vec backing for ten appended rows, including a
+/// simultaneous current/candidate material owner. Vec headers are unchanged;
+/// both tables reserve exact capacity before construction. Driver metadata is
+/// opaque backend memory, not represented by these literal handle sizes.
+pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
+pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<wgpu::RenderPipeline>());
+pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<wgpu::RenderPipeline>();
+pub const SPORTS_GPU_BYTES:u64=10*32;
+/// Current plus full candidate plus all ten queued uniform uploads.
+pub const SPORTS_GPU_ALLOWANCE_BYTES:u64=3*SPORTS_GPU_BYTES;
 pub const GPU_BYTES: u64 = 144 + (sop_world::land_use::SPECS.len() as u64 + 1) * 32;
 impl Ready {
     pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
@@ -130,7 +140,7 @@ impl Ready {
         stats: &mut crate::diagnostics::DrawStats,
     ) {
         p.set_pipeline(&self.pipeline);
-        for layer in 0..sop_world::land_use::SPECS.len() {
+        for (layer,_) in sop_world::land_use::source_layers() {
             p.set_bind_group(1, &self.binds[layer + 1], &[]);
             for page in pages.values().filter(|p| p.ready) {
                 let start = page.land.partition_point(|c| (c.layer as usize) < layer);
@@ -144,6 +154,7 @@ impl Ready {
                     p.set_vertex_buffer(0, c.vertices.slice(..));
                     p.set_index_buffer(c.indices.slice(..), wgpu::IndexFormat::Uint32);
                     p.draw_indexed(0..c.count, 0, 0..1);
+                    if sop_world::land_use::SPECS[layer].name.starts_with("pitch"){stats.court_surface_draws+=1;stats.court_surface_triangles+=u64::from(c.count)/3;}
                     stats.land_use_draws += 1;
                     stats.triangles += u64::from(c.count) / 3;
                 }
@@ -315,6 +326,8 @@ impl crate::Renderer {
         });
         let mut layers = Vec::new();
         let mut binds = Vec::new();
+        binds.try_reserve_exact(sop_world::land_use::SPECS.len()+1)?;
+        layers.try_reserve_exact(sop_world::land_use::SPECS.len()+1)?;
         for spec in std::iter::once(sop_world::land_use::BASE)
             .chain(sop_world::land_use::SPECS.iter().copied())
         {

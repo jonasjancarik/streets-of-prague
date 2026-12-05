@@ -18,12 +18,16 @@ pub enum Role {
     BridgeSlab,
     /// Surveyed flat cast-iron covers/drains; existing ground overlay pipeline.
     GroundUtility,
+    /// Genuine Source sports markings, render-only and held at overhead zoom.
+    GroundCourtPaint,
+    GroundRoadPaint,
+    GroundTactile,
 }
-const _:()=assert!(std::mem::size_of::<Role>()==1&&Role::Opaque as u8==0&&Role::BridgeSlab as u8==6&&Role::GroundUtility as u8==7);
+const _:()=assert!(std::mem::size_of::<Role>()==1&&Role::Opaque as u8==0&&Role::BridgeSlab as u8==6&&Role::GroundUtility as u8==7&&Role::GroundCourtPaint as u8==8&&Role::GroundRoadPaint as u8==9&&Role::GroundTactile as u8==10);
 impl Role {
     /// Only actual level-zero ground producers mint these roles.
     pub fn ground_level(self) -> Option<i32> {
-        matches!(self,Self::GroundBase|Self::GroundOverlay|Self::GroundKerb|Self::GroundTread|Self::GroundUtility).then_some(0)
+        matches!(self,Self::GroundBase|Self::GroundOverlay|Self::GroundKerb|Self::GroundTread|Self::GroundUtility|Self::GroundCourtPaint|Self::GroundRoadPaint|Self::GroundTactile).then_some(0)
     }
 }
 #[derive(Debug)]

@@ -53,6 +53,11 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     // that exact old credit alongside today's typed owner, then release ONLY
     // that paid owner when replacing the whole actual configuration below.
     let police_legacy=budget.reserve_memory(16*1024*1024-native_police::State::owner_capacity_bytes()).unwrap();
+    // R30 paid the actual250k Arc candidate bank. Materialize that named old
+    // payload BEFORE padding unrelated owners; otherwise today's compact bank
+    // would merely grow `_observed` and erase its genuine replacement saving.
+    let legacy_candidates=budget.reserve_memory(250_000*std::mem::size_of::<Arc<sop_core::network::WalkEdge>>()
+        -sop_core::police::Network::candidate_storage_bytes()).unwrap();
     // The historical R30 context did not pay this new transactional seal bank.
     // Keep that unrelated credit in full while charging the actual new owner.
     let usage=budget.usage().bytes-native_traffic::NativeTraffic::r2_mover_reservation_bytes();
@@ -60,7 +65,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     assert!(usage<=OBSERVED,"actual district/Traffic/Crowd must fit observed retained-owner context: {usage}");
     let _observed=budget.reserve_memory(OBSERVED-usage).unwrap();
     let old_context=budget.usage().bytes;
-    drop((police,crowd,traffic,ids,police_legacy));
+    drop((police,crowd,traffic,ids,police_legacy,legacy_candidates));
     let settings=sop_core::crowd::population::Settings::new(1.,None).unwrap();
     assert_eq!((settings.constructor_count(),settings.capacity()),(2400,2416));
     let ids=CityIds::new_with_crowd_pool(&budget,1024,settings.capacity()).unwrap();
@@ -97,6 +102,19 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let _medical_view=native_medical_view::View::new(&budget,1024).unwrap();
     let _fire_view=native_fire_view::View::new(&budget,1024).unwrap();
     let _packets=native_service_packets::Packets::new(&nav.drive).unwrap();
+    // Reuse the accepted835 Refuse owner/staged-send/two-crew coexistence
+    // contract; its immutable assets remain in the separate Cache invoice.
+    let refuse_assets=runtime.block_on(crate::native_refuse_assets::Assets::prepare(&assets,&cancel)).unwrap();
+    let _refuse_main=budget.reserve_memory(std::mem::size_of::<crate::native_refuse_main::State>()+2*std::mem::size_of::<usize>()).unwrap();
+    let refuse=crate::native_refuse::State::new(&nav.drive,traffic.police_ids().clone(),refuse_assets).unwrap();
+    let _refuse_view=crate::native_refuse_view::View::new(&budget).unwrap();
+    let _send=budget.reserve_memory(crate::native_refuse_main::State::send_record_bytes()).unwrap();
+    let chosen=nav.drive.edges().iter().find(|e|sop_core::refuse::street(&e.raw().hw,e.raw().bridge,e.raw().tunnel)&&e.path().length()>30.).unwrap().clone();
+    let sampler=sop_core::traffic::SpawnSampler::new(&nav.drive,vec![chosen],sop_core::traffic::SpawnKind::Explicit("garbage".into())).unwrap();
+    let mut cursor=sop_core::traffic::SpawnCursor::new(&nav.drive,&sampler);
+    let sop_core::traffic::SpawnProgress::Waiting(_)=traffic.advance_refuse_candidate(&nav.drive,&sampler,&mut cursor,&mut||0.5,&mut|_,_,_|Ok(None)).unwrap()else{panic!("actual chosen Refuse Source ground query")};
+    let _crew=refuse.reserve_crew().unwrap();
+    eprintln!("all-service owners before view: {}/{}B, Bridge{}B, candidate bank{}B, Refuse{}B",budget.usage().bytes,budget.limits().bytes,crate::native_motion_bridge::NativeMotionBridge::capacity_bytes(),sop_core::police::Network::candidate_storage_bytes(),crate::native_refuse::State::capacity_bytes(1024));
     let figures=std::fs::read(public.join("figures.glb")).unwrap();
     let mut model=sop_world::models::Model::decode(&figures,true).unwrap();model.prepare_actions().unwrap();
     let people_assets=crate::native_people_view::Assets::prepare(&model,&figures).unwrap();
@@ -108,11 +126,14 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let cycles=crate::native_cycle_view::CycleView::new_population(cycle_assets,&model,civilian,crate::native_crowd_view::outfit,settings.capacity(),&budget).unwrap();
     let view_permits=crate::native_cycle_view::CycleView::population_bytes(settings.capacity()+64);
     let view_retained=cycles.retained_bytes();
+    eprintln!("all-service configured: {}/{}B, full Source CycleView{view_retained}/{view_permits}B",budget.usage().bytes,budget.limits().bytes);
     let new=TileId(53,58);
     assert!(!nav.tiles.contains_key(&new));
     nav.reconcile_metadata(index.clone(),1,&[TileId(52,60),new]).unwrap();
     let work=nav.next_metadata_work().unwrap().expect("actual32MiB worker plus map pin must admit");
     let during_worker=budget.usage().bytes;
+    assert_eq!(nav.pending_metadata_jobs(),1);
+    assert!(nav.next_metadata_work().unwrap().is_none(),"one pending worker/completion owns the current token; no second prerequisite job");
     match police.medical_routes().route_with_foot(&nav,&coverage,from,to,false,None){Ok(Some(path))=>drop(path),Err(NetworkError::Limit("retained graph budget"))=>{},other=>panic!("actual known road query failed: {other:?}")}
     let raw=std::fs::read(root.join(work.path())).unwrap();
     let finished=work.prepare(raw);
@@ -120,6 +141,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
         "actual input/fingerprint/new graph allocation must publish BEFORE worker releases its credit");
     let after_worker=budget.usage().bytes;
     assert!(after_worker<during_worker);
+    assert_eq!(nav.pending_metadata_jobs(),0);
     // Admission may wait on incomplete metadata coverage, but credit pressure
     // is a typed transient result, never a failed Source dispatch/rerolled choice.
     let path=police.medical_routes().route_with_foot(&nav,&coverage,from,to,false,None).unwrap().expect("genuine same-road query");
@@ -137,6 +159,17 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     assert!(budget.usage().bytes<=budget.limits().bytes);
     println!("actual Source2400/1200 all-service configured_delta={crowd_delta}, views={view_retained}/{view_permits}B, worker={during_worker}, published={after_worker}, second_worker={second_worker}, birth={}B, final={}/{}B",birth.retained_bytes(),budget.usage().bytes,budget.limits().bytes);
     crowd.cancel_source_birth(birth).unwrap();
+    // Actual menu ownership overlap: current services stay alive while a fresh
+    // two-pool namespace/Traffic/Crowd/Bridge candidate is prepared. Main reuses
+    // the same view coordinator and replaces service owners on publication.
+    let before_candidate=budget.usage().bytes;
+    let candidate_ids=CityIds::new_with_crowd_pool(&budget,1024,settings.capacity()).unwrap();
+    let candidate_traffic=native_traffic::NativeTraffic::new(&nav.drive,candidate_ids.clone(),native_traffic::Limits::default()).unwrap();
+    let candidate_crowd=native_crowd::NativeCrowd::new_source(&nav.walk,candidate_ids.clone(),native_crowd::local_capacity(true,true),settings).unwrap();
+    let candidate_bridge=crate::native_motion_bridge::NativeMotionBridge::new(&budget).unwrap();
+    eprintln!("all-service current+candidate actual namespace/Traffic/SourceCrowd/Bridge: {}/{}B (+{}B)",budget.usage().bytes,budget.limits().bytes,budget.usage().bytes-before_candidate);
+    drop((candidate_bridge,candidate_crowd,candidate_traffic,candidate_ids));
+    assert_eq!(budget.usage().bytes,before_candidate,"candidate cancellation releases only its actual paid owners");
     // Insufficient real credit still refuses; this is not a net-only waiver.
     let rest=budget.reserve_memory(budget.limits().bytes-budget.usage().bytes).unwrap();
     assert!(matches!(budget.reserve_memory(1),Err(NetworkError::Limit("retained graph budget"))));

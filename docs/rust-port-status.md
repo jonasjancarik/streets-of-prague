@@ -1,5 +1,84 @@
 # Rust engine port: remaining-stage ledger
 
+## R69 accepted build; R70 playable startup correction, 5 December at 08:37 CET
+
+Frozen Native d9776996/source8807ad8a passes feature/default strict checks,
+Wasm compilation,111 renderer cases/6ignored, both actual court shaders,
+Core routing6, actual sports ground/collision and complete lamp matrix ordering.
+The current retained all-service Graph case also passes: successive worker
+133,381,655/134,217,728B,836,073B spare; current/candidate namespace, Traffic,
+configured Source crowd and paid Bridge122,267,286B. These are bounded CPU and
+build checks, not whole-city/device/performance completion.
+
+Actual unchanged saved-Foot1796455523396-10904 now reaches ready physics,
+ground and presentation with39traffic/eight cyclists. Lamp-family ownership is
+7,066,456/8,388,608B. Its first CityLife update still FAILS: shared-bike stocking
+compares the mounted count with a stale seven-rider guard. The separate Source
+civilian pool was incorrectly being reserved from primary vehicle IDs. The
+integrated correction authenticates actual CityIds pools, protects legacy shared
+primary obligations, and uses the same rule for Police/Fire/Medical. Stocking
+still checks real primary capacity; no IDs, content or solver cap is increased.
+
+Complete zebra/tactile4981fa21 is now integrated with its actual producer,
+materials, paid publication and ordinary observer. R70 batches its affected
+checks/build with the startup correction; prior unaffected evidence is reused.
+Full parking runtime, lane/arrow/parking paint and street-detail grass/litter/
+hedges continue in the three feature lanes. No missing capability is closed.
+
+Both private Opus5-5 follow-ons stopped on their actual five-hour quota after
+saving partial admission/audio work. Their reported reset is5December09:30CET
+(08:30UTC); preserve their uncommitted code and resume then. Codex usage was69%
+of the weekly window at the latest check, ordinary usage allowed. No fallback
+schedule or reset credit was used; the conditional handoff trigger is not met.
+Native TPV/wgpu, Physical-only Rapier, complete Stages4–10 and required secondary
+browser/B1/platform/performance/release scope remain unchanged.
+
+## R68 complete candidate and next combined integration, 5 December08:04 CET
+
+Native release and affected lifecycle checks are complete for sourcee33c62a3,
+frozen asb378d996. Two invalid test fixtures were corrected without changing
+production behavior; original failures remain recorded. The unchanged genuine
+saved-Foot case1796453419014-31252 now clears the rider-construction gate and
+has305 logical people, ready ground and a ready presentation frame. It still
+fails startup: actual lamp-family ownership is8,402,776B against8,388,608B,
+so physics correctly waits. The presentation owner is replacing duplicate
+per-part matrices with lossless placed-row/ground references; expected saving
+is1,347,840B with unchanged content, ordering, final matrices and collision.
+
+Complete sports surfaces/paintcad5f614 and compact service Graph9689d7a6 are
+integrated as the next combined candidate. The Graph preserves complete query
+limits/order/identity while saving1.5MB per learned Network. Current all-service
+progress, actual sports/shader checks and device views remain pending together
+with the lamp fix; historical fit evidence is not relabelled as current.
+Utility/relief/material/shadow/theft families and their existing affected checks
+are reused where unchanged. No per-helper release or full lifecycle replay.
+
+Two private Claude Opus-high follow-ons actually started07:59 CET in the
+existing feature worktrees: actual browser2_2/2_3 admission including the paid
+minimap/audio owners, and authentic tyre-surface support for the returned
+foreground audio. Browser page payloads are now measured, not estimated;
+2_2 alone is18,837,781B plus renderer page CPU. Existing limits remain intact.
+World continues zebras/tactile paving; vehicles continues genuine parking
+provenance/census. All remaining stages, browser/B1, full quality/audio/platform
+and performance/release gates stay required. Future configured Codex limit8
+still exposes4 slots in this session; the two CLI workers are separate.
+
+The complete Source zebra/tactile producer is now wired through real raw
+crossings/footprints, the paid ground finish, shared paint/laid tactile material
+and existing atomic pages. Actual Home2_1 TS/Native2D output agrees on42 bars and
+16 ends/warning/guide strips; physical authority is unchanged. Current strict
+metadata/declarations pass; actual World/Naga/device acceptance is still pending.
+Lane/arrows, parking paint and all remaining World scope stay required. See
+[zebras and tactile paving](rust-zebra-tactile.md).
+
+Native sports-ground runtime now retains Source `marks` and connects all10 court
+looks through the existing land-use/page pipeline. Existing layer/material IDs,
+44B vertices, real ground/step support and physical receipts are preserved;
+held-width paint and additive coordinator/current/candidate GPU credits are
+explicit. The actual Home2_1 ordinary three-view/recovery route is wired but
+awaits combined device acceptance; lane/zebra/parking paint and Stage4 breadth
+remain required. See [sports grounds](rust-sports-ground.md).
+
 ## R66 shared gates and complete feature follow-ons, 5 December06:12 CET
 
 The compatible Water/quality-input, country-density/ambience and inspector context batch passes Native/shared feature strict100.36s, default all-targets49.34s, Render106 cases with6 ignored137.77s and shared Wasm22.52s at50f8d2a9. No new release was built for these helpers; they join the complete city-rider and presentation returns in the next candidate. Existing frozen1a5149dc/source776 remains immutable.

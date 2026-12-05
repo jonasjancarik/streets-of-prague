@@ -10,6 +10,17 @@ pub(super) struct Snapshot{
 }
 
 impl NativeCrowd{
+    /// Only obligations issued from the same pool can consume a primary car
+    /// slot. Full Source civilians/ejections own the separate Crowd pool;
+    /// legacy callers still protect their genuinely shared primary slots.
+    pub(crate) fn primary_actor_protection(&self,primary:&CityIds,people:usize)->Result<usize,NetworkError>{
+        if self.ids.same_pool(primary){
+            if people>primary.capacity(){return Err(NetworkError::Limit("primary civilian obligations"));}
+            return Ok(people);
+        }
+        if primary.crowd_pool().is_some_and(|pool|pool.same_pool(&self.ids)){return Ok(0);}
+        Err(NetworkError::Invalid("civilian primary identity namespace"))
+    }
     pub(super) fn tram_extra_live(&self)->usize{self.shared_people.iter().flatten().filter(|&&(id,role)|matches!(role,Role::TramDriver|Role::TramAlighter)&&self.core.people().iter().any(|p|p.id()==id)).count()}
     pub(super) fn ordinary_available(&self)->usize{if self.source_population.is_some(){return if self.core.source_reuses(){self.ids.available()}else{self.core.source_vacancies().min(self.ids.available())};}self.base_capacity.saturating_sub(self.core.people().len().saturating_sub(self.tram_extra_live()+self.fire_driver_live()+if self.source_population.is_some(){self.ambient_actors.len()}else{0})).min(self.core.available())}
     pub(crate) fn tram_available(&self)->usize{self.callback_capacity.saturating_sub(self.base_capacity).min(super::TRAM_PEOPLE).saturating_sub(self.tram_extra_live()+self.tram_reserved+usize::from(self.tram_driver_reserved)).min(self.ids.available())}
@@ -60,6 +71,22 @@ mod tests{
     use super::*;
     struct Clear;
     impl Ground for Clear{fn height(&self,_:f64,_:f64)->f64{0.}fn solid(&self,_:f64,_:f64)->bool{false}fn road_at(&self,_:f64,_:f64)->Option<bool>{Some(false)}}
+    #[test]
+    fn primary_stock_protects_actual_identity_pool_instead_of_seven_visual_riders(){
+        let graph=WalkGraph::default();let settings=crowd::population::Settings::default();
+        let ids=CityIds::new_with_crowd_pool(graph.budget(),1024,settings.capacity()).unwrap();
+        let source=NativeCrowd::new_source(&graph,ids.clone(),8,settings).unwrap();
+        let legacy=NativeCrowd::new_with_capacity(&graph,ids.clone(),0,8).unwrap();
+        let foreign=CityIds::new_with_crowd_pool(graph.budget(),1024,settings.capacity()).unwrap();
+        let before=(ids.available(),ids.crowd_pool().unwrap().available(),graph.budget().usage().bytes);
+        for riders in [0,7,8,48,1024]{
+            assert_eq!(source.primary_actor_protection(&ids,riders).unwrap(),0);
+            assert_eq!(legacy.primary_actor_protection(&ids,riders).unwrap(),riders);
+        }
+        assert!(source.primary_actor_protection(&foreign,8).is_err());
+        assert!(legacy.primary_actor_protection(&ids,1025).is_err());
+        assert_eq!((ids.available(),ids.crowd_pool().unwrap().available(),graph.budget().usage().bytes),before);
+    }
     #[test]
     fn actual_stop_and_driver_credits_do_not_reserve_all_far_logical_mounts(){
         let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();

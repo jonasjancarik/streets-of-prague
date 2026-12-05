@@ -764,6 +764,8 @@ impl TileBytes {
         let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([physics_budget::CAPTURE_BYTES,self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
+            marking_sources:sources.clone(),
+            markings_requested:self.land_use_request==crate::land_use::Request::Requested,
             landmarks,
             shelter_rows,
             pavement_budget:Some(pavement_budget),

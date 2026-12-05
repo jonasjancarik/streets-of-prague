@@ -11,6 +11,8 @@ use std::{
 };
 pub(super) struct Files(pub(super) PathBuf);
 impl AssetSource for Files {
+    async fn read_optional(&self,path:&str)->Result<Option<Vec<u8>>>{crate::validate_path(path)?;match std::fs::read(self.0.join(path)){Ok(b)=>Ok(Some(b)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+
     async fn read(&self, path: &str) -> Result<Vec<u8>> {
         crate::validate_path(path)?;
         let file = self.0.join(path);
@@ -247,4 +249,31 @@ fn actual_2_1_surveyed_utility_covers_use_same_ground_and_render_only_role()->Re
  // The genuine drain stays on the existing walkable street, not a standing
  // hydrant/box or extra collision obstacle.
  assert_eq!(p.world.cell_at(7.1,-206.8,0,p.world.capture_height(7.1,-206.8)),0);Ok(())
+}
+
+#[test]
+#[ignore="requires genuine Home sports ground; Root batches actual TileBytes+land packet"]
+fn actual_home_sports_ground_has_real_palette_marks_and_physical_support()->Result<()>{
+ let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+ let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+ let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+ let p=ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(2,1)))?.with_land_use_request(crate::land_use::Request::Requested).build_r1(index,Some(sources),None,||false)?;
+ let stats=p.world.sports;assert!(stats.requested);assert_eq!((stats.lines,stats.source_points,stats.segments),(5,13,8));assert!(stats.triangles>=16&&stats.bytes<=crate::sports_ground::OUTPUT_BYTES&&stats.work<=20_000_000&&stats.phase_bytes<=384*1024*1024);
+ let chunks=p.chunks.iter().filter(|c|c.role==crate::render_roles::Role::GroundCourtPaint).collect::<Vec<_>>();assert!(!chunks.is_empty());assert_eq!(chunks.iter().map(|c|c.indices.len()/3).sum::<usize>(),stats.triangles);
+ for c in &chunks{assert_eq!(c.material,crate::MaterialFamily::CourtPaint);assert!(c.double_sided);for v in &c.vertices{assert_eq!(v.normal,[0.,1.,0.]);assert!(v.position.iter().chain(v.uv.iter()).all(|v|v.is_finite()));}}
+ let land=p.land_use.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("required real sports surfaces")?;
+ for name in ["pitch_sand","pitch_red","pitch_turf"]{let layer=crate::land_use::SPECS.iter().position(|s|s.name==name).unwrap();assert!(land.parts.iter().any(|p|usize::from(p.layer)==layer),"missing actual {name}");}
+ assert!(p.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.is_some());let point=[132.34799201616207,-294.52591202504846];assert_eq!(p.world.cell_at(point[0],point[1],0,p.world.capture_height(point[0],point[1])),0);
+ let gpu=chunks.iter().map(|c|c.bytes()).sum::<usize>();let largest=chunks.iter().map(|c|c.bytes()).max().unwrap();eprintln!("actual sports2_1 stats={stats:?}, paint_gpu={gpu}, current_candidate_queue={}, land_cpu={}, land_gpu={}",2*gpu+largest,land.heap_bytes(),land.gpu_bytes());Ok(())
+}
+
+#[test]
+#[ignore="requires authentic Home crossing data and Source worker; integration batches this case"]
+fn actual_home_zebras_tactile_same_ground_and_unchanged_physical_authority()->Result<()>{
+ let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+ let p=ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(2,1)))?.with_land_use_request(crate::land_use::Request::Requested).build_r1(index,Some(sources),None,||false)?;
+ let stats=p.world.road_markings;assert!(stats.requested);assert_eq!((stats.crossings,stats.bars,stats.ends,stats.classed_ends,stats.studs,stats.ribs),(8,42,16,16,16,16));assert!(stats.bytes<=4*1024*1024&&stats.phase_bytes<=384*1024*1024&&stats.work<=20_000_000);
+ for family in [crate::MaterialFamily::ZebraPaint,crate::MaterialFamily::TactileStuds,crate::MaterialFamily::TactileRibs]{let chunks=p.chunks.iter().filter(|c|c.material==family).collect::<Vec<_>>();assert!(!chunks.is_empty(),"missing actual {family:?}");for c in chunks{assert!(c.double_sided);assert_eq!(c.role,if family==crate::MaterialFamily::ZebraPaint{crate::render_roles::Role::GroundRoadPaint}else{crate::render_roles::Role::GroundTactile});assert!(c.vertices.iter().all(|v|v.normal==[0.,1.,0.]&&v.position.iter().chain(v.uv.iter()).all(|v|v.is_finite())));}}
+ let point=[-5.3446149220071355,-209.88796128547264];assert_eq!(p.world.cell_at(point[0],point[1],0,p.world.capture_height(point[0],point[1])),0);assert!(p.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.is_some());
+ let chunks=p.chunks.iter().filter(|c|matches!(c.role,crate::render_roles::Role::GroundRoadPaint|crate::render_roles::Role::GroundTactile)).collect::<Vec<_>>();let gpu=chunks.iter().map(|c|c.bytes()).sum::<usize>();let largest=chunks.iter().map(|c|c.bytes()).max().unwrap();eprintln!("actual Home crossing stats={stats:?}, indexed_gpu={gpu}, current_candidate_queue={}",2*gpu+largest);Ok(())
 }
