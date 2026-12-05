@@ -91,6 +91,7 @@ pub struct DrawStats {
     pub world_draws: u64,
     pub court_surface_draws:u64,
     pub court_surface_triangles:u64,
+    pub shed_draws:u64,pub shed_triangles:u64,
     pub lane_paint_draws:u64,pub lane_paint_triangles:u64,pub parking_paint_draws:u64,pub parking_paint_triangles:u64,pub arrow_paint_draws:u64,pub arrow_paint_triangles:u64,
     pub zebra_draws:u64,pub zebra_triangles:u64,pub tactile_draws:u64,pub tactile_triangles:u64,
     pub court_paint_draws:u64,

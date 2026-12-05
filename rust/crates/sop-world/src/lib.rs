@@ -5,6 +5,7 @@ use std::{future::Future, io::Read};
 pub mod built_up;
 pub mod utility_covers;
 pub mod sports_ground;
+pub mod sheds;
 pub mod road_markings;
 pub mod ambience_spatial;
 pub mod asset_hash;
@@ -336,6 +337,8 @@ pub struct TileMetadata {
     pub marks:Vec<Vec<[f64;2]>>,
     #[serde(default)]
     pub sections:Vec<crate::parking_inputs::Section>,
+    #[serde(default)]
+    pub sheds:Vec<Vec<f64>>,
     #[serde(default)]
     pub crossings:Vec<Vec<[f64;2]>>,
     #[serde(skip)]

@@ -23,9 +23,10 @@ pub enum Kind {
     TunnelFloor,
     TunnelWall,
     TunnelRoof,
+    Shed,
 }
 impl Kind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Terrain,
         Self::Road,
         Self::Kerb,
@@ -38,6 +39,7 @@ impl Kind {
         Self::TunnelFloor,
         Self::TunnelWall,
         Self::TunnelRoof,
+        Self::Shed,
     ];
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -58,6 +60,7 @@ pub enum Provenance {
     TunnelFloor,
     TunnelWall,
     TunnelRoof,
+    Shed,
 }
 impl Provenance {
     fn kind(self) -> Kind {
@@ -74,6 +77,7 @@ impl Provenance {
             Self::TunnelFloor => Kind::TunnelFloor,
             Self::TunnelWall => Kind::TunnelWall,
             Self::TunnelRoof => Kind::TunnelRoof,
+            Self::Shed => Kind::Shed,
         }
     }
 }
@@ -194,7 +198,7 @@ pub struct Prepared {
     source_digest: [u8; 32],
     bounds: [f64; 4],
     layers: Vec<Layer>,
-    coverage: [Coverage; 12],
+    coverage: [Coverage; Kind::ALL.len()],
     stats: Stats,
 }
 impl Prepared {
@@ -253,7 +257,7 @@ pub struct Collector<'a> {
     source_digest: [u8; 32],
     bounds: [f64; 4],
     layers: Vec<Layer>,
-    coverage: [Coverage; 12],
+    coverage: [Coverage; Kind::ALL.len()],
     limits: Limits,
     vertices: usize,
     triangles: usize,
@@ -335,7 +339,7 @@ impl<'a> Collector<'a> {
             source_digest,
             bounds,
             layers: vector(limits.layers)?,
-            coverage: [Coverage::Missing; 12],
+            coverage: [Coverage::Missing; Kind::ALL.len()],
             limits,
             vertices: 0,
             triangles: 0,
@@ -773,6 +777,7 @@ impl<'a> Collector<'a> {
             (Kind::TunnelFloor, tunnel),
             (Kind::TunnelWall, tunnel),
             (Kind::TunnelRoof, tunnel),
+            (Kind::Shed,!meta.sheds.is_empty()),
         ] {
             if required && self.coverage[kind as usize] != Coverage::Complete {
                 return Err(Error::Missing(kind));
