@@ -2,7 +2,7 @@
 //! controls/weather/light/DFG only; no texture, clock, physics or mover.
 use anyhow::{Context, Result};
 // Three simultaneously owned shader strings (source/replacement/compiled input),
-// plus the two added opaque pipeline handles. Actual driver code is opaque.
+// plus the four tread/kerb pipeline handles. Actual driver code is opaque.
 pub const CPU_ALLOWANCE_BYTES: usize = 3
     * (include_str!("surface_sheen.wgsl").len()
         + include_str!("kerb_stone.wgsl").len()
