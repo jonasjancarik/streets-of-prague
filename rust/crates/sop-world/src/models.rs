@@ -630,3 +630,5 @@ pub mod lamp_banners;
 pub mod umbrellas;
 
 pub mod refuse_bins;
+
+pub mod charles_statues;

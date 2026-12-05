@@ -209,37 +209,5 @@ impl CivilianView {
     }
 }
 /// Source avatarDyes.outfit: stable colours, no gameplay RNG or per-frame heap.
-pub(crate) fn outfit(matching: &[[f64; 3]], look: AvatarLook) -> i8 {
-    let linear = look.colors.map(f64::from);
-    if linear[0] + linear[1] + linear[2] <= 0. {
-        return -1;
-    }
-    let srgb = |v: f64| {
-        if v < 0.0031308 {
-            v * 12.92
-        } else {
-            1.055 * v.powf(0.41666) - 0.055
-        }
-    };
-    let top = [srgb(linear[0]), srgb(linear[1]), srgb(linear[2])];
-    let mut weights = [0.; 12];
-    let mut total = 0.;
-    for (i, c) in matching.iter().enumerate() {
-        weights[i] =
-            (-((c[0] - top[0]).powi(2) + (c[1] - top[1]).powi(2) + (c[2] - top[2]).powi(2)) / 0.12)
-                .exp();
-        total += weights[i];
-    }
-    let mut h = 0.;
-    for (i, c) in linear.iter().enumerate() {
-        h = (h * 12.9898 + c * 78.233 + i as f64).sin() * 43758.5453 % 1.;
-    }
-    let mut pick = h.abs() * total;
-    for (i, w) in weights[..matching.len()].iter().enumerate() {
-        pick -= w;
-        if pick < 0. {
-            return i as i8;
-        }
-    }
-    matching.len() as i8 - 1
-}
+/// The one implementation lives in sop-world (shared with the player's body).
+pub(crate) use sop_world::models::avatar::source_outfit as outfit;

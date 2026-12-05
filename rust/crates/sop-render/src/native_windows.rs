@@ -46,6 +46,7 @@ impl NativeWindowFrame {
         self.uniform.parameters[3] = input.bare();
         self
     }
+    pub(crate) fn source_cut(&self)->[f32;4]{self.uniform.cut}
     pub fn check(&self, camera: &CameraUniform, lighting: &LightingUniform) -> Result<()> {
         self.stone.check(camera, lighting)
     }

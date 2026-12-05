@@ -23,13 +23,19 @@ pub struct DrawStats {
     /// last picture reused by the cadence (0/1), its boat, ferry/pier and parapet
     /// lamp draws and triangles; bridge slab (surface.ts l.slab, BridgeSlab
     /// role) chunks drawn and culled by the river camera's own frustum.
-    pub river_mirror_passes:u64,pub river_mirror_reused:u64,pub river_mirror_boat_draws:u64,pub river_mirror_ferry_draws:u64,pub river_mirror_arch_draws:u64,pub river_mirror_lamp_draws:u64,pub river_mirror_triangles:u64,
+    pub river_mirror_passes:u64,pub river_mirror_reused:u64,pub river_mirror_boat_draws:u64,pub river_mirror_ferry_draws:u64,pub river_mirror_arch_draws:u64,pub river_mirror_statue_draws:u64,pub river_mirror_lamp_draws:u64,pub river_mirror_triangles:u64,
     pub river_mirror_slab_draws:u64,pub river_mirror_slab_culled:u64,
     pub chimney_draws:u64,pub chimney_puffs:u64,
     pub spray_draws:u64,pub spray_drops:u64,
     /// Source "Lights reflect" (streaks.ts): draws and streak quads drawn.
     pub streak_draws:u64,pub streaks:u64,
     pub sun_shadow_passes:u64,pub sun_shadow_world_draws:u64,pub sun_shadow_close_draws:u64,pub sun_shadow_landmark_draws:u64,pub sun_shadow_actor_draws:u64,pub sun_shadow_vegetation_draws:u64,pub sun_shadow_triangles:u64,
+    pub charles_statue_draws:u64,
+    pub charles_nepomuk_draws:u64,
+    pub charles_nepomuk_fallback_draws:u64,
+    pub charles_cutwater_draws:u64,
+    pub charles_statue_triangles:u64,
+    pub charles_statue_culled:u64,
     pub charles_arch_draws:u64,pub charles_arch_triangles:u64,pub charles_arch_culled:u64,
     pub landmark_draws:u64,pub landmark_triangles:u64,pub landmark_culled:u64,
     pub stop_shelter_draws:u64,pub stop_shelter_fallback_draws:u64,pub shelter_crumb_draws:u64,pub shelter_crumbs:u64,

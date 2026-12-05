@@ -184,7 +184,7 @@ pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:Asset
     finish_prepared_home(assets, tile).await
 }
 mod foreground;
-pub use foreground::{ForegroundRequest,prepare_character};
+pub use foreground::{ForegroundRequest,prepare_character,source_self_appearance};
 /// Shared foreground preparation for a host which already owns an authenticated
 /// prepared home. This does not fetch another map or eagerly build its neighbours.
 pub async fn finish_prepared_home<A: AssetSource>(assets: &A, tile: sop_world::tile_job::PreparedTile) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
