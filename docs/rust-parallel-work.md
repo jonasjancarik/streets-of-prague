@@ -1,5 +1,16 @@
 # Rust parallel implementation
 
+## Active completion blockers and owners, 5 December05:44 CET
+
+- **Integration:** frozen1a5149dc/source776 and actual negative country route pass. Batch Water/density/inspector with the complete logical-rider correction; next ordinary proof is fresh saved-Foot startup, then pointer/SourceStart and shared night/bridge/browser routes. Reuse unchanged gates/evidence and serialize GPU/device runs.
+- **Vehicle/physics owner:** unblock eighth logical cycle by separating real logical storage, Source detail/simple fallback and actual-contact ejection reservations/Source full-person reuse. Same car/person pools and actual prepaid ownership; no actor clipping or arbitrary cap. Occupied ordinary theft WIP remains isolated until this contract is fixed; parking census/provenance follows.
+- **World owner:** Source density/ambience returned and integrated; now compare the actual negative-route stair/curb endcaps with Source, then repair only a proven geometry/builder gap. Relief/sky shading is owned separately.
+- **Graphics owner:** Water/typed inputs/reaches returned and integrated; staged cold/recovery shadow size/filter consumers proceed. A live preset needs a real same-device candidate transaction; recovery is not a falsely atomic replacement. Whole presets remain gated.
+- **Private Claude Opus high:** browser first-person/minimap and authentic ground relief/sky-view, each in its existing separate feature tree. Both actually resumed04:33 after reset; no network/credential/permission expansion. World stays independent of App, with agreed five quality inputs. Root owns all shared wiring/commits/GPU/combined builds.
+
+The configured future Codex limit is8; this session still exposes4 actual slots. Two additional Claude processes run independently under the user's private-task authorization. Tracker workstreams/capabilities are not a live process count. Keep end-to-end returns, focused development checks and larger compatible integration batches; do not build a new observer/corpus project.
+
+
 ## Current critical path, 5 December03:35 CET
 
 1. **Integration:** combine the real GL2 shader repair with integrated Native carrier/Coupe fixes, then one required Native/Wasm build. Reuse unchanged stone and56 App results; next observable behavior is fresh saved-Foot restore and ordinary start/graphics on that candidate.
