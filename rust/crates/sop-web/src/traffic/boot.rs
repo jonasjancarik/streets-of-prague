@@ -104,7 +104,9 @@ impl City {
             .chain(self.plan.support.map(|s| Ok(s.region)))
             .chain(self.contacts.support_region().map(Ok))
             .chain(self.take.support_region().map(Ok))
+            .chain(self.cycle_take.support_region().map(Ok))
             .chain(self.witness_support.map(Ok))
+            .chain(self.player_exit_support.map(Ok))
     }
     pub fn finish_tail(&mut self, index: &std::sync::Arc<sop_world::MapIndex>) -> Result<()> {
         ensure!(

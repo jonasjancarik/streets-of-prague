@@ -180,3 +180,10 @@ mod browser {
         ))
     }
 }
+
+#[cfg(target_arch="wasm32")]
+pub mod body_picture;
+
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_cycle_take.rs"]
+mod native_cycle_take;

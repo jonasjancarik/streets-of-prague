@@ -4,6 +4,7 @@ mod json;
 pub mod live;
 pub mod damage;
 pub mod four_wheel;
+pub mod cycle;
 mod lossless;
 pub use lossless::{
     Check, DecodeError, DecodeLimits, GeographicPosition, RawObject, SaveData, SavePatch, check,

@@ -185,7 +185,7 @@ impl State {
         coverage: &Coverage,
         game: &mut Game,
         ground: &impl Ground,
-        restored:Option<sop_app::persistence::four_wheel::Restored>,
+        restored:Option<crate::van::Restored>,
         assets:Option<&crate::van::Assets>,
         mvp:&sop_app::mvp::Mvp,
     ) -> Result<Self> {
@@ -199,7 +199,7 @@ impl State {
         coverage: &Coverage,
         game: &mut Game,
         ground: &impl Ground,
-        restored:Option<sop_app::persistence::four_wheel::Restored>,
+        restored:Option<crate::van::Restored>,
         assets:Option<&crate::van::Assets>,
         mvp:&sop_app::mvp::Mvp,
         city:Option<(&sop_core::network::GraphBudget,&sop_core::city_identity::CityIds)>,
