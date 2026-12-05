@@ -216,9 +216,6 @@ impl<S: Storage> Settings<S> {
         }
         true
     }
-    pub fn sound_open(&self) -> bool {
-        self.sound.is_open()
-    }
     /// The Source tab list the page presents (localized labels).
     pub fn tabs(&self) -> serde_json::Value {
         let lang = self.prefs.lang;

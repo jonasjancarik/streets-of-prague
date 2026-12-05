@@ -30,6 +30,8 @@ impl Queue {
             tail: AtomicUsize::new(start),
         }
     }
+    // Browser WeatherSound reserves through push_with before drawing randomness.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(in super::super) fn push(&self, words: [u64; WORDS]) -> bool {
         self.push_with(|| words)
     }
