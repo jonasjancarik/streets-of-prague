@@ -22,6 +22,8 @@ mod native_audio_preferences;
 mod native_audio_settings;
 mod native_controls_help;
 mod native_web_services;
+mod native_feedback;
+mod native_feedback_main;
 mod native_pointer;
 mod native_links;
 mod native_first_person_settings;
@@ -911,6 +913,7 @@ struct App {
     audio_preference_receipt: Option<native_audio_preferences::Receipt>,
     audio_settings: native_audio_settings::Panel,
     controls_help: native_controls_help::Panel,
+    feedback:native_feedback::State,
     source_links:native_links::State,
     first_person_settings: native_first_person_settings::Panel,
     first_person_receipt: Option<native_audio_preferences::Persistence>,
@@ -6030,7 +6033,8 @@ impl App {
     }
     fn capture(&mut self, path: &Path) -> Result<()> { self.capture_frame(path,false) }
     fn capture_photo(&mut self, path: &Path) -> Result<()> { self.capture_frame(path,true) }
-    fn capture_frame(&mut self, path: &Path, clean: bool) -> Result<()> {
+    fn capture_frame(&mut self,path:&Path,clean:bool)->Result<()>{self.capture_frame_sink(path,clean,None)}
+    fn capture_frame_sink(&mut self, path: &Path, clean: bool, feedback:Option<&mut Vec<u8>>) -> Result<()> {
         anyhow::ensure!(self.presentation_frame_ready,"native presentation is preparing; retained packets do not yet share the current camera");
         let render_detail=self.render_detail();
         let life_size=self.render_life_size();
@@ -6240,6 +6244,7 @@ impl App {
         }
         drop(mapped);
         buffer.unmap();
+        if let Some(output)=feedback {native_feedback::picture(&pixels,width,height,output)?;return Ok(());}
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
@@ -6913,7 +6918,7 @@ impl App {
         }
         if key==KeyCode::F1 || self.controls_help.is_open() {
             if state==ElementState::Pressed&&!repeat {
-                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::KeyC=>Some(sop_app::mvp::ControlsHelpAction::Credits),KeyCode::KeyW=>Some(sop_app::mvp::ControlsHelpAction::Services),KeyCode::KeyN if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenNewsletter),KeyCode::Enter if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenCredits),KeyCode::KeyS if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenSource),KeyCode::KeyA if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenAudio),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
+                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::KeyC=>Some(sop_app::mvp::ControlsHelpAction::Credits),KeyCode::KeyW=>Some(sop_app::mvp::ControlsHelpAction::Services),KeyCode::KeyN if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenNewsletter),KeyCode::KeyF if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::PrepareFeedback),KeyCode::KeyB if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenFeedback),KeyCode::Enter if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenCredits),KeyCode::KeyS if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenSource),KeyCode::KeyA if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenAudio),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
                 if let Some(action)=action&&let Err(error)=self.controls_help_action(action){tracing::warn!(%error,"controls help unavailable");}
             }
             self.window.as_ref().unwrap().request_redraw();return;
@@ -8487,6 +8492,7 @@ impl App {
             value["controls_help"] = self.controls_help.status();
             value["pointer_ui"]=self.pointer_status();
             value["source_links"]=self.source_links.status();
+            value["native_feedback"]=serde_json::json!({"exported":self.feedback.exported,"bytes":self.feedback.bytes,"attachment_extent":[self.feedback.width,self.feedback.height],"page":native_feedback::PAGE,"hosted_import_qualified":false,"submitted_by_native":false});
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
             value["restoring"] = (self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())).into();
@@ -8692,7 +8698,7 @@ impl App {
             if let Err(error) = result { value["error"] = format!("{error:#}").into(); }
             return value;
         }
-        if self.controls_help.is_open()&&!matches!(command,Command::Status|Command::Metrics|Command::Step{..}|Command::Capture{..}|Command::GpuDestroy|Command::ControlsHelp{..}|Command::PauseMenu{..}|Command::PadStep{..}|Command::Shutdown) {
+        if self.controls_help.is_open()&&!matches!(command,Command::Status|Command::Metrics|Command::Step{..}|Command::Capture{..}|Command::GpuDestroy|Command::ControlsHelp{..}|Command::FeedbackExport{..}|Command::PauseMenu{..}|Command::PadStep{..}|Command::Shutdown) {
             return serde_json::json!({"error":"Close controls help first"});
         }
         if let Command::PadStep {connected, focused, axes, buttons, triggers, count} = command {
@@ -8992,6 +8998,7 @@ impl App {
                 }
             }
             Command::InspectorPay => {if let Err(e)=self.inspector_pay(){error=Some(format!("{e:#}"));}}
+            Command::FeedbackExport { path } => {if let Err(e)=self.export_native_feedback(Some(&path)){error=Some(e.to_string());}}
             Command::ControlsHelp { action } => {
                 if let Err(e)=self.controls_help_action(action) {error=Some(e.to_string());}
             }
@@ -11210,7 +11217,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         audio_preferences,
         audio_preference_receipt: None,
         audio_settings: Default::default(),
-        controls_help: Default::default(),
+        controls_help: Default::default(),feedback:Default::default(),
         source_links:Default::default(),
         first_person_settings: Default::default(),
         first_person_receipt: None,

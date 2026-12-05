@@ -766,7 +766,7 @@ try {
     if(groundSpacingCheck){groundSpacingReceipt=await checkGroundSpacing({call,shot:capture,profile,expectTin:false});s=await call({op:'status'});}
     s = await saved('hand:1');
     if (pointerCheck) {
-      pointerReceipt = await checkPointerSettings({call,shot:capture});
+      pointerReceipt = await checkPointerSettings({call,shot:capture,feedbackPath:join(out,'native-feedback.json')});
       s = await call({op:'status'});
     }
     const exited = s;
@@ -1057,7 +1057,7 @@ try {
   const foot = [...actor(s)];
   s = await saved('hand:1'); record('manual-hand1', s);
   if(menuLang)await menuPreview();
-  if(pointerCheck){pointerReceipt=await checkPointerSettings({call,shot:capture});s=await call({op:'status'});}
+  if(pointerCheck){pointerReceipt=await checkPointerSettings({call,shot:capture,feedbackPath:join(out,'native-feedback.json')});s=await call({op:'status'});}
   let progress = s.progress;
   const savePath = join(profile, `kv-${Buffer.from('save:hand:1').toString('hex')}.json`);
   const savedData = JSON.parse(readFileSync(savePath, 'utf8'));

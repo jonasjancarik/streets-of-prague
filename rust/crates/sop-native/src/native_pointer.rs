@@ -80,6 +80,8 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
             "C" => KeyCode::KeyC,
             "W" => KeyCode::KeyW,
             "N" => KeyCode::KeyN,
+            "F" => KeyCode::KeyF,
+            "B" => KeyCode::KeyB,
             "S" => KeyCode::KeyS,
             "A" => KeyCode::KeyA,
             "P" => KeyCode::KeyP,
@@ -572,6 +574,8 @@ mod tests {
         );
         assert_eq!(shortcut("VLEVO VPRAVO ZMĚNA", 8), Some(KeyCode::ArrowRight));
         assert_eq!(shortcut("NAHORU DOLŮ VÝBĚR", 2), Some(KeyCode::ArrowUp));
+        assert_eq!(shortcut("F PREPARE NATIVE FEEDBACK",0),Some(KeyCode::KeyF));
+        assert_eq!(shortcut("B ZKONTROLOVAT A ODESLAT",0),Some(KeyCode::KeyB));
         assert_eq!(shortcut("NOT A FOOTER", 0), None);
     }
 }
