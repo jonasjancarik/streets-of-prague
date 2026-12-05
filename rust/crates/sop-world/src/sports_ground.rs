@@ -52,6 +52,13 @@ pub(crate) fn count(lines: &[Vec<[f64; 2]>]) -> Result<Stats> {
 /// Exact Source undashed strips: interior ends extend half the width. The
 /// original centre lines remain borrowed, including order and duplicate points.
 pub(crate) fn geometry(lines: &[Vec<[f64; 2]>]) -> Result<g::Geometry> {
+    geometry_width(lines, WIDTH)
+}
+pub(crate) fn geometry_width(lines: &[Vec<[f64; 2]>], width: f64) -> Result<g::Geometry> {
+    ensure!(
+        width.is_finite() && width > 0. && width <= 1.,
+        "paint actual width"
+    );
     let s = count(lines)?;
     let mut out = g::Geometry::default();
     out.positions.try_reserve_exact(s.segments * 4)?;
@@ -63,8 +70,8 @@ pub(crate) fn geometry(lines: &[Vec<[f64; 2]>]) -> Result<g::Geometry> {
             let dy = b[1] - a[1];
             let len = dx.hypot(dy);
             let len = if len == 0. { 1. } else { len };
-            let ex = dx / len * WIDTH * 0.5;
-            let ey = dy / len * WIDTH * 0.5;
+            let ex = dx / len * width * 0.5;
+            let ey = dy / len * width * 0.5;
             if i > 0 {
                 a[0] -= ex;
                 a[1] -= ey;
@@ -75,8 +82,8 @@ pub(crate) fn geometry(lines: &[Vec<[f64; 2]>]) -> Result<g::Geometry> {
             }
             let len = (b[0] - a[0]).hypot(b[1] - a[1]);
             let len = if len == 0. { 1. } else { len };
-            let nx = (b[1] - a[1]) / len * WIDTH / 2.;
-            let ny = -(b[0] - a[0]) / len * WIDTH / 2.;
+            let nx = (b[1] - a[1]) / len * width / 2.;
+            let ny = -(b[0] - a[0]) / len * width / 2.;
             let k = out.positions.len();
             out.positions.extend([
                 [a[0] + nx, 0., -a[1] - ny],
@@ -93,6 +100,7 @@ struct Source<'a> {
     world: &'a World,
     sides: Option<crate::steps::Sides<'a>>,
     cancel: &'a dyn Fn() -> bool,
+    street: bool,
 }
 impl Source<'_> {
     fn height(&self, x: f64, y: f64, s: Side) -> Result<f64> {
@@ -139,13 +147,18 @@ impl g::DrapeSource for Source<'_> {
         Source::height(self, x, y, s)
     }
     fn depth(&mut self, x: f64, y: f64) -> Result<f64> {
-        Ok(self.world.tram_depth(x, y, false))
+        Ok(self.world.tram_depth(x, y, self.street))
     }
 }
 fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Result<T> {
     r.map_err(|e| anyhow::anyhow!("sports Source finish: {e:?}"))
 }
-fn offset(lines: &[Vec<[f64; 2]>], p: [f32; 3], cancel: &dyn Fn() -> bool) -> Result<[f32; 2]> {
+fn offset(
+    lines: &[Vec<[f64; 2]>],
+    p: [f32; 3],
+    width: f64,
+    cancel: &dyn Fn() -> bool,
+) -> Result<[f32; 2]> {
     let x = f64::from(p[0]);
     let y = -f64::from(p[2]);
     let mut best = f64::INFINITY;
@@ -159,7 +172,7 @@ fn offset(lines: &[Vec<[f64; 2]>], p: [f32; 3], cancel: &dyn Fn() -> bool) -> Re
             let [a, b] = [s[0], s[1]];
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
-            if (x - a[0]).abs() > WIDTH + dx.abs() && (x - b[0]).abs() > WIDTH + dx.abs() {
+            if (x - a[0]).abs() > width + dx.abs() && (x - b[0]).abs() > width + dx.abs() {
                 continue;
             }
             let len = dx * dx + dy * dy;
@@ -182,23 +195,73 @@ pub(crate) fn prepare(
     cancel: &dyn Fn() -> bool,
 ) -> Result<(Mesh, Stats)> {
     ensure!(world.tiles.len() == 1, "sports actual single tile owner");
-    let d = &world.tiles[0].metadata;
-    let mut stats = count(&d.marks)?;
+    let lines = &world.tiles[0].metadata.marks;
+    let stats = count(lines)?;
     if stats.segments == 0 {
         return Ok((Mesh::default(), stats));
     }
+    ensure!(
+        stats.segments * (4 * 24 + 6 * size_of::<usize>()) + size_of::<g::Geometry>()
+            <= available.min(PREPARATION_BYTES),
+        "sports initial geometry before allocation"
+    );
+    finish(
+        world,
+        geometry(lines)?,
+        Layer {
+            stats,
+            work_limit: WORK,
+            hold: Some((lines, WIDTH)),
+            street: false,
+            family: MaterialFamily::CourtPaint,
+            role: crate::render_roles::Role::GroundCourtPaint,
+        },
+        available,
+        OUTPUT_BYTES,
+        cancel,
+    )
+}
+/// Shared existing Source ground finish for the actual authored paint/tactile
+/// layer. The caller has prepaid and owns the supplied geometry, with no World
+/// mutation or synthetic floor. Each layer retains its genuine street policy.
+pub(crate) struct Layer<'a> {
+    pub stats: Stats,
+    pub work_limit: u64,
+    pub hold: Option<(&'a [Vec<[f64; 2]>], f64)>,
+    pub street: bool,
+    pub family: MaterialFamily,
+    pub role: crate::render_roles::Role,
+}
+pub(crate) fn finish(
+    world: &World,
+    mut mesh: g::Geometry,
+    layer: Layer<'_>,
+    available: usize,
+    output_limit: usize,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(Mesh, Stats)> {
+    let Layer {
+        mut stats,
+        work_limit,
+        hold: lines,
+        street,
+        family,
+        role,
+    } = layer;
+    ensure!(world.tiles.len() == 1, "paint actual single tile owner");
+    let d = &world.tiles[0].metadata;
     ensure!(!cancel(), "sports cancelled");
     let phase = available.min(PREPARATION_BYTES);
     let fixed = size_of::<Mesh>() + 3 * 256;
-    let raw = stats.segments * (4 * 24 + 6 * size_of::<usize>());
+    let raw = mesh.retained_bytes();
     ensure!(raw + fixed <= phase, "sports initial actual worker budget");
+    let work_limit = work_limit.min(WORK);
     let limits = g::Limits {
         vertices: 32768,
         indices: 90000,
         bytes: phase - fixed,
-        work: WORK,
+        work: work_limit,
     };
-    let mut mesh = geometry(&d.marks)?;
     for t in mesh.indices.as_chunks_mut::<3>().0 {
         let a = mesh.positions[t[0]];
         let b = mesh.positions[t[1]];
@@ -216,6 +279,7 @@ pub(crate) fn prepare(
             d.areas.get("water").map_or(&[], Vec::as_slice),
         ),
         cancel,
+        street,
     };
     let p = kernel(g::prepare_refined(
         mesh,
@@ -276,16 +340,24 @@ pub(crate) fn prepare(
     let p = kernel(g::conform(p, sides, d.r#box, 2., limits))?;
     let a = kernel(g::pack_draped(p, false, &mut source, limits))?;
     let hold_work = (a.positions.len() as u64)
-        .checked_mul(stats.segments as u64)
+        .checked_mul(lines.map_or(0, |(lines, _)| {
+            lines
+                .iter()
+                .map(|l| l.len().saturating_sub(1))
+                .sum::<usize>()
+        }) as u64)
         .context("sports hold work")?;
     stats.work = a.work.checked_add(hold_work).context("sports work")?;
-    ensure!(stats.work <= WORK, "sports held width work bound");
+    ensure!(stats.work <= work_limit, "sports held width work bound");
     let bytes = size_of::<Mesh>()
         + a.indices.len() * size_of::<Vertex>()
         + size_of::<MaterialRange>()
         + size_of::<crate::render_roles::Range>()
         + size_of::<std::ops::Range<usize>>();
-    ensure!(bytes <= OUTPUT_BYTES, "sports actual render output bound");
+    ensure!(
+        bytes <= OUTPUT_BYTES.min(output_limit),
+        "sports actual render output bound"
+    );
     let hold_bytes = a.positions.len() * size_of::<[f32; 2]>();
     let arrays = a.positions.capacity() * 12
         + a.normals.capacity() * 12
@@ -306,7 +378,10 @@ pub(crate) fn prepare(
         "sports held offsets capacity"
     );
     for &p in &a.positions {
-        holds.push(offset(&d.marks, p, cancel)?);
+        holds.push(match lines {
+            Some((lines, width)) => offset(lines, p, width, cancel)?,
+            None => [0., 0.],
+        });
     }
     let mut mesh = Mesh::default();
     mesh.vertices.try_reserve_exact(a.indices.len())?;
@@ -333,9 +408,9 @@ pub(crate) fn prepare(
     mesh.materials.try_reserve_exact(1)?;
     mesh.materials.push(MaterialRange {
         vertices: 0..mesh.vertices.len(),
-        family: MaterialFamily::CourtPaint,
+        family,
     });
-    crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundCourtPaint)?;
+    crate::render_roles::mark(&mut mesh, role)?;
     stats.bytes = crate::pavement_laying::mesh_bytes(&mesh);
     ensure!(stats.bytes <= bytes, "sports actual output capacity");
     stats.vertices = mesh.vertices.len();
@@ -352,9 +427,9 @@ mod tests {
         assert_eq!((g.positions.len(), g.indices.len()), (8, 12));
         assert_eq!(g.positions[2], [2.06, 0., -0.06]);
         assert_eq!(g.positions[4], [2.06, 0., 0.06]);
-        assert_eq!(offset(&lines, [0., 0., 0.], &|| false)?, [0., 0.]);
+        assert_eq!(offset(&lines, [0., 0., 0.], WIDTH, &|| false)?, [0., 0.]);
         assert!(count(&[vec![[f64::NAN, 0.]]]).is_err());
-        assert!(offset(&lines, [1., 0., -0.06], &|| true).is_err());
+        assert!(offset(&lines, [1., 0., -0.06], WIDTH, &|| true).is_err());
         Ok(())
     }
     #[test]
