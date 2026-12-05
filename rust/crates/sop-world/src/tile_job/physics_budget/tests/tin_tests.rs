@@ -96,6 +96,9 @@ fn actual_praha_tin_capture_is_complete_and_keeps_real_bridge_levels() {
         source.stats(),
         tile.world.ground(-4191.7087, 2248.0277)
     );
+    let packet=tile.cpu_budget_bytes;let world=Arc::clone(&tile.world);let weak=Arc::downgrade(&world);drop(tile);
+    crate::bounded::weather_projection::check_actual_world(Arc::try_unwrap(world).ok().expect("actual TIN weather World has no packet aliases"),packet);
+    assert!(weak.upgrade().is_none(),"weather projection retained a heavy TIN World");
 }
 
 #[test]

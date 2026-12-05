@@ -226,7 +226,7 @@ async function chooseWeather(page,choice){
 }
 async function weatherReady(page,kind,record){
  await page.evaluate(()=>{__rust.view('third');__rust.resume();});
- try{await page.waitForFunction(kind=>{const s=__rust.status(),w=s.weather.precipitation;return w?.gpu_ready&&w.source_coverage_ready&&!w.pending&&w.cover[3]===1&&s.weather.kind===kind&&(kind==='rain'?w.rain_instances:w.snow_instances)>0&&(!s.mist?.weather_detail||s.progress.weather.conditions.mist<=.01||s.mist.current_owner&&!s.mist.pending&&s.mist.sheets>0);},kind,{timeout:90000});}
+ try{await page.waitForFunction(kind=>{const s=__rust.status(),w=s.weather.precipitation,m=s.mist,v=s.mist_volume;const effect=!m?.weather_detail||s.progress.weather.conditions.mist<=.01||(s.mist_mode==='volume'?v?.current_owner&&v.source_current&&!v.pending&&v.banks>0&&v.gpu.token===v.gpu.flushed&&s.source_materials.draws.local_mist_banks===v.banks:m.current_owner&&!m.pending&&m.sheets>0);return w?.gpu_ready&&w.source_coverage_ready&&!w.pending&&w.cover[3]===1&&s.weather.kind===kind&&(kind==='rain'?w.rain_instances:w.snow_instances)>0&&effect;},kind,{timeout:90000});}
  catch(error){record('source-'+kind+'-readiness-timeout',await page.evaluate(()=>__rust.status()));throw error;}
  const state=await page.evaluate(()=>{__rust.pause(true);return __rust.step(1);});
  assert(!state.streaming.precipitation_roofs.error,JSON.stringify(state.streaming.precipitation_roofs));
@@ -256,6 +256,15 @@ export async function preparePrecipitation(page,record){
 // Existing wet-driving/Rain/recovery family; no position, actor or Weather injection.
 // Existing weather family: authentic default sheets, independent of rain roof cover.
 export function mist(state,retained=false){
+ if(state.mist_mode==='volume'){
+  const v=state.mist_volume,m=state.mist;assert(v?.implemented&&v.gpu.sampled_depth_available,'actual volume/depth kit unavailable');
+  assert.equal(v.gpu.samples,1);assert.equal(v.gpu.gpu_allowance_bytes,735032);assert.equal(state.cpu_ledger.owners.mist_volume_picture,v.cpu_bytes);assert(state.cpu_ledger.owners.mist_volume_renderer>210912);
+  if(m.weather_detail&&state.progress.weather.conditions.mist>.01){
+   assert(v.current_owner&&(!v.pending||retained)&&v.banks>0&&v.banks<=169,'actual complete Source banks not accepted');if(!retained)assert(v.source_current);
+   assert.equal(v.banks,(2*v.key[2]+1)**2);assert.equal(v.gpu.banks,v.banks);assert.equal(v.gpu.token,v.gpu.flushed);assert.equal(state.source_materials.draws.local_mist_banks,v.banks);assert(state.source_materials.draws.local_mist_draws>0);assert.equal(m.sheets,0,'volume must replace default sheets');
+  }else assert.equal(state.source_materials.draws.local_mist_banks,0,'WEATHER_DETAIL off retains haze without volume draws');
+  return {mode:'volume',key:v.key,banks:v.banks,hash:v.rows_hash,epoch:v.epoch,phase:state.weather.precipitation.time,cpu:v.cpu_bytes};
+ }
  const m=state.mist;if(!m)return null;
  assert(m.implemented&&!m.volume_implemented&&m.mode==='sheets');
  assert.equal(state.cpu_ledger.owners.mist,m.cpu_bytes);assert.equal(m.gpu_added_bytes,0);assert.equal(m.queue_added_bytes,0);assert.equal(m.existing_uniform_bytes,48);assert.equal(m.existing_frame_queue_bytes,240);
@@ -270,15 +279,15 @@ export function mist(state,retained=false){
 async function observeDefaultMist(page,out,record){
  await chooseWeather(page,'mist');for(let n=0;n<3;n++)await page.evaluate(()=>__rust.step(600));
  await page.evaluate(()=>{__rust.view('third');__rust.resume();});
- try{await page.waitForFunction(()=>{const s=__rust.status(),m=s.mist;return s.weather.kind==='mist'&&s.progress.weather.conditions.mist>.4&&m&&!m.pending&&(!m.weather_detail||m.current_owner&&m.sheets===7);},null,{timeout:90000});}
+ try{await page.waitForFunction(()=>{const s=__rust.status(),m=s.mist;const v=s.mist_volume;return s.weather.kind==='mist'&&s.progress.weather.conditions.mist>.4&&m&&(!m.weather_detail||(s.mist_mode==='volume'?v?.current_owner&&v.source_current&&!v.pending&&v.banks>0&&v.gpu.token===v.gpu.flushed&&s.source_materials.draws.local_mist_banks===v.banks:!m.pending&&m.current_owner&&m.sheets===7));},null,{timeout:90000});}
  catch(error){record('source-mist-readiness-timeout',await page.evaluate(()=>__rust.status()));throw error;}
  const baseline=record('source-default-mist',await page.evaluate(()=>{__rust.pause(true);return __rust.step(1);}));const held=mist(baseline);
  const raw=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000013)));assert.equal(raw.weather.kind,'mist');assert.equal(raw.weather.fixed,true);
  for(const view of ['third','eye','overhead']){
-  const s=await page.evaluate(view=>{__rust.view(view);return __rust.step(1);},view);const m=mist(s);assert.equal(s.weather.precipitation.time,baseline.weather.precipitation.time);assert.equal(m.recipe?.time,held.recipe?.time);
+  const s=await page.evaluate(view=>{__rust.view(view);return __rust.step(1);},view);const m=mist(s);assert.equal(s.weather.precipitation.time,baseline.weather.precipitation.time);assert.equal(m.recipe?.time,held.recipe?.time);if(m.mode==='volume')assert.equal(m.phase,held.phase);
   await page.screenshot({path:join(out,'source-mist-'+view+'.png')});
  }
- await page.evaluate(async ()=>{__rust.view('third');__rust.pause(false);await __rust.step(1);});return held;
+ await page.evaluate(()=>{__rust.view('third');__rust.pause(false);return __rust.step(1);});return held;
 }
 export function spray(state,positive=false){
  const u=state.spray;if(!u?.requested)return null;
@@ -341,6 +350,6 @@ export async function observePrecipitation(page,out,record){
 
  const default_mist=await observeDefaultMist(page,out,record);
  // Weather screenshots intentionally hold play; release that ordinary pause before the next gameplay phase.
- await page.evaluate(async ()=>{__rust.view('third');__rust.pause(false);await __rust.step(1);});
- return {rain:rain.weather.precipitation,snow:snow.weather.precipitation,roof_donors:snow.streaming.precipitation_roofs,cpu:snow.cpu_ledger,views:['third','eye','overhead'],default_mist,remaining_volume_mist:true,umbrella_source_family_requested:!!rain.umbrellas?.requested,remaining_volume_mist_and_guide_override:true,appearance_review_required:true};
+ await page.evaluate(()=>{__rust.view('third');__rust.pause(false);return __rust.step(1);});
+ return {rain:rain.weather.precipitation,snow:snow.weather.precipitation,roof_donors:snow.streaming.precipitation_roofs,cpu:snow.cpu_ledger,views:['third','eye','overhead'],default_mist,remaining_volume_mist:snow.mist_mode!=='volume',umbrella_source_family_requested:!!rain.umbrellas?.requested,remaining_volume_mist_and_guide_override:true,appearance_review_required:true};
 }

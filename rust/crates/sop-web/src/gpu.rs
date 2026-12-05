@@ -88,7 +88,7 @@ impl BrowserGpu {
             target:None,
         })
     }
-    pub async fn prepare_materials(&mut self,pixels:&sop_render::source_material_assets::Prepared,mvp:&Mvp,input:sop_render::source_host::Input,camera:sop_core::Camera,ambient:bool)->Result<()> {
+    pub async fn prepare_materials(&mut self,pixels:&sop_render::source_material_assets::Prepared,mvp:&Mvp,input:sop_render::source_host::Input,camera:sop_core::Camera,ambient:bool,volume:bool)->Result<()> {
         use sop_render::source_scene::{SourceActors,SourceExtent,SourceProfile};
         sop_render::native_windows::validate_limits(&self.renderer.device.limits())?;
         let sky=input.sky(camera)?;
@@ -111,7 +111,8 @@ impl BrowserGpu {
         let [wall,soffit]=mvp.tunnel_finishes.as_ref().context("Source tunnel inputs absent")?;
         self.renderer.prepare_tunnel_finishes(wall,soffit).await?;
         self.renderer.prepare_canopy().await?;
-        self.renderer.prepare_rain_snow(1).await?;
+        if volume{self.renderer.prepare_precipitation(1).await?;ensure!(self.renderer.local_mist_ready(),"Source mist volumes unavailable: actual sampled-depth/noise capability");}
+        else{self.renderer.prepare_rain_snow(1).await?;}
         let scene=self.renderer.prepare_source_scene_with_actors(SourceProfile::BaseLightingAtmosphereNoPost,&packet,1,if mvp.detailed_avatar.is_some(){SourceActors::NativeDetailed}else{SourceActors::PortableCanonical}).await?;
         // Same Source glow/motion owner/math; pinned GLSL raw-depth lowering
         // preserves the actual depth resource. AO is prepared only when requested.
@@ -141,9 +142,9 @@ impl BrowserGpu {
         self.target=Some(target);Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="One actual accepted camera/weather/body packet, shared across Source post and scene")]
-    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings,mist:Option<([f64;3],f64)>,post_scene:&sop_render::source_post::PostScene,sky:&sop_render::atmosphere::SourceSkyFrame)->Result<sop_render::diagnostics::DrawStats>{
+    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings,mist:Option<([f64;3],f64)>,volume:(u64,Option<(u64,u32)>),post_scene:&sop_render::source_post::PostScene,sky:&sop_render::atmosphere::SourceSkyFrame)->Result<sop_render::diagnostics::DrawStats>{
         let target=self.target.as_ref().context("Source HDR target absent")?;
-        let precipitation=ground.map(|ground|sop_render::precipitation::Input::from_source(sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather,sky)?.with_mist_origin(mist)).transpose()?;
+        let precipitation=ground.map(|ground|sop_render::precipitation::Input::from_source(sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather,sky)?.with_mist_origin(mist)?.with_local_mist(&sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather.mist,sky,if volume.1.is_some(){u32::try_from(volume.0)?}else{0},volume.1)).transpose()?;
         self.renderer.precipitation_cover(&weather.pixels,weather.published)?;
         let mut packet=sop_render::source_host::facade_frame(sky,camera,target.extent(),input.weather.wet as f32)?
             .with_native_roof_snow(input.weather.snow)?

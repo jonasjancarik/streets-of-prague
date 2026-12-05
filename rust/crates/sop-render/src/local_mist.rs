@@ -27,14 +27,11 @@ pub struct Status {
 const FRAME_BYTES: u64 = 128;
 const WGSL: &str = include_str!("../../../shaders/local_mist.wgsl");
 const _: () = assert!(crate::street_lamps::WGSL.len() >= WGSL.len());
-pub const CPU_BYTES: usize = size_of::<Option<Ready>>()
-    + 2 * size_of::<Option<wgpu::BindGroup>>()
-    + local_mist::VERTICES * 52
-    + local_mist::NOISE_BYTES
-    + local_mist::INDICES * 2
-    + 3 * (WGSL.len() + crate::street_lamps::WGSL.len() + 256)
-    + size_of::<MapIndex>()
-    + 16;
+pub const GPU_RETAINED_BYTES:u64=(local_mist::VERTICES*52*2+local_mist::INDICES*2+local_mist::NOISE_BYTES)as u64+FRAME_BYTES;
+pub const RETAINED_CPU_BYTES:usize=size_of::<Option<Ready>>()+2*size_of::<Option<wgpu::BindGroup>>()+local_mist::VERTICES*52+size_of::<MapIndex>()+16;
+pub const PREPARATION_CPU_BYTES:usize=local_mist::NOISE_BYTES+local_mist::INDICES*2+3*(WGSL.len()+crate::street_lamps::WGSL.len()+256);
+pub const CPU_BYTES:usize=RETAINED_CPU_BYTES+PREPARATION_CPU_BYTES;
+pub const PORTABLE_PREPARATION_CPU_BYTES:usize=PREPARATION_CPU_BYTES+crate::shadow_quality::SHADER_CPU_BYTES;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     #[default]

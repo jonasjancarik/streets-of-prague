@@ -256,6 +256,9 @@ fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
             .map_or(0., |r| r.drop_at(x, y).unwrap());
         assert!(((ordinary.world.ground(x, y) - full.world.ground(x, y)) - drop).abs() < 1e-12);
     }
+    let packet=full.cpu_budget_bytes;let world=Arc::clone(&full.world);let weak=Arc::downgrade(&world);drop(full);
+    super::weather_projection::check_actual_world(Arc::try_unwrap(world).ok().expect("actual weather World has no packet aliases"),packet);
+    assert!(weak.upgrade().is_none(),"weather projection retained a heavy World");
 }
 
 #[test]
