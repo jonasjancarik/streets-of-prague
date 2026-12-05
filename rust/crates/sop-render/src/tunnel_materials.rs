@@ -279,7 +279,7 @@ impl TunnelMaterials {
         &self.finishes[match family {
             sop_world::MaterialFamily::TunnelWall => 0,
             sop_world::MaterialFamily::TunnelSoffit => 1,
-            sop_world::MaterialFamily::CharlesStone | sop_world::MaterialFamily::FlatLit | sop_world::MaterialFamily::Asphalt | sop_world::MaterialFamily::Pavement | sop_world::MaterialFamily::Setts | sop_world::MaterialFamily::AreaAsphalt | sop_world::MaterialFamily::AreaSetts | sop_world::MaterialFamily::ShelteredAsphalt | sop_world::MaterialFamily::AreaFlatLit | sop_world::MaterialFamily::CourtPaint | sop_world::MaterialFamily::Passage(_) => {
+            sop_world::MaterialFamily::CharlesStone | sop_world::MaterialFamily::FlatLit | sop_world::MaterialFamily::Asphalt | sop_world::MaterialFamily::Pavement | sop_world::MaterialFamily::Setts | sop_world::MaterialFamily::AreaAsphalt | sop_world::MaterialFamily::AreaSetts | sop_world::MaterialFamily::ShelteredAsphalt | sop_world::MaterialFamily::AreaFlatLit | sop_world::MaterialFamily::CourtPaint | sop_world::MaterialFamily::ZebraPaint | sop_world::MaterialFamily::TactileStuds | sop_world::MaterialFamily::TactileRibs |  sop_world::MaterialFamily::Passage(_) => {
                 unreachable!("flat material has no finish texture")
             }
         }]

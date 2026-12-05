@@ -5,6 +5,7 @@ use std::{future::Future, io::Read};
 pub mod built_up;
 pub mod utility_covers;
 pub mod sports_ground;
+pub mod road_markings;
 pub mod ambience_spatial;
 pub mod asset_hash;
 pub mod bounded;
@@ -334,6 +335,10 @@ pub struct TileMetadata {
     #[serde(default)]
     pub marks:Vec<Vec<[f64;2]>>,
     #[serde(default)]
+    pub crossings:Vec<Vec<[f64;2]>>,
+    #[serde(skip)]
+    pub source_solid_present:bool,
+    #[serde(default)]
     pub solid: Vec<bounded::Polygon>,
     #[serde(default)]
     pub structures: Vec<bounded::Structure>,
@@ -358,7 +363,10 @@ pub struct TileMetadata {
 }
 impl TileMetadata {
     pub fn decode(bytes: &[u8], index: &MapIndex, i: i32, j: i32) -> Result<Self> {
-        let t: Self = serde_json::from_slice(&unpack(bytes)?).context("invalid tile JSON")?;
+        let decoded=unpack(bytes)?;
+        let mut t:Self=serde_json::from_slice(&decoded).context("invalid tile JSON")?;
+        #[derive(Deserialize)]struct SolidPresence{solid:Option<serde::de::IgnoredAny>}
+        t.source_solid_present=serde_json::from_slice::<SolidPresence>(&decoded)?.solid.is_some();
         ensure!(
             t.i == i && t.j == j,
             "tile coordinates disagree with requested {i}_{j}"
@@ -462,8 +470,11 @@ pub enum MaterialFamily {
     /// Actual Source passage finish0..8;9 is the lit portal surround.
     Passage(u8),
     CourtPaint,
+    ZebraPaint,
+    TactileStuds,
+    TactileRibs,
 }
-impl MaterialFamily{pub fn index(self)->usize{match self{Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
+impl MaterialFamily{pub fn index(self)->usize{match self{Self::ZebraPaint=>22,Self::TactileStuds=>23,Self::TactileRibs=>24,Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
 
 #[derive(Debug)]
 pub struct MaterialRange {

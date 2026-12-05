@@ -25,6 +25,8 @@ pub struct Building {
     pub part: bool,
     #[serde(default)]
     pub own:bool,
+    #[serde(default,rename="noIpr")]
+    pub no_ipr:bool,
     #[serde(default)]
     pub minh: f64,
 }
@@ -54,6 +56,8 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
+    pub markings_requested:bool,
     pub landmarks:crate::landmarks::Outcome,
     pub shelter_rows:Vec<u32>,
     pub passages:crate::passages::State,
@@ -66,6 +70,7 @@ pub struct TileSurfaces {
 pub struct World {
     pub utility:crate::utility_covers::Stats,
     pub sports:crate::sports_ground::Stats,
+    pub road_markings:crate::road_markings::Stats,
     pub built_up:Vec<crate::built_up::Receipt>,
     pub landmarks:crate::landmarks::Outcome,
     pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
@@ -292,6 +297,7 @@ impl World {
     ) -> Result<Self> {
         let captured = capture.is_some();
         let source_ground=captured||ground_cancel.is_some();
+        let markings_requested=surfaces.markings_requested;let marking_sources=surfaces.marking_sources;
         let source_cancel=ground_cancel.or_else(||capture.as_deref().and_then(crate::physics_source::Collector::cancellation));
         ensure!(
             bounds.iter().all(|v| v.is_finite()) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
@@ -385,6 +391,7 @@ impl World {
         let mut world = Self {
             utility:Default::default(),
             sports:Default::default(),
+            road_markings:Default::default(),
             built_up,
             landmarks:surfaces.landmarks,
             shelters:None,
@@ -840,6 +847,14 @@ impl World {
             if !paint.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(paint,captured_bores.as_ref(),scope)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,paint,available)?;world.sports.phase_bytes=world.sports.phase_bytes.max(held.checked_add(peak).context("sports actual append overlap")?);}}
         }
         ensure!(sports_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"sports decoration changed physical receipt");
+        let markings_physics_before=capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)});
+        if !perimeter&&pavement_budget.is_some()&&markings_requested{
+            let sources=marking_sources.as_deref().context("required crossing landmark source unavailable")?;
+            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("crossing remaining worker credit")?;
+            let (markings,mut stats)=crate::road_markings::prepare(&world,sources,available,&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("crossing whole held phase")?;world.surface_triangles+=stats.triangles;world.road_markings=stats;
+            if !markings.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(markings,captured_bores.as_ref(),scope)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,markings,available)?;world.road_markings.phase_bytes=world.road_markings.phase_bytes.max(held.checked_add(peak).context("crossing append whole phase")?);}}
+        }
+        ensure!(markings_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"crossing paint/tactile changed physical receipt");
         // Source utility covers are decoration on actual street height. They
         // do not enter collision capture, walking cells or support classification.
         let utility_physics_before=capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)});

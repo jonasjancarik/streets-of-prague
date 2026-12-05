@@ -30,6 +30,14 @@ provenance/census. All remaining stages, browser/B1, full quality/audio/platform
 and performance/release gates stay required. Future configured Codex limit8
 still exposes4 slots in this session; the two CLI workers are separate.
 
+The complete Source zebra/tactile producer is now wired through real raw
+crossings/footprints, the paid ground finish, shared paint/laid tactile material
+and existing atomic pages. Actual Home2_1 TS/Native2D output agrees on42 bars and
+16 ends/warning/guide strips; physical authority is unchanged. Current strict
+metadata/declarations pass; actual World/Naga/device acceptance is still pending.
+Lane/arrows, parking paint and all remaining World scope stay required. See
+[zebras and tactile paving](rust-zebra-tactile.md).
+
 Native sports-ground runtime now retains Source `marks` and connects all10 court
 looks through the existing land-use/page pipeline. Existing layer/material IDs,
 44B vertices, real ground/step support and physical receipts are preserved;
