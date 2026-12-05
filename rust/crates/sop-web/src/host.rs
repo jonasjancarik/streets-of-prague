@@ -144,6 +144,7 @@ impl WebGame {
         if !self.materials { return Err(js_error("Source material profile absent")); }
         let gpu=self.gpu.as_mut().ok_or_else(||js_error("Source renderer unavailable"))?;
         let source=self.source.as_mut().ok_or_else(||js_error("Source material scope absent"))?;
+        let _post_cold=source.post_target_preparation_credit().map_err(js_error)?;
         source.begin_target(bytes).map_err(js_error)?;
         match gpu.resize_materials(width,height,&self.canvas).await {
             Ok(())=>source.material_ready(bytes).map_err(js_error),
@@ -1362,8 +1363,8 @@ impl WebGame {
             "renderer":self.gpu.as_ref().and_then(|g|g.renderer.source_post_status()),
             "target_texture_bytes":self.gpu.as_ref().and_then(|g|g.target.as_ref()).map_or(0,|t|t.post_texture_bytes()),
             "target_buffer_bytes":if self.materials{sop_render::source_post::BLUR_BUFFER_BYTES}else{0},
-            "gpu_uniform":sop_render::source_post::GLOW_GPU_BYTES,"gpu_queue":sop_render::source_post::GLOW_QUEUE_BYTES,
-            "cpu_retained":sop_render::source_post::GLOW_CPU_RETAINED_BYTES,"cpu_cold":sop_render::source_post::GLOW_CPU_COLD_BYTES});
+            "gpu_uniform":self.gpu.as_ref().and_then(|g|g.renderer.source_post_status()).map_or(0,|p|p.uniform_bytes),"gpu_queue_allowance":if self.materials{sop_render::source_post::GLOW_QUEUE_BYTES}else{0},
+            "cpu_retained":if self.materials{sop_render::source_post::GLOW_CPU_RETAINED_BYTES}else{0},"cpu_cold_allowance":sop_render::source_post::GLOW_CPU_COLD_BYTES});
         Ok(serde_json::to_string(&status)?)
     }
 }

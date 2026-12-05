@@ -77,9 +77,13 @@ pub const GLOW_CPU_RETAINED_BYTES:usize=std::mem::size_of::<ReadyPost>()+2*std::
         +(1+2*BLOOM_MIPS)*std::mem::size_of::<wgpu::Texture>()
         +2*BLOOM_MIPS*std::mem::size_of::<wgpu::TextureView>()
         +BLUR_PASSES*std::mem::size_of::<wgpu::BindGroup>());
+/// Target construction's mapped aligned data, kernel array and genuine
+/// Gaussian Vec current/growth overlap. No queued texture pixels are involved.
+pub const GLOW_TARGET_CPU_COLD_BYTES:usize=BLUR_BUFFER_BYTES as usize
+    +std::mem::size_of::<[BlurUniform;BLUR_PASSES]>()+(22+2*(8+16))*std::mem::size_of::<f64>()
+    +4*std::mem::size_of::<Vec<f64>>();
 pub const GLOW_CPU_COLD_BYTES:usize=4*(SHADER.len()+crate::grade::WGSL.len())
-    +4*std::mem::size_of::<String>()+BLUR_BUFFER_BYTES as usize
-    +std::mem::size_of::<[BlurUniform;BLUR_PASSES]>()+(22+2*16)*std::mem::size_of::<f64>();
+    +4*std::mem::size_of::<String>()+GLOW_TARGET_CPU_COLD_BYTES;
 /// Current frame uniform and its one actual rendered-frame Queue image.
 pub const GLOW_GPU_BYTES:u64=UNIFORM_BYTES;
 pub const GLOW_QUEUE_BYTES:u64=UNIFORM_BYTES;
@@ -663,10 +667,15 @@ impl Renderer {
         #[cfg(target_arch="wasm32")]
         let waited=crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,
             std::time::Duration::from_secs(30),"Source post preparation acknowledgement").await;
+        #[cfg(target_arch="wasm32")]
+        if let Err(error)=waited {
+            // Both scopes are already popped LIFO. Retire this real device
+            // before releasing any cold owner; no pending acknowledgement is
+            // forced into a success or kept alive behind a returned loan.
+            self.device.destroy();drop(validation);drop(oom);return Err(error);
+        }
         let validation = validation.await;
         let oom = oom.await;
-        #[cfg(target_arch="wasm32")]
-        if let Err(error)=waited {self.device.destroy();return Err(error);}
         ensure!(validation.is_none() && oom.is_none(), "Source post preparation failed: {validation:?} {oom:?}");
         Ok(ReadyPost {
             owner: Arc::clone(&self.lighting_owner),

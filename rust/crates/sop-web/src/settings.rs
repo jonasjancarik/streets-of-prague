@@ -420,8 +420,8 @@ impl<S: Storage> Settings<S> {
     fn edit(&mut self, edit: PreferenceEdit) {
         self.last = Some(self.prefs.edit(edit, &mut self.store));
     }
-    /// The stored Source graphics keys as Source would read them. Nothing is
-    /// drawn from them here, so readiness is not claimed beyond the values.
+    /// Stored Source graphics values with the actual current glow owner.
+    /// Other unsupported effects remain explicit in Supports.
     fn graphics(&self) -> Graphics {
         let g = &self.prefs.graphics;
         let drawn = g.drawn();
@@ -430,6 +430,7 @@ impl<S: Storage> Settings<S> {
             auto_tier: AUTO_TIER,
             glow: self.glow(),
             glow_fixed:self.post_asked.is_some(),
+            post_ready:self.glow_ready,
             ambient: drawn.ao,
             reflections: g.reflections,
             water: g.water(),

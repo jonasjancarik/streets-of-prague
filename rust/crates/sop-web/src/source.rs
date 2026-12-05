@@ -526,6 +526,7 @@ impl State {
         }
         Ok(permit)
     }
+    pub fn post_target_preparation_credit(&self)->Result<TemporaryCpu>{self.cache.reserve_temporary_cpu(sop_render::source_post::GLOW_TARGET_CPU_COLD_BYTES).context("Source glow target mapped/kernel CPU credit")}
     pub fn precipitation_preparation_credit(&self)->Result<TemporaryCpu>{self.cache.reserve_temporary_cpu(sop_render::precipitation::PREPARATION_CPU_BYTES).context("Source rain snow preparation CPU credit")}
     pub fn actor_preparation_credit(&self)->Result<TemporaryCpu>{
         self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES)
