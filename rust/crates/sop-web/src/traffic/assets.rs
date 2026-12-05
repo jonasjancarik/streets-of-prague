@@ -36,11 +36,13 @@ impl Assets {
         cache: &Cache<PreparedTile>,
         mvp: &Mvp,
         source: &FetchAssets,
+        map_base: &str,
     ) -> Result<Self> {
         let mut signal_credit = cache
             .reserve_temporary_cpu(2 * 1024 * 1024 + 64)
             .context("traffic actual signals source retention")?;
-        let signals = source
+        // Signals belong to this map, unlike the shared model/animation assets.
+        let signals = FetchAssets(map_base.to_owned())
             .read_limited("signals.json", None, 1024 * 1024, false)
             .await?
             .context("actual map signals")?;

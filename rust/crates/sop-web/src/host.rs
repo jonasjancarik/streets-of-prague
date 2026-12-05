@@ -955,7 +955,7 @@ impl WebGame {
         let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
         let traffic_assets=if profile==Profile::Traffic{
             let state=source.as_mut().context("actual traffic Source owner")?;
-            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets).await?;
+            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets,state.asset_base()).await?;
             state.add_actor_gpu(prepared.gpu,0,"actual traffic driver/cycle/person banks")?;Some(prepared)
         }else{None};
         let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
