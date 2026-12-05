@@ -1,16 +1,16 @@
 # Rust parallel implementation
 
-## Current critical path and owners, 5 December at 15:52 CET
+## Current critical path and owners, 5 December at 18:08 CET
 
-1. Integration: R85i CPU/resource/release/package gates pass, but Native752d0cc9 cold launch fails in the actual simple-person shader. Preserve its frozen failed binary and receipt; integrate the narrow renderer return, reuse unchanged cases and rebuild one corrected Native/browser candidate. Next observable finish: ordinary OSM/sign/settings/surface views and browser Bus/weather/save/recovery.
+1. Integration owns the larger roof/fine1/canopy/M013/camera/Traffic candidate. R87 Native/default/Wasm strict passed before the new shared Traffic glue. R88 preserves its actual Native alias/reset errors for correction. Resume one common test graph and affected checks, one release/package; do not rebuild each helper. Existing f39 OSM shore views and browser Bus route+save+Rain are bounded working behavior, not full stage/recovery acceptance.
 
-2. Presentation, lighting_recovery: fix actual simple-person/shared-World traffic-fragment assembly and cover that real builder in the existing coherent validator. Then finish connected roof detail/clutter/fine1m through the existing publisher/preferences; authoritative roofs/physics stay intact. No whole-preset unlock from source readiness alone.
+2. Vehicles, sedan_recovery: return complete native parking after final genuine Bridge/picture/reset wiring and current metadata. Actual census/rendered union fit is Root device acceptance; keep logical actors and1024 physical-car cap. Same-ID stopped imports are once-only, old readbacks remain historical.
 
-3. Vehicles, sedan_recovery: complete native parking end to end, including actual accepted census/render-cohort fit, live worker cancellation, same-body activation/handback and reset/E/save. Reset imports preserve actual stopped state and City identity; old readbacks never become new-epoch live proof.
+3. World, bus_recovery: shared Traffic first slice dd677 is integrated; finish its Native nominal-type/test compatibility fixes, then the actual shared Native/browser occupied Bike/Moto take/driver/bag/mount/body/save path. Use existing SourceBirth/Graph/lease/cursor/sole solve; no invented vacancy or second boarding/mover. Wider pedestrians/responders/services/audio remain required.
 
-4. World, bus_recovery: complete shared browser Traffic/Graph/support/sole-solve/pictures/ordinary take wiring. Include the real Native M013 prepared2/3 versus Source<=48 gap using the same authenticated bank and explicit CPU/GPU/current/candidate/Queue funding. Coordinate narrow Main/PeoplePrimitives hunks with vehicles; no independent movement/boarding implementation.
+4. Presentation, lighting_recovery: roof/canopy returns integrated. Prioritize Snow donor cold-credit liveness (actual final receipt has coverage pending/no donors), preserving the same authenticated World/projection/Cache. LIGHT_FX WIP checkpointdd4da859 is not a runnable return: exact Source beam/glint geometry, Source light-grid eligibility, full accepted parked body/floor/below inputs and actual primary-only render order are being connected with existing caps.
 
-Claude Opus-high audio439718fb returned clean and queued in codex/rust-browser-audio-on-map-country; no CLI process is active. It prepares the audio query contract, not browser countryside support. Actual Codex4 including Root; future configured8. Owners deliver complete runtime/presentation/save/scenario/wiring slices. Batch compatible builds and affected routes, reuse unchanged evidence, and preserve essential data/save/money/order/collision/crash/ownership/resource checks. GPU/device runs stay serialized; performance captures require clean conditions. All remaining stages/features and the secondary required browser/platform scope remain.
+Claude Opus-high audio correction6737cd7a returned code0 and is integrated; no CLI currently active. Prepared country query439718fb stays queued, not browser-country acceptance. Usage84% weekly/ordinary allowed; no reset consumed or conditional schedule required. Actual Codex4 including Root, configured future8. No worker Cargo/GPU; metadata scratch bounded. Keep all existing qualified artifacts/failed receipts, source saves/data/money/order/collision/crash/ownership/resource checks, full stage scope and serialized GPU/device runs. Correctness acceleration does not establish performance.
 
 ## Current owners, 5 December at 10:47 CET
 
