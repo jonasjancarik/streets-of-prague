@@ -914,7 +914,11 @@ impl State {
         }
         if selected.is_none()&&let Some(grounds)=self.arrival.as_mut().map(|a|&mut a.grounds).or(self.grounds.as_mut())&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
                 if let Some(permit)=self.cache.reserve_temporary_cpu(JOB){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
-                else{grounds.wait=Some("same_cache_traffic_ground_cold_credit");return Ok(None);}
+                // This is the chosen actor/cursor's required support, not view
+                // prefetch. Use the same safe plan/renderer retirement as a
+                // refused required page or cook; otherwise optional camera
+                // pages can permanently consume this worker's small shortfall.
+                else{grounds.wait=Some("same_cache_traffic_ground_cold_credit");self.cold_wait=true;return Ok(None);}
         }
         if selected.is_none()&&self.weather_requested&&!hold_optional
             &&let Some(key)=self.roofs.next(&self.index,&self.sources,&self.cache)?{
