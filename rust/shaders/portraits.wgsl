@@ -4,6 +4,9 @@
 // authored sRGB. Minified pictures are filtered here (alpha-weighted 4x4 taps
 // over the pixel's footprint, clamped to the head's own atlas slot) instead of
 // a mip chain, which keeps the GPU invoice at the agreed 6,362,496 bytes.
+// One pipeline per target: srgb_output = true for an sRGB surface (the
+// hardware encodes on write), false for the Source HDR display pass's UNORM
+// outputs (encode() below is then the one and only OETF of the picture).
 override srgb_output: bool = false;
 @group(0) @binding(0) var heads: texture_2d<f32>;
 @group(0) @binding(1) var large: texture_2d<f32>;

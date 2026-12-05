@@ -939,7 +939,9 @@ impl Renderer {
         self.hud.as_ref().map(|h| h.state.status())
     }
     /// Source picker portraits (portraits.rs): created once for a start
-    /// screen, released with it. Exact invoice: portraits::GPU_BYTES.
+    /// screen, released with it. Exact invoice: portraits::GPU_BYTES. One bank
+    /// with a pipeline for this renderer's format and each Source UNORM output,
+    /// drawn by whichever pass presents the frame (HUD or Source display).
     pub fn prepare_portraits(&mut self) -> Result<()> {
         if self.portraits.is_none() {
             self.portraits = Some(portraits_gpu::Gpu::new(&self.device, self.format)?);
@@ -1480,6 +1482,7 @@ impl Renderer {
                 .unwrap_or(0.);
         }
         let hud_start = profile.then(Instant::now);
+        let mut portraits_drawn = None;
         if self.hud.is_some()
             || self.minimap_status().is_some_and(|m| m.visible)
             || self.portraits.as_ref().is_some_and(portraits_gpu::Gpu::visible)
@@ -1505,7 +1508,9 @@ impl Renderer {
             }
             // Picker poster under the text panel, which stays on top.
             if let Some(portraits) = &self.portraits {
-                stats.hud_draws += portraits.draw(&mut pass);
+                portraits_drawn =
+                    portraits.draw(&mut pass, self.format, portraits::Output::Hud);
+                stats.hud_draws += u64::from(portraits_drawn.is_some());
             }
             if let Some(hud) = &self.hud {
                 pass.set_pipeline(&hud.pipeline);
@@ -1529,6 +1534,9 @@ impl Renderer {
             .unwrap_or(0.);
         let submit_start = profile.then(Instant::now);
         self.queue.submit([commands]);
+        if let (Some(portraits), Some(drawn)) = (&self.portraits, portraits_drawn) {
+            portraits.submitted(drawn);
+        }
         stats.submit_ms = submit_start
             .map(|t| t.elapsed().as_secs_f64() * 1000.)
             .unwrap_or(0.);

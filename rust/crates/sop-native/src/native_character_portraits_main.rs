@@ -134,6 +134,19 @@ impl App {
             .map(|s| serde_json::to_value(s).unwrap_or_default())
             .unwrap_or_default();
         status["quads"] = self.start.portrait_quads.len().into();
+        // The pass that presents this window's frames, hence the one whose
+        // renderer.drawn_* counter must advance while the picker shows.
+        status["output"] = self
+            .gpu
+            .as_ref()
+            .map(|gpu| {
+                if gpu.source_target.is_some() {
+                    "source"
+                } else {
+                    "hud"
+                }
+            })
+            .into();
         status
     }
 }
