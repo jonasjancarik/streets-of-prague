@@ -233,6 +233,38 @@ impl State {
         let Some(point) = frame.point(pixel)? else {
             return Ok(false);
         };
+        self.pick(point, coverage, nav, lang)
+    }
+    /// The same pick at the middle of the map: keyboard and controller users
+    /// move the map under it (the start screen's map, Source pickStart).
+    pub fn pick_centre(
+        &mut self,
+        coverage: &Coverage,
+        nav: &Navigation,
+        lang: Lang,
+    ) -> Result<bool> {
+        ensure!(self.active, "map is closed");
+        self.pick(self.centre, coverage, nav, lang)
+    }
+    /// The named spot a Confirm would return.
+    pub fn selected(&self) -> Option<&Goal> {
+        self.selected.as_ref()
+    }
+    /// A picked point whose street name is still loading.
+    pub fn pending(&self) -> bool {
+        self.pending_point.is_some()
+    }
+    /// "pick", "loading" or "outside" (Prague's limits or no indexed ground).
+    pub fn note(&self) -> Option<&'static str> {
+        self.note
+    }
+    fn pick(
+        &mut self,
+        point: [f64; 2],
+        coverage: &Coverage,
+        nav: &Navigation,
+        lang: Lang,
+    ) -> Result<bool> {
         let p = self.prepared.as_ref().unwrap();
         let geo = p.projection.to_lon_lat(point[0], point[1])?;
         if !p.city.contains(geo) || coverage.at(point).is_none() {

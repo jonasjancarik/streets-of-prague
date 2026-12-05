@@ -65,6 +65,8 @@ mod native_startup_stock;
 mod native_startup_stock_main;
 mod native_start_screen;
 mod native_start_screen_main;
+mod native_start_place;
+mod native_start_place_main;
 mod native_character;
 mod native_character_main;
 mod native_character_portraits;
@@ -6515,7 +6517,10 @@ impl App {
         // Source start screen: the keyboard and controller panel keys reach it
         // first; nothing else (play, F1/F10/F11, pause) acts underneath.
         if self.start.screen.is_open() {
-            if state == ElementState::Pressed && !repeat {
+            // Source pickStart: the start map is modal over the screen.
+            if self.start_map_up() {
+                self.start_map_key(key, state, repeat, from_pad);
+            } else if state == ElementState::Pressed && !repeat {
                 use sop_app::mvp::StartScreenAction as A;
                 if key == KeyCode::Escape && self.start.screen.phase() == sop_app::start::Phase::Starting {
                     // As before the screen: Escape while the game prepares quits.
@@ -6857,6 +6862,8 @@ impl App {
     }
     fn overhead_wheel(&mut self, delta_y: f64) -> Result<bool, native_overhead_zoom::Error> {
         if !delta_y.is_finite() { return Err(native_overhead_zoom::Error::Input); }
+        // The start screen's map zooms with the wheel, as the satnav map does.
+        if self.start_map_up() {if delta_y!=0.{self.start_map_action(if delta_y<0.{native_navigation_map::Action::ZoomIn}else{native_navigation_map::Action::ZoomOut}).map_err(|_|native_overhead_zoom::Error::Input)?;}return Ok(true);}
         if !self.overhead_input_available() { return Ok(false); }
         if self.navigation_map.active(){if delta_y!=0.{self.map_action(if delta_y<0.{native_navigation_map::Action::ZoomIn}else{native_navigation_map::Action::ZoomOut}).map_err(|_|native_overhead_zoom::Error::Input)?;}return Ok(true);}
         self.pad.keyboard_used();
@@ -7668,7 +7675,12 @@ impl App {
         if self.options.boats&&let Err(e)=self.boats.picture(&mut gpu.renderer,self.camera.unwrap(),render_detail){self.boats.gpu_error=Some(format!("{e:#}"));}
         if self.options.funiculars&&let Err(e)=self.funicular.picture(&mut gpu.renderer,&world,self.progress.clock.t,self.camera.unwrap(),render_detail){self.funicular.gpu_error=Some(format!("{e:#}"));}
         let c = &g.car;
-        if self.start.screen.is_open() {
+        if self.start.screen.is_open() && self.start.place.map_up() {
+            // Source startmap.ts over the screen: the map picture is drawn by
+            // the existing navigation-map pass; these are its words and keys.
+            let rows = native_start_place_main::map_rows(&mut self.start.place, &self.navigation_map, self.pause_menu.status().language, self.pad.using_pad());
+            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+        } else if self.start.screen.is_open() {
             let ready = self.mvp.is_some() && self.started.is_some();
             let rows = self.start.screen.rows(ready);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
@@ -8295,7 +8307,7 @@ impl App {
         }
         if let Command::Map{action}=command{let error=self.map_action(action).err().map(|e|format!("{e:#}"));let mut value=self.execute_command(Command::Status,event_loop);if let Some(error)=error{value["error"]=error.into();}return value;}
         if let Command::MapPointer{x,y}=command{let result=self.map_pointer(x,y);let mut value=self.execute_command(Command::Status,event_loop);match result{Ok(accepted)=>value["map_pointer_accepted"]=accepted.into(),Err(error)=>value["error"]=format!("{error:#}").into()}return value;}
-        if self.navigation_map.active()&&!matches!(command,Command::Status|Command::Metrics|Command::Surface{..}|Command::Capture{..}|Command::Wheel{..}|Command::GpuDestroy|Command::Step{..}|Command::Save{..}){return serde_json::json!({"error":"Close the map to resume gameplay"});}
+        if self.navigation_map.active()&&!matches!(command,Command::Status|Command::Metrics|Command::Surface{..}|Command::Capture{..}|Command::Wheel{..}|Command::GpuDestroy|Command::Step{..}|Command::Save{..}|Command::StartScreen{..}){return serde_json::json!({"error":"Close the map to resume gameplay"});}
         if let Command::Photo {action} = command {
             let error=self.photo_action(action).err().map(|e|format!("{e:#}"));
             self.photo_error=error.clone();
@@ -9169,6 +9181,14 @@ impl ApplicationHandler<Event> for App {
                         }
                     }
                     let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target));
+                    // Source randomStart: where the loader seeded this map (same pure draw).
+                    let at = match at {
+                        None if resume.is_none() => match self.start.place.resolve_random(mvp.world.index.bbox_wgs84) {
+                            Ok(random) => random,
+                            Err(error) => { self.start.place.error = Some(format!("{error:#}")); None }
+                        },
+                        at => at,
+                    };
                     if let Some(at) = at {
                         self.game.walker.x = at[0];
                         self.game.walker.y = at[1];
@@ -10415,6 +10435,24 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let resume_input = options.resume.clone().zip(options.save_dir.clone());
     let standing_request=if streamed&&options.source_atmosphere{sop_world::standing_trees::Request::Requested}else{sop_world::standing_trees::Request::Unrequested};
     let start = startup_position(&options.at, None).unwrap_or([2.7, -184.]);
+    // Source start screen on ordinary interactive launches; harnesses keep
+    // their direct start unless they opt in with --start-screen on.
+    let start_screen_wanted = native_start_screen::wanted(&options.start_screen, native_start_screen::Launch {
+        scripted: options.scripted,
+        test_api: options.test_port.is_some(),
+        frames: options.frames > 0,
+        capture: options.capture.is_some(),
+        benchmark: options.benchmark.is_some(),
+        metrics: options.metrics_out.is_some(),
+        lifecycle: options.lifecycle_smoke,
+        foundation: options.foundation,
+        resume: options.resume.is_some(),
+    }).map_err(anyhow::Error::msg)?;
+    // Source main.ts randomStart: one draw per launch from process entropy
+    // (never a game stream), only where the start screen can offer places.
+    let place_entropy = (start_screen_wanted && streamed && !foundation).then(native_start_place::draw_entropy);
+    // Without a link the map loads round this launch's random street, as Source does.
+    let random_seed = place_entropy.filter(|_| options.at.is_empty());
     runtime.spawn(async move {
         let result: Result<Event> = async {
             if foundation {
@@ -10434,7 +10472,14 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                 } else {
                     None
                 };
-                let start = startup_position(&start, resume.as_ref().map(|r| r.target)).unwrap_or(start);
+                let start = match (&resume, random_seed) {
+                    // The same pure draw the App resolves at LoadedMvp.
+                    (None, Some(entropy)) => {
+                        let index = sop_world::MapIndex::decode(&assets.read("index.json").await?)?;
+                        native_start_place::random_local(index.bbox_wgs84, entropy)?.map_or(start, |(_, at)| at)
+                    }
+                    _ => startup_position(&start, resume.as_ref().map(|r| r.target)).unwrap_or(start),
+                };
                 let (mvp, seed) = if streamed {
                     let (mvp, seed) = native_physics_io::load_seed(
                         &assets,
@@ -10857,22 +10902,13 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     }
     // Source post.ts reads motionBlur once at start; the owner gets it before play.
     app.apply_motion_blur();
-    // Source start screen on ordinary interactive launches; harnesses keep
-    // their direct start unless they opt in with --start-screen on.
-    let launch = native_start_screen::Launch {
-        scripted: app.options.scripted,
-        test_api: app.options.test_port.is_some(),
-        frames: app.options.frames > 0,
-        capture: app.options.capture.is_some(),
-        benchmark: app.options.benchmark.is_some(),
-        metrics: app.options.metrics_out.is_some(),
-        lifecycle: app.options.lifecycle_smoke,
-        foundation: app.options.foundation,
-        resume: app.options.resume.is_some(),
-    };
     // Source savedCharacter() and this launch's `anyone` (never the game stream).
     app.character_launch();
-    if native_start_screen::wanted(&app.options.start_screen, launch).map_err(anyhow::Error::msg)? {
+    // Source Place: this launch's random-street draw (decided above, before the
+    // loader) and the link (native --at, map metres).
+    let link = <[f64; 2]>::try_from(app.options.at.as_slice()).ok();
+    app.start.place.launch(place_entropy, link);
+    if start_screen_wanted {
         app.open_start_screen().context("start screen")?;
     }
     if app.options.stream && app.options.traffic && app.options.crowd {
