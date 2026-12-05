@@ -1,5 +1,43 @@
 # Rust engine port: remaining-stage ledger
 
+## Integrated batch, 5 December at 23:47 CET
+
+fe3bcb5f integrates the complete census-funded parked/Traffic logical picture,
+including far-buffer growth, same-owner completion, accepted-picture reupload and
+Queue retirement. Physical/near1024 and Source candidate work16384 remain unchanged.
+Common Native/Render production/test graph PASS5m53; real2048-Parked near/far/overflow,
+Traffic wrapper/1MiB ownership, shared ViewOrigin and both precipitation cases PASS
+(five actual cases). Frozen cfa61288 is immutable. Actual cold receipt
+1796510358354-30992 progresses beyond prior near-input/landmark faults, then fails
+at complete Source under-car picture capacity after469 rendered frames. Command
+timeout is the observer consequence; the native log identifies the primary error.
+Vehicles owns the related Source view/cutaway eligibility and census-paid logical
+light/shade/spray input correction as one batch. Source cosmetic output limits stay
+intact; first fixed step and whole parking lifecycle are still unaccepted.
+
+Browser default mist sheets/shared Source viewpoint are integrated5b24328d. Strict
+release Wasm passes; the paid renderer Box aa9f52e7 gets actual startup beyond the
+KTX2 stack overflow.640c4e20 fixes signals to the selected map, and db73f6d6 checks
+wrapper storage independently from its separately funded Graph allocations.
+Matching production package240be480 then fails genuine complete GPU admission in
+1796509910926-20352:144199568 additional bytes with421774230 already held under
+536870912. World prioritizes exact acknowledged cold/recurring actor Queue lifetime
+before resuming full Police; no budget or actor cuts. Prior failed browser receipts
+remain failed. Required beta-volume mist is the presentation owner's next slice.
+
+Windows vendored-Naga notices6bdc60c1 are integratedf5178589. Reuse unchanged lane
+collector9/9 and portable fixtures33/0 (eight unrelated optional skips); actual
+metadata inventory has297 registry crates and one authenticated vendor.22 missing
+installed notice texts, source-archive/exact-linked review and platform release
+remain explicit gaps. This does not certify legal or full release completion.
+
+Claude Opus high actually started native controller vibration at22:36:02UTC,
+process2072, codex/rust-native-controller-haptics-r104 in the existing isolated
+rust-ui-accessibility-native tree. It owns actual gilrs adapter, preferences,
+events/cancellation/settings and a concrete wiring patch; no lane Cargo/GPU or
+physical-device claim. Only a synthetic Xbox bus is presently enumerated. Existing
+accepted lifecycles are reused. Every remaining Stage4–10/browser feature remains.
+
 ## Combined playable candidate, 5 December at 23:16 CET
 
 Root295eaa67 connects complete browser startup stock, actual environment areas,

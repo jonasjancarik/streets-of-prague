@@ -1,5 +1,30 @@
 # Rust parallel implementation
 
+## Current critical path and owners, 5 December at 23:47 CET
+
+1. Vehicles: complete Source viewRadius()+12/cutaway eligibility before under-car
+   queries, census-paid logical light/shade/ordinal/spray inputs and unchanged
+   Source output pools. Audit the related downstream consumers together. Actual
+   Nativecfa gets past prior faults then fails this input bound; first tick remains
+   open. Complete logical near/far capacity and notices are already integrated.
+2. World: exact browser actor GPU lifecycle is the immediate blocker. Actual
+   package240be480 refuses full actor/material GPU credit. Keep all residents;
+   pay immutable uploads only during their genuinely acknowledged stages, with
+   exact recurring-packet/in-flight ownership. Then resume full five-star Police,
+   sole Wanted authority and genuine navigation/support providers in both hosts.
+3. Presentation: required beta mist volume via existing169-bank shared kit and
+   authenticated terrain/water projections through the same SourceJob. Default
+   sheets are integrated. Coordinate scheduler boundaries with World; no separate
+   Scene, guessed support or cut banks.
+4. Claude Opus high: native controller vibration, actual process2072 started
+   22:36:02UTC, codex/rust-native-controller-haptics-r104 in existing
+   rust-ui-accessibility-native. Own adapter/settings/persistence/events/lifecycle
+   plus complete proposed Main wiring; no Cargo, GPU or physical-device claim.
+5. Integration: Nativecfa common graph and five affected cases PASS, actual cold
+   failure preserved. Review/merge complete compatible returns and build once;
+   reuse unchanged accepted lifecycles and notice fixtures. Physical-only Rapier,
+   native TPV/wgpu, all remaining features and required browser/platform scope stay.
+
 ## Current critical path and owners, 5 December at 23:16 CET
 
 1. Vehicles (`sedan_recovery`, codex/rust-parking-picture-union): finish whole
