@@ -68,6 +68,25 @@ impl App {
             }
         }
     }
+    /// Reproject the last accepted world-space particle ring while Source
+    /// Population owns an unpublished roster. Camera/extent/GPU recovery are
+    /// presentation changes: no emitter lookup, retain/update, RNG, time or
+    /// sequence advancement is allowed at this boundary.
+    pub(super) fn refresh_held_spray_picture(&self) -> Result<()> {
+        let (Some(stream),Some(gpu),Some(camera))=(&self.streaming,&self.gpu,self.camera)else{return Ok(());};
+        let Some(state)=stream.spray.as_ref().filter(|s|s.epoch==self.scene_epoch&&s.map.ptr_eq(&Arc::downgrade(stream.index())))else{
+            // A semantic scene replacement has no accepted ring in this
+            // namespace. Its old rows cannot acquire the new map/epoch.
+            gpu.renderer.clear_spray();return Ok(());
+        };
+        if gpu.renderer.spray_status().is_none(){return Ok(());}
+        let sky=self.sky_state.as_ref().context("held spray actual same-frame sky")?;
+        let (frame,witness)=sop_render::spray::Frame::new(camera,[gpu.config.width,gpu.config.height],state.ring.time,sky)?;
+        let conditions=self.progress.weather.conditions();
+        gpu.renderer.stage_spray(stream.index(),self.scene_epoch,&state.ring.drops,state.ring.sequence,
+            conditions.wet*(0.5+0.5*conditions.rain)>0.05||state.ring.time-state.ring.last<spray::LIFE,
+            frame,witness)
+    }
     pub(super) fn refresh_spray_picture(&mut self) -> Result<()> {
         if !self.options.stream
             || !self.options.source_atmosphere

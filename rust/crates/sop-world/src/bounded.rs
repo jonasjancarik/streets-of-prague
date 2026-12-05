@@ -56,6 +56,7 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub ground_spacing:Option<crate::ground_quality::Spacing>,
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
     pub markings_requested:bool,
     pub landmarks:crate::landmarks::Outcome,
@@ -68,6 +69,8 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub render_spacing:Option<crate::ground_quality::Spacing>,
+    pub sheds:crate::sheds::Stats,
     pub utility:crate::utility_covers::Stats,
     pub sports:crate::sports_ground::Stats,
     pub road_markings:crate::road_markings::Stats,
@@ -390,6 +393,8 @@ impl World {
         let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let mut world = Self {
+            render_spacing:surfaces.ground_spacing.map(crate::ground_quality::Spacing::validate).transpose()?,
+            sheds:Default::default(),
             utility:Default::default(),
             sports:Default::default(),
             road_markings:Default::default(),
@@ -500,7 +505,24 @@ impl World {
         };
         let mut captured_ground =
             if let Some(k) = source_kerbs.as_ref() {
-                Some(if let Some(c)=capture.as_deref_mut(){world.capture_ground(c,k,&stair_coverage,&mut cut_index)?}else{world.source_ground(None,k,&stair_coverage,&mut cut_index,source_cancel)?})
+                if let Some(spacing)=world.render_spacing {
+                    // The fixed default physical stream completes first. No
+                    // default picture Vec is constructed or retained here.
+                    let physical_work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None)?.work}else{0};
+                    // The separate shared render kernel has its own exact step
+                    // index. Drop the physical index before funding that child.
+                    cut_index=None;
+                    let budget=pavement_budget.as_ref().context("render spacing actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("render spacing worker: {e:?}"))?;
+                    let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
+                    let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
+                    let held=physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),bores:0,limit:budget.phase_limit}.held()?;
+                    let remaining=budget.phase_limit.checked_sub(held).context("render spacing actual remaining worker")?.min(crate::ground_subdivision::Limits::default().bytes);
+                    let mut ground=world.source_ground_mode(None,k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::Quality{spacing,bytes:remaining})?;
+                    let render_work=ground.work;
+                    ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
+                    ensure!(ground.work<=crate::stair_ground::SOURCE_GROUND_WORK,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,crate::stair_ground::SOURCE_GROUND_WORK,ground.mask_work,ground.refine_work);
+                    Some(ground)
+                }else{Some(if let Some(c)=capture.as_deref_mut(){world.capture_ground(c,k,&stair_coverage,&mut cut_index)?}else{world.source_ground(None,k,&stair_coverage,&mut cut_index,source_cancel)?})}
             } else {
                 None
             };
@@ -611,6 +633,11 @@ impl World {
                     }
                 }
             }
+        }
+        if !perimeter&&pavement_budget.is_some()&&world.tiles.iter().any(|t|!t.metadata.sheds.is_empty()){
+            let scope=stage_scope!([render_parts.as_ref().map_or(0,|p|p.retained_bytes()),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed mask actual worker credit")?;
+            let geo=crate::raster::Geo{size:[bounds[2]-bounds[0],bounds[3]-bounds[1]],origin:[-bounds[0],-bounds[1]]};
+            for tile in &world.tiles{let fold=width.checked_mul(height).context("shed mask fold work")? as u64;let work=20_000_000u64.checked_sub(world.sheds.work).and_then(|n|n.checked_sub(fold)).context("shed whole mask work before paint")?;let(mask,peak)=crate::tile_grid::shed_mask(&tile.metadata.sheds,geo,available,work)?;ensure!(mask.width==width&&mask.height==height,"shed actual base-grid orientation");world.sheds.mask_phase=world.sheds.mask_phase.max(held.checked_add(peak).context("shed mask phase")?);world.sheds.work+=mask.work+fold;for row in 0..height{ensure!(!source_cancel.is_some_and(|f|f()),"shed mask cancelled");for col in 0..width{let red=mask.red[(height-1-row)*width+col];if red!=0{world.cells[row*width+col]=world.cells[row*width+col].max(red);world.sheds.mask_cells+=1;}}}}
         }
         if let Some(passages)=&world.passages.prepared{passages.open_raster(&mut world.cells,world.width,world.height,world.bounds)?;}
         if !world.landmarks.replacements.is_empty(){
@@ -735,6 +762,11 @@ impl World {
                 c.complete(crate::physics_source::Kind::Barrier)?;
             }
         }
+        if !perimeter&&pavement_budget.is_some(){
+            let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed actual remaining worker")?;
+            let (sheds,mut stats)=crate::sheds::prepare(&world,available,capture.as_deref_mut(),&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("shed full phase")?;world.structure_triangles+=stats.triangles;stats.mask_cells=world.sheds.mask_cells;stats.mask_phase=world.sheds.mask_phase;stats.work+=world.sheds.work;world.sheds=stats;
+            if !sheds.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(sheds,captured_bores.as_ref(),scope)?;}else if let Some(props)=buildings.as_mut(){physics::append(props,sheds,captured)?;}else{physics::append(&mut world.mesh,sheds,captured)?;}}
+        }else if let Some(c)=capture.as_deref_mut(){ensure!(world.tiles.iter().all(|t|t.metadata.sheds.is_empty()),"perimeter cannot certify source sheds");c.absent(crate::physics_source::Kind::Shed)?;}
         // Source road/pavement polygons retain their holes, then intersect the terrain grid.
         let mut surfaces = Vec::new();
         for tile in &world.tiles {
@@ -1301,7 +1333,8 @@ impl World {
     pub(crate) fn relief_label(&self, x: f64, y: f64) -> Option<u8> {
         self.tin.as_ref().and_then(|t| t.label_at(x, y))
     }
-    pub(crate) fn relief_has_tin(&self) -> bool {
+    /// Whether this prepared world's render relief uses genuine survey TIN data.
+    pub fn relief_has_tin(&self) -> bool {
         self.tin.is_some()
     }
     fn raw_ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {

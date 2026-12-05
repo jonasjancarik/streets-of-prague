@@ -8,6 +8,8 @@ use std::sync::{
 const RATE: f64 = 44_100.0;
 const TABLE: usize = 16_384;
 const MAX_ENGINES: usize = 16;
+// Explicit so the browser host can compile this same file through #[path].
+#[path = "foreground/specs.rs"]
 mod specs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +87,36 @@ pub struct Frame {
     pub throttle: f64,
     pub surface: Option<Surface>,
     pub wet: Option<f64>,
+}
+impl Frame {
+    /// Source Sound.update inputs from the shared Game, once per render update
+    /// (native and browser hosts). `key` is the actual car lifetime; `dt` is
+    /// the render dt before ride scale. Surface and wetness stay unknown here:
+    /// a real source surface query is required, and source fallback asphalt
+    /// is not evidence that the selected-level road input is ready.
+    pub fn from_game(game: &sop_core::play::Game, throttle: f64, key: u64, dt: f64) -> Self {
+        let c = &game.car;
+        Self {
+            source_dt: dt.clamp(0., 0.05),
+            actor: (game.driving && c.burnt != Some(true)).then(|| CarInput {
+                key,
+                kind: engine_kind(
+                    c.logical_key(),
+                    c.four_wheel()
+                        .and_then(|s| s.variant.as_ref())
+                        .map(|v| v.id.as_str()),
+                ),
+                vmax: c.vmax(),
+                forward_speed: c.forward(),
+                speed: c.speed(),
+                lateral_slip: (c.vx * c.h.sin() - c.vy * c.h.cos()).abs(),
+                two_wheels: c.two_wheel().is_some(),
+            }),
+            throttle,
+            surface: None,
+            wet: None,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -848,6 +880,11 @@ impl Foreground {
         Submission::Queued {
             tyres_ready: frame.actor.is_none() || frame.surface.is_some(),
         }
+    }
+    /// Current drivetrain readback (gear, shift, blip, load, rpm); diagnostic
+    /// reads never advance it.
+    pub fn drive(&self) -> Drive {
+        self.model.drive
     }
     pub fn stats(&self) -> Stats {
         Stats {

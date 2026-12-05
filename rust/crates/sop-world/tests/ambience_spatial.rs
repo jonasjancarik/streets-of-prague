@@ -117,6 +117,28 @@ fn actual_source_raw_road_geometry_weights_boundaries_and_duplicates() {
     }
 }
 #[test]
+fn street_receipt_road_noise_equals_the_graph_query() {
+    for c in fixture()["roads"].as_array().unwrap() {
+        let raw: Vec<RawStreetEdge> = serde_json::from_value(c["raw"].clone()).unwrap();
+        let [x, y] = point(&c["position"]);
+        // The same receipt named twice: the second copy resolves to the first.
+        let tiles = [Some(raw.as_slice()), Some(raw.as_slice())];
+        close(
+            spatial::road_noise_streets(&tiles, x, y).unwrap(),
+            number(&c["output"]),
+        );
+        assert_eq!(
+            spatial::road_noise_streets(&[Some(raw.as_slice()), None], x, y),
+            Err(Error::MissingGraph)
+        );
+        assert_eq!(
+            spatial::road_noise_streets(&tiles, f64::NAN, y),
+            Err(Error::InvalidPoint)
+        );
+    }
+    assert_eq!(spatial::road_noise_streets(&[], 0.0, 0.0), Ok(0.0));
+}
+#[test]
 fn bounded_readiness_and_source_refresh_cadence() {
     let f = fixture();
     let mut cadence = spatial::RefreshCadence::new();

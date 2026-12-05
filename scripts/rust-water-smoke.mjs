@@ -112,7 +112,7 @@ const trace=[],captures=[],runs=[],surfaceChecks=[],paths=[];
   await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);
   await ui.item('settings',0); // opens Shadows, whose parent is Graphics
   await ui.shortcut('settings','Escape');
-  await ui.shortcut('settings','ArrowRight'); // actual published footer, focus stays Quality
+  await ui.surfaces(); // published Quality row, then the ordinary Right action
   let state=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   assert(state.settings.graphics.material_controls.ready,'current material owner unavailable');
   assert.equal(state.settings.graphics.material_controls.global_look_edit_ready,false);
@@ -125,7 +125,7 @@ const trace=[],captures=[],runs=[],surfaceChecks=[],paths=[];
   assert.equal(state.generation,before.generation);assert.equal(state.settings.graphics.whole_preset_ready,false);
   assert.deepEqual({clock:state.progress.clock,elapsed:state.game.elapsed,walker:state.game.walker,car:state.game.car},held,'surface controls advanced the held scene');
   materialSettings.steps.push({restore,controls:state.settings.graphics.material_controls,generation:state.generation});
-  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return call({op:'pause',value:true});
  }
  // The same ordinary pause/settings page, same actual Source scene and device.

@@ -1,9 +1,78 @@
 // Actual ordinary shared-Core route, not a second movement implementation.
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
+import {readFileSync} from 'node:fs';
 import {pursuit} from './rust-driving-controls.mjs';
+// Minimap + Source CPU ledger on every observed frame of the actual route:
+// storage within its paid loans, the ledger closed by named owners, the
+// accepted map shown, and each resource deferral attributed to a job loan.
+function lifecycle(){
+ const life={observed:0,deferred_with_job:0,deferred_without_job:0,max_deferrals:0,max_picture:0,min_headroom:Infinity,max_gpu:0,audio:false};
+ life.audit=state=>{
+  const l=state.cpu_ledger,m=state.minimap?.picture;life.observed++;
+  if(l){assert.equal(l.unattributed_cpu,0,'Source CPU ledger not closed by named owners: '+JSON.stringify({owners:l.owners,temporary:l.temporary_cpu}));assert(l.used<=l.limit);life.min_headroom=Math.min(life.min_headroom,l.headroom);}
+  // Foreground audio stays available and billed by its own loans.
+  const a=state.audio;
+  if(l&&a){assert.equal(l.owners.foreground_audio,a.synth?.cpu_charge??0,'ledger foreground audio loan');assert.equal(l.owners.tyre_query,a.tyre?.cpu_charge??0,'ledger tyre query loan');assert.equal(l.owners.ambience_density,a.ledger?.density??0,'ledger ambience density loan');if(a.ledger)assert.equal(l.owners.foreground_audio+l.owners.tyre_query+l.owners.ambience_density,a.ledger.total,'all audio loans counted once');}
+  if(a?.synth){assert(!a.synth_error,'foreground audio failed on the route: '+a.synth_error);life.audio=true;}
+  // GPU: pages + every same-cache loan within the cap; the bus caption arrays
+  // owe no Queue copy only while no caption slot was ever filled.
+  const s=state.streaming;
+  if(s){assert(s.counts.gpu_bytes+s.standing_gpu_bytes<=s.gpu_limit,'Source GPU above its cap: '+refusal(state));life.max_gpu=Math.max(life.max_gpu,s.counts.gpu_bytes+s.standing_gpu_bytes);
+   if(s.actor_queue_free_gpu>0)assert.equal(state.source_materials?.bus?.resident_caption_sets??0,0,'bus caption written without its Queue copy');}
+  if(!m)return;
+  assert(m.picture_charge>=m.picture_cpu_bytes&&m.cpu_charge>=m.header_cpu_bytes,'minimap storage above its paid loans: '+JSON.stringify(m));
+  assert(m.picture_cpu_bytes<=m.picture_bound,'minimap picture above its bound');
+  if(l){assert.equal(l.owners.minimap_picture,m.picture_charge,'ledger minimap picture loan');assert.equal(l.owners.minimap_header,m.cpu_charge,'ledger minimap header loan');}
+  assert(!m.error&&!m.draw_error,'minimap failure: '+(m.error||m.draw_error));
+  if(m.state.ready&&state.minimap.enabled&&state.minimap.capable)assert(m.placement,'accepted minimap hidden');
+  if(m.state.last==='deferred'){if(state.streaming.source_job_pending)life.deferred_with_job++;else life.deferred_without_job++;}
+  life.max_deferrals=Math.max(life.max_deferrals,m.state.deferrals);life.max_picture=Math.max(life.max_picture,m.picture_cpu_bytes);
+ };
+ return life;
+}
+const refusal=s=>JSON.stringify({car:[s.game.car.x,s.game.car.y],physics_wait:s.streaming.physics?.wait,cold_wait:s.streaming.physics_cold_wait,gpu_wait:s.streaming.gpu_wait,page_upload:s.streaming.page_upload,cpu_headroom:s.cpu_ledger?.headroom,job:s.cpu_ledger?.job_active,job_preemptions:s.streaming.job_preemptions,upload_preemptions:s.streaming.upload_preemptions,residents:s.cpu_ledger?.residents,owners:s.cpu_ledger?.owners,standing_gpu:s.streaming.standing_gpu_bytes,page_queue_held:s.streaming.page_queue_held_bytes});
+// Source tile of a point (the served index.json origin/tile, as Coverage::at);
+// read when the route runs, from the checkout serving /data/ujezd_now.
+let index;
+const tileOf=([x,y])=>{index??=JSON.parse(readFileSync(new URL('../public/data/ujezd_now/index.json',import.meta.url),'utf8'));return [Math.floor((x+index.origin[0])/index.tile),Math.floor((y+index.origin[1])/index.tile)].join('_');};
+const playable=(s,tile)=>s.streaming.resident_tickets.some(r=>r.ticket.tile.join('_')===tile&&['coarse','fine'].includes(r.readiness));
+// 2_2 -> 2_3 on the ACTUAL Source drive network (legal directions, lanes
+// >= 3.5 m): Vitezna west, Ujezd north (one-way carriageways), Hellichova
+// east into 2_3. Derived by .codex-attachments/bus-route-drive.cjs from
+// public/data/ujezd_now tiles/*.json `drive`; crosses 2_2->1_2->1_3->2_3.
+const NORTH_WEST=[[-3.2,-29.3],[-17.2,-30.8],[-62.5,-33.1],[-153.5,-36.3],[-165.9,-36.8],[-178.3,-37.2],[-179.1,-23.2],[-179.6,27.2],[-180.1,51.5],[-180.9,76.2],[-181.8,106.3],[-182.4,142.2],[-182.3,185.4],[-182.4,208.9],[-183.6,230.1],[-186.6,268],[-188.8,302.1],[-189.8,313.5],[-182.8,316.3],[-176.1,316.1],[-104.8,314.3],[-91.2,312.8]];
+// A Bus held by a named Source wait (job/cook, GPU page, colliders/ground)
+// is waiting, not stuck: allowed for a bounded time, then reported.
+// (The body's hold is physics.wait; cold/GPU waits name its cause.)
+const waiting=s=>!!(s.streaming.physics?.wait||s.streaming.physics_cold_wait||s.streaming.gpu_wait?.required);
+async function driveLeg(page,state,life,points){
+ const geometry=state.game.car,wheelbase=geometry.axles?geometry.axles.front-geometry.axles.rear:6,radius=geometry.physical_spec?.radius??11;
+ const start=[state.game.car.x,state.game.car.y],first=state.fixed_steps,until=Date.now()+240000;
+ const tiles=[tileOf(start)],waits={calls:0,longest:0},stuck={calls:0};let segment=0,calls=0,run=0,last=start;
+ while(segment<points.length){
+  const bounded=Date.now()<until&&calls++<1200&&state.fixed_steps-first<24000;
+  assert(bounded,'bounded Source Bus route 2_2 -> 2_3 exhausted at segment '+segment+'/'+points.length+': '+refusal(state));
+  const ctl=pursuit(state,segment,start,points,{wheelbase,radius,cruise:5,turnSpeed:1.5,arrival:4,earlyCornerBrake:true});
+  if(ctl.reached){segment++;continue;}
+  state=await page.evaluate(input=>__rust.step(10,input),ctl.input);
+  assert.equal(state.streaming.counts.failed,0,'Source page failed on the 2_3 route: '+refusal(state));
+  life.audit(state);
+  const here=[state.game.car.x,state.game.car.y],tile=tileOf(here);
+  if(tile!==tiles.at(-1)){assert(playable(state,tile),'Bus entered '+tile+' before its page was playable: '+refusal(state));tiles.push(tile);}
+  const moved=Math.hypot(here[0]-last[0],here[1]-last[1]);last=here;
+  if(moved<.05){if(waiting(state)){waits.calls++;run++;waits.longest=Math.max(waits.longest,run);stuck.calls=0;}else{stuck.calls++;run=0;}}else{run=0;stuck.calls=0;}
+  // A held body with no named wait for ~10 s of game time is a driving fault.
+  assert(stuck.calls<60,'Bus stopped without a Source wait (driving/collision) at '+JSON.stringify(here)+' segment '+segment+': '+refusal(state));
+  // A named wait longer than ~40 s of game time is reported as the refusal.
+  assert(run<240,'Bus held by a Source wait for too long: '+refusal(state));
+  await page.waitForTimeout(1);
+ }
+ return {state,tiles,waits,fixed_steps:state.fixed_steps-first};
+}
 export async function observeSourceWorld(page,out,record){
  const first=await page.evaluate(()=>__rust.status());
+ const life=lifecycle();life.audit(first);
  assert.equal(first.streaming?.profile,'source_ground_streaming');
  assert(first.game.driving,'Source boundary route starts after genuine E boarding');
  const until=Date.now()+90000;
@@ -12,11 +81,12 @@ export async function observeSourceWorld(page,out,record){
  while(state.game.car.y<=-45){
   const bounded=Date.now()<until&&calls++<240&&state.fixed_steps-first.fixed_steps<2400;
   if(!bounded)record('source-north-route-bound',state);
-  assert(bounded,'bounded ordinary Source north route did not cross the real tile boundary');
+  assert(bounded,'bounded ordinary Source north route did not cross the real tile boundary: '+refusal(state));
   const driven=pursuit(state,0,start,points,{cruise:5,turnSpeed:3});
   assert(!driven.reached,'north target completed before the real boundary');
   state=await page.evaluate(input=>__rust.step(30,input),driven.input);
   assert.equal(state.streaming.counts.failed,0,JSON.stringify(state.streaming));
+  life.audit(state);
   await page.waitForTimeout(1); // Actual fetch/build completions can publish.
  }
  record('source-2_1-to-2_2-ordinary-drive',state);
@@ -34,10 +104,36 @@ export async function observeSourceWorld(page,out,record){
   assert(state.source_materials.ready,'Source HDR target not current');
   assert(state.source_materials.draws.world_draws>0,'actual Source world not drawn through HDR');
   if(state.source_materials.actor_contract==='detailed'){assert(state.source_materials.detailed_gpu_ready&&state.source_materials.detailed.pose_ready,'actual detailed Source actor bank not ready');assert(state.source_materials.detailed.registration>=100000&&state.source_materials.detailed.registration<=999999,'formed Source registration lost');}
-  assert(state.streaming.material_gpu_charge>0&&state.streaming.material_cpu_bytes>0,'Source material owner missing its prepaid invoice');
+  assert(state.streaming.material_gpu_charge>0,'Source material owner missing its prepaid GPU invoice');
+  // Decoded pixels live only until the acknowledged preparation (slice 10).
+  assert.equal(state.streaming.material_pixels,'released_after_gpu_ack','Source material pixels retained beside the GPU textures');
+  assert.equal(state.streaming.material_cpu_bytes,0);assert(state.streaming.material_decodes>=1);
+  if(state.cpu_ledger)assert.equal(state.cpu_ledger.owners.materials,0,'ledger still bills released material pixels');
  }
  assert(state.game.distance_driven>first.game.distance_driven+90);
- assert(state.streaming.resident_tickets.some(r=>r.ticket.tile[0]===2&&r.ticket.tile[1]===2&&['coarse','fine'].includes(r.readiness)),'actual destination page never became playable');
+ assert(state.streaming.resident_tickets.some(r=>r.ticket.tile[0]===2&&r.ticket.tile[1]===2&&['coarse','fine'].includes(r.readiness)),'actual destination page never became playable: '+refusal(state));
+ // The minimap after the crossing: an accepted picture that includes the
+ // crossed tile's streets, built after the 2_2 job returned its loan (Source
+ // 2 s cadence; optional prefetch yields one look to a deferred rebuild).
+ let settled=state;
+ // Not pending = the accepted picture's learnt set is the current resident set (incl. 2_2).
+ const done=s=>!s.minimap?.picture||!s.minimap.enabled||!s.minimap.capable||s.minimap.picture.state.ready&&!s.minimap.picture.state.pending&&s.minimap.picture.state.known_tiles>=1;
+ for(let i=0;i<40&&!done(settled);i++){settled=await page.evaluate(()=>__rust.step(15,{brake:true}));life.audit(settled);await page.waitForTimeout(1);}
+ record('source-2_2-minimap-settled',settled);
+ assert(done(settled),'minimap never accepted a picture with the crossed tile: '+JSON.stringify(settled.minimap?.picture?.state)+' '+refusal(settled));
+ state=settled;
+ // Continue the SAME body on real streets into 2_3 (via 1_2/1_3): every
+ // entered tile playable first, waits named, the minimap settling again.
+ const leg=await driveLeg(page,state,life,NORTH_WEST);state=leg.state;
+ record('source-2_2-to-2_3-bus-route',state);
+ assert.equal(tileOf([state.game.car.x,state.game.car.y]),'2_3','route did not end in 2_3');
+ assert(['1_2','1_3','2_3'].every(t=>leg.tiles.includes(t)),'route skipped a streamed boundary: '+leg.tiles.join(' -> '));
+ if(first.streaming.physics?.requested){const a=first.streaming.physics,b=state.streaming.physics,owned=a.owned;assert.equal(b.epoch,a.epoch,'2_3 route replaced the CPU Scene');assert.deepEqual(owned?b.r2.owned_four_wheel.body_handle:b.r2.body_handle,owned?a.r2.owned_four_wheel.body_handle:a.r2.body_handle,'2_3 route replaced the actual body');}
+ for(let i=0;i<40&&!done(state);i++){state=await page.evaluate(()=>__rust.step(15,{brake:true}));life.audit(state);await page.waitForTimeout(1);}
+ record('source-2_3-minimap-settled',state);
+ assert(done(state),'minimap never accepted a picture in 2_3: '+JSON.stringify(state.minimap?.picture?.state)+' '+refusal(state));
+ await page.evaluate(()=>__rust.view('third'));await page.evaluate(()=>__rust.step(1));
+ await page.screenshot({path:join(out,'source-2_3-hellichova-third.png')});
  // Full Source adapters keep authoritative pose/clock fields through an actual
  // asynchronous indexed-support preparation. No new save schema is introduced.
  const raw=await page.evaluate(()=>__rust.exportSource(1700000000008));
@@ -50,5 +146,6 @@ export async function observeSourceWorld(page,out,record){
  for(const field of ['at','area','v','clock','money','health','heat','car','jobs','rep','weather','street'])assert.deepEqual(after[field],before[field],'Source streamed save changed '+field);
  await page.evaluate(()=>__rust.view('third'));await page.evaluate(()=>__rust.step(1));
  await page.screenshot({path:join(out,'source-north-boundary-third.png')});
- return {source_ground_route:true,ordinary_boundary:'2_1 -> 2_2',fixed_steps:state.fixed_steps-first.fixed_steps,retained:state.streaming,full_native_parity:false,device_appearance_review_required:true};
+ const {audit,...minimap_lifecycle}=life;
+ return {source_ground_route:true,ordinary_boundary:'2_1 -> 2_2',bus_route_2_3:{tiles:leg.tiles,waits:leg.waits,fixed_steps:leg.fixed_steps,job_preemptions:state.streaming.job_preemptions,upload_preemptions:state.streaming.upload_preemptions,page_queue_window:state.streaming.page_queue_window},fixed_steps:state.fixed_steps-first.fixed_steps,retained:state.streaming,cpu_ledger:state.cpu_ledger,minimap_lifecycle,minimap:state.minimap?.picture?.state,full_native_parity:false,device_appearance_review_required:true};
 }

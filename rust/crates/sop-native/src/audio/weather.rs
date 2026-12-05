@@ -9,12 +9,39 @@ const RATE: f64 = CONTEXT_SAMPLE_RATE as f64;
 const RUN: u32 = 1;
 const ON: u32 = 2;
 const THUNDERS: usize = 16;
+/// Prepared table lengths (Prepared::new): the 3 s patter loop and the
+/// 0.25 Hz wind (200..500 Hz) and thunder (110..900 Hz) lowpass tables.
+const PATTER_FRAMES: usize = 132_300;
+const WIND_TABLE: usize = 1201;
+const THUNDER_TABLE: usize = 3161;
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub rain: f64,
     pub snow: f64,
     pub shelter: f64,
     pub strikes: Option<f64>,
+}
+impl Frame {
+    /// Source Sound.update's weather inputs (native update_audio_frame and
+    /// the browser host): the owned Weather conditions plus the qualified
+    /// passage/roof shelter. An unavailable shelter is not a dry/open frame.
+    pub fn from_conditions(
+        conditions: sop_core::weather::Conditions,
+        shelter: Option<f64>,
+    ) -> Result<Self, &'static str> {
+        let shelter = shelter.ok_or("source shelter inputs are unavailable")?;
+        // Source's counter is a JavaScript Number. Do not silently round a foreign
+        // integer snapshot before scheduling an audible strike transition.
+        if conditions.strikes > (1u64 << 53) - 1 {
+            return Err("source strike counter exceeds exact Number range");
+        }
+        Ok(Self {
+            rain: conditions.rain,
+            snow: conditions.snow,
+            shelter,
+            strikes: Some(conditions.strikes as f64),
+        })
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -221,6 +248,28 @@ impl Control {
         Submit::Queued {
             thunder: slot.is_some(),
         }
+    }
+    /// Upper bound of what one WeatherSound retains apart from the caller's
+    /// shared noise: both Arc allocations (command slots/counters and the
+    /// prepared patter loop with its filter tables), from the actual types and
+    /// the constructor's table lengths. Hosts prepay this before `new`.
+    pub fn retained_bytes_bound() -> usize {
+        let arc = 2 * std::mem::size_of::<usize>();
+        arc + std::mem::size_of::<Shared>()
+            + arc
+            + std::mem::size_of::<Prepared>()
+            + PATTER_FRAMES * std::mem::size_of::<f32>()
+            + (WIND_TABLE + THUNDER_TABLE) * std::mem::size_of::<Coeff>()
+    }
+    /// What this WeatherSound actually retains (same parts as the bound).
+    pub fn retained_bytes(&self) -> usize {
+        let arc = 2 * std::mem::size_of::<usize>();
+        let p = &self._prepared;
+        arc + std::mem::size_of::<Shared>()
+            + arc
+            + std::mem::size_of::<Prepared>()
+            + p.patter.capacity() * std::mem::size_of::<f32>()
+            + (p.wind.capacity() + p.thunder.capacity()) * std::mem::size_of::<Coeff>()
     }
     pub fn stats(&self) -> Stats {
         Stats {

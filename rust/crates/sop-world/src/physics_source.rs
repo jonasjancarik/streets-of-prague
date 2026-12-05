@@ -5,7 +5,7 @@ use std::{mem::size_of, sync::Arc};
 #[cfg(test)]
 mod build_tests;
 pub mod kerbs;
-mod vertex_index;
+pub(crate) mod vertex_index;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,9 +23,10 @@ pub enum Kind {
     TunnelFloor,
     TunnelWall,
     TunnelRoof,
+    Shed,
 }
 impl Kind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Terrain,
         Self::Road,
         Self::Kerb,
@@ -38,6 +39,7 @@ impl Kind {
         Self::TunnelFloor,
         Self::TunnelWall,
         Self::TunnelRoof,
+        Self::Shed,
     ];
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -58,6 +60,7 @@ pub enum Provenance {
     TunnelFloor,
     TunnelWall,
     TunnelRoof,
+    Shed,
 }
 impl Provenance {
     fn kind(self) -> Kind {
@@ -74,6 +77,7 @@ impl Provenance {
             Self::TunnelFloor => Kind::TunnelFloor,
             Self::TunnelWall => Kind::TunnelWall,
             Self::TunnelRoof => Kind::TunnelRoof,
+            Self::Shed => Kind::Shed,
         }
     }
 }
@@ -194,7 +198,7 @@ pub struct Prepared {
     source_digest: [u8; 32],
     bounds: [f64; 4],
     layers: Vec<Layer>,
-    coverage: [Coverage; 12],
+    coverage: [Coverage; Kind::ALL.len()],
     stats: Stats,
 }
 impl Prepared {
@@ -210,6 +214,15 @@ impl Prepared {
     pub fn source_digest(&self) -> [u8; 32] {
         self.source_digest
     }
+    /// A render-quality request may replace its prepared World, never its
+    /// authoritative Source recipe. Compare exact ordered f64 bits/indices,
+    /// including signed zeros and all physical families, without another copy.
+    pub fn same_geometry(&self,other:&Self)->bool {
+        let bits=|a:&[f64],b:&[f64]|a.len()==b.len()&&a.iter().zip(b).all(|(a,b)|a.to_bits()==b.to_bits());
+        Arc::ptr_eq(&self.index,&other.index)&&self.tile==other.tile&&self.source_digest==other.source_digest&&bits(&self.bounds,&other.bounds)&&self.coverage==other.coverage&&self.layers.len()==other.layers.len()
+            &&self.layers.iter().zip(&other.layers).all(|(a,b)|a.kind==b.kind&&a.provenance==b.provenance&&a.level==b.level&&a.role==b.role&&a.degenerate==b.degenerate&&a.bounds.iter().zip(&b.bounds).all(|(a,b)|bits(a,b))&&bits(&a.origin,&b.origin)&&a.positions.len()==b.positions.len()&&a.positions.iter().zip(&b.positions).all(|(a,b)|bits(a,b))&&a.triangles==b.triangles)
+    }
+
     /// Covered map [min_east,min_north,max_east,max_north], not a claim that
     /// individual source faces are clipped to that box.
     pub fn bounds(&self) -> [f64; 4] {
@@ -253,7 +266,7 @@ pub struct Collector<'a> {
     source_digest: [u8; 32],
     bounds: [f64; 4],
     layers: Vec<Layer>,
-    coverage: [Coverage; 12],
+    coverage: [Coverage; Kind::ALL.len()],
     limits: Limits,
     vertices: usize,
     triangles: usize,
@@ -335,7 +348,7 @@ impl<'a> Collector<'a> {
             source_digest,
             bounds,
             layers: vector(limits.layers)?,
-            coverage: [Coverage::Missing; 12],
+            coverage: [Coverage::Missing; Kind::ALL.len()],
             limits,
             vertices: 0,
             triangles: 0,
@@ -773,6 +786,7 @@ impl<'a> Collector<'a> {
             (Kind::TunnelFloor, tunnel),
             (Kind::TunnelWall, tunnel),
             (Kind::TunnelRoof, tunnel),
+            (Kind::Shed,!meta.sheds.is_empty()),
         ] {
             if required && self.coverage[kind as usize] != Coverage::Complete {
                 return Err(Error::Missing(kind));

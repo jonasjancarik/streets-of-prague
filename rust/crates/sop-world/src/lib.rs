@@ -5,6 +5,7 @@ use std::{future::Future, io::Read};
 pub mod built_up;
 pub mod utility_covers;
 pub mod sports_ground;
+pub mod sheds;
 pub mod road_markings;
 pub mod ambience_spatial;
 pub mod asset_hash;
@@ -338,6 +339,8 @@ pub struct TileMetadata {
     #[serde(default)]
     pub sections:Vec<crate::parking_inputs::Section>,
     #[serde(default)]
+    pub sheds:Vec<Vec<f64>>,
+    #[serde(default)]
     pub crossings:Vec<Vec<[f64;2]>>,
     #[serde(skip)]
     pub source_solid_present:bool,
@@ -479,9 +482,10 @@ pub enum MaterialFamily {
     LanePaint,
     ParkingPaint,
     ArrowPaint,
+    GraniteTread,
 }
 const _:()=assert!(std::mem::size_of::<MaterialFamily>()==2);
-impl MaterialFamily{pub fn index(self)->usize{match self{Self::LanePaint=>25,Self::ParkingPaint=>26,Self::ArrowPaint=>27,Self::ZebraPaint=>22,Self::TactileStuds=>23,Self::TactileRibs=>24,Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
+impl MaterialFamily{pub fn index(self)->usize{match self{Self::GraniteTread=>28,Self::LanePaint=>25,Self::ParkingPaint=>26,Self::ArrowPaint=>27,Self::ZebraPaint=>22,Self::TactileStuds=>23,Self::TactileRibs=>24,Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
 
 #[derive(Debug)]
 pub struct MaterialRange {

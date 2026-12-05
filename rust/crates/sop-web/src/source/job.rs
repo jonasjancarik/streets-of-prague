@@ -13,6 +13,7 @@ pub(super) enum Work {
         world_bytes: usize,
     },
 }
+#[allow(clippy::large_enum_variant, reason="One bounded owned worker result; embedding its PreparedTile avoids another allocation and preserves owner-before-credit drop order")]
 pub(super) enum Finished {
     Build {
         tile: PreparedTile,

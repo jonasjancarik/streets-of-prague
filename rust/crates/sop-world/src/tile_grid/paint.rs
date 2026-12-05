@@ -6,7 +6,7 @@ use crate::{
     canvas_lines::{self, Cap, Draw, Limits, Paint},
     raster::Geo,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 #[derive(Deserialize)]
 pub struct Areas {
@@ -108,6 +108,14 @@ fn shed(s: &[f64]) -> Result<Polygon> {
             .map(|[u, v]| [x + u * c - v * a, y + u * a + v * c])
             .collect(),
     ])
+}
+/// The exact existing Source shed paint pass for a borrowed tile-local base grid.
+/// No flood, bridge/water override or synthetic ground is introduced.
+pub(crate) fn sheds(rows:&[Vec<f64>],geo:Geo,available:usize,work:u64)->Result<(canvas_lines::Image,usize)>{
+ ensure!(geo.valid()&&rows.len()<=4096,"shed source mask scope/count");let [w,h]=geo.dimensions();let cells=w.checked_mul(h).context("shed raster size")?;ensure!(cells<=1024*1024,"shed tile-local raster count");
+ let source=rows.len().checked_mul(80).and_then(|n|n.checked_add(512)).context("shed mask input bytes")?;let scratch=cells.checked_mul(2).and_then(|n|n.checked_add(64*1024)).context("shed mask Canvas bound")?;ensure!(source+scratch<=available,"shed source mask before allocation");
+ let mut polys=Vec::new();polys.try_reserve_exact(rows.len())?;ensure!(polys.capacity()==rows.len(),"shed exact mask owner");for row in rows{let corners=shed(row)?;polys.push(polygon(&corners,geo));}
+ let image=canvas_lines::render_opaque(w,h,&[Draw::Fill{polygons:&polys,paint:Paint::White}],Limits{scratch_bytes:scratch,work:work.min(Limits::default().work),..Limits::default()})?;Ok((image,source+scratch))
 }
 /// Fresh opaque raw-red Canvas result; threshold and flood are separate. No
 /// native tile or moving lease becomes ready merely by constructing these DTOs.

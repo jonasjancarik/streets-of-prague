@@ -15,17 +15,44 @@ use sop_core::{clock::PragueTime, play::Game};
 pub(super) struct Session {
     pub progress: Progress,
     pub baseline: Option<SaveData>,
+    /// Ambient Math.random draws taken by Weather's lightning (observer only).
+    pub lightning_draws: u64,
 }
 impl Session {
+    /// Startup keeps the shared Progress default, Source fixed Clear: this
+    /// host has no start screen or `?weather` link, and every existing
+    /// browser reference/observer starts from it. Settings > Game > Weather
+    /// (Changing or a kind) and a loaded save are the ways to change it.
     pub fn new(day: i32, seconds: f64, season: f64) -> Result<Self> {
         Ok(Self {
             progress: Progress::new(PragueTime { day, seconds }, season)?,
             baseline: None,
+            lightning_draws: 0,
         })
     }
-    pub fn advance(&mut self, dt: f64) {
+    /// One fixed simulation step, in native order: the clock (step prefix),
+    /// then the Weather tail on the same clock and step (Source
+    /// weather.update(dt * run, clock.t, dt)), then the wallet. This is the
+    /// only Weather producer; pause runs no step, so it holds the forecast,
+    /// transitions, flash and lightning stream. Lightning draws ambient
+    /// Math.random, never the gameplay stream or Weather's own forecast roll.
+    pub fn advance(&mut self, dt: f64) -> Result<()> {
         self.progress.clock.advance(dt);
+        let season = sop_core::season::Season::at(self.progress.season_day)
+            .context("weather actual season")?;
+        // Live following starts only from a Source start screen, which this
+        // host does not have, so no report wall clock is read otherwise.
+        let wall = if self.progress.weather.live { js_sys::Date::now() } else { 0. };
+        let draws = &mut self.lightning_draws;
+        self.progress
+            .weather
+            .update(dt, self.progress.clock.t, dt, wall, season, || {
+                *draws = draws.saturating_add(1);
+                js_sys::Math::random()
+            })
+            .context("Source weather step")?;
         self.progress.wallet.update(dt);
+        Ok(())
     }
     pub fn capture(&self, mvp: &Mvp, ground: &impl Ground, game: &Game, at: f64) -> Result<SaveData> {
         self.capture_with_owner(mvp,ground,game,at,None)
@@ -94,6 +121,9 @@ impl Session {
             } else {
                 live::capture_existing(base, &mvp.world.index, input)?
             };
+            // Weather is a live owner here (as native): patch only its two
+            // Source keys; imported sibling metadata stays lossless.
+            let data=data.patched(sop_app::weather_settings::save_patches(&p.weather)?)?;
             return Self::capture_damage(data,game,owner.is_some_and(|o|o.player.city_id().is_some()));
         }
         // Same explicit fresh-session fields as the native MVP. Imported opaque
@@ -153,17 +183,12 @@ impl Session {
             plan.vitals.heat == 0.,
             "saved police state requires the wider browser profile; original retained"
         );
-        ensure!(
-            data.field_value(&["weather", "kind"])?
-                .is_some_and(|v| v == "clear"),
-            "saved weather requires the wider browser profile; original retained"
-        );
-        ensure!(
-            data.field_value(&["weather", "fixed"])?
-                .and_then(|v| v.as_bool())
-                == Some(true),
-            "dynamic weather requires the wider browser profile; original retained"
-        );
+        // Every Source weather kind/mode is admitted: the browser now owns the
+        // Weather producer (Settings > Game > Weather) and its consumers.
+        // Falling-rain/snow particles remain an unshown picture, not a refusal.
+        let mut weather = self.progress.weather.clone();
+        sop_app::weather_settings::restore(&mut weather, &data, plan.clock_t)
+            .context("saved weather; original retained")?;
         let mut owned=false;
         if let Some(car) = &plan.car {
             // Use the canonical pure Native codec BEFORE descriptor admission:
@@ -176,7 +201,7 @@ impl Session {
                 let d=car.descriptor.as_ref().context("saved vehicle identity is not representable")?;
                 ensure!(d.type_key=="hatch"&&d.paint==mvp.car_paint&&d.model.is_none(),"saved vehicle is not prepared by this browser profile; original retained");
             }
-            for field in ["box"] {ensure!(data.field_raw(&["car",field])?.is_none(),"saved vehicle {field} requires the wider browser profile; original retained");}
+            ensure!(data.field_raw(&["car","box"])?.is_none(),"saved vehicle box requires the wider browser profile; original retained");
         }
         if plan.car.is_some(){persistence::damage::read(&data)?;}
         Ok((data, plan,owned))
@@ -201,13 +226,9 @@ impl Session {
             season,
         )?;
         progress.clock.t = plan.clock_t;
-        progress
-            .weather
-            .begin(sop_core::weather::Kind::Clear, plan.clock_t, false, 0.)?;
-        progress.weather.fixed = data
-            .field_value(&["weather", "fixed"])?
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        // Source main.ts load: weather.begin(fixed ? kind : automatic(kind),
+        // clock.t); weather.fixed = fixed. Shared with the admission above.
+        sop_app::weather_settings::restore(&mut progress.weather, &data, plan.clock_t)?;
         progress.wallet.balance = plan.vitals.money;
         progress.wallet.set_held(plan.held_ticket);
         progress.health.resume_value(plan.vitals.health);
@@ -243,7 +264,7 @@ impl Session {
             "saved vehicle support is not ready; original retained"
         );
         next.paused = game.paused;
-        Ok((Self{progress,baseline:Some(data)},next,owned))
+        Ok((Self{progress,baseline:Some(data),lightning_draws:self.lightning_draws},next,owned))
     }
 }
 use sop_core::play::Ground;

@@ -104,3 +104,12 @@ alpha/per-pixel cost are unqualified until Root's serialized run/review.
 Required follow-ons remain prepared ground_fine/ground_flat replacement,
 remaining global look and dry tread/sheen consumers, full quality/population,
 Auto and browser counterparts. This family does not unlock whole presets.
+
+
+## R71 actual litter station correction
+
+Failed ordinary receipt1796460914449-7808 is preserved. Its shrub endpoint had healthy complete grass, no error/hold/refusal, Source day339 (turn1) and a completed empty litter bank. The old audit labelled all nearby raw trees as broadleaf; the five nearby mapped offers are actually raw Source kind1 conifers. They do not prove litter readiness. The nearest bounded prepared rows at that endpoint are shrubs/conifers; the runtime must be permitted to produce zero leaves there.
+
+The same existing route now visits the real southern service footway1295555724>1295555726>0 beside actual2_0 deciduous offer[-48.3,-311.2]. Its authenticated nearest point is[-48.76794289083743,-307.1704054051474],4.06m from that offer. This raw offer alone still proves nothing about admitted litter: the existing World standing case now prepares the same2_1/2_0 pair, checks genuine grouped matrices/yearly and actual occupancy/water/finite-curvature floor, and requires positive accepted leaves at the station. Actual execution remains pending Root.
+
+The ordinary --street-detail route requires that actual prepared deciduous row, positive current litter, true draws at Eye/TPV and top exclusion, ordinary pointer off/on persistence and the single paused positive-litter GPU recovery there. It then uses ordinary walking back to the original grassy shrub endpoint, keeps real contact/flattened views and grass assertions, and accepts legitimate zero litter under conifers. The unchanged standalone shrub mode keeps its original flattened-tree recovery. No production vegetation/season/ground/RNG change is made; device/appearance and the positive-station claim remain pending Root's execution. No new corpus or lifecycle framework.

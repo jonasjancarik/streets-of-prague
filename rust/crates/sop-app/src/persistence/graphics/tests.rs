@@ -388,3 +388,23 @@ fn close_relief_uses_source_custom_key_and_preserves_every_other_member(){
 fn street_detail_uses_the_real_source_custom_key_without_other_quality_changes(){
  let mut saved=store(&[("graphics","high")]);let mut prefs=GraphicsPrefs::load(&saved);let old=prefs.effective().unwrap();let next=prefs.with_street_detail(false);assert!(saved.log.is_empty());let mut expected=old;expected.tier=Tier::Ultra;expected.street_detail=false;assert_eq!(next.effective().unwrap(),expected);assert_eq!(prefs.edit_street_detail(false,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"streetDetail"),"false");assert_eq!(saved.log.len(),2);
 }
+
+#[test]
+fn ground_spacing_preview_and_commit_preserve_source_members_and_flat_policy(){
+    let mut saved=store(&[("graphics","high")]);let mut prefs=GraphicsPrefs::load(&saved);
+    let old=prefs.effective().unwrap();let next=prefs.with_ground_fine(4);
+    assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),old);
+    let mut expected=old;expected.tier=Tier::Ultra;expected.ground_fine=4.;
+    assert_eq!(next.effective().unwrap(),expected);
+    assert_eq!(next.effective().unwrap().ground_flat,8.);
+    assert_eq!(prefs.edit_ground_fine(4,&mut saved),PersistenceOutcome::Stored);
+    assert_eq!(member(prefs.custom().unwrap(),"ground"),"4");
+    assert_eq!(saved.log.len(),2);assert!(saved.log[0].starts_with("graphics=custom"));
+    let mut o=object(prefs.custom().unwrap()).unwrap();o.set("future",raw(r#"{"keep":[1,2]}"#)).unwrap();
+    saved.map.insert("graphicsCustom".into(),o.encode());prefs=GraphicsPrefs::load(&saved);
+    assert_eq!(prefs.edit_ground_fine(2,&mut saved),PersistenceOutcome::Stored);
+    assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);
+    let before=prefs.clone();let writes=saved.log.len();
+    assert_eq!(prefs.edit_ground_fine(3,&mut saved),PersistenceOutcome::Failed);
+    assert_eq!(prefs,before);assert_eq!(saved.log.len(),writes);
+}

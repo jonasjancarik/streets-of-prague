@@ -1,9 +1,14 @@
 //! Source Footfall density and roadNoise, independent of actors/rendering/audio.
 //! Raster and graph preparation happen before these bounded allocation-free queries.
 use serde::Deserialize;
-use sop_core::{interaction::distance, network::DriveEdge};
+use sop_core::{
+    interaction::distance,
+    network::{DriveEdge, GraphLimits, RawStreetEdge, admit_batch},
+};
 pub const MAX_CELLS: usize = 4_194_304;
 pub const MAX_META_BYTES: usize = 16 * 1024;
+/// Native loader cap on the encoded footfall.png.
+pub const MAX_PNG_BYTES: usize = 8 * 1024 * 1024;
 pub const ROAD_QUERY_WORK: usize = 65_536;
 pub const SOURCE_INITIAL_BUSY: f64 = 0.5;
 pub const SOURCE_INITIAL_ROAD: f64 = 0.0;
@@ -19,6 +24,9 @@ pub enum Error {
     MissingBeyond,
     NoSamples,
     Limit,
+    /// A tile the query names has no street receipt yet, or its receipt is
+    /// one the drive graph refuses: never an empty street.
+    MissingGraph,
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -78,6 +86,51 @@ impl FootfallMeta {
     }
     pub fn cell(&self) -> f64 {
         self.cell
+    }
+}
+/// The native footfall loader's qualified profile, checked on the encoded
+/// footfall.png for hosts whose platform decodes the pixels (the browser):
+/// an opaque, unprofiled 8-bit grayscale PNG with no gamma, chromaticity,
+/// sRGB, ICC, significant-bits, transparency, palette, animation or CICP
+/// chunk, within the native byte and cell caps. Returns its intrinsic size.
+pub fn qualified_gray8_png(png: &[u8]) -> Result<[usize; 2], Error> {
+    if png.len() > MAX_PNG_BYTES {
+        return Err(Error::Limit);
+    }
+    if png.len() < 33 || png[..8] != [137, 80, 78, 71, 13, 10, 26, 10] || &png[12..16] != b"IHDR" {
+        return Err(Error::InvalidRaster);
+    }
+    let word =
+        |at: usize| u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]) as usize;
+    let size = [word(16), word(20)];
+    if png[24] != 8 || png[25] != 0 {
+        return Err(Error::InvalidRaster);
+    }
+    if size[0]
+        .checked_mul(size[1])
+        .is_none_or(|n| n == 0 || n > MAX_CELLS)
+    {
+        return Err(Error::Limit);
+    }
+    let mut at = 8usize;
+    loop {
+        if at.checked_add(12).is_none_or(|end| end > png.len()) {
+            return Err(Error::InvalidRaster);
+        }
+        let kind = &png[at + 4..at + 8];
+        if matches!(
+            kind,
+            b"gAMA" | b"cHRM" | b"sRGB" | b"iCCP" | b"sBIT" | b"tRNS" | b"PLTE" | b"acTL" | b"cICP"
+        ) {
+            return Err(Error::InvalidRaster);
+        }
+        if kind == b"IEND" {
+            return Ok(size);
+        }
+        at = at
+            .checked_add(12)
+            .and_then(|n| n.checked_add(word(at)))
+            .ok_or(Error::InvalidRaster)?;
     }
 }
 /// Source main's builtUp map lookup, with an independently qualified coverage state.
@@ -150,6 +203,16 @@ impl FootfallMap {
                 offsets,
             }),
         })
+    }
+    /// What `from_red` retains for this metadata (the share grid and the
+    /// fixed 625-entry offset table), known before anything is allocated.
+    pub fn retained_bytes_bound(meta: &FootfallMeta) -> Result<usize, Error> {
+        meta.validate()?;
+        let [w, h] = meta.size;
+        w.checked_mul(h)
+            .and_then(|n| n.checked_mul(std::mem::size_of::<f32>()))
+            .and_then(|n| n.checked_add(625 * std::mem::size_of::<[f64; 2]>()))
+            .ok_or(Error::Limit)
     }
     pub fn source_fallback(&self) -> bool {
         self.raster.is_none()
@@ -290,32 +353,100 @@ pub fn road_noise<'a>(
         if w <= most {
             continue;
         }
-        let mut d = f64::INFINITY;
-        for p in raw.pts.windows(2) {
+        most = most.max(edge_noise(raw, w, x, y, &mut work)?);
+    }
+    Ok(most)
+}
+/// One edge's Source roadNoise term `w * smoothstep(near)`, charging one work
+/// unit per segment (the same arithmetic for the graph and receipt queries).
+fn edge_noise(raw: &RawStreetEdge, w: f64, x: f64, y: f64, work: &mut usize) -> Result<f64, Error> {
+    let mut d = f64::INFINITY;
+    for p in raw.pts.windows(2) {
+        *work += 1;
+        if *work > ROAD_QUERY_WORK {
+            return Err(Error::Limit);
+        }
+        let [ax, ay] = p[0];
+        let [bx, by] = p[1];
+        let dx = bx - ax;
+        let dy = by - ay;
+        let len = dx * dx + dy * dy;
+        let s = if len != 0.0 {
+            (((x - ax) * dx + (y - ay) * dy) / len).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let dist = distance(ax + s * dx - x, ay + s * dy - y);
+        if dist.is_nan() {
+            return Err(Error::InvalidPoint);
+        }
+        d = d.min(dist);
+    }
+    let near = ((150.0 - d) / (150.0 - 40.0)).clamp(0.0, 1.0);
+    Ok(w * near * near * (3.0 - 2.0 * near))
+}
+/// Source `roadNoise(edgesNear(x, y, 150), x, y)` for hosts that hold each
+/// tile's own street receipt instead of a DriveGraph (the browser). `tiles`
+/// are the tiles of Source `around(x, y, 150)` in that order; `None` is a
+/// receipt not known yet, never an empty street.
+///
+/// - Every tile is admitted exactly as `DriveGraph::add_batch` admits it
+///   before any edge is read (native `Navigation::near`); an absent or refused
+///   receipt is `MissingGraph`.
+/// - Each receipt edge in order is one native `near().drive()` entry and one
+///   work unit. Source `DriveGraph.add` returns the first known edge for a
+///   repeated id, so a repeat that could raise the result is measured on the
+///   first copy met in this order. A repeat whose own class cannot raise it is
+///   skipped, as its first copy has already been measured; the two differ only
+///   in segment work if two copies of one id carry different geometry.
+/// - It builds no graph and does not allocate.
+pub fn road_noise_streets(
+    tiles: &[Option<&[RawStreetEdge]>],
+    x: f64,
+    y: f64,
+) -> Result<f64, Error> {
+    for tile in tiles {
+        let edges = tile.ok_or(Error::MissingGraph)?;
+        admit_batch(edges, GraphLimits::default()).map_err(|_| Error::MissingGraph)?;
+    }
+    if !x.is_finite() || !y.is_finite() {
+        return Err(Error::InvalidPoint);
+    }
+    let mut most = 0.0;
+    let mut work = 0usize;
+    for (t, tile) in tiles.iter().enumerate() {
+        let edges = tile.unwrap_or_default();
+        for (i, own) in edges.iter().enumerate() {
             work += 1;
             if work > ROAD_QUERY_WORK {
                 return Err(Error::Limit);
             }
-            let [ax, ay] = p[0];
-            let [bx, by] = p[1];
-            let dx = bx - ax;
-            let dy = by - ay;
-            let len = dx * dx + dy * dy;
-            let s = if len != 0.0 {
-                (((x - ax) * dx + (y - ay) * dy) / len).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let dist = distance(ax + s * dx - x, ay + s * dy - y);
-            if dist.is_nan() {
-                return Err(Error::InvalidPoint);
+            if road_weight(&own.hw) <= most {
+                continue;
             }
-            d = d.min(dist);
+            let raw = first_copy(tiles, t, i).unwrap_or(own);
+            let w = road_weight(&raw.hw);
+            if w <= most {
+                continue;
+            }
+            most = most.max(edge_noise(raw, w, x, y, &mut work)?);
         }
-        let near = ((150.0 - d) / (150.0 - 40.0)).clamp(0.0, 1.0);
-        most = most.max(w * near * near * (3.0 - 2.0 * near));
     }
     Ok(most)
+}
+/// The first edge with the id of edge `i` of tile `t`, met before it in
+/// query order (Source DriveGraph.add identity), if any.
+fn first_copy<'a>(
+    tiles: &[Option<&'a [RawStreetEdge]>],
+    t: usize,
+    i: usize,
+) -> Option<&'a RawStreetEdge> {
+    let id = &tiles[t].unwrap_or_default()[i].id;
+    tiles[..t]
+        .iter()
+        .flat_map(|tile| tile.unwrap_or_default())
+        .chain(&tiles[t].unwrap_or_default()[..i])
+        .find(|e| &e.id == id)
 }
 /// Source busyT cadence only. Owners keep their last successful cached values;
 /// this helper never turns the source initial constants into ready spatial data.

@@ -388,3 +388,31 @@ impl Ready {
         stats.triangles += DROPS as u64 * 2;
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn held_world_spray_reprojects_current_camera_and_recovery_without_advancing_ring() {
+        use crate::{atmosphere::{SourceAtmosphereInput,source_sky},lighting::{SourceLightingInput,LightingWeather,LightTune,GradeTune}};
+        let sky=source_sky(SourceAtmosphereInput{lighting:SourceLightingInput{sec_of_day:43200.,day_of_year:180.,weather:LightingWeather{cloud:0.6,mist:0.2,cover:0.,flash:0.},street:true,real_seconds:1.,curve:true},rain:0.6,storm:0.,snow:0.,sky_height:200.,eye_reach:500.,mist_haze:0.2,show_dome:true},LightTune::SOURCE,GradeTune::SOURCE).unwrap();
+        let mut ring=sop_world::spray::State::new(1,0x53505259).unwrap();
+        ring.update(1.,1.,1.,&[sop_world::spray::Emitter{key:7u64,point:[10.,20.],heading:0.,ground:3.,velocity:[12.,0.],dimensions:[4.5,1.8],two:false,bike:false}]).unwrap();
+        assert!(ring.emitted>0&&ring.live()>0);
+        let before=(ring.hash(),ring.time,ring.last,ring.sequence,ring.next,ring.emitted,ring.owners(),ring.drops.as_ptr());
+        let street=sop_core::Camera{eye:[8.,4.7,-20.],target:[10.,4.7,-20.],up:[0.,1.,0.],fov:55.,near:0.055};
+        let top=sop_core::Camera{eye:[10.,100.,-20.],target:[10.,3.,-20.],up:[0.,0.,-1.],fov:50.,near:0.055};
+        let (old,_)=Frame::new(street,[1280,720],ring.time,&sky).unwrap();
+        let (current,witness)=Frame::new(top,[1280,720],ring.time,&sky).unwrap();
+        assert_ne!(old.view,current.view);
+        assert_eq!(old.control[2],current.control[2]);
+        let expected=CameraUniform::new(top,1280./720.);
+        assert_eq!(witness.view_projection,expected.view_projection);assert_eq!(witness.eye,expected.eye);
+        // A recreated GPU bank stages this same retained CPU ring and sequence
+        // at its new extent; no emitter/car lookup is needed to reconstruct it.
+        let (recovered,witness)=Frame::new(top,[1600,1000],ring.time,&sky).unwrap();
+        assert_eq!(recovered.control,[1600.,1000.,ring.time as f32,0.]);
+        let expected=CameraUniform::new(top,1.6);
+        assert_eq!(witness.view_projection,expected.view_projection);assert_eq!(witness.eye,expected.eye);
+        assert_eq!((ring.hash(),ring.time,ring.last,ring.sequence,ring.next,ring.emitted,ring.owners(),ring.drops.as_ptr()),before);
+    }
+}

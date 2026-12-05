@@ -2884,6 +2884,7 @@ impl App {
         let key = match action {
             // Graphics page -> Settings; Settings -> the pause menu.
             SettingsAction::Back => {
+                if self.settings_panel.page()==sop_app::settings::Page::Materials{self.graphics_settings.cancel_ground();}
                 if !self.settings_panel.back() {
                     self.graphics_settings.closed();
                 }
@@ -2899,7 +2900,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -8295,6 +8296,7 @@ impl App {
             let density_point=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
             value["road_markings"]=self.streaming.as_ref().map(Streaming::road_marking_status).into();
             value["road_paint"]=self.streaming.as_ref().map(Streaming::road_paint_status).into();
+            value["sheds"]=self.streaming.as_ref().map(Streaming::shed_status).into();
             value["sports_ground"]=self.streaming.as_ref().map(Streaming::sports_status).into();
             value["utility_covers"]=self.streaming.as_ref().map(Streaming::utility_status).into();
             value["country_density"]=self.streaming.as_ref().map(|s|s.built_up_status(density_point)).into();
@@ -9982,6 +9984,7 @@ impl ApplicationHandler<Event> for App {
                         .into();
                 }
                 sample.driver_ms = elapsed(driver_clock);
+                self.sync_stored_ground_spacing();
                 let stream_clock = self.profiler.clock();
                 if let Err(e)=self.synchronize_r1(){self.fail(event_loop,format!("R1 source admission: {e:#}"));return;}
                 let play_options = self.play_options();
@@ -10122,6 +10125,7 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
                 if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
+                self.poll_ground_spacing();
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
                 self.start_screen_frame();

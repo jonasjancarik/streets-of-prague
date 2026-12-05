@@ -1,6 +1,6 @@
 // Native surveyed-stair visual checkpoint. Screenshots require eye/TPV/top review;
 // finite support and a drawn world alone do not prove individual treads rendered.
-// Build current release first. Optional --binary=PATH --facade-cache=PATH --noon.
+// Root owns the device run. Optional --surface-sheen --binary=PATH --facade-cache=PATH --noon.
 import {spawn} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync, existsSync, statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -10,10 +10,11 @@ import assert from 'node:assert/strict';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
+import {pointer} from './rust-ui-pointer-check.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const option=name=>process.argv.slice(2).find(v=>v.startsWith(`--${name}=`))?.slice(name.length+3);
-const noon=process.argv.includes('--noon');
+const noon=process.argv.includes('--noon'),surfaceSheen=process.argv.includes('--surface-sheen');
 const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`);
 const binaryHash=createHash('sha256').update(readFileSync(binary)).digest('hex');
 const facadeCache=option('facade-cache')?resolve(root,option('facade-cache')):null;
@@ -32,7 +33,7 @@ const source={tile:[2,2],flight_index:0,treads:flight.t.length,noses:flight.n.le
   tile_sha256:createHash('sha256').update(rawTile).digest('hex'),flight};
 const trace=[],captures=[],sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let child,done,port,hardTimer,confirmed=false,exited=false,log='',last;
-let logName=noon?'native-initial.log':'native.log',noonSeed=null;
+let logName=noon?'native-initial.log':'native.log',noonSeed=null,materialReceipt=null;
 const slot=await checkIn('bench','Exclusive native surveyed stair walking/visual correctness (no timing)');await slot.take();
 async function within(promise,ms,label){let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label)),ms);})]);}finally{clearTimeout(timer);}}
 async function call(command){assert(confirmed&&!exited,'only the confirmed owned child may receive commands');last=await send(command,port);return last;}
@@ -54,6 +55,7 @@ async function shot(name,view,pitch=0){
   await call({op:'capture',path:join(out,`${name}.png`)});
   const m=JSON.parse(readFileSync(join(out,`${name}.json`)));
   assert(m.capture_draw.world_draws>0,'captured scene omitted the world');
+  if(surfaceSheen){assert(m.world_material_chunks?.[28]>0,'actual prepared granite tread pages absent');assert(m.capture_draw.granite_tread_draws>0&&m.capture_draw.granite_tread_triangles>0,'actual granite material not drawn');assert.equal(m.capture_draw.granite_tread_fallback_draws,0,'granite material used generic fallback');assert(m.settings.graphics.material_controls.surveyed_granite_material_ready,'actual granite material kit unready');}
   if(view==='eye'){
     const s=valid(await call({op:'status'})),height=m.camera.eye[1]-s.ground;
     assert(height>.8&&height<2.4,`eye capture was not at pedestrian height (${height})`);
@@ -73,7 +75,7 @@ async function launch(extra=[]){
   confirmed=false;exited=false;log='';clearTimeout(hardTimer);
   const reservation=createServer();await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port=reservation.address().port;await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
-  const args=['--stream','--source-atmosphere','--scripted','--mute','--diagnostics','basic',...(!extra.includes('--resume')?['--at=-0.5,34']:[]),
+  const args=['--stream','--source-atmosphere',...(surfaceSheen?['--rapier-r1','--rapier-r2']:[]),'--scripted','--mute','--diagnostics','basic',...(!extra.includes('--resume')?['--at=-0.5,34']:[]),
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,
     '--test-port',String(port),'--width','960','--height','640',...(facadeCache?['--facade-cache',facadeCache]:[]),...extra];
   child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
@@ -86,6 +88,33 @@ async function launch(extra=[]){
   const until=Date.now()+90000;let s;
   while(Date.now()<until){assert(!exited,log);s=await call({op:'status'});if(s.ready&&s.graphics.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy)return valid(s);await sleep(50);}
   throw Error('native stair scene did not become GPU/coarse/resume ready');
+}
+async function materialSettingsAndRecovery(){
+  const ui=pointer(call),before=await call({op:'status'}),start=before.settings.graphics.material_controls.close_relief;
+  const frozen=s=>({clock:s.progress.clock,walker:s.game.walker,car:s.game.car,elapsed:s.game.elapsed,steps:s.physics.scene.steps});
+  const held=frozen(before),generation=before.graphics.generation;
+  const customFile=join(profile,'kv-'+Buffer.from('graphicsCustom').toString('hex')+'.json');
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
+  let s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
+  assert(s.settings.graphics.material_controls.ready,'actual material controls unavailable');
+  const original=structuredClone(s.settings.graphics.source_inputs);
+  for(const on of [!start,start]){
+    await ui.item('settings',1);s=await call({op:'status'});
+    assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);
+    assert.equal(s.settings.graphics.material_controls.close_relief,on);
+    assert.equal(JSON.parse(readFileSync(customFile,'utf8')).closeRelief,on,'Source closeRelief not persisted');
+    const inputs=structuredClone(s.settings.graphics.source_inputs);inputs.tier=original.tier;inputs.close_relief=original.close_relief;
+    assert.deepEqual(inputs,original,'close relief changed another quality consumer');assert.deepEqual(frozen(s),held,'surface settings moved body or Source clock');
+    await shot('granite-relief-'+(on?'on':'off')+'-eye','eye',-.6);
+  }
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');
+  s=await call({op:'status'});assert(s.pause_menu.state.open&&s.game.paused);
+  await call({op:'gpu_destroy'});const until=Date.now()+90000;
+  for(;;){s=await call({op:'status'});if(s.ready&&s.graphics.ready&&!s.graphics.initializing&&s.graphics.generation>generation&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'bounded same-source granite recovery');await sleep(30);}
+  assert(s.game.paused);assert.deepEqual(frozen(s),held,'GPU recovery changed paused stair body or clock');
+  assert.equal(s.settings.graphics.material_controls.close_relief,start);assert.equal(JSON.parse(readFileSync(customFile,'utf8')).closeRelief,start);
+  await shot('granite-paused-recovered-eye','eye',-.6);await ui.item('pause',0);
+  materialReceipt={source_close_relief:start,persisted:JSON.parse(readFileSync(customFile,'utf8')),same_paused_body_clock:true,whole_presets_qualified:false,base_kerb_coordinate_qualified:false};
 }
 async function stopOwned(){
   await call({op:'shutdown'});const result=await within(done,20000,'native stair final save/exit timed out');assert.equal(result.code,0,log);
@@ -105,6 +134,7 @@ try{
   s=await walkTo(39,'during-stairs');
   for(const view of ['eye','third','overhead'])await shot(`during-${view}`,view);
   await shot('during-eye-down','eye',-.6);
+  if(surfaceSheen)await materialSettingsAndRecovery();
   await call({op:'view',view:'third'});
   s=await walkTo(42.5,'after-stairs');
   assert(s.game.distance_walked>8&&s.game.distance_walked<12,'ordinary stair traversal distance was unexpected');
@@ -113,10 +143,10 @@ try{
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,visual_review_required:true,
-    individual_tread_draw_count_qualified:false,scope:'actual source thirteen-tread flight input; ordinary north walking and finite support; inspect pedestrian, TPV and overhead captures for rendered geometry',
+    individual_tread_draw_count_qualified:surfaceSheen,material_check:materialReceipt,scope:'actual source thirteen-tread flight input; ordinary north walking and finite support; inspect pedestrian, TPV and overhead captures for rendered geometry',
     binary,binary_sha256:binaryHash,facade_cache:facadeCache,noon_source_save_seed:noonSeed,source,trace,captures},null,2));
   console.log(`Passed ordinary stair-corridor walking/support; inspect ${captures.length} captured views: ${out}`);
 }finally{
   if(child&&!exited){if(confirmed)try{await send({op:'shutdown'},port);}catch{}try{await within(done,3000,'cleanup wait');}catch{}if(!exited){child.kill();try{await within(done,3000,'cleanup kill');}catch{}}}
-  clearTimeout(hardTimer);writeFileSync(join(out,logName),log);writeFileSync(join(out,'last.json'),JSON.stringify({noon_source_save_seed:noonSeed,source,trace,captures,last},null,2));slot.out();
+  clearTimeout(hardTimer);writeFileSync(join(out,logName),log);writeFileSync(join(out,'last.json'),JSON.stringify({noon_source_save_seed:noonSeed,source,trace,captures,material_check:materialReceipt,last},null,2));slot.out();
 }

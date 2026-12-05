@@ -122,6 +122,11 @@ impl Assets {
     pub fn gpu_bytes(&self) -> usize {
         self.gpu
     }
+    /// Part of `gpu_bytes` that is resident but never copied through the
+    /// browser Queue (the bus caption arrays); its x2 half is not owed.
+    pub fn queue_free_gpu_bytes(&self) -> usize {
+        self.bus.as_ref().map_or(0, |b| b.queue_free_gpu_bytes())
+    }
     /// Only the actual far bank exists before the material upload phase. The
     /// complete near/selected banks are still required by the following phase.
     pub fn deferred_gpu_bytes(&self,r:&Renderer)->Result<usize>{

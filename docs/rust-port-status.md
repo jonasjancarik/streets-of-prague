@@ -1,5 +1,85 @@
 # Rust engine port: remaining-stage ledger
 
+## Ground producer correction required, 5 December at 10:54 CET
+
+R74b/c2528828 Native feature/default and unchanged browser gates pass; ground
+preference/chip tests pass. Both real explicit4/8 builds FAIL the existing
+combined ground work limit (Ujezd2_2 and Praha52_61). Repeated per-triangle
+render finishing is being replaced with authentic batched Source preparation;
+caps, content and physical geometry remain unchanged. Downstream Native unit
+codegen was deliberately stopped after these failures; no new candidate froze.
+R73b's earlier Sound/shader passes and unaffected R72 checks remain valid.
+
+Corrected vegetation-route1796464309832-1320 on immutable R71 fails during the
+ordinary service-footway approach before reaching the deciduous tree. The last
+healthy state is64.19m walked with ready physics/ground. The existing observer
+now preserves the actual failing state before assertions to diagnose the real
+route/readiness issue. No litter/device acceptance is claimed from that failure.
+
+## Larger ground/audio candidate, 5 December at 10:47 CET
+
+Complete ground-spacing controls2606ed4f and browser city/weather audio with
+shared Sound settings6b000820 are integrated. The former preserves fixed f64
+physics and uses the existing paid page publisher, real rollback convergence
+and Source `ground` persistence after required pages match. It is page-atomic,
+not an all49-page transaction. Actual TIN fit/physics equality, stale/cancelled
+worker behavior and ordinary device acceptance remain pending R74b/c2528828.
+
+R72d actual shed14 triangles/render/solid/footprint, stair capture and genuine
+deciduous-footway1122 leaves pass. Held-spray camera and six minimap lifetime
+cases pass. R73b shared Sound settings and the corrected coherent shader
+assembly pass. Native feature/default and Wasm strict gates pass before ground;
+whole-ground Wasm passes too. R74's private-field status compile error is fixed
+by the existing read-only TIN getter. Failed receipts remain failed. An early
+74-second Native build was deliberately interrupted to include the returned
+complete ground slice; no executable from that interruption was qualified.
+
+The final combined Native executable and matching new browser package are still
+pending. Next ordinary checks are Police/theft through recovery, real ground
+spacing/persistence/recovery, corrected street detail and affected surfaces.
+Browser audio has real city loops and WeatherSound but previously fixed-clear
+inputs; the approved same-task Opus-high follow-up28640 now owns authentic
+weather events/ordinary choices. The separate browser Traffic task is prepared
+but not running: automatic review requires task-specific private-source sharing
+approval, asked asynchronously. Three Codex owners continue parked cars, standing
+signs then missing no-IPR buildings, and base-city kerb coordinates/materials.
+All stages/browser/platform/performance/release and full presets remain required.
+
+## Combined native/browser integration, 5 December at 10:17 CET
+
+Actual genuine saved-Foot startup1796457784081-27432 passes ready world/physics
+and108 ticks with2400 Source constructors,305 people and eight cyclists. R71
+source6f0bffb9/frozendf61252c passes its affected Native/default/Wasm, paint,
+street-detail, preferences and held-population checks. The ordinary Police case
+1796460614095-31528 now passes both cold views; paused GPU recovery exposes
+`spray exact final camera`. Integrateda1fef90e reprojects the retained world-space
+spray without advancing time, drops, actors or simulation. Actual replay is pending.
+
+The next combined candidate integrates authentic garden sheds/solid footprint,
+surveyed granite-tread and static rail/deck-kerb sheen, shared browser foreground
+and tyre audio9b476ef1, and streamed browser/minimap/Queue admission30efee36.
+R72 preflight found one omitted GraniteTread non-tunnel fallback match arm;
+7e3b06d5 corrects it. The failed compile is retained and R72b repeats only the
+affected coherent checks before one release build. New browser output requires
+a newly linked matching Wasm package; the older package is not current evidence.
+
+Actual street-detail1796460914449-7808 reaches44158 grass cards in70 cells,
+with healthy readiness and no resource refusals. Its litter assertion fails:
+the endpoint's raw offers are conifers, not deciduous trees. The existing route
+now visits a genuine deciduous tree by the authored southern service footway;
+the focused actual-data probe and corrected observer are integrated, execution
+pending. No production vegetation/season/RNG behavior was changed to satisfy it.
+
+Vehicle ownership continues complete authentic parked cars; World continues
+standing signs/real plate atlases; presentation continues fixed-physics render
+spacing with funded replacement and settings. Private Claude Opus high world/
+weather audio process7776 started09:48CET after explicit task-specific sharing
+approval. Foreground audio and admission workers returned and are integrated.
+Configured future agent limit8 still exposes4 actual Codex slots in this session.
+Full Stages4–10, all visual families, secondary browser/B1, platform, performance
+and release acceptance remain open. Preserve failed receipts and reuse unchanged
+strong save/data/rule/collision/ownership evidence; batch practical acceptance.
+
 ## R69 accepted build; R70 playable startup correction, 5 December at 08:37 CET
 
 Frozen Native d9776996/source8807ad8a passes feature/default strict checks,
@@ -3550,3 +3630,10 @@ bridge/tunnel heights feed the existing funded ground finish. Ordinary Home
 `--road-paint-check` and focused actual-data/metadata checks are supplied;
 World/Naga/device acceptance remains Root-batched. Actor parking remains owned
 separately. See `docs/rust-lanes-parking-paint.md` for exact resources and scope.
+
+Native garden-shed Source family now has a complete funded producer for the
+actual oriented walls/gables/overhanging roof, the same f64 solid capture and
+existing bounded Canvas base occupancy. No mesh-to-collider recovery, new model
+bank or actor/Scene cap. Existing public Praha48_57 walk/three-view/recovery
+harness uses `--sheds` and real shed receipts. Actual World/device acceptance
+remains Root-batched. See `docs/rust-garden-sheds.md`.

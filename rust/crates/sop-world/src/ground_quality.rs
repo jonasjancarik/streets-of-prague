@@ -42,6 +42,14 @@ impl Controls {
         true
     }
 }
+/// Cold prepared render descriptor. Physical Source geometry never reads it.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct Spacing { pub fine:f64, pub flat:f64 }
+impl Default for Spacing { fn default()->Self { Self{fine:2.,flat:8.} } }
+impl Spacing {
+    pub fn validate(self)->Result<Self> { Controls{ground_fine:self.fine,ground_flat:self.flat,..Default::default()}.validate()?; Ok(self) }
+}
+impl Controls { pub const fn spacing(self)->Spacing { Spacing{fine:self.ground_fine,flat:self.ground_flat} } }
 #[cfg(test)]
 mod tests {
     // The Source presets live only in sop_app::persistence::graphics (LEVELS);

@@ -92,6 +92,8 @@ removed. Qualification flags report DSP capability rather than admission of
 future traffic/crash producers. Direct-bus offline measurements below bypass
 master, ANC, duck and compressor on both targets.
 
+The browser host compiles this same file unchanged through `#[path]` and renders it into PCM blocks; `Frame::from_game` is the one Game mapping both hosts use. See [browser foreground audio](rust-browser-host.md#browser-foreground-audio-5-december).
+
 ## Bounded implementation
 
 The control thread owns drivetrain state and produces compact numeric target
@@ -187,3 +189,24 @@ still separate gates. See [native navigation](rust-native-navigation.md).
 The [source weather owner](rust-weather-state.md) now supplies actual wetness for
 the admitted native fixed-clear profile. Other-weather rendering/services and
 device audio remain separate acceptance gates.
+
+The Source `surfaceT` latch now lives in `sop_world::sound_surface::TyreLatch`.
+Native `Events` delegates to it with the same refresh deadline, revision reset
+and status fields. The browser uses the same latch with
+`tyre_surface_streets`. That function applies the Source `surfaceUnder` rule
+over the 20 m `around` tiles' own street receipts and needs no graph. It
+admits each tile exactly as `DriveGraph::add_batch` does, using
+`sop_core::network::admit_batch`, which is the graph's own validation, now
+public. It builds lane paths point by point with `offset_point`, which
+`offset_line` now calls bit-identically. A repeated id resolves to its first
+copy. Focused CPU evidence with no device or browser:
+
+- On Root's real centrum tiles in every load order, 1,142,270 grid queries
+  equal the graph built in that order. No answer depends on load order.
+- The existing Source captures (105 asphalt, 690 pavement, 31 setts) are equal
+  on the tile receipts, in Source and in the graph.
+- Missing receipts, refused batches and work limits never produce a surface.
+- 671 queries make zero allocations or frees.
+- On an actual handbrake slide, tyre-bus energy relative to asphalt matches
+  Source gain² for every material: setts 0.16, pavers 0.5329, pavement 0.4096.
+  With no material it is exactly zero.

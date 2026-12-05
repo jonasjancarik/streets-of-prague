@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {pointer} from './rust-ui-pointer-check.mjs';
 
 const key = 'firstPersonOptions';
 const keyFile = (profile,name) => join(profile, `kv-${Buffer.from(name).toString('hex')}.json`);
@@ -427,4 +428,54 @@ function retainedGraphics(s,r,profile) {
     assert.equal(s.shared_lighting.mirror.reflections,r.reflections??'lights','reload did not hand the reflections to their owner');
     assert.equal(s.shared_lighting.mirror.renderer_ready,s.shared_lighting.mirror.reflections==='mirror','reload/recovery did not prepare the chosen mirror');
   }
+}
+
+// Optional checkpoint on the existing genuine Praha saved-Foot/TIN route.
+// Publication stays page-atomic. This observes the required current cohort;
+// it never calls a render/preference injection or changes support/clock.
+export async function checkGroundSpacing({call,shot,profile}) {
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),ui=pointer(call);
+  let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+  const held=freeze(s),physicsEpoch=s.physics.epoch;
+  const custom=()=>readSettings(profile,'graphicsCustom');
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
+  s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
+  const controls=()=>s.settings.graphics.material_controls;
+  assert(controls().spacing_replacement_ready,'real ground replacement owner unavailable');
+  assert(controls().ground_replacement.pages.some(p=>p.required&&p.tin),'actual required TIN source absent');
+  const start=controls().ground_fine,original=structuredClone(s.settings.graphics.source_inputs);
+  assert([2,4].includes(start));
+  const physical=new Map(controls().ground_replacement.pages.filter(p=>p.physical).map(p=>[p.ticket.tile.join('_'),p.physical]));
+  async function settled(fine){
+    const until=Date.now()+90000;
+    for(;;){s=await call({op:'status'});const c=controls();
+      assert.deepEqual(freeze(s),held,'ground render request changed paused body or Source clock');assert.equal(s.physics.epoch,physicsEpoch);
+      assert.equal(c.ground_replacement.error,null,s.settings.graphics.last_error??'real Source ground refusal');
+      assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);
+      if(!c.ground_edit_pending&&c.ground_replacement.required_ready){
+        assert.equal(c.ground_replacement.target.fine,fine);assert.equal(c.ground_replacement.target.flat,8);
+        assert(c.ground_replacement.pages.filter(p=>p.required).every(p=>p.target_ready&&p.current.fine===fine&&p.current.flat===8));
+        for(const p of c.ground_replacement.pages.filter(p=>p.required&&physical.has(p.ticket.tile.join('_'))))assert.deepEqual(p.physical,physical.get(p.ticket.tile.join('_')),'render request changed physical recipe');
+        assert.equal(JSON.parse(custom()).ground,fine);
+        const changed=structuredClone(s.settings.graphics.source_inputs);changed.tier=original.tier;changed.ground_fine=original.ground_fine;assert.deepEqual(changed,original,'ground chip changed another quality consumer');
+        return;
+      }
+      assert(Date.now()<until,'bounded required Source ground render publication');await sleep(30);
+    }
+  }
+  const changed=start===2?4:2,before=custom();
+  await ui.item('settings',3,start===2?'increase':'decrease');s=await call({op:'status'});
+  if(controls().ground_edit_pending)assert.equal(custom(),before,'ground preference written before required publication');
+  await settled(changed);
+  // One paused same-state recovery keeps the actually accepted descriptor and
+  // Source preference. Previously accepted owners may reload; no fake tag.
+  const generation=s.graphics.generation;await call({op:'gpu_destroy'});const until=Date.now()+90000;
+  for(;;){s=await call({op:'status'});if(s.graphics.ready&&s.graphics.generation>generation&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'ground same-state recovery');await sleep(30);}
+  await settled(changed);
+  for(const view of ['eye','third','overhead'])await shot('ground-spacing-'+changed+'-'+view,view);
+  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',3,start===2?'decrease':'increase');await settled(start);
+  await shot('ground-spacing-restored-eye','eye');
+  const receipt={fine:start,flat:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+  return receipt;
 }
