@@ -161,7 +161,9 @@ pub struct Synth {
 }
 impl Synth {
     /// Everything a Synth retains, from the actual included types (no
-    /// allocation). The caller pays this before `new`.
+    /// allocation). The caller pays this before `new`. The `size_of::<Self>()`
+    /// term is the struct itself, which the browser owner keeps in a box
+    /// (`audio::Paid`) so that it never sits inline in the host's startup frames.
     pub fn retained_bytes_bound() -> Result<usize> {
         std::mem::size_of::<Self>()
             .checked_add(ENGINE_TABLES + std::mem::size_of::<engine::Prepared>())

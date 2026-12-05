@@ -394,6 +394,19 @@ Settings > Sound, with one shared implementation of every rule.
   sixth block channel) plus two 288 B `NearbyTiles`. The wasm32 value is
   `synth.invoice`. The density is a second, separate loan.
   `status().audio.ledger` gives both and their total.
+- **Startup stack (R78 fix).** The `Synth` struct (52,288 B on wasm32,
+  52,776 B on x86-64) is heap-owned in `audio::Paid` as `Box<Synth>`. Inline,
+  it made `Audio`, and so `WebGame`, 52 KB larger even before activation
+  (`Option<Paid>` is `None` then). Every `WebGame` temporary in the
+  `WebGame::prepare` poll and the `future_to_promise` task poll carried it.
+  The R78 WebGPU Bus startup then overran the 1 MiB Wasm stack, ending in
+  `Scene::new_boxed`. The box is the `size_of::<Synth>()` term of the
+  existing invoice, paid before allocation, so the loan is unchanged. Only
+  the pointer, the two scratch headers and the loan stay inline. On x86-64,
+  `Audio` dropped from 56,384 B to 3,616 B. The audio owner is still built
+  only at activation (`audio_prepare` from the page frame path, at the stack
+  base). It survives Source loads, mute, pause and GPU recovery, and is never
+  rebuilt.
 
 `--audio` with `--source-world` now also runs `observeWorld`:
 
