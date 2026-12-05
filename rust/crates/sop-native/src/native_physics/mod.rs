@@ -8,3 +8,6 @@ pub use sop_physics::*;
 mod canonical;
 #[cfg(test)]
 pub use canonical::*;
+#[cfg(test)]
+#[path="../../../sop-physics/src/people_primitives.rs"]
+pub mod people_primitives;

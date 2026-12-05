@@ -142,12 +142,15 @@ export async function observeSourceWorld(page,out,record){
  await page.screenshot({path:join(out,'source-2_3-hellichova-third.png')});
  // Full Source adapters keep authoritative pose/clock fields through an actual
  // asynchronous indexed-support preparation. No new save schema is introduced.
- const raw=await page.evaluate(()=>__rust.exportSource(1700000000008));
+ // The picture above steps once. Compare to the actual synchronous export
+ // boundary, not the earlier route status of a still-moving Bus.
+ const captured=await page.evaluate(()=>({state:__rust.status(),raw:__rust.exportSource(1700000000008)}));
+ const raw=captured.raw,savedState=captured.state;
  await page.evaluate(async raw=>{await __rust.importSource(raw);},raw);
  const restored=await page.evaluate(()=>__rust.status());
  assert(restored.game.driving);
- if(state.streaming.physics?.requested){assert.equal(restored.streaming.physics.epoch,state.streaming.physics.epoch+1,'Source reload did not publish new candidate Scene');assert.equal(restored.streaming.physics.scene.steps,0,'reload advanced candidate before ordinary input');assert(restored.streaming.physics.owned?restored.streaming.physics.r2.owned_four_wheel:restored.streaming.physics.r2.original_present);}
- assert(Math.hypot(restored.game.car.x-state.game.car.x,restored.game.car.y-state.game.car.y)<.003,'Source geographic save roundtrip exceeded the existing 3mm placement allowance');
+ if(savedState.streaming.physics?.requested){assert.equal(restored.streaming.physics.epoch,savedState.streaming.physics.epoch+1,'Source reload did not publish new candidate Scene');assert.equal(restored.streaming.physics.scene.steps,0,'reload advanced candidate before ordinary input');assert(restored.streaming.physics.owned?restored.streaming.physics.r2.owned_four_wheel:restored.streaming.physics.r2.original_present);}
+ assert(Math.hypot(restored.game.car.x-savedState.game.car.x,restored.game.car.y-savedState.game.car.y)<.003,'Source geographic save roundtrip exceeded the existing 3mm placement allowance');
  const after=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000008))),before=JSON.parse(raw);
  for(const field of ['at','area','v','clock','money','health','heat','car','jobs','rep','weather','street'])assert.deepEqual(after[field],before[field],'Source streamed save changed '+field);
  await page.evaluate(()=>__rust.view('third'));await page.evaluate(()=>__rust.step(1));
@@ -166,9 +169,10 @@ async function chooseWeather(page,choice){
  await page.evaluate(()=>{__rust.settings.page('main');__rust.settings.back();__rust.pause(false);});
  return st;
 }
-async function weatherReady(page,kind){
+async function weatherReady(page,kind,record){
  await page.evaluate(()=>{__rust.view('third');__rust.resume();});
- await page.waitForFunction(kind=>{const s=__rust.status(),w=s.weather.precipitation;return w?.gpu_ready&&w.source_coverage_ready&&!w.pending&&w.cover[3]===1&&s.weather.kind===kind&&(kind==='rain'?w.rain_instances:w.snow_instances)>0;},kind,{timeout:90000});
+ try{await page.waitForFunction(kind=>{const s=__rust.status(),w=s.weather.precipitation;return w?.gpu_ready&&w.source_coverage_ready&&!w.pending&&w.cover[3]===1&&s.weather.kind===kind&&(kind==='rain'?w.rain_instances:w.snow_instances)>0;},kind,{timeout:90000});}
+ catch(error){record('source-'+kind+'-readiness-timeout',await page.evaluate(()=>__rust.status()));throw error;}
  const state=await page.evaluate(()=>{__rust.pause(true);return __rust.step(1);});
  assert(!state.streaming.precipitation_roofs.error,JSON.stringify(state.streaming.precipitation_roofs));
  assert(state.streaming.counts.cpu_bytes<=state.streaming.cpu_limit);
@@ -179,7 +183,7 @@ async function weatherReady(page,kind){
 export async function preparePrecipitation(page,record){
  await chooseWeather(page,'rain');
  for(let n=0;n<3;n++)await page.evaluate(()=>__rust.step(600));
- const rain=await weatherReady(page,'rain');record('source-rain-cover-and-particles',rain);
+ const rain=await weatherReady(page,'rain',record);record('source-rain-cover-and-particles',rain);
  const held=rain.weather.precipitation;
  const after=await page.evaluate(()=>__rust.step(30));
  assert.equal(after.weather.precipitation.time,held.time,'paused visual phase advanced');
@@ -189,7 +193,7 @@ export async function preparePrecipitation(page,record){
 }
 export async function observePrecipitation(page,out,record){
  assert(!(await page.evaluate(()=>__rust.status())).game.driving,'weather views use the ordinary exited pedestrian');
- const rain=await weatherReady(page,'rain');record('source-boundary-rain-ready',rain);
+ const rain=await weatherReady(page,'rain',record);record('source-boundary-rain-ready',rain);
  for(const view of ['third','eye','overhead']){
   await page.evaluate(view=>{__rust.view(view);__rust.step(1);},view);
   const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.rain_instances>0);
@@ -197,7 +201,7 @@ export async function observePrecipitation(page,out,record){
  }
  await chooseWeather(page,'snow');
  for(let n=0;n<3;n++)await page.evaluate(()=>__rust.step(600));
- const snow=await weatherReady(page,'snow');record('source-snow-cover-and-particles',snow);
+ const snow=await weatherReady(page,'snow',record);record('source-snow-cover-and-particles',snow);
  const exported=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000012)));
  assert.equal(exported.weather.kind,'snow');assert.equal(exported.weather.fixed,true);
  for(const view of ['third','eye','overhead']){

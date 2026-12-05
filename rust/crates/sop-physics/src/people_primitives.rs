@@ -1,7 +1,7 @@
 //! Canonical Source Figure atlas bounds, shared unchanged by Native and browser.
 //! This observes authentic retained geometry and never advances animation.
 use anyhow::{Context,Result,ensure};
-use crate::actors::Primitive;
+use super::actors::Primitive;
 pub struct PeoplePrimitives {
     owner: sop_world::models::ModelIdentity,
     upright: Primitive,
