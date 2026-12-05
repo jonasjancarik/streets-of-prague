@@ -84,6 +84,8 @@ export async function observeTraffic(page,out,record){
  assert(city(s).actors.some(a=>a.two_wheel),'Source Bike/Moto presence must not be hidden');
  const before=new Map(city(s).actors.map(a=>[JSON.stringify(a.id),[a.x,a.y]]));
  s=await advance(page,120);record('traffic-same-actors-moved',s);
+ assert.equal(s.streaming.actor_gpu_loan,s.streaming.actor_gpu_bytes+s.streaming.actor_queue_bytes,'all resident actor banks plus exactly one bounded mutable publication must stay paid');
+ assert(s.streaming.actor_queue_bytes>0&&!s.streaming.actor_queue_pending,'accelerated steps must wait for actual actor Queue completion');
  assert(city(s).crowd.poses.some(p=>{const before=peopleBefore.get(JSON.stringify(p.id));return before&&!p.held&&Math.hypot(p.x-before[0],p.y-before[1])>.05;}),'real same-ID Source pedestrian did not walk');
  assert(city(s).actors.some(a=>{const p=before.get(JSON.stringify(a.id));return p&&Math.hypot(a.x-p[0],a.y-p[1])>.1;}),'actual same-ID traffic did not move');
  assert(s.cpu_ledger.used<=s.cpu_ledger.limit&&s.cpu_ledger.unattributed_cpu===0,'traffic loans must close actual Source CPU ledger');
@@ -120,7 +122,7 @@ export async function observeTraffic(page,out,record){
  record('traffic-same-car-seated',s);assert(s.game.driving&&!s.game.boarding.play&&same(s.streaming.physics.owned.id,id));assert.equal(s.streaming.physics.epoch,epoch);
  const distance=s.game.distance_driven;s=await advance(page,120,{throttle:.3});assert(s.game.distance_driven>distance+.5,'taken actual car did not drive');s=await advance(page,120,{brake:true});
  const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-traffic',1700000000500)),saved=JSON.parse(raw);assert(saved.car&&typeof saved.heat==='number');
- for(const v of ['third','eye','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},v);await page.screenshot({path:join(out,'traffic-owned-'+v+'.png')});}
+ for(const v of ['third','eye','overhead']){await page.evaluate(async v=>{__rust.view(v);await __rust.step(1);},v);await page.screenshot({path:join(out,'traffic-owned-'+v+'.png')});}
  assert(await page.evaluate(()=>__rust.interact()));s=await advance(page,180);assert(!s.game.driving&&s.streaming.physics.owned.parked&&same(s.streaming.physics.owned.id,id));
  const canceled=await page.evaluate(async raw=>{
   __rust.pause(true);const before=__rust.status(),draws=__rust.randomDraws(),slot=localStorage.getItem('save:hand:browser-traffic');
@@ -177,7 +179,7 @@ async function observeOccupiedCycle(page,out,record,kind){
  assert(!city(s).actors.some(a=>same(a.id,target)),'taken cycle still belongs to Traffic');assert(s.traffic_picture.avatars.visible<=48);
  const start=[s.game.car.x,s.game.car.y];s=await advance(page,120,{throttle:.25});assert(Math.hypot(s.game.car.x-start[0],s.game.car.y-start[1])>.5,'actual same cycle did not drive');s=await advance(page,180,{brake:true});assert(s.game.driving,'ordinary bounded cycle drive unexpectedly fell; preserve receipt');
  const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-traffic-cycle',1700000000600)),saved=JSON.parse(raw);assert.equal(saved.car.type,kind);assert.equal(saved.car.broken,0);assert.deepEqual(saved.car.blows,[]);assert.equal(saved.car.box??null,null);
- for(const v of ['third','eye','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},v);await page.screenshot({path:join(out,'traffic-owned-'+kind+'-'+v+'.png')});}
+ for(const v of ['third','eye','overhead']){await page.evaluate(async v=>{__rust.view(v);await __rust.step(1);},v);await page.screenshot({path:join(out,'traffic-owned-'+kind+'-'+v+'.png')});}
  assert(await page.evaluate(()=>__rust.interact()));s=record('traffic-'+kind+'-ordinary-E-return',await advance(page,1));assert(!s.game.driving&&s.streaming.physics.owned.parked&&same(s.streaming.physics.owned.id,target));
  // Bags keep Source E priority. A real nearby dropped box may be picked up
  // before the next E mounts the same vacant body; no target filtering.

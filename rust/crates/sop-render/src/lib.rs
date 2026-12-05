@@ -781,6 +781,26 @@ impl Renderer {
             .as_ref()
             .map_or(0, |m| m.preparation_chain_bytes)
     }
+    /// One browser actor publication, including Uint texture row capacity.
+    /// The caller must wait for actual Queue completion before reusing this
+    /// allowance. Shared Coupe poses are counted only by the near-car owner;
+    /// ground/carried bags occupy disjoint ranges of their single buffer.
+    /// Immutable geometry, VAT and material images have no recurring writer.
+    pub fn actor_queue_bytes(&self)->u64{
+        self.actors.iter().map(|a|a.pose.size()).sum::<u64>()
+        +self.hatch.as_ref().map_or(0,hatch::ReadyHatch::queue_bytes)
+        +self.detailed_avatar.as_ref().map_or(0,avatar::ReadyAvatar::queue_bytes)
+        +self.city_cars.as_ref().map_or(0,city_cars::CityCars::queue_bytes)
+        +self.near_city_cars.as_ref().map_or(0,near_city_cars::ReadyNearCityCars::queue_bytes)
+        +self.formed_sedan.as_ref().map_or(0,|s|s.ready.queue_bytes())
+        +self.formed_coupe.as_ref().map_or(0,|s|s.ready.queue_bytes())
+        +self.city_cycles.as_ref().map_or(0,city_cycles::ReadyCityCycles::queue_bytes)
+        +self.simple_people.as_ref().map_or(0,simple_people::ReadySimplePeople::queue_bytes)
+        +self.ground_bags.as_ref().map_or(0,ground_bags::ReadyGroundBags::queue_bytes)
+        +self.near_city_drivers.as_ref().map_or(0,near_city_drivers::ReadyNearCityDrivers::queue_bytes)
+        +self.city_avatars.as_ref().map_or(0,city_avatars::ReadyCityAvatars::queue_bytes)
+        +self.bus_service.as_ref().map_or(0,bus_service::ReadyBuses::queue_bytes)
+    }
     pub async fn prepare_foreground(
         &mut self,
         avatar: &sop_world::models::Model,

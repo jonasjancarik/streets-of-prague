@@ -642,6 +642,8 @@ pub struct ReadyNearCityCars {
     environment: Arc<()>,
 }
 impl ReadyNearCityCars {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.instances.buffer_bytes()+self.instances.texture_bytes()+self.external.buffer_bytes()+self.external.texture_bytes()+self.dents.buffer_bytes()+self.dents.texture_bytes()}
     /// Read-only shared pose resources for an additional complete source body.
     /// The caller must retain/check `token()` and use the published class range.
     pub(crate) fn formed_pose_resources(

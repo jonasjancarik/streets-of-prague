@@ -220,6 +220,8 @@ pub struct ReadyBuses {
     frame: Frame,
 }
 impl ReadyBuses {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.poses.buffer_bytes()+self.poses.texture_bytes()}
     pub(crate) fn cockpit_id(&self)->Option<u64>{self.frame.status.cockpit}
     pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;

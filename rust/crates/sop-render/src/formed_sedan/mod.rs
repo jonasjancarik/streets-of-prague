@@ -237,6 +237,8 @@ pub struct ReadyFormedSedan {
     environment: Arc<()>,
 }
 impl ReadyFormedSedan {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.poses.buffer_bytes()+self.poses.texture_bytes()+self.weather.size()}
     pub fn cockpit_id(&self) -> Option<CityActorId> {
         self.cockpit
     }

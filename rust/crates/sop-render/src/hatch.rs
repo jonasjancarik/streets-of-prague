@@ -359,6 +359,8 @@ pub struct ReadyHatch {
     pub preparation_chain_bytes: u64,
 }
 impl ReadyHatch {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.pose.size()+self.external_wheels.size()+self.dents.size()+self.secondary.as_ref().map_or(0,|_|HATCH_INSTANCE_GPU_BYTES as u64)}
     pub(crate) fn pose_ready(&self) -> bool { self.pose_ready }
     pub(crate) fn registration_resources(&self) -> (&wgpu::Texture, &wgpu::Sampler, u64) {
         (&self._texture, &self._sampler, self.texture_bytes)

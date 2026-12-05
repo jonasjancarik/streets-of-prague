@@ -29,6 +29,8 @@ pub struct WebGame {
     // it exhausted the 1MiB Wasm stack inside the genuine KTX2 decoder. Source
     // prepays this exact allocation before either current or recovered GPU exists.
     gpu: Option<Box<crate::gpu::BrowserGpu>>,
+    // Both possible renderer owners must drop before Source's GPU permits.
+    xr_graphics: Option<Box<xr::Graphics>>,
     canvas: web_sys::HtmlCanvasElement,
     graphics_generation: u64,
     destroyed_by_host: bool,
@@ -72,7 +74,6 @@ pub struct WebGame {
     touch: sop_app::touch::Raw,
     overhead_zoom: sop_app::overhead_zoom::State,
     last_camera: Option<sop_core::Camera>,
-    xr_graphics: Option<Box<xr::Graphics>>,
     /// Shared Source Settings rows; loaded by `settings_start` after create.
     settings: Option<crate::settings::Settings<WebStorage>>,
     /// Source first-person lens on foot (shared EyeCamera + WalkingGait).
@@ -649,12 +650,30 @@ impl WebGame {
         run: bool,
         strafe: bool,
     ) -> Result<(), JsValue> {
-        self.advance(dt, throttle, steer, brake, run, strafe)
-            .map_err(js_error)
+        // GLES dispatches completion callbacks while polling. This read-only
+        // poll must precede the gate; held frames cannot rely on advance().
+        if let Some(gpu)=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()){
+            gpu.renderer.poll_device_loss().map_err(js_error)?;
+        }
+        if let Some(source)=self.source.as_mut(){
+            if !source.actor_frame_ready(){self.accumulator=0.;return Ok(());}
+            source.begin_actor_frame().map_err(js_error)?;
+        }
+        let result=self.advance(dt, throttle, steer, brake, run, strafe);
+        if let Some(source)=self.source.as_ref()&&let Some(gpu)=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()){source.submit_actor_frame(&gpu.renderer.queue);}
+        result.map_err(js_error)
     }
 
     pub fn status(&self) -> Result<String, JsValue> {
         self.snapshot().map_err(js_error)
+    }
+
+    /// Read-only completion polling for the accelerated ordinary-control host.
+    /// JS yields between calls; no mutable Rust host borrow crosses that await.
+    pub fn actor_queue_ready(&self)->Result<bool,JsValue>{
+        let gpu=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()).ok_or_else(||js_error("graphics recovery in progress"))?;
+        gpu.renderer.poll_device_loss().map_err(js_error)?;
+        Ok(self.source.as_ref().is_none_or(|s|s.actor_frame_ready()))
     }
 
     pub fn graphics_lost(&self) -> bool {
@@ -686,7 +705,7 @@ impl WebGame {
             drop(old);
         }
         self.accumulator = 0.;
-        if let Some(source)=self.source.as_mut(){source.reset_render();}
+        if let Some(source)=self.source.as_mut(){source.reset_render();source.begin_actor_recovery().map_err(js_error)?;}
         let actor_cold=if self.detailed.is_some()||self.source.is_some()&&!self.materials{Some(self.source.as_ref().ok_or_else(||js_error("Source preparation owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
         let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,self.source.is_some(),self.materials,self.detailed.as_ref(),self.van.as_ref())
             .await
@@ -713,9 +732,9 @@ impl WebGame {
             source.release_material_pixels().map_err(js_error)?;
             source.admit_actor_gpu().map_err(js_error)?;
             if let Some(v)=self.van.as_ref(){v.prepare_near(&mut next.renderer,&source.cache).await.map_err(js_error)?;}
-            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph).await.map_err(js_error)?;}
+            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph,&source.cache).await.map_err(js_error)?;}
         }
-        if let Some(source)=self.source.as_mut(){source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
+        if let Some(source)=self.source.as_mut(){source.actors_ready(&next.renderer).map_err(js_error)?;source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
         if let Some(umbrellas)=self.umbrellas.as_ref(){
             let source=self.source.as_ref().ok_or_else(||js_error("Source umbrella recovery Cache"))?;
             let city=source.traffic.as_ref().ok_or_else(||js_error("Source umbrella recovery cohort"))?;
@@ -1000,11 +1019,11 @@ impl WebGame {
             state.release_material_pixels()?;
             state.admit_actor_gpu()?;
             if let Some(v)=van.as_ref(){v.prepare_near(&mut gpu.renderer,&state.cache).await?;}
-            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph).await?;}
+            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph,&state.cache).await?;}
         }
         // Initial page is small and uses the same bounded upload batches. Yield
         // to the browser between them; no Game is published without real floor.
-        if let Some(s)=source.as_mut(){s.restore_pages(&mut gpu.renderer).await?;}
+        if let Some(s)=source.as_mut(){s.actors_ready(&gpu.renderer)?;s.restore_pages(&mut gpu.renderer).await?;}
         let avatar = mvp.avatar.evaluator();
         let car = mvp.car.evaluator();
         // Paid from the same Source cache before any picture storage exists;
@@ -1666,6 +1685,7 @@ impl WebGame {
             ("formed_family", road.map_or(0, |r| n(&r["formed"]["retained_cpu"]))),
             ("owned_body", owned.as_ref().map_or(0, |o| n(&o["cpu"]))),
             ("traffic_assets",self.traffic_assets.as_ref().map_or(0,|t|t.cpu_bytes())),
+            ("actor_queue_callbacks",source.actor_frame_cpu_bytes()),
             ("umbrellas",self.umbrellas.as_ref().map_or(0,crate::umbrella_picture::State::bytes)),
             ("umbrella_renderer",self.umbrella_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
             ("spray",self.spray.as_ref().map_or(0,crate::spray::State::bytes)),

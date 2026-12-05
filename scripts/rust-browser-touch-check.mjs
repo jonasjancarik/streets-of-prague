@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {frontDoorPoint} from './rust-courier-smoke.mjs';
 export async function observeTouch(page,out,record){
  await page.setViewportSize({width:390,height:844});
- await page.evaluate(()=>{__rust.view('third');__rust.pause(false);__rust.step(1);});
+ await page.evaluate(async ()=>{__rust.view('third');__rust.pause(false);await __rust.step(1);});
  assert(await page.locator('#touch').isVisible());
  const step=n=>page.evaluate(n=>__rust.step(n),n),state=()=>page.evaluate(()=>__rust.status());
  const hold=async(selector,n)=>{const b=await page.locator(selector).boundingBox();assert(b);await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();const s=await step(n);await page.mouse.up();return s;};

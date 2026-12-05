@@ -226,6 +226,8 @@ pub struct ReadyNearCityDrivers {
 pub const CPU_CAPACITY_BYTES:usize=size_of::<ReadyNearCityDrivers>()+MAX_INSTANCES*(size_of::<Role>()+size_of::<TaggedDriver>()+64)+3*size_of::<Donor>();
 pub fn source_gpu_bytes(source:&PreparedTrafficDrivers)->usize{source.bytes()+MAX_INSTANCES*64}
 impl ReadyNearCityDrivers {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.instances.size()}
     pub fn owns(&self, s: &PreparedTrafficDrivers) -> bool {
         s.owns(&self.owner)
     }
