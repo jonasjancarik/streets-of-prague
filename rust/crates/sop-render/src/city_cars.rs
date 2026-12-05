@@ -530,7 +530,7 @@ pub(crate) mod tests {
         }
     }
     #[test]
-    fn mixed_classes_pack_contiguously_and_cull_actual_models_before_upload() {
+    fn mixed_classes_cull_color_ranges_and_retain_separate_shadow_ranges() {
         let mut f = Frame::new();
         let (c, s, r) = f
             .prepare(
@@ -547,9 +547,15 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!((s.candidates, s.visible, s.culled), (4, 3, 1));
         assert_eq!(r[0], 0..1);
-        assert_eq!(r[7], 1..3);
-        assert_eq!(f.packed.len(), 3);
-        assert_eq!(f.packed[2].model[3][0], 1.);
+        // Offscreen source bodies remain available to the independent shadow
+        // pass, so colour ranges skip their retained slots within each class.
+        assert_eq!(r[1], 1..1);
+        assert_eq!(f.shadow_ranges[1], 1..2);
+        assert_eq!(f.packed[1].model[3][0], 100000.);
+        assert_eq!(r[7], 2..4);
+        assert_eq!(f.shadow_ranges[7], 2..4);
+        assert_eq!(f.packed.len(), 4);
+        assert_eq!(f.packed[3].model[3][0], 1.);
         assert_eq!(c.view_projection, camera().matrix(1.5));
     }
     #[test]
