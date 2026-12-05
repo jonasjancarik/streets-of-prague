@@ -77,7 +77,7 @@ async function launch(extra=[]){
   confirmed=false;exited=false;log='';clearTimeout(hardTimer);
   const reservation=createServer();await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port=reservation.address().port;await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
-  const args=['--stream','--source-atmosphere',...(surfaceSheen?['--rapier-r1','--rapier-r2']:[]),'--scripted','--mute','--diagnostics','basic',...(!extra.includes('--resume')?['--at=-0.5,34']:[]),
+  const args=['--stream','--source-atmosphere',...(surfaceSheen?['--rapier-r1','--rapier-r2']:[]),'--scripted','--mute','--test-render-hz','5','--diagnostics','basic',...(!extra.includes('--resume')?['--at=-0.5,34']:[]),
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,
     '--test-port',String(port),'--width','960','--height','640',...(facadeCache?['--facade-cache',facadeCache]:[]),...extra];
   child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
