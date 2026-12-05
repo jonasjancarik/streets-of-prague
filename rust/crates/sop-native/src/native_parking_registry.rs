@@ -249,12 +249,14 @@ impl Registry {
         self.homes[home].cars[row].selected=true;self.promotions.push(Promotion{home,row,proof});Ok(true)
     }
     #[cfg(feature="rapier-physics")]
-    pub fn publish_promotions(&mut self,motion:&mut NativeMotion,world:&impl Ground)->Result<()>{
+    pub fn publish_promotions(&mut self,motion:&mut NativeMotion,bridge:&mut crate::native_motion_bridge::NativeMotionBridge,world:&impl Ground)->Result<bool>{
+        let cycles=self.promotions.iter().filter(|p|self.homes[p.home].cars[p.row].owner.as_ref().is_some_and(|c|c.car().two_wheel().is_some())).count();if !bridge.parked_picture_room(self.promotions.len()-cycles,cycles).map_err(|e|anyhow::anyhow!("parked picture phase: {e:?}"))?{return Ok(false);}
         for promotion in self.promotions.drain(..){let home=&mut self.homes[promotion.home];let entry=&mut home.cars[promotion.row];let p=entry.owner.take().context("parked actual chosen owner disappeared")?;let id=p.id();
             let vehicle=match p.activate(promotion.proof){Ok(v)=>v,Err(rejected)=>{entry.owner=Some(*rejected.car);anyhow::bail!("parked activation: {:?}",rejected.error);}};
             if let Err(rejected)=motion.insert_source_parked(self.epoch,vehicle,&self.ids,world){entry.owner=Some(sop_core::traffic::ParkedCar::restore_unpublished(rejected.vehicle,&self.ids).map_err(|_|anyhow::anyhow!("parked unpublished owner changed"))?);anyhow::bail!("parked Motion publication: {:?}",rejected.error);}
+            bridge.publish_parked_picture(motion,id,entry.pose).map_err(|e|anyhow::anyhow!("parked accepted same-owner picture: {e:?}"))?;
             home.bank.as_ref().unwrap().invalidate(id)?;entry.active=Some(id);
-        }Ok(())
+        }Ok(true)
     }
     pub fn status(&self,point:[f64;2],motion:Option<&NativeMotion>)->serde_json::Value{
         // Bounded status-only observations. No simulation query, floor sample,

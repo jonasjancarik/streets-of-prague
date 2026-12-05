@@ -730,11 +730,11 @@ impl App {
     pub(super) fn prepare_parked_r2(&mut self)->Result<bool>{
         let external_walker=self.play_options().external_walker_motion;
         if self.parking.live.is_none(){return Ok(true);}
-        let (Some(stream),Some(mvp),Some((motion,_)),Some(traffic))=(&self.streaming,&self.mvp,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking actual live scene owners absent");};
+        let (Some(stream),Some(mvp),Some((motion,bridge)),Some(traffic))=(&self.streaming,&self.mvp,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking actual live scene owners absent");};
         let registry=self.parking.live.as_mut().unwrap();
         ensure!(registry.owns(stream.index(),self.scene_epoch),"parking actual live map/epoch");
         let world=GroundView::new(&mvp.world,Some(stream));
-        if self.r2_people.as_ref().is_none_or(|p|!mvp.avatar.owns(&p.owner)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
+        if self.r2_people.as_ref().is_none_or(|p|!p.owns(&mvp.avatar)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
         let walker=if let Some(body)=self.player_air.flight_body(){Some(body)}else if !self.game.driving&&!self.game.boarding.active()&&!external_walker{
             let w=&self.game.walker;let h=self.game.walker_support.height.context("parked actual Walker height preparing")?+w.visual_offset();
             Some(Snapshot{key:ActorKey::Walker,primitive:self.r2_people.as_ref().unwrap().primitive(w.down>0.,w.animation),matrix:glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(w.h),glam::DVec3::new(w.x,h,-w.y)).to_cols_array_2d(),velocity:[w.vx,0.,-w.vy],angular_velocity:[0.;3],mass:0.})
@@ -778,9 +778,11 @@ impl App {
             match motion.parked_handback_ready(id){Ok(())=>{},Err(crate::native_motion::Error::Sequence)=>continue,Err(e)=>anyhow::bail!("parked handback Motion owner: {e:?}")}
             if !self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{continue;}
             traffic.parked_handback_ready()?;
+            bridge.parked_handback_picture_ready(motion,id).map_err(|e|anyhow::anyhow!("parked picture handback preflight: {e:?}"))?;
             let sequence=v.car.external_motion.context("parked settled readback")?.sequence;
             let plan=match registry.prepare_handback(stream.index(),&stream.cache,v,sequence,&world){Ok(Some(p))=>p,Ok(None)=>continue,Err(e) if e.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))=>{self.physics.r2_consumer_wait(Some("actual_parked_handback_credit"));return Ok(false);},Err(e)=>return Err(e)};
             let witness=self.physics.handback_r2_parked(u64::from(self.scene_epoch),v)?;
+            bridge.handback_parked_picture(motion,id).map_err(|e|anyhow::anyhow!("parked acknowledged picture handback: {e:?}"))?;
             let vehicle=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parked same-lease handback: {e:?}"))?;
             registry.commit_handback(plan,witness,vehicle)?;
             traffic.forget_parked_active_snapshot(id);
@@ -788,7 +790,7 @@ impl App {
         }
         let planned=registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics)})?;
         if !planned{self.physics.r2_consumer_wait(registry.wait().or(Some("actual_parked_vehicle_support")));return Ok(false);}
-        registry.publish_promotions(motion,&world)?;
+        if !registry.publish_promotions(motion,bridge,&world)?{self.physics.r2_consumer_wait(Some("actual_parked_picture_capacity"));return Ok(false);}
         Ok(true)
     }
 }

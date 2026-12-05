@@ -2486,8 +2486,8 @@ impl App {
         self.player_vehicle = Default::default();
         self.controlled_appearance = None;
         self.controlled_view.reset();
-        self.source_hatch=None;
-        if let Some(g)=&mut self.gpu{g.renderer.clear_source_hatch();}
+        if self.source_hatch.as_ref().is_some_and(|s|self.city_motion.as_ref().is_some_and(|(m,_)|m.vehicle(s.id()).is_some())){self.source_hatch.as_mut().unwrap().rebind_epoch(self.scene_epoch,next_epoch)?;}else{self.source_hatch=None;if let Some(g)=&mut self.gpu{g.renderer.clear_source_hatch();}}
+        if let Some(view)=&mut self.cycle_visuals{view.rebase_gameplay_elapsed(self.game.elapsed)?;}
         self.cockpit = None;
         self.cockpit_refusal = None;
         self.foreground_bodies = None;
@@ -8164,6 +8164,7 @@ impl App {
         Ok(())
     }
     fn refresh_cycle_view(&mut self, _camera_dt: f64) -> Result<()> {
+        if self.population_picture_held()?{return Ok(());}
         if self.city_continuation.is_some(){return Ok(());}
         let elapsed=self.game.elapsed;
         let tier=self.graphics_settings.inputs().street;

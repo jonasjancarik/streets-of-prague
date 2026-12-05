@@ -167,6 +167,16 @@ pub struct NativeMotionBridge {
     host_transforms: [Option<(Key, presentation::Transform)>; 2],
 }
 impl NativeMotionBridge {
+    /// Same accepted parked picture changes owner synchronously; no solve or
+    /// animation clock is advanced while its first physical publication waits.
+    pub fn parked_picture_room(&self,cars:usize,cycles:usize)->Result<bool,Error>{if self.fault.is_some()||self.pending.is_some()||self.contact_phase.is_some(){return Err(Error::Sequence);}Ok(cars<=self.poses.capacity()-self.poses.len()&&cycles<=self.cycle_poses.capacity()-self.cycle_poses.len())}
+    #[cfg(feature="rapier-physics")]
+    pub fn publish_parked_picture(&mut self,motion:&NativeMotion,id:CityActorId,transform:presentation::Transform)->Result<(),Error>{
+        let v=motion.vehicle(id).ok_or(Error::Ownership)?;if !v.source_parked_origin()||self.poses.iter().any(|p|p.id==id)||self.cycle_poses.iter().any(|p|p.id==id){return Err(Error::Ownership);}let c=&v.car;let mut paint=native_traffic::paint(v.paint()).map_err(Error::Traffic)?;if c.burnt==Some(true){paint[3]=2.;}let height=v.support.height.ok_or(Error::Pose)?;
+        match c.kind(){VehicleKind::FourWheel(_)=>{if !self.parked_picture_room(1,0)?{return Err(Error::Limit);}self.poses.push(Pose{id,class:c.four_wheel().ok_or(Error::Pose)?.class,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,braking:c.braking,angular_velocity:c.w,loose:true,broken:c.damage_state().map_or(0,|d|d.broken()),wheel_picture:native_traffic::WheelPicture::from_car(c),transform});},VehicleKind::TwoWheel(kind)=>{if !self.parked_picture_room(0,1)?{return Err(Error::Limit);}self.cycle_poses.push(CyclePose{id,kind,courier:c.courier,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,angular_velocity:c.w,loose:true,braking:c.braking,transform,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()});}}Ok(())
+    }
+    pub fn parked_handback_picture_ready(&self,motion:&NativeMotion,id:CityActorId)->Result<(),Error>{self.parked_picture_room(0,0)?;motion.parked_handback_ready(id).map_err(Error::Motion)?;if self.cycle_poses[..self.traffic_cycles].iter().any(|p|p.id==id){return Err(Error::Sequence);}Ok(())}
+    pub fn handback_parked_picture(&mut self,motion:&NativeMotion,id:CityActorId)->Result<(),Error>{self.parked_handback_picture_ready(motion,id)?;self.poses.retain(|p|p.id!=id);self.cycle_poses.retain(|p|p.id!=id);Ok(())}
     pub(crate) fn continuation_bytes()->usize{std::mem::size_of::<Option<ContactPhase>>()}
     pub fn pre_snapshot_return(&self,motion:&NativeMotion,epoch:u64,stamp:u64,id:CityActorId)->Result<native_motion::PreSnapshotReturn,Error>{
         if self.fault.is_some()||self.pending.is_some(){return Err(Error::Sequence)}

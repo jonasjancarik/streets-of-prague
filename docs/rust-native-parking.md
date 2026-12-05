@@ -85,3 +85,23 @@ edge/station data is not a claim that the departure scheduler is connected.
 Source references: `src/tiles.ts` builds the sorted 3x3 neighbourhood and tile RNG;
 `src/parking.ts` owns offers, demand, constructor and placement order;
 `src/main.ts` installs tile cars and clears tile association only at takeSeat.
+
+Accepted picture handoff is synchronous with the same lease: promotion inserts the
+existing cached parked transform into the paid Bridge picture before the logical
+row is masked, and acknowledged handback removes that same full-ID Bridge row
+before it becomes logical again. Capacity/phase checks precede body or lease
+changes. No animation clock or extra solve runs during this transfer. Named
+restored Hatch pictures survive reset when their same Motion owner survives.
+
+`State::visit_accepted_light` exposes the same accepted logical four-wheel rows
+with body transform, canonical four-height ground transform, actual selected
+support floor and pre-kerb terrain-below. These cached values are distinct; a
+tilting post-shunt body never substitutes model-origin height for lamp ground.
+Promoted/taken rows remain excluded and use their existing active picture path.
+
+Final current-Root integration metadata passes both Native feature and strict
+default paths, plus all existing Physics test declarations. The bounded metadata
+outputs total 127,584,435 bytes. JS parser and existing observer self-test pass.
+These are source/type checks; the accepted Native census, rendered cohort fit,
+parking Moto interaction and ordinary reset/menu/fresh device flow remain the
+combined candidate acceptance work.

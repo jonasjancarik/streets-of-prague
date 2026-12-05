@@ -158,7 +158,7 @@ impl App {
     #[cfg(feature="rapier-physics")]
     pub(super) fn retire_parking_tiles(&mut self)->Result<bool>{
         let Some(registry)=self.parking.live.as_mut()else{return Ok(true);};
-        let (Some(stream),Some((motion,_)),Some(traffic))=(&self.streaming,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking retirement actual scene owners");};
+        let (Some(stream),Some((motion,bridge)),Some(traffic))=(&self.streaming,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking retirement actual scene owners");};
         anyhow::ensure!(registry.owns(stream.index(),self.scene_epoch),"parking retirement actual map/epoch");
         if !self.physics.r2_acknowledged(u64::from(self.scene_epoch))?{return Ok(false);}
         while let Some(home)=registry.stale_home(stream.index(),&stream.cache){
@@ -167,6 +167,7 @@ impl App {
             for row in 0..registry.home_count(home){if let Some(id)=registry.home_active_at(home,row){
                 let Some(v)=motion.vehicle(id)else{return Ok(false);};
                 match motion.parked_handback_ready(id){Ok(())=>{},Err(native_motion::Error::Sequence)=>return Ok(false),Err(e)=>anyhow::bail!("parking tile retirement phase: {e:?}")}
+                bridge.parked_handback_picture_ready(motion,id).map_err(|e|anyhow::anyhow!("parking retired picture preflight: {e:?}"))?;
                 traffic.source_loose_retirement_ready(v)?;
                 let key=sop_core::fire::Key::City(id);let referenced=self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key));
                 if referenced{let source=self.fire.sources.as_ref().context("parking retained actual Fire source")?;source.preflight_retire_actual(id)?;retained+=1;}
@@ -175,6 +176,7 @@ impl App {
             for row in 0..registry.home_count(home){if let Some(id)=registry.home_active_at(home,row){
                 let v=motion.vehicle(id).unwrap();traffic.mark_source_loose_retired(v)?;
                 self.physics.retire_r2_car(u64::from(self.scene_epoch),Some(id))?;
+                bridge.handback_parked_picture(motion,id).map_err(|e|anyhow::anyhow!("parking retired accepted picture: {e:?}"))?;
                 let v=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parking same-lease tile drop: {e:?}"))?;
                 let key=sop_core::fire::Key::City(id);let referenced=self.fire.owner.as_ref().is_some_and(|f|f.references(key));
                 if let (Some(source),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){source.retire_actual(v,fires,referenced,false)?;}else{drop(v);}

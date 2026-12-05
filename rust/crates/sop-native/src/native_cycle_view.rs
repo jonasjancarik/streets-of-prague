@@ -876,6 +876,7 @@ impl CycleView {
         Ok(())
     }
     /// Only actual consumed gameplay advances mounted presentation clocks.
+    pub fn rebase_gameplay_elapsed(&mut self,elapsed:f64)->Result<()>{ensure!(elapsed.is_finite()&&elapsed>=0.,"actual reset rider gameplay origin");self.gameplay_elapsed=Some(elapsed);Ok(())}
     pub fn consume_gameplay_elapsed(&mut self,elapsed:f64)->Result<f64>{
         ensure!(elapsed.is_finite()&&elapsed>=0.,"actual rider gameplay clock");
         let dt=self.gameplay_elapsed.map_or(0.,|old|(elapsed-old).max(0.));self.gameplay_elapsed=Some(elapsed);Ok(dt)

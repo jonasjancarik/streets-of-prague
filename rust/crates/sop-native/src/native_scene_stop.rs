@@ -138,6 +138,12 @@ impl App {
             self.player_vehicle.city_id().is_none(),
             "controlled vehicle must return through its owner"
         );
+        anyhow::ensure!(
+            self.source_hatch
+                .as_ref()
+                .is_none_or(|s| s.owns(self.scene_epoch, s.id())),
+            "stopped Source Hatch picture epoch"
+        );
         if !self.options.rapier_r2 {
             return Ok(true);
         }
@@ -217,7 +223,10 @@ impl App {
         if !self.physics.external_stop_epoch_ready(u64::from(old))? {
             return Ok(false);
         }
-        if let Some((m, _)) = &self.city_motion {
+        if let Some((m, bridge)) = &self.city_motion {
+            if bridge.parked_picture_room(0, 0).is_err() {
+                return Ok(false);
+            }
             if m.frame_pending() {
                 return Ok(false);
             }
@@ -380,6 +389,12 @@ impl App {
             self.player_vehicle.city_id().is_none(),
             "controlled vehicle must return through its owner"
         );
+        anyhow::ensure!(
+            self.source_hatch
+                .as_ref()
+                .is_none_or(|s| s.owns(self.scene_epoch, s.id())),
+            "stopped Source Hatch picture epoch"
+        );
         Ok(true)
     }
     pub(super) fn commit_scene_stop(&mut self) -> Result<()> {
@@ -454,7 +469,14 @@ impl App {
                 }
             }
             let r = self.parking.live.as_mut().unwrap();
-            let m = &mut self.city_motion.as_mut().unwrap().0;
+            let (m, bridge) = self.city_motion.as_mut().unwrap();
+            for e in &p.entries {
+                if r.linked(e.id) && m.vehicle(e.id).is_some() {
+                    bridge
+                        .handback_parked_picture(m, e.id)
+                        .map_err(|e| anyhow::anyhow!("stopped actual parked picture: {e:?}"))?;
+                }
+            }
             r.apply_epoch_stop(stop, m, |id| {
                 p.entries
                     .binary_search_by_key(&id.encoded(), |e| e.id.encoded())

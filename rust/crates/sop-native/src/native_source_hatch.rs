@@ -41,6 +41,7 @@ impl State {
     pub fn id(&self) -> CityActorId {
         self.id
     }
+    pub fn rebind_epoch(&mut self,old:u32,next:u32)->Result<()>{ensure!(self.epoch==old&&old.checked_add(1)==Some(next),"Source Hatch stopped picture owner");self.epoch=next;Ok(())}
     pub fn registration(&self) -> u32 {
         self.motion.registration()
     }

@@ -219,7 +219,6 @@ impl AreaCache {
         ensure!(entries.capacity()==required,"actual car area census allocation");
         entries.extend_from_slice(&self.entries);let old=std::mem::replace(&mut self.entries,entries);drop(old);self.limit=required;Ok(())
     }
-    pub fn reset_scene(&mut self){self.entries.clear();self.frame=0;self.looked_up=0;self.reused=0;}
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.entries.capacity() * size_of::<Entry>()
     }
