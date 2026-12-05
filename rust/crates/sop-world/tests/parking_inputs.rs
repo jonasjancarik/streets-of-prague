@@ -304,3 +304,44 @@ fn actual_cold_job_accounts_receipt_and_cache_retirement_drops_it() {
     assert!(prepared.parking.is_err());
     assert!(!prepared.world.tiles.is_empty());
 }
+#[test]
+fn accepted_recipe_witness_does_not_keep_retired_world_or_retarget_replacement() {
+    use sop_world::parking_inputs::context::Home;
+    fn page(index: &Arc<MapIndex>, source: &Memory) -> sop_world::tile_job::PreparedTile {
+        immediate(TileBytes::fetch(source, index, TileId(0, 0)))
+            .unwrap()
+            .with_source_ground()
+            .with_standing_request(sop_world::standing_trees::Request::Requested)
+            .build(index.clone())
+            .unwrap()
+    }
+    let (index, source) = tiny(minimal());
+    let prepared = page(&index, &source);
+    let mut cache = Cache::new(Budget::default()).unwrap();
+    let demand = Demand { tile: TileId(0, 0), priority: 0, required: true };
+    cache.reconcile([demand]).unwrap();
+    let ticket = cache.requests()[0];
+    let bytes = prepared.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((prepared, bytes))));
+    let prepared = cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
+    let loan = cache.reserve_temporary_cpu(Home::pin_bytes(prepared).unwrap()).unwrap();
+    let home = Home::pin(&index, ticket, prepared, loan.bytes()).unwrap();
+    let world = Arc::downgrade(&prepared.world);
+    let stamp = home.stamp().unwrap();
+    assert!(stamp.matches(&index, ticket, prepared));
+    assert!(!stamp.matches(&Arc::new((*index).clone()), ticket, prepared));
+    cache.reconcile([]).unwrap();
+    assert!(world.upgrade().is_some()); // only the genuine worker pin remains
+    drop(home);
+    drop(loan);
+    assert!(world.upgrade().is_none()); // completed witness is weak, not a World pin
+    cache.reconcile([demand]).unwrap();
+    let replacement = cache.requests()[0];
+    assert_ne!(replacement, ticket);
+    let prepared = page(&index, &source);
+    let bytes = prepared.cpu_budget_bytes;
+    assert!(cache.finish(replacement, Ok((prepared, bytes))));
+    let prepared = cache.resident(replacement.tile).unwrap().payload.as_ref().unwrap();
+    assert!(!stamp.owns_payload(&index, replacement, prepared));
+    assert!(!stamp.matches(&index, ticket, prepared));
+}

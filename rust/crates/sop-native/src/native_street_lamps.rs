@@ -469,21 +469,15 @@ impl State {
     /// Standing Source poles, including the actual generated ownership cohort;
     /// never the camera-near or capped rendered models. No draw/physics owner
     /// is created here, and existing full-origin knockdown masks remain valid.
-    pub(crate) fn parking_posts(&self,source:&Loaded,epoch:u32,world:&Arc<sop_world::bounded::World>,available:usize)->Result<Vec<sop_world::parking_inputs::producer::Post>>{
+    pub(crate) fn visit_parking_posts(&self,source:&Loaded,epoch:u32,world:&Arc<sop_world::bounded::World>,mut visit:impl FnMut(sop_world::parking_inputs::producer::Post))->Result<()> {
         ensure!(self.origin.epoch==Some(epoch)&&source.survey.owns(&world.index)&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world))),"parking actual lamp map/epoch/World owner");
         ensure!(source.lit_error.is_none(),"parking actual generated lamp source unavailable");
         let b=world.bounds;let bounds=[b[0]-10.,b[1]-10.,b[2]+10.,b[3]+10.];
-        let scan=|visit:&mut dyn FnMut(Row)|{
-            let mut add=|r:Row|{if ![0,2,3].contains(&r.kind)||r.point[0]<bounds[0]||r.point[0]>bounds[2]||r.point[1]<bounds[1]||r.point[1]>bounds[3]{return;}
-                #[cfg(feature="rapier-physics")] if self.post_is_down(r){return;}
-                visit(r);
-            };
-            for &row in source.survey.rows(){add(row);}self.generated.parking_posts(bounds,add);
+        let mut add=|r:Row|{if ![0,2,3].contains(&r.kind)||r.point[0]<bounds[0]||r.point[0]>bounds[2]||r.point[1]<bounds[1]||r.point[1]>bounds[3]{return;}
+            #[cfg(feature="rapier-physics")] if self.post_is_down(r){return;}
+            visit(sop_world::parking_inputs::producer::Post{point:r.point,radius:0.15});
         };
-        let mut count=0usize;scan(&mut |_|count+=1);
-        let bytes=count.checked_mul(size_of::<sop_world::parking_inputs::producer::Post>()).and_then(|n|n.checked_add(size_of::<Vec<sop_world::parking_inputs::producer::Post>>())).context("parking standing lamp snapshot bytes")?;
-        ensure!(bytes<=available,"parking prepaid lamp snapshot");let mut out=Vec::new();out.try_reserve_exact(count)?;
-        scan(&mut |row|out.push(sop_world::parking_inputs::producer::Post{point:row.point,radius:0.15}));Ok(out)
+        for &row in source.survey.rows(){add(row);}self.generated.parking_posts(bounds,add);Ok(())
     }
     pub fn generated_samples(&self) -> Vec<serde_json::Value> {
         let point = self.view.map_or([0.; 2], |v| v.point);

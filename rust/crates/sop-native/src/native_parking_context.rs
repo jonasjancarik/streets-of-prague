@@ -103,36 +103,66 @@ impl Sources<'_> {
         }
         Ok(())
     }
-    pub fn snapshot(&self, available: usize) -> Result<Snapshot> {
-        let mut posts =
-            self.lamps
-                .parking_posts(self.lamp_source, self.epoch, self.page.world(), available)?;
+    fn visit(&self, mut visit: impl FnMut(Post) -> Result<()>) -> Result<()> {
+        let mut result = Ok(());
+        self.lamps.visit_parking_posts(
+            self.lamp_source,
+            self.epoch,
+            self.page.world(),
+            |post| {
+                if result.is_ok() {
+                    result = visit(post);
+                }
+            },
+        )?;
+        result?;
+        self.extra(visit)
+    }
+    /// Revalidate the actual copied points/radii, without a second Vec or a
+    /// hash-only authorization. No emitter, placement or gameplay clock runs.
+    pub fn matches(&self, expected: &[Post]) -> Result<bool> {
         let mut count = 0usize;
-        self.extra(|_| {
-            count = count
-                .checked_add(1)
-                .context("parking actual post count overflow")?;
+        let mut same = true;
+        self.visit(|post| {
+            same &= expected
+                .get(count)
+                .is_some_and(|p| p.point == post.point && p.radius == post.radius);
+            count = count.checked_add(1).context("parking post witness count")?;
             Ok(())
         })?;
-        let total = posts
-            .len()
-            .checked_add(count)
-            .context("parking actual post snapshot count")?;
-        // Vec replacement/growth can overlap its previous buffer. The complete
-        // old + requested new allocation is charged before try_reserve_exact.
-        let bytes = (posts.capacity() + total)
+        Ok(same && count == expected.len() && self.page.current())
+    }
+    pub fn snapshot_bytes(&self) -> Result<usize> {
+        let mut count = 0usize;
+        self.visit(|_| {
+            count = count.checked_add(1).context("parking current post count")?;
+            Ok(())
+        })?;
+        count
             .checked_mul(size_of::<Post>())
             .and_then(|n| n.checked_add(size_of::<Snapshot>()))
-            .context("parking post snapshot overlap")?;
-        ensure!(bytes <= available, "parking prepaid full post snapshot");
+            .context("parking current post snapshot bytes")
+    }
+    pub fn snapshot(&self, available: usize) -> Result<Snapshot> {
+        let bytes = self.snapshot_bytes()?;
+        ensure!(
+            bytes <= available,
+            "parking prepaid full current post snapshot"
+        );
+        let count = (bytes - size_of::<Snapshot>()) / size_of::<Post>();
+        let mut posts = Vec::new();
         posts.try_reserve_exact(count)?;
-        self.extra(|post| {
+        self.visit(|post| {
+            ensure!(
+                posts.len() < count,
+                "parking post cohort changed while copying"
+            );
             posts.push(post);
             Ok(())
         })?;
         ensure!(
-            posts.len() == total && self.page.current(),
-            "parking actual Source post owner changed"
+            posts.len() == count && self.page.current(),
+            "parking current Source post owner changed"
         );
         Ok(Snapshot {
             stamp: hash(&posts),

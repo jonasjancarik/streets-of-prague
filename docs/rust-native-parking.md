@@ -30,3 +30,28 @@ Own production World metadata passed against exact immutable R69b Core/third-
 party declarations, with no codegen/link/GPU. The focused existing test added
 is `actual_areas_fallback_and_original_demand_records_keep_source_selection`
 in `sop-world --test parking_inputs`; execution remains for the shared batch.
+
+The pure foundation now includes the ordered nine-JSON `neighbors` cohort,
+Source offers/demand/clearance/obstacles, and the complete private per-tile Car
+constructor. `producer::prepare` requires the genuine accepted `context::Home`,
+current posts and actual bus exclusions; it cannot substitute stripped movement
+metadata or empty missing fields. Its result has no City lease/body/controller.
+
+The actual generator ID grammar uses a bounded allocation-free cold comparator
+for `localeCompare` punctuation-before-digit ordering, including signed country
+coordinates. Unrecognized legacy label bytes use a stable internal order rather
+than an operating-system locale. This intentional internal difference does not
+change map content or create a new locale dependency. Equal IDs retain source
+occurrence order.
+
+A completed source witness is weak: the existing accepted support tickets keep
+real initial floors until publication, while the finished car recipe does not
+pin obsolete Worlds forever. Full ticket, actual map/World/receipt identity,
+source digest and pre-publication tree/shelter revisions are checked. Mutable
+post-publication trees do not regenerate an existing parked-car population.
+
+This remains a foundation checkpoint, not an accepted census or playable parking
+claim. Native worker, namespace/count funding, same-body publication, ordinary
+E/save/return and natural pavement departures are the continuing owned queue.
+The existing `parking_inputs` tests cover fallback/order/invoice and checked
+witness retirement; execution of the new witness case awaits the combined graph.

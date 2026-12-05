@@ -162,9 +162,55 @@ impl<'a> Neighborhood<'a> {
             .pages()
             .flat_map(|p| p.navigation.drive.iter())
             .collect();
-        refs.sort_by(|a, b| a.id.cmp(&b.id));
+        refs.sort_by(|a, b| source_id_order(&a.id, &b.id));
         // Cloning is part of the caller's prepaid input/topology credit, not a
         // retained copy of the live navigation graph or a second movement owner.
         Ok(graph.add_batch(refs.into_iter().cloned().collect())?)
+    }
+}
+
+/// Source generator IDs contain lowercase ASCII node labels, signed integer
+/// coordinates, '_' and '>'. Their localeCompare order is portable with this
+/// cold, allocation-free key. Unrecognized legacy label bytes use a stable
+/// internal order; no host locale changes placement between Native/browser.
+pub fn source_id_order(a: &str, b: &str) -> std::cmp::Ordering {
+    fn weight(b: u8) -> u16 {
+        match b {
+            b'_' => 0,
+            b'-' => 1,
+            b'>' => 2,
+            b'0'..=b'9' => 10 + u16::from(b - b'0'),
+            b'a'..=b'z' => 32 + u16::from(b - b'a'),
+            other => 128 + u16::from(other),
+        }
+    }
+    a.bytes().map(weight).cmp(b.bytes().map(weight))
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn source_generator_signed_coordinates_keep_portable_neighbor_order() {
+        // Existing make.rs/raw.rs/graph.rs generator grammar, localeCompare's
+        // punctuation-before-digits semantics; no numeric collation or RNG.
+        let mut ids = [
+            "c-10_2>r1_2>0",
+            "c-1_2>r1_2>0",
+            "c1_2>r1_2>0",
+            "c10_2>r1_2>0",
+        ];
+        ids.sort_by(|a, b| super::source_id_order(a, b));
+        assert_eq!(
+            ids,
+            [
+                "c-1_2>r1_2>0",
+                "c-10_2>r1_2>0",
+                "c1_2>r1_2>0",
+                "c10_2>r1_2>0"
+            ]
+        );
+        assert_eq!(
+            super::source_id_order("1>2>0", "1>2>0"),
+            std::cmp::Ordering::Equal
+        );
     }
 }

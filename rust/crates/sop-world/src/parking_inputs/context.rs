@@ -276,3 +276,57 @@ impl Home {
                 .is_ok_and(|r| self.receipt.same_owner(r))
     }
 }
+
+/// Publication witness; it does not pin an obsolete World after a cold job.
+/// The host retains its actual accepted support tickets until actor handoff.
+/// Later tree/shelter changes do not regenerate already-created parked cars.
+pub struct Stamp {
+    ticket: Ticket,
+    source_digest: [u8; 32],
+    world: std::sync::Weak<crate::bounded::World>,
+    receipt: std::sync::Weak<super::Snapshot>,
+    tree_revision: u64,
+    shelter_revision: Option<u64>,
+}
+impl Home {
+    pub fn stamp(&self) -> Result<Stamp> {
+        ensure!(self.current(), "parking current accepted source stamp");
+        Ok(Stamp {
+            ticket: self.ticket,
+            source_digest: self.source_digest,
+            world: Arc::downgrade(&self.world),
+            receipt: Arc::downgrade(&self.receipt.0),
+            tree_revision: self.tree_revision,
+            shelter_revision: self.shelter_revision,
+        })
+    }
+}
+impl Stamp {
+    pub fn ticket(&self) -> Ticket {
+        self.ticket
+    }
+    pub fn owns_payload(
+        &self,
+        index: &Arc<MapIndex>,
+        ticket: Ticket,
+        prepared: &PreparedTile,
+    ) -> bool {
+        self.ticket == ticket
+            && self.source_digest == prepared.source_digest
+            && Arc::ptr_eq(index, &prepared.world.index)
+            && self.world.ptr_eq(&Arc::downgrade(&prepared.world))
+            && prepared
+                .parking
+                .as_ref()
+                .is_ok_and(|r| self.receipt.ptr_eq(&Arc::downgrade(&r.0)))
+    }
+    pub fn matches(&self, index: &Arc<MapIndex>, ticket: Ticket, prepared: &PreparedTile) -> bool {
+        self.owns_payload(index, ticket, prepared)
+            && prepared
+                .world
+                .standing
+                .as_ref()
+                .is_some_and(|s| s.revision() == self.tree_revision)
+            && prepared.world.shelters.as_ref().map(|s| s.revision()) == self.shelter_revision
+    }
+}

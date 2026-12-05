@@ -55,10 +55,10 @@ pub(crate) struct Work {
     night: bool,
     graph: GraphBudget,
     cancel: Arc<AtomicBool>,
-    permit: Arc<TemporaryCpu>,
-    extra: [Option<TemporaryCpu>; 2],
     raw: Vec<Raw>,
     buses: Option<Vec<u8>>,
+    permit: Arc<TemporaryCpu>,
+    extra: [Option<TemporaryCpu>; 2],
 }
 pub(crate) struct Start {
     pub epoch: u32,
@@ -72,9 +72,17 @@ pub(crate) struct Start {
     pub cancel: Arc<AtomicBool>,
     pub permit: Arc<TemporaryCpu>,
 }
+pub(crate) struct Failure {
+    pub key: Key,
+    pub error: String,
+    pub retired: bool,
+    _permit: Arc<TemporaryCpu>,
+    _extra: [Option<TemporaryCpu>; 2],
+}
 pub(crate) struct Completed {
     pub key: Key,
     pub home: Home,
+    pub posts: Vec<Post>,
     pub post_stamp: u64,
     pub output: producer::Output,
     permit: Arc<TemporaryCpu>,
@@ -85,7 +93,8 @@ pub(crate) struct Completed {
 pub(crate) enum ResultKind {
     Complete(Completed),
     MoreCredit { work: Work, bytes: usize },
-    Failed { key: Key, error: String },
+    GraphCredit { work: Work },
+    Failed(Failure),
 }
 impl Work {
     /// Encoded neighbors, their typed original parking/navigation cohorts and
@@ -96,13 +105,13 @@ impl Work {
         sop_world::streaming::checked_bytes([
             home_bytes,
             post_bytes,
-            size_of::<Self>(),
+            size_of::<Self>() + size_of::<ResultKind>() + 1024 + 8 * size_of::<usize>(),
             NEIGHBORS * size_of::<Raw>(),
             NEIGHBORS * READ * 2,
             BUS_READ * 2,
             32 * 1024 * 1024,
             NEIGHBORS * READ * 32,
-            BUS_READ * 32,
+            parking_inputs::stops::Zones::preparation_bytes(BUS_READ)?,
         ])
     }
     pub fn new(start: Start) -> Result<Self> {
@@ -152,6 +161,9 @@ impl Work {
             buses: None,
         })
     }
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Acquire) || !self.home.current()
     }
@@ -184,31 +196,10 @@ impl Work {
         *slot = Some(permit);
         Ok(())
     }
-    pub async fn read(mut self) -> Result<Self> {
+    async fn read_inner(&mut self) -> Result<()> {
         ensure!(!self.cancelled(), "parking Source job cancelled");
         let dynamic = self.source.dynamic_country().is_some()
-            && (-1..=1).any(|di| {
-                (-1..=1).any(|dj| {
-                    let Some((i, j)) = self
-                        .key
-                        .tile
-                        .0
-                        .checked_add(di)
-                        .zip(self.key.tile.1.checked_add(dj))
-                    else {
-                        return false;
-                    };
-                    let t = TileId(i, j);
-                    self.index.contains_tile(t)
-                        && (!self.index.tiles.iter().any(|p| {
-                            i64::from(p[0]) == i64::from(t.0) && i64::from(p[1]) == i64::from(t.1)
-                        }) || self
-                            .index
-                            .countryside
-                            .as_ref()
-                            .is_some_and(|c| c.partial(t.0, t.1)))
-                })
-            });
+            && self.source.needs_country_worker(self.key.tile);
         // Metadata32M intentionally strips lots/buildings/rails. Full parking
         // must use the existing genuinely paid full-DTO worker scope instead.
         let scoped = if dynamic {
@@ -254,7 +245,36 @@ impl Work {
         self.buses = optional(&self.source, "buses.json", BUS_READ).await?;
         ensure!(!self.cancelled(), "parking completed source read cancelled");
         drop(scoped);
-        Ok(self)
+        Ok(())
+    }
+    pub async fn read(mut self) -> Result<Self, Failure> {
+        match self.read_inner().await {
+            Ok(()) => Ok(self),
+            Err(error) => Err(self.failure(error)),
+        }
+    }
+    fn failure(self, error: anyhow::Error) -> Failure {
+        use std::fmt::Write;
+        struct Text(String);
+        impl std::fmt::Write for Text {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                let mut n = (1024 - self.0.len()).min(text.len());
+                while !text.is_char_boundary(n) {
+                    n -= 1;
+                }
+                self.0.push_str(&text[..n]);
+                Ok(())
+            }
+        }
+        let mut text = Text(String::with_capacity(1024));
+        let _ = write!(&mut text, "{error:#}");
+        Failure {
+            retired: self.cancelled(),
+            key: self.key,
+            error: text.0,
+            _permit: self.permit,
+            _extra: self.extra,
+        }
     }
     fn used_inputs(
         &self,
@@ -358,6 +378,7 @@ impl Work {
             Ok(output) => ResultKind::Complete(Completed {
                 key: self.key,
                 home: self.home,
+                posts: self.posts,
                 post_stamp: self.post_stamp,
                 output,
                 permit: self.permit,
@@ -369,11 +390,17 @@ impl Work {
                         bytes: credit.bytes,
                         work: self,
                     }
+                } else if e.chain().any(|cause| {
+                    matches!(
+                        cause.downcast_ref::<sop_core::network::NetworkError>(),
+                        Some(sop_core::network::NetworkError::Limit(
+                            "retained graph budget"
+                        ))
+                    )
+                }) {
+                    ResultKind::GraphCredit { work: self }
                 } else {
-                    ResultKind::Failed {
-                        key: self.key,
-                        error: format!("{e:#}"),
-                    }
+                    ResultKind::Failed(self.failure(e))
                 }
             }
         }
@@ -400,7 +427,7 @@ async fn optional(source: &Assets, path: &str, limit: usize) -> Result<Option<Ve
 /// retained data. It retains SAME cache credit through publication/retirement.
 pub(crate) struct Recipe {
     pub key: Key,
-    pub home: Home,
+    pub stamp: parking_inputs::context::Stamp,
     pub post_stamp: u64,
     pub output: producer::Output,
     _credit: [Option<TemporaryCpu>; 3],
@@ -410,6 +437,7 @@ impl Completed {
         let Self {
             key,
             home,
+            posts,
             post_stamp,
             output,
             permit,
@@ -424,7 +452,6 @@ impl Completed {
             extra[1].take(),
         ];
         let mut needed = sop_world::streaming::checked_bytes([
-            home.bytes(),
             output.cars.retained_bytes(),
             size_of::<Recipe>(),
         ])?;
@@ -437,6 +464,9 @@ impl Completed {
                 >= needed,
             "parking retained completed recipe credit"
         );
+        let stamp = home.stamp()?;
+        drop(home);
+        drop(posts);
         for item in &mut credit {
             if let Some(p) = item {
                 let retained = needed.min(p.bytes());
@@ -449,7 +479,7 @@ impl Completed {
         }
         Ok(Recipe {
             key,
-            home,
+            stamp,
             post_stamp,
             output,
             _credit: credit,
