@@ -192,12 +192,12 @@ mod tests {
         );
         cache
             .reconcile([
-                Demand {
+                Demand { cpu_required: false, gpu_requested: true,
                     tile: TileId(0, 0),
                     priority: 0,
                     required: true,
                 },
-                Demand {
+                Demand { cpu_required: false, gpu_requested: true,
                     tile: TileId(1, 0),
                     priority: 2000,
                     required: false,
@@ -224,7 +224,7 @@ mod tests {
             "required cook waits before real optional retirement"
         );
         let retired = cache
-            .reconcile([Demand {
+            .reconcile([Demand { cpu_required: false, gpu_requested: true,
                 tile: TileId(0, 0),
                 priority: 0,
                 required: true,
@@ -340,7 +340,7 @@ mod tests {
         let search: Vec<_> = nearby
             .entries()
             .iter()
-            .map(|(_, tile)| Demand {
+            .map(|(_, tile)| Demand { cpu_required: false, gpu_requested: true,
                 tile: *tile,
                 priority: 0,
                 required: true,

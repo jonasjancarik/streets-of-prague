@@ -112,13 +112,10 @@ impl Streaming {
             let Some(patch) = model.neighbors.iter().find(|n| n.ticket.tile == id) else {
                 return BaseCell::Unready;
             };
-            if !matches!(home.readiness, Readiness::Coarse | Readiness::Fine) {
-                return BaseCell::Unready;
-            }
             let Some(donor) = self
                 .cache
                 .resident(id)
-                .filter(|r| matches!(r.readiness, Readiness::Coarse | Readiness::Fine))
+                .filter(|r| r.payload.is_some())
             else {
                 return BaseCell::Unready;
             };
@@ -225,17 +222,20 @@ impl Streaming {
             .filter(|e| sop_world::landmarks::coupled_neighbor(e).is_some())
         {
             let supported = self.landmark_supports(entry, physics, walker)?;
-            let viewed = entry.tiles.iter().any(|id| base.contains(id));
-            if !viewed && !supported {
+            let viewed = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.gpu_requested || d.required));
+            let cpu = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.cpu_required || d.required));
+            if !cpu && !viewed && !supported {
                 continue;
             }
             for &tile in &entry.tiles {
                 if let Some(row) = demand.iter_mut().find(|d| d.tile == tile) {
                     row.required |= supported;
+                    row.cpu_required |= cpu;
+                    row.gpu_requested |= viewed;
                     row.priority = row.priority.min(if supported { 0 } else { 100 });
                 } else {
                     ensure!(demand.len() < 49, "whole authored Source family residency limit");
-                    demand.push(Demand {
+                    demand.push(Demand { cpu_required: cpu, gpu_requested: viewed,
                         tile,
                         priority: if supported { 0 } else { 100 },
                         required: supported,

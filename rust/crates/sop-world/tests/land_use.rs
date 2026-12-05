@@ -121,7 +121,7 @@ fn actual_land_packets_and_refusal() -> Result<()> {
             cpu_bytes: 768 * 1024 * 1024,
             gpu_bytes: 512 * 1024 * 1024,
         })?;
-        residency.reconcile([sop_world::streaming::Demand {
+        residency.reconcile([sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,

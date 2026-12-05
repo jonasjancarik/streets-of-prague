@@ -63,7 +63,7 @@ impl Streaming {
                     old.required=true;old.priority=old.priority.min(priority.saturating_add(1));
                 }else if wanted.len()<49 {
                     demand.try_reserve(1)?;wanted.insert(id);
-                    demand.push(Demand{tile:id,priority:priority.saturating_add(1),required:true});
+                    demand.push(Demand{ cpu_required: false, gpu_requested: true,tile:id,priority:priority.saturating_add(1),required:true});
                 }else{refused=true;}
             }
         }
@@ -91,7 +91,7 @@ mod tests {
         let mut old=None;
         let mut digest=None;
         for _ in 0..2 {
-            cache.reconcile([Demand{tile:id,priority:0,required:true}]).unwrap();
+            cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:id,priority:0,required:true}]).unwrap();
             let ticket=cache.requests()[0];
             let tile=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
                 .build_with_sources(index.clone(),Some(sources.clone())).unwrap();

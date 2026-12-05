@@ -48,7 +48,7 @@ fn actual_ujezd_scatter_support_preserves_indexed_tiles_and_bounds_known_absence
     pins.capture(&cache, &coverage, Some(bounds)).unwrap();
     assert!(pins.tickets().is_empty());
     cache
-        .reconcile(coverage.source_support(bounds).unwrap().map(|tile| Demand {
+        .reconcile(coverage.source_support(bounds).unwrap().map(|tile| Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,
@@ -142,7 +142,7 @@ fn accepted_constructor_support_survives_candidate_until_fixed_handoff() {
     .unwrap();
     let home = TileId(52, 61);
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: home,
             required: true,
             priority: 0,
@@ -164,7 +164,7 @@ fn accepted_constructor_support_survives_candidate_until_fixed_handoff() {
         let mut demand: Vec<_> = pins
             .tickets()
             .iter()
-            .map(|t| Demand {
+            .map(|t| Demand { cpu_required: false, gpu_requested: true,
                 tile: t.tile,
                 required: true,
                 priority: 0,
@@ -172,7 +172,7 @@ fn accepted_constructor_support_survives_candidate_until_fixed_handoff() {
             .collect();
         for i in lo.0..=hi.0 {
             for j in lo.1..=hi.1 {
-                demand.push(Demand {
+                demand.push(Demand { cpu_required: false, gpu_requested: true,
                     tile: TileId(i, j),
                     required: true,
                     priority: 0,
@@ -236,6 +236,17 @@ fn accepted_constructor_support_survives_candidate_until_fixed_handoff() {
         assert!(cache.playable(t.tile));
         assert_eq!(cache.resident(t.tile).unwrap().ticket, *t);
     }
+    // Real constructor/initial-scatter support keeps the SAME authenticated
+    // CPU tickets even when an out-of-view GPU page is retired.
+    cache.reconcile(accepted.iter().map(|t| Demand {
+        tile:t.tile, priority:0, required:false, cpu_required:true, gpu_requested:false,
+    })).unwrap();
+    let retired_gpu=cache.retire_render(accepted[0]).unwrap();
+    assert!(!cache.playable(accepted[0].tile));
+    assert!(pins.capture(&cache,&coverage,None).is_ok());
+    assert_eq!(pins.tickets(),accepted);
+    assert!(cache.resident(accepted[0].tile).unwrap().payload.is_some());
+    drop(retired_gpu); // stands for the host's actual Queue acknowledgement
     // The live host releases only after its complete positive fixed credit.
     println!(
         "support_owner={} charge={} transfer={} tickets={:?}",
@@ -295,7 +306,7 @@ fn accepted_constructor_cohort_is_frozen_unknown_solid_and_never_promises_a_floo
     })
     .unwrap();
     cache
-        .reconcile((0..2).map(|i| Demand {
+        .reconcile((0..2).map(|i| Demand { cpu_required: false, gpu_requested: true,
             tile: TileId(i, 0),
             priority: 0,
             required: true,
@@ -337,7 +348,7 @@ fn accepted_constructor_cohort_is_frozen_unknown_solid_and_never_promises_a_floo
     );
     // Only the actual cohort is required; unrelated resident retirement is safe.
     cache
-        .reconcile(cohort.tickets().iter().map(|t| Demand {
+        .reconcile(cohort.tickets().iter().map(|t| Demand { cpu_required: false, gpu_requested: true,
             tile: t.tile,
             priority: 0,
             required: true,

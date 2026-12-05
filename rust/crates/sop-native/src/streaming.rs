@@ -30,6 +30,9 @@ pub(crate) use r1_upgrade::Finished as UpgradeFinished;
 
 /// Source Photo terrain is optional support interest, never a gameplay gate.
 pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
+// The two retained loans plus the pinned wgpu SmallVec callback/current/drain
+// capacity overlap. Reserved in the SAME CPU ledger before boxing a callback.
+const RENDER_RETIRE_CPU_BYTES:usize=std::mem::size_of::<(sop_world::streaming::TemporaryGpu,sop_world::streaming::TemporaryCpu)>()+6*std::mem::size_of::<Box<dyn FnOnce()+Send>>();
 // Full-content native R2 retains current gameplay/camera sources while a real
 // required tile is constructed. R34's captured825MB-class residency plus its
 // 252,926,448B worker overlap cannot fit the former816MiB. This finite desktop
@@ -555,7 +558,7 @@ impl Streaming {
             })
             .transpose()?;
         let tile = &seed.world.tiles[0].metadata;
-        cache.reconcile([sop_world::streaming::Demand {
+        cache.reconcile([sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
             tile: sop_world::streaming::TileId(tile.i, tile.j),
             priority: 0,
             required: true,
@@ -679,11 +682,11 @@ impl Streaming {
         let rows:Vec<_>=self.cache.residents().filter_map(|r|r.cpu_rejection.map(|rejection|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"rejection":rejection}))).collect();
         // Failure status only: distinguish an actual required loading ticket
         // from a queued tile waiting behind an old, already-retired worker.
-        let pending:Vec<_>=self.cache.residents().filter(|r|matches!(r.readiness,Readiness::Queued|Readiness::Loading)).map(|r|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"required":r.required(),"has_payload":r.payload.is_some()})).collect();
+        let pending:Vec<_>=self.cache.residents().filter(|r|matches!(r.readiness,Readiness::Queued|Readiness::Loading)).map(|r|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"required":r.required(),"cpu_required":r.cpu_required(),"gpu_requested":r.gpu_requested(),"has_payload":r.payload.is_some()})).collect();
         // Status-only detail for a real collision-ready page whose render
         // promotion holds a constructor. No frame history or new reservation.
         let coarse:Vec<_>=self.cache.residents().filter(|r|r.readiness==Readiness::Collision).filter_map(|r|r.payload.as_ref().map(|tile|serde_json::json!({
-            "ticket":r.ticket,"required":r.required(),"gpu_reserved_bytes":r.gpu_bytes,"upload_part":self.uploads.get(&r.ticket),
+            "ticket":r.ticket,"required":r.required(),"cpu_required":r.cpu_required(),"gpu_requested":r.gpu_requested(),"gpu_reserved_bytes":r.gpu_bytes,"upload_part":self.uploads.get(&r.ticket),
             "normal_parts":tile.chunks.len(),"facade_parts":tile.facade_chunks.len(),
             "normal_max_upload_bytes":tile.chunks.iter().map(|c|c.bytes()).max().unwrap_or(0),
             "facade_max_upload_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).max().unwrap_or(0),
@@ -818,12 +821,12 @@ impl Streaming {
                 let hi=[((target[0]+380.+origin[0])/tile).floor() as i32,((target[1]+380.+origin[1])/tile).floor() as i32];
                 anyhow::ensure!(TileId(lo[0],lo[1]).cells_through(TileId(hi[0],hi[1])).unwrap_or(u64::MAX)<=64,"Source initial country cohort bound");
                 for i in lo[0]..=hi[0]{for j in lo[1]..=hi[1]{let tile=TileId(i,j);if !self.index.contains_tile(tile){continue;}
-                    if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;}else{demand.push(sop_world::streaming::Demand{tile,priority:1,required:true});}
+                    if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.cpu_required=true;}else{demand.push(sop_world::streaming::Demand{ cpu_required: true, gpu_requested: false,tile,priority:1,required:false});}
                 }}
             }
             for ticket in self.constructor_tickets.iter().flatten().filter(|_|self.constructor_required){
                 anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor held World ticket changed");
-                if let Some(row)=demand.iter_mut().find(|row|row.tile==ticket.tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile:ticket.tile,priority:0,required:true});}
+                if let Some(row)=demand.iter_mut().find(|row|row.tile==ticket.tile){row.cpu_required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{ cpu_required: true, gpu_requested: false,tile:ticket.tile,priority:0,required:false});}
             }
             if let Some(p)=physics.as_deref() {
                 for needed in p.demands() {
@@ -833,7 +836,7 @@ impl Streaming {
             if let Some(region)=self.rider_support {
                 if let SupportRegion::SourceCrowd(bounds)=region {
                     for tile in self.coverage.source_support(bounds)? {
-                        if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});}
+                        if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.cpu_required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{ cpu_required: true, gpu_requested: false,tile,priority:0,required:false});}
                     }
                 }
                 if let SupportRegion::Rider(bounds)=region {
@@ -841,7 +844,7 @@ impl Streaming {
                 let hi=self.coverage.at(bounds[1]).ok_or_else(||anyhow::anyhow!("actual rider support outside map"))?;
                 anyhow::ensure!(lo.cells_through(hi).unwrap_or(u64::MAX)<=16,"actual chosen rider support envelope");
                 for i in lo.0..=hi.0{for j in lo.1..=hi.1{
-                    let tile=TileId(i,j);if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});}
+                    let tile=TileId(i,j);if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{ cpu_required: false, gpu_requested: true,tile,priority:0,required:true});}
                 }}
             }
             }
@@ -856,7 +859,7 @@ impl Streaming {
             // byte request remains with its real owner until admission.
             let mandatory_residency=!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
             if mandatory_residency {
-                demand.retain(|d| d.required);
+                demand.retain(|d| d.required || d.cpu_required);
             }
             // Optional wall anchors can cross a source tile edge. They may use
             // spare residency only; they never displace actor/camera demand.
@@ -883,6 +886,26 @@ impl Streaming {
                 self.uploads.remove(&ticket);
                 self.wires.retire(ticket);
                 renderer.retire_tile(ticket);
+            }
+            // Queue ownership, not CPU support retirement, releases render credit.
+            let mut retire_render = [None; 49];
+            for (slot, row) in retire_render.iter_mut().zip(self.cache.residents().filter(|r| !r.gpu_requested() && r.gpu_bytes != 0)) {
+                *slot = Some(row.ticket);
+            }
+            for ticket in retire_render.into_iter().flatten() {
+                // The callback/credit owner is funded before any resource changes.
+                let Some(cpu) = self.cache.reserve_temporary_cpu(
+                    RENDER_RETIRE_CPU_BYTES
+                ) else { continue };
+                let gpu = self.cache.retire_render(ticket)?;
+                self.uploads.remove(&ticket);
+                self.wires.retire_render(ticket);
+                self.shades.retire_render(ticket, renderer);
+                self.water.retire_render(ticket, renderer);
+                self.tram_rails.retire_render(ticket, renderer);
+                self.tram_bed.retire_render(ticket, renderer);
+                renderer.retire_tile(ticket);
+                renderer.queue.on_submitted_work_done(move || { drop(gpu); drop(cpu); });
             }
             self.last_demand = Some(Instant::now());
         }
@@ -927,7 +950,7 @@ impl Streaming {
         let worker_lent=self.r1_worker_lent();
         let optional_worker=self.worker_pool.optional_jobs()!=0;
         let tickets=self.cache.requests_admitted(external,|cache,ticket| {
-            if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()) {return false;}
+            if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()&&!r.cpu_required()) {return false;}
             if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile)&&!self.signs_requested{
                 if cache.resident(ticket.tile).is_none_or(|r|r.cpu_rejection.is_none()){return true;}
                 if retry_reserved==retry_permits.len(){return false;}
@@ -1000,7 +1023,7 @@ impl Streaming {
         let mut ready: Vec<_> = self
             .cache
             .residents()
-            .filter(|e| e.readiness == Readiness::Collision)
+            .filter(|e| e.readiness == Readiness::Collision && e.gpu_requested())
             .map(|e| e.ticket)
             .collect();
         ready.sort_by_key(|t| (!self.cache.resident(t.tile).unwrap().required(), *t));
@@ -1107,7 +1130,7 @@ impl Streaming {
     pub fn blocked(&self, x: f64, y: f64) -> bool {
         self.coverage
             .at([x, y])
-            .is_none_or(|id| !self.cache.playable(id))
+            .is_none_or(|id| self.cache.resident(id).is_none_or(|r| r.payload.is_none()))
             || match self.landmark_base_cell(x,y){landmarks::BaseCell::Unready=>true,landmarks::BaseCell::Unchanged=>self.world(x,y).is_none_or(|w|w.blocked(x,y)),landmarks::BaseCell::Authored(blocked)=>self.world(x,y).is_none_or(|w|w.blocked_with_base(x,y,Some(blocked)))}
     }
     #[allow(dead_code, reason = "Legacy host wrapper preserves default readiness")]
@@ -1334,7 +1357,7 @@ fn optional_car_interest(
         for x in [-8., 0., 8.] {
             for y in [-8., 0., 8.] {
                 if let Some(tile) = coverage.at([point[0] + x, point[1] + y]) {
-                    demand.push(sop_world::streaming::Demand {
+                    demand.push(sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
                         tile,
                         priority,
                         required: false,
@@ -1359,7 +1382,7 @@ fn required_footprint(
     for x in [-8., 0., 8.] {
         for y in [-8., 0., 8.] {
             if let Some(tile) = coverage.at([point[0] + x, point[1] + y]) {
-                demand.push(sop_world::streaming::Demand {
+                demand.push(sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
                     tile,
                     priority,
                     required: true,
@@ -1430,7 +1453,7 @@ fn actor_demands_with_current_support(
         let mut nearby = sop_world::streaming::NearbyTiles::new(64)?;
         coverage.around(target, 150., &mut nearby)?;
         for (distance, tile) in nearby.entries() {
-            demand.push(sop_world::streaming::Demand {
+            demand.push(sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
                 tile: *tile,
                 priority: *distance as u64,
                 required: true,
@@ -1443,7 +1466,7 @@ fn actor_demands_with_current_support(
             "invalid Photo terrain point"
         );
         if let Some(tile) = coverage.at(target) {
-            demand.push(sop_world::streaming::Demand {
+            demand.push(sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
                 tile,
                 priority: PHOTO_TARGET_PRIORITY,
                 required: false,
@@ -1452,7 +1475,7 @@ fn actor_demands_with_current_support(
     }
     if let Some(target)=support_target {
         let tile=coverage.at(target).ok_or_else(||anyhow::anyhow!("police sight demand outside map"))?;
-        demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});
+        demand.push(sop_world::streaming::Demand{ cpu_required: false, gpu_requested: true,tile,priority:0,required:true});
     }
     if let Some(target) = activity_target {
         anyhow::ensure!(
@@ -1464,7 +1487,7 @@ fn actor_demands_with_current_support(
         for x in [-24., 0., 24.] {
             for y in [-24., 0., 24.] {
                 if let Some(tile) = coverage.at([target[0] + x, target[1] + y]) {
-                    demand.push(sop_world::streaming::Demand {
+                    demand.push(sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
                         tile,
                         priority: 1750,
                         required: false,
@@ -1488,8 +1511,8 @@ fn actor_demands_with_current_support(
                 for y in [-8., 8.] {
                     if let Some(tile) = coverage.at([point[0] + x, point[1] + y]) {
                         let required=tier==1500&&retain_current(tile);
-                        if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.priority=row.priority.min(tier);row.required|=required;}
-                        else{demand.push(sop_world::streaming::Demand{tile,priority:tier,required});}
+                        if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.priority=row.priority.min(tier);row.cpu_required|=required;}
+                        else{demand.push(sop_world::streaming::Demand{ cpu_required: required, gpu_requested: false,tile,priority:tier,required:false});}
                     }
                 }
             }
@@ -1513,7 +1536,8 @@ impl Ground for ConstructorGrid<'_> {
 }
 
 /// Read-only CPU collision/support for presentation bootstrap before GPU pages
-/// are installed. Gameplay continues to use GroundView's playable readiness.
+/// are installed. GroundView also authenticates CPU query support; controlled
+/// actor visibility and Scene/R2 collider readiness are checked independently.
 pub struct PreparedGround<'a> {
     bounded: &'a World,
     stream: Option<&'a Streaming>,
@@ -1686,7 +1710,7 @@ impl Ground for GroundView<'_> {
 }
 impl Streaming {
     pub(crate) fn source_crowd_region_ready(&self,bounds:[[f64;2];2])->bool {
-        self.coverage.source_support(bounds).is_ok_and(|mut tiles|tiles.all(|id|self.cache.playable(id)&&self.landmark_tile_ready(id)))
+        self.coverage.source_support(bounds).is_ok_and(|mut tiles|tiles.all(|id|self.cache.resident(id).is_some_and(|r|r.payload.is_some())&&self.landmark_tile_ready(id)))
     }
 }
 impl GroundView<'_> {
@@ -1699,7 +1723,7 @@ impl Ground for Streaming {
         if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}
         let Some(lo)=self.coverage.at(bounds[0])else{return false;};let Some(hi)=self.coverage.at(bounds[1])else{return false;};
         if lo.cells_through(hi).unwrap_or(u64::MAX)>16{return false;}
-        (lo.0..=hi.0).all(|i|(lo.1..=hi.1).all(|j|self.cache.playable(TileId(i,j))&&self.landmark_tile_ready(TileId(i,j))))
+        (lo.0..=hi.0).all(|i|(lo.1..=hi.1).all(|j|self.cache.resident(TileId(i,j)).is_some_and(|r|r.payload.is_some())&&self.landmark_tile_ready(TileId(i,j))))
     }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         self.world(x, y).and_then(|w| w.road_at(x, y))
@@ -1736,7 +1760,7 @@ impl Ground for Streaming {
     fn ready(&self, x: f64, y: f64) -> bool {
         self.coverage
             .at([x, y])
-            .is_some_and(|id| self.cache.playable(id))&&!matches!(self.landmark_base_cell(x,y),landmarks::BaseCell::Unready)
+            .is_some_and(|id| self.cache.resident(id).is_some_and(|r| r.payload.is_some()))&&!matches!(self.landmark_base_cell(x,y),landmarks::BaseCell::Unready)
     }
     fn height(&self, x: f64, y: f64) -> f64 {
         self.ground(x, y)
@@ -1767,7 +1791,7 @@ impl Ground for Streaming {
         if self
             .coverage
             .at([x, y])
-            .is_none_or(|id| !self.cache.playable(id))
+            .is_none_or(|id| self.cache.resident(id).is_none_or(|r| r.payload.is_none()))
         {
             return 255;
         }
@@ -2060,7 +2084,7 @@ mod tests {
         let mut cache = Cache::<()>::new(Budget {
             tiles: 7, jobs: 7, cpu_bytes: 32, gpu_bytes: 32,
         }).unwrap();
-        cache.reconcile([0,4,5].map(|i| Demand {
+        cache.reconcile([0,4,5].map(|i| Demand { cpu_required: false, gpu_requested: true,
             tile: TileId(i,0), priority: 1500, required: false,
         })).unwrap();
         for ticket in cache.requests() {
@@ -2075,8 +2099,8 @@ mod tests {
                 local(), |tile| cache.resident(tile).is_some_and(|r|r.payload.is_some()),
             ).unwrap();
             // Same mandatory-residency pruning as a real held contact.
-            rows.push(Demand { tile: TileId(2,0), priority: 0, required: true });
-            rows.retain(|d| d.required);
+            rows.push(Demand { cpu_required: false, gpu_requested: true, tile: TileId(2,0), priority: 0, required: true });
+            rows.retain(|d| d.required || d.cpu_required);
             rows
         };
         for _ in 0..3 {
@@ -2094,13 +2118,17 @@ mod tests {
         let retired = cache.reconcile(held(&cache)).unwrap();
         assert!(!retired.contains(&floor));
         assert_eq!(cache.resident(floor.tile).unwrap().ticket, floor);
-        assert!(cache.coarse_ready(floor,1));
+        assert!(cache.resident(floor.tile).unwrap().cpu_required());
+        assert!(!cache.resident(floor.tile).unwrap().gpu_requested());
+        assert!(!cache.coarse_ready(floor,1), "CPU floor retention alone does not request a GPU page");
         for ticket in cache.requests() {
             assert_eq!(ticket.tile, TileId(2,0));
             assert!(cache.finish(ticket, Ok(((),1))));
             assert!(cache.coarse_ready(ticket,1));
         }
-        assert!(cache.playable(TileId(2,0)) && cache.playable(floor.tile));
+        assert!(cache.playable(TileId(2,0)));
+        assert!(!cache.playable(floor.tile));
+        assert!(cache.resident(floor.tile).unwrap().payload.is_some());
         let ordinary = actor_demands(&coverage,&game,view(),[],local()).unwrap();
         assert!(cache.reconcile(ordinary).unwrap().contains(&floor));
         assert!(cache.resident(floor.tile).is_none(), "no source-floor pin after actor/hold release");

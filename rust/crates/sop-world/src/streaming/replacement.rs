@@ -84,7 +84,7 @@ impl<T> Cache<T> {
             .entries
             .values()
             .filter(|e| {
-                !e.demand.required
+                !e.demand.required && !e.demand.cpu_required
                     && e.payload.is_some()
                     && !protected(e.ticket.tile)
                     && !self.in_flight.iter().any(|t| t.tile == e.ticket.tile)
@@ -107,7 +107,7 @@ impl<T> Cache<T> {
         let valid = self
             .entries
             .get(&ticket.tile)
-            .is_some_and(|e| e.ticket == ticket && !e.demand.required)
+            .is_some_and(|e| e.ticket == ticket && !e.demand.required && !e.demand.cpu_required)
             && !self.in_flight.iter().any(|t| t.tile == ticket.tile);
         if !valid {
             return false;
@@ -352,7 +352,7 @@ mod tests {
         })
         .unwrap();
         cache
-            .reconcile([Demand {
+            .reconcile([Demand { cpu_required: false, gpu_requested: true,
                 tile: TileId(2, 2),
                 priority: 0,
                 required: true,
@@ -426,7 +426,7 @@ mod tests {
         })
         .unwrap();
         cache
-            .reconcile((0..3).map(|i| Demand {
+            .reconcile((0..3).map(|i| Demand { cpu_required: false, gpu_requested: true,
                 tile: TileId(i, 0),
                 priority: u64::try_from(i).unwrap(),
                 required: i == 0,

@@ -995,7 +995,7 @@ impl State {
             return Ok(());
         }
         ensure!(self.required.len() < 64, "R1 support demand cap");
-        self.required.push(Demand {
+        self.required.push(Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,
@@ -1036,7 +1036,7 @@ impl State {
         for &(_, tile) in self.nearby.as_ref().unwrap().entries() {
             if !self.required.iter().any(|d| d.tile == tile) {
                 ensure!(self.required.len() < 64, "R1 support demand cap");
-                self.required.push(Demand {
+                self.required.push(Demand { cpu_required: false, gpu_requested: true,
                     tile,
                     priority: 0,
                     required: true,

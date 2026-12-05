@@ -161,7 +161,7 @@ fn setup(second: bool, connected: bool) -> (Navigation, Coverage, Cache<Prepared
     })
     .unwrap();
     cache
-        .reconcile((0..2).map(|i| Demand {
+        .reconcile((0..2).map(|i| Demand { cpu_required: false, gpu_requested: true,
             tile: TileId(i, 0),
             priority: i as u64,
             required: true,

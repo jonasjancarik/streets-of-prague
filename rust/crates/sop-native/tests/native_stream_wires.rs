@@ -39,7 +39,7 @@ fn inputs() -> (Local, Arc<MapIndex>, Arc<TileSources>) {
     (a, i, s)
 }
 fn demand(id: TileId) -> Demand {
-    Demand {
+    Demand { cpu_required: false, gpu_requested: true,
         tile: id,
         priority: 0,
         required: id == TileId(2, 2),

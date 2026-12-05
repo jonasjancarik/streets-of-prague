@@ -172,6 +172,16 @@ impl State {
             p.cancel.store(true, Ordering::Release);
         }
     }
+    /// GPU-only retirement after its whole page credit moved to Queue ownership.
+    /// Keep genuine CPU recipes and their existing charges for later demand.
+    pub fn retire_render(&mut self, ticket: Ticket, renderer: &mut Renderer) {
+        for r in &mut self.rows {
+            if r.seen.ticket == ticket {
+                if let Some(upload) = r.gpu.take() { renderer.forget_mapped_water(&upload); }
+                r.gpu_error = None;
+            }
+        }
+    }
     pub fn reset_render(&mut self) {
         for r in &mut self.rows {
             r.gpu = None;
@@ -402,7 +412,7 @@ impl State {
             return Ok(());
         }
         for r in &mut self.rows {
-            if r.gpu.is_some() || r.gpu_error.is_some() || !r.seen.current(cache) {
+            if cache.resident(r.seen.ticket.tile).is_none_or(|r| !r.gpu_requested()) || r.gpu.is_some() || r.gpu_error.is_some() || !r.seen.current(cache) {
                 continue;
             }
             let Some(bank) = &r.ready else {

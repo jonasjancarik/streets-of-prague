@@ -266,7 +266,7 @@ fn actual_andel_road_end_has_a_native_world_walking_path_not_a_driving_shortcut(
         cpu_bytes: 256 * 1024 * 1024,
         gpu_bytes: 1,
     })?;
-    cache.reconcile([Demand {
+    cache.reconcile([Demand { cpu_required: false, gpu_requested: true,
         tile,
         priority: 0,
         required: true,

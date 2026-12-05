@@ -77,7 +77,7 @@ fn actual_bus_required_source_fits_plain_recipe_and_postpublication_credit() {
     })
     .unwrap();
     cache
-        .reconcile([Demand {
+        .reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: id,
             required: true,
             priority: 100,

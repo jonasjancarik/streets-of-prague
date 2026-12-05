@@ -742,7 +742,7 @@ mod tests {
             )
             .unwrap();
         cache
-            .reconcile([Demand {
+            .reconcile([Demand { cpu_required: false, gpu_requested: true,
                 tile: home,
                 priority: 0,
                 required: true,
@@ -1005,12 +1005,12 @@ mod tests {
         let birth=Arc::downgrade(world);
         let neighbor=TileId(2,2);
         let p=ready(TileBytes::fetch(&files,&index,neighbor)).unwrap().build_r1(index.clone(),dense.source_context.clone(),Some(bench.catalogue().clone()),||false).unwrap();
-        cache.reconcile([Demand{tile:home,priority:0,required:true},Demand{tile:neighbor,priority:0,required:true}]).unwrap();let next=cache.requests()[0];
+        cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:home,priority:0,required:true},Demand{ cpu_required: false, gpu_requested: true,tile:neighbor,priority:0,required:true}]).unwrap();let next=cache.requests()[0];
         let cooked=Cooked::prepare(p.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap();let bytes=p.cpu_budget_bytes;assert!(cache.finish(next,Ok((p,bytes))));scene.expect(1,next).unwrap();scene.prepare_install(1,next,cooked).unwrap().publish();
         let n=cache.resident(neighbor).unwrap().payload.as_ref().unwrap();let ground=n.world.ground(80.,10.);assert!(ground.is_finite());
         scene.backend.world.bodies[body].set_translation(Vector::new(80.,ground+0.6,-10.),true);scene.backend.world.bodies[body].set_linvel(Vector::ZERO,true);scene.backend.world.bodies[body].set_angvel(Vector::ZERO,true);scene.backend.world.bodies[body].sleep();scene.prepare_pins(None,None).unwrap();
         assert!(scene.pins.requires(neighbor)&&!scene.pins.requires(home));assert_eq!(scene.retire(1,next),Err(Error::Pinned(neighbor)),"sleeping body's CURRENT support is mandatory");
-        scene.retire(1,ticket).unwrap();cache.reconcile([Demand{tile:neighbor,priority:0,required:true}]).unwrap();assert!(birth.upgrade().is_none(),"independent detached actor must not retain its birth World");
+        scene.retire(1,ticket).unwrap();cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:neighbor,priority:0,required:true}]).unwrap();assert!(birth.upgrade().is_none(),"independent detached actor must not retain its birth World");
         let n=cache.resident(neighbor).unwrap().payload.as_ref().unwrap();let nr=n.benches.as_ref().unwrap().as_ref().unwrap();
         let neighbor_sources=[Source{ticket:next,receipt:nr,world:&n.world}];
         let neighbor_bytes=scene.bench_preparation_bytes(1,&neighbor_sources,&props,&model).unwrap();let scratch=cache.reserve_temporary_cpu(neighbor_bytes).unwrap();
@@ -1018,7 +1018,7 @@ mod tests {
         scene.prepare_benches(1,&neighbor_sources,&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
         assert_eq!(scene.props[0].body.body,body);assert!(scene.props[0].detached);
         let p=ready(TileBytes::fetch(&files,&index,home)).unwrap().build_r1(index.clone(),dense.source_context.clone(),Some(bench.catalogue().clone()),||false).unwrap();assert_eq!(p.source_digest,bench.source_digest());
-        cache.reconcile([Demand{tile:home,priority:0,required:true},Demand{tile:neighbor,priority:0,required:true}]).unwrap();let returned=cache.requests()[0];assert_ne!(returned,ticket);
+        cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:home,priority:0,required:true},Demand{ cpu_required: false, gpu_requested: true,tile:neighbor,priority:0,required:true}]).unwrap();let returned=cache.requests()[0];assert_ne!(returned,ticket);
         let cooked=Cooked::prepare(p.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap();let bytes=p.cpu_budget_bytes;assert!(cache.finish(returned,Ok((p,bytes))));scene.expect(1,returned).unwrap();scene.prepare_install(1,returned,cooked).unwrap().publish();
         let n=cache.resident(neighbor).unwrap().payload.as_ref().unwrap();let h=cache.resident(home).unwrap().payload.as_ref().unwrap();let hr=h.benches.as_ref().unwrap().as_ref().unwrap();let nr=n.benches.as_ref().unwrap().as_ref().unwrap();
         assert!(!bench.owns_world(&h.world)&&!bench.owns_receipt(hr));

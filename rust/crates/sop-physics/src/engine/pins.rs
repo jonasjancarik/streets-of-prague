@@ -111,7 +111,7 @@ impl Pins {
         Ok(())
     }
     pub fn demands(&self) -> impl Iterator<Item = Demand> + '_ {
-        self.tiles.iter().map(|&tile| Demand {
+        self.tiles.iter().map(|&tile| Demand { cpu_required: false, gpu_requested: true,
             tile,
             required: true,
             priority: 0,

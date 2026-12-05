@@ -73,7 +73,7 @@ impl State {
     pub fn demands(&self) -> impl Iterator<Item = Demand> + '_ {
         self.required
             .iter()
-            .map(|&tile| Demand {
+            .map(|&tile| Demand { cpu_required: false, gpu_requested: true,
                 tile,
                 required: true,
                 priority: 0,

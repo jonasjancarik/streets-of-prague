@@ -327,7 +327,7 @@ impl State {
             .context("actual initial Source home")?;
         let sources = Arc::new(TileSources::fetch(&data).await?);
         let mut physics=if physics_requested{Some(crate::rapier::State::new(&cache,index.clone(),1)?)}else{None};
-        cache.reconcile([Demand {
+        cache.reconcile([Demand { cpu_required: false, gpu_requested: true,
             tile: id,
             priority: 0,
             required: true,
@@ -486,7 +486,7 @@ impl State {
     fn shed_optional(&mut self)->Result<Vec<Ticket>>{
         // Recovery only: the lost renderer's upload/Queue copies went with it.
         ensure!(self.upload.is_none()&&self.queue_hold.is_none(),"Source optional retirement during an upload");
-        let mut demand:Vec<Demand>=self.cache.residents().filter(|r|r.required()).map(|r|Demand{tile:r.ticket.tile,priority:r.priority(),required:true}).collect();
+        let mut demand:Vec<Demand>=self.cache.residents().filter(|r|r.required()).map(|r|Demand{ cpu_required: false, gpu_requested: true,tile:r.ticket.tile,priority:r.priority(),required:true}).collect();
         if let Some(physics)=self.physics.as_mut(){
             demand.extend(physics.demands());
             let retiring=self.cache.residents().filter(|r|!physics.demands().any(|d|d.tile==r.ticket.tile)).map(|r|r.ticket).collect::<Vec<_>>();
@@ -513,7 +513,7 @@ impl State {
             let Some(victim) = victim else { break; };
             // All remaining priorities, required flags and generations survive.
             let demand = self.cache.residents().filter(|r| r.ticket != victim)
-                .map(|r| Demand { tile:r.ticket.tile, priority:r.priority(), required:r.required() })
+                .map(|r| Demand { cpu_required: false, gpu_requested: true, tile:r.ticket.tile, priority:r.priority(), required:r.required() })
                 .collect::<Vec<_>>();
             if let Some(physics) = self.physics.as_mut() { physics.retire(victim)?; }
             let retired = self.cache.reconcile(demand)?;
@@ -699,7 +699,7 @@ impl State {
                 for dx in [-8., 0., 8.] {
                     for dy in [-8., 0., 8.] {
                         if let Some(tile) = self.coverage.at([p[0] + dx, p[1] + dy]) {
-                            demand.push(Demand {
+                            demand.push(Demand { cpu_required: false, gpu_requested: true,
                                 tile,
                                 priority: 0,
                                 required: true,
@@ -716,7 +716,7 @@ impl State {
             for dx in [-8., 0., 8.] {
                 for dy in [-8., 0., 8.] {
                     if let Some(tile) = self.coverage.at([p[0] + dx, p[1] + dy]) {
-                        demand.push(Demand {
+                        demand.push(Demand { cpu_required: false, gpu_requested: true,
                             tile,
                             priority: 0,
                             required: true,
