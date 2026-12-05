@@ -1,6 +1,7 @@
 //! Browser fetch adapter and executable shared Rust walking/driving host.
 #[cfg(target_arch = "wasm32")]
 mod audio;
+mod roof;
 #[cfg(target_arch = "wasm32")]
 mod foreground_audio;
 #[cfg(target_arch = "wasm32")]
