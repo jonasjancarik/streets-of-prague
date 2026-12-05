@@ -18,17 +18,18 @@ struct Promotion{home:usize,row:usize,proof:sop_core::traffic::ParkedActivation}
 type Promotion=();
 pub(crate) struct Registry {
     epoch:u32,map:Weak<MapIndex>,ids:CityIds,homes:Vec<Home>,accepted:Census,
-    max_radius:f64,promotions:Vec<Promotion>,demand:Option<(CityActorId,[[f64;2];2])>,
+    max_radius:f64,wait:Option<&'static str>,promotions:Vec<Promotion>,demand:Option<(CityActorId,[[f64;2];2])>,
     // Drop actual cars/recipe buffers before returning their retained credits.
     _memory:Arc<TemporaryCpu>,
 }
 impl Registry {
     pub fn header_bytes(homes:usize,cars:usize)->Result<usize>{
-        sop_world::streaming::checked_bytes([size_of::<Self>(),homes*size_of::<Home>(),cars*size_of::<Entry>(),1024*size_of::<Promotion>(),10*size_of::<usize>()])
+        sop_world::streaming::checked_bytes([size_of::<Self>(),homes*(size_of::<Home>()+size_of::<(Vec<Entry>,Builder)>()),cars*size_of::<Entry>(),1024*size_of::<Promotion>(),size_of::<TemporaryCpu>()+4*size_of::<usize>()])
     }
-    pub fn prepare(mut cohort:Cohort,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,ids:&CityIds)->Result<Self>{
+    pub fn prepare(source:&mut Option<Box<Cohort>>,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,ids:&CityIds)->Result<Self>{
+        let cohort=source.as_deref().context("parking completed cohort absent")?;
         let census=cohort.census(index,cache)?;
-        let memory=cache.reserve_temporary_cpu(Self::header_bytes(49,census.accepted)?).context("parking actual registry header credit")?;
+        let memory=cache.reserve_temporary_cpu(Self::header_bytes(49,census.accepted)?).ok_or(sop_core::network::NetworkError::Limit("parking actual registry header credit"))?;
         let memory=Arc::new(memory);
         let pool=ids.parked_pool().or_else(||(census.accepted==0).then(||ids.clone())).context("parking actual census-funded pool absent")?;
         ensure!(pool.available()>=census.accepted,"parking accepted census capacity");
@@ -43,11 +44,17 @@ impl Registry {
         let mut homes=Vec::new();homes.try_reserve_exact(49)?;
         let mut promotions=Vec::new();promotions.try_reserve_exact(1024)?;
         let epoch=cohort.epoch();
-        for i in 0..cohort.tickets().len(){
-            let recipe=cohort.take_recipe(i).context("parking completed recipe vanished")?;
+        // Prepay and allocate all destinations while the completed cohort still
+        // owns every exact constructor result. Budget refusal consumes nothing.
+        let mut staging=Vec::new();staging.try_reserve_exact(49)?;
+        for recipe in cohort.recipes(){
             let mut cars=Vec::new();cars.try_reserve_exact(recipe.output.cars.cars.len())?;
             let circles=recipe.output.cars.cars.iter().try_fold(0usize,|sum,p|sum.checked_add(Builder::circle_count(&p.car)?).ok_or(sop_core::network::NetworkError::Limit("parked query circle census")))?;
-            let builder=Builder::reserve(cache,recipe.output.cars.cars.len(),circles)?;
+            staging.push((cars,Builder::reserve(cache,recipe.output.cars.cars.len(),circles)?));
+        }
+        let mut cohort=*source.take().context("parking prepared cohort disappeared")?;
+        for (i,(cars,builder)) in staging.into_iter().enumerate(){
+            let recipe=cohort.take_recipe(i).context("parking completed recipe vanished")?;
             homes.push(Home{cars,recipe,builder:Some(builder),bank:None,_header_memory:memory.clone()});
         }
         // Every new inline vector exists and is paid before any identity is issued.
@@ -67,7 +74,7 @@ impl Registry {
         }
         #[cfg(feature="rapier-physics")] let max_radius=homes.iter().flat_map(|h|&h.cars).filter_map(|e|e.owner.as_ref()).map(|p|crate::native_physics::driver::contact_radius(p.car())).fold(0.,f64::max);
         #[cfg(not(feature="rapier-physics"))] let max_radius=0.;
-        Ok(Self{max_radius,epoch,map:Arc::downgrade(index),ids:pool,homes,accepted:census,promotions,demand:None,_memory:memory})
+        Ok(Self{max_radius,wait:None,epoch,map:Arc::downgrade(index),ids:pool,homes,accepted:census,promotions,demand:None,_memory:memory})
     }
     pub fn known_tiles(&self)->[Option<sop_world::streaming::TileId>;49]{let mut out=[None;49];for (i,h) in self.homes.iter().enumerate(){out[i]=Some(h.recipe.stamp.ticket().tile);}out}
     #[cfg(feature="rapier-physics")]
@@ -86,8 +93,9 @@ impl Registry {
     #[cfg(feature="rapier-physics")]
     pub fn retired_active(&mut self,home:usize,row:usize,id:CityActorId)->Result<()>{let e=&mut self.homes[home].cars[row];ensure!(e.active==Some(id),"parking actual retired tile association");e.active=None;e.pavement=None;Ok(())}
     pub fn append(&mut self,mut next:Self)->Result<()>{
-        ensure!(self.epoch==next.epoch&&self.map.ptr_eq(&next.map)&&self.ids.same_pool(&next.ids)&&self.homes.len()+next.homes.len()<=49,"parking same-issuer live cohort publication");
+        ensure!(self.epoch==next.epoch&&self.map.ptr_eq(&next.map)&&self.ids.same_namespace(&next.ids)&&self.homes.len()+next.homes.len()<=49,"parking same-issuer live cohort publication");
         ensure!(next.homes.iter().all(|n|!self.homes.iter().any(|h|h.recipe.stamp.ticket().tile==n.recipe.stamp.ticket().tile)),"parking duplicate live home");
+        if !self.ids.same_pool(&next.ids){ensure!(self.accepted.accepted==0&&self.homes.iter().all(|h|h.cars.is_empty())&&next.ids.is_parked_pool(),"parking zero-census pool activation");self.ids=next.ids.clone();}
         self.max_radius=self.max_radius.max(next.max_radius);self.accepted.accepted+=next.accepted.accepted;self.accepted.four_wheel+=next.accepted.four_wheel;self.accepted.moto+=next.accepted.moto;self.accepted.pavement+=next.accepted.pavement;self.accepted.recipe_bytes+=next.accepted.recipe_bytes;
         // Each moved Home retains the SAME fully prepaid header/entry loan.
         self.homes.append(&mut next.homes);Ok(())
@@ -163,6 +171,8 @@ impl Registry {
     pub fn banks(&self)->impl Iterator<Item=Arc<Bank>>+'_ {self.homes.iter().filter_map(|h|h.bank.clone())}
     pub fn census(&self)->Census{self.accepted}
     pub fn count(&self)->usize{self.homes.iter().map(|h|h.cars.len()).sum()}
+    #[cfg(feature="rapier-physics")]
+    pub fn wait(&self)->Option<&'static str>{self.wait}
     pub fn demand(&self)->Option<[[f64;2];2]>{self.demand.map(|(_,r)|r)}
     pub fn omit_near(&mut self,point:[f64;2],radius:f64)->Result<()>{
         ensure!(point.into_iter().chain([radius]).all(f64::is_finite)&&radius>=0.,"parking actual Source overlap rule");
@@ -173,7 +183,7 @@ impl Registry {
     /// The caller supplies real swept/query relevance, never camera visibility.
     #[cfg(feature="rapier-physics")]
     pub fn plan_promotions(&mut self,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget,mut relevant:impl FnMut(&ParkedCar)->Result<bool>)->Result<bool>{
-        self.promotions.clear();self.demand=None;for e in self.homes.iter_mut().flat_map(|h|&mut h.cars){e.selected=false;}
+        self.promotions.clear();self.demand=None;self.wait=None;for e in self.homes.iter_mut().flat_map(|h|&mut h.cars){e.selected=false;}
         let result=(||{
             for h in 0..self.homes.len(){for r in 0..self.homes[h].cars.len(){
                 let selected=self.homes[h].cars[r].owner.as_ref().map(&mut relevant).transpose()?.unwrap_or(false);
@@ -206,13 +216,13 @@ impl Registry {
     fn stage(&mut self,home:usize,row:usize,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget)->Result<bool>{
         let e=&self.homes[home].cars[row];if e.selected{return Ok(true);}
         let Some(p)=&e.owner else{return Ok(true);};
-        anyhow::ensure!(self.promotions.len()<motion.available_source_slots()&&self.promotions.len()<self.promotions.capacity(),"actual parked finite-owner capacity");
+        if self.promotions.len()>=motion.available_source_slots()||self.promotions.len()>=self.promotions.capacity(){self.wait=Some("actual_parked_vehicle_capacity");return Ok(false);}
         let readiness=motion.source_parked_ready(self.epoch,p,&self.ids,world);
         if !crate::native_traffic::traffic_footprint_ready(world,p.car())||readiness==Err(crate::native_motion::Error::Unready){
-            self.demand=Some((p.id(),sop_core::play::native_car::readiness_region(p.car(),1./60.).map_err(|e|anyhow::anyhow!("parked support footprint: {e:?}"))?));return Ok(false);
+            self.wait=Some("actual_parked_vehicle_support");self.demand=Some((p.id(),sop_core::play::native_car::readiness_region(p.car(),1./60.).map_err(|e|anyhow::anyhow!("parked support footprint: {e:?}"))?));return Ok(false);
         }
         readiness.map_err(|e|anyhow::anyhow!("parked actual Motion admission: {e:?}"))?;
-        let proof=p.prepare_activation(budget)?;
+        let proof=match p.prepare_activation(budget){Ok(p)=>p,Err(sop_core::network::NetworkError::Limit(_))=>{self.wait=Some("actual_parked_vehicle_credit");return Ok(false);},Err(e)=>return Err(e.into())};
         self.homes[home].cars[row].selected=true;self.promotions.push(Promotion{home,row,proof});Ok(true)
     }
     #[cfg(feature="rapier-physics")]
@@ -235,6 +245,6 @@ impl Registry {
             nearest.sort_unstable_by(|a,b|a.0.total_cmp(&b.0).then_with(||a.1.encoded().cmp(&b.1.encoded())));
         }}
         let nearby:Vec<_>=nearest.into_iter().map(|(distance,id,car,support,ticket,logical)|serde_json::json!({"id":id,"ticket":ticket,"logical":logical,"stopped_import":car.requires_external_import(),"vx":car.vx,"vy":car.vy,"distance":distance,"x":car.x,"y":car.y,"h":car.h,"height":support.height,"level":support.level,"class":car.four_wheel().map(|p|p.class),"variant":car.four_wheel().and_then(|p|p.variant.as_ref()),"cycle":match car.kind(){sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Moto)=>Some("moto"),_=>None},"entry_geometry":car.interaction_geometry,"damage":car.damage,"burnt":car.burnt})).collect();
-        serde_json::json!({"epoch":self.epoch,"accepted":self.accepted.accepted,"four_wheel":self.accepted.four_wheel,"moto":self.accepted.moto,"logical":self.logical().count(),"active":self.homes.iter().flat_map(|h|&h.cars).filter(|e|e.active.is_some()).count(),"pool_capacity":self.ids.capacity(),"pool_active":self.ids.active(),"header_credit":self._memory.bytes(),"nearby":nearby,"source_tiles":self.homes.iter().map(|h|serde_json::json!({"ticket":h.recipe.stamp.ticket(),"posts_stamp":h.recipe.post_stamp,"accepted":h.recipe.output.counts.accepted})).collect::<Vec<_>>()})
+        serde_json::json!({"epoch":self.epoch,"wait":self.wait,"accepted":self.accepted.accepted,"four_wheel":self.accepted.four_wheel,"moto":self.accepted.moto,"logical":self.logical().count(),"active":self.homes.iter().flat_map(|h|&h.cars).filter(|e|e.active.is_some()).count(),"pool_capacity":self.ids.capacity(),"pool_active":self.ids.active(),"header_credit":self._memory.bytes(),"nearby":nearby,"source_tiles":self.homes.iter().map(|h|serde_json::json!({"ticket":h.recipe.stamp.ticket(),"posts_stamp":h.recipe.post_stamp,"accepted":h.recipe.output.counts.accepted})).collect::<Vec<_>>()})
     }
 }

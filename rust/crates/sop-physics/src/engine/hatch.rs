@@ -74,6 +74,8 @@ impl Hatch {
     pub(super) fn matches(&self,car:&Car)->bool{
         car.four_wheel().is_some_and(|c|c.class==self.class&&c.physical_spec==self.spec&&c.axles==self.axles)
     }
+    pub(super) fn stopped_reference_up(&self)->f64{self.reference_up}
+    pub(super) fn restore_stopped_reference(&mut self,reference_up:f64)->Result<(),Error>{if !reference_up.is_finite()||!(0. ..=self.spec.height).contains(&reference_up){return Err(Error::ForeignSource);}self.reference_up=reference_up;Ok(())}
     pub(super) fn source_reference(&self,backend:&Backend)->rapier3d_f64::math::Vector{
         let b=&backend.world.bodies[self.body()];b.position().translation+b.rotation()*Vector::Y*self.reference_up
     }

@@ -291,7 +291,13 @@ impl App {
         )?;
         let mut entries = Vec::new();
         entries.try_reserve_exact(count)?;
-        self.visit_scene_stop_cars(&mut |v, _| {
+        self.visit_scene_stop_cars(&mut |v, retired| {
+            let reference = if retired {
+                None
+            } else {
+                self.physics
+                    .external_car_stop_reference(u64::from(old), Some(v.id()), &v.car)?
+            };
             entries.push(Entry {
                 id: v.id(),
                 proof: v.car.prepare_external_stop(
@@ -299,6 +305,7 @@ impl App {
                     Some(v.id()),
                     u64::from(old),
                     u64::from(next),
+                    reference,
                 )?,
             });
             Ok(())
@@ -312,6 +319,7 @@ impl App {
                         Some(id),
                         u64::from(old),
                         u64::from(next),
+                        None,
                     )?,
                 });
                 Ok(())

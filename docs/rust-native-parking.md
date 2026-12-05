@@ -19,7 +19,7 @@ replacement publication must authenticate the same map, source and full ticket.
 
 The completed accepted census funds a separate Parked pool within the same
 CityIds issuer/generation state, alongside unchanged primary and Crowd pools.
-The actual count is logged before any ID publication. No prototype1024 parked
+The actual count is logged before any ID publication. No prototype 1024 parked
 limit is substituted for the census. Logical cars own the canonical Car and
 linear lease; paid immutable full-ID query DTOs and cached ground pictures do
 not create another controller. Current and candidate namespaces remain charged
@@ -28,7 +28,7 @@ Crowd/Trams, seeded Hatch, then seeded Bike.
 
 A real swept/contact/Walker/camera query promotes every relevant parked car,
 including bare Moto, into the existing Motion/R2 admission. There is no nearest-N
-physics selection. The same1024 admitted car-body union and sparse pair guards
+physics selection. The same 1024 admitted car-body union and sparse pair guards
 remain; overflow refuses before effects. Active/taken rows leave the logical
 query and draw banks. Ordinary E uses the existing single nearest selector,
 GetIn/ControlTransfer and same-ID body. Cancelling an approach keeps the tile
@@ -49,7 +49,7 @@ credits, doors, pending returns and mission cleanup before game.reset mutates
 anything. Unsafe pending boundaries defer. Surviving Traffic/Motion/response and
 active parked cars retain their identity and genuine stopped state; old external
 readbacks remain historical. A shared private once-only token authenticates the
-new Scene epoch. The new body restores actual orientation, model-origin linear
+new Scene epoch. The new body restores actual orientation, measured Source reference height, model-origin linear
 and angular velocity and wheel state, then publishes a fresh sole-step readback.
 Ordinary Car cloning shares the claim and cannot import a second body. The token
 is serde-skipped; Source save fields are unchanged. Controlled-city reset still
@@ -57,11 +57,11 @@ refuses before mutation; Original reset keeps its intentional new Game pose.
 Accepted CPU pictures and actual stopped support remain until the new Scene
 handoff, including through GPU recovery.
 
-Typed metadata measurements: Car800B (was792), CityVehicle1008B, ParkedCar968B,
-Agent1728B; allocated stopped record432B including the Arc header. Traffic,
+Typed metadata measurements: Car 800 B (was 792), CityVehicle 1008 B, ParkedCar 968 B,
+Agent 1728 B; allocated stopped record 440 B including the Arc header. Traffic,
 Motion, service rigs, retained Fire cars and parked recipes use actual typed
-capacity invoices before allocation. The fixed Medical/Fire wrapper is37584B,
-Refuse44672B; existing Scene guards are unchanged. The actual live/candidate
+capacity invoices before allocation. The fixed Medical/Fire wrapper is 37,584 B,
+Refuse 44,672 B; existing Scene guards are unchanged. The actual live/candidate
 namespace, recipe/query and view loans overlap honestly. Historical all-service
 Graph evidence does not automatically qualify these additional owners.
 
@@ -77,11 +77,11 @@ pass; no device result is claimed here.
 
 The Native accepted census and main/shadow/river selected draw union still need
 the combined runtime measurement. CPU census growth alone does not establish
-GPU fit: the existing near/cycle banks enforce1024 inputs before culling and
+GPU fit: the existing near/cycle banks enforce 1024 inputs before culling and
 must refuse real overflow rather than omit cars. Source natural pavement
 departures/offscreen policy remain the ordered follow-on; retained pavement
 edge/station data is not a claim that the departure scheduler is connected.
 
-Source references: `src/tiles.ts` builds the sorted3x3 neighbourhood and tile RNG;
+Source references: `src/tiles.ts` builds the sorted 3x3 neighbourhood and tile RNG;
 `src/parking.ts` owns offers, demand, constructor and placement order;
 `src/main.ts` installs tile cars and clears tile association only at takeSeat.

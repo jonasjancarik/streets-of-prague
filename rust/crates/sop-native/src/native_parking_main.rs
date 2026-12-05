@@ -230,18 +230,18 @@ impl App {
                 // Release the mutable Streaming borrow before preparing actual views.
                 if !self.prepare_parking_picture_census(total)?{return Ok(false);}
                 let stream=self.streaming.as_ref().unwrap();let ids=self.city_ids.as_ref().context("parking actual live namespace")?;
-                ids.ensure_parked_available(census.accepted)?;
-                self.person_contacts.as_mut().context("parking actual person queries")?.prepare_parked_queries(&stream.cache,total.accepted)?;
-                self.city_traffic.as_mut().context("parking actual Traffic query owner")?.prepare_parked_count(&stream.cache,total.accepted)?;
-                let next=native_parking_registry::Registry::prepare(*self.parking.cold.take().unwrap(),stream.index(),&stream.cache,ids)?;
+                match ids.ensure_parked_available(census.accepted){Ok(())=>{},Err(sop_core::network::NetworkError::Limit(_))=>{self.parking.wait=Some("actual parked namespace credit");return Ok(false);},Err(e)=>return Err(e.into())}
+                let queries=(||->Result<()>{self.person_contacts.as_mut().context("parking actual person queries")?.prepare_parked_queries(&stream.cache,total.accepted)?;self.city_traffic.as_mut().context("parking actual Traffic query owner")?.prepare_parked_count(&stream.cache,total.accepted)?;Ok(())})();
+                if let Err(e)=queries{if parking_credit_refusal(&e){self.parking.wait=Some("actual parked query credit");return Ok(false);}return Err(e);}
+                let next=match native_parking_registry::Registry::prepare(&mut self.parking.cold,stream.index(),&stream.cache,ids){Ok(r)=>r,Err(e) if parking_credit_refusal(&e)=>{self.parking.wait=Some("actual parked registry credit");return Ok(false);},Err(e)=>return Err(e)};
                 let registry=self.parking.live.as_mut().unwrap();registry.append(next)?;
                 self.city_traffic.as_mut().unwrap().install_parked_sources(&stream.cache,stream.index(),epoch,registry.banks())?;
                 self.parking.live_mode=false;self.parking.wait=None;return Ok(true);
             }
             tracing::info!(epoch,accepted=census.accepted,four_wheel=census.four_wheel,moto=census.moto,pavement=census.pavement,recipe_bytes=census.recipe_bytes,"actual accepted Source parked cohort before identity publication");
-            let ids = CityIds::new_with_parked_pool(stream.navigation.drive.budget(), 1024,
-                crowd_capacity, census.accepted)?;
-            let registry = native_parking_registry::Registry::prepare(*self.parking.cold.take().unwrap(), stream.index(), &stream.cache, &ids)?;
+            let ids = match CityIds::new_with_parked_pool(stream.navigation.drive.budget(), 1024,
+                crowd_capacity, census.accepted){Ok(ids)=>ids,Err(sop_core::network::NetworkError::Limit(_))=>{self.parking.wait=Some("actual parked candidate namespace credit");return Ok(false);},Err(e)=>return Err(e.into())};
+            let registry = match native_parking_registry::Registry::prepare(&mut self.parking.cold, stream.index(), &stream.cache, &ids){Ok(r)=>r,Err(e) if parking_credit_refusal(&e)=>{self.parking.wait=Some("actual parked candidate registry credit");return Ok(false);},Err(e)=>return Err(e)};
             self.parking.candidate = Some(Box::new(Candidate { epoch, target, ids, registry }));
             self.parking.wait = None;
             return self.prepare_parking_picture_capacity();
@@ -304,6 +304,7 @@ impl App {
         cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())
     }
 }
+fn parking_credit_refusal(error:&anyhow::Error)->bool{error.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))}
 fn missing_source(error:&anyhow::Error)->bool { error.chain().any(|e|e.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)||e.downcast_ref::<reqwest::Error>().is_some_and(|e|e.status()==Some(reqwest::StatusCode::NOT_FOUND))) }
 fn parking_posts_current(lamps:&native_street_lamps::State,source:&native_street_lamps::Placement,signals:Option<&native_signal_placement::State>,#[cfg(feature="rapier-physics")]wires:&native_wire_poles::State,physics:&native_physics_main::State,stream:&Streaming,stops:Option<&native_departures::Prepared>,done:&native_parking_job::Completed)->Result<Option<bool>> {
     #[cfg(not(feature="rapier-physics"))]let _=physics;

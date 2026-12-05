@@ -368,6 +368,7 @@ impl State {
         Ok(true)
     }
     pub fn external_stop_epoch_ready(&self,epoch:u64)->Result<bool>{ensure!(self.r2_requested&&epoch==self.epoch,"actual stopped Scene epoch");self.scene.as_deref().map_or(Ok(false),|s|s.external_stop_epoch_ready(epoch).map_err(|e|anyhow::anyhow!("actual stopped Scene: {e:?}")))}
+    pub fn external_car_stop_reference(&self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car)->Result<Option<f64>>{self.scene.as_deref().context("actual stopped Scene absent")?.external_car_stop_reference(epoch,id,car).map_err(|e|anyhow::anyhow!("actual stopped Source reference: {e:?}"))}
     pub fn external_car_stop_ready(&self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car)->Result<bool>{self.scene.as_deref().context("actual stopped Scene absent")?.external_car_stop_ready(epoch,id,car).map_err(|e|anyhow::anyhow!("actual stopped car: {e:?}"))}
     pub fn r2_acknowledged(&self,epoch:u64)->Result<bool>{ensure!(self.r2_requested&&epoch==self.epoch,"parking acknowledged actual epoch");self.scene.as_deref().map_or(Ok(false),|s|s.r2_acknowledged(epoch).map_err(|e|anyhow::anyhow!("parking acknowledged Scene: {e:?}")))}
     pub fn parked_handback_ready(&self,epoch:u64,v:&sop_core::traffic::CityVehicle)->Result<bool>{

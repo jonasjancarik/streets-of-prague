@@ -1036,7 +1036,9 @@ fn real_home_parked_handback(scene:&mut Scene,tile:&sop_world::tile_job::Prepare
     scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
     assert!(scene.external_car_stop_ready(1,Some(id),&vehicle.car).unwrap());
     let stopped_state=(vehicle.car.origin,vehicle.car.axes,vehicle.car.external_motion,vehicle.car.damage);
-    let stop=vehicle.car.prepare_external_stop(&budget,Some(id),1,2).unwrap();vehicle.car.apply_external_stop(stop,Some(id),1,2).unwrap();
+    let source_save=serde_json::to_value(&vehicle.car).unwrap();
+    let stop=vehicle.car.prepare_external_stop(&budget,Some(id),1,2,scene.external_car_stop_reference(1,Some(id),&vehicle.car).unwrap()).unwrap();vehicle.car.apply_external_stop(stop,Some(id),1,2).unwrap();
+    assert_eq!(serde_json::to_value(&vehicle.car).unwrap(),source_save,"stopped runtime provenance changed Source serialization");
     let cloned_historical=vehicle.car.clone();assert!(cloned_historical.stopped_external_matches(Some(id),2));assert!(!cloned_historical.stopped_external_matches(Some(id),1));
     assert_eq!((vehicle.car.origin,vehicle.car.axes,vehicle.car.external_motion,vehicle.car.damage),stopped_state);
     scene.retire_r2_car(1,Some(id)).unwrap();

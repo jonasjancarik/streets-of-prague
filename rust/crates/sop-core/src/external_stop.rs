@@ -18,6 +18,7 @@ pub(super) struct Stopped {
     to: u32,
     motion: ExternalMotion,
     state: [f64; 22],
+    reference_up: f64,
     claim: AtomicU8,
     _memory: GraphMemory,
 }
@@ -64,6 +65,10 @@ impl Car {
                 && state(self) == s.state
                 && self.physical.is_none()
         })
+    }
+    pub fn stopped_reference_up(&self, id: Option<CityActorId>, epoch: u64) -> Option<f64> {
+        self.stopped_external_matches(id, epoch)
+            .then(|| self.external_stop.as_ref().unwrap().reference_up)
     }
     pub fn external_stop_preflight(
         &self,
@@ -128,11 +133,23 @@ impl Car {
         id: Option<CityActorId>,
         old: u64,
         next: u64,
+        reference_up: Option<f64>,
     ) -> Result<Option<StoppedExternal>, NetworkError> {
         self.external_stop_preflight(id, old, next)?;
         let Some(motion) = self.external_motion else {
             return Ok(None);
         };
+        let reference_up = reference_up
+            .unwrap_or_else(|| self.external_stop.as_ref().map_or(0., |s| s.reference_up));
+        if !reference_up.is_finite()
+            || !(0. ..=self.dimensions().height).contains(&reference_up)
+            || self
+                .external_stop
+                .as_ref()
+                .is_some_and(|s| s.reference_up != reference_up)
+        {
+            return Err(NetworkError::Invalid("stopped actual Source reference"));
+        }
         let memory = budget.reserve_memory(size_of::<Stopped>() + 2 * size_of::<usize>())?;
         Ok(Some(StoppedExternal(Arc::new(Stopped {
             key: key(id),
@@ -140,6 +157,7 @@ impl Car {
             to: next as u32,
             motion,
             state: state(self),
+            reference_up,
             claim: AtomicU8::new(0),
             _memory: memory,
         }))))

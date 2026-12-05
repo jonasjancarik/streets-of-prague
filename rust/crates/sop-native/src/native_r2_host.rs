@@ -904,7 +904,7 @@ impl App {
             if !self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{continue;}
             traffic.parked_handback_ready()?;
             let sequence=v.car.external_motion.context("parked settled readback")?.sequence;
-            let plan=registry.prepare_handback(stream.index(),&stream.cache,v,sequence)?;
+            let plan=match registry.prepare_handback(stream.index(),&stream.cache,v,sequence){Ok(p)=>p,Err(e) if e.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))=>{self.physics.r2_consumer_wait(Some("actual_parked_handback_credit"));return Ok(false);},Err(e)=>return Err(e)};
             let witness=self.physics.handback_r2_parked(u64::from(self.scene_epoch),v)?;
             let vehicle=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parked same-lease handback: {e:?}"))?;
             registry.commit_handback(plan,witness,vehicle)?;
@@ -912,7 +912,7 @@ impl App {
             traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
         }
         let planned=registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics)})?;
-        if !planned{self.physics.r2_consumer_wait(Some("actual_parked_vehicle_support"));return Ok(false);}
+        if !planned{self.physics.r2_consumer_wait(registry.wait().or(Some("actual_parked_vehicle_support")));return Ok(false);}
         registry.publish_promotions(motion,&world)?;
         Ok(true)
     }

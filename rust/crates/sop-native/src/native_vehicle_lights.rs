@@ -471,6 +471,8 @@ mod tests {
                 assert_eq!(key,Key::Original);assert_eq!(point,[10.,20.]);assert_eq!(heading,0.);
                 assert_eq!(halves,[d.length/2.,d.width/2.]);assert_eq!(ground,12.);assert_eq!(height,d.height);assert!(!two);count+=1;
             });assert_eq!(count,1);
+            assert!(!s.can_rebind_accepted_shades(1,3));s.rebind_accepted_shades(1,2).unwrap();assert_eq!(s.shade_sequence(),sequence);assert_eq!(s.shade_picture()[0].picture.model,kept);assert!(s.rebind_accepted_shades(1,2).is_err());
+            s.begin_source(2);s.begin_shades(2);s.push_shade(Key::Original,picture,42.).unwrap();s.finish_shades().unwrap();assert_eq!(s.shade_sequence(),sequence+1,"first fresh picture reused an old upload sequence");
         }
     }
     #[test]
