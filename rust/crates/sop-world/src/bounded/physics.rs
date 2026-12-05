@@ -444,6 +444,7 @@ pub(super) fn render(mesh: &mut Mesh, t: [[f64; 3]; 3], color: [f32; 3], up: boo
 }
 pub(super) struct Ground {
     pub work:u64,
+    pub mask_work:u64,pub refine_work:u64,
     pub terrain: Mesh,
     pub road: Mesh,
     pub kerb: Mesh,
@@ -590,7 +591,7 @@ impl World {
         } else {self.lattice_source(cut,&mut terrain_source)?;}
         let provenance=if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice};
         let mut out = Ground {
-            work:0,
+            work:0,mask_work:0,refine_work:0,
             terrain: Mesh::default(),
             road: Mesh::default(),
             kerb: Mesh::default(),
@@ -720,6 +721,7 @@ impl World {
             },
         )?;
         if let Some(c)=c{c.complete(Kind::Kerb)?;}
+        out.mask_work=work;out.refine_work=render_work;
         out.work=work.checked_add(render_work).context("ground combined render work overflow")?;
         ensure!(out.work<=SOURCE_GROUND_WORK,"ground combined render work limit");
         Ok(out)

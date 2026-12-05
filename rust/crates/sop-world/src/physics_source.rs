@@ -5,7 +5,7 @@ use std::{mem::size_of, sync::Arc};
 #[cfg(test)]
 mod build_tests;
 pub mod kerbs;
-mod vertex_index;
+pub(crate) mod vertex_index;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

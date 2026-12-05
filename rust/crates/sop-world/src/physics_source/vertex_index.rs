@@ -7,7 +7,7 @@ pub(super) struct Entry {
     layer: u32,
     vertex: u32,
 }
-pub(super) struct Index {
+pub(crate) struct Index {
     slots: Vec<Entry>,
 }
 impl Index {
@@ -42,6 +42,11 @@ impl Index {
         layers: &[Layer],
         work: usize,
     ) -> Result<(usize, Option<u32>, usize)> {
+        self.find_by(layer,bits,|layer,vertex|layers[layer].positions[vertex].map(f64::to_bits),work)
+    }
+    /// Same bounded hash/probe protocol over another actual f64 position owner.
+    /// No coordinate conversion/quantization or second index implementation.
+    pub(crate) fn find_by(&self,layer:usize,bits:[u64;3],position:impl Fn(usize,usize)->[u64;3],work:usize)->Result<(usize,Option<u32>,usize)>{
         let mut hash = (layer as u64).wrapping_add(0x9e3779b97f4a7c15);
         for word in bits {
             hash ^= word
@@ -59,7 +64,7 @@ impl Index {
                 return Ok((slot, None, probes));
             }
             if entry.layer as usize == layer
-                && layers[layer].positions[entry.vertex as usize].map(f64::to_bits) == bits
+                && position(layer,entry.vertex as usize) == bits
             {
                 return Ok((slot, Some(entry.vertex), probes));
             }

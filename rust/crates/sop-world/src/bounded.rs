@@ -520,7 +520,7 @@ impl World {
                     let mut ground=world.source_ground_mode(None,k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::Quality{spacing,bytes:remaining})?;
                     let render_work=ground.work;
                     ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
-                    ensure!(ground.work<=crate::stair_ground::SOURCE_GROUND_WORK,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={}",ground.work,crate::stair_ground::SOURCE_GROUND_WORK);
+                    ensure!(ground.work<=crate::stair_ground::SOURCE_GROUND_WORK,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,crate::stair_ground::SOURCE_GROUND_WORK,ground.mask_work,ground.refine_work);
                     Some(ground)
                 }else{Some(if let Some(c)=capture.as_deref_mut(){world.capture_ground(c,k,&stair_coverage,&mut cut_index)?}else{world.source_ground(None,k,&stair_coverage,&mut cut_index,source_cancel)?})}
             } else {

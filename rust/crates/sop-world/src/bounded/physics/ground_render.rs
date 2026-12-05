@@ -87,14 +87,24 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     let outline_bytes=source.sides.as_ref().map_or(0,|s|s.outlines().map(|(_,p)|std::mem::size_of::<Polygon>()+p.len()*std::mem::size_of::<Vec<[f64;2]>>()+p.iter().map(|r|r.len()*16).sum::<usize>()).sum());
     let held=std::mem::size_of::<Source<'_>>()+boxes.capacity()*32+outline_bytes+outlines*std::mem::size_of::<Polygon>();
     ensure!(held+512<=available,"ground render step input phase");
-    let limits=g::Limits{vertices:131_072,indices:786_432,bytes:available-held,work:work_budget.checked_sub(grade_work).context("ground grade remaining work")?.min(g::Limits::default().work)};
+    let mut limits=g::Limits{vertices:131_072,indices:786_432,bytes:available-held,work:work_budget.checked_sub(grade_work).context("ground grade remaining work")?.min(g::Limits::default().work)};
     let vertices=input.len().checked_mul(3).context("ground seed vertices")?;
     ensure!(vertices<=limits.vertices&&vertices<=limits.indices,"ground Source batch seed count");
-    let seed_bytes=vertices.checked_mul(24+std::mem::size_of::<usize>()).context("ground seed bytes")?;
-    ensure!(seed_bytes<=limits.bytes,"ground Source batch seed phase");
+    let index_bytes=crate::physics_source::vertex_index::Index::bytes(vertices)?;
+    let seed_bytes=vertices.checked_mul(24+std::mem::size_of::<usize>()).and_then(|n|n.checked_add(index_bytes)).and_then(|n|n.checked_add(std::mem::size_of::<g::Geometry>()+std::mem::size_of::<crate::physics_source::vertex_index::Index>())).context("ground indexed seed bytes")?;
+    ensure!(seed_bytes<=limits.bytes,"ground indexed Source batch seed phase");
+    let mut index_work=(index_bytes/8) as u64;ensure!(index_work<=limits.work,"ground Source index initialization work");
+    let mut index=crate::physics_source::vertex_index::Index::new(vertices)?;
     let mut geometry=g::Geometry::default();geometry.positions.try_reserve_exact(vertices)?;geometry.indices.try_reserve_exact(vertices)?;
-    for t in input{let mut p=t.map(|p|[p[0],p[1]]);if cross(p[0],p[1],p[2])<0.{p.swap(1,2);}
-        let first=geometry.positions.len();geometry.positions.extend(p.map(|[x,y]|[x,0.,-y]));geometry.indices.extend([first,first+1,first+2]);}
+    for t in input{ensure!(!cancel.is_some_and(|f|f()),"ground Source seed indexing cancelled");let mut p=t.map(|p|[p[0],p[1]]);if cross(p[0],p[1],p[2])<0.{p.swap(1,2);}
+        for [x,y] in p{let point=[x,0.,-y];let remaining=usize::try_from(limits.work.checked_sub(index_work).context("ground Source index remaining work")?)?;
+            let(slot,old,probes)=index.find_by(0,point.map(f64::to_bits),|_,i|geometry.positions[i].map(f64::to_bits),remaining)?;
+            index_work=index_work.checked_add(probes as u64+1).context("ground Source index work")?;ensure!(index_work<=limits.work,"ground Source index work limit");
+            let id=if let Some(id)=old{usize::try_from(id)?}else{let id=geometry.positions.len();geometry.positions.push(point);index.insert(slot,0,u32::try_from(id)?);id};geometry.indices.push(id);
+        }
+    }
+    drop(index); // The actual temporary table is gone before kernel allocation.
+    limits.work=limits.work.checked_sub(index_work).context("ground indexed kernel remaining work")?;
     // Source tileWorker ignores fine on a lattice; only a genuine TIN reads it.
     let fine=if world.tin.is_some(){spacing.fine}else{8.};
     let refined=kernel(g::prepare_refined(geometry,g::RefinementSettings{bend:g::BendSettings{fine,flat:spacing.flat,road_boxes:(!boxes.is_empty()).then_some(boxes.as_slice()),has_sides:source.sides.is_some()},afloat:false,raster:None},&mut source,limits))?;
@@ -103,6 +113,6 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     // Same height-present tail as pack_draped, retaining f64 until the existing
     // renderer handoff. No display Mesh can enter the physical collector.
     for (i,p) in conformed.prepared.geometry.positions.iter_mut().enumerate(){let side=conformed.sides.as_ref().map_or(Side::False,|s|Side::Label(s[i]));p[1]=source.h(p[0],-p[2],side)?;}
-    let work=conformed.prepared.work.checked_add(grade_work).and_then(|n|n.checked_add((conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len()) as u64)).context("ground render aggregate work")?;ensure!(work<=work_budget,"ground render aggregate work limit");
+    let work=conformed.prepared.work.checked_add(grade_work).and_then(|n|n.checked_add(index_work)).and_then(|n|n.checked_add((conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len()) as u64)).context("ground render aggregate work")?;ensure!(work<=work_budget,"ground render aggregate work limit");
     let g=conformed.prepared.geometry;for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}))?;}Ok(work)
 }
