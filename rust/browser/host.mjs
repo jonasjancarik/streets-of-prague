@@ -221,6 +221,9 @@ function settingsSound(name,value){if(!settingsShown)return;try{return renderSet
 function settingsSoundFocus(name){let s=JSON.parse(game.settings_state());const at=()=>s.items.rows?.find(r=>r.selected)?.id;
  for(let n=0;n<s.items.rows.length&&at()!==name;n++)s=settingsKey('down');return s;}
 function settingsPage(page){if(!settingsShown)return;try{return renderSettings(game.settings_page(page));}catch(error){fail(error);}}
+// Source tab order from Rust (Game, Display and controls, Sound): step or jump, no wrap.
+function settingsTab(step,end){if(!settingsShown)return;const tabs=JSON.parse(game.settings_state()).tabs,at=tabs.findIndex(t=>t.selected);
+ const to=end===undefined?Math.max(0,Math.min(tabs.length-1,at+step)):end<0?0:tabs.length-1;if(to===at)return;settingsPage(tabs[to].id);return tabs[to].id;}
 // Pointer/touch: a tap selects a row; a tap on the selected row chooses it.
 function settingsPick(index){let s=JSON.parse(game.settings_state());const at=()=>s.items.rows.findIndex(r=>r.selected);
  if(at()===index)return settingsKey('activate');for(let n=0;n<s.items.rows.length&&at()!==index;n++)s=settingsKey('down');return s;}
@@ -242,8 +245,8 @@ function pollPad(dt){
   if(change.key==='KeyE'&&!paused)game.interact();
   if(change.key==='Space'&&!paused)game.jump();
   if(change.key==='Escape')escape();
-  // LB/RB switch the Settings tabs (main rows, Sound).
-  else if(settingsShown&&(change.key==='ShiftLeft'||change.key==='KeyF'))settingsPage(change.key==='KeyF'?'sound':'main');
+  // LB/RB step through the Settings tabs (Game, main rows, Sound).
+  else if(settingsShown&&(change.key==='ShiftLeft'||change.key==='KeyF'))settingsTab(change.key==='KeyF'?1:-1);
   else if(settingsShown&&settingsKeys[change.key])settingsKey(settingsKeys[change.key]);
   else if(change.key==='Enter'&&paused)pause(false);
  }
@@ -320,7 +323,7 @@ try{
  document.querySelector('#settings-close').addEventListener('click',guard(settingsBack));
  document.querySelector('#settings-rows').addEventListener('click',guard(e=>{const li=e.target.closest('li');if(li&&settingsShown)settingsPick(Number(li.dataset.index));}));
  // Source tab list keys: Left/Right (and Home/End) move between the tabs.
- document.querySelector('#settings-tabs').addEventListener('keydown',guard(e=>{const to={ArrowRight:'sound',End:'sound',ArrowLeft:'main',Home:'main'}[e.key];if(!to||!settingsShown)return;e.preventDefault();e.stopPropagation();settingsPage(to);document.querySelector('#settings-tab-'+to)?.focus();}));
+ document.querySelector('#settings-tabs').addEventListener('keydown',guard(e=>{const move={ArrowRight:[1],End:[0,1],ArrowLeft:[-1],Home:[0,-1]}[e.key];if(!move||!settingsShown)return;e.preventDefault();e.stopPropagation();const to=settingsTab(...move);if(to)document.querySelector('#settings-tab-'+to)?.focus();}));
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
  globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
   settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,escape,state:()=>JSON.parse(game.settings_state()),shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
