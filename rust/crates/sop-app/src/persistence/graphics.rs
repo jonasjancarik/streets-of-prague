@@ -464,6 +464,16 @@ impl GraphicsPrefs {
             PersistenceOutcome::Failed
         }
     }
+    pub fn with_canopy(&self,on:bool)->Self{let mut next=self.clone();next.canopy_memory(on);next}
+    fn canopy_memory(&mut self,on:bool)->bool{
+        let switched=self.custom_memory(CustomEdit::default());let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
+        o.set("canopy",raw(if on{"true"}else{"false"})).expect("Source canopy key");self.custom=Some(o.encode());self.refresh();switched
+    }
+    pub fn edit_canopy(&mut self,on:bool,store:&mut impl Storage)->PersistenceOutcome{
+        let switched=self.canopy_memory(on);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
+        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    }
     pub fn with_roof(&self,change:RoofEdit)->Self{let mut next=self.clone();next.roof_memory(change);next}
     fn roof_memory(&mut self,change:RoofEdit)->bool{
         let switched=self.custom_memory(CustomEdit::default());let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");

@@ -566,3 +566,30 @@ export async function checkRoofQuality({call,shot,profile}) {
   const receipt={core_roofs_preserved:true,clutter_prepared:true,physical_unchanged:true,page_atomic:true,global_atomic:false,recovery:true,source_inputs:s.settings.graphics.source_inputs};
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);return receipt;
 }
+
+// Same real saved-Foot/Source settings route; no camera/particle injection.
+export async function checkCanopyQuality({call,shot,profile}) {
+ const ui=pointer(call),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+ const original=structuredClone(s.settings.graphics.source_inputs),start=original.canopy;
+ await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();await ui.item('settings',4);
+ const held=freeze(await call({op:'status'})),epoch=s.physics.epoch;
+ const render=()=>s.standing_trees.render;
+ async function ready(on,afterGeneration=null){const end=Date.now()+90000;for(;;){s=await call({op:'status'});assert.deepEqual(freeze(s),held);assert.equal(s.physics.epoch,epoch);assert.equal(s.standing_trees.view_error,null);assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);if(s.graphics.ready&&(afterGeneration===null||s.graphics.generation===afterGeneration+1)&&s.standing_trees.canopy_edit_ready&&render()?.canopy===on)return;assert(Date.now()<end,'bounded current Source canopy readiness');await sleep(30);}}
+ await ready(start);assert(render().trees>0&&render().kinds[0]+render().kinds[1]>0,'ordinary route requires genuine broadleaf crowns');
+ const counts=()=>({trees:render().trees,kinds:render().kinds});const overhead=[];
+ for(const wanted of [!start,start]){
+  await ui.item('settings',2);await ready(wanted);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).canopy,wanted);
+  for(const view of ['overhead','eye','third']){
+   const captured=await shot('canopy-'+(wanted?'on':'off')+'-'+view,view);s=await call({op:'status'});assert.deepEqual(freeze(s),held);
+   const r=captured.standing_trees.render;assert.equal(r.canopy,wanted);assert.equal(r.canopy_shown,wanted&&!r.detail);
+   if(view==='overhead'){overhead.push({canopy:wanted,...counts()});assert.equal(r.packed,r.trees*(wanted?2:1));assert.equal(r.parts[6]+r.parts[7],wanted?r.kinds[0]+r.kinds[1]:0);}
+   else{assert.equal(r.parts[6]+r.parts[7],0);assert.equal(r.parts[8],r.kinds[2]);assert.equal(r.parts[9],r.kinds[3]);}
+  }
+ }
+ const generation=s.graphics.generation;await call({op:'gpu_destroy'});await ready(start,generation);assert.equal(s.graphics.generation,generation+1);assert(s.game.paused);
+ await shot('canopy-recovered-eye','eye');await shot('canopy-recovered-top','overhead');s=await call({op:'status'});
+ const inputs=structuredClone(s.settings.graphics.source_inputs);inputs.tier=original.tier;assert.deepEqual(inputs,original,'canopy changed an unrelated Source consumer');
+ const receipt={source_counts:overhead,source_sprays_preserved:true,paused_recovery:true,source_inputs:s.settings.graphics.source_inputs};
+ for(let i=0;i<4;i++)await ui.shortcut('settings','Escape');await ui.item('pause',0);return receipt;
+}
