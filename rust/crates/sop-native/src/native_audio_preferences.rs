@@ -342,6 +342,9 @@ where
         let outcome=self.prefs.edit(PreferenceEdit::Shadows(edit),&mut self.store);
         self.persistence(outcome)
     }
+    pub fn set_close_relief(&mut self,on:bool)->Persistence{
+        let outcome=self.prefs.edit(PreferenceEdit::CloseRelief(on),&mut self.store);self.persistence(outcome)
+    }
     /// Source setWater: memory first, then its caught on/off write.
     pub fn set_water(&mut self,on:bool)->Persistence{
         let outcome=self.prefs.edit(PreferenceEdit::Water(on),&mut self.store);self.persistence(outcome)

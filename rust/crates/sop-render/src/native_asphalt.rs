@@ -9,6 +9,8 @@ pub struct Input {
     weather: [f32; 4],
     time: f32,
     street: bool,
+    look:bool,
+    close_relief:bool,
 }
 impl Input {
     /// Actual Source unscaled animation phase. The old clock-based constructor
@@ -33,8 +35,12 @@ impl Input {
         Ok(Self {
             weather: [wet as f32, cover as f32, (1. - cleared) as f32, rain as f32],
             time: time as f32,
-            street,
+            street,look:true,close_relief:true,
         })
+    }
+    /// Cached Source quality, independent of the actual camera's scan detail.
+    pub fn with_ground_controls(mut self,controls:sop_world::ground_quality::Controls)->Self{
+        self.look=controls.look;self.close_relief=controls.close_relief;self
     }
     fn bytes(self, eye: [f32; 4]) -> [f32; 12] {
         [
@@ -48,8 +54,8 @@ impl Input {
             0.,
             self.time,
             f32::from(self.street),
-            1.,
-            0.,
+            f32::from(self.look),
+            f32::from(self.close_relief),
         ]
     }
 }
@@ -430,5 +436,20 @@ impl crate::Renderer {
                 )
             })
             .count()
+    }
+}
+
+#[cfg(test)]
+mod material_control_tests{
+    #[test]
+    fn actual_road_packet_keeps_weather_phase_view_and_allocation_size(){
+        use super::*;
+        assert_eq!(std::mem::size_of::<Input>(),24);
+        let input=Input::from_source(0.6,0.2,0.3,0.4,42.,true).unwrap();
+        let before=input.bytes([1.,2.,3.,1.]);
+        for look in [false,true]{for close_relief in [false,true]{
+            let after=input.with_ground_controls(sop_world::ground_quality::Controls{look,close_relief,..Default::default()}).bytes([1.,2.,3.,1.]);
+            assert_eq!(&after[..10],&before[..10]);assert_eq!(after[10],f32::from(look));assert_eq!(after[11],f32::from(close_relief));
+        }}
     }
 }

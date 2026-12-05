@@ -372,3 +372,14 @@ fn shadow_custom_preview_is_read_only_and_commit_keeps_opaque_source_members() {
     assert_eq!(prefs.edit_shadow(ShadowEdit::EveryFrame(true),&mut saved),PersistenceOutcome::Failed);
     assert!(prefs.effective().unwrap().sun_every_frame);
 }
+
+#[test]
+fn close_relief_uses_source_custom_key_and_preserves_every_other_member(){
+    let mut saved=store(&[("graphics","high")]);let mut prefs=GraphicsPrefs::load(&saved);
+    let old=prefs.effective().unwrap();let next=prefs.with_close_relief(false);
+    assert!(saved.log.is_empty());let mut expected=old;expected.tier=Tier::Ultra;expected.close_relief=false;
+    assert_eq!(next.effective().unwrap(),expected);
+    assert_eq!(prefs.edit_close_relief(false,&mut saved),PersistenceOutcome::Stored);
+    assert_eq!(member(prefs.custom().unwrap(),"closeRelief"),"false");
+    assert_eq!(saved.log.len(),2);assert!(saved.log[0].starts_with("graphics=custom"));
+}

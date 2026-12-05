@@ -226,3 +226,54 @@ is Rust parsing, script syntax/source checks and whitespace only. Focused cases:
 `shadow_controls_use_source_chips_actual_owner_and_localized_bounded_rows`, and
 `shadow_custom_preview_is_read_only_and_commit_keeps_opaque_source_members`.
 Whole preset/material/population/geometry/Auto/filter/browser gates remain open.
+
+
+The first connected ground/material consumer uses the existing
+`sop_app::ground_controls::from_effective` adapter once at admission/change.
+Native retains the resulting World `Controls` beside its accepted Effective;
+two actual records (current/candidate, expected48B on64-bit) are included in the
+existing CPU admission. No second preset table or per-frame JSON/validation is
+introduced. Capture, reflected and presented material packets use the same
+accepted controls; cold preparation and GPU recovery use the same look/relief
+values before their initial buffers are prepared.
+
+This bounded family connects actual stone/masonry/finish grime and ground GRIT
+to Source look, and non-stone facade plaster grain plus the existing static
+kerb/rail surface gradients to closeRelief. Actual stone/masonry normal amplitude
+`.41` is intentionally independent of closeRelief (webgpu/buildings.ts), while
+rendered non-stone walls use `.16 * closeRelief`. Room detail and paint BARE stay
+independent: WindowUniform.parameters.z retains room detail in bit0 and stores
+look-disabled in bit1, a float integer in0..3. High keeps its exact existing0/1
+bytes. The installed shader decodes the real room bit; Finish grime tests look,
+not the unrelated closeRelief flag. parameters.w remains actual seasonal paint
+BARE, roof_weather.x remains snow, and masonry/shop texture bindings11/12 are
+unchanged. No atmosphere/material layout, texture, sampler or pipeline count is
+added. Frozen shader files are unchanged; bounded installed adapters select the
+existing flags. AsphaltFrame.control.y remains actual view/scan detail, z is
+look and w closeRelief. Its existing24B Input consumes padding for the two flags;
+the48B GPU frame and its ordinary Queue upload stay unchanged. Sports-ground
+viewport height in eye.w is a separate owner and remains reserved.
+
+Settings > Graphics uses Enter for the existing Shadows page and Right for the
+new six-row Surfaces page. Only the supported relief edit is live, through the
+same keyboard/controller/published-HUD pointer commands and canonical Source
+`graphics`/`graphicsCustom` writes. An old Custom requiring other changed
+consumers refuses without writing. Source look, streetDetail and spacing values
+remain visible with explicit gates. In particular this is not global look or
+whole quality acceptance: weather/sky/vehicle look consumers, real close
+kerb/step/rail dry sheen and complete tread material, street hedge/grass/litter,
+and spacing's real prepared-ground replacement remain required. Ground relief
+and sky view continue at all tiers, and no collision, floor, Source parent,
+mesh, density, page or support owner is changed by a material setting.
+
+The existing water/settings route toggles the accepted relief, verifies Source
+writes and unchanged unrelated fields/device/physical scene, retains it through
+the already scheduled paused GPU recovery, and restores it using actual controls.
+It retains the existing route/deadline/ten captures. F11 graphics checking opens
+and returns from the Surfaces page without an edit. Pointer footer parsing also
+recognizes the actual rendered Czech VLEVO/VPRAVO/NAHORU key labels. Focused
+existing shader validation includes all installed facade and asphalt/land/tram
+assemblies; two small record cases verify unchanged frame size/weather/phase,
+room bit and BARE. Rust parsing, script syntax/source checks are lane evidence;
+Root owns declarations, actual Naga/GL translation and serialized device/visual
+acceptance. No performance gain or full preset/browser completion is claimed.

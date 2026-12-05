@@ -37,6 +37,9 @@ impl NativeDisplayFrame {
             stone,
         }
     }
+    pub(crate) fn with_ground_controls(mut self,c:sop_world::ground_quality::Controls)->Self{
+        self.stone=self.stone.with_look(c.look);self.uniform.parameters[1]=f32::from(c.close_relief);self
+    }
     pub fn check(&self, camera: &CameraUniform, lighting: &LightingUniform) -> Result<()> {
         self.stone.check(camera, lighting)
     }

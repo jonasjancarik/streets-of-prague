@@ -351,6 +351,15 @@ impl SourceFramePacket {
         self.native_shop_signs = false;
         Ok(self)
     }
+    /// Actual cached Source material controls only. Does not rebuild geometry,
+    /// allocate resources, alter support or change the accepted light/camera.
+    pub fn with_ground_materials(mut self,c:sop_world::ground_quality::Controls)->Self{
+        self.native_stone=self.native_stone.map(|f|f.with_look(c.look));
+        self.native_display=self.native_display.map(|f|f.with_ground_controls(c));
+        self.native_windows=self.native_windows.map(|f|f.with_ground_controls(c));
+        self.native_asphalt=self.native_asphalt.map(|f|f.with_ground_controls(c));
+        self
+    }
     pub fn with_native_roof_snow(mut self,snow:f64)->Result<Self>{if let Some(w)=&mut self.native_windows{w.set_roof_snow(snow)?;}Ok(self)}
     pub fn with_native_windows(mut self, room_detail: bool) -> Result<Self> {
         self.native_windows = Some(crate::native_windows::NativeWindowFrame::new(

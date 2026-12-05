@@ -54,6 +54,9 @@ impl NativeStoneFrame {
             material: StoneFrame::new([0.; 4], wet, dirt)?,
         })
     }
+    pub(crate) fn with_look(mut self,look:bool)->Self{
+        self.material.set_look(look);self
+    }
     /// Must run before any writes/query acquisition in the source frame path.
     pub fn check(&self, camera: &CameraUniform, lighting: &LightingUniform) -> Result<()> {
         ensure!(
