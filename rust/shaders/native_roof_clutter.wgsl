@@ -43,11 +43,22 @@ fn rc_fan(c:vec3<f32>,f:vec4<f32>,wp:vec2<f32>)->vec3<f32>{let p=vec2(fract(f.x/
 fn rc_solar(f:vec4<f32>,wp:vec2<f32>)->vec3<f32>{let m=vec2(f.x,f.y/1.68);let id=floor(m);let g=fract(m);var c=vec3(.022,.03,.052)*(.9+.2*lm_hash12(id+vec2(3.)))+vec3(.012,.016,.024)*g.y;let cell=fract(g*vec2(6.,10.));let ce=min(cell,vec2(1.)-cell)/vec2(6.,10.);c=mix(c,vec3(.06,.075,.1),(1.-smoothstep(.004,.01,min(ce.x,ce.y*1.68)))*rc_detail(wp,.08)*.7);let edge=min(min(g.x,1.-g.x),min(g.y,1.-g.y)*1.68);return mix(c,vec3(.33,.34,.35),(1.-smoothstep(.02,.035,edge))*rc_detail(wp,.2));}
 fn rc_paving(c:vec3<f32>,wp:vec2<f32>)->vec3<f32>{let b=lm_blocks(wp,vec2(.5));var t=c*(.93+.12*b.y);t=mix(t*.72,t,smoothstep(0.,.02,b.x));return mix(c,t,rc_detail(wp,.5))*(.93+.12*lm_fbm(wp*.2));}
 fn rc_roof_window(f:vec4<f32>)->vec3<f32>{let glass=step(.1,min(min(f.x,1.-f.x),min(f.y,1.-f.y)));return mix(vec3(.42,.4,.38),mix(vec3(.12,.15,.19),vec3(.3,.36,.43),f.y),glass);}
+fn rc_mansard(f:vec4<f32>,grow:f32)->f32{let bays=max(1.,floor(f.z/3.2+.5));let bay=fract(f.x/f.z*bays)*f.z/bays;let half_=f.z/bays*.5;return step(abs(bay-half_),.45+grow)*step(.6-grow,f.y)*step(f.y,1.9+grow);}
+fn rc_near(kind:vec3<f32>,d:vec3<f32>,k:f32)->f32{let q=select(vec3(50.),d,abs(kind-vec3(k))<vec3(.5));return min(q.x,min(q.y,q.z));}
+fn rc_cover(x:f32,width:f32,aa:f32)->f32{return clamp((min(x+aa*.5,width)-max(x-aa*.5,0.))/aa,0.,1.);}
+// Source webgpu/buildings.ts roofLines, using actual source edge attributes.
+fn rc_lines(c0:vec3<f32>,f:vec4<f32>,n:vec3<f32>,w:f32)->vec3<f32>{
+ let kind=floor((f.xyz+vec3(.01))/100.);let d=max(f.xyz-kind*100.,vec3(0.));let aa=max(w,.02);
+ let ridge=rc_near(kind,d,1.);let valley=rc_near(kind,d,2.);let eave=rc_near(kind,d,3.);let verge=rc_near(kind,d,4.);let wall=rc_near(kind,d,5.);var c=c0;
+ if n.y>.97{let kerb=min(eave,verge);c*=mix(.8,1.,smoothstep(.3,.9,kerb));c=mix(c,mix(c,vec3(.2,.2,.19),.75),rc_cover(kerb,.3,aa));c=mix(c,vec3(.33,.33,.32),rc_cover(kerb,.09,aa)*.6);c*=mix(.66,1.,smoothstep(0.,.9,wall));}
+ else{c*=1.+(1.-smoothstep(.15,1.1,ridge))*.07;c=mix(c,c*1.28+vec3(.02),rc_cover(ridge,.15,aa));c*=mix(.72,1.,smoothstep(0.,.85,valley));c=mix(c,vec3(.1,.105,.11),rc_cover(valley,.09,aa)*.7);c*=mix(.84,1.,smoothstep(.1,.65,eave));c=mix(c,vec3(.085,.085,.09),rc_cover(eave,.13,aa)*.85);c=mix(c,c*.5+vec3(.11,.11,.115),rc_cover(verge,.12,aa)*.75);c*=mix(.68,1.,smoothstep(0.,.7,wall));c=mix(c,vec3(.16,.165,.17),rc_cover(wall,.1,aa)*.6);}
+ return c;
+}
 fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->vec3<f32>{
  let wp=vec2(world.x,-world.z);var c=base;var weather=true;
  if n.y>.15 {
   if abs(f.w-10.)<.5{c=rc_roof_window(f);weather=false;}
-  else if n.y>.97&&(f.w<.5||f.w>4.5){
+  else if roof_weather.value.y<.5{if n.y>.97&&(f.w<.5||f.w>4.5){
    var m=floor(f.w+.001);let seed=rc_seed(base);let q=rc_axes(wp,f.w);var rb=base;
    if m>4.5&&m<5.5{let hi=max(rb.r,max(rb.g,rb.b));let sat=(hi-min(rb.r,min(rb.g,rb.b)))/max(hi,.001);if sat>=.4{m=select(8.,10.,rb.b>rb.r*1.3&&rb.b>=rb.g);}}
    if m>5.5&&m<7.5{rb*=min(1.,.17/max(rc_luma(rb),.01));}if m<7.5{rb=mix(vec3(rc_luma(rb)),rb,.75);}
@@ -55,7 +66,10 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->
   }else if f.w>12.5&&f.w<13.5{c=rc_solar(f,wp);weather=false;}
   else if f.w>2.5&&f.w<4.5{c=rc_sheet(c,wp,n,step(3.5,f.w));}
   else if f.w>1.5&&f.w<2.5{c=lm_slate(c,wp,n);}else if (f.w>.5&&f.w<1.5)||max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))>.08{c=lm_beaver(c,wp,n);}else{c=lm_slate(c,wp,n);}
-  if weather{c=rc_weather(c,base,wp,n,select(0.,1.,f.w>.5&&f.w<1.5));}
+  if weather{c=rc_weather(c,base,wp,n,select(0.,1.,f.w>.5&&f.w<1.5&&roof_weather.value.z<.5));}
+  if n.y>=.5&&abs(f.w-10.)>=.5{c=rc_lines(c,f,n,lm_width(wp));}
+  if n.y<.5&&f.z>.1{c=mix(c,vec3(.74,.72,.68),rc_mansard(f,.08));c=mix(c,vec3(.16,.19,.23),rc_mansard(f,0.));}
+  }
   c*=mix(1.,.72,frame.parameters.x);let snow=roof_weather.value.x;if snow>.01{let cover=smoothstep(0.,.25,snow*smoothstep(.25,.7,n.y)*1.2-.45*fbm2(wp*.4));c=mix(c,vec3(.8,.82,.86)*(.93+.07*vnoise(wp*3.)),cover);}
  }else{c=grime(c,f,length(abs(dpdxCoarse(f.xy))+abs(dpdyCoarse(f.xy))))*mix(1.,.84,frame.parameters.x);}
  return c;
@@ -76,12 +90,15 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->
  let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
  var glow=vec3(0.);if(modules){glow=window_glow(input,f,b,diffuse,nw,dwx,dwy,dx.x,dy.x);}
  if light.control.w>.005&&n.y>.15&&abs(input.facade.w-10.)<.5{let lit=step(hash_of(floor(input.world.x*.7),floor(input.world.z*.7)),light.control.w*.6);let glass=step(.1,min(min(input.facade.x,1.-input.facade.x),min(input.facade.y,1.-input.facade.y)));glow=mix(vec3(1.,.62,.3),vec3(1.,.8,.55),hash_of(floor(input.world.z),3.))*lit*glass*.45;}
+ if light.control.w>.005&&n.y>.15&&n.y<.5&&input.facade.z>.1{let f0=input.facade;let cell=floor(f0.x/f0.z*max(1.,floor(f0.z/3.2+.5)));let lit=step(hash_of(cell+floor(f0.z*8.+.5)*.04625,7.),light.control.w);glow=mix(vec3(1.,.62,.3),vec3(1.,.8,.55),hash_of(7.,cell))*lit*rc_mansard(f0,0.)*.55;}
+ // Source roof-window / sheet-metal glints are independent of ROOF_DETAIL.
+ if n.y>.15{let m=input.facade.w;let glass=abs(m-10.)<.5;let metal=m>2.5&&m<4.5;if glass||metal{let to_eye=normalize(camera.eye.xyz-input.world);let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0001));let wp=vec2(input.world.x,-input.world.z);let strip=floor(dot(wp,vec2(-down.y,down.x))/.6);let sheet=floor(dot(wp,down)/2.4);let pan=hash_of(strip,sheet*.37+strip*1.7)-.5;let turn=hash_of(sheet,strip+5.3)-.5;let lean=normalize(n+vec3(pan,0.,turn)*select(.09,.02,glass));let sun=normalize(transforms.sun_position.xyz-transforms.sun_target.xyz);let flash=pow(max(dot(reflect(-sun,lean),to_eye),0.),select(70.,220.,glass));let f0=input.facade;let cover=step(.1,min(min(f0.x,1.-f0.x),min(f0.y,1.-f0.y)));glow+=light.radiance.rgb*flash*select(.22,cover*1.6,glass);}}
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);
  let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(diffuse*vec3(.3183098861837907));
  let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);
- let rgba=max(vec4(direct+indirect+glow+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
+ let rgba=max(vec4(direct+indirect+glow+diffuse*source_lamp_light(input.world,nw,n.y>.15),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}
  return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

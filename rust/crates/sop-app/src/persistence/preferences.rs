@@ -341,6 +341,7 @@ impl Preferences {
             }
             PreferenceEdit::Reflections(r) => return self.graphics.set_reflections(r, store),
             PreferenceEdit::StreetDetail(on)=>return self.graphics.edit_street_detail(on,store),
+            PreferenceEdit::Roof(change)=>return self.graphics.edit_roof(change,store),
             PreferenceEdit::GroundFine(fine)=>return self.graphics.edit_ground_fine(fine,store),
             PreferenceEdit::Look(on)=>return self.graphics.edit_look(on,store),
             PreferenceEdit::CloseRelief(on)=>return self.graphics.edit_close_relief(on,store),
@@ -384,7 +385,7 @@ impl Preferences {
             PreferenceEdit::Radio(_)
             | PreferenceEdit::Character(_)
             | PreferenceEdit::GraphicsCustom(_)
-            | PreferenceEdit::Reflections(_)|PreferenceEdit::Water(_)|PreferenceEdit::Shadows(_)|PreferenceEdit::Look(_)|PreferenceEdit::CloseRelief(_)|PreferenceEdit::StreetDetail(_)|PreferenceEdit::GroundFine(_) => unreachable!(),
+            | PreferenceEdit::Reflections(_)|PreferenceEdit::Water(_)|PreferenceEdit::Shadows(_)|PreferenceEdit::Look(_)|PreferenceEdit::CloseRelief(_)|PreferenceEdit::StreetDetail(_)|PreferenceEdit::GroundFine(_)|PreferenceEdit::Roof(_) => unreachable!(),
             PreferenceEdit::Tab(v) => {
                 self.tab = v;
                 ("settingsTab", v.as_str().into())
@@ -426,6 +427,7 @@ pub enum PreferenceEdit {
     Water(bool),
     Shadows(super::graphics::ShadowEdit),
     GroundFine(u8),
+    Roof(super::graphics::RoofEdit),
     Look(bool),
     CloseRelief(bool),
     StreetDetail(bool),

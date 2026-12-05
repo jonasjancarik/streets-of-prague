@@ -169,11 +169,17 @@ fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
             .sum::<usize>()
     );
     // Existing actual whole-page case: quality is a render request only.
-    for fine in [2.,4.] {
+    assert!(!full.world.relief_has_tin(),"genuine Ujezd lattice fixture");
+    let mut lattice_picture=None;
+    for fine in [1.,2.,4.] {
     let next=ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(2,2))).unwrap()
         .with_ground_spacing(crate::ground_quality::Spacing{fine,flat:8.}).unwrap()
         .build_r1(index.clone(),None,None,||false).unwrap();
     assert_eq!(next.world.render_spacing,Some(crate::ground_quality::Spacing{fine,flat:8.}));
+    assert_eq!(next.world.render_spacing.unwrap().fine_for_tin(next.world.relief_has_tin()),8.);
+    let picture=next.chunks.iter().map(|c|(c.material,c.role,crate::asset_hash::sha256(bytemuck::cast_slice(&c.vertices)),crate::asset_hash::sha256(bytemuck::cast_slice(&c.indices)))).collect::<Vec<_>>();
+    if let Some(old)=&lattice_picture{assert_eq!(old,&picture,"fine chip must not alter Source lattice topology");}else{lattice_picture=Some(picture);}
+
     assert!(source.same_geometry(next.physics.as_ref().unwrap().as_ref().unwrap()),"quality changed ordered authoritative f64 Source geometry");
     for page in [&full,&next]{let kerbs=page.chunks.iter().filter(|c|c.material==crate::MaterialFamily::KerbStone).collect::<Vec<_>>();assert!(!kerbs.is_empty(),"actual Source kerb material absent");assert!(kerbs.iter().flat_map(|c|c.vertices.iter()).all(|v|v.uv[0].is_finite()));assert!(kerbs.iter().flat_map(|c|c.vertices.iter()).any(|v|v.uv[0]!=0.));}
     for p in [[-0.5,34.],[-0.5,39.],[-0.5,42.5]] {

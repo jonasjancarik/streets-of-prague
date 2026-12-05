@@ -10,7 +10,7 @@ The render child uses the existing128MiB shared subdivision ceiling capped by th
 
 ## Native request, publication and persistence
 
-The existing Settings > Graphics > Surfaces ground chip requests2/4m through the cached Effective adapter. Source's literal Custom key is `ground`; every authentic street tier's flat spacing is8m, so that row remains informative, not a new independent preference. Window material bits, sports/paint viewport and the physical source stay unchanged. Unsupported whole presets/global Look remain gated.
+The existing Settings > Graphics > Surfaces ground chip requests Source4/2/1m through the cached Effective adapter. Source's literal Custom key is `ground`; every authentic street tier's flat spacing is8m, so that row remains informative, not a new independent preference. Window material bits, sports/paint viewport and the physical source stay unchanged. Whole presets remain gated until every genuine tier consumer is connected. Global Look has its separate admitted consumer readiness.
 
 Streaming holds one immutable target and a one-shot actual Source-epoch restore stamp. Existing `r1_upgrade` keys carry the target and a Weak of the genuine previous physical receipt. The SAME single worker/cook/page publisher prepares the requested whole page under its actual loan; before cooking a changed render descriptor it checks map/tile/digest/coverage and every ordered physical f64 bit/index against the previous receipt. Cold inputs, prepared World, mesh and receipt are billed by their existing actual size/capacity getters. GPU page/current/candidate/Queue and Scene staging still use the unchanged existing transactions. New wanted pages may briefly keep their actual legacy tag, then prepare the target through this lane; the status never relabels them.
 
@@ -35,3 +35,47 @@ The first combined actual2_2 and Praha52_61 explicit4/8 captures refused the unc
 The repair retains the exact default physical pass. Render-only Quality first classifies the genuine coarse Source layer seeds against the SAME ordered masks, then performs one shared refinement/cut/conform batch for the retained seed geometry. Terrain's two tile-box seeds are finished together; each authored polygon/kerb-top batch keeps Source order, colours, sampled grade/step/kerb heights and2m edge conformity. Grade boxes are built once and cached per page. This preserves visible source coverage and permits actual2/4 topology, rather than relabelling an already-fine2 picture as4.
 
 The current/growth seed buffers and actual grade-row bound are prepaid in the same child. Kernel allocations leave a32MiB band for the existing16MiB display Mesh's old+growth coexistence while emitting. No new loan/cap/work allowance or model/terrain omission. Actual paired cases, physical equality, packet/worker fit and Source appearance remain PENDING Root's rerun; parse-only is not success of the refused operation. Combined work errors now print physical/render/combined values. The existing per-ground-family150M work bound and full worker's other independent work guards remain unchanged.
+
+
+## Genuine1m Source chip, fixed flat8
+
+Source `settings.ts` exposes Coarse4m, Normal2m and Fine1m (demanding), in that
+order. `streetQuality.ts` keeps `groundFlat=8` for ALL tiers including max;
+`graphics.ts::street()` overrides only `groundFine` from the saved Custom
+`ground` key. There is no independent flat-spacing key to invent. Native now
+admits1 alongside2/4 through the existing `GroundEdit` and prepared-page publisher.
+Opaque Custom siblings are preserved. Unsupported chip values still refuse
+without preference writes. The flat row remains truthful read-only information.
+
+The same Source terrain branch is explicit in `Spacing::fine_for_tin`: an actual
+TIN reads the requested fine value, while a lattice ignores it and uses8m, just
+like `tileWorker.ts`. This helper merely factors the already-existing condition;
+no geometry, physical emission, kernel limits, work counts or budgets change.
+Streaming reports each current page's actual `render_fine_m` beside its authentic
+TIN flag and requested descriptor. Current geometry/support remains until that
+page's complete funded candidate is accepted. Only a complete required cohort
+persists Custom `ground`; cancellation/refusal converges through the existing
+rollback path. It is page-atomic, not a global atomic49-page transaction. GPU
+recovery retains the accepted request. Fine1 still may explicitly refuse inside
+unchanged worker/packet/kernel/work bounds; parsing is not a fit claim.
+
+Actual data preflight: Ujezd2_1/2_2/3_0 have no TIN assets; Praha52_61 and53_61
+have real TIN assets. Existing actual Ujezd2_2 fixture now compares physical IR,
+floor/occupancy and exact explicit1/2/4 render chunk bytes, proving the lattice
+picture stays the same. Existing Praha52_61/53_61 checks now also request1m with
+exact ordered physical equality and the same96MiB packet guard. Existing App
+chip and opaque-persistence tests include1m,4/2/1 navigation and invalid3 refusal.
+These actual runtime/fit tests remain PENDING Root execution.
+
+The existing `--ground-spacing-check` Praha saved-Foot route now selects the
+actual1m chip, observes required-page acceptance before persistence, checks the
+real per-page fine/TIN rule and unchanged physics/body/clock, recreates GPU while
+paused, captures Eye/TPV/top and restores the starting choice with ordinary
+pointer and Settings key commands. The existing Home `rust-route-smoke.mjs`
+accepts the same option with a real saved Home Foot (`--ui-only --fast`): that variant
+asserts no-TIN rather than claiming a1m lattice visual change. No synthetic flat
+world, new control API or separate scenario framework is used.
+
+Parser/Node syntax checks only run in the lane. Root owns coherent declarations,
+existing actual World/App cases, linked Native and device appearance. No whole
+preset, Auto, performance or full-browser-quality completion is claimed.

@@ -433,7 +433,7 @@ function retainedGraphics(s,r,profile) {
 // Optional checkpoint on the existing genuine Praha saved-Foot/TIN route.
 // Publication stays page-atomic. This observes the required current cohort;
 // it never calls a render/preference injection or changes support/clock.
-export async function checkGroundSpacing({call,shot,profile}) {
+export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
   const sleep=ms=>new Promise(r=>setTimeout(r,ms)),ui=pointer(call);
   let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
   const held=freeze(s),physicsEpoch=s.physics.epoch;
@@ -442,9 +442,10 @@ export async function checkGroundSpacing({call,shot,profile}) {
   s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   const controls=()=>s.settings.graphics.material_controls;
   assert(controls().spacing_replacement_ready,'real ground replacement owner unavailable');
-  assert(controls().ground_replacement.pages.some(p=>p.required&&p.tin),'actual required TIN source absent');
+  const hasTin=controls().ground_replacement.pages.some(p=>p.required&&p.tin);
+  assert.equal(hasTin,expectTin,expectTin?'actual required TIN source absent':'expected the genuine no-TIN lattice route');
   const start=controls().ground_fine,original=structuredClone(s.settings.graphics.source_inputs);
-  assert([2,4].includes(start));
+  assert([4,2,1].includes(start));
   const physical=new Map(controls().ground_replacement.pages.filter(p=>p.physical).map(p=>[p.ticket.tile.join('_'),p.physical]));
   async function settled(fine){
     const until=Date.now()+90000;
@@ -454,7 +455,7 @@ export async function checkGroundSpacing({call,shot,profile}) {
       assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);
       if(!c.ground_edit_pending&&c.ground_replacement.required_ready){
         assert.equal(c.ground_replacement.target.fine,fine);assert.equal(c.ground_replacement.target.flat,8);
-        assert(c.ground_replacement.pages.filter(p=>p.required).every(p=>p.target_ready&&p.current.fine===fine&&p.current.flat===8));
+        assert(c.ground_replacement.pages.filter(p=>p.required).every(p=>p.target_ready&&p.current.fine===fine&&p.current.flat===8&&p.render_fine_m===(p.tin?fine:8)));
         for(const p of c.ground_replacement.pages.filter(p=>p.required&&physical.has(p.ticket.tile.join('_'))))assert.deepEqual(p.physical,physical.get(p.ticket.tile.join('_')),'render request changed physical recipe');
         assert.equal(JSON.parse(custom()).ground,fine);
         const changed=structuredClone(s.settings.graphics.source_inputs);changed.tier=original.tier;changed.ground_fine=original.ground_fine;assert.deepEqual(changed,original,'ground chip changed another quality consumer');
@@ -463,20 +464,35 @@ export async function checkGroundSpacing({call,shot,profile}) {
       assert(Date.now()<until,'bounded required Source ground render publication');await sleep(30);
     }
   }
-  const changed=start===2?4:2,before=custom();
-  // Surfaces uses the actual row's Enter/cycle target, not numeric arrows.
-  await ui.item('settings',3);s=await call({op:'status'});
-  if(controls().ground_edit_pending)assert.equal(custom(),before,'ground preference written before required publication');
-  await settled(changed);
+  async function chooseFine(wanted){
+    const order=[4,2,1];
+    for(let n=0;controls().ground_fine!==wanted;n++){
+      assert(n<2,'bounded Source ground chip order');
+      const at=order.indexOf(controls().ground_fine),target=order.indexOf(wanted),next=order[at+(target>at?1:-1)];
+      const before=custom();
+      if(order[(at+1)%order.length]===next){await ui.item('settings',3);}
+      else{
+        const live=await ui.ready('settings',(_,s)=>s.settings.page==='Materials'),rect=live.pointer_ui.rows.find(r=>r.item===3)?.rect;
+        assert(rect,'actual ground row layout');await ui.raw({kind:'move',x:(rect[0]+rect[2])/2,y:(rect[1]+rect[3])/2});
+        await call({op:'settings',action:target>at?'right':'left'});
+      }
+      s=await call({op:'status'});
+      if(controls().ground_edit_pending)assert.equal(custom(),before,'ground preference written before required publication');
+      await settled(next);
+    }
+  }
+  // The missing Source1m choice, in the authored4/2/1 chip order. Flat/lattice
+  // ground stays8m; no assertion pretends that this changes a no-TIN picture.
+  const changed=start===1?2:1;await chooseFine(changed);
   // One paused same-state recovery keeps the actually accepted descriptor and
   // Source preference. Previously accepted owners may reload; no fake tag.
   const generation=s.graphics.generation;await call({op:'gpu_destroy'});const until=Date.now()+90000;
   for(;;){s=await call({op:'status'});if(s.graphics.ready&&s.graphics.generation>generation&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'ground same-state recovery');await sleep(30);}
   await settled(changed);
   for(const view of ['eye','third','overhead'])await shot('ground-spacing-'+changed+'-'+view,view);
-  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await ui.item('settings',3);await settled(start);
+  await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await chooseFine(start);
   await shot('ground-spacing-restored-eye','eye');
-  const receipt={fine:start,flat:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
+  const receipt={fine:start,checked_fine:changed,source_chip_order:[4,2,1],flat:8,tin:hasTin,lattice_fine:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return receipt;
 }
@@ -526,4 +542,27 @@ export async function checkGlobalLook({call,shot,profile}) {
     same_body_clock:true,same_source_picture:true,gpu_recreated:true,whole_presets_qualified:false,browser_qualified:false};
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return receipt;
+}
+
+export async function checkRoofQuality({call,shot,profile}) {
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),ui=pointer(call);
+  let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+  const held=freeze(s),epoch=s.physics.epoch,original=structuredClone(s.settings.graphics.source_inputs);
+  const controls=()=>s.settings.graphics.material_controls,stored=()=>readSettings(profile,'graphicsCustom');
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();await ui.item('settings',4);
+  s=await ui.ready('settings',(_,s)=>s.settings.page==='Roofs');assert(controls().roof_quality_ready,'actual core roof/optional clutter owners unavailable');
+  const physical=new Map(controls().ground_replacement.pages.filter(p=>p.required&&p.physical).map(p=>[p.ticket.tile.join('_'),p.physical]));
+  async function settled(detail,clutter){const until=Date.now()+90000;for(;;){s=await call({op:'status'});assert.deepEqual(freeze(s),held);assert.equal(s.physics.epoch,epoch);const c=controls();assert.equal(c.ground_replacement.error,null,s.settings.graphics.last_error??'real roof candidate refusal');assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);if(!c.ground_edit_pending&&c.roof_quality_ready){assert.equal(c.roof_detail,detail);assert.equal(c.roof_clutter,clutter);assert(c.ground_replacement.roof_clutter_ready);assert(c.ground_replacement.pages.filter(p=>p.required).every(p=>p.roof_clutter===clutter));for(const p of c.ground_replacement.pages.filter(p=>p.required&&physical.has(p.ticket.tile.join('_'))))assert.deepEqual(p.physical,physical.get(p.ticket.tile.join('_')),'roof controls changed physical recipe');return;}assert(Date.now()<until,'bounded required roof publication');await sleep(30);}}
+  const start=[original.roofs,original.clutter];
+  await ui.item('settings',0);await settled(!start[0],start[1]);assert.equal(JSON.parse(stored()).roofs,!start[0]);
+  await shot('roof-detail-toggled-eye','eye');await shot('roof-detail-toggled-top','overhead');
+  await ui.item('settings',1);await settled(!start[0],!start[1]);assert.equal(JSON.parse(stored()).clutter,!start[1]);
+  await shot('roof-clutter-toggled-third','third');await shot('roof-clutter-toggled-eye','eye');const c=await shot('roof-clutter-toggled-top','overhead');assert(c.capture_draw.roof_surface_draws>0,'core roof partition missing');
+  const generation=s.graphics.generation;await call({op:'gpu_destroy'});const until=Date.now()+90000;
+  for(;;){s=await call({op:'status'});assert.deepEqual(freeze(s),held);if(s.graphics.generation===generation+1&&s.graphics.ready&&controls().roof_quality_ready)break;assert(Date.now()<until,'roof same-owner GPU recovery');await sleep(30);}
+  await settled(!start[0],!start[1]);await shot('roof-recovered-eye','eye');
+  await ui.item('settings',1);await settled(!start[0],start[1]);await ui.item('settings',0);await settled(...start);
+  const source=structuredClone(s.settings.graphics.source_inputs);source.tier=original.tier;assert.deepEqual(source,original,'roof edit changed another Source consumer');
+  const receipt={core_roofs_preserved:true,clutter_prepared:true,physical_unchanged:true,page_atomic:true,global_atomic:false,recovery:true,source_inputs:s.settings.graphics.source_inputs};
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);return receipt;
 }

@@ -1,0 +1,428 @@
+//! Source IPR roof attributes, kept separate from canonical physical roof data.
+use super::{Stats, charge};
+use crate::Vertex;
+use anyhow::{Context, Result, ensure};
+use std::collections::BTreeMap;
+type P = [f64; 3];
+fn sub(a: P, b: P) -> P {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn dot(a: P, b: P) -> f64 {
+    a.into_iter().zip(b).map(|(a, b)| a * b).sum()
+}
+fn cross(a: P, b: P) -> P {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn length(p: P) -> f64 {
+    p[0].hypot(p[1]).hypot(p[2])
+}
+fn key(v: Vertex) -> [i64; 3] {
+    v.position
+        .map(|p| (f64::from(p) * 100. + 0.5).floor() as i64)
+}
+fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+/// Same Source tileWorker.ipr ordering: material, crowns, mansards, edges,
+/// paired raw roof windows. Scratch is charged before any stage allocation.
+pub(super) fn prepare(
+    v: &mut [Vertex],
+    a: &mut [[f32; 4]],
+    codes: &[u8],
+    hidden: &[u32],
+    walls: &[super::roof_clutter::RoofWall],
+    stats: &mut Stats,
+) -> Result<()> {
+    let n = codes.len();
+    ensure!(
+        v.len() == n * 3 && a.len() == v.len(),
+        "IPR roof exact raw span"
+    );
+    // At most 3n corner/edge nodes and 3n incidence rows, including map nodes,
+    // Vec growth, all arrays and the old vertex/attribute owners.
+    let scratch = n
+        .checked_mul(1536)
+        .context("roof attribute scratch overflow")?;
+    let peak = stats
+        .preparation_bound
+        .checked_add(scratch)
+        .context("roof attribute peak")?;
+    stats.preparation_bound = stats.preparation_bound.max(peak);
+    ensure!(
+        peak <= stats.preparation_limit,
+        "IPR roof attribute same worker phase"
+    );
+    let active = |t: usize| hidden.binary_search(&(t as u32)).is_err();
+    let mut normals = Vec::with_capacity(n);
+    for t in 0..n {
+        charge(&mut stats.work, 16)?;
+        let p = v[t * 3].position.map(f64::from);
+        let q = v[t * 3 + 1].position.map(f64::from);
+        let r = v[t * 3 + 2].position.map(f64::from);
+        let c = cross(sub(q, p), sub(r, p));
+        let l = length(c);
+        normals.push(if l > 0. {
+            c.map(|x| (x / l) as f32)
+        } else {
+            [0.; 3]
+        });
+        let m = codes[t] & 15;
+        if active(t) && m > 0 && m <= 10 {
+            for f in &mut a[t * 3..t * 3 + 3] {
+                f[3] = f32::from(m);
+            }
+        }
+    }
+    // crownRoofs uses centimetre corner identity and insertion order.
+    let mut top = BTreeMap::<[i64; 3], (f64, f64, f64)>::new();
+    let mut level_ids = BTreeMap::new();
+    let mut levels = Vec::<([i64; 3], Vec<usize>)>::new();
+    for t in 0..n {
+        if !active(t) || matches!(codes[t] & 15,10|11) {
+            continue;
+        }
+        charge(&mut stats.work, 12)?;
+        let up = v[t * 3].normal[1];
+        let m = a[t * 3][3];
+        if f64::from(up) >= (3f64.to_radians()).cos() {
+            if !matches!(m, 0. | 5. | 6. | 7.) {
+                continue;
+            }
+            for w in &v[t * 3..t * 3 + 3] {
+                let k = key(*w);
+                let next = levels.len();
+                let i = *level_ids.entry(k).or_insert_with(|| {
+                    levels.push((k, Vec::new()));
+                    next
+                });
+                levels[i].1.push(t);
+            }
+        } else if up >= 0.5 && m != 10. {
+            let p = v[t * 3].position.map(f64::from);
+            let q = v[t * 3 + 1].position.map(f64::from);
+            let r = v[t * 3 + 2].position.map(f64::from);
+            let height = p[1].max(q[1]).max(r[1]);
+            let area = length(cross(sub(q, p), sub(r, p))) / 2.;
+            let normal = v[t * 3].normal.map(f64::from);
+            let h = normal[0].hypot(normal[2]);
+            let h = if h == 0. { 1. } else { h };
+            for w in &v[t * 3..t * 3 + 3] {
+                if f64::from(w.position[1]) < height - 0.02 {
+                    continue;
+                }
+                let k = key(*w);
+                if top.get(&k).is_none_or(|old| old.2 < area) {
+                    top.insert(k, (normal[0] / h, normal[2] / h, area));
+                }
+            }
+        }
+    }
+    let mut fall = vec![None; n];
+    let mut order = Vec::new();
+    let mut queue = Vec::new();
+    for (k, list) in &levels {
+        if let Some(&(x, z, _)) = top.get(k) {
+            for &t in list {
+                if fall[t].is_none() {
+                    fall[t] = Some((x, z));
+                    order.push(t);
+                    queue.push(t);
+                }
+            }
+        }
+    }
+    while let Some(t) = queue.pop() {
+        let d = fall[t];
+        for w in &v[t * 3..t * 3 + 3] {
+            if let Some(&i) = level_ids.get(&key(*w)) {
+                for &u in &levels[i].1 {
+                    charge(&mut stats.work, 1)?;
+                    if fall[u].is_none() {
+                        fall[u] = d;
+                        order.push(u);
+                        queue.push(u);
+                    }
+                }
+            }
+        }
+    }
+    let lean = 1. / 1f64.hypot(0.03);
+    for t in order {
+        let (x, z) = fall[t].unwrap();
+        for i in t * 3..t * 3 + 3 {
+            a[i][3] = 3.;
+            v[i].normal = [
+                (x * 0.03 * lean) as f32,
+                lean as f32,
+                (z * 0.03 * lean) as f32,
+            ];
+        }
+    }
+    drop(top);
+    drop(level_ids);
+    drop(levels);
+    drop(fall);
+    drop(queue);
+    mansards(v, a, &normals, &active, walls, &mut stats.work)?;
+    // roofEdges original part excludes raw material10/11 extras.
+    let mut ids = BTreeMap::new();
+    let mut corners = Vec::with_capacity(n * 3);
+    for w in v.iter() {
+        let next = ids.len();
+        corners.push(*ids.entry(key(*w)).or_insert(next));
+    }
+    let edge = |t: usize, e: usize| {
+        let x = corners[t * 3 + (e + 1) % 3];
+        let y = corners[t * 3 + (e + 2) % 3];
+        (x.min(y), x.max(y))
+    };
+    let original = |t: usize| active(t) && !matches!(codes[t] & 15, 10 | 11);
+    let mut edges = BTreeMap::<(usize, usize), Vec<(usize, usize)>>::new();
+    for (t, nrm) in normals.iter().enumerate() {
+        if !original(t) || *nrm == [0.; 3] {
+            continue;
+        }
+        for e in 0..3 {
+            charge(&mut stats.work, 1)?;
+            edges.entry(edge(t, e)).or_default().push((t, e));
+        }
+    }
+    let mut parent = (0..n).collect::<Vec<_>>();
+    let mut lines = vec![[0f64; 2]; n];
+    for t in 0..n {
+        let nrm = normals[t].map(f64::from);
+        if !original(t) || nrm[1] < 0.5 {
+            continue;
+        }
+        let flat = nrm[1] > 0.97;
+        for e in 0..3 {
+            let o = v[t * 3 + e].position.map(f64::from);
+            let p = v[t * 3 + (e + 1) % 3].position.map(f64::from);
+            let q = v[t * 3 + (e + 2) % 3].position.map(f64::from);
+            let d = sub(q, p);
+            let len = length(d);
+            if len <= 0. {
+                continue;
+            }
+            let (mut inside, mut roof, mut above, mut below) = (false, 0, false, false);
+            for &(u, f) in &edges[&edge(t, e)] {
+                charge(&mut stats.work, 1)?;
+                if u == t {
+                    continue;
+                }
+                let un = normals[u].map(f64::from);
+                let r = v[u * 3 + f].position.map(f64::from);
+                if un[1] >= 0.15 {
+                    if dot(nrm, un) > 0.995 {
+                        inside = true;
+                        if flat && un[1] > 0.97 {
+                            let ru = root(&mut parent, u);
+                            let rt = root(&mut parent, t);
+                            parent[ru] = rt;
+                        }
+                        break;
+                    }
+                    roof = if dot(nrm, sub(r, p)) < 0. { 1 } else { 2 };
+                } else if r[1] > p[1].max(q[1]) + 0.3 {
+                    above = true;
+                } else {
+                    below = true;
+                }
+            }
+            if flat && !inside {
+                let angle = 4. * (-d[2]).atan2(d[0]);
+                lines[t][0] += len * angle.cos();
+                lines[t][1] += len * angle.sin();
+            }
+            let kind = if inside {
+                0
+            } else if roof != 0 {
+                roof
+            } else if above {
+                5
+            } else {
+                let level = d[1].abs() < 0.12 * len;
+                let lower = o[1] > (p[1] + q[1]) / 2. + 0.02;
+                if flat || (level && lower) {
+                    3
+                } else if level && !below {
+                    1
+                } else {
+                    4
+                }
+            };
+            let delta = sub(o, p);
+            let along = dot(delta, d) / len;
+            let far = (dot(delta, delta) - along * along).max(0.).sqrt();
+            for j in 0..3 {
+                a[t * 3 + j][e] = if kind == 0 {
+                    99.
+                } else {
+                    (kind as f64 * 100. + if j == e { far.min(98.) } else { 0. }) as f32
+                };
+            }
+        }
+    }
+    let mut sum = vec![[0f64; 2]; n];
+    for t in 0..n {
+        let r = root(&mut parent, t);
+        sum[r][0] += lines[t][0];
+        sum[r][1] += lines[t][1];
+    }
+    for t in 0..n {
+        if !original(t) || normals[t][1] <= 0.97 {
+            continue;
+        }
+        let w = a[t * 3][3];
+        if w != 0. && (!(5. ..=9.).contains(&w) || w != w.floor()) {
+            continue;
+        }
+        let r = root(&mut parent, t);
+        if sum[r] == [0.; 2] {
+            continue;
+        }
+        let mut angle = sum[r][1].atan2(sum[r][0]) / 4.;
+        if angle < 0. {
+            angle += std::f64::consts::FRAC_PI_2;
+        }
+        let grain = (0.45 * angle / std::f64::consts::FRAC_PI_2).min(0.45 - 1e-4);
+        for f in &mut a[t * 3..t * 3 + 3] {
+            f[3] = w + grain as f32;
+        }
+    }
+    // Paired IPR roof windows retain their original two-triangle order.
+    let mut t = 0;
+    while t + 1 < n {
+        if active(t) && active(t + 1) && codes[t] & 15 == 10 && codes[t + 1] & 15 == 10 {
+            let p = v[t * 3].position.map(f64::from);
+            let u = sub(v[t * 3 + 1].position.map(f64::from), p);
+            let z = sub(v[(t + 1) * 3 + 2].position.map(f64::from), p);
+            let lu = dot(u, u);
+            let lv = dot(z, z);
+            let lu = if lu == 0. { 1. } else { lu };
+            let lv = if lv == 0. { 1. } else { lv };
+            for i in t * 3..t * 3 + 6 {
+                let delta = sub(v[i].position.map(f64::from), p);
+                a[i] = [
+                    (dot(delta, u) / lu) as f32,
+                    (dot(delta, z) / lv) as f32,
+                    lu.sqrt() as f32,
+                    10.,
+                ];
+            }
+            t += 2;
+        } else {
+            t += 1;
+        }
+    }
+    Ok(())
+}
+fn mansards(
+    v: &[Vertex],
+    a: &mut [[f32; 4]],
+    normals: &[[f32; 3]],
+    active: &impl Fn(usize) -> bool,
+    walls: &[super::roof_clutter::RoofWall],
+    work: &mut u64,
+) -> Result<()> {
+    let mut faces = BTreeMap::<[i64; 4], Vec<usize>>::new();
+    for (t, n) in normals.iter().enumerate() {
+        if !active(t) || n[1] <= 0.15 || n[1] >= 0.5 {
+            continue;
+        }
+        let n = n.map(f64::from);
+        let d = dot(n, v[t * 3].position.map(f64::from));
+        let k = [
+            (n[0] * 40. + 0.5).floor() as i64,
+            (n[1] * 40. + 0.5).floor() as i64,
+            (n[2] * 40. + 0.5).floor() as i64,
+            (d / 0.5 + 0.5).floor() as i64,
+        ];
+        faces.entry(k).or_default().push(t);
+    }
+    for tris in faces.values() {
+        let n = normals[tris[0]].map(f64::from);
+        let h = n[0].hypot(n[2]);
+        let e = [-n[2] / h, 0., n[0] / h];
+        let u = [-n[1] * e[2], n[0] * e[2] - n[2] * e[0], n[1] * e[0]];
+        let (mut lo, mut hi, mut bottom, mut top) = (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for &t in tris {
+            for w in &v[t * 3..t * 3 + 3] {
+                let p = w.position.map(f64::from);
+                let s = dot(p, e);
+                let q = dot(p, u);
+                lo = lo.min(s);
+                hi = hi.max(s);
+                bottom = bottom.min(q);
+                top = top.max(q);
+            }
+        }
+        if hi - lo < 4. || top - bottom < 2. {
+            continue;
+        }
+        let (mut fx, mut fy, mut fz, mut count) = (0., f64::INFINITY, 0., 0usize);
+        for &t in tris {
+            for w in &v[t * 3..t * 3 + 3] {
+                let p = w.position.map(f64::from);
+                if dot(p, u) < bottom + 0.3 {
+                    fx += p[0];
+                    fz += p[2];
+                    fy = fy.min(p[1]);
+                    count += 1;
+                }
+            }
+        }
+        fx /= count as f64;
+        fz /= count as f64;
+        let mut chosen = None;
+        let mut under = 0.5 * (hi - lo);
+        for w in walls {
+            charge(work, 1)?;
+            if (w.nx * n[0] + w.nz * n[2]) / h < 0.97
+                || (w.nx * (fx - w.a[0]) + w.nz * (fz - w.a[1])).abs() > 1.5
+                || w.top < fy - 3.
+                || w.top > fy + 1.5
+            {
+                continue;
+            }
+            let along = w.t[0] * e[0] + w.t[1] * e[2];
+            let s0 = w.a[0] * e[0] + w.a[1] * e[2] + along * w.from;
+            let s1 = s0 + along * w.length;
+            let shared = hi.min(s0.max(s1)) - lo.max(s0.min(s1));
+            if shared > under && w.bays >= 1 {
+                chosen = Some(w);
+                under = shared;
+            }
+        }
+        for &t in tris {
+            for i in t * 3..t * 3 + 3 {
+                let p = v[i].position.map(f64::from);
+                a[i][1] = (dot(p, u) - bottom) as f32;
+                if let Some(w) = chosen {
+                    let width = w.bays as f64 * 3.2;
+                    a[i][0] = (((p[0] - w.a[0]) * w.t[0] + (p[2] - w.a[1]) * w.t[1] - w.from)
+                        / w.length
+                        * width) as f32;
+                    a[i][2] = width as f32;
+                } else {
+                    a[i][0] = (dot(p, e) - lo) as f32;
+                    a[i][2] = (hi - lo) as f32;
+                }
+            }
+        }
+    }
+    Ok(())
+}

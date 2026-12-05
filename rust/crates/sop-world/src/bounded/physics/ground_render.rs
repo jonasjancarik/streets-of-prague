@@ -126,7 +126,7 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     drop(index); // The actual temporary table is gone before kernel allocation.
     limits.work=limits.work.checked_sub(index_work).context("ground indexed kernel remaining work")?;
     // Source tileWorker ignores fine on a lattice; only a genuine TIN reads it.
-    let fine=if world.tin.is_some(){spacing.fine}else{8.};
+    let fine=spacing.fine_for_tin(world.relief_has_tin());
     let refined=kernel(g::prepare_refined(geometry,g::RefinementSettings{bend:g::BendSettings{fine,flat:spacing.flat,road_boxes:(!boxes.is_empty()).then_some(boxes.as_slice()),has_sides:source.sides.is_some()},afloat:false,raster:None},&mut source,limits))?;
     let (refined,sides)=if let Some(s)=&source.sides {let copied=s.outlines().map(|(_,p)|p.clone()).collect();let cut=kernel(g::prepare_cut(refined,copied,&mut source,limits))?;(cut.prepared,Some(cut.sides))}else{(refined,None)};
     let mut conformed=kernel(g::conform(refined,sides,tile.r#box,2.,limits))?;
