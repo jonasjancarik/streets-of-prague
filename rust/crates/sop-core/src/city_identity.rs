@@ -307,7 +307,9 @@ mod tests {
         let ordinary = ids.allocate().unwrap();
         assert_eq!(ordinary.id().slot(), 1);
         assert!(ids.allocate().is_err());
+        let before_foreign=budget.usage().bytes;
         let foreign = CityIds::new(&budget, 1).unwrap();
+        let foreign_credit=budget.usage().bytes-before_foreign;
         assert!(foreign.allocate_reserved(&mut reserved).is_err());
         assert_eq!(reserved.remaining(), 1);
         let actual = ids.allocate_reserved(&mut reserved).unwrap();
@@ -320,7 +322,7 @@ mod tests {
         let next = ids.allocate().unwrap();
         assert_eq!(next.id().slot(), 2);
         assert_eq!(next.id().generation(), 2);
-        assert_eq!(budget.usage().bytes, usage + 288);
+        assert_eq!(budget.usage().bytes, usage + foreign_credit);
     }
     #[test]
     fn leases_transfer_without_retiring_and_stale_or_exhausted_slots_never_alias() {

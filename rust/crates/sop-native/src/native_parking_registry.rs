@@ -5,13 +5,16 @@ use anyhow::{Context,Result,ensure};
 use sop_core::{city_identity::{CityActorId,CityIds},network::DriveEdge,traffic::ParkedCar};
 use sop_world::{MapIndex,streaming::{Cache,TemporaryCpu},tile_job::PreparedTile};
 #[cfg(feature="rapier-physics")]
-use sop_core::{network::GraphBudget,play::Ground};
+use sop_core::network::GraphBudget;
+use sop_core::play::Ground;
 use std::{mem::size_of,sync::{Arc,Weak}};
-struct Entry { owner: Option<ParkedCar>, active: Option<CityActorId>, pavement: Option<(Arc<DriveEdge>,f64)>,pose:sop_core::presentation::Transform,paint:[f32;4], #[cfg(feature="rapier-physics")] selected:bool }
+#[derive(Clone,Copy)]
+pub(crate) struct AcceptedGround{pose:sop_core::presentation::Transform,floor:f64,below:f64}
+struct Entry { owner: Option<ParkedCar>, active: Option<CityActorId>, pavement: Option<(Arc<DriveEdge>,f64)>,pose:sop_core::presentation::Transform,paint:[f32;4],ground:AcceptedGround, #[cfg(feature="rapier-physics")] selected:bool }
 struct Home { cars: Vec<Entry>, recipe: Recipe, builder:Option<Builder>, bank:Option<Arc<Bank>>, _header_memory:Arc<TemporaryCpu> }
-pub(crate) struct EpochStop{next:u32,banks:[Option<Arc<Bank>>;49]}
+pub(crate) struct EpochStop{next:u32,banks:[Option<Arc<Bank>>;49],grounds:Vec<(usize,usize,AcceptedGround)>,_ground_memory:TemporaryCpu}
 #[cfg(feature="rapier-physics")]
-pub(crate) struct Handback {home:usize,row:usize,id:CityActorId,bank:Arc<Bank>}
+pub(crate) struct Handback {home:usize,row:usize,id:CityActorId,bank:Arc<Bank>,ground:AcceptedGround}
 #[cfg(feature="rapier-physics")]
 struct Promotion{home:usize,row:usize,proof:sop_core::traffic::ParkedActivation}
 #[cfg(not(feature="rapier-physics"))]
@@ -28,7 +31,7 @@ impl Registry {
     }
     pub fn prepare(source:&mut Option<Box<Cohort>>,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,ids:&CityIds)->Result<Self>{
         let cohort=source.as_deref().context("parking completed cohort absent")?;
-        let census=cohort.census(index,cache)?;
+        let census=cohort.census(index,cache)?;ensure!(cohort.recipes().count()==cohort.tickets().len(),"parking exact completed Source cohort");
         let memory=cache.reserve_temporary_cpu(Self::header_bytes(49,census.accepted)?).ok_or(sop_core::network::NetworkError::Limit("parking actual registry header credit"))?;
         let memory=Arc::new(memory);
         let pool=ids.parked_pool().or_else(||(census.accepted==0).then(||ids.clone())).context("parking actual census-funded pool absent")?;
@@ -49,6 +52,15 @@ impl Registry {
         let mut staging=Vec::new();staging.try_reserve_exact(49)?;
         for recipe in cohort.recipes(){
             let mut cars=Vec::new();cars.try_reserve_exact(recipe.output.cars.cars.len())?;
+            let ticket=recipe.stamp.ticket();let prepared=cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).context("parking accepted light source ticket")?;
+            ensure!(recipe.stamp.owns_payload(index,ticket,prepared),"parking accepted light source payload");let w=&*prepared.world;
+            for parked in &recipe.output.cars.cars{
+                let c=&parked.car;let mut support=sop_core::support::Support::default();support.level=Some(0);support.height=Some(parked.ground);
+                ensure!(w.raw_level_height(c.x,c.y,0).is_finite(),"parking accepted light actual level0");
+                let floor=support.view(w).height(c.x,c.y);let below=w.lamp_terrain(c.x,c.y).context("parking accepted light actual terrain below")?;ensure!(floor.is_finite(),"parking accepted light floor");
+                let pose=parked.pose.context("parking prepared ground picture absent")?;
+                cars.push(Entry{owner:None,active:None,pavement:None,pose,paint:crate::native_traffic::paint(parked.paint)?,ground:AcceptedGround{pose,floor,below},#[cfg(feature="rapier-physics")]selected:false});
+            }
             let circles=recipe.output.cars.cars.iter().try_fold(0usize,|sum,p|sum.checked_add(Builder::circle_count(&p.car)?).ok_or(sop_core::network::NetworkError::Limit("parked query circle census")))?;
             staging.push((cars,Builder::reserve(cache,recipe.output.cars.cars.len(),circles)?));
         }
@@ -63,12 +75,11 @@ impl Registry {
             let cars=&mut home.cars;
             // Old constructor-vector capacity remains charged in this SAME recipe.
             // Move each canonical Car/heap once; no constructor or RNG is replayed.
-            for parked in recipe.output.cars.cars.drain(..){
+            for (entry,parked) in cars.iter_mut().zip(recipe.output.cars.cars.drain(..)){
                 let mut support=sop_core::support::Support::default();support.level=Some(0);support.height=Some(parked.ground);
-                let paint=crate::native_traffic::paint(parked.paint)?;let pose=parked.pose.context("parking prepared ground picture absent")?;
                 let owner=ParkedCar::from_prepared(&pool,&mut count,parked.car,support,parked.paint)?;
                 home.builder.as_mut().unwrap().push(owner.id(),owner.car(),owner.support())?;
-                cars.push(Entry{owner:Some(owner),active:None,pavement:parked.pavement,pose,paint,#[cfg(feature="rapier-physics")] selected:false});
+                entry.owner=Some(owner);entry.pavement=parked.pavement;
             }
             home.bank=Some(home.builder.take().unwrap().finish(index,epoch,&pool)?);
         }
@@ -112,8 +123,17 @@ impl Registry {
         self.homes.iter().flat_map(|h|h.cars.iter()).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let sop_core::driving::VehicleKind::TwoWheel(kind)=c.kind()else{return None};
             Some(crate::native_traffic::CyclePose{id:p.id(),kind,courier:c.courier,paint:[e.paint[0],e.paint[1],e.paint[2],if c.burnt==Some(true){2.}else{1.}],x:c.x,y:c.y,h:c.h,height:p.support().height?,level:p.support().level,vx:0.,vy:0.,angular_velocity:0.,loose:true,braking:false,transform:e.pose,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()})})
     }
-    pub fn visit_accepted_ground(&self,visit:&mut dyn FnMut(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,f64)->Result<()>)->Result<()>{
-        for e in self.homes.iter().flat_map(|h|&h.cars){if let Some(p)=&e.owner&&p.car().four_wheel().is_some(){visit(p.id(),p.car(),e.pose,e.pose.origin[2])?;}}Ok(())
+    pub fn visit_accepted_light(&self,visit:&mut dyn FnMut(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,sop_core::presentation::Transform,f64,f64)->Result<()>)->Result<()>{
+        for e in self.homes.iter().flat_map(|h|&h.cars){if let Some(p)=&e.owner&&p.car().four_wheel().is_some(){visit(p.id(),p.car(),e.pose,e.ground.pose,e.ground.floor,e.ground.below)?;}}Ok(())
+    }
+    #[cfg(feature="rapier-physics")]
+    fn current_ground(index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,car:&sop_core::driving::Car,support:&sop_core::support::Support,world:&impl Ground)->Result<Option<AcceptedGround>>{
+        let Some(level)=support.level else{return Ok(None);};
+        let Some(w)=cache.residents().filter_map(|r|r.payload.as_ref()).map(|p|&*p.world).find(|w|w.source_ground&&Arc::ptr_eq(&w.index,index)&&w.lamp_terrain(car.x,car.y).is_some())else{return Ok(None);};
+        if !support.height.is_some_and(f64::is_finite)||!(if level==sop_core::support::ROOFTOP{w.rooftop_owned(car.x,car.y)}else{w.raw_level_height(car.x,car.y,level)}).is_finite(){return Ok(None);}
+        let floor=support.view(world).height(car.x,car.y);let Some(below)=w.lamp_terrain(car.x,car.y)else{return Ok(None);};if !floor.is_finite(){return Ok(None);}
+        let pose=match sop_core::presentation::car_ground_transform(car,support,world){Ok(p)=>p,Err(sop_core::presentation::ExtractError::Unready)=>return Ok(None),Err(e)=>anyhow::bail!("parking actual accepted ground picture: {e:?}")};
+        Ok(Some(AcceptedGround{pose,floor,below}))
     }
     pub fn linked(&self,id:CityActorId)->bool{self.homes.iter().any(|h|h.cars.iter().any(|e|e.active==Some(id)||e.owner.as_ref().is_some_and(|p|p.id()==id)))}
     /// Source tileCars.delete occurs at actual takeSeat, never at approach or
@@ -125,21 +145,23 @@ impl Registry {
     #[cfg(feature="rapier-physics")]
     pub fn visit_logical_stop(&self,old:u32,next:u32,visit:&mut impl FnMut(CityActorId,&sop_core::driving::Car)->Result<()>)->Result<()>{for p in self.logical(){p.external_stop_preflight(old,next)?;visit(p.id(),p.car())?;}Ok(())}
     #[cfg(feature="rapier-physics")]
-    pub fn prepare_epoch_stop(&self,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,motion:&NativeMotion,next:u32)->Result<EpochStop>{
+    pub fn prepare_epoch_stop(&self,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,motion:&NativeMotion,world:&impl Ground,next:u32)->Result<Option<EpochStop>>{
         ensure!(self.epoch.checked_add(1)==Some(next),"parked exact stopped epoch");let mut banks=std::array::from_fn(|_|None);
+        let active=self.homes.iter().flat_map(|h|&h.cars).filter(|e|e.active.is_some()).count();let ground_memory=cache.reserve_temporary_cpu(active*size_of::<(usize,usize,AcceptedGround)>()+4*size_of::<usize>()).ok_or(sop_core::network::NetworkError::Limit("parking stopped ground picture credit"))?;let mut grounds=Vec::new();grounds.try_reserve_exact(active)?;
         for (h,home) in self.homes.iter().enumerate(){
             let mut count=0;let mut circles=0;
             for e in &home.cars{let car=if let Some(p)=&e.owner{Some(p.car())}else{e.active.and_then(|id|motion.vehicle(id).map(|v|&v.car))};if let Some(c)=car{count+=1;circles+=Builder::circle_count(c)?;}}
             let mut b=Builder::reserve(cache,count,circles)?;
-            for (row,e) in home.cars.iter().enumerate(){if let Some(p)=&e.owner{b.push_stopped_at(row,p.id(),p.car(),p.support())?;}else if let Some(id)=e.active{let v=motion.vehicle(id).context("parked stop actual return owner")?;b.push_stopped_at(row,id,&v.car,&v.support)?;}}
+            for (row,e) in home.cars.iter().enumerate(){if let Some(p)=&e.owner{b.push_stopped_at(row,p.id(),p.car(),p.support())?;}else if let Some(id)=e.active{let v=motion.vehicle(id).context("parked stop actual return owner")?;let Some(g)=Self::current_ground(index,cache,&v.car,&v.support,world)?else{return Ok(None);};grounds.push((h,row,g));b.push_stopped_at(row,id,&v.car,&v.support)?;}}
             banks[h]=Some(b.finish(index,next,&self.ids)?);
-        }Ok(EpochStop{next,banks})
+        }Ok(Some(EpochStop{next,banks,grounds,_ground_memory:ground_memory}))
     }
     pub fn apply_epoch_stop(&mut self,mut plan:EpochStop,motion:&mut NativeMotion,mut proof:impl FnMut(CityActorId)->Option<sop_core::driving::StoppedExternal>)->Result<()>{
-        let old=self.epoch;
-        for (h,home) in self.homes.iter_mut().enumerate(){for e in &mut home.cars{
+        let old=self.epoch;let mut grounds=plan.grounds.into_iter();
+        for (h,home) in self.homes.iter_mut().enumerate(){for (row,e) in home.cars.iter_mut().enumerate(){
             if let Some(p)=&mut e.owner{p.apply_external_stop(proof(p.id()),old,plan.next)?;}
             else if let Some(id)=e.active{
+                let (gh,gr,g)=grounds.next().context("parking stopped accepted ground absent")?;ensure!((gh,gr)==(h,row),"parking stopped accepted ground order");e.ground=g;
                 let mut v=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parked stopped same-lease move: {e:?}"))?;
                 v.car.apply_external_stop(proof(id),Some(id),u64::from(old),u64::from(plan.next))?;
                 let pose=if v.car.external_motion.is_some(){sop_core::presentation::Transform{origin:v.car.origin,axes:v.car.axes}}else{e.pose};
@@ -151,22 +173,23 @@ impl Registry {
     #[cfg(feature="rapier-physics")]
     pub fn active_at(&self,index:usize)->Option<CityActorId>{self.homes.iter().flat_map(|h|&h.cars).nth(index).and_then(|e|e.active)}
     #[cfg(feature="rapier-physics")]
-    pub fn prepare_handback(&self,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,vehicle:&sop_core::traffic::CityVehicle,sequence:u64)->Result<Handback>{
+    pub fn prepare_handback(&self,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,vehicle:&sop_core::traffic::CityVehicle,sequence:u64,world:&impl Ground)->Result<Option<Handback>>{
         ensure!(self.owns(index,self.epoch)&&ParkedCar::settled_ready(vehicle,&self.ids,u64::from(self.epoch),sequence),"parked same-lease settled handback");
+        let Some(ground)=Self::current_ground(index,cache,&vehicle.car,&vehicle.support,world)?else{return Ok(None);};
         let (home,row)=self.homes.iter().enumerate().find_map(|(h,v)|v.cars.iter().position(|e|e.active==Some(vehicle.id())).map(|r|(h,r))).context("parked actual active tile association")?;
         let h=&self.homes[home];let count=h.cars.iter().filter(|e|e.owner.is_some()).count()+1;
         let circles=h.cars.iter().filter_map(|e|e.owner.as_ref()).try_fold(Builder::circle_count(&vehicle.car)?,|n,p|n.checked_add(Builder::circle_count(p.car())?).context("parked handback circle census"))?;
         // Both actual immutable DTO banks remain credited through publication.
         let mut builder=Builder::reserve(cache,count,circles)?;
         for (r,e) in h.cars.iter().enumerate(){if r==row{builder.push_at(r,vehicle.id(),&vehicle.car,&vehicle.support)?;}else if let Some(p)=&e.owner{builder.push_at(r,p.id(),p.car(),p.support())?;}}
-        Ok(Handback{home,row,id:vehicle.id(),bank:builder.finish(index,self.epoch,&self.ids)?})
+        Ok(Some(Handback{home,row,id:vehicle.id(),bank:builder.finish(index,self.epoch,&self.ids)?,ground}))
     }
     #[cfg(feature="rapier-physics")]
     pub fn commit_handback(&mut self,plan:Handback,witness:crate::native_physics::ParkedHandback,vehicle:sop_core::traffic::CityVehicle)->Result<()>{
         ensure!(plan.id==witness.id()&&plan.id==vehicle.id()&&witness.epoch()==u64::from(self.epoch)&&self.homes[plan.home].cars[plan.row].active==Some(plan.id),"parked exact acknowledged handback");
         let pose=witness.pose();
         let owner=ParkedCar::restore_settled(vehicle,&self.ids,witness.epoch(),witness.sequence()).map_err(|_|anyhow::anyhow!("parked checked handback state changed"))?;
-        let h=&mut self.homes[plan.home];let e=&mut h.cars[plan.row];e.owner=Some(owner);e.active=None;e.pose=pose;#[cfg(feature="rapier-physics")]{e.selected=false;}h.bank=Some(plan.bank);Ok(())
+        let h=&mut self.homes[plan.home];let e=&mut h.cars[plan.row];e.owner=Some(owner);e.active=None;e.pose=pose;e.ground=plan.ground;#[cfg(feature="rapier-physics")]{e.selected=false;}h.bank=Some(plan.bank);Ok(())
     }
     pub fn banks(&self)->impl Iterator<Item=Arc<Bank>>+'_ {self.homes.iter().filter_map(|h|h.bank.clone())}
     pub fn census(&self)->Census{self.accepted}

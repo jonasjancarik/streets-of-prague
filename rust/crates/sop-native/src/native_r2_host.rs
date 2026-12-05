@@ -904,7 +904,7 @@ impl App {
             if !self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{continue;}
             traffic.parked_handback_ready()?;
             let sequence=v.car.external_motion.context("parked settled readback")?.sequence;
-            let plan=match registry.prepare_handback(stream.index(),&stream.cache,v,sequence){Ok(p)=>p,Err(e) if e.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))=>{self.physics.r2_consumer_wait(Some("actual_parked_handback_credit"));return Ok(false);},Err(e)=>return Err(e)};
+            let plan=match registry.prepare_handback(stream.index(),&stream.cache,v,sequence,&world){Ok(Some(p))=>p,Ok(None)=>continue,Err(e) if e.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))=>{self.physics.r2_consumer_wait(Some("actual_parked_handback_credit"));return Ok(false);},Err(e)=>return Err(e)};
             let witness=self.physics.handback_r2_parked(u64::from(self.scene_epoch),v)?;
             let vehicle=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parked same-lease handback: {e:?}"))?;
             registry.commit_handback(plan,witness,vehicle)?;

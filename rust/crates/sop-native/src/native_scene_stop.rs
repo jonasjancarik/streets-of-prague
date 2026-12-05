@@ -335,18 +335,25 @@ impl App {
                 .streaming
                 .as_ref()
                 .context("stopped parking actual Cache")?;
-            Some(
-                reg.prepare_epoch_stop(
-                    stream.index(),
-                    &stream.cache,
-                    &self
-                        .city_motion
-                        .as_ref()
-                        .context("stopped parking Motion")?
-                        .0,
-                    next,
-                )?,
-            )
+            let mvp = self
+                .mvp
+                .as_ref()
+                .context("stopped parking actual ground owner")?;
+            let world = GroundView::new(&mvp.world, Some(stream));
+            match reg.prepare_epoch_stop(
+                stream.index(),
+                &stream.cache,
+                &self
+                    .city_motion
+                    .as_ref()
+                    .context("stopped parking Motion")?
+                    .0,
+                &world,
+                next,
+            )? {
+                Some(p) => Some(p),
+                None => return Ok(false),
+            }
         } else {
             None
         };

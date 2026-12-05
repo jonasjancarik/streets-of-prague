@@ -74,7 +74,8 @@ impl State {
             if let Some(live)=&mut self.live{live.follow_published(stream.index(),&stream.cache,replacement)?;}
         }Ok(())
     }
-    pub fn visit_accepted_ground(&self,visit:&mut dyn FnMut(sop_core::city_identity::CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,f64)->Result<()>)->Result<()>{if let Some(live)=&self.live{live.visit_accepted_ground(visit)?;}Ok(())}
+    pub fn visit_accepted_light(&self,visit:&mut dyn FnMut(sop_core::city_identity::CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,sop_core::presentation::Transform,f64,f64)->Result<()>)->Result<()>{if let Some(live)=&self.live{live.visit_accepted_light(visit)?;}Ok(())}
+    pub fn visit_accepted_ground(&self,visit:&mut dyn FnMut(sop_core::city_identity::CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,f64)->Result<()>)->Result<()>{self.visit_accepted_light(&mut|id,car,body,ground,_,_|visit(id,car,ground,body.origin[2]))}
     pub fn status(&self,point:[f64;2],motion:Option<&native_motion::NativeMotion>) -> serde_json::Value {
         serde_json::json!({"wait":self.wait,"error":self.error,"placement_loading":self.placement_pending.is_some(),"picture_credit":self.picture_memory.as_ref().map(|p|p.bytes()),"cold":self.cold.as_ref().map(|c|c.status()),"candidate":self.candidate.as_ref().map(|c|c.registry.status(point,None)),"live":self.live.as_ref().map(|r|r.status(point,motion))})
     }
