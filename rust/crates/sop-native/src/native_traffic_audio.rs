@@ -3,34 +3,13 @@
 //! right (None overhead) and aloft. This owns no context, clock, RNG or assets.
 //! Missing cohort data never becomes known-empty; detached loose cars are not
 //! members of source SoundState.traffic and therefore do not belong in this list.
-use crate::audio;
+use crate::audio::{self, honk};
 use crate::native_traffic::{CycleHonkOrigin, Event, HonkOrigin};
 use sop_app::sound::EventStamp;
-use sop_core::traffic::TrafficEvent;
 use sop_core::{interaction::distance, traffic::Agent, vehicle::FourWheelClass};
 const SOURCES: usize = 1024;
-const EVENTS: usize = 2048;
-#[derive(Clone, Copy)]
-struct SoundOrigin {
-    id: sop_core::city_identity::CityActorId,
-    x: f64,
-    y: f64,
-    kind: Option<audio::HornKind>,
-}
-#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
-pub struct HonkReceipt {
-    pub observed: u64,
-    pub queued: u64,
-    pub inactive: u64,
-    pub out_of_range: u64,
-    pub unsupported: u64,
-    pub missing_origin: u64,
-    pub full: u64,
-    pub invalid: u64,
-    pub no_device: u64,
-    pub refused: bool,
-    pub duplicate: bool,
-}
+/// One consumed step's receipt (the shared `audio::honk` transport policy).
+pub type HonkReceipt = honk::Receipt;
 pub enum Sources<'a> {
     Unavailable,
     Known(&'a [Agent]),
@@ -65,12 +44,8 @@ pub struct State {
     no_device: u64,
     invalid: u64,
     max_heard: u8,
-    origins: Vec<Option<SoundOrigin>>,
-    honk_step: Option<EventStamp>,
-    honks: HonkReceipt,
-    last_honks: Option<HonkReceipt>,
-    duplicate_steps: u64,
-    refused_steps: u64,
+    origins: honk::Index,
+    honks: honk::Honks,
 }
 impl Default for State {
     fn default() -> Self {
@@ -89,12 +64,8 @@ impl State {
             no_device: 0,
             invalid: 0,
             max_heard: 0,
-            origins: vec![None; SOURCES],
-            honk_step: None,
-            honks: HonkReceipt::default(),
-            last_honks: None,
-            duplicate_steps: 0,
-            refused_steps: 0,
+            origins: honk::Index::new(),
+            honks: honk::Honks::default(),
         }
     }
     pub fn last(&self) -> Option<Receipt> {
@@ -122,123 +93,23 @@ impl State {
         origins: &[HonkOrigin],
         cycles: &[CycleHonkOrigin],
         listener: audio::PassingListener,
-        mut sound: Option<&mut audio::Sound>,
+        sound: Option<&mut audio::Sound>,
     ) -> HonkReceipt {
-        let mut receipt = HonkReceipt::default();
-        if self.honk_step.is_some_and(|old| {
-            step.epoch < old.epoch || (step.epoch == old.epoch && step.sequence <= old.sequence)
-        }) {
-            receipt.duplicate = true;
-            self.duplicate_steps = self.duplicate_steps.saturating_add(1);
-            self.last_honks = Some(receipt);
-            return receipt;
-        }
-        self.honk_step = Some(step);
-        self.origins.fill(None);
-        let mut refused =
-            origins.len().saturating_add(cycles.len()) > SOURCES || events.len() > EVENTS;
-        if !refused {
-            let four = origins.iter().map(|o| SoundOrigin {
-                id: o.id,
-                x: o.x,
-                y: o.y,
-                kind: if matches!(o.class,FourWheelClass::Bus|FourWheelClass::Minibus){Some(audio::HornKind::Heavy)}else{ordinary(o.class).then_some(audio::HornKind::Car)},
-            });
-            let two = cycles.iter().map(|o| SoundOrigin {
-                id: o.id,
-                x: o.x,
-                y: o.y,
-                kind: Some(match o.kind {
-                    sop_core::two_wheel::Kind::Bike => audio::HornKind::Bike,
-                    sop_core::two_wheel::Kind::Moto => audio::HornKind::Moto,
-                }),
-            });
-            for origin in four.chain(two) {
-                let Some(slot) = self.origins.get_mut(origin.id.slot() as usize) else {
-                    refused = true;
-                    break;
-                };
-                if slot.is_some() {
-                    refused = true;
-                    break;
-                }
-                *slot = Some(origin);
-            }
-        }
-        if refused {
-            receipt.refused = true;
-            self.refused_steps = self.refused_steps.saturating_add(1);
-            self.last_honks = Some(receipt);
-            return receipt;
-        }
-        let listener_valid = [listener.x, listener.y].into_iter().all(f64::is_finite)
-            && !listener
-                .right
-                .is_some_and(|r| !r.x.is_finite() || !r.z.is_finite());
-        for event in events {
-            let Event::Controller(TrafficEvent::Honk { actor, long }) = event else {
-                continue;
-            };
-            receipt.observed += 1;
-            let origin = self
-                .origins
-                .get(actor.slot() as usize)
-                .copied()
-                .flatten()
-                .filter(|o| o.id == *actor);
-            let Some(origin) = origin else {
-                receipt.missing_origin += 1;
-                continue;
-            };
-            let Some(kind) = origin.kind else {
-                receipt.unsupported += 1;
-                continue;
-            };
-            let east = origin.x - listener.x;
-            let north = origin.y - listener.y;
-            let distance = distance(east, north);
-            if !listener_valid
-                || ![origin.x, origin.y, distance]
-                    .into_iter()
-                    .all(f64::is_finite)
-            {
-                receipt.invalid += 1;
-                continue;
-            }
-            let Some(sound) = sound.as_deref_mut() else {
-                receipt.no_device += 1;
-                continue;
-            };
-            match sound.toot(audio::TootInput {
-                distance,
-                east,
-                north,
+        // The shared transport policy (`audio::honk`, also the browser's):
+        // the same kinds, caps, dedupe and receipts; Sound.toot is the callback.
+        self.honks.consume(
+            step,
+            events,
+            origins,
+            cycles,
+            honk::Ear {
+                x: listener.x,
+                y: listener.y,
                 right: listener.right,
-                kind,
-                long: *long,
-            }) {
-                audio::TootSubmission::Queued => receipt.queued += 1,
-                audio::TootSubmission::Inactive => receipt.inactive += 1,
-                audio::TootSubmission::OutOfRange => receipt.out_of_range += 1,
-                audio::TootSubmission::UnsupportedKind => receipt.unsupported += 1,
-                audio::TootSubmission::Invalid => receipt.invalid += 1,
-                audio::TootSubmission::Full => receipt.full += 1,
-            }
-        }
-        macro_rules! sum {($($field:ident),*)=>{$(self.honks.$field=self.honks.$field.saturating_add(receipt.$field);)*}}
-        sum!(
-            observed,
-            queued,
-            inactive,
-            out_of_range,
-            unsupported,
-            missing_origin,
-            full,
-            invalid,
-            no_device
-        );
-        self.last_honks = Some(receipt);
-        receipt
+            },
+            Some(&mut self.origins),
+            sound.map(|sound| move |input: audio::TootInput| sound.toot(input)),
+        )
     }
     /// One ordinary Sound.update cadence. Actual backend running/on admission
     /// governs both operations; Game.paused/playing is not a second clock gate.
@@ -363,8 +234,8 @@ impl State {
             "last":self.last().map(|r|serde_json::json!({"outcome":format!("{:?}",r.outcome),"environment":r.environment.map(|v|format!("{v:?}")),"passing":r.passing.map(|v|format!("{v:?}"))})),
             "scratch_bytes":self.inputs.capacity()*std::mem::size_of::<audio::PassingInput>(),
             "backend":backend.map(|s|serde_json::json!({"queue_full":s.queue_full,"invalid":s.invalid,"retired":s.retired,"incomplete":s.incomplete})),
-            "honks":{"total":self.honks,"last":self.last_honks,"duplicate_steps":self.duplicate_steps,"refused_steps":self.refused_steps,
-                "scratch_bytes":self.origins.capacity()*std::mem::size_of::<Option<SoundOrigin>>(),
+            "honks":{"total":self.honks.total(),"last":self.honks.last(),"duplicate_steps":self.honks.duplicate_steps(),"refused_steps":self.honks.refused_steps(),
+                "scratch_bytes":self.origins.bytes(),
                 "backend":sound.map(|s|{let b=s.toot_stats();serde_json::json!({"retained_bytes":b.retained_bytes,"admitted":b.admitted,"queue_full":b.queue_full,"tails_full":b.tails_full,"invalid":b.invalid,"retired":b.retired,"reserved":b.reserved})})}})
     }
 }
@@ -388,7 +259,7 @@ fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
     if matches!(profile.class,FourWheelClass::Bus|FourWheelClass::Minibus){return Ok(audio::PassingTraits{electric_variant:false,heavy:true,two:None});}
     // The admitted eight ordinary source classes have no heavy/two flags.
     // Never infer those flags from mass, Physics presence, model or paint.
-    if !ordinary(profile.class) {
+    if !honk::ordinary(profile.class) {
         return Err(Error::UnsupportedClass);
     }
     Ok(audio::PassingTraits {
@@ -397,23 +268,11 @@ fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
         two: None,
     })
 }
-fn ordinary(class: FourWheelClass) -> bool {
-    matches!(
-        class,
-        FourWheelClass::Hatch
-            | FourWheelClass::Sedan
-            | FourWheelClass::Suv
-            | FourWheelClass::Van
-            | FourWheelClass::Coupe
-            | FourWheelClass::Estate
-            | FourWheelClass::Taxi
-            | FourWheelClass::Pickup
-    )
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sop_core::traffic::TrafficEvent;
     #[test]
     fn bus_audio_uses_actual_heavy_traits_without_a_new_engine(){
         for class in [FourWheelClass::Bus,FourWheelClass::Minibus]{let car=sop_core::driving::Car::from_profile(sop_core::vehicle::profile(class,None).unwrap(),1.,2.,0.).unwrap();let actual=traits(&car).unwrap();assert!(actual.heavy&&!actual.electric_variant&&actual.two.is_none());assert!(car.physical.is_none());}

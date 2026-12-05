@@ -21,6 +21,8 @@ mod horn;
     reason = "Real traffic honks are wired by the integration owner"
 )]
 mod toot;
+/// Traffic honk transport policy shared with the browser horns (#[path]).
+pub(crate) mod honk;
 #[allow(
     unused_imports,
     reason = "Source horn events are consumed by integration-owner host wiring"

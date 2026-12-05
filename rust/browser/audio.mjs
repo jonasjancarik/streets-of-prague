@@ -1,6 +1,6 @@
 // Web Audio adapter only. Rust owns every event, rule, recipe and DSP: the
-// Source engine/drivetrain/tyre/crash, WeatherSound and passing traffic graphs
-// (the same native files) rendered into blocks, the city Ambience targets, inputs and start
+// Source engine/drivetrain/tyre/crash, WeatherSound, passing traffic and
+// traffic horn/bell (toot) graphs (the same native files) rendered into blocks, the city Ambience targets, inputs and start
 // offsets, the stored Settings > Sound values. This file decodes the actual
 // Source recordings, builds the Source Sound.start output graph (nine bus
 // gains from the stored mix, ANC shelf on the noisy buses, the shared duck on
@@ -10,8 +10,8 @@
 // those params to the targets Rust queued. Hold suspends the context, as
 // Source sound.hold does; mute only lowers the master.
 const RATE=44100,LEAD=.08,MAX_BLOCKS=6,IN_FLIGHT=8,POOL=8,VOICES=8;
-// Planar Rust block channels (foreground_audio::CHANNELS).
-const CHANNELS=8;
+// Planar Rust block channels (foreground_audio::CHANNELS); exact layout below.
+const CHANNELS=10;
 const BUSES=['engine','tyres','traffic','horns','trams','city','weather','radio','bangs'];
 // Source audio.ts NOISY (ANC shelf and cut) and DUCKED (shared crash duck).
 const NOISY=new Set(['engine','tyres','traffic','trams','city','weather']),DUCKED=new Set([...NOISY,'radio']);
@@ -33,7 +33,7 @@ export class BrowserAudio {
   this.world={buffers:[],loading:false,error:null,encoded:0,pcm:0,loops:[],generation:0,offsets:null,refused:null,applied:0,sequence:0,detach:false,
    density:{pending:null,loading:false,admitted:false,error:null}};
   this.context={suspends:0,resumes:0,suspending:false,resuming:false};
-  this.stats={blocks:0,underruns:0,held:0,renderMs:0,renderMax:0,renders:0,created:0,tyreBlocks:0,tyrePeak:0,weatherBlocks:0,weatherPeak:0,trafficBlocks:0,trafficPeak:0};this.paint();}
+  this.stats={blocks:0,underruns:0,held:0,renderMs:0,renderMax:0,renders:0,created:0,tyreBlocks:0,tyrePeak:0,weatherBlocks:0,weatherPeak:0,trafficBlocks:0,trafficPeak:0,hornBlocks:0,hornPeak:0};this.paint();}
  paint(){this.button.textContent=this.on?'Sound on · M':'Sound off · M';this.button.setAttribute('aria-pressed',String(this.on));}
  // Source Sound.level: the stored volume, halved on a noisy bus with ANC.
  level(b){return this.volumes[b]*(this.anc&&NOISY.has(b)?ANC_CUT:1);}
@@ -77,12 +77,15 @@ export class BrowserAudio {
    if(NOISY.has(b)){const s=ctx.createBiquadFilter();s.type='lowshelf';s.frequency.value=500;s.Q.value=.7;s.gain.value=this.anc?ANC_SHELF:0;this.shelf[b]=s;g.connect(s).connect(to);}else g.connect(to);}
   // Planar Rust block: engine, tyres, crash L, crash R, duck-1 (audio-rate),
   // weather, then Source passing traffic L and R (each car already panned by
-  // Rust, as Source PassingVoice's StereoPanner into the traffic bus).
-  this.splitter=ctx.createChannelSplitter(CHANNELS);const crash=ctx.createChannelMerger(2),traffic=ctx.createChannelMerger(2);
+  // Rust, as Source PassingVoice's StereoPanner into the traffic bus), then
+  // Source traffic horns/bicycle bells L and R (each toot panned by Rust, as
+  // Source toot's StereoPanner into the horns bus: no ANC shelf, no duck).
+  this.splitter=ctx.createChannelSplitter(CHANNELS);const crash=ctx.createChannelMerger(2),traffic=ctx.createChannelMerger(2),horns=ctx.createChannelMerger(2);
   this.splitter.connect(this.bus.engine,0);this.splitter.connect(this.bus.tyres,1);
   this.splitter.connect(crash,2,0);this.splitter.connect(crash,3,1);crash.connect(this.bus.bangs);
   this.splitter.connect(this.duck.gain,4);this.splitter.connect(this.bus.weather,5);
   this.splitter.connect(traffic,6,0);this.splitter.connect(traffic,7,1);traffic.connect(this.bus.traffic);
+  this.splitter.connect(horns,8,0);this.splitter.connect(horns,9,1);horns.connect(this.bus.horns);
   this.gate();}
  // Source start: the first trusted key press, click or tap creates the
  // context (also with sound off, at master 0) and resumes it if play runs.
@@ -213,12 +216,12 @@ export class BrowserAudio {
    this.stats.renders++;this.stats.renderMs+=ms;this.stats.renderMax=Math.max(this.stats.renderMax,ms);
    let buffer=this.pool.pop();if(!buffer){buffer=ctx.createBuffer(channels,block,RATE);this.stats.created++;}
    for(let c=0;c<channels;c++)buffer.copyToChannel(view.subarray(c*block,(c+1)*block),c);
-   // Observer only: Source squeal PCM on the tyre channel (1), weather PCM (5)
-   // and passing traffic PCM (6, 7).
-   let tyre=0,weather=0,traffic=0;for(let i=block;i<2*block;i++)tyre=Math.max(tyre,Math.abs(view[i]));for(let i=5*block;i<6*block;i++)weather=Math.max(weather,Math.abs(view[i]));
-   for(let i=6*block;i<8*block;i++)traffic=Math.max(traffic,Math.abs(view[i]));
+   // Observer only: Source squeal PCM on the tyre channel (1), weather PCM (5),
+   // passing traffic PCM (6, 7) and traffic horn/bell PCM (8, 9).
+   let tyre=0,weather=0,traffic=0,horn=0;for(let i=block;i<2*block;i++)tyre=Math.max(tyre,Math.abs(view[i]));for(let i=5*block;i<6*block;i++)weather=Math.max(weather,Math.abs(view[i]));
+   for(let i=6*block;i<8*block;i++)traffic=Math.max(traffic,Math.abs(view[i]));for(let i=8*block;i<10*block;i++)horn=Math.max(horn,Math.abs(view[i]));
    if(tyre>0)this.stats.tyreBlocks++;this.stats.tyrePeak=Math.max(this.stats.tyrePeak,tyre);if(weather>0)this.stats.weatherBlocks++;this.stats.weatherPeak=Math.max(this.stats.weatherPeak,weather);
-   if(traffic>0)this.stats.trafficBlocks++;this.stats.trafficPeak=Math.max(this.stats.trafficPeak,traffic);
+   if(traffic>0)this.stats.trafficBlocks++;this.stats.trafficPeak=Math.max(this.stats.trafficPeak,traffic);if(horn>0)this.stats.hornBlocks++;this.stats.hornPeak=Math.max(this.stats.hornPeak,horn);
    const source=ctx.createBufferSource();source.buffer=buffer;source.connect(this.splitter);
    let released=false;const item={source,release:()=>{if(released)return;released=true;source.disconnect();this.blocks.delete(item);if(this.pool.length<POOL&&ctx===this.ctx)this.pool.push(buffer);}};
    this.blocks.add(item);source.onended=item.release;

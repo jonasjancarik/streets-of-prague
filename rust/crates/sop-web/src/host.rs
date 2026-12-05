@@ -1082,6 +1082,17 @@ impl WebGame {
                         let mut clock=self.session.progress.clock;clock.advance(1./60.);
                         let scope=crate::traffic::Scope{epoch:source.physics.as_ref().context("actual traffic Scene")?.epoch,clock:clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before};
                         if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress.health)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+                        // AUDIO ONLY (Source Traffic.onHonk -> Sound.toot): this
+                        // accepted step's own ordered events and pre-controller
+                        // origins, borrowed before the next step replaces them,
+                        // stamped (City scene epoch, step sequence) and consumed
+                        // once at the accepted pose; no topology/RNG/clock change.
+                        if let Some(city)=source.traffic.as_ref(){
+                            let t=&city.runtime.traffic;
+                            let key=source.physics.as_ref().and_then(|p|p.owner.as_ref()).and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
+                            let horns=self.audio.honks(sop_app::sound::EventStamp{epoch:city.epoch,sequence:t.step_sequence()},t.events(),t.honk_origins(),t.cycle_honk_origins(),crate::traffic_audio::listener(&self.game,self.last_camera,key));
+                            if let Some(s)=self.settings.as_mut(){s.set_horns(horns);}
+                        }
                         if let Some(city)=source.traffic.as_mut(){self.session.progress.health.hurt(std::mem::take(&mut city.hurt));}
                     }else{
                     let physics=source.physics.as_mut().context("Source Rapier Scene owner")?;

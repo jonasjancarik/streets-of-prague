@@ -28,7 +28,8 @@
 //! without a City, or a City still running its initial cursor is unknown.
 //! Unknown submits nothing, so it never becomes silence-as-fact.
 //!
-//! Horns (`Traffic.onHonk` -> `Sound.toot`) are not here. See `HORNS`.
+//! Horns and bicycle bells (`Traffic.onHonk` -> `Sound.toot`) are not here:
+//! they are consumed once per accepted fixed step (`foreground_audio::horns`).
 use anyhow::{Context, Result};
 use sop_app::sound::{EarRight, Gate};
 use sop_core::{
@@ -49,20 +50,25 @@ use std::sync::Arc;
 #[path = "../../sop-native/src/audio/passing.rs"]
 mod passing;
 use crate::foreground_audio::{wave, mixer::Queue as RawQueue};
-/// The native command slots under the name passing.rs imports. The shared
+/// The native command slots under the name passing.rs (and the browser
+/// horns' toot.rs and horn.rs, `foreground_audio::horns`) imports. The shared
 /// queue compiles its `push` only off wasm32 (the browser weather pushes
 /// through `push_with`), so this forwards `push` to `push_with` with the same
-/// words: the same slot, ordering and refusal as native.
-mod mixer {
-    pub(super) struct Queue(super::RawQueue);
+/// words: the same slot, ordering and refusal as native. `push_with` (toot's
+/// reserve-before-draw) passes straight through.
+pub(crate) mod mixer {
+    pub(crate) struct Queue(super::RawQueue);
     impl Queue {
-        pub(super) fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self(super::RawQueue::new())
         }
-        pub(super) fn push(&self, words: [u64; 12]) -> bool {
+        pub(crate) fn push(&self, words: [u64; 12]) -> bool {
             self.0.push_with(|| words)
         }
-        pub(super) fn pop(&self) -> Option<[u64; 12]> {
+        pub(crate) fn push_with(&self, prepare: impl FnOnce() -> [u64; 12]) -> bool {
+            self.0.push_with(prepare)
+        }
+        pub(crate) fn pop(&self) -> Option<[u64; 12]> {
             self.0.pop()
         }
     }
@@ -430,13 +436,8 @@ pub fn listener(game: &Game, camera: Option<Camera>, key: u64) -> Listener {
     }
 }
 
-/// Source `Traffic.onHonk` -> `Sound.toot` is still required in the browser.
-/// The shared Traffic already exposes what native consumes
-/// (`NativeTraffic::{events, honk_origins, cycle_honk_origins,
-/// step_sequence}`). Two things are missing. First, a consumer inside the
-/// accepted fixed step: a render frame can hold two steps, and each step's
-/// events are replaced by the next. Native `consume_vehicle_honks` runs there
-/// with the step stamp, once per accepted step. Second, the toot DSP
-/// (`audio/toot.rs` with `horn.rs` and `oneshot.rs`) on a `horns` block
-/// channel.
-pub const HORNS: &str = "required: per-accepted-step honk consumer (traffic lane) + toot DSP on the horns bus";
+/// Where Source `Traffic.onHonk` -> `Sound.toot` is consumed in the browser:
+/// once per accepted fixed step (a render frame can hold two steps, and each
+/// step's events are replaced by the next), by the shared native honk policy
+/// and the shared toot DSP on block channels 8 and 9 (`foreground_audio::horns`).
+pub const HORNS: &str = "foreground_audio::horns: per accepted step, toot DSP on the horns bus";
