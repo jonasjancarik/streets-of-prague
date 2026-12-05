@@ -1,5 +1,30 @@
 # Rust parallel implementation
 
+## Current runnable batch and follow-on owners, 5 December at 08:37 CET
+
+1. Integration corrects actual primary-vs-civilian ID protection and batches it
+   with the complete zebra/tactile return. Next observable behavior: genuine
+   saved-Foot passes its first CityLife and fixed steps, then ordinary interaction,
+   settings and shared surface views on one candidate. R69 build/affected CPU and
+   retained all-service Graph checks pass; failed runtime receipts stay failed.
+2. Vehicle owner continues authentic parking inputs, same-ticket placement and
+   parked runtime. Input checkpoint5b8305ca is queued with its end-to-end feature;
+   offers/prepared fields are not accepted cars. Graph execution is complete.
+3. World owner, codex/rust-lanes-parking-paint, continues complete lane dividers,
+   arrows and parking paint after integrated4981fa21. Vehicles own cars; World
+   owns paint. Share real parking/building/solid provenance without a second raster.
+4. Presentation owner, codex/rust-native-street-detail-20261205, owns full authentic
+   roadside grass/litter/hedge detail and settings/save/recovery. Ground spacing
+   and remaining material/global-look consumers stay queued.
+5. Private Claude admission/audio follow-ons are quota-stopped, partial work
+   preserved. Actual reset09:30CET today. Resume Opus high in the same trees;
+   ground owns Source/minimap/CPU/GPU/Queue, UI owns authentic foreground audio
+   and tyre surfaces. No current CLI process is claimed running.
+
+Keep larger compatible runnable batches, focused checks, actual-data preflight,
+unchanged evidence reuse and serialized GPU/device work. The configured future
+Codex limit8 still exposes4 actual session slots. All remaining scope persists.
+
 ## Current critical path and owners, 5 December08:04 CET
 
 1. **Presentation:** remove genuine duplicate lamp matrix storage within the

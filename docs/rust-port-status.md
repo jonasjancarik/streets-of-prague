@@ -1,5 +1,38 @@
 # Rust engine port: remaining-stage ledger
 
+## R69 accepted build; R70 playable startup correction, 5 December at 08:37 CET
+
+Frozen Native d9776996/source8807ad8a passes feature/default strict checks,
+Wasm compilation,111 renderer cases/6ignored, both actual court shaders,
+Core routing6, actual sports ground/collision and complete lamp matrix ordering.
+The current retained all-service Graph case also passes: successive worker
+133,381,655/134,217,728B,836,073B spare; current/candidate namespace, Traffic,
+configured Source crowd and paid Bridge122,267,286B. These are bounded CPU and
+build checks, not whole-city/device/performance completion.
+
+Actual unchanged saved-Foot1796455523396-10904 now reaches ready physics,
+ground and presentation with39traffic/eight cyclists. Lamp-family ownership is
+7,066,456/8,388,608B. Its first CityLife update still FAILS: shared-bike stocking
+compares the mounted count with a stale seven-rider guard. The separate Source
+civilian pool was incorrectly being reserved from primary vehicle IDs. The
+integrated correction authenticates actual CityIds pools, protects legacy shared
+primary obligations, and uses the same rule for Police/Fire/Medical. Stocking
+still checks real primary capacity; no IDs, content or solver cap is increased.
+
+Complete zebra/tactile4981fa21 is now integrated with its actual producer,
+materials, paid publication and ordinary observer. R70 batches its affected
+checks/build with the startup correction; prior unaffected evidence is reused.
+Full parking runtime, lane/arrow/parking paint and street-detail grass/litter/
+hedges continue in the three feature lanes. No missing capability is closed.
+
+Both private Opus5-5 follow-ons stopped on their actual five-hour quota after
+saving partial admission/audio work. Their reported reset is5December09:30CET
+(08:30UTC); preserve their uncommitted code and resume then. Codex usage was69%
+of the weekly window at the latest check, ordinary usage allowed. No fallback
+schedule or reset credit was used; the conditional handoff trigger is not met.
+Native TPV/wgpu, Physical-only Rapier, complete Stages4–10 and required secondary
+browser/B1/platform/performance/release scope remain unchanged.
+
 ## R68 complete candidate and next combined integration, 5 December08:04 CET
 
 Native release and affected lifecycle checks are complete for sourcee33c62a3,
