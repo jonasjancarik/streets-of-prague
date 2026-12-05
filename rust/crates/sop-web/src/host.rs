@@ -1216,13 +1216,13 @@ impl WebGame {
         let road = road.as_ref();
         let owned = source.physics.as_ref().and_then(|p| p.owner.as_ref()).map(|o| o.status());
         let (header, picture) = self.minimap.as_ref().map_or((0, 0), |m| m.cpu_loans());
-        // Foreground audio (audio owner): its synth's permanent same-cache
-        // loan and the tyre surface query's tile records, each as that owner
-        // reports its own loan (absent = not activated / not paid = 0).
+        // The audio synth loan includes weather and both query buffers. The
+        // density has its own permanent loan; count each actual owner once.
         let audio = self.audio.snapshot();
         Some(source.cpu_ledger(&[
             ("foreground_audio", n(&audio["synth"]["cpu_charge"])),
             ("tyre_query", n(&audio["tyre"]["cpu_charge"])),
+            ("ambience_density", n(&audio["ledger"]["density"])),
             ("road_assets", road.map_or(0, |r| n(&r["retained_cpu"]))),
             ("bus_family", road.map_or(0, |r| n(&r["bus"]["retained_cpu"]))),
             ("formed_family", road.map_or(0, |r| n(&r["formed"]["retained_cpu"]))),
