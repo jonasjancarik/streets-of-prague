@@ -82,8 +82,17 @@ impl<T: Copy, const N: usize> Ring<T, N> {
 
 /// The synth, the Source tyre and ambience query scratch and the one
 /// Source-cache loan that paid for all three (dropped after them).
+///
+/// The Synth struct itself (52,288 B on wasm32) is heap-owned. That box is
+/// the `size_of::<Synth>()` term of `Synth::retained_bytes_bound`, so the
+/// existing invoice pays for it before it is allocated. Inline, it would
+/// make `Option<Paid>`, and with it `Audio` and `WebGame`, 52 KB larger even
+/// while it is `None`. Every `WebGame` temporary in the async startup poll
+/// frames would then carry those bytes, and with them the R78 Bus startup
+/// overran the 1 MiB Wasm stack. Only the pointer, the two scratch headers
+/// and the loan stay inline.
 struct Paid {
-    synth: Synth,
+    synth: Box<Synth>,
     tyre_tiles: NearbyTiles,
     world_tiles: NearbyTiles,
     charge: TemporaryCpu,
@@ -256,8 +265,11 @@ impl Audio {
                 cache.owns_temporary_cpu(&charge),
                 "foreground audio loan owner"
             );
+            // Same construction and random-draw order; only the finished
+            // struct moves into its prepaid box. Activation runs from the
+            // page frame path at the stack base, never inside a startup poll.
             let mut paid = Paid {
-                synth: Synth::new(seed, || random.draw())?,
+                synth: Box::new(Synth::new(seed, || random.draw())?),
                 tyre_tiles: NearbyTiles::new(TYRE_TILES)?,
                 world_tiles: NearbyTiles::new(world::TILES)?,
                 charge,
