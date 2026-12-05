@@ -44,6 +44,7 @@ struct Prepared {
     roads: native_minimap::State,
     nearby: NearbyTiles,
     _memory: GraphMemory,
+    search: crate::native_map_search::State,
 }
 impl Prepared {
     fn new(index: &Arc<MapIndex>, nav: &Navigation) -> Result<Self> {
@@ -84,6 +85,7 @@ impl Prepared {
             roads: native_minimap::State::new()?,
             nearby: NearbyTiles::new(4096)?,
             _memory: memory,
+            search: Default::default(),
         };
         ensure!(
             p.retained_bytes() + 4096 <= BYTES,
@@ -114,6 +116,7 @@ pub struct State {
     half_height: f64,
     selected: Option<Goal>,
     pending_point: Option<[f64; 2]>,
+    pending_name: Option<Box<str>>,
     frame: Option<Frame>,
     revision: Option<u64>,
     dirty: bool,
@@ -165,6 +168,7 @@ impl State {
         self.half_height = 560.;
         self.selected = current.cloned();
         self.pending_point = None;
+        self.pending_name = None;
         self.was_paused = paused;
         self.active = true;
         self.frame = None;
@@ -212,6 +216,9 @@ impl State {
                 self.centre[k].clamp(-index.origin[k], index.size[k] - index.origin[k]);
         }
         if out.closed {
+            if let Some(p) = &mut self.prepared {
+                p.search.close();
+            }
             self.active = false;
             self.frame = None;
         } else {
@@ -272,6 +279,7 @@ impl State {
             return Ok(false);
         }
         self.pending_point = Some(point);
+        self.pending_name = None;
         self.selected = None;
         let selected = self.resolve_pick(nav, coverage, lang)?;
         self.dirty = true;
@@ -316,7 +324,9 @@ impl State {
             self.note = Some("loading");
             return Ok(false);
         }
-        let label = if len == 0 {
+        let label = if let Some(label) = self.pending_name.as_deref() {
+            label
+        } else if len == 0 {
             if lang == Lang::Cs {
                 "Místo v Praze"
             } else {
@@ -327,6 +337,7 @@ impl State {
         };
         self.selected = Some(Goal::new(point, label.to_owned())?);
         self.pending_point = None;
+        self.pending_name = None;
         self.note = None;
         Ok(true)
     }
@@ -410,7 +421,52 @@ impl State {
         })
     }
 
-    pub fn rows(&mut self, lang: Lang, walking: bool) -> &[String; 8] {
+    pub fn search(&self) -> Option<&crate::native_map_search::State> {
+        self.prepared.as_ref().map(|p| &p.search)
+    }
+    pub fn search_mut(&mut self) -> Option<&mut crate::native_map_search::State> {
+        self.prepared.as_mut().map(|p| &mut p.search)
+    }
+    pub fn search_active(&self) -> bool {
+        self.search().is_some_and(|s| s.active())
+    }
+    pub fn search_pick(
+        &mut self,
+        hit: crate::native_map_search::Hit,
+        coverage: &Coverage,
+        nav: &Navigation,
+        lang: Lang,
+    ) -> Result<bool> {
+        ensure!(self.active, "map is closed");
+        let point = if hit.geographic {
+            self.prepared
+                .as_ref()
+                .context("map projection absent")?
+                .projection
+                .to_local(hit.point[0], hit.point[1])?
+        } else {
+            hit.point
+        };
+        let accepted = self.pick(point, coverage, nav, lang)?;
+        if self.note == Some("outside") {
+            return Ok(false);
+        }
+        self.centre = point;
+        self.pending_name = Some(hit.label);
+        if let Some(goal) = &self.selected {
+            self.selected = Some(Goal::new(
+                goal.point(),
+                self.pending_name.as_deref().unwrap().to_owned(),
+            )?);
+        }
+        self.prepared.as_mut().unwrap().search.close();
+        self.dirty = true;
+        Ok(accepted)
+    }
+    pub fn rows(&mut self, lang: Lang, walking: bool) -> &[String] {
+        if self.search_active() {
+            return self.prepared.as_mut().unwrap().search.rows(lang);
+        }
         let cs = lang == Lang::Cs;
         for r in &mut self.rows {
             r.clear();
@@ -482,14 +538,14 @@ impl State {
         write(
             &mut self.rows[5],
             if cs {
-                "ŠIPKY POSUN  +/- NEBO KOLEČKO PŘIBLÍŽENÍ"
+                "ŠIPKY POSUN  +/- PŘIBLÍŽIT    F HLEDAT MÍSTO"
             } else {
-                "ARROWS PAN  +/- OR WHEEL ZOOM"
+                "ARROWS PAN  +/- ZOOM    F FIND A PLACE"
             },
         );
         &self.rows
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_local_street_map","active":self.active,"frame":self.frame,"selected":self.selected,"pending_point":self.pending_point,"note":self.note,"revision":self.revision,"roads":self.prepared.as_ref().map(|p|p.roads.status()),"reserved_bytes":if self.prepared.is_some(){BYTES}else{0},"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes),"source_poster_map":false})
+        serde_json::json!({"profile":"native_known_local_street_map","active":self.active,"frame":self.frame,"selected":self.selected,"pending_point":self.pending_point,"note":self.note,"revision":self.revision,"roads":self.prepared.as_ref().map(|p|p.roads.status()),"reserved_bytes":if self.prepared.is_some(){BYTES}else{0},"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes),"source_poster_map":false,"search":self.search().map(|s|s.status())})
     }
 }

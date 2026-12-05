@@ -14,7 +14,7 @@ import {confirmsPort} from './rust-portable-smoke.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {projection,checkSeed} from './rust-courier-smoke.mjs';
 import {routeSummary} from './rust-courier-route.mjs';
-import {observeSatnav,selfTest} from './rust-satnav-check.mjs';
+import {observeSatnav,observeMapSearch,selfTest} from './rust-satnav-check.mjs';
 const heldBody=car=>{const {door,...body}=car;return body;};
 const root=resolve(import.meta.dirname,'..'),hash=b=>createHash('sha256').update(b).digest('hex');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -22,7 +22,8 @@ const savePath=(profile,slot)=>join(profile,`kv-${Buffer.from(`save:${slot}`).to
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,value){const raw=JSON.stringify(value,null,2);assert(Buffer.byteLength(raw)<=16*1024*1024,'evidence bound');writeFileSync(p,raw);}
 export async function main(argv){
-  assert(argv.every(a=>/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported satnav option; this is silent fixed1/60 correctness');
+  const mapSearch=argv.includes('--map-search');
+  assert(argv.every(a=>a==='--map-search'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported satnav option; this is silent fixed1/60 correctness');
   const option=k=>argv.find(a=>a.startsWith(`--${k}=`))?.slice(k.length+3);
   assert(option('near-traffic-cache'),'--near-traffic-cache=FILE required');
   const data=resolve(root,option('data')??'public/data/praha_now'),indexRaw=read(join(data,'index.json'),4*1024*1024),index=JSON.parse(indexRaw);
@@ -30,8 +31,8 @@ export async function main(argv){
   const seedRaw=read(savePath(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),initial=checkSeed(seed,index),seedHash=hash(seedRaw),validator=await sourceValidator();assert(validator.upgrade(seed));
   assert.equal(seedHash,'8669bda791f2321684fd23f93b99e3a5c8713a56fb8e50d11e6ed8c81cd469bd','this ordinary demo uses the unchanged genuine Praha foot seed');
   const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024)),near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024));
-  const inputs=Object.fromEntries(['index.json','lines.json','signals.json','tiles/52_61.json'].map(n=>{const b=read(join(data,n),4*1024*1024);return[n,{bytes:b.length,sha256:hash(b)}];}));
-  const sourceHashes=Object.fromEntries(['src/satnav.ts','src/startmap.ts','src/postermap.ts','src/prague.json','src/assist.ts','src/steerGuide.ts','src/physicalHandling.ts','src/main.ts','scripts/rust-satnav-smoke.mjs','scripts/rust-satnav-check.mjs','scripts/rust-metro-check.mjs','scripts/rust-fixed-steps.mjs','scripts/rust-control.mjs','scripts/game-lock.mjs'].map(p=>[p,hash(read(join(root,p),1024*1024))]));
+  const inputs=Object.fromEntries(['index.json','lines.json','signals.json','tiles/52_61.json',...(mapSearch?['names.json']:[])].map(n=>{const b=read(join(data,n),4*1024*1024);return[n,{bytes:b.length,sha256:hash(b)}];}));
+  const sourceHashes=Object.fromEntries([...(mapSearch?['src/dev.ts','rust/crates/sop-native/src/native_map_search.rs','rust/crates/sop-native/src/native_map_search/data.rs','rust/crates/sop-native/src/native_map_search_main.rs','rust/crates/sop-native/src/native_map_search_clipboard.rs']:[]),'src/satnav.ts','src/startmap.ts','src/postermap.ts','src/prague.json','src/assist.ts','src/steerGuide.ts','src/physicalHandling.ts','src/main.ts','scripts/rust-satnav-smoke.mjs','scripts/rust-satnav-check.mjs','scripts/rust-metro-check.mjs','scripts/rust-fixed-steps.mjs','scripts/rust-control.mjs','scripts/game-lock.mjs'].map(p=>[p,hash(read(join(root,p),1024*1024))]));
   const out=join(root,'docs/evidence/rust-satnav-smoke',`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(savePath(profile,seedSlot),seedRaw,{flag:'wx'});
   const runs=[],trace=[],captures=[],directions=[],walks=[];let child,last,error,deadline,interrupted=false,passed=false,evidence,saved;
   const signals=['SIGINT','SIGTERM','SIGHUP'],prior=new Map(signals.map(s=>[s,process.listeners(s)]));const lease=await checkIn('bench','Exclusive native ordinary Source satnav correctness');
@@ -75,7 +76,7 @@ export async function main(argv){
     await call({op:'saved_games',action:'activate'});s=await call({op:'status'});assert(s.saved_games.state.confirming&&!s.restoring);await call({op:'saved_games',action:'activate'});s=await fresh(await ready('satnav-menu-reloaded'),true);assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(savePath(profile,'auto'),1024*1024)),saved.sha256);return s;
   }
   try{await lease.take();deadline=Date.now()+600000;let s=await start(seedSlot,'genuine-cold-foot');assert.equal(s.progress.clock,seed.clock);assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003);
-    evidence=await observeSatnav({call,step,mark,shot,recover,mapSave,recordRoute:r=>record(directions,'drive',r),recordWalkRoute:r=>record(walks,'walk',r)},{data,index});
+    evidence=await (mapSearch?observeMapSearch:observeSatnav)({call,step,mark,shot,recover,mapSave,recordRoute:r=>record(directions,'drive',r),recordWalkRoute:r=>record(walks,'walk',r)},{data,index});
     saved=await save();await menuLoad();await shot('satnav-source-menu-third','third');await retire();s=await fresh(await start(saved.slot,'satnav-fresh-source-resume'));await shot('satnav-fresh-eye','eye');await shot('satnav-fresh-top','overhead');await retire();passed=true;
   }catch(e){error=e;}finally{try{
     for(const a of runs)clearTimeout(a.timer);if(child&&!child.exited){if(child.confirmed)try{await send({op:'shutdown'},child.port);}catch{}await Promise.race([child.done,sleep(3000)]);if(!child.exited){child.process.kill();await Promise.race([child.done,sleep(3000)]);}}
@@ -83,7 +84,7 @@ export async function main(argv){
     try{assert.equal(hash(read(savePath(seedProfile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(savePath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
       if(saved)assert.equal(hash(read(savePath(profile,saved.slot),1024*1024)),saved.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),1024*1024)),h);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),4*1024*1024)),b.sha256);
     }catch(e){error??=e;passed=false;}passed=passed&&!error&&!interrupted&&runs.length===2&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
-    json(join(out,'result.json'),{passed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,source_hashes:sourceHashes,save_source_sha256:validator.sha256,initial_local:initial,near_cache:near,near_sha256:nearHash,satnav:evidence,saved,directions,walk_directions:walks,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.process.pid,args:a.args,cleanup:a.cleanup??null,timeout:!!a.timeout})),error:error?.stack??null});
+    json(join(out,'result.json'),{passed,completed:!!evidence?.completed,map_search:mapSearch,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,source_hashes:sourceHashes,save_source_sha256:validator.sha256,initial_local:initial,near_cache:near,near_sha256:nearHash,satnav:evidence,saved,directions,walk_directions:walks,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.process.pid,args:a.args,cleanup:a.cleanup??null,timeout:!!a.timeout})),error:error?.stack??null});
   }finally{for(const s of signals)process.removeListener(s,interrupt);lease.out();}}
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed ordinary Source Satnav: ${out}`);
 }

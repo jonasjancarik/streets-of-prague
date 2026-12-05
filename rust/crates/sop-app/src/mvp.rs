@@ -256,6 +256,10 @@ pub enum SaveTransferAction {
 #[derive(Clone,Copy,Debug,serde::Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum MapAction {Open,Close,Confirm,Stop,Left,Right,Up,Down,ZoomIn,ZoomOut}
+/// Native adaptation of Source place lookup; selection stays with the map.
+#[derive(Debug,Deserialize)]
+#[serde(tag="action",rename_all="snake_case")]
+pub enum MapSearchInput { Open, Close, Text{value:String}, Backspace, Clear, Submit, Next, Previous, Choose{index:usize} }
 /// Installed native Photo bar/pointer actions. No actor/camera assignment API.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -271,6 +275,7 @@ pub enum Command {
     Status,
     Map{action:MapAction},
     MapPointer{x:f64,y:f64},
+    MapSearch{#[serde(flatten)] input:MapSearchInput},
     /// Ordinary physical-pixel UI input; no game/UI state or action injection.
     Pointer { #[serde(flatten)] input: PointerInput },
     /// Same active Metro menu W/S/A/D/E/Escape/number key path; never remote travel.

@@ -53,6 +53,7 @@ Actual signup/confirmation is not claimed from these offline or launch checks.
 Native feedback must carry the Native scene/screenshot, rather than mistakenly
 attach a separately running browser game. That adapter remains required.
 Update notices need the genuine packaged game/build identity and existing
-version.json contract; Cargo's workspace0.1.0 is not that identity. Full
-geocoding/maps service parity remains a separate consumer audit. Existing
+version.json contract; Cargo's workspace0.1.0 is not that identity. The full
+Source poster-map renderer remains a separate consumer audit. Native place
+lookup is described in [Native map search](rust-native-map-search.md). Existing
 weather/radio, credits/source availability and all gameplay scopes are retained.

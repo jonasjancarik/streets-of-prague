@@ -19,6 +19,9 @@ impl App {
                 .is_some_and(|g| g.renderer.source_scene().is_some())
     }
     pub(super) fn map_action(&mut self, action: Action) -> Result<()> {
+        if self.navigation_map.search_active() {
+            ensure!(matches!(action, Action::Close), "close place search first");
+        }
         // The start screen's place pick shares this map, never the satnav goal.
         if self.start_map_up() {
             return self.start_map_action(action);
@@ -69,6 +72,9 @@ impl App {
                 self.satnav.clear();
             }
             if out.closed {
+                if let Some(window) = &self.window {
+                    window.set_ime_allowed(false);
+                }
                 self.game.paused = paused;
                 self.clear_play_input();
                 self.physics.discard_wall_debt();
@@ -82,6 +88,10 @@ impl App {
     }
     pub(super) fn map_pointer(&mut self, x: f64, y: f64) -> Result<bool> {
         ensure!(self.navigation_map.active(), "Map is closed");
+        ensure!(
+            !self.navigation_map.search_active(),
+            "close place search first"
+        );
         let stream = self
             .streaming
             .as_ref()
@@ -99,6 +109,20 @@ impl App {
         Ok(accepted)
     }
     pub(super) fn map_key(&mut self, key: KeyCode, state: ElementState, repeat: bool) -> bool {
+        if self.navigation_map.search_active() {
+            return self.map_search_key(key, state, repeat);
+        }
+        if self.navigation_map.active()
+            && !self.start_map_up()
+            && key == KeyCode::KeyF
+            && state == ElementState::Pressed
+            && !repeat
+        {
+            if let Err(error) = self.map_search_action(sop_app::mvp::MapSearchInput::Open) {
+                tracing::debug!(%error,"map search unavailable");
+            }
+            return true;
+        }
         if !self.navigation_map.active() {
             if key != KeyCode::KeyN || state != ElementState::Pressed || repeat {
                 return false;

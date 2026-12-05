@@ -1536,8 +1536,8 @@ impl WebGame {
         if let Some(owner)=owner.as_deref_mut(){
             let assets=self.van.as_ref().context("same saved Van Source assets absent")?;
             if let Some(state)=self.detailed.as_mut(){state.publish_with_original(&self.mvp,owner.player.original_storage(&self.game).0,&self.game,&mut gpu.renderer)?;}
-            let conditions=self.session.progress.weather.conditions();
-            let car_weather=sop_render::formed_sedan::Weather::new(conditions.wet as f32,conditions.cover as f32)?;
+            let car_conditions=self.session.progress.weather.conditions();
+            let car_weather=sop_render::formed_sedan::Weather::new(car_conditions.wet as f32,car_conditions.cover as f32)?;
             if let Some(city)=city.as_deref_mut(){
                 if !city.picture(owner,&self.mvp,self.traffic_assets.as_ref().context("actual traffic assets")?,&mut self.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,self.session.progress.clock.night(),car_weather,&mut gpu.renderer,self.umbrellas.as_ref().map(|current|crate::umbrellas::Input{current,cover:weather.as_deref().expect("material Source weather checked"),rain:input.weather.rain,pending:umbrella_pending}))?{return Ok(());}
             }else{owner.publish(assets,&self.game,camera,gpu.config.width as f32/gpu.config.height as f32,&mut gpu.renderer,car_weather)?;}

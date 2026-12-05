@@ -19,6 +19,7 @@ pub(super) enum Panel {
     Saves,
     Transfer,
     Help,
+    MapSearch,
     Weather,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +120,9 @@ impl App {
         if self.menu_loading || self.pending_restore.is_some() || self.cold_startup.is_some() {
             return Panel::Busy;
         }
+        if self.navigation_map.search_active() {
+            return Panel::MapSearch;
+        }
         if self.controls_help.is_open() {
             Panel::Help
         }
@@ -151,6 +155,7 @@ impl App {
                 .and_then(|i| self.start.screen.pointer_identity(i))
                 .unwrap_or(u64::MAX),
             Panel::Settings => self.settings_panel.page() as u64,
+            Panel::MapSearch => self.navigation_map.search().map_or(0, |s| s.revision()),
             _ => 0,
         }
     }
@@ -229,6 +234,12 @@ impl App {
             ),
             Panel::Transfer => (None, self.transfer.pointer_footer(row)),
             Panel::Help => (None, self.controls_help.pointer_footer(row)),
+            Panel::MapSearch => (
+                self.navigation_map
+                    .search()
+                    .and_then(|s| s.pointer_item(row)),
+                None,
+            ),
             Panel::Weather => {
                 let w = self.weather.borrow();
                 return w
@@ -290,6 +301,10 @@ impl App {
             Panel::Saves => self.saved_games.pointer_focus(item),
             Panel::Start => self.start.screen.pointer_focus(item),
             Panel::Weather => self.weather.borrow_mut().pointer_focus(item),
+            Panel::MapSearch => self
+                .navigation_map
+                .search_mut()
+                .is_some_and(|s| s.focus(item)),
             _ => false,
         }
     }
@@ -375,7 +390,12 @@ impl App {
                     && self.pointer.panel == panel
                     && !matches!(
                         panel,
-                        Panel::None | Panel::Busy | Panel::Help | Panel::Transfer | Panel::StartMap
+                        Panel::None
+                            | Panel::Busy
+                            | Panel::Help
+                            | Panel::Transfer
+                            | Panel::StartMap
+                            | Panel::MapSearch
                     )
                 {
                     self.pointer_key(
@@ -542,8 +562,8 @@ mod tests {
             shortcut("Enter importovat - Esc zrušit", 22),
             Some(KeyCode::Escape)
         );
-        assert_eq!(shortcut("VLEVO VPRAVO ZMĚNA",8),Some(KeyCode::ArrowRight));
-        assert_eq!(shortcut("NAHORU DOLŮ VÝBĚR",2),Some(KeyCode::ArrowUp));
+        assert_eq!(shortcut("VLEVO VPRAVO ZMĚNA", 8), Some(KeyCode::ArrowRight));
+        assert_eq!(shortcut("NAHORU DOLŮ VÝBĚR", 2), Some(KeyCode::ArrowUp));
         assert_eq!(shortcut("NOT A FOOTER", 0), None);
     }
 }

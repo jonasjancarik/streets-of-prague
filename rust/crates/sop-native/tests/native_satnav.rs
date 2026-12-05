@@ -7,6 +7,8 @@ mod native_mission_route;
 mod native_mission_walk;
 #[path = "../src/native_navigation_line.rs"]
 mod native_navigation_line;
+#[path = "../src/native_map_search.rs"]
+mod native_map_search;
 #[path = "../src/native_navigation_map.rs"]
 mod native_navigation_map;
 #[path = "../src/native_satnav.rs"]
