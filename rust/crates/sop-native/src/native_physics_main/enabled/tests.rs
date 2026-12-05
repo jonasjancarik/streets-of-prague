@@ -107,8 +107,10 @@ fn actual_coarse_vit_home_bootstraps_required_capture_without_solving() {
     cache.reconcile([Demand{tile:home,priority:0,required:true}]).unwrap();let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok((tile,bytes))));assert!(cache.coarse_ready(ticket,0));
     let scope=MapScope::prepare_for_mode(index.clone(),Arc::new(Coverage::new(&index)),Some(sources),catalogue,&cache,true).unwrap();
     let before=cache.counts().cpu_bytes;let mut state=State::new_mode(true,true).unwrap();
+    state.hold_lamp_posts(true);state.hold_sign_posts(true);
     state.configure_without_original(1,scope,Arc::new(PreparedBins::prepare().unwrap()),[-4705.72,3449.42],&cache).unwrap();
     assert!(state.scene.is_some());assert_eq!(state.home,Some(home));assert!(state.capture_required(home));assert_eq!(state.epoch(),1);
+    assert!(state.lamp_wait&&state.sign_wait,"configuration must preserve requested physical post barriers until publication");
     assert!(!state.sources_ready(&cache));state.synchronize(&cache).unwrap();assert!(!state.ready());assert_eq!(state.realtime_steps(DT,true).unwrap(),0);
     assert!(state.plan(&cache,0).unwrap().is_none(),"coarse World cannot be cooked as invented IR");
     assert_eq!(state.scene.as_ref().unwrap().steps(),0);assert_eq!(cache.counts().cpu_bytes,before,"Scene borrows the same prepaid mode credit");
@@ -1256,4 +1258,15 @@ fn empty_host_state_keeps_cold_scene_off_the_one_mib_event_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn actual_post_transactions_wait_for_scene_initialization_without_waiving_epoch_authentication(){
+    let mut cold=State::new_mode(true,true).unwrap();
+    assert!(!cold.post_sources_initialized(1).unwrap());
+    assert!(cold.plan_lamp_post_sources(1).is_err(),"the actual planner still refuses the uninitialized epoch");
+    let (mut current,_,_,_)=setup();
+    assert!(current.post_sources_initialized(current.epoch()).unwrap());
+    assert!(current.post_sources_initialized(current.epoch()+1).is_err(),"an existing foreign Scene must never become preparing");
+    current.reset();assert!(!current.post_sources_initialized(2).unwrap());
 }
