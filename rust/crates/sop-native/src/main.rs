@@ -6173,6 +6173,10 @@ impl App {
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
         record["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
+        record["sheds"]=self.streaming.as_ref().map(Streaming::shed_status).into();
+        record["sports_ground"]=self.streaming.as_ref().map(Streaming::sports_status).into();
+        record["utility_covers"]=self.streaming.as_ref().map(Streaming::utility_status).into();
+        record["traffic_signs"]=self.streaming.as_ref().map(|s|s.road_signs_status(Some(r))).into();
         record["landmarks"]=self.streaming.as_ref().map(|s|s.landmark_status()).into();
         record["sun_shadows"]=serde_json::json!({"gpu":r.sun_shadow_status(u64::from(self.scene_epoch)),"coverage":self.streaming.as_ref().map(|s|s.sun_shadow_status(self.scene_epoch))});
         record["landmark_pages"]=serde_json::to_value(r.landmark_pages_status()).expect("serializable landmark page status");
