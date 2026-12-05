@@ -947,7 +947,7 @@ impl WebGame {
         // latch for the next contacts (roofs stay Missing until the shared
         // roof provider exists, as native), then exactly ONE Sound.update with
         // the actual occupied car, render dt and the latest step's throttle.
-        let shelter_sample=self.eye.shelter_sample(&self.game).then(||{let w=&self.game.walker;sop_world::sound_surface::PassageSample{x:w.x,y:w.y,mesh_y:self.game.walker_support.view(&ground).height(w.x,w.y)+w.visual_offset(),joined:sop_core::play::Ground::revision(&ground,w.x,w.y)}});
+        let shelter_sample=self.eye.shelter_sample(&self.game).then(||{let w=&self.game.walker;sop_world::sound_surface::PassageSample{x:w.x,y:w.y,mesh_y:sop_core::play::Ground::height(&self.game.walker_support.view(&ground),w.x,w.y)+w.visual_offset(),joined:sop_core::play::Ground::revision(&ground,w.x,w.y)}});
         self.audio.refresh_shelter(shelter_sample,|x,y|crate::audio::passage(&ground,x,y),|_,_|Err(sop_world::sound_surface::Error::Missing(sop_world::sound_surface::Missing::RoofCoverage)));
         let car_key=owner.as_ref().and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
         // Source surfaceT/surfaceUnder at the occupied car from the resident

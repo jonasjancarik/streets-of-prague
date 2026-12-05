@@ -1,5 +1,40 @@
 # Rust engine port: remaining-stage ledger
 
+## Combined native/browser integration, 5 December at 10:17 CET
+
+Actual genuine saved-Foot startup1796457784081-27432 passes ready world/physics
+and108 ticks with2400 Source constructors,305 people and eight cyclists. R71
+source6f0bffb9/frozendf61252c passes its affected Native/default/Wasm, paint,
+street-detail, preferences and held-population checks. The ordinary Police case
+1796460614095-31528 now passes both cold views; paused GPU recovery exposes
+`spray exact final camera`. Integrateda1fef90e reprojects the retained world-space
+spray without advancing time, drops, actors or simulation. Actual replay is pending.
+
+The next combined candidate integrates authentic garden sheds/solid footprint,
+surveyed granite-tread and static rail/deck-kerb sheen, shared browser foreground
+and tyre audio9b476ef1, and streamed browser/minimap/Queue admission30efee36.
+R72 preflight found one omitted GraniteTread non-tunnel fallback match arm;
+7e3b06d5 corrects it. The failed compile is retained and R72b repeats only the
+affected coherent checks before one release build. New browser output requires
+a newly linked matching Wasm package; the older package is not current evidence.
+
+Actual street-detail1796460914449-7808 reaches44158 grass cards in70 cells,
+with healthy readiness and no resource refusals. Its litter assertion fails:
+the endpoint's raw offers are conifers, not deciduous trees. The existing route
+now visits a genuine deciduous tree by the authored southern service footway;
+the focused actual-data probe and corrected observer are integrated, execution
+pending. No production vegetation/season/RNG behavior was changed to satisfy it.
+
+Vehicle ownership continues complete authentic parked cars; World continues
+standing signs/real plate atlases; presentation continues fixed-physics render
+spacing with funded replacement and settings. Private Claude Opus high world/
+weather audio process7776 started09:48CET after explicit task-specific sharing
+approval. Foreground audio and admission workers returned and are integrated.
+Configured future agent limit8 still exposes4 actual Codex slots in this session.
+Full Stages4–10, all visual families, secondary browser/B1, platform, performance
+and release acceptance remain open. Preserve failed receipts and reuse unchanged
+strong save/data/rule/collision/ownership evidence; batch practical acceptance.
+
 ## R69 accepted build; R70 playable startup correction, 5 December at 08:37 CET
 
 Frozen Native d9776996/source8807ad8a passes feature/default strict checks,
