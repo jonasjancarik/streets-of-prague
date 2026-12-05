@@ -15,6 +15,33 @@ pub fn take<T>(
     *generation = next;
     Ok(Some((old, gpu)))
 }
+/// Loans belong to the SAME candidate/live Gpu as its renderer. The field is
+/// declared after Renderer so resources retire before their budget is refunded.
+/// Upload credits last through the existing bounded avatar preparation poll.
+pub struct CityPeopleCredit {
+    cpu: sop_world::streaming::TemporaryCpu,
+    gpu: sop_world::streaming::TemporaryGpu,
+    upload_cpu: Option<sop_world::streaming::TemporaryCpu>,
+    upload_gpu: Option<sop_world::streaming::TemporaryGpu>,
+}
+impl CityPeopleCredit {
+    pub fn reserve<T>(cache: &sop_world::streaming::Cache<T>, cpu: usize, gpu: usize, pose: usize) -> anyhow::Result<Self> {
+        use anyhow::Context;
+        let cpu = cache.reserve_temporary_cpu(cpu + std::mem::size_of::<Self>()).context("Source M013 coordinator/pose CPU credit")?;
+        let gpu = cache.reserve_temporary_gpu(gpu).context("Source M013 retained GPU credit")?;
+        let upload_cpu = cache.reserve_temporary_cpu(pose + std::mem::size_of::<sop_render::avatar::ReadyAvatar>()).context("Source M013 temporary pose CPU credit")?;
+        let upload_gpu = cache.reserve_temporary_gpu(gpu.bytes() + std::mem::size_of::<sop_world::models::avatar::AvatarUniform>()).context("Source M013 upload/single-pose GPU credit")?;
+        Ok(Self { cpu, gpu, upload_cpu: Some(upload_cpu), upload_gpu: Some(upload_gpu) })
+    }
+    pub fn prepared(&mut self, cpu: usize, gpu: usize) -> anyhow::Result<()> {
+        anyhow::ensure!(cpu <= self.cpu.bytes() && gpu <= self.gpu.bytes(), "actual Source M013 retained invoice");
+        // prepare_role_avatars has submitted and waited for these actual writes.
+        self.upload_gpu = None;
+        self.upload_cpu = None;
+        Ok(())
+    }
+    pub fn bytes(&self) -> (usize, usize) { (self.cpu.bytes(), self.gpu.bytes()) }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +82,32 @@ mod tests {
         assert_eq!(drops.load(Ordering::SeqCst), 1);
         assert!(take(&mut live, &mut generation).unwrap().is_none());
         assert_eq!(generation, 9);
+    }
+    #[test]
+    fn same_cache_picture_candidate_refunds_failure_and_retains_live_owner() {
+        let cpu = 1024 + std::mem::size_of::<CityPeopleCredit>();
+        let temporary = 128 + std::mem::size_of::<sop_render::avatar::ReadyAvatar>();
+        let gpu = 1024;
+        let upload = gpu + std::mem::size_of::<sop_world::models::avatar::AvatarUniform>();
+        let cache = sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget {
+            tiles: 1, jobs: 1, cpu_bytes: 3 * (cpu + temporary), gpu_bytes: 2 * gpu + upload - 1,
+        }).unwrap();
+        let mut current = CityPeopleCredit::reserve(&cache, 1024, gpu, 128).unwrap();
+        current.prepared(1024, gpu).unwrap();
+        assert_eq!(cache.counts().external_gpu_bytes, gpu);
+        let before = cache.counts().cpu_bytes;
+        // Fails at upload admission, after retained CPU/GPU reservations.
+        assert!(CityPeopleCredit::reserve(&cache, 1024, gpu, 128).is_err());
+        assert_eq!(cache.counts().external_gpu_bytes, gpu);
+        assert_eq!(cache.counts().cpu_bytes, before);
+        let mut live = Some(current);
+        let mut generation = 9;
+        let (_, retired) = take(&mut live, &mut generation).unwrap().unwrap();
+        assert_eq!(cache.counts().external_gpu_bytes, gpu);
+        assert!(live.is_none());
+        drop(retired);
+        assert_eq!(cache.counts().external_gpu_bytes, 0);
+        assert_eq!(cache.counts().cpu_bytes, 0);
     }
     #[test]
     fn exhausted_generation_refuses_before_retiring_the_actual_owner() {
