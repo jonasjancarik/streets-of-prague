@@ -25,7 +25,7 @@ const audio=new BrowserAudio(document.querySelector('#sound'),{data:sourceWorld?
 for(const type of ['keydown','pointerdown'])addEventListener(type,e=>{if(!e.repeat)void audio.activate(e);},{capture:true});
 const haptics=new BrowserHaptics(document.querySelector('#haptics'),{getXRInputSources:()=>xr.session?.inputSources||[]});
 document.querySelector('#haptics').addEventListener('click',()=>haptics.setEnabled(!haptics.on));
-const touch=new BrowserTouch(document.querySelector('#touch'),{force:query.has('touch'),allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!xr.active,activate:e=>void audio.activate(e),interact:()=>game.interact(),jump:()=>game.jump(),horn:on=>{if(hornAllowed())game.horn(on);},view:()=>{viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);},pause:()=>{if(game&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing)pause(!paused);}});
+const touch=new BrowserTouch(document.querySelector('#touch'),{force:query.has('touch'),allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!xr.active,activate:e=>void audio.activate(e),interact:()=>game.interact(),jump:()=>game.jump(),horn:on=>horn(on),view:()=>{viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);},pause:()=>{if(game&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing)pause(!paused);}});
 const xr=new BrowserXR(document.querySelector('#vr'),{game:()=>game,controls,pollPad,notify,
  hold:()=>{if(settingsShown){game.settings_close();renderSettings(game.settings_state());}xrPreparing=true;cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();},
  prepared:()=>{xrPreparing=false;audioGate();},
@@ -277,6 +277,7 @@ function pollPad(dt){
   raw={id:i,axes,triggers,buttons:p.buttons.slice(0,16).reduce((bits,b,j)=>bits|(b.pressed?1<<j:0),0)};break;
  }
  const state=JSON.parse(game.gamepad(JSON.stringify(raw),xr.active?xr.session?.visibilityState==='visible':document.hasFocus()&&!document.hidden,dt));
+ if(state.horn_tick)haptics.emit('tick');
  for(const change of state.changes){if(!change.down)continue;
   if(change.key==='KeyE'&&!paused)game.interact();
   if(change.key==='Space'&&!paused)game.jump();
@@ -310,11 +311,12 @@ async function recover(){
 }
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
 function frame(time){if(stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
-addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')game.horn(true);if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
+addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')horn(true);if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 // Source honk: Q sounds your horn (a bicycle's bell) for as long as it is held.
 // A release skipped during a hold is covered by game.pause/gamepad_suspend.
 function hornAllowed(){return !!game&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped;}
-addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='KeyQ'&&hornAllowed())game.horn(false);});
+function horn(on){if(hornAllowed()&&game.horn(on))haptics.emit('tick');}
+addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='KeyQ')horn(false);});
 addEventListener('blur',()=>{if(game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
 addEventListener('resize',()=>{try{resize();}catch(error){fail(error);}});

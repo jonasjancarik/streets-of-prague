@@ -60,6 +60,7 @@ pub struct WebGame {
     /// Sound.update reads the driving input once per render update).
     audio_throttle: f64,
     haptic_impact: f64,
+    horn_gameplay: sop_app::road_horn::State,
     pad: sop_app::gamepad::State,
     jump_pending: bool,
     touch: sop_app::touch::Raw,
@@ -228,11 +229,12 @@ impl WebGame {
         self.accumulator = 0.;
         self.audio.clear();
         self.haptic_impact = 0.;
+        self.horn_gameplay.release();
         if paused {self.pad.focus_lost();} else {self.pad.suspend();}
         self.jump_pending = false;
         self.touch = Default::default();
         // Native pause/focus transitions release the held horn.
-        self.audio.horn(false, &self.game);
+        self.horn(false);
     }
 
     /// Browser device sampling is an adapter; the native host uses this same
@@ -259,15 +261,16 @@ impl WebGame {
             self.overhead_zoom.pad(frame.zoom).map_err(js_error)?;
         }
         // Source gamepad.ts dispatches button 3 (Y) as KeyQ down/up: the
-        // same honk edges as the keyboard (audio only).
+        // same ordinary action as the keyboard, including gameplay and tick.
+        let mut horn_tick=false;
         for c in frame.changes().filter(|c| c.key == sop_app::gamepad::KeyCode::KeyQ) {
-            self.audio.horn(c.down, &self.game);
+            horn_tick |= self.horn(c.down);
         }
         let changes: Vec<_> = frame
             .changes()
             .map(|c| serde_json::json!({"key":c.key,"down":c.down}))
             .collect();
-        serde_json::to_string(&serde_json::json!({"changes":changes,"look":frame.look_degrees,"zoom":frame.zoom,"used":frame.used,"connected":self.pad.connected(),"using":self.pad.using_pad()})).map_err(js_error)
+        serde_json::to_string(&serde_json::json!({"horn_tick":horn_tick,"changes":changes,"look":frame.look_degrees,"zoom":frame.zoom,"used":frame.used,"connected":self.pad.connected(),"using":self.pad.using_pad()})).map_err(js_error)
     }
 
     /// Camera input only; the same Source policy serves the native host.
@@ -289,7 +292,7 @@ impl WebGame {
         self.pad.focus_lost();
         self.jump_pending = false;
         self.touch = Default::default();
-        self.audio.horn(false, &self.game);
+        self.horn(false);
     }
 
     pub fn touch_state(&mut self, x:f64, y:f64, pedal:f64, brake:bool, stick_only:bool) -> Result<(),JsValue> {
@@ -314,9 +317,14 @@ impl WebGame {
 
     /// Source `honk(on)`: one press (`true`) or release edge of the ordinary
     /// Q key or the touch Horn button. Your own horn, or a bicycle's bell,
-    /// for the actual controlled body; on foot only a release. Audio only.
-    pub fn horn(&mut self, on: bool) {
+    /// for the actual controlled body. Returns the immediate Source tick,
+    /// independently of audio activation, mute or device availability.
+    pub fn horn(&mut self, on: bool) -> bool {
+        let epoch=self.source.as_ref().and_then(|s|s.physics.as_ref()).map_or(0,|p|p.epoch);
+        let active=self.game.driving&&!self.game.paused&&!self.arriving();
+        let tick=self.horn_gameplay.input(epoch,on,active);
         self.audio.horn(on, &self.game);
+        tick
     }
 
     /// Page context state: running context with play not held, the Source
@@ -664,6 +672,7 @@ impl WebGame {
     /// Game, collision world, model data and authoritative Source baseline.
     pub async fn recover_graphics(&mut self) -> Result<(), JsValue> {
         self.haptic_impact = 0.;
+        self.horn_gameplay.release();
         let initial=if self.materials{let mut query=self.game.clone();Some((query.camera(&crate::source::View::new(self.source.as_ref(),&self.mvp),0.),Self::source_input(&self.session,&self.game)))}else{None};
         if let Some(old) = self.gpu.take() {
             self.previous_loss_callback = old.renderer.device_loss().is_lost();
@@ -781,6 +790,7 @@ impl WebGame {
         self.accumulator = 0.;
         self.pad.focus_lost();
         self.haptic_impact = 0.;
+        self.horn_gameplay.release();
         self.jump_pending = false;
         self.touch = Default::default();
         // A loaded game is a new scene for the eye lens and the minimap.
@@ -1010,6 +1020,7 @@ impl WebGame {
             audio_world: None,
             audio_throttle: 0.,
             haptic_impact: 0.,
+            horn_gameplay: Default::default(),
             pad: sop_app::gamepad::State::default(),
             jump_pending: false,
             touch: Default::default(),
@@ -1284,6 +1295,14 @@ impl WebGame {
                 self.session.advance(1. / 60.)?;
                 if self.materials&&let Some(source)=self.source.as_mut(){source.weather.advance(1./60.)?;}
                 if let Some(source)=self.source.as_mut()&&let Some(city)=source.traffic.as_mut(){city.finish_tail(&source.index)?;}
+                // Source late honk/scareAhead: after this exact completed
+                // contacts/Population tail, never on a held/retried prefix.
+                let epoch=self.source.as_ref().and_then(|s|s.physics.as_ref()).map_or(0,|p|p.epoch);
+                if let Some(pulse)=self.horn_gameplay.advance(epoch,1./60.,&self.game)
+                    &&let Some(city)=self.source.as_mut().and_then(|s|s.traffic.as_mut()) {
+                    let affected=city.crowd.horn_scare(pulse.point,pulse.radius,&mut||self.session.random.draw())?;
+                    self.horn_gameplay.affected(affected);
+                }
                 self.accumulator = (self.accumulator - 1. / 60.).max(0.);
                 self.steps += 1;
             }
@@ -1559,7 +1578,7 @@ impl WebGame {
         let mut status=serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
+            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
         status["umbrellas"]=serde_json::json!({"requested":self.umbrellas.is_some(),"pending":self.umbrellas.is_some()&&self.game.view!=View::Overhead&&self.session.progress.weather.conditions().rain>0.2&&self.source.as_ref().is_none_or(|s|!s.weather.coverage_ready||s.weather.pending||s.weather.cover[3]<=0.),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.umbrella_status()),"picture":self.umbrellas.as_ref().zip(self.source.as_ref()).and_then(|(u,s)|s.traffic.as_ref().and_then(|c|u32::try_from(c.epoch).ok().map(|epoch|u.status(epoch,&s.index,self.last_camera.map(|c|c.eye)))))});
         status["car_environment"]=serde_json::json!({"renderer":self.gpu.as_ref().and_then(|g|g.renderer.car_environment_status()),"foreground":self.car_areas.as_ref().map(crate::car_environment::Owner::status),"traffic":self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.pictures.as_ref()).map(|p|p.areas.status())});

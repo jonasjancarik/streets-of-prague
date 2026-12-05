@@ -382,6 +382,8 @@ impl State {
             + METADATA
             + std::mem::size_of::<crate::weather::State>()
             + std::mem::size_of::<roofs::State>()
+            // Audio-independent horn input/cadence in the actual host.
+            + std::mem::size_of::<sop_app::road_horn::State>()
             + if materials{sop_render::precipitation::LAMP_CPU_BYTES+16*1024}else{0};
         let shared = cache
             .reserve_temporary_cpu(retained)

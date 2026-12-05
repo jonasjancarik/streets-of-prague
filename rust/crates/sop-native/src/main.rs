@@ -882,6 +882,7 @@ struct App {
     radio_error: Option<String>,
     radio_remembered: Option<(u64, i32, Arc<sop_app::persistence::SaveData>)>,
     audio_events: native_audio::Events,
+    horn_gameplay: sop_app::road_horn::State,
     traffic_audio: native_traffic_audio::State,
     contact_audio: native_contact_audio::State,
     ambience: native_ambience::State,
@@ -1700,6 +1701,10 @@ impl App {
             operation,
         }
     }
+    fn horn_input(&mut self,on:bool) {
+        self.horn_gameplay.input(u64::from(self.scene_epoch),on,self.game.driving&&!self.game.paused&&!self.player_air.active());
+        self.audio_events.horn(on,&self.game,self.sound.as_mut());
+    }
     fn clear_play_input(&mut self) {
         self.keys.clear();
         self.keyboard_keys.clear();
@@ -1708,8 +1713,7 @@ impl App {
         self.mouse_down = false;
         self.photo_drag = None;
         self.mouse_position = None;
-        self.audio_events
-            .horn(false, &self.game, self.sound.as_mut());
+        self.horn_input(false);
     }
     fn pause_action(
         &mut self,
@@ -2461,6 +2465,7 @@ impl App {
         self.hospital_error = None;
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
+        self.horn_gameplay.release();
         self.audio_settings.dismiss();
         self.controls_help.dismiss();
         self.first_person_settings.dismiss();
@@ -2531,6 +2536,7 @@ impl App {
         self.physics.reset();
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
+        self.horn_gameplay.release();
         if let (Some(poses), Some(mvp)) = (&mut self.poses, &self.mvp) {
             poses.reset_car(
                 mvp,
@@ -2806,8 +2812,7 @@ impl App {
             self.mouse_down = false;
             self.photo_drag = None;
             self.mouse_position = None;
-            self.audio_events
-                .horn(false, &self.game, self.sound.as_mut());
+            self.horn_input(false);
             self.game.paused = match transition {
                 Transition::Opened => true,
                 Transition::Closed { restore_pause } => restore_pause,
@@ -3517,6 +3522,14 @@ impl App {
         // The first complete real fixed credit has installed the normal Scene
         // support/query owners. Paused/IO-held/partial tails keep bootstrap pins.
         if dt > 0. && !self.game.paused { self.source_crowd.complete_support(self.scene_epoch); }
+        // The accepted late Source tail. Earlier held contact/Population
+        // continuations cannot reach this point or consume horn RNG twice.
+        if self.player_air.active(){self.horn_gameplay.release();}
+        if let Some(pulse)=self.horn_gameplay.advance(u64::from(self.scene_epoch),dt,&self.game)
+            &&let Some(crowd)=self.city_crowd.as_mut(){
+            let affected=crowd.horn_scare(pulse.point,pulse.radius,&mut||self.random.draw())?;
+            self.horn_gameplay.affected(affected);
+        }
         Ok(true)
     }
     /// Population can retire/create genuine owners before its Source life
@@ -7019,8 +7032,7 @@ impl App {
         }
         self.key_controls();
         if self.streaming.is_some() && key == KeyCode::KeyQ && state == ElementState::Released {
-            self.audio_events
-                .horn(false, &self.game, self.sound.as_mut());
+            self.horn_input(false);
         }
         if state == ElementState::Pressed && !repeat {
             if self.player_air.pending()&&matches!(key,KeyCode::KeyE|KeyCode::KeyF|KeyCode::KeyR){return;}
@@ -7046,8 +7058,7 @@ impl App {
                 }
                 KeyCode::KeyQ => {
                     if self.streaming.is_some() {
-                        self.audio_events
-                            .horn(true, &self.game, self.sound.as_mut());
+                        self.horn_input(true);
                     } else {
                         self.game.orbit_yaw += 0.4;
                         self.native_follow.looked();
@@ -7380,8 +7391,7 @@ impl App {
         let saved_snapshot = self.saved_snapshot();
         self.sync_audio_state();
         if self.audio_events.horn_held() && !self.game.driving {
-            self.audio_events
-                .horn(false, &self.game, self.sound.as_mut());
+            self.horn_input(false);
         }
         // A retired/preparing device has no visual consumer. Preserve the CPU
         // pose/history and render clocks until its resources are installed.
@@ -8921,7 +8931,7 @@ impl App {
                     error = Some(format!("{e:#}"));
                 }
             }
-            Command::Horn { on } => self.audio_events.horn(on, &self.game, self.sound.as_mut()),
+            Command::Horn { on } => self.horn_input(on),
             Command::Step { dt, input, count } => {
                 let count = count.unwrap_or(1);
                 if !self.options.scripted {
@@ -9117,7 +9127,7 @@ impl App {
             };
             native_follow::overhead_eye_blocked(c,top)
         });
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":(self.pending_restore.is_some() || self.cold_startup.is_some()),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"horn_gameplay":self.horn_gameplay.status(),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":(self.pending_restore.is_some() || self.cold_startup.is_some()),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -9162,8 +9172,7 @@ impl ApplicationHandler<Event> for App {
         self.input = Controls::default();
         self.mouse_down = false;
         self.photo_drag = None;
-        self.audio_events
-            .horn(false, &self.game, self.sound.as_mut());
+        self.horn_input(false);
         tracing::info!("suspended: surface released");
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
@@ -9902,8 +9911,7 @@ impl ApplicationHandler<Event> for App {
                     self.input = Controls::default();
                     self.mouse_down = false;
                     self.photo_drag = None;
-                    self.audio_events
-                        .horn(false, &self.game, self.sound.as_mut());
+                    self.horn_input(false);
                 }
                 self.profiler.marker("occlusion", serde_json::json!(value));
                 tracing::info!(value, "window occlusion");
@@ -9923,8 +9931,7 @@ impl ApplicationHandler<Event> for App {
                 self.input = Controls::default();
                 self.mouse_down = false;
                 self.photo_drag = None;
-                self.audio_events
-                    .horn(false, &self.game, self.sound.as_mut());
+                self.horn_input(false);
                 self.last_frame = Instant::now();
             }
             WindowEvent::MouseInput {
@@ -11084,6 +11091,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         radio_error: None,
         radio_remembered: None,
         audio_events: native_audio::Events::default(),
+        horn_gameplay: Default::default(),
         traffic_audio: native_traffic_audio::State::new(),
         contact_audio: native_contact_audio::State::default(),
         ambience: native_ambience::State::new(streamed && !mute),

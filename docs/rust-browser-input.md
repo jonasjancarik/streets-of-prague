@@ -121,5 +121,7 @@ folds the Source help card). Every path sends press and release edges to
 `WebGame::pause` (pause, Settings, focus or visibility holds, recovery and
 resize), `gamepad_suspend` and a Source load release the horn, as native's
 pause, focus and reset paths do. A keyup skipped during a host hold is covered
-by those releases. Tram bell, crowd scare-ahead and the `tick` haptic are not
-part of this audio slice. See `rust-browser-host.md` for the sound.
+by those releases. The shared `road_horn` gameplay follow-on now delivers car
+scare-ahead and the immediate browser `tick` through this same ordinary action.
+It is independent of the audio context, sound preference and optional devices;
+the browser tram bell remains required. See `rust-browser-host.md` for the sound.

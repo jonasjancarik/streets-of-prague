@@ -57,7 +57,7 @@ if(args.includes('--audio')&&args.includes('--source-world'))for(const p of ['da
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));let slot,server,browser;
 // Foreground audio on REAL animation frames (the audio clock is the page's
 // running context; scripted step bursts defer engine control by design).
-const both=page=>page.evaluate(()=>({s:__rust.status(),a:__rust.audioStatus()}));
+const both=page=>page.evaluate(()=>({s:__rust.status(),a:__rust.audioStatus(),h:__rust.hapticsStatus()}));
 async function observeEngine(page,record){
  const b=await both(page);await page.evaluate(()=>__rust.resume());await page.waitForTimeout(700);
  const l=await both(page);await page.evaluate(()=>__rust.step(1));record('engine-real-frames',l.s);
@@ -120,7 +120,8 @@ async function observeEngine(page,record){
 // bicycle rings once per press; the bell is checked only when the controlled
 // body actually is a Bike, otherwise recorded as not available.
 async function observeHorn(page,record){
- await page.evaluate(()=>__rust.resume());await page.waitForTimeout(100);
+ // Source's existing device adapter rate-limits feedback to120ms.
+ await page.evaluate(()=>__rust.resume());await page.waitForTimeout(150);
  const b=await both(page);
  await page.keyboard.down('KeyQ');await page.waitForTimeout(500);const d=await both(page);
  await page.keyboard.up('KeyQ');await page.waitForTimeout(400);const u=await both(page);
@@ -128,6 +129,9 @@ async function observeHorn(page,record){
  assert(d.s.game.driving&&pd.ready,'horn check needs the occupied vehicle and the prepared synth: '+JSON.stringify(pd));
  const bell=pd.kind==='Bike';
  assert(pd.held&&pd.presses===p0.presses+1&&pd.last===`Queued { bell: ${bell} }`,'ordinary Q press did not reach the Source horn: '+JSON.stringify({before:p0,down:pd}));
+ assert.equal(d.s.horn_gameplay.presses,b.s.horn_gameplay.presses+1,'same ordinary Q gameplay press');
+ assert(d.s.horn_gameplay.pulses>b.s.horn_gameplay.pulses,'accepted Source tail did not advance held horn');
+ if(b.h.on&&b.h.playing)assert(d.h.events>b.h.events,'ordinary Q press did not reach existing haptic tick adapter');
  assert(!pu.held&&pu.releases===pd.releases+1&&pu.last==='Queued { bell: false }','ordinary Q release did not release the Source horn: '+JSON.stringify(pu));
  assert.equal(vu.calls,v0.calls+2,'one Horn.set per Q edge');
  assert(vd.dsp_frames>v0.dsp_frames&&vd.sounding_frames>v0.sounding_frames&&vd.peak>0,'player horn DSP must sound on the synth clock: '+JSON.stringify({before:v0,down:vd}));
@@ -137,8 +141,10 @@ async function observeHorn(page,record){
  // Muted: Source Sound.horn only releases; a press starts nothing.
  await page.keyboard.press('KeyM');await page.keyboard.down('KeyQ');await page.waitForTimeout(150);const m=await both(page);await page.keyboard.up('KeyQ');await page.keyboard.press('KeyM');
  assert(!m.a.on&&m.s.audio.player_horn.last==='Unchanged','muted Q must not start the horn: '+JSON.stringify(m.s.audio.player_horn));
+ assert(m.s.horn_gameplay.pulses>u.s.horn_gameplay.pulses&&m.s.horn_gameplay.held,'muting sound removed horn gameplay');
  const after=await page.evaluate(()=>__rust.step(1));record('player-horn-real-frames',after);
  assert(!after.audio.player_horn.held,'horn still held after release');
+ assert(!after.horn_gameplay.held,'gameplay horn still held after release');
  return {kind:pd.kind,bell:bell?'rung':'not available: controlled body is '+pd.kind,presses:pu.presses-p0.presses,releases:pu.releases-p0.releases,
   sounding_frames:vd.sounding_frames-v0.sounding_frames,peak:vd.peak,page:{blocks:d.a.foreground.hornBlocks-b.a.foreground.hornBlocks,peak:d.a.foreground.hornPeak},
   retained_bytes:vu.retained_bytes,muted_last:m.s.audio.player_horn.last};

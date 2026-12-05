@@ -78,6 +78,21 @@ async function driveLeg(page,state,life,points,record){
   // radius. Plan ordinary steering over its actual turning scale instead.
   const ctl=pursuit(state,segment,start,points,{wheelbase,radius,lookahead:Math.max(6,radius*1.1),cruise:5,turnSpeed:1.5,arrival:4,earlyCornerBrake:true});
   if(ctl.reached){segment++;continue;}
+  // Use this existing ordinary street route, without steering toward people.
+  // A real walker well inside Source's ahead-circle is the muted-horn witness.
+  const c=state.game.car,centre=[c.x+Math.cos(c.h)*8,c.y+Math.sin(c.h)*8];
+  const ahead=state.streaming.traffic?.crowd?.poses.find(p=>['walk','rejoin','hold'].includes(p.state)&&Math.hypot(p.x-centre[0],p.y-centre[1])<6);
+  if(ahead&&!life.horn_reaction&&!state.streaming.traffic.held){
+   const before=state.horn_gameplay,sound=(await page.evaluate(()=>__rust.audioStatus())).on;
+   if(sound)await page.keyboard.press('KeyM');
+   await page.keyboard.down('KeyQ');
+   try{state=await page.evaluate(input=>__rust.step(1,input),ctl.input);}finally{await page.keyboard.up('KeyQ');if(sound)await page.keyboard.press('KeyM');}
+   if(state.horn_gameplay.people>before.people){
+    assert(state.horn_gameplay.pulses>before.pulses&&state.horn_gameplay.presses===before.presses+1,'muted horn did not reach actual accepted Source tail');
+    life.horn_reaction={person:ahead.id,point:[ahead.x,ahead.y],level:ahead.level,people:state.horn_gameplay.people-before.people,muted:true};
+    record('Source-muted-horn-real-pedestrian-reaction',state);
+   }
+  }
   state=await page.evaluate(input=>__rust.step(10,input),ctl.input);
   assert.equal(state.streaming.counts.failed,0,'Source page failed on the 2_3 route: '+refusal(state));
   life.audit(state);
@@ -159,6 +174,7 @@ export async function observeSourceWorld(page,out,record){
  // entered tile playable first, waits named, the minimap settling again.
  const leg=await driveLeg(page,state,life,entry?NORTH_WEST.slice(2):NORTH_WEST,record);state=leg.state;
  record('source-2_2-to-2_3-bus-route',state);
+ if(first.streaming.traffic)assert(life.horn_reaction,'ordinary Source route did not demonstrate a genuine reachable pedestrian horn reaction');
  assert.equal(tileOf([state.game.car.x,state.game.car.y]),'2_3','route did not end in 2_3');
  assert(['1_2','1_3','2_3'].every(t=>leg.tiles.includes(t)),'route skipped a streamed boundary: '+leg.tiles.join(' -> '));
  if(first.streaming.physics?.requested){const a=first.streaming.physics,b=state.streaming.physics,owned=a.owned?.controlled!=null?a.owned:null;assert.equal(b.epoch,a.epoch,'2_3 route replaced the CPU Scene');assert.deepEqual(owned?b.r2.owned_four_wheel.body_handle:b.r2.body_handle,owned?a.r2.owned_four_wheel.body_handle:a.r2.body_handle,'2_3 route replaced the actual body');}

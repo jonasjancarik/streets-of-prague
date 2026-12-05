@@ -697,9 +697,37 @@ invoice. It also checks that a muted press is `Unchanged`. The bell is checked
 only when the controlled body really is a Bike; otherwise it is recorded as
 not available.
 
-Still required: sirens, the tram bell, crowd scare-ahead and the `tick`
-haptic. The build, browser and device runs for this slice are pending with
-Root, so loudness and listening checks are unconfirmed.
+Still required: sirens and the browser tram bell. The following gameplay
+adapter supplies car scare-ahead and the immediate `tick`; physical haptic
+hardware and loudness/listening checks remain unconfirmed.
+
+### Horn gameplay reaction
+
+Native and browser hosts use the same `sop_app::road_horn` value, separate from
+Audio. Every admitted press sets Source's timer to zero; input adapters retain
+their existing repeat filtering. Only an accepted late Source tail, after
+contacts and Population, subtracts its dt. A negative timer resets to .5 and
+calls the existing Crowd scare loop at the actual car centre plus heading×8,
+radius8. Walk/Rejoin/Hold people consume the same three shared Source draws in
+roster order. Source has no level filter here. Held/refused prefixes do nothing;
+pause, suspend, leave and new epoch release the latch. Native tram14/10 remains
+its existing separate Source path.
+
+Keyboard/touch receive the immediate tick bool; controller Y carries the same
+bool in its returned input frame. The existing BrowserHaptics adapter consumes
+it immediately, even when sound is muted or never activated. No haptic queue,
+actor, mover, bank or GPU allocation is added. The fixed state is48B on both
+targets, checked in production; browser Source admission prepays those48B from
+the same Cache before constructing the host. One host state survives GPU
+recovery; replacement candidates do not duplicate it. Native has no physical
+haptic device adapter in this slice.
+
+`status().horn_gameplay` reports actual epoch, held state, cadence, admitted
+presses, pulses and affected people. Existing `--audio` checks the press/release
+and muted cadence; the existing `--traffic` street route uses a genuinely
+published pedestrian ahead of the actual controlled car to demonstrate the
+muted reaction without changing its route or placing an actor. Runtime/device
+acceptance remains Root-batched.
 
 ### Browser roof exposure and shelter
 

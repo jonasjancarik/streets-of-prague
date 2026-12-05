@@ -160,12 +160,16 @@ impl Events {
     }
     pub fn horn(&mut self, on: bool, game: &Game, sound: Option<&mut audio::Sound>) {
         use sop_core::{driving::VehicleKind, two_wheel::Kind};
-        // All admitted four-wheel classes are source ordinary cars, not heavies.
+        // Source hornKind follows canonical spec.heavy, including owned service
+        // and lorry bodies; it is independent of whether the sound device exists.
         let kind = if game.driving {
             match game.car.kind() {
                 VehicleKind::TwoWheel(Kind::Bike) => audio::HornKind::Bike,
                 VehicleKind::TwoWheel(Kind::Moto) => audio::HornKind::Moto,
-                VehicleKind::FourWheel(_) => audio::HornKind::Car,
+                VehicleKind::FourWheel(class) => {
+                    use sop_core::vehicle::FourWheelClass as C;
+                    if matches!(class,C::Truck|C::Artic|C::Bus|C::Minibus|C::Fire|C::Garbage){audio::HornKind::Heavy}else{audio::HornKind::Car}
+                },
             }
         } else {
             audio::HornKind::Car

@@ -228,7 +228,12 @@ impl Crowd {
     /// Actual Source Crowd.scare; the three shared RNG draws occur only for
     /// eligible walking/rejoining/held people, in existing actor order.
     pub fn source_scare(&mut self,point:[f64;2],radius:f64,random:&mut dyn FnMut()->f64)->Result<(),Error>{
+        self.source_scare_count(point,radius,random).map(|_|())
+    }
+    /// Same Source loop and order, with an allocation-free reaction receipt.
+    pub fn source_scare_count(&mut self,point:[f64;2],radius:f64,random:&mut dyn FnMut()->f64)->Result<usize,Error>{
         if self.fault.is_some()||!point.into_iter().chain([radius]).all(f64::is_finite)||radius<0.{return Err(Error::Invalid("Source Crowd scare"));}
+        let mut count=0;
         for actual in &mut self.people{
             let p=&mut actual.data;
             if !matches!(p.state,State::Walk|State::Rejoin|State::Hold){continue;}
@@ -236,8 +241,9 @@ impl Crowd {
             let mut draw=||{let value=random();if value.is_finite()&&(0. ..1.).contains(&value){Ok(value)}else{Err(Error::Invalid("Source Crowd scare random"))}};
             let angle=dy.atan2(dx)+(draw()?-0.5)*0.8;let pace=5.+draw()?;let time=2.5+draw()?*2.;
             p.state=State::Flee;p.time=time;p.vx=angle.cos()*pace;p.vy=angle.sin()*pace;
+            count+=1;
         }
-        Ok(())
+        Ok(count)
     }
     pub fn revive(&mut self, id: CityActorId) -> Result<(), Error> {
         if let Some(e) = self.fault {

@@ -12,6 +12,8 @@ pub mod road_player;
 pub mod road_people;
 #[path="road/startup.rs"]
 pub mod road_startup;
+#[path="road/horn.rs"]
+pub mod road_horn;
 pub mod character;
 pub mod gamepad;
 pub mod ground_controls;

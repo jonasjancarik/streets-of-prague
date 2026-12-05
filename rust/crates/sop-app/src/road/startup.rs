@@ -47,7 +47,7 @@ pub fn select(
     );
     let mut best: Option<Selection> = None;
     let mut samples = 0;
-    for edge in edges.iter().copied() {
+    for edge in edges {
         let mut d = 0.;
         while d <= edge.path().length() {
             samples += 1;
@@ -73,7 +73,7 @@ pub fn select(
                     "invalid startup stock pose"
                 );
                 best = Some(Selection {
-                    edge: edge.clone(),
+                    edge: Arc::clone(edge),
                     revision,
                     station: d,
                     score,

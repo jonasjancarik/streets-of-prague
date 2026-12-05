@@ -75,7 +75,7 @@ impl WebGame{
         // The imported document/controller storage escapes into the public
         // scene. Keep its actual input credit until that scene is replaced.
         let crate::source::arrival::Request{raw,loan}=a.request;drop(raw);source.arrival_credit=Some(loan);
-        self.accumulator=0.;self.pad.focus_lost();self.haptic_impact=0.;self.jump_pending=false;self.touch=Default::default();self.eye.reset();self.cockpit.reset();
+        self.horn_gameplay.release();self.accumulator=0.;self.pad.focus_lost();self.haptic_impact=0.;self.jump_pending=false;self.touch=Default::default();self.eye.reset();self.cockpit.reset();
         if let Some(x)=self.xr_graphics.as_mut(){self.game.view=View::Eye;x.seat_turn=0.;x.driving=self.game.driving;x.foot_heading=self.game.walker.h-x.head_heading;x.anchor_heading=if x.driving{self.game.car.h-x.head_heading}else{x.foot_heading};}
         self.audio.begin_epoch();source.weather_reset()?;self.audio_throttle=0.;if let Some(map)=self.minimap.as_mut(){map.reset_scene();}Ok(())
     }

@@ -199,6 +199,33 @@ fn actual_crowd_source_walk_avoid_sides_turn_flee_and_rejoin() {
     }
 }
 #[test]
+fn horn_source_scare_uses_same_people_order_three_draws_and_no_level_filter() {
+    let budget=GraphBudget::new(GraphLimits::default());
+    let ids=CityIds::new(&budget,4).unwrap();
+    let mut graph=WalkGraph::with_budget(budget);
+    let _batch=graph.add_batch(serde_json::from_value(json!([
+        {"id":"a","u":"0","v":"1","hw":"footway","width":4,"pts":[[0,0],[40,0]]}
+    ])).unwrap()).unwrap();
+    let env=Env{def:&Value::Null,obstacles:&Value::Null};
+    let mut crowd=Crowd::new(&graph,Limits{people:4,..Default::default()}).unwrap();
+    for station in [2.,8.,25.,35.] {
+        crowd.prepare_at(&graph,&env,Spot{edge:graph.edges()[0].clone(),station},Wardrobe::default(),&mut||0.7).unwrap();
+        crowd.admit(&ids,&mut |_|true).unwrap();
+    }
+    crowd.people_mut()[0].support_mut().level=Some(1);
+    let first=crowd.people()[0].id();let down=crowd.people()[1].id();
+    crowd.knock(down,[0.,0.],0,&mut||0.5).unwrap();
+    let unchanged:Vec<_>=crowd.people().iter().skip(1).map(|p|snapshot(p.person())).collect();
+    let before=crowd.people()[0].person().clone();let mut draws=0;
+    assert_eq!(crowd.source_scare_count([5.,0.],8.,&mut||{draws+=1;0.5}).unwrap(),1);
+    assert_eq!(draws,3);assert_eq!(crowd.people()[0].id(),first);
+    let p=crowd.people()[0].person();assert_eq!(p.state,State::Flee);assert_eq!(p.support.level,Some(1));
+    assert_eq!([p.x,p.y,p.heading],[before.x,before.y,before.heading]);assert_eq!(p.time,3.5);
+    let angle=before.y.atan2(before.x-5.);assert!((p.vx-angle.cos()*5.5).abs()<1e-12);assert!((p.vy-angle.sin()*5.5).abs()<1e-12);
+    assert_eq!(crowd.people().iter().skip(1).map(|p|snapshot(p.person())).collect::<Vec<_>>(),unchanged);
+    assert_eq!(crowd.source_scare_count([5.,0.],8.,&mut||panic!("a fleeing/down/outside person must not draw")).unwrap(),0);
+}
+#[test]
 fn readiness_holds_one_lease_while_neighbor_walks_and_callback_failure_is_fatal() {
     let budget = GraphBudget::new(GraphLimits::default());
     let ids = CityIds::new(&budget, 2).unwrap();
