@@ -399,7 +399,9 @@ impl Frame {
         self.tagged.sort_unstable_by_key(|v| v.key);
         self.packed.clear();
         let ranges = std::array::from_fn(|key| {
-            if key>=if self.wheel_capacity>1{64}else{40}{return 0..0;}
+            // Same genuine body pages as the prepared mesh bank, plus three
+            // split parts per admitted wheel page (including Parcel pages).
+            if key>=BODY_KEYS+3*if self.wheel_capacity>1{BODY_KEYS}else{2}{return 0..0;}
             let start = self.packed.len() as u32;
             for t in &self.tagged {
                 if t.key == key {
@@ -577,7 +579,7 @@ impl ReadyCityCycles {
             p.draw_indexed(0..m.count, 0, range.clone());
             stats.actor_draws += 1;
             stats.city_cycle_draws += 1;
-            if key>=16&&(key-16)%3!=0{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
+            if key>=BODY_KEYS&&!(key-BODY_KEYS).is_multiple_of(3){stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
             stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
         }
         if source{p.set_bind_group(2,&self.empty,&[]);}
@@ -629,7 +631,7 @@ impl ReadyCityCycles {
             p.draw_indexed(0..m.count, 0, range.clone());
             stats.actor_draws += 1;
             stats.city_cycle_draws += 1;
-            if key>=16&&(key-16)%3!=0{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
+            if key>=BODY_KEYS&&!(key-BODY_KEYS).is_multiple_of(3){stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
             stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
         }
         if source{p.set_bind_group(2,&self.empty,&[]);}
