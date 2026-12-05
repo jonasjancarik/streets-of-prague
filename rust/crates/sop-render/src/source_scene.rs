@@ -1220,6 +1220,15 @@ impl Renderer {
         scene: &ReadySourceScene,
         extent: SourceExtent,
     ) -> Result<ReadySourceTarget> {
+        self.prepare_source_target_post(scene,extent,self.source_post.as_ref()).await
+    }
+    /// A genuine same-device post candidate without altering the installed kit.
+    pub async fn prepare_source_target_with_post(&self,scene:&ReadySourceScene,extent:SourceExtent,post:&crate::source_post::ReadyPost)->Result<ReadySourceTarget>{
+        post.check(&self.lighting_owner)?;
+        ensure!(post.sample_count()==scene.samples,"candidate post/scene sample count mismatch");
+        self.prepare_source_target_post(scene,extent,Some(post)).await
+    }
+    async fn prepare_source_target_post(&self,scene:&ReadySourceScene,extent:SourceExtent,post:Option<&crate::source_post::ReadyPost>)->Result<ReadySourceTarget>{
         self.check_source_owner(scene)?;
         let bytes = validate_target_with_samples(extent, &self.device.limits(), scene.samples)?;
         validate_multisample_formats(
@@ -1255,7 +1264,7 @@ impl Renderer {
         let depth = make(
             "source retained depth",
             wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | if self.local_mist_ready()||self.source_post.is_some(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
+            wgpu::TextureUsages::RENDER_ATTACHMENT | if self.local_mist_ready()||post.is_some(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
             scene.samples,
         );
         let multisampled = (scene.samples > 1).then(|| {
@@ -1287,7 +1296,7 @@ impl Renderer {
                 },
             ],
         });
-        let post = match &self.source_post {
+        let post = match post {
             Some(p) => {
                 ensure!(p.sample_count() == scene.samples, "post/scene sample count mismatch");
                 p.check(&self.lighting_owner)?;

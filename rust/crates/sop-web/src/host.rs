@@ -33,6 +33,7 @@ pub struct WebGame {
     source: Option<crate::source::State>,
     materials:bool,
     post_asked:Option<bool>,
+    post_request:crate::post::Request,ambient_prepared:bool,
     blur_asked_off:bool,blur_full:bool,
     post_picture:crate::post::Picture,
     detailed:Option<crate::detailed::State>,
@@ -91,7 +92,7 @@ impl WebGame {
         season: f64,
     ) -> Result<WebGame, JsValue> {
         let session = crate::session::Session::new(day, seconds, season).map_err(js_error)?;
-        Self::prepare(canvas, data, assets, backend, session, Profile::Base)
+        Self::prepare(canvas, data, assets, backend, session, Profile::Base,None)
             .await
             .map_err(js_error)
     }
@@ -99,51 +100,65 @@ impl WebGame {
     /// Opt-in real Source geometry streamed through the shared tile cache.
     pub async fn create_source(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue> {
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Source).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Source,None).await.map_err(js_error)
     }
-    pub async fn create_source_materials(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue>{
+    #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
+    pub async fn create_source_materials(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Materials).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Materials,ao).await.map_err(js_error)
     }
     pub fn install_meshopt_decoder(decoder:js_sys::Function)->Result<(),JsValue>{
         sop_world::models::meshopt_browser::install(decoder).map_err(js_error)
     }
-    pub async fn create_source_detailed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue>{
+    #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
+    pub async fn create_source_detailed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Detailed).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Detailed,ao).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Explicit opt-in Source profile flags; existing B1 constructors stay compatible")]
-    pub async fn create_source_rapier(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,materials:bool,detailed:bool)->Result<WebGame,JsValue>{
+    pub async fn create_source_rapier(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,materials:bool,detailed:bool,ao:Option<String>)->Result<WebGame,JsValue>{
         ensure_browser_profile(materials,detailed).map_err(js_error)?;
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Rapier{materials,detailed}).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Rapier{materials,detailed},ao).await.map_err(js_error)
     }
-    pub async fn create_source_van(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue>{
+    #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
+    pub async fn create_source_van(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Van).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Van,ao).await.map_err(js_error)
     }
-    pub async fn create_source_ordinary(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue>{
+    #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
+    pub async fn create_source_ordinary(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Ordinary).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Ordinary,ao).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Explicit selected formed family; existing browser constructors stay compatible")]
-    pub async fn create_source_formed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,class:String)->Result<WebGame,JsValue>{
+    pub async fn create_source_formed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,class:String,ao:Option<String>)->Result<WebGame,JsValue>{
         let request=match class.as_str(){"sedan"=>crate::van::Request::Sedan,"coupe"=>crate::van::Request::Coupe,_=>return Err(js_error("actual selected formed class required"))};
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Formed(request)).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Formed(request),ao).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Explicit selected Source bus family; existing browser constructors stay compatible")]
-    pub async fn create_source_bus(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,class:String)->Result<WebGame,JsValue>{
+    pub async fn create_source_bus(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,class:String,ao:Option<String>)->Result<WebGame,JsValue>{
         let request=match class.as_str(){"bus"=>crate::van::Request::Bus,"minibus"=>crate::van::Request::Minibus,_=>return Err(js_error("actual selected bus class required"))};
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Bus(request)).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Bus(request),ao).await.map_err(js_error)
     }
-    pub async fn create_source_traffic(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue>{
+    #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
+    pub async fn create_source_traffic(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Traffic).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Traffic,ao).await.map_err(js_error)
     }
+    /// Called only by the existing drained graphics hold. Preference publication
+    /// follows successful same-device post+target publication, never preparation.
+    pub async fn prepare_pending_ambient(&mut self,cancel:Option<js_sys::Object>)->Result<(),JsValue>{
+        let level=self.settings.as_ref().and_then(|s|s.pending_ambient()).ok_or_else(||js_error("no pending Source shading request"))?;
+        let result=self.upgrade_ambient(cancel.as_ref()).await;
+        if let Some(settings)=self.settings.as_mut(){settings.finish_ambient(level,result.is_ok());}
+        result.map_err(js_error)
+    }
+    pub fn cancel_pending_ambient(&mut self){if let Some(settings)=self.settings.as_mut()&&let Some(level)=settings.pending_ambient(){settings.finish_ambient(level,false);}}
     pub async fn resize_materials(&mut self,width:u32,height:u32)->Result<(),JsValue>{
-        let bytes=crate::gpu::BrowserGpu::target_bytes(width,height).map_err(js_error)?;
+        let bytes=crate::gpu::BrowserGpu::target_bytes(width,height,self.ambient_prepared).map_err(js_error)?;
         if !self.materials { return Err(js_error("Source material profile absent")); }
         let gpu=self.gpu.as_mut().ok_or_else(||js_error("Source renderer unavailable"))?;
         let source=self.source.as_mut().ok_or_else(||js_error("Source material scope absent"))?;
@@ -458,11 +473,12 @@ impl WebGame {
         let minimap = self.minimap_supported();
         let post_ready=self.source_glow_ready();
         let motion_ready=self.source_motion_ready();
+        let ambient_ready=self.source_ambient_ready();
         let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
         if !self.game.paused || !settings.is_open() {
             return Err(js_error("settings are not open"));
         }
-        settings.set_glow_ready(post_ready,self.post_asked);settings.set_motion_ready(motion_ready,self.blur_asked_off);
+        settings.set_glow_ready(post_ready,self.post_asked);settings.set_motion_ready(motion_ready,self.blur_asked_off);settings.set_ambient_ready(ambient_ready,self.post_request.asked);
         let weather = sop_app::weather_settings::current(&self.session.progress.weather);
         let applied = settings.input(key, self.game.view, available, minimap, weather);
         if let Some(view) = applied.view {
@@ -540,6 +556,8 @@ impl WebGame {
     pub fn settings_state(&mut self) -> Result<String, JsValue> {
         let ready=self.source_glow_ready();
         if let Some(settings)=self.settings.as_mut(){settings.set_glow_ready(ready,self.post_asked);}
+        let ambient_ready=self.source_ambient_ready();
+        if let Some(settings)=self.settings.as_mut(){settings.set_ambient_ready(ambient_ready,self.post_request.asked);}
         let motion_ready=self.source_motion_ready();
         if let Some(settings)=self.settings.as_mut(){settings.set_motion_ready(motion_ready,self.blur_asked_off);}
         let available = self.settings_view_available();
@@ -648,12 +666,14 @@ impl WebGame {
             // The job was drained before recovery (host.mjs): decode the
             // canonical pixels again for this renderer only.
             source.reload_materials(self.mvp.tunnel_finishes.as_ref().ok_or_else(||js_error("Source tunnel inputs"))?).await.map_err(js_error)?;
-            let bytes=crate::gpu::BrowserGpu::target_bytes(next.config.width,next.config.height).map_err(js_error)?;
+            let bytes=crate::gpu::BrowserGpu::target_bytes(next.config.width,next.config.height,self.ambient_prepared).map_err(js_error)?;
             let deferred=self.van.as_ref().map(|v|v.deferred_gpu_bytes(&next.renderer)).transpose().map_err(js_error)?.unwrap_or(0)+self.traffic_assets.as_ref().map_or(0,|t|t.gpu);
             let shadow=next.renderer.shadow_quality();
             let _cold=if deferred==0{source.begin_material_gpu(bytes,shadow)}else{source.begin_material_gpu_deferred(bytes,deferred,shadow)}.map_err(js_error)?;
             let _weather_cold=source.precipitation_preparation_credit().map_err(js_error)?;
-            next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera).await.map_err(js_error)?;
+            let _ao_noise=if self.ambient_prepared{Some(source.ambient_noise_credit().map_err(js_error)?)}else{None};
+            next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera,self.ambient_prepared).await.map_err(js_error)?;
+            drop(_ao_noise);
             drop(_weather_cold);
             source.material_ready(bytes).map_err(js_error)?;
             source.check_atmosphere(&next.renderer).map_err(js_error)?;
@@ -854,9 +874,11 @@ impl WebGame {
         backend: String,
         session: crate::session::Session,
         profile:Profile,
+        ao_query:Option<String>,
     ) -> Result<Self> {
         let streamed=profile!=Profile::Base;
         let materials=matches!(profile,Profile::Materials|Profile::Detailed|Profile::Rapier{materials:true,..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_)|Profile::Traffic);
+        let post_request=if materials{crate::post::Request::from_source(&WebStorage(storage().ok()),ao_query.as_deref())}else{Default::default()};
         let physics=matches!(profile,Profile::Rapier{..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_)|Profile::Traffic);
         let foreground=if matches!(profile,Profile::Detailed|Profile::Rapier{detailed:true,..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_)|Profile::Traffic){sop_app::mvp::ForegroundRequest::Detailed{character:0}}else{sop_app::mvp::ForegroundRequest::PortableCanonical};
         let assets=FetchAssets(assets);
@@ -871,6 +893,7 @@ impl WebGame {
             state.charge_presentation_gpu(usize::try_from(sop_render::minimap::GPU_BYTES)?,usize::try_from(sop_render::minimap::QUEUE_BYTES)?,"Source renderer minimap")?;
             if materials{let bytes=usize::try_from(sop_render::precipitation::GPU_BUFFER_BYTES+sop_render::precipitation::GPU_TEXTURE_BYTES)?;state.charge_presentation_gpu(bytes,bytes,"Source rain snow buffers cover and Queue")?;}
             if materials{state.charge_presentation_gpu(usize::try_from(sop_render::source_post::GLOW_GPU_BYTES)?,usize::try_from(sop_render::source_post::GLOW_QUEUE_BYTES)?,"Source glow uniform and rendered-frame Queue")?;}
+            if materials&&post_request.level>0{state.charge_presentation_gpu(usize::try_from(sop_render::source_post::AMBIENT_GPU_BYTES)?,usize::try_from(sop_render::source_post::AMBIENT_QUEUE_BYTES)?,"Source AO uniform/noise/frame Queue")?;}
         }
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Traffic=>Some(crate::van::Request::Traffic),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
         let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
@@ -891,7 +914,7 @@ impl WebGame {
         if materials {
             let state=source.as_mut().context("Source material scope")?;
             state.load_materials(&assets,mvp.tunnel_finishes.as_ref().context("Source tunnel inputs")?).await?;
-            let bytes=crate::gpu::BrowserGpu::target_bytes(gpu.config.width,gpu.config.height)?;
+            let bytes=crate::gpu::BrowserGpu::target_bytes(gpu.config.width,gpu.config.height,post_request.level>0)?;
             let deferred=van.as_ref().map(|v|v.deferred_gpu_bytes(&gpu.renderer)).transpose()?.unwrap_or(0)+traffic_assets.as_ref().map_or(0,|t|t.gpu);
             let shadow=gpu.renderer.shadow_quality();
             let _cold=if deferred==0{state.begin_material_gpu(bytes,shadow)}else{state.begin_material_gpu_deferred(bytes,deferred,shadow)}?;
@@ -899,7 +922,9 @@ impl WebGame {
             let camera=query.camera(mvp.world.as_ref(),0.);
             let input=Self::source_input(&session,&query);
             let _weather_cold=state.precipitation_preparation_credit()?;
-            gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera).await?;
+            let _ao_noise=if post_request.level>0{Some(state.ambient_noise_credit()?)}else{None};
+            gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera,post_request.level>0).await?;
+            drop(_ao_noise);
             drop(_weather_cold);
             state.material_ready(bytes)?;
             state.check_atmosphere(&gpu.renderer)?;
@@ -931,7 +956,7 @@ impl WebGame {
             previous_loss_callback: false,
             mvp,
             source,
-            materials,post_asked:None,blur_asked_off:false,blur_full:false,post_picture:Default::default(),detailed,van,traffic_assets,material_draws:None,
+            materials,post_asked:None,post_request,ambient_prepared:materials&&post_request.level>0,blur_asked_off:false,blur_full:false,post_picture:Default::default(),detailed,van,traffic_assets,material_draws:None,
             game,
             avatar,
             car,
@@ -1004,10 +1029,38 @@ impl WebGame {
         self.materials&&!self.graphics_lost()&&self.gpu.as_ref().is_some_and(|g|!g.renderer.device_loss().is_lost()
             &&g.renderer.source_post_ready()&&g.target.as_ref().is_some_and(|t|t.post_ready()))
     }
+    async fn upgrade_ambient(&mut self,cancel:Option<&js_sys::Object>)->Result<()>{
+        ensure!(!crate::post::cancelled(cancel)?,"Source shading request cancelled");
+        ensure!(self.materials&&self.game.paused&&!self.graphics_lost(),"Source shading owner unavailable");
+        ensure!(!self.ambient_prepared,"Source shading capability already accepted");
+        let gpu=self.gpu.as_mut().context("Source shading renderer")?;
+        let source=self.source.as_mut().context("Source shading cache")?;
+        let bytes=crate::gpu::BrowserGpu::target_bytes(gpu.config.width,gpu.config.height,true)?;
+        let result:Result<()>=async{
+            source.begin_target(bytes)?;
+            let(_cpu,mut post_credit)=source.ambient_preparation_credit()?;
+            let scene=gpu.renderer.source_scene().context("Source shading Scene")?;
+            let ready=gpu.renderer.prepare_source_post(scene.sample_count(),true).await?;
+            let target=gpu.renderer.prepare_source_target_with_post(scene,sop_render::source_scene::SourceExtent::new(gpu.config.width,gpu.config.height)?,&ready).await?;
+            gpu.renderer.wait_source_preparation().await?;
+            ensure!(!gpu.renderer.device_loss().is_lost(),"Source shading device lost before publication");
+            ensure!(!crate::post::cancelled(cancel)?,"Source shading request cancelled");
+            let(target_transfer,post_transfer)=source.prepare_ambient_publication(bytes,&mut post_credit)?;
+            let previous=gpu.renderer.replace_source_post(ready)?;
+            let old=gpu.target.replace(target);
+            drop(old);drop(previous);
+            target_transfer.publish();post_transfer.publish();
+            Ok(())
+        }.await;
+        source.target_failed(); // cancelled candidate, or acknowledged surplus after success
+        if result.is_ok(){self.ambient_prepared=true;}
+        result
+    }
     fn source_motion_ready(&self)->bool{self.source_glow_ready()&&self.gpu.as_ref().is_some_and(|g|g.renderer.source_post_motion_ready())}
+    fn source_ambient_ready(&self)->bool{self.source_glow_ready()&&self.gpu.as_ref().is_some_and(|g|g.renderer.source_post_ambient_ready()&&g.target.as_ref().is_some_and(|t|t.post_ambient_ready()))}
     fn post_settings(&self)->sop_render::source_post::PostSettings{
         sop_render::source_post::PostSettings{glow:self.post_asked.unwrap_or_else(||self.settings.as_ref().is_none_or(|s|s.glow())),
-            motion_blur:self.source_motion_ready()&&!self.blur_asked_off&&self.settings.as_ref().is_none_or(|s|s.motion_blur()),blur_full:self.blur_full,ao_level:0,..Default::default()}
+            motion_blur:self.source_motion_ready()&&!self.blur_asked_off&&self.settings.as_ref().is_none_or(|s|s.motion_blur()),blur_full:self.blur_full,ao_level:self.post_request.asked.unwrap_or_else(||self.settings.as_ref().map_or(self.post_request.level,|s|s.ambient())),..Default::default()}
     }
     fn source_input(session:&crate::session::Session,game:&Game)->sop_render::source_host::Input {
         sop_render::source_host::Input{clock:session.progress.clock.t,season:session.progress.season_day,phase:game.elapsed,weather:session.progress.weather.conditions(),street:game.view!=View::Overhead,show_sky:game.view!=View::Overhead}
@@ -1449,12 +1502,12 @@ impl WebGame {
             "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
         status["post"]=serde_json::json!({"requested":self.materials,"ready":self.source_glow_ready(),
-            "glow":self.post_settings().glow,"fixed":self.post_asked.is_some(),"motion_blur_supported":self.source_motion_ready(),"motion_asked_off":self.blur_asked_off,"blur_full":self.blur_full,"motion_blur_requested":self.settings.as_ref().is_none_or(|s|s.motion_blur())&&!self.blur_asked_off,"motion_depth":if self.source_motion_ready(){"ready"}else{"unavailable"},"ambient_supported":false,"picture":self.post_picture.status(),
+            "glow":self.post_settings().glow,"fixed":self.post_asked.is_some(),"motion_blur_supported":self.source_motion_ready(),"motion_asked_off":self.blur_asked_off,"blur_full":self.blur_full,"motion_blur_requested":self.settings.as_ref().is_none_or(|s|s.motion_blur())&&!self.blur_asked_off,"motion_depth":if self.source_motion_ready(){"ready"}else{"unavailable"},"ambient_supported":self.source_glow_ready()&&self.post_request.asked.is_none(),"ambient_ready":self.source_ambient_ready(),"ambient_level":self.post_settings().ao_level,"ambient_asked":self.post_request.asked,"picture":self.post_picture.status(),
             "renderer":self.gpu.as_ref().and_then(|g|g.renderer.source_post_status()),
             "target_texture_bytes":self.gpu.as_ref().and_then(|g|g.target.as_ref()).map_or(0,|t|t.post_texture_bytes()),
             "target_buffer_bytes":if self.materials{sop_render::source_post::BLUR_BUFFER_BYTES}else{0},
-            "gpu_uniform":self.gpu.as_ref().and_then(|g|g.renderer.source_post_status()).map_or(0,|p|p.uniform_bytes),"gpu_queue_allowance":if self.materials{sop_render::source_post::GLOW_QUEUE_BYTES}else{0},
-            "cpu_retained":if self.materials{sop_render::source_post::GLOW_CPU_RETAINED_BYTES}else{0},"cpu_cold_allowance":sop_render::source_post::GLOW_CPU_COLD_BYTES});
+            "gpu_uniform":self.gpu.as_ref().and_then(|g|g.renderer.source_post_status()).map_or(0,|p|p.uniform_bytes),"gpu_queue_allowance":if self.materials{sop_render::source_post::GLOW_QUEUE_BYTES+if self.ambient_prepared{sop_render::source_post::AMBIENT_QUEUE_BYTES}else{0}}else{0},
+            "cpu_retained":if self.materials{sop_render::source_post::GLOW_CPU_RETAINED_BYTES}else{0},"cpu_cold_allowance":if self.ambient_prepared{sop_render::source_post::AMBIENT_CPU_COLD_BYTES}else{sop_render::source_post::GLOW_CPU_COLD_BYTES}});
         Ok(serde_json::to_string(&status)?)
     }
 }

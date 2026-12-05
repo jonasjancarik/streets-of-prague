@@ -394,6 +394,9 @@ mod tests {
             ("post glow output",crate::source_post::module_source(crate::source_post::Module::OutputGlow,1,crate::grade::WGSL).unwrap()),
             ("post motion high",crate::source_post::module_source(crate::source_post::Module::High,1,crate::grade::WGSL).unwrap()),
             ("post motion output",crate::source_post::module_source(crate::source_post::Module::Output,1,crate::grade::WGSL).unwrap()),
+            ("post ambient high",crate::source_post::module_source(crate::source_post::Module::HighAmbient,1,crate::grade::WGSL).unwrap()),
+            ("post ambient output",crate::source_post::module_source(crate::source_post::Module::OutputAmbient,1,crate::grade::WGSL).unwrap()),
+            ("post GTAO",crate::source_post::module_source(crate::source_post::Module::Gtao,1,crate::grade::WGSL).unwrap()),
             ("post blur",crate::source_post::module_source(crate::source_post::Module::Blur,1,crate::grade::WGSL).unwrap()),
             ("post composite",crate::source_post::module_source(crate::source_post::Module::Composite,1,crate::grade::WGSL).unwrap()),
         ]) {
@@ -405,7 +408,7 @@ mod tests {
             assert!(!source.contains("var<storage"));
             let pose = !matches!(family,"mist sheets"|"rain snow")&&!family.starts_with("post ");
             if pose { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }
-            if family.starts_with("post ")&&!family.starts_with("post motion "){assert!(!source.contains("texture_depth"),"{family}: no unrequested motion/AO dependency");}
+            if family.starts_with("post ")&&!family.starts_with("post motion ")&&!family.starts_with("post ambient ")&&family!="post GTAO"{assert!(!source.contains("texture_depth"),"{family}: no unrequested motion/AO dependency");}
             assert!(!source.contains("textureLoad(lamp_close"),"{family}: posed depth load must lower");
             let module = naga::front::wgsl::parse_str(&source)
                 .unwrap_or_else(|e| panic!("{family}: {}", e.emit_to_string(&source)));
@@ -452,8 +455,8 @@ mod tests {
                     };
                     let resource=&active.global_variables[mapping.texture];
                     if matches!(active.types[resource.ty].inner,naga::TypeInner::Image{class:naga::ImageClass::Depth{..},..}){
-                        if family.starts_with("post motion "){
-                            assert_eq!(binding(mapping.texture),(0,1),"{family}: actual Source depth binding");
+                        if family.starts_with("post motion ")||family.starts_with("post ambient ")||family=="post GTAO"{
+                            assert_eq!(binding(mapping.texture),if family=="post GTAO"{(0,0)}else{(0,1)},"{family}: actual Source depth binding");
                             assert!(mapping.sampler.is_none(),"{family}: texelFetch must not acquire a filtering/comparison sampler");
                             assert!(output.contains(&format!("sampler2D {name};")),"{family}: real depth, ordinary GLSL fetch interface");
                             assert!(output.contains(&format!("texelFetch({name},"))&&output.contains(").x"),"{family}: exact integer fetch/scalar component");

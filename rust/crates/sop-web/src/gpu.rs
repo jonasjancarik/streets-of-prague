@@ -86,7 +86,7 @@ impl BrowserGpu {
             target:None,
         })
     }
-    pub async fn prepare_materials(&mut self,pixels:&sop_render::source_material_assets::Prepared,mvp:&Mvp,input:sop_render::source_host::Input,camera:sop_core::Camera)->Result<()> {
+    pub async fn prepare_materials(&mut self,pixels:&sop_render::source_material_assets::Prepared,mvp:&Mvp,input:sop_render::source_host::Input,camera:sop_core::Camera,ambient:bool)->Result<()> {
         use sop_render::source_scene::{SourceActors,SourceExtent,SourceProfile};
         sop_render::native_windows::validate_limits(&self.renderer.device.limits())?;
         let sky=input.sky(camera)?;
@@ -112,9 +112,9 @@ impl BrowserGpu {
         self.renderer.prepare_rain_snow(1).await?;
         let scene=self.renderer.prepare_source_scene_with_actors(SourceProfile::BaseLightingAtmosphereNoPost,&packet,1,if mvp.detailed_avatar.is_some(){SourceActors::NativeDetailed}else{SourceActors::PortableCanonical}).await?;
         // Same Source glow/motion owner/math; pinned GLSL raw-depth lowering
-        // preserves the actual depth resource. AO remains unrequested.
-        const _:()=assert!(sop_render::source_post::GLOW_CPU_COLD_BYTES<=sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES);
-        let post=self.renderer.prepare_source_motion(1).await?;
+        // preserves the actual depth resource. AO is prepared only when requested.
+        const _:()=assert!(sop_render::source_post::AMBIENT_CPU_COLD_BYTES<=sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES);
+        let post=if ambient{self.renderer.prepare_source_post(1,true).await?}else{self.renderer.prepare_source_motion(1).await?};
         self.renderer.install_source_post(post)?;
         let target=self.renderer.prepare_source_target(&scene,extent).await?;
         self.renderer.wait_source_preparation().await?;
@@ -122,10 +122,10 @@ impl BrowserGpu {
         self.target=Some(target);
         Ok(())
     }
-    pub fn target_bytes(width:u32,height:u32)->Result<usize>{
+    pub fn target_bytes(width:u32,height:u32,ambient:bool)->Result<usize>{
         ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"Source canvas extent");
         let scene=width as usize*height as usize*12;
-        let bytes=scene.checked_add(usize::try_from(sop_render::source_post::target_bytes([width,height])?)?).and_then(|n|n.checked_add(sop_render::source_post::BLUR_BUFFER_BYTES as usize)).context("Source scene/post target invoice overflow")?;
+        let bytes=scene.checked_add(usize::try_from(sop_render::source_post::post_target_bytes([width,height],ambient)?)?).and_then(|n|n.checked_add(sop_render::source_post::BLUR_BUFFER_BYTES as usize)).context("Source scene/post target invoice overflow")?;
         ensure!(scene<=sop_render::source_scene::MAX_TARGET_BYTES as usize,"Source HDR target byte guard");Ok(bytes)
     }
     pub async fn resize_materials(&mut self,width:u32,height:u32,canvas:&web_sys::HtmlCanvasElement)->Result<()> {
