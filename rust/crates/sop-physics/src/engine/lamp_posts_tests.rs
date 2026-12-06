@@ -74,7 +74,12 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
             required: true,
         }))
         .unwrap();
-    for ticket in cache.requests() {
+    // Three genuine pages, but the existing Cache admits only two jobs at
+    // once. Finish each batch before asking for the remaining real request.
+    loop {
+      let requests=cache.requests();
+      if requests.is_empty(){break;}
+      for ticket in requests {
         let tile = ready(TileBytes::fetch(&files, &index, ticket.tile))
             .unwrap()
             .with_source_ground()
@@ -89,6 +94,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
         scene.prepare_install(1, ticket, cooked).unwrap().publish();
         let bytes = tile.cpu_budget_bytes;
         assert!(cache.finish(ticket, Ok((tile, bytes))));
+    }
     }
     let resident = cache.resident(home).unwrap();
     let ticket = resident.ticket;

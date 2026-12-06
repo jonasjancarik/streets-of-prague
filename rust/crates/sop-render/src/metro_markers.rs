@@ -971,16 +971,35 @@ mod tests {
                     _=>panic!("unexpected actual Metro coherent binding"),
                 }counts
             });
-            let expected=[[1,0,0],[1,0,0],[1,3,2],shared_counts];
+            // The installed layout remains complete. Canonical textureLoad
+            // needs no lamp comparison sampler; posed() adds that exact binding
+            // only in the later GLES transformation below. Do not equate bound
+            // resources with declarations or silently ignore arbitrary gaps.
+            let missing=if p==Some(SourceProfile::BaseLightingAtmosphereNoPost){vec![18]}else{Vec::new()};
+            let mut declared_shared=shared_counts;
+            for binding in &missing{
+                let entry=shared.iter().find(|e|e.binding==*binding).unwrap();
+                assert!(matches!(entry.ty,wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)));
+                declared_shared[2]-=1;
+            }
+            let expected=[[1,0,0],[1,0,0],[1,3,2],declared_shared];
+            let mut declared_bindings=Vec::new();
             let mut actual=[[0usize;3];4];
             for (_,variable) in module.global_variables.iter(){
                 let binding=variable.binding.as_ref().expect("actual Metro resource binding");
                 let group=usize::try_from(binding.group).unwrap();assert!(group<actual.len());
                 let kind=if variable.space==wgpu::naga::AddressSpace::Uniform{0}else{match module.types[variable.ty].inner{wgpu::naga::TypeInner::Image{..}=>1,wgpu::naga::TypeInner::Sampler{..}=>2,_=>panic!("unexpected actual Metro resource kind")}};
                 actual[group][kind]+=1;
-                if group==3{assert!(shared.iter().any(|e|e.binding==binding.binding),"Metro global absent from the installed coherent layout");}
+                if group==3{
+                    let entry=shared.iter().find(|e|e.binding==binding.binding).expect("Metro global absent from installed coherent layout");
+                    let bound_kind=match entry.ty{wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,..}=>0,wgpu::BindingType::Texture{..}=>1,wgpu::BindingType::Sampler(_)=>2,_=>panic!("unexpected Metro bound kind")};
+                    assert_eq!(kind,bound_kind,"Metro declaration/layout kind mismatch");
+                    declared_bindings.push(binding.binding);
+                }
             }
-            assert_eq!(actual,expected,"actual Metro camera/draw/material/coherent resource census");
+            assert_eq!(actual,expected,"actual Metro DECLARED camera/draw/material/coherent resource census");
+            assert_eq!(shared.iter().filter(|e|!declared_bindings.contains(&e.binding)).map(|e|e.binding).collect::<Vec<_>>(),missing,"exact canonical declaration omissions");
+            assert_eq!(shared_counts,match p{None=>[0,0,0],Some(SourceProfile::BaseLightingNoPost)=>[1,2,2],Some(SourceProfile::BaseLightingAtmosphereNoPost)=>[4,10,5]},"actual BOUND coherent layout census");
             let options=wgpu::naga::back::glsl::Options{version:wgpu::naga::back::glsl::Version::Embedded{version:300,is_webgl:true},..Default::default()};
             for entry in &module.entry_points{
                 let (active,active_info)=wgpu::naga::back::pipeline_constants::process_overrides(&module,&info,Some((entry.stage,&entry.name)),&Default::default()).unwrap();
