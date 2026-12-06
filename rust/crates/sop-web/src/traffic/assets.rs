@@ -16,10 +16,11 @@ use sop_world::{
     tile_job::PreparedTile,
 };
 use std::{mem::size_of, sync::Arc};
-pub const PEOPLE_CAPACITY: usize = 2416;
-pub const SIMPLE_CAPACITY: usize = PEOPLE_CAPACITY + 64 + 2;
 
 pub(crate) struct Assets {
+    /// Canonical process-start snapshot: its room sizes the names/pictures
+    /// coordinator N and the installed simple bank C=N+64+2 for every City.
+    population: super::Population,
     pub police:Arc<crate::police::Assets>,
     pub cycles: Arc<CycleAssets>,
     pub detailed: Arc<PreparedAvatar>,
@@ -39,7 +40,14 @@ impl Assets {
         source: &FetchAssets,
         map_base: &str,
         index:&Arc<sop_world::MapIndex>,
+        population: super::Population,
     ) -> Result<Self> {
+        // Quote the exact room before any decode or GPU invoice exists.
+        ensure!(
+            population.simple() <= sop_render::simple_people::MAX_SOURCE_INSTANCES,
+            "browser Source simple people bank for crowd room {}",
+            population.room()
+        );
         let mut signal_credit = cache
             .reserve_temporary_cpu(2 * 1024 * 1024 + 64)
             .context("traffic actual signals source retention")?;
@@ -129,7 +137,7 @@ impl Assets {
             .context("traffic retained renderer coordinators/poses")?;
         let gpu = sop_render::city_cycles::ridden_gpu_bytes(&cycles.bodies, &cycles.parts)
             + (cycles.figures.parts().len() * 4
-                + SIMPLE_CAPACITY * sop_render::simple_people::INSTANCE_BYTES)
+                + population.simple() * sop_render::simple_people::INSTANCE_BYTES)
             + sop_render::ground_bags::source_gpu_bytes(&cycles.parts)
             + sop_render::near_city_drivers::source_gpu_bytes(&drivers)
             + usize::try_from(
@@ -142,6 +150,7 @@ impl Assets {
             )?;
         let police=crate::police::Assets::prepare(cache,index,source,map_base).await?;
         Ok(Self {
+            population,
             police,
             cycles,
             detailed,
@@ -155,13 +164,18 @@ impl Assets {
             _pictures: picture_credit,
         })
     }
+    /// The snapshot the first City is constructed from (and the room every
+    /// later candidate copies). Its current factors are not reread later.
+    pub fn start_population(&self) -> super::Population {
+        self.population
+    }
     pub fn view(&self, mvp: &Mvp, graph: &sop_core::network::GraphBudget) -> Result<CycleView> {
         CycleView::new_population(
             self.cycles.clone(),
             &mvp.avatar,
             self.detailed.clone(),
             sop_world::models::avatar::source_outfit,
-            PEOPLE_CAPACITY,
+            self.population.people(),
             graph,
         )
     }
@@ -188,9 +202,11 @@ impl Assets {
             .await?;
         r.install_city_cycles(ready, &self.cycles.bodies)?;
         upload.acknowledged(r).await?;
-        let upload=crate::source::ActorUpload::new(cache,r,self.cycles.figures.parts().len()*4+SIMPLE_CAPACITY*sop_render::simple_people::INSTANCE_BYTES)?;
+        // Same C as the retained invoice in `gpu`, also on GPU recovery.
+        let simple=self.population.simple();
+        let upload=crate::source::ActorUpload::new(cache,r,self.cycles.figures.parts().len()*4+simple*sop_render::simple_people::INSTANCE_BYTES)?;
         let ready = r
-            .prepare_source_people(&mvp.avatar, &self.cycles.figures, SIMPLE_CAPACITY, graph)
+            .prepare_source_people(&mvp.avatar, &self.cycles.figures, simple, graph)
             .await?;
         r.install_simple_people(ready, &mvp.avatar)?;
         upload.acknowledged(r).await?;

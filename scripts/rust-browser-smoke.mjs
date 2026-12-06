@@ -10,7 +10,7 @@ import {checkIn} from './game-lock.mjs';
 import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
-import {observeSettings,observeDrivingPost,observeSharpness} from './rust-browser-settings-check.mjs';
+import {observeSettings,observeDrivingPost,observeSharpness,observePopulation} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
 import {observeTraffic,observePolice,preflightPeople,approachSourceOriginal} from './rust-browser-traffic-check.mjs';
 import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
@@ -18,10 +18,11 @@ import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 import {observeNavigation} from './rust-browser-navigation-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
 const helpLanguage=args.find(a=>a.startsWith('--lang='))?.slice(7);assert(!helpLanguage||['en','cs'].includes(helpLanguage),'--lang=en or cs');
-assert(args.every(a=>a==='--help-check'||a.startsWith('--lang=')||a==='--loose-life-check'||a==='--traffic'||a==='--navigation'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
+assert(args.every(a=>a==='--help-check'||a.startsWith('--lang=')||a==='--loose-life-check'||a==='--traffic'||a==='--navigation'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||a==='--population'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
 
 assert(!args.includes('--textures')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'next-start textures use actual Source image/Settings owners');
 assert(!args.includes('--sharpness')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'Sharpness uses actual Source target/Settings owners');
+assert(!args.includes('--population')||args.includes('--traffic'),'People and Moving cars use the actual Source City; Quality opens for that owner alone');
 assert(!args.includes('--loose-life-check')||args.includes('--traffic')&&args.includes('--recovery')&&!args.includes('--police'),'loose absence recovery extends the existing ordinary traffic/Source-fresh route');
 assert(!args.includes('--police')||args.includes('--traffic'),'Police uses the genuine shared traffic profile');
 assert(!args.includes('--navigation')||args.includes('--traffic'),'Source directions route on the actual City roads of the traffic profile');
@@ -53,6 +54,7 @@ const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','
 if(args.includes('--loose-life-check'))pinned.push('rust/crates/sop-web/src/traffic/life.rs','rust/crates/sop-web/src/detailed.rs','rust/crates/sop-app/src/road/native_motion_loose_life.rs','rust/crates/sop-app/src/road/native_player_retirement.rs');
 if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
 if(args.includes('--navigation'))pinned.push('scripts/rust-browser-navigation-check.mjs','rust/crates/sop-web/src/directions.rs','rust/crates/sop-web/src/minimap.rs','rust/crates/sop-web/src/traffic/roads/police_navigation.rs','rust/crates/sop-native/src/native_satnav.rs','rust/crates/sop-native/src/native_mission_route.rs','rust/crates/sop-native/src/native_mission_walk.rs','rust/crates/sop-native/src/native_navigation_line.rs','rust/crates/sop-native/src/native_minimap.rs','rust/crates/sop-native/src/native_lane_assist.rs','rust/crates/sop-core/src/satnav.rs','rust/crates/sop-core/src/indicators.rs','rust/crates/sop-core/src/lane_assist.rs','rust/crates/sop-render/src/navigation_route.rs','rust/crates/sop-render/src/navigation_indicators.rs','rust/crates/sop-render/src/navigation_indicators.wgsl','rust/shaders/navigation_route.wgsl','src/prague.json','rust/crates/sop-web/src/place_search.rs','rust/crates/sop-native/src/native_map_search/data.rs','rust/crates/sop-native/src/native_map_search.rs','src/dev.ts');
+if(args.includes('--population'))pinned.push('rust/crates/sop-web/src/traffic/population.rs','rust/crates/sop-web/src/traffic/boot.rs','rust/crates/sop-web/src/traffic/people.rs','rust/crates/sop-app/src/settings/population.rs','rust/crates/sop-core/src/crowd/population.rs');
 if(args.includes('--textures'))pinned.push('rust/crates/sop-render/src/texture_resolution.rs','rust/crates/sop-web/src/textures.rs');
 if(args.includes('--sharpness'))pinned.push('rust/crates/sop-render/src/render_resolution.rs','rust/crates/sop-render/src/render_resolution/credit.rs','rust/crates/sop-web/src/resolution.rs','rust/crates/sop-web/Cargo.toml');
 if(args.includes('--materials'))pinned.push('rust/crates/sop-render/src/source_post.rs','rust/crates/sop-render/src/source_post/frame.rs','rust/shaders/source_post.wgsl','rust/crates/sop-web/src/gpu.rs','rust/crates/sop-web/src/post.rs','rust/crates/sop-web/src/settings.rs','scripts/rust-browser-settings-check.mjs');
@@ -663,6 +665,7 @@ try{
  if(args.includes('--touch'))result.touch=await observeTouch(page,out,record);
  if(args.includes('--zoom'))result.zoom=await observeZoom(page,out,record);
  if(args.includes('--sharpness'))result.sharpness=await observeSharpness(page,out,record);
+ if(args.includes('--population'))result.population=await observePopulation(page,out,record);
  if(args.includes('--settings'))result.settings=await observeSettings(page,out,record,{textures:args.includes('--textures')});
  if(args.includes('--xr'))result.xr=await observeXR(page,out,record);
  for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);

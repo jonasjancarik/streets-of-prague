@@ -2,15 +2,8 @@
 use crate::{native_crowd::NativeCrowd,native_crowd_view::CivilianView,native_weather};
 use anyhow::{Context,Result};
 use std::sync::Arc;
-use sop_world::{MapIndex,models::umbrellas as source};
-use sop_render::Renderer;
+use sop_world::models::umbrellas as source;
 pub use crate::native_umbrella_picture::State;
-impl State{
-    #[allow(clippy::too_many_arguments,reason="Existing Native Source weather/rig picture adapter")]
-    pub fn prepare(&mut self,crowd:&NativeCrowd,rig:Option<&CivilianView>,weather:&native_weather::State,rain:f64,life_size:bool,epoch:u32,map:&Arc<MapIndex>,renderer:&Renderer)->Result<()>{
-        self.prepare_with(crowd,rain,life_size,epoch,map,renderer,&mut|x,y,h|weather.umbrella_sheltered(x,y,h),&mut|id|rig.map(|r|r.umbrella_hand(id)).transpose().map(Option::flatten))
-    }
-}
 pub fn eligible(
     p: &crate::native_crowd::Pose,
     serial: u64,

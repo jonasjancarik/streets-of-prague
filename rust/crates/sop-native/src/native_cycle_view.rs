@@ -696,11 +696,10 @@ impl CycleView {
             let known=self.mounted_packets.iter().any(|(id,_)|*id==p.id);
             let distance=(p.x-input.camera.eye[0]).hypot(p.y+input.camera.eye[2]);
             let near=distance<=input.avatar_reach+if known{6.}else{0.}&&(known||distance>=0.3);
+            let detailed=self.ready.detailed&&input.street&&selected.close&&near&&p.rider.is_some_and(|r|r.seed.is_some_and(|seed|seed%14==self.detailed.prepared.source.choice.index() as u64))&&detailed_count<budget;
             #[cfg(not(target_arch="wasm32"))]
-            let natural=self.natural.as_ref().map(|n|n.selected_mounted(p.id));
-            #[cfg(target_arch="wasm32")]
-            let natural:Option<bool>=None;
-            if natural.unwrap_or(self.ready.detailed&&input.street&&selected.close&&near&&p.rider.is_some_and(|r|r.seed.is_some_and(|seed|seed%14==self.detailed.prepared.source.choice.index() as u64))&&detailed_count<budget){
+            let detailed=self.natural.as_ref().map_or(detailed,|n|n.selected_mounted(p.id));
+            if detailed{
                 detailed_ids[detailed_count]=Some(p.id);detailed_count+=1;
             }else if simple_count<SIMPLE_RIDERS{simple_ids[simple_count]=Some(p.id);simple_count+=1;}
         }}

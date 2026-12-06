@@ -568,7 +568,9 @@ async function capture(name, view) {
   const binStatus=binsCheck||rapierCheck?valid(await call({op:'status'})):null;
   const sampleState=binStatus??await call({op:'status'});
   const liveAa=sampleState.settings?.graphics?.antialiasing;
-  const captureSamples=liveAa?.live_ready?(liveAa.source_samples===0?1:liveAa.source_samples):expectedSamples;
+  // Edit readiness can be held by recovery uploads; the accepted AA choice
+  // still governs every draw and capture while that transaction is unavailable.
+  const captureSamples=liveAa?(liveAa.source_samples===0?1:liveAa.source_samples):expectedSamples;
   await call({op: 'capture', path: join(out, `${name}.png`)});
   const captured=JSON.parse(readFileSync(join(out,`${name}.json`)));
   assert.equal(captured.capture_samples,captureSamples,'capture used a different accepted HDR sample count');

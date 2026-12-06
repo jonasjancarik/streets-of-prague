@@ -325,13 +325,14 @@ fn graphics_messages_say_what_the_host_actually_does() {
         choice: Choice::Custom,
         ..d
     };
-    // Levels have no Rust owner: a gate, never a dead preset.
+    // No Quality owner: presets stay gated independently of population support.
+    let levels=|graphics|Snapshot{graphics,supports:Supports{crowd_density:false,traffic_density:false,..NATIVE},..snap()};
     for key in [Key::Left, Key::Right, Key::Activate] {
-        assert_eq!(p.input(key, snap()), Action::Consumed);
+        assert_eq!(p.input(key, levels(d)), Action::Consumed);
     }
-    assert_eq!(note(&mut p, d), "GRAPHICS LEVELS ARE NOT IN THIS GAME YET");
+    assert_eq!(p.rows(levels(d))[MESSAGE_ROW], "GRAPHICS LEVELS ARE NOT IN THIS GAME YET");
     assert_eq!(
-        note(&mut p, custom),
+        p.rows(levels(custom))[MESSAGE_ROW],
         "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET"
     );
     assert_eq!(
@@ -788,7 +789,7 @@ fn actual_water_capability_uses_same_chip_commands_and_late_hold(){
 #[test]
 fn shadow_controls_use_source_chips_actual_owner_and_localized_bounded_rows() {
     let mut p=Panel::default();graphics_page(&mut p);
-    let ready=Snapshot{supports:Supports{shadows:true,..NATIVE},..snap()};
+    let ready=Snapshot{supports:Supports{shadows:true,crowd_density:false,traffic_density:false,..NATIVE},..snap()};
     assert_eq!(p.input(Key::Right,ready),Action::Consumed);assert_eq!(p.page(),Page::Graphics);
     assert_eq!(p.input(Key::Activate,ready),Action::Consumed);assert_eq!(p.page(),Page::Shadows);
     assert_eq!(p.input(Key::Left,ready),Action::Edit(Edit::Shadows(crate::persistence::graphics::ShadowEdit::SunSize(1024))));
@@ -951,4 +952,21 @@ fn actual_population_rows_keep_source_chips_other_and_paused_host_gate(){
  p.input(Key::Activate,snapshot);p.population_text("4");assert!(p.back());assert!(!p.population_entry_active());assert_eq!(p.page(),Page::Population);
  let blocked=Snapshot{supports:BROWSER,..snapshot};assert_eq!(p.input(Key::Activate,blocked),Action::Consumed);assert!(!p.population_entry_active());
  for lang in [Lang::En,Lang::Cs]{p.set_language(lang);assert!(p.rows(snapshot).iter().all(|l|l.chars().count()<=WIDTH));snapshot.graphics.population.crowd_bits=Some(10_f64.to_bits());assert!(snapshot.graphics.population.restart_needed());assert!(p.rows(snapshot).iter().all(|l|l.chars().count()<=WIDTH));}
+}
+
+#[test]
+fn population_navigation_needs_no_sharpness_and_coexists_with_shadows(){
+ let mut p=Panel::default();graphics_page(&mut p);
+ let s=Snapshot{supports:Supports{crowd_density:true,traffic_density:true,..BROWSER},..snap()};
+ assert!(p.items(s).rows[0].editable);
+ assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert_eq!(p.page(),Page::Materials);
+ assert!(!p.items(s).rows[0].editable,"population must not unlock unfinished surfaces");
+ select(&mut p,Row::PopulationControls);p.input(Key::Activate,s);assert_eq!(p.page(),Page::Population);
+ assert!(p.items(s).rows[0].editable&&p.items(s).rows[1].editable);
+ assert!(p.back());assert!(p.back());
+ let held=Snapshot{supports:BROWSER,..s};assert!(!p.items(held).rows[0].editable);
+ for key in [Key::Left,Key::Right,Key::Activate]{p.input(key,held);assert_eq!(p.page(),Page::Graphics);}
+ let both=Snapshot{supports:Supports{shadows:true,..s.supports},..s};
+ p.input(Key::Right,both);assert_eq!(p.page(),Page::Materials);assert!(p.back());
+ p.input(Key::Activate,both);assert_eq!(p.page(),Page::Shadows);
 }
