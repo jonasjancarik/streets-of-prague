@@ -637,7 +637,11 @@ impl<S: Storage> Settings<S> {
                 row.value = "";
             }
         }
-        serde_json::json!(items)
+        // The shared fixed array fits the largest page. Export only this
+        // page's live rows so DOM/input consumers never expose padding slots.
+        let mut value=serde_json::json!(items);
+        value["rows"].as_array_mut().expect("structured Settings rows").truncate(items.row_count);
+        value
     }
     pub fn status(&self, minimap: bool) -> serde_json::Value {
         let fp = &self.prefs.first_person;
