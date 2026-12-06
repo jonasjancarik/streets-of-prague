@@ -66,6 +66,7 @@ fn pose(id: sop_core::city_identity::CityActorId, person: usize) -> PersonPose {
     animation.step(0.35, 1.);
     PersonPose {
         id,
+                revision:Default::default(),
         appearance: Appearance {
             group: 1,
             person,

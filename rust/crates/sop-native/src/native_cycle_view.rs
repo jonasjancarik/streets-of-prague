@@ -36,6 +36,8 @@ const DETAILED_RIDERS:usize=48;
 // Logical car/claim storage remains the actual1024 primary-car envelope.
 const MAX_COHORT: usize = crate::native_people_view::MAX_PEOPLE+SIMPLE_RIDERS;
 const FIRST_SEED: u64 = 104729;
+#[cfg(not(target_arch="wasm32"))]
+mod natural;
 pub type OutfitResolver = fn(&[[f64; 3]], AvatarLook) -> i8;
 
 /// Cold source resources. Neither the embedded source factories nor the real
@@ -168,6 +170,7 @@ pub struct Status {
     pub fitted: usize,
     pub simple_riders: usize,
     pub detailed_riders: usize,
+    pub detailed_people: usize,
     pub bags: usize,
     pub extra_people: usize,
     pub source_claims: u64,
@@ -225,6 +228,8 @@ pub struct CycleView {
     /// One controlled-picture receipt, paid inside size_of::<Self>() of the
     /// existing coordinator invoice (population_bytes); no per-actor registry.
     player_picture: Option<PlayerPicture>,
+    #[cfg(not(target_arch="wasm32"))]
+    natural:Option<Box<natural::Cohort>>,
 }
 /// The SELF cycle packet the bank actually committed: ID, exact frame and the
 /// renderer that holds it. Cleared before every publication attempt.
@@ -251,6 +256,8 @@ impl CycleView {
         let _overlap=budget.map(|b|b.reserve_memory(PreparedAvatar::CONTROLLER_BYTES)).transpose()?;
         let controller=self.detailed.prepared.civilian_controller(2,0)?;let packet=self.detailed.prepared.pose(&controller)?;
         self.detailed.controller=controller;self.detailed.packet=packet;
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(n)=&mut self.natural{n.reset(&self.detailed.prepared)?;}
         self.mounted.iter_mut().for_each(|p|*p=None);self.mounted_packets.clear();self.gameplay_elapsed=None;
         self.slot_indices.clear();self.free_slots.clear();self.free_slots.extend((0..self.cycle_limit).rev());self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();self.player_picture=None;Ok(())
     }
@@ -282,6 +289,8 @@ impl CycleView {
     pub fn parked_credit_bytes(&self)->usize{self.parked_memory.as_ref().map_or(0,|p|p.bytes())}
     pub fn people_capacity(&self)->usize { self.cohort_limit }
     pub const fn capacity_bytes()->usize { Self::population_bytes(MAX_COHORT) }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) const fn source_population_fixed_bytes(cohort:usize)->usize{Self::population_bytes(cohort)+natural::Cohort::header_bytes()}
     pub const fn population_bytes(cohort: usize)->usize {
         size_of::<Self>() + MAX_CYCLES*size_of::<usize>() + 2048*(size_of::<(CityActorId,usize)>()+1)+32
             +MAX_CYCLES*(size_of::<Option<Slot>>()+size_of::<CyclePose>()+size_of::<Selected>()+size_of::<u64>()+size_of::<CycleInstance>())
@@ -305,7 +314,10 @@ impl CycleView {
         let memory = budget.reserve_memory(Self::population_bytes(cohort))?;
         let mut view = Self::new_configured(assets, model, prepared, resolver, cohort, true)?;
         ensure!(view.retained_bytes() <= Self::population_bytes(cohort), "Source cycle/full Crowd invoice");
-        view._memory = Some(memory); Ok(view)
+        view._memory = Some(memory);
+        #[cfg(not(target_arch="wasm32"))]
+        {view.natural=Some(natural::Cohort::new(budget)?);ensure!(view._memory.as_ref().unwrap().bytes()+view.natural.as_ref().unwrap().fixed_credit()==Self::source_population_fixed_bytes(cohort),"complete Source M013 fixed owner invoice");}
+        Ok(view)
     }
     /// Cold same-donor owner. Every eligible actual M013 occupant shares one
     /// evaluator and prepaid packets; other donors keep the genuine FigureKit
@@ -370,6 +382,8 @@ impl CycleView {
             status: Status::default(),
             random: Default::default(),
             player_picture: None,
+            #[cfg(not(target_arch="wasm32"))]
+            natural:None,
         })
     }
     /// Readonly SELF receipt (Source CarPool.matrixOf): the exact frame the
@@ -606,6 +620,10 @@ impl CycleView {
     }
     #[allow(clippy::too_many_arguments,reason="Same people/controller/area picture with the genuine umbrella target")]
     pub fn update_with_people_areas_and_umbrella(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:Option<CityActorId>)->Result<()> {
+        self.update_with_people_areas_and_hands(model,poses,people,bags,dt,pack,&mut|p|Ok(umbrella==Some(p.id)))
+    }
+    #[allow(clippy::too_many_arguments,reason="One same-epoch Source body/people/area picture and current roof eligibility")]
+    pub fn update_with_people_areas_and_hands(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:&mut impl FnMut(&PersonPose)->Result<bool>)->Result<()>{
         ensure!(
             self.claims_finished && self.assets.owns(model),
             "native cycle frame/figure owner mismatch"
@@ -657,6 +675,8 @@ impl CycleView {
         self.simple.clear();
         self.bags.clear();
         let mut detailed = false;
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(n)=&mut self.natural{n.prepare(&self.detailed.prepared,&self.people,&self.poses,&self.selected,&self.group_order[..self.group_count],input,self.ready)?;}
         let mut detailed_ids=[None;DETAILED_RIDERS];let mut simple_ids=[None;SIMPLE_RIDERS];
         let mut detailed_count=0;let mut simple_count=0;
         let budget=usize::from(input.avatar_budget).saturating_sub(usize::from(self.ejected_person.is_some()));
@@ -667,7 +687,11 @@ impl CycleView {
             let known=self.mounted_packets.iter().any(|(id,_)|*id==p.id);
             let distance=(p.x-input.camera.eye[0]).hypot(p.y+input.camera.eye[2]);
             let near=distance<=input.avatar_reach+if known{6.}else{0.}&&(known||distance>=0.3);
-            if self.ready.detailed&&input.street&&selected.close&&near&&p.rider.is_some_and(|r|r.seed.is_some_and(|seed|seed%14==self.detailed.prepared.source.choice.index() as u64))&&detailed_count<budget{
+            #[cfg(not(target_arch="wasm32"))]
+            let natural=self.natural.as_ref().map(|n|n.selected_mounted(p.id));
+            #[cfg(target_arch="wasm32")]
+            let natural:Option<bool>=None;
+            if natural.unwrap_or(self.ready.detailed&&input.street&&selected.close&&near&&p.rider.is_some_and(|r|r.seed.is_some_and(|seed|seed%14==self.detailed.prepared.source.choice.index() as u64))&&detailed_count<budget){
                 detailed_ids[detailed_count]=Some(p.id);detailed_count+=1;
             }else if simple_count<SIMPLE_RIDERS{simple_ids[simple_count]=Some(p.id);simple_count+=1;}
         }}
@@ -778,6 +802,15 @@ impl CycleView {
                 self.detailed.visible && self.detailed.rebound.is_some_and(|(id, _, _)| id == p.id);
             let near = distance <= input.avatar_reach + if known { 6. } else { 0. }
                 && (known || distance >= 0.3);
+            #[cfg(not(target_arch="wasm32"))]
+            if let Some(n)=&mut self.natural{
+                if n.selected_person(&p){
+                    let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,f64::from(self.figure_size),umbrella(&p)?,&mut self.random)?;
+                    ensure!(self.mounted_packets.len()<DETAILED_RIDERS,"same M013 natural/mounted packet bank");
+                    self.mounted_packets.push((p.id,packet));
+                }else{ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");self.simple.push(source_person(model,p,look,self.figure_size)?);}
+                continue;
+            }
             let qualified = self.ready.detailed
                 && input.street
                 && near
@@ -814,7 +847,7 @@ impl CycleView {
                 let forward = (glam::DVec3::from_array(input.camera.target)
                     - glam::DVec3::from_array(input.camera.eye))
                 .normalize();
-                self.detailed.controller.set_umbrella(umbrella==Some(p.id));
+                self.detailed.controller.set_umbrella(umbrella(&p)?);
                 self.detailed.controller.update_with_idle_choice(
                     &prepared.source,
                     &prepared.clips,
@@ -862,6 +895,8 @@ impl CycleView {
                     .push(source_person(model, p, look, self.figure_size)?);
             }
         }
+        #[cfg(not(target_arch="wasm32"))]
+        if self.natural.is_some(){let len=self.mounted_packets.len();self.mounted_packets[..len].rotate_left(detailed_count);}
         if !detailed && self.detailed.visible {
             self.detailed
                 .controller
@@ -883,6 +918,10 @@ impl CycleView {
                 });
             }
         }
+        #[cfg(not(target_arch="wasm32"))]
+        let natural_people=self.natural.as_ref().map_or(0,|n|n.people_selected());
+        #[cfg(target_arch="wasm32")]
+        let natural_people=0;
         self.status = Status {
             frames: self.frames.len(),
             fitted: self
@@ -891,7 +930,8 @@ impl CycleView {
                 .filter(|f| f.key.detail == Detail::Fitted)
                 .count(),
             simple_riders: self.simple.len(),
-            detailed_riders: usize::from(detailed)+self.mounted_packets.len(),
+            detailed_riders: usize::from(detailed)+self.mounted_packets.len()-natural_people,
+            detailed_people:natural_people,
             bags: self.bags.len(),
             extra_people: self.people.len(),
             source_claims: self.next_ordinal,
@@ -919,6 +959,12 @@ impl CycleView {
     }
     pub fn instances(&self)->impl Iterator<Item=sop_render::city_avatars::Instance<'_>> {
         self.ejected_instance().into_iter().chain(self.mounted_packets.iter().map(|(id,packet)|sop_render::city_avatars::Instance{id:*id,packet}))
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn instances_with_inspector<'a>(&'a self,inspector:Option<sop_render::city_avatars::Instance<'a>>)->impl Iterator<Item=sop_render::city_avatars::Instance<'a>>{
+        let people=self.natural.as_ref().map_or(0,|n|n.people_selected());
+        let row=|(id,packet):&'a (CityActorId,AvatarDrawPacket)|sop_render::city_avatars::Instance{id:*id,packet};
+        self.mounted_packets[..people].iter().map(row).chain(inspector).chain(self.ejected_instance()).chain(self.mounted_packets[people..].iter().map(row))
     }
     pub fn instance(&self)->Option<sop_render::city_avatars::Instance<'_>>{self.ejected_instance().or_else(||self.mounted_packets.first().map(|(id,packet)|sop_render::city_avatars::Instance{id:*id,packet}))}
     fn ejected_instance(&self) -> Option<sop_render::city_avatars::Instance<'_>> {
@@ -1027,6 +1073,16 @@ impl CycleView {
             self.frames.pop();
         }
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn natural_enabled(&self)->bool{self.natural.is_some()}
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn set_natural_inspector(&mut self,offer:Option<(CityActorId,[f64;2])>){if let Some(n)=&mut self.natural{n.inspector=offer;}}
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn natural_inspector_selected(&self)->Option<bool>{self.natural.as_ref().map(|n|n.inspector_selected())}
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn natural_status(&self)->Option<serde_json::Value>{self.natural.as_ref().map(|n|n.status())}
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn natural_umbrella_hand(&self,id:CityActorId,revision:sop_core::crowd::PoseRevision)->Result<Option<[f64;3]>>{self.natural.as_ref().map(|n|n.hand(&self.detailed.prepared,id,revision)).transpose().map(Option::flatten)}
     pub fn status(&self) -> Status {
         self.status
     }

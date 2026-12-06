@@ -56,6 +56,7 @@ pub(crate) mod rider_reservation;
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Pose {
     pub id: CityActorId,
+    pub revision: crowd::PoseRevision,
     pub appearance: Appearance,
     pub x: f64,
     pub y: f64,
@@ -978,6 +979,7 @@ impl NativeCrowd {
                 let (sin, cos) = p.heading.sin_cos();
                 Pose {
                     id: a.id(),
+                    revision: a.pose_revision(),
                     appearance: p.appearance,
                     x: p.x,
                     y: p.y,
