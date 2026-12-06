@@ -73,6 +73,7 @@ fn actual_source_weather_and_shelter_control_particle_counts() -> Result<()> {
         let view = |street, ready| View {
             camera,
             extent: [960, 640],
+            aspect: 960. / 640.,
             street,
             ground: 0.,
             radius: 100.,
