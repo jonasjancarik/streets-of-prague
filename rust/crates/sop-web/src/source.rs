@@ -245,6 +245,9 @@ struct GpuWait {
     required: bool,
     needed: usize,
     available: usize,
+    resident:usize,
+    largest:usize,
+    window:usize,
 }
 pub(crate) struct State {
     pub cache: Cache<PreparedTile>,
@@ -1251,7 +1254,7 @@ impl State {
                 // Re-asked next frame; an acknowledged Queue copy or a retired
                 // page frees room. A required page also sheds optional pages
                 // at the next plan. Named in status while it waits.
-                self.gpu_wait = Some(GpuWait { ticket, required, needed: queue, available });
+                self.gpu_wait = Some(GpuWait { ticket, required, needed: queue, available,resident,largest,window });
                 return Ok(());
             }
             self.gpu_wait = None;
@@ -1399,10 +1402,12 @@ impl State {
                 // Only unacknowledged Queue copies may stand in the way here:
                 // the existing all-writes acknowledgment proves they are
                 // consumed (device loss and its deadline stay errors).
-                ensure!(
-                    self.queue_hold.is_some(),
-                    "Source GPU admission refused during recovery"
-                );
+                if self.queue_hold.is_none(){
+                    // This is also the initial cold path, before WebGame exists.
+                    // Preserve the actual refusal rather than losing all owned
+                    // page/part/loan facts behind a generic recovery message.
+                    anyhow::bail!("Source required page GPU admission: {}",self.required_gpu_refusal(renderer)?);
+                }
                 renderer.wait_source_preparation().await?;
                 self.queue_hold = None;
                 continue;
@@ -1410,6 +1415,21 @@ impl State {
             yield_browser().await?;
         }
         Ok(())
+    }
+    fn required_gpu_refusal(&self,renderer:&sop_render::Renderer)->Result<serde_json::Value>{
+        let wait=self.gpu_wait.context("actual Source page admission refusal absent")?;
+        let resident=self.cache.resident(wait.ticket.tile).filter(|r|r.ticket==wait.ticket).context("same refused Source page ticket")?;
+        let page=resident.payload.as_ref().context("same refused Source page payload")?;
+        let mut normal=std::collections::BTreeMap::<String,usize>::new();
+        let mut facades=std::collections::BTreeMap::<String,usize>::new();
+        for chunk in page.chunks.iter(){*normal.entry(format!("{:?}",chunk.material)).or_default()+=chunk.bytes();}
+        for chunk in page.facade_chunks.iter(){*facades.entry(format!("{:?}",chunk.family)).or_default()+=chunk.bytes();}
+        let counts=self.cache.counts();
+        Ok(serde_json::json!({"page":wait,"normal_parts":page.chunks.len(),"facade_parts":page.facade_chunks.len(),"normal_material_bytes":normal,"facade_family_bytes":facades,
+            "normal_vertices":page.chunks.iter().map(|c|c.vertices.len()).sum::<usize>(),"normal_indices":page.chunks.iter().map(|c|c.indices.len()).sum::<usize>(),
+            "cache_gpu_limit":self.cache.gpu_capacity(),"pages_gpu":counts.gpu_bytes,"external_gpu":counts.external_gpu_bytes,
+            "actor_resident_recipe":self.actor_gpu,"actor_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_paid":self.actor_queue,"actor_queue_actual":renderer.actor_queue_bytes(),"actor_queue_free":self.actor_queue_free,
+            "material_loan":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"presentation_loan":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held":self.queue_held(),"relief_gpu":self.relief_gpu,"police_pose_room":self.police_people_capacity}))
     }
     pub fn status(&self) -> serde_json::Value {
         // Bound each macro expansion independently; the snapshot schema and
