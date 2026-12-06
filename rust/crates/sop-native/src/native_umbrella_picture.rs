@@ -15,7 +15,6 @@ use std::{
     sync::{Arc, Weak},
 };
 pub struct State {
-    _memory: TemporaryCpu,
     capacity: usize,
     current: Vec<Row>,
     candidate: Vec<Row>,
@@ -24,6 +23,8 @@ pub struct State {
     epoch: u32,
     rig_start: u32,
     pub error: Option<String>,
+    held_rows: [Option<Row>; 48],
+    _memory: TemporaryCpu,
 }
 impl State {
     pub fn new<T>(cache: &Cache<T>, capacity: usize) -> Result<Self> {
@@ -60,6 +61,7 @@ impl State {
             map: Weak::new(),
             epoch: 0,
             rig_start: 0,
+            held_rows: [None; 48],
             error: None,
         })
     }
@@ -72,8 +74,8 @@ impl State {
         epoch: u32,
         map: &Arc<MapIndex>,
         renderer: &Renderer,
-        sheltered:&mut impl FnMut(f64,f64,f64)->bool,
-        hand:&mut impl FnMut(sop_core::city_identity::CityActorId)->Result<Option<[f64;3]>>,
+        sheltered: &mut impl FnMut(f64, f64, f64) -> bool,
+        hand: &mut impl FnMut(sop_core::city_identity::CityActorId) -> Result<Option<[f64; 3]>>,
     ) -> Result<()> {
         ensure!(
             crowd.umbrella_capacity() <= self.capacity,
@@ -81,7 +83,8 @@ impl State {
         );
         self.candidate.clear();
         self.ids.clear();
-        let mut held = None;
+        self.held_rows.fill(None);
+        let mut held = 0;
         for p in crowd.poses() {
             ensure!(
                 self.ids.len() < self.capacity,
@@ -91,24 +94,25 @@ impl State {
             let serial = crowd
                 .umbrella_serial(p.id)
                 .context("umbrella actual full Crowd source lease absent")?;
-            if !source::eligible(p.state,serial,rain,life_size,||sheltered(p.x,p.y,p.transform.origin[2]+1.8))? {
+            if !source::eligible(p.state, serial, rain, life_size, || {
+                sheltered(p.x, p.y, p.transform.origin[2] + 1.8)
+            })? {
                 continue;
             }
             let at = p.transform.origin;
-            let actual_hand=hand(p.id)?;
-            let matrix =
-                if let Some(hand) = actual_hand {
-                    source::gripped(serial, hand, p.h)?
-                } else {
-                    source::standing(
-                        serial,
-                        [at[0], at[2], -at[1]],
-                        p.h,
-                        p.animation.phase,
-                        (p.pace / 1.2).min(1.),
-                        if life_size { 1. } else { 1.35 },
-                    )?
-                };
+            let actual_hand = hand(p.id)?;
+            let matrix = if let Some(hand) = actual_hand {
+                source::gripped(serial, hand, p.h)?
+            } else {
+                source::standing(
+                    serial,
+                    [at[0], at[2], -at[1]],
+                    p.h,
+                    p.animation.phase,
+                    (p.pace / 1.2).min(1.),
+                    if life_size { 1. } else { 1.35 },
+                )?
+            };
             let instance = Instance {
                 matrix: matrix.as_mat4().to_cols_array_2d(),
                 colour: source::colour(serial),
@@ -128,8 +132,12 @@ impl State {
                 instance,
             };
             if actual_hand.is_some() {
-                ensure!(held.is_none(), "duplicate actual rig umbrella");
-                held = Some(row);
+                ensure!(
+                    held < self.held_rows.len(),
+                    "actual Source48 detailed umbrella hands"
+                );
+                self.held_rows[held] = Some(row);
+                held += 1;
             } else {
                 self.candidate.push(row);
             }
@@ -139,10 +147,8 @@ impl State {
             self.ids.windows(2).all(|p| p[0] != p[1]),
             "duplicate actual umbrella Source actor"
         );
-        let rig_start = self.candidate.len() as u32;
-        if let Some(row) = held {
-            self.candidate.push(row);
-        }
+        let rig_start = append_rig_rows(&mut self.candidate, &self.held_rows, held, self.capacity)?;
+        self.held_rows.fill(None);
         ensure!(
             self.candidate.len() <= self.capacity,
             "whole umbrella family capacity"
@@ -155,18 +161,31 @@ impl State {
         self.error = None;
         Ok(())
     }
-    #[cfg(target_arch="wasm32")]
-    pub fn bytes(&self)->usize{self._memory.bytes()}
-    #[cfg(target_arch="wasm32")]
-    pub fn rig(&self)->Option<sop_core::city_identity::CityActorId>{self.current.get(self.rig_start as usize).map(|r|r.id)}
+    #[cfg(target_arch = "wasm32")]
+    pub fn bytes(&self) -> usize {
+        self._memory.bytes()
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub fn rig(&self) -> Option<sop_core::city_identity::CityActorId> {
+        self.current.get(self.rig_start as usize).map(|r| r.id)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn retained_for(&self, epoch: u32, map: &Arc<MapIndex>) -> bool {
+        same_picture(&self.map, self.epoch, epoch, map)
+    }
     /// A recovered device accepts only this genuine retained picture owner.
-    #[cfg(target_arch="wasm32")]
-    pub fn reupload(&self,epoch:u32,map:&Arc<MapIndex>,renderer:&Renderer)->Result<()>{
-        if self.map.strong_count()==0{return Ok(());}
-        ensure!(self.epoch==epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"umbrella retained Source owner changed");
-        renderer.stage_umbrellas(epoch,map,&self.current,self.rig_start)
+    pub fn reupload(&self, epoch: u32, map: &Arc<MapIndex>, renderer: &Renderer) -> Result<()> {
+        if self.map.strong_count() == 0 {
+            return Ok(());
+        }
+        ensure!(
+            same_picture(&self.map, self.epoch, epoch, map),
+            "umbrella retained Source owner changed"
+        );
+        renderer.stage_umbrellas(epoch, map, &self.current, self.rig_start)
     }
     pub fn clear(&mut self) {
+        self.held_rows.fill(None);
         self.current.clear();
         self.candidate.clear();
         self.ids.clear();
@@ -218,5 +237,90 @@ impl State {
                 serde_json::json!({"id":r.id,"serial":r.serial,"canopy":canopy})
             });
         serde_json::json!({"closest":closest,"guide_override_implemented":false,"full_near_avatar_roster":false,"rows_hash":format!("{digest:016x}"),"capacity":self.capacity,"count":self.current.len(),"held_casters":self.current.len()-self.rig_start as usize,"epoch":self.epoch,"current_owner":self.epoch==epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"cpu_bytes":size_of::<Self>()+self.capacity*(2*size_of::<Row>()+8)+size_of::<MapIndex>()+16+1024,"error":self.error,"sample":self.current.iter().take(8).map(|r|serde_json::json!({"id":r.id,"serial":r.serial,"matrix":r.instance.matrix,"colour":r.instance.colour})).collect::<Vec<_>>()})
+    }
+}
+
+fn same_picture(owner: &Weak<MapIndex>, accepted: u32, epoch: u32, map: &Arc<MapIndex>) -> bool {
+    owner.strong_count() > 0 && accepted == epoch && owner.ptr_eq(&Arc::downgrade(map))
+}
+/// Existing same-bank stable coarse prefix and actual-rig suffix. No sort or
+/// allocation: the full Source population row bank was paid before creation.
+fn append_rig_rows(
+    rows: &mut Vec<Row>,
+    held: &[Option<Row>; 48],
+    count: usize,
+    capacity: usize,
+) -> Result<u32> {
+    ensure!(
+        count <= held.len()
+            && rows
+                .len()
+                .checked_add(count)
+                .is_some_and(|n| n <= capacity && n <= rows.capacity()),
+        "whole paid umbrella suffix room"
+    );
+    ensure!(
+        held[..count].iter().all(Option::is_some),
+        "complete actual umbrella rig suffix"
+    );
+    let first = rows.len() as u32;
+    rows.extend(held[..count].iter().flatten().copied());
+    Ok(first)
+}
+#[cfg(test)]
+mod rig_tests {
+    use super::*;
+    #[test]
+    fn retained_rows_recovery_requires_same_actual_map_epoch_and_live_owner() {
+        let bytes = include_bytes!("../../../tests/fixtures/ujezd/index.json");
+        let map = Arc::new(MapIndex::decode(bytes).unwrap());
+        let same = map.clone();
+        let foreign = Arc::new(MapIndex::decode(bytes).unwrap());
+        let owner = Arc::downgrade(&map);
+        assert!(same_picture(&owner, 7, 7, &same));
+        assert!(!same_picture(&owner, 7, 8, &same));
+        assert!(!same_picture(&owner, 7, 7, &foreign));
+        drop(map);
+        drop(same);
+        assert!(!same_picture(&owner, 7, 7, &foreign));
+    }
+    #[test]
+    fn same_funded_bank_keeps_coarse_and_multiple_rig_source_order() {
+        let graph = sop_core::network::GraphBudget::new(Default::default());
+        let ids = sop_core::city_identity::CityIds::new(&graph, 4).unwrap();
+        let leases = (0..4).map(|_| ids.allocate().unwrap()).collect::<Vec<_>>();
+        let row = |i: usize, gripped: bool| Row {
+            id: leases[i].id(),
+            serial: i as u64,
+            instance: Instance {
+                matrix: if gripped {
+                    source::gripped(i as u64, [i as f64, 1.8, 0.], 0.).unwrap()
+                } else {
+                    source::standing(i as u64, [i as f64, 0., 0.], 0., 0., 0., 1.).unwrap()
+                }
+                .as_mat4()
+                .to_cols_array_2d(),
+                colour: source::colour(i as u64),
+            },
+        };
+        let mut rows = Vec::with_capacity(4);
+        rows.push(row(0, false));
+        rows.push(row(2, false));
+        let mut held = [None; 48];
+        held[0] = Some(row(1, true));
+        held[1] = Some(row(3, true));
+        assert_eq!(append_rig_rows(&mut rows, &held, 2, 4).unwrap(), 2);
+        assert_eq!(
+            rows.iter().map(|r| r.serial).collect::<Vec<_>>(),
+            [0, 2, 1, 3]
+        );
+        assert_eq!(rows.capacity(), 4);
+        let saved = rows.iter().map(|r| r.serial).collect::<Vec<_>>();
+        assert!(append_rig_rows(&mut rows, &held, 1, 4).is_err());
+        assert_eq!(rows.iter().map(|r| r.serial).collect::<Vec<_>>(), saved);
+        println!(
+            "umbrella actual Source48 inline rig scratch={}B",
+            size_of::<[Option<Row>; 48]>()
+        );
     }
 }

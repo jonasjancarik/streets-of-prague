@@ -7677,7 +7677,7 @@ impl App {
         serde_json::json!({"requested":self.options.cycles,"consumers_requested":self.cycle_consumers_requested(),"assets_ready":self.cycle_visuals.is_some(),
             "ready":renderer.is_some_and(|r|native_cycle_view::Ready::from_renderer(r).basic()),"error":self.cycle_error,
             "view":self.cycle_visuals.as_ref().map(|v|v.status()),"contacts":self.cycle_contacts.as_ref().map(|c|c.status()),
-            "render":renderer.and_then(|r|r.city_cycle_status()),"simple_people":renderer.and_then(|r|r.simple_people_status()),
+            "render":renderer.and_then(|r|r.city_cycle_status()),"simple_people":renderer.and_then(|r|r.simple_people_status()),"natural_m013":self.cycle_visuals.as_ref().and_then(|v|v.natural_status()),
             "environment_ready":renderer.is_some_and(|r|r.city_cycle_environment_ready()),
             "ground_bags":renderer.and_then(|r|r.ground_bag_status()),
             "carried_bag":{"carried":self.carried_bag.carried(),"parcel":self.carried_bag.parcel(),
@@ -8557,7 +8557,7 @@ impl App {
         view.update_with_life_size(
             &mvp.avatar,
             self.city_crowd.iter().flat_map(|c|c.poses()).map(|p|native_people_view::PersonPose {
-                id:p.id, appearance:p.appearance, rider_seed:p.rider_seed,
+                id:p.id, revision:p.revision, appearance:p.appearance, rider_seed:p.rider_seed,
                 animation:p.animation, transform:p.transform, held:p.held,
             }),
             native_people_view::Input { street:detail },
@@ -8621,6 +8621,7 @@ impl App {
                 contacts,
             )
             .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
+        view.set_natural_inspector(self.crowd_visuals.as_ref().and_then(|v|v.inspector.as_ref().filter(|i|i.owns(&v.prepared)&&i.ready(&gpu.renderer))).and_then(|i|i.offer()));
         view.plan_claims_with_life_size(
             bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())),
             native_cycle_view::Input {
@@ -8629,7 +8630,7 @@ impl App {
                 bag_life_size: self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
                     && gpu.renderer.detailed_avatar_active(),
                 car_reach: tier.car_reach,
-                avatar_reach: tier.avatar_reach, avatar_budget:tier.avatars.saturating_sub(u8::from(self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some()))+u8::from(self.police.inspector.as_ref().is_some_and(|i|i.id().is_some()))),
+                avatar_reach: tier.avatar_reach, avatar_budget:if view.natural_enabled(){tier.avatars}else{tier.avatars.saturating_sub(u8::from(self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some()))+u8::from(self.crowd_visuals.as_ref().and_then(|v|v.inspector.as_ref()).is_some_and(|i|i.instance().is_some())))},
                 night: self
                     .lighting_state
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
@@ -8654,7 +8655,8 @@ impl App {
                 contacts,
             )
             .map_err(|e| anyhow::anyhow!("cycle post-claim poses: {e:?}"))?;
-        view.update_with_people_and_areas(
+        let rain=self.progress.weather.conditions().rain;let weather=self.weather.borrow();
+        view.update_with_people_areas_and_hands(
             &mvp.avatar,
             bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())),
             self.city_crowd
@@ -8662,6 +8664,7 @@ impl App {
                 .flat_map(|c| c.poses())
                 .map(|p| native_cycle_view::PersonPose {
                     id: p.id,
+                    revision: p.revision,
                     appearance: p.appearance,
                     rider_seed: p.rider_seed,
                     animation: p.animation,
@@ -8671,7 +8674,12 @@ impl App {
             contacts.bags(),
             dt,
             &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
+            &mut|p|{let crowd=self.city_crowd.as_ref().context("same M013 Crowd umbrella owner")?;
+                anyhow::ensure!(crowd.contact_revision(p.id)==Some(p.revision),"M013 umbrella full ID/revision");
+                let (person,_)=crowd.contact_person(p.id).context("M013 actual umbrella person")?;
+                sop_world::models::umbrellas::eligible(person.state,person.serial,rain,life_size,||weather.umbrella_sheltered(p.transform.origin[0],p.transform.origin[1],p.transform.origin[2]+1.8))},
         )?;
+        if let Some(selected)=view.natural_inspector_selected()&&let Some(i)=self.crowd_visuals.as_mut().and_then(|v|v.inspector.as_mut()){i.source_claim(selected);}
         Ok(())
     }
     #[allow(
@@ -8714,7 +8722,7 @@ impl App {
             let detailed= civilian.inspector.as_ref().filter(|i|i.owns(&civilian.prepared)&&i.ready(&gpu.renderer)).and_then(|i|i.instance());
             // Validate and publish all actual same-model roles in ONE retained
             // cohort; the coarse inspector is suppressed only for that same ID.
-            {let roles=civilian.instance().into_iter().chain(detailed).chain(view.instances());
+            {let roles=civilian.instance().into_iter().chain(view.instances_with_inspector(detailed));
             let mut roles=roles.peekable();
             if let Some(first)=roles.peek().copied(){let mut cohort=[first;50];let mut count=0;for role in roles{anyhow::ensure!(count<cohort.len(),"actual shared avatar packet capacity");cohort[count]=role;count+=1;}anyhow::ensure!(count<=48,"Source tier shared M013 reservation bound");gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}else{gpu.renderer.clear_city_avatars();}}
             let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten().filter(|p|detailed.is_none_or(|d|d.id!=p.id));

@@ -268,6 +268,7 @@ impl City {
                 .iter()
                 .map(|p| crate::native_cycle_view::PersonPose {
                     id: p.id,
+                    revision: p.revision,
                     appearance: p.appearance,
                     rider_seed: p.rider_seed,
                     animation: p.animation,

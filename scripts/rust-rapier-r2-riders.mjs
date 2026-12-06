@@ -5,6 +5,28 @@ import{createHash}from'node:crypto';
 import{pursuit}from'./rust-driving-controls.mjs';
 import{usableWay}from'./rust-taxi-route-check.mjs';
 import{actorKey,cyclePoses,validateCycles}from'./rust-smoke-cycles.mjs';
+// Same accepted M013 picture: no actor request, placement or RNG operation.
+export function naturalM013(s){
+ const n=s.cycles?.natural_m013;if(!n)return null;
+ assert.equal(n.donor,'male-adult-07');assert.equal(n.choice,9);assert.equal(n.bank_bound,48);
+ assert(Number.isSafeInteger(n.controllers)&&n.controllers>=0&&n.controllers<=48);
+ assert(n.actual_cpu_bytes<=n.header_credit+n.controller_credit,'M013 controller/selector payload lacks its real Graph loan');
+ assert(Array.isArray(n.selected)&&n.selected.length<=48);
+ const key=id=>JSON.stringify(id),seen=new Set();
+ for(const row of n.selected){assert(!seen.has(key(row.id)),'M013 full ID appears twice');seen.add(key(row.id));assert([0,1,2].includes(row.kind));assert(Number.isFinite(row.distance)&&row.distance>=0);}
+ assert.equal(n.selected.filter(r=>r.kind===0).length,n.selected_people);
+ assert.equal(n.selected.some(r=>r.kind===1),n.inspector_selected);
+ if(!s.physics?.held_source_prefix){
+  const limit=s.settings?.graphics?.source_inputs?.street?.avatars;if(limit!==undefined)assert(n.selected.length<=limit,'same-model claim exceeded the actual cached Source budget');
+  for(const row of n.selected){
+   if(row.kind===0){const p=s.crowd?.state?.poses?.find(p=>key(p.id)===key(row.id));assert(p&&p.appearance.choice===9,'M013 person lost its same current Crowd owner');assert.deepEqual(row.revision,p.revision,'M013 pose revision crossed Source reuse');}
+   if(row.kind===2){const p=cyclePoses(s).find(p=>key(p.id)===key(row.id));assert(p?.rider&&p.rider.seed%14===9,'M013 mounted packet has a different genuine donor');}
+  }
+ }
+ if(s.capture_draw)assert(n.selected.length<=s.capture_draw.city_avatar_instances,'actual selected M013 packet missing from the shared draw');
+ assert.equal(n.other_donors_ready,false);assert.equal(n.global_role_priority_complete,false);
+ return{selected:n.selected.length,natural_people:n.selected_people,inspector:n.inspector_selected,controllers:n.controllers,refused:n.refused,scope:'M013 only; other13 donors and role fallback remain required'};
+}
 const same=(a,b)=>actorKey({id:a})===actorKey({id:b});
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));

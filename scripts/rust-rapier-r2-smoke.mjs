@@ -20,6 +20,7 @@ const profile='rapier_r2_original_hatch_kinematic_legacy_proxies',wrap=h=>Math.a
 const finite=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite),same=(a,b)=>a[0]===b[0]&&a[1]===b[1];
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 export function validate(s){
+ naturalM013(s);
  assert(!s.physics?.r2_unsupported_trunk,`unsupported genuine standing-trunk contact: ${JSON.stringify(s.physics?.r2_unsupported_trunk)}`);
  // A zero-step preparation hold can wait for an actual same-epoch graph job.
  // Missing consumers without such work remain immediate semantic refusals.
