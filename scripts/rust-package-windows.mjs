@@ -289,7 +289,8 @@ export function dependencyNoticesIdentity(files, target=NOTICE_TARGET) {
     || m.collection !== (featured?collectionCommand(selection,target):target===NOTICE_TARGET?NOTICE_COLLECTION:collectionCommand(null,target))) fail('dependency notices target/collection provenance differs');
   if (!hex64(m.metadata_sha256) || m.cargo_lock_sha256 !== sha256(lock)) fail('dependency notices Cargo.lock provenance differs');
   const locked = lockChecksums(lock), seen = new Set(), expected = new Set(['notices-manifest.json','INDEX.txt','Cargo.lock']);
-  const upstream=supplemented?importSupplements(m.upstream_supplements,map,locked):{byPackage:new Map(),files:[]};
+  const emptyHost=host&&Array.isArray(m.upstream_supplements)&&m.upstream_supplements.length===0;
+  const upstream=supplemented&&!emptyHost?importSupplements(m.upstream_supplements,map,locked):{byPackage:new Map(),files:[]};
   if (!Array.isArray(m.third_party_crates) || m.third_party_crates.length > 1024 || !Array.isArray(m.workspace_packages) || m.workspace_packages.length > 1024) fail('dependency notices package cap');
   const roles = a => {
     if (!Array.isArray(a) || a.length < 1 || a.length > 2 || new Set(a).size !== a.length || a.some(x => !['runtime','build'].includes(x))) fail('invalid dependency notice roles');
@@ -1357,7 +1358,7 @@ export function build(opts) {
     inputs:launcherInputs,
     ...(stop?{stopBank:stop.identity}:{}),
     ...(departures?{departures:{directory:`public/data/${departuresArea}`,indexSha256:sha256(readRegular(join(departures,'index.json'),64<<20)),area:departuresIndex.area,built:departuresIndex.built}}:{}),
-    notice: `Native ${platform.os} preview. Not a release; not validated on other devices; incomplete compared with the browser game.`,
+    notice: platform.os==='win32'?'Native Windows preview. Not a release; not validated on other devices; incomplete compared with the browser game.':`Native ${platform.os} preview. Not a release; not validated on other devices; incomplete compared with the browser game.`,
     created: new Date().toISOString(),
     packager: { commit: packagerCommit, dirty: packagerDirty === null ? null : packagerDirty !== '', node: process.version,
       scriptSha256:sha256(readRegular(fileURLToPath(import.meta.url))),assetSpecSha256:sha256(readRegular(specPath)) },

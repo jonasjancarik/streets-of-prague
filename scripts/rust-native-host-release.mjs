@@ -14,7 +14,7 @@ const hash=b=>createHash('sha256').update(b).digest('hex');
 const inside=(root,p)=>{const r=relative(root,p);return r===''||!isAbsolute(r)&&r!=='..'&&!r.startsWith(`..${sep}`);};
 function run(file,args,env,cwd){const r=spawnSync(file,args,{env,cwd,encoding:'utf8',timeout:30000,maxBuffer:4<<20});check(!r.error&&r.status===0,`tool probe failed: ${file} ${args[0]??''}`);return r.stdout.trim();}
 function absolute(path){check(typeof path==='string'&&isAbsolute(path)&&path.length<=4096&&!/[\x00-\x1f=]/.test(path),'bounded absolute path required');return resolve(path);}
-function noLinks(path){for(let p=path;;p=dirname(p)){if(existsSync(p))check(!lstatSync(p).isSymbolicLink(),'source/target path links refused');if(dirname(p)===p)break;}}
+function noLinks(path){for(let p=path;;p=dirname(p)){try{check(!lstatSync(p).isSymbolicLink(),'source/target path links refused');}catch(e){if(e.code!=='ENOENT')throw e;}if(dirname(p)===p)break;}}
 function directory(path){path=absolute(path);noLinks(path);check(lstatSync(path).isDirectory(),'directory required');return realpathSync(path);}
 function bytes(path,max=4<<20){const stat=lstatSync(path);check(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=max,'bounded regular file');return readFileSync(path);}
 // Installed SDK/compiler selectors commonly use system-managed symlinks. Record
@@ -22,8 +22,14 @@ function bytes(path,max=4<<20){const stat=lstatSync(path);check(stat.isFile()&&!
 function tool(path,args,env){const selected=absolute(path),actual=realpathSync(selected);check(lstatSync(actual).isFile(),'actual tool file');return {selected,path:actual,...fileIdentity(actual),version:run(actual,args,env)};}
 function which(name,env){return run('/bin/sh',['-c','command -v "$1"','sop-tool',name],env);}
 export function hostLinkPolicy(target){const p=nativePlatform(target);check(p.os!=='win32','use existing Windows release recipe');return p.os==='darwin'?['-no_uuid']:['--build-id=none'];}
+export function macDeploymentTarget(value,lock){
+  check(/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/.test(value??''),'explicit macOS deployment target required');
+  check(/name = "cpal"\r?\nversion = "0\.18\.2"/.test(lock),'review actual CPAL minimum OS after lock change');
+  const [major,minor]=value.split('.').map(Number);check(major>14||major===14&&minor>=2,'actual CPAL0.18.2 CoreAudio requires macOS14.2 or newer');return value;
+}
 export function nativeHostReleasePlan(opts,env=process.env){
   const platform=nativePlatform(opts.target);check(platform.os!=='win32'&&process.platform===platform.os&&process.arch===platform.arch,'requires actual selected Unix host/architecture; no cross-build claim');
+  for(const key of Object.keys(env))if(/^(?:SDKROOT|MACOSX_DEPLOYMENT_TARGET|CMAKE_.+|PKG_CONFIG_.+|CC_SHELL_ESCAPED_FLAGS|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|LIBCLANG_PATH|COMPILER_PATH|GCC_EXEC_PREFIX|DYLD_.+|LD_LIBRARY_PATH|LD_PRELOAD|DEVELOPER_DIR|TOOLCHAINS|BASH_ENV|ENV)$/.test(key))check(!env[key],`conflicting inherited ${key}`);
   const source=cleanNativeReleaseSource(opts.checkout,env);
   const targetDir=absolute(opts.targetDir);noLinks(targetDir);directory(dirname(targetDir));
   check(!existsSync(targetDir)&&!inside(source.checkout,targetDir)&&!/(?:^|\/)rust\/target(?:\/|$)/.test(targetDir),'fresh target outside checkout/mutable target required');
@@ -32,28 +38,29 @@ export function nativeHostReleasePlan(opts,env=process.env){
   const llvm=directory(opts.llvmRoot);
   for(const root of [cargoHome,rustupHome,sysroot,llvm])check(!inside(root,targetDir),'target overlaps tool ownership');
   for(const [name,value]of [['CARGO_HOME',cargoHome],['RUSTUP_HOME',rustupHome],['RUSTUP_TOOLCHAIN',`${source.rustChannel}-${platform.target}`]])check(!env[name]||env[name]===value,`conflicting ${name}`);
-  for(const key of ['SDKROOT','MACOSX_DEPLOYMENT_TARGET','CMAKE_TOOLCHAIN_FILE','PKG_CONFIG_PATH','PKG_CONFIG_LIBDIR','PKG_CONFIG_SYSROOT_DIR','CC_SHELL_ESCAPED_FLAGS'])check(!env[key],`conflicting inherited ${key}`);
   const configs=new Set([cargoHome]);for(let p=join(source.checkout,'rust');;p=dirname(p)){configs.add(join(p,'.cargo'));if(dirname(p)===p)break;}
   for(const dir of configs)for(const name of ['config','config.toml'])check(!existsSync(join(dir,name)),'implicit Cargo configuration refused');
   const publicRoot=directory(opts.publicRoot??join(source.checkout,'public')),dataRoot=directory(opts.dataRoot??join(publicRoot,'data/praha_now'));
-  const index=bytes(join(dataRoot,'index.json'),16<<20);check(JSON.parse(index)&&typeof JSON.parse(index)==='object','actual map index');
+  const index=bytes(join(dataRoot,'index.json'),16<<20),map=JSON.parse(index);check(map&&typeof map==='object'&&!Array.isArray(map),'actual map index');
   for(const [name,value]of [['SOP_NATIVE_PUBLIC',publicRoot],['SOP_NATIVE_DATA',dataRoot]])check(!env[name]||resolve(env[name])===value,`conflicting ${name}`);
   const variables={CARGO_HOME:cargoHome,RUSTUP_HOME:rustupHome,RUSTUP_TOOLCHAIN:`${source.rustChannel}-${platform.target}`,RUSTUP_NO_UPDATE_CHECK:'1',SOURCE_DATE_EPOCH:source.sourceDateEpoch,TZ:'UTC',LC_ALL:'C',CARGO_NET_OFFLINE:'true',CARGO_INCREMENTAL:'0',SOP_NATIVE_PUBLIC:publicRoot,SOP_NATIVE_DATA:dataRoot};
   variables.PATH=[join(llvm,'bin'),join(sysroot,'bin'),join(cargoHome,'bin'),env.PATH??''].join(delimiter);
   const probe={...env,...variables};
   const tools={git:tool(which('git',probe),['--version'],probe),rustc:tool(join(sysroot,'bin/rustc'),['-vV'],probe),cargo:tool(join(sysroot,'bin/cargo'),['--version','--verbose'],probe),rustup:tool(join(cargoHome,'bin/rustup'),['--version'],probe),cc:tool(join(llvm,'bin/clang'),['--version'],probe),cxx:tool(join(llvm,'bin/clang++'),['--version'],probe),ar:tool(join(llvm,'bin/llvm-ar'),['--version'],probe)};
   check(tools.rustc.version.startsWith(`rustc ${source.rustChannel} `)&&tools.rustc.version.includes(`host: ${platform.target}`)&&tools.cargo.version.includes(`release: ${source.rustChannel}`)&&tools.cargo.version.includes(`host: ${platform.target}`),'actual pinned Rust/Cargo host');
+  for(const name of ['cc','cxx']){const target=run(tools[name].path,['-dumpmachine'],probe);check((platform.arch==='x64'?/^x86_64-/:/^(?:aarch64|arm64)-/).test(target)&&(platform.os==='darwin'?target.includes('apple-darwin'):target.includes('linux-gnu')),'actual native compiler target');tools[name].target=target;}
   check(realpathSync(run(tools.rustc.path,['--print','sysroot'],probe))===sysroot,'actual Rust sysroot');
   check(realpathSync(run(tools.rustup.path,['which','rustc','--toolchain',variables.RUSTUP_TOOLCHAIN],probe))===tools.rustc.path,'actual Rustup selection');
   check(run(tools.ar.path,['--help'],probe).includes('[D] - use zero for timestamps and uids/gids (default)'),'actual deterministic archive support');
   const components=[{path:join(sysroot,'lib/rustlib/multirust-channel-manifest.toml'),...fileIdentity(join(sysroot,'lib/rustlib/multirust-channel-manifest.toml'))}];
   let sdk=null,prerequisites=[];const roots=[[source.checkout,'/sop/source'],[sysroot,'/sop/toolchain'],[cargoHome,'/sop/cargo'],[llvm,'/sop/llvm'],[targetDir,'/sop/target']];
   if(platform.os==='darwin'){
-    check(/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/.test(opts.deploymentTarget??''),'explicit macOS deployment target required');
+    macDeploymentTarget(opts.deploymentTarget,bytes(join(source.checkout,'rust/Cargo.lock')).toString());
     tools.xcrun=tool('/usr/bin/xcrun',['--version'],probe);
     const root=realpathSync(run(tools.xcrun.path,['--sdk','macosx','--show-sdk-path'],probe));
     const settings=join(root,'SDKSettings.json');bytes(settings,1<<20);components.push({path:settings,...fileIdentity(settings)});
-    tools.ld=tool(run(tools.xcrun.path,['--sdk','macosx','--find','ld'],probe),['-v'],probe);
+    const ld=realpathSync(run(tools.xcrun.path,['--sdk','macosx','--find','ld'],probe));
+    tools.ld={path:ld,...fileIdentity(ld),version:run('/usr/bin/what',[ld],probe)};
     sdk={root,version:run(tools.xcrun.path,['--sdk','macosx','--show-sdk-version'],probe),build:run(tools.xcrun.path,['--sdk','macosx','--show-sdk-build-version'],probe),deploymentTarget:opts.deploymentTarget};
     variables.SDKROOT=root;variables.MACOSX_DEPLOYMENT_TARGET=opts.deploymentTarget;roots.push([root,'/sop/sdk']);
   }else{
@@ -83,6 +90,7 @@ export function verifyNativeHostReleaseArtifact(plan){
   const raw=bytes(plan.expectedExecutable,512<<20),identity=nativeBuildIdentity(raw),info=unixBinaryInfo(raw,plan.target);
   check(identity&&identity.dirty===false&&identity.commit===plan.source.commit&&identity.native===plan.source.native&&identity.game===plan.source.describe,'actual embedded identity differs from clean planned source');
   check(unixImportProblems(info).length===0,'non-system binary dependency/search path');
+  check(info.format==='Mach-O64'?info.uuid===null:info.buildIds.length===0,'actual binary does not match planned UUID/build-id suppression');
   check(!plan.sdk||info.minimumOS===`${plan.sdk.deploymentTarget}${plan.sdk.deploymentTarget.split('.').length===2?'.0':''}`,'actual Mach-O minimum OS differs');
   const strings=[raw.toString('latin1'),raw.toString('utf16le'),raw.subarray(1).toString('utf16le')];
   check(sourcePathAudit(raw).clean&&!plan.remappings.some(m=>strings.some(s=>s.includes(m.from))),'actual binary contains physical remap roots/source paths');

@@ -125,7 +125,7 @@ const GAPS = [
   'Missing text requires review. A licence expression or download URL is not replacement licence text.',
   'Project AGPL obligations, corresponding source and build/install information are separate release work; source archives are not included.',
   'Keep existing project, asset, audio/DSP, Chromium, Skia, V8 and Three notices. This bundle neither replaces nor audits those inputs.',
-  'Compiler, Rust sysroot, linker/runtime redistributables and actual host system-library dependency qualification remain separate.',
+  'Compiler, Rust sysroot, linker/runtime redistributables and PE/system-DLL dependency qualification remain separate.',
 ];
 
 export const collectionCommand = (selection,target=TARGET) => 'cargo metadata --format-version 1 --locked --offline --filter-platform '
@@ -222,7 +222,7 @@ export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection =
       const record={path,bytes:f.data.length,sha256:sha(f.data)};files.push({...record,data:f.data});return record;
     })}));
   const vendored=crates.filter(c=>c.source==='vendored').length;
-  const gaps=[...GAPS,...(vendored?['Pinned vendored Naga evidence is included; full source-archive and exact linked-content review remain separate.']:[]),...(upstream.length?[SUPPLEMENT_GAP]:[])];
+  const gaps=[...GAPS.map(g=>target===TARGET?g:g.replace('PE/system-DLL','ELF/Mach-O/system-library')),...(vendored?['Pinned vendored Naga evidence is included; full source-archive and exact linked-content review remain separate.']:[]),...(upstream.length?[SUPPLEMENT_GAP]:[])];
   const installedMissing=crates.filter(c=>!c.texts.length).map(c=>`${c.name}@${c.version}`);
   const manifest = { schema: target!==WINDOWS_TARGET?'sop-native-dependency-notices/5':upstream.length?'sop-windows-dependency-notices/4':vendored?'sop-windows-dependency-notices/3':featureProof ? 'sop-windows-dependency-notices/2' : 'sop-windows-dependency-notices/1', target, root_package: 'sop-native',
     collection: collectionCommand(featureProof?.selection,target),

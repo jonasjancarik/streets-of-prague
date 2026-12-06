@@ -6,7 +6,9 @@ jobs:
   native:
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        # Windows keeps its existing compile/test policy. Unix declarations
+        # below explicitly name each actual runner architecture.
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -17,9 +19,6 @@ jobs:
         with:
           toolchain: '1.100.1'
           components: rustfmt, clippy
-      - name: Linux window and audio development libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
@@ -29,6 +28,66 @@ jobs:
         run: cargo build -p sop-native --release --locked
       - name: Native Rapier release build
         run: cargo build -p sop-native --release --features rapier-physics --locked
+  unix:
+    name: Unix build readiness (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            node_arch: x64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            node_arch: x64
+          - os: macos-15
+            target: aarch64-apple-darwin
+            node_arch: arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      # Actual locked CPAL0.18.2 CoreAudio minimum, not a 10.x/13.x claim.
+      MACOSX_DEPLOYMENT_TARGET: '14.2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
+      - name: Verify actual host target (no cross-build claim)
+        shell: bash
+        run: |
+          rustc -vV | grep -Fx 'host: ${{ matrix.target }}'
+          test "$(node -p process.arch)" = '${{ matrix.node_arch }}'
+      - name: Linux window/audio/controller development prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config clang lld libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
+      - name: Bounded platform/package/notice fixtures (no game/device execution)
+        run: node --test scripts/rust-native-platforms.test.mjs scripts/rust-windows-notices.test.mjs
+      - name: Format
+        working-directory: rust
+        run: cargo fmt --all -- --check
+      - name: All target declarations
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets --all-features --target ${{ matrix.target }} --locked -- -D warnings
+      - name: Compile all test targets (actual generated map is not in Git)
+        working-directory: rust
+        run: cargo test --workspace --all-features --target ${{ matrix.target }} --locked --no-run
+      - name: Shared source-independent Core ownership/routes
+        working-directory: rust
+        run: cargo test -p sop-core --test police_routes --target ${{ matrix.target }} --locked
+      - name: Native default release build
+        working-directory: rust
+        run: cargo build -p sop-native --release --target ${{ matrix.target }} --locked
+      - name: Native Physical/Rapier release build
+        working-directory: rust
+        run: cargo build -p sop-native --release --features rapier-physics --target ${{ matrix.target }} --locked
+      - name: Record unqualified platform gates
+        shell: bash
+        run: |
+          echo 'Build readiness only: no remapped/reproducible-release, full-map runtime, audio/GPU/device, package extraction or clean-machine acceptance is claimed.' >> "$GITHUB_STEP_SUMMARY"
   wasm:
     runs-on: ubuntu-latest
     defaults:
