@@ -1024,6 +1024,7 @@ impl State {
             Ok(Finished::Footfall(field))=>{drop(field);drop(permit);anyhow::bail!("page worker returned map Footfall");}
             Ok(Finished::TrafficMetadata(metadata))=>{drop(metadata);drop(permit);anyhow::bail!("page worker returned traffic metadata");}
             Ok(Finished::TrafficGround{world,..})=>{drop(world);drop(permit);anyhow::bail!("page worker returned traffic ground");}
+            Ok(Finished::WeatherGround{projection,..})=>{drop(projection);drop(permit);anyhow::bail!("page worker returned weather projection");}
             Ok(Finished::Roof{roof,..})=>{drop(roof);drop(permit);anyhow::bail!("page worker returned roof projection");}
             Ok(Finished::Build{tile,bytes,cooked:Some(cooked)})=>{
                 let physics=self.physics.as_mut().context("Source Scene owner absent")?;
