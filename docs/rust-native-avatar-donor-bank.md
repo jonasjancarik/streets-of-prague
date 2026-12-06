@@ -1,7 +1,8 @@
 # Native authentic fourteen-donor presentation
 
 This source return connects all fourteen base templates to the existing global
-Source selector. Rust declarations, execution, joint fit and device acceptance
+Source selector. The R166 follow-up passes scoped Native/Render/Wasm production
+clippy and three focused CPU cases locally. Joint fit and device acceptance
 remain pending the combined Root batch. It does not unlock StreetTier, presets
 or Auto, change browser donor eligibility, or claim a frame-rate improvement.
 
@@ -106,3 +107,37 @@ Required next gates are genuine Native normal/rain/recovery playback, complete
 current/candidate CPU/GPU Cache fit, all-service coexistence and measured ordinary
 frame cost. No global memory-fit, performance, browser-full-avatar or complete
 quality-preset claim follows from parser checks or the historical invoices.
+
+## R166 local declaration follow-up
+
+Persistent presentation slot, explicit feature manifest, Root rust.ps1,
+-j1/locked/offline; the25GiB free-space guard passed before each invocation.
+All actual fixtures used the existing SOP_TEST_ASSETS opt-in pointing at the
+canonical read-only public directory. No tracked-path junction or GPU was used.
+
+The fixes retain private city state behind module-owned adoption methods,
+import the required native Context trait, hide an internal transport quote,
+and use Arc on Native / Rc on single-thread Wasm for the same pose bank. No
+unsafe Send/Sync, blanket lint allowance, layout/budget relaxation or new asset
+substitution was introduced.
+
+Receipts under .codex-attachments/cargo-slots/presentation:
+
+- r166-render-lib-clippy.log: PASS0.51s.
+- r166-native-production-clippy-2.log: Rapier production PASS24.15s.
+- r166-wasm-production-clippy-2.log: full sop-web production PASS27.74s.
+- r166-donor-frame-test.log: exact two-donor case PASS0.09s after the first
+  persistent test binary build (9m01s).
+- r166-donor-alias-test.log: exact authentic resource-key case PASS0.10s.
+- r166-fourteen-donor-parity-test.log: exact existing ignored fourteen-donor
+  invoice/first-mounted-pose/scratch/recovery case PASS1.04s.
+
+Every runtime filter executed one case; no zero-filter pass is counted. Old
+failed logs remain intact, including the obsolete plaster_mips_gpu all-target
+carrier. Tooling's explicit opt-in quarantine is separate from donor production.
+
+These receipts used the previous dev profile (workspace opt1, full debug).
+Root7413 changes only tooling/dev debug and dependency optimization settings;
+its production sources are unchanged. The final feature reconciliation retains
+that profile update without representing old-profile timing as new-profile or
+shipping performance evidence. Device/aggregate-fit acceptance stays open.

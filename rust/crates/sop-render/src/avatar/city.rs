@@ -39,6 +39,10 @@ pub const PACKED_POSE_BYTES: usize = 5392;
 /// Conservative cold transport quote; actual acknowledged bank contracts to its
 /// Storage or lossless Uint prefix before its permanent Queue share is adopted.
 pub fn packed_queue_ceiling(capacity:usize)->Result<usize>{ensure!((1..=MAX_ROLE_INSTANCES).contains(&capacity),"actual packed pose room");Ok(crate::road_pose::avatar::bytes(capacity))}
+#[cfg(not(target_arch="wasm32"))]
+type SharedPose=std::sync::Arc<crate::road_pose::Bank>;
+#[cfg(target_arch="wasm32")]
+type SharedPose=std::rc::Rc<crate::road_pose::Bank>;
 const SHARED_POSE_CPU_BYTES:usize=size_of::<crate::road_pose::Bank>()+2*size_of::<usize>();
 const _:()=assert!((2*size_of::<usize>()).is_multiple_of(std::mem::align_of::<crate::road_pose::Bank>()));
 #[derive(Clone, Copy)]
@@ -443,6 +447,7 @@ impl SceneOwner {
             scene.sample_count(),
         )
     }
+    #[cfg(not(target_arch="wasm32"))]
     pub(super) fn check_immutable(&self,scene:&ReadySourceScene)->Result<()>{ensure!(Arc::ptr_eq(&self.token,scene.city_token())&&self.generation==scene.generation()&&self.profile==scene.profile(),"immutable avatar Source owner/generation/profile mismatch");Ok(())}
     fn check_parts(
         &self,
@@ -471,7 +476,7 @@ pub struct ReadyCityAvatars {
     _textures: Vec<super::Image>,
     _sampler: wgpu::Sampler,
     texture_bytes: u64,
-    pose: Arc<crate::road_pose::Bank>,
+    pose: SharedPose,
     first_instance:u32,
     draw_instances:Option<u32>,
     draw_phones:Option<usize>,
@@ -896,7 +901,7 @@ impl Renderer {
             _textures,
             _sampler,
             texture_bytes,
-            pose:Arc::new(pose),
+            pose:SharedPose::new(pose),
             bind,
             legacy,
             source: source_pipelines,

@@ -84,7 +84,7 @@ impl Renderer {
         match(&old.scene,&ready.scene){(None,None)=>{},(Some(a),Some(b))=>ensure!(Arc::ptr_eq(&a.token,&b.token)&&a.generation==b.generation&&a.profile==b.profile&&a.samples==b.samples,"Police pose candidate scene changed"),_=>anyhow::bail!("Police pose candidate scene profile changed")}
         ensure!(old.frame.ids==ready.frame.ids&&bytemuck::cast_slice::<Packed,u8>(&old.frame.packed)==bytemuck::cast_slice::<Packed,u8>(&ready.frame.packed),"Police accepted picture changed before pose publication");
         let old=self.police_people[member].as_mut().expect("validated Police pose owner");
-        old.pose=Arc::new(ready.pose);old.bind=ready.bind;old.frame=ready.frame;
+        old.pose=SharedPose::new(ready.pose);old.bind=ready.bind;old.frame=ready.frame;
         #[cfg(not(target_arch="wasm32"))]
         if let Some(bind)=ready.coarse_bind{old.coarse.as_mut().expect("same role coarse candidate").install_binding(bind);}
         Ok(())
