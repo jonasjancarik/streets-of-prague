@@ -26,8 +26,16 @@ impl PeopleWork{
 impl State{
     pub(super) fn police_people_job(&mut self,renderer:&sop_render::Renderer)->Result<Option<(PeopleKey,TemporaryCpu,PeopleWork)>>{
         let Some(city)=self.traffic.as_mut()else{return Ok(None)};
-        let Some(police)=city.wanted.police()else{return Ok(None)};
+        let Some(police)=city.wanted.police_mut()else{return Ok(None)};
         let capacity=crate::police::pose_room(police.owner.actor_obligations(),city.runtime.traffic.police_ids().capacity())?;
+        let owner=self.physics.as_ref().and_then(|p|p.owner.as_ref()).context("same Police CPU picture body owner")?;
+        let count=crate::native_police_view::View::body_count(&police.owner,&city.runtime.traffic,&owner.motion)
+            +usize::from(owner.player.source_police_taken());
+        let cars=crate::police::body_room(count,city.runtime.traffic.police_ids().capacity())?;
+        if let Err(error)=police.view.reserve_source_room(city.roads.drive.budget(),cars,capacity){
+            if error==sop_core::network::NetworkError::Limit("retained graph budget"){city.wait=Some("same_graph_police_cpu_picture");self.cold_wait=true;return Ok(None);}
+            return Err(error.into());
+        }
         let roles=police.owner.assets().roles();
         let Some((member,role))=roles.iter().enumerate().find(|(_,r)|!renderer.source_police_people_has_room(&r.source,capacity))else{return Ok(None)};
         if !self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire)){return Ok(None);}

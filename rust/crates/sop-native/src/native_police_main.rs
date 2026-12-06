@@ -415,9 +415,10 @@ impl native_police::arrest::Transitions for Transitions<'_> {
                 }
             }
             Retired::City(p) => {
-                if p.epoch() != u64::from(self.epoch) || police.retired_logical.len() == 1024 {
+                if p.epoch() != u64::from(self.epoch) {
                     return Err(NetworkError::Limit("actual retired rental table/epoch"));
                 }
+                if p.vehicle().car.share.is_some(){police.reserve_retirement_room(1)?;}
             }
             Retired::None => {}
         }

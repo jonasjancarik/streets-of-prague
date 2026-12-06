@@ -9,6 +9,10 @@ pub struct Search {
     generation: u64,
     been: Vec<Arc<str>>,
     name_bytes: usize,
+    // Full Source pays actual escaping names before retaining them. Their
+    // original Network may retire while this same search still owns the Arc.
+    name_credits: Option<Vec<GraphMemory>>,
+    budget: Option<GraphBudget>,
     _memory: GraphMemory,
 }
 pub struct Look {
@@ -28,8 +32,17 @@ pub struct Lookout {
 }
 impl Search {
     pub fn new(budget: &GraphBudget) -> Result<Self, NetworkError> {
-        let memory = budget
-            .reserve_memory(2 * 1024 * 1024 + 3000 * std::mem::size_of::<Arc<str>>() + 1024)?;
+        Self::new_inner(budget,false)
+    }
+    /// Same 3000-corner/2MiB semantic limits, without charging absent names as
+    /// cold resident payload. Both prepaid handle banks remain fixed at 3000.
+    pub fn new_source(budget:&GraphBudget)->Result<Self,NetworkError>{
+        Self::new_inner(budget,true)
+    }
+    fn new_inner(budget:&GraphBudget,source:bool)->Result<Self,NetworkError>{
+        let bytes=if source {std::mem::size_of::<Self>()+3000*(std::mem::size_of::<Arc<str>>()+std::mem::size_of::<GraphMemory>())}
+            else {2*1024*1024+3000*std::mem::size_of::<Arc<str>>()+1024};
+        let memory=budget.reserve_memory(bytes)?;
         Ok(Self {
             point: [0.; 2],
             headed: [0.; 2],
@@ -39,6 +52,8 @@ impl Search {
             generation: 0,
             been: Vec::with_capacity(3000),
             name_bytes: 0,
+            name_credits: source.then(||Vec::with_capacity(3000)),
+            budget: source.then(||budget.clone()),
             _memory: memory,
         })
     }
@@ -68,6 +83,7 @@ impl Search {
             self.elapsed = 0.;
             self.checked = false;
             self.been.clear();
+            if let Some(credits)=&mut self.name_credits{credits.clear();}
             self.name_bytes = 0;
         }
         self.active = active;
@@ -105,7 +121,16 @@ impl Search {
         if self.been.len() == 3000 {
             return Err(NetworkError::Limit("police searched corners"));
         }
+        let credit=if let Some(budget)=&self.budget{
+            // Arc header plus allocation alignment, not an arbitrary 2MiB
+            // allowance. Reserving precedes both the clone and visited state.
+            let align=std::mem::align_of::<usize>();
+            let retained=node.len().checked_add(2*std::mem::size_of::<usize>()+align-1)
+                .ok_or(NetworkError::Limit("police searched name invoice"))? & !(align-1);
+            Some(budget.reserve_memory(retained)?)
+        }else{None};
         self.been.push(node.clone());
+        if let Some(credit)=credit{self.name_credits.as_mut().expect("Source name-credit bank").push(credit);}
         self.name_bytes = bytes;
         Ok(())
     }
@@ -257,5 +282,48 @@ impl Network {
             point: look.as_ref().unwrap().point,
             replan,
         })
+    }
+}
+
+#[cfg(test)]
+mod retained_tests{
+    use super::*;
+    fn budget()->GraphBudget{GraphBudget::new(GraphLimits{bytes:512*1024,..Default::default()})}
+    #[test]
+    fn source_search_pays_real_names_and_releases_them_after_same_search_reset(){
+        let budget=budget();let mut search=Search::new_source(&budget).unwrap();
+        let base=budget.usage().bytes;
+        assert_eq!(base,std::mem::size_of::<Search>()+3000*(std::mem::size_of::<Arc<str>>()+std::mem::size_of::<GraphMemory>()));
+        assert!(Search::new(&budget).is_err(),"historical whole-name reservation is unchanged");
+        search.update([4.,5.],None,0.,true).unwrap();
+        let name:Arc<str>=Arc::from("25674673>25674684>0");let weak=Arc::downgrade(&name);
+        search.visited(&name).unwrap();assert!(Arc::ptr_eq(&name,&search.been[0]));
+        let paid=budget.usage().bytes;assert!(paid>base);
+        search.visited(&name).unwrap();assert_eq!(budget.usage().bytes,paid,"same name is not paid or retained twice");
+        drop(name);assert!(weak.upgrade().is_some(),"actual name survives its original graph owner");
+        search.update([6.,5.],None,0.,true).unwrap();
+        assert!(weak.upgrade().is_none());assert_eq!(budget.usage().bytes,base);
+        drop(search);assert_eq!(budget.usage().bytes,0);
+    }
+    #[test]
+    fn source_search_credit_refusal_preserves_names_generation_and_cursor(){
+        let budget=budget();let mut search=Search::new_source(&budget).unwrap();
+        search.update([4.,5.],None,0.,true).unwrap();let generation=search.generation;
+        let name:Arc<str>=Arc::from("25674673>25674684>0");
+        let hold=budget.reserve_memory(budget.limits().bytes-budget.usage().bytes).unwrap();
+        assert_eq!(search.visited(&name),Err(NetworkError::Limit("retained graph budget")));
+        assert!(search.been.is_empty());assert_eq!(search.name_bytes,0);assert_eq!(search.generation,generation);assert_eq!(Arc::strong_count(&name),1);
+        drop(hold);search.visited(&name).unwrap();assert_eq!(search.been.len(),1);
+        search.name_bytes=2*1024*1024;
+        assert_eq!(search.visited(&Arc::from("other actual corner")),Err(NetworkError::Limit("police searched names")));
+        assert_eq!(search.been.len(),1,"semantic name ceiling remains distinct from retained credit");
+    }
+    #[test]
+    fn source_search_keeps_the_existing_three_thousand_corner_limit(){
+        let budget=budget();let mut search=Search::new_source(&budget).unwrap();
+        for n in 0..3000{search.visited(&Arc::from(format!("{n}>0"))).unwrap();}
+        let before=budget.usage().bytes;
+        assert_eq!(search.visited(&Arc::from("3000>0")),Err(NetworkError::Limit("police searched corners")));
+        assert_eq!(search.been.len(),3000);assert_eq!(budget.usage().bytes,before);
     }
 }
