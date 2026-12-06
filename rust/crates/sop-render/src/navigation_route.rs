@@ -2,6 +2,34 @@
 use anyhow::{Result, ensure};
 pub const MAX_VERTICES: usize = 32768;
 pub const MAX_INDICES: usize = 98304;
+const SHADER: &str = include_str!("../../../shaders/navigation_route.wgsl");
+/// Progress uniform: also the most one frame stages when geometry is unchanged.
+pub const UNIFORM_BYTES: u64 = 16;
+/// Exact retained buffers `Gpu::new` creates (vertices, indices, uniform),
+/// for hosts that prepay the ribbon before preparing it.
+pub const GPU_BYTES: u64 =
+    (MAX_VERTICES * std::mem::size_of::<Vertex>() + MAX_INDICES * 4) as u64 + UNIFORM_BYTES;
+/// Retained renderer headers of a prepared ribbon (kit plus the layout handles
+/// its bind group/pipeline keep referenced).
+pub const RETAINED_CPU_BYTES: usize = std::mem::size_of::<Option<Gpu>>()
+    + std::mem::size_of::<wgpu::BindGroupLayout>()
+    + std::mem::size_of::<wgpu::PipelineLayout>();
+/// Cold preparation only: shader source copies and the transient module.
+pub const COLD_CPU_BYTES: usize = 3 * SHADER.len() + std::mem::size_of::<wgpu::ShaderModule>();
+/// Queue bytes one `update_navigation_route` call stages for `geometry`
+/// against the currently uploaded stamp (`status`): the changed vertex and
+/// index arrays, plus the progress uniform written on every visible call.
+pub fn staged_bytes(status: Option<Status>, geometry: Option<Geometry<'_>>) -> u64 {
+    let Some(g) = geometry else { return 0 };
+    let uploaded = status.and_then(|s| s.owner.zip(s.revision));
+    let changed = uploaded != Some((g.owner, g.revision));
+    UNIFORM_BYTES
+        + if changed {
+            (std::mem::size_of_val(g.vertices) + std::mem::size_of_val(g.indices)) as u64
+        } else {
+            0
+        }
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -117,9 +145,7 @@ impl Gpu {
         });
         let module = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source Satnav ribbon"),
-            source: wgpu::ShaderSource::Wgsl(
-                include_str!("../../../shaders/navigation_route.wgsl").into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         },r.shadow_quality());
         let pl = r
             .device
@@ -270,6 +296,20 @@ impl Gpu {
     }
 }
 impl crate::Renderer {
+    /// Explicit cold preparation for hosts that fund the ribbon before it
+    /// exists (the browser). Native keeps creating it on its first route.
+    pub fn prepare_navigation_route(&mut self) -> Result<()> {
+        if self.navigation_route.is_some() {
+            return Ok(());
+        }
+        let samples = self
+            .source_scene
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("route needs installed Source scene"))?
+            .sample_count();
+        self.navigation_route = Some(Gpu::new(self, samples));
+        Ok(())
+    }
     pub fn update_navigation_route(
         &mut self,
         geometry: Option<Geometry<'_>>,

@@ -718,6 +718,11 @@ impl State {
         self.actor_frame=Some(actor::Flight::new(&self.cache,&self.actor_frame_cpu)?);Ok(())
     }
     pub fn submit_actor_frame(&self,queue:&wgpu::Queue){if let Some(f)=&self.actor_frame{actor::Flight::submit(f,queue);}}
+    /// This frame's flight was begun after the previous one's real completion
+    /// callback and is not yet acknowledged: the one-submission Queue window
+    /// that recurring small presentation writes (Satnav ribbon progress,
+    /// indicator uniform) are funded against.
+    pub fn actor_frame_open(&self)->bool{self.actor_frame.as_ref().is_some_and(|f|!f.done.load(Ordering::Acquire))}
     /// Includes an old-device callback while its last real owner still lives.
     pub fn actor_frame_cpu_bytes(&self)->usize{self.actor_frame_cpu.load(Ordering::Acquire)}
     /// Static material preparation finished. TargetCredit separately retains

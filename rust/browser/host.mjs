@@ -33,7 +33,7 @@ const audio=new BrowserAudio(document.querySelector('#sound'),{data:sourceWorld?
 for(const type of ['keydown','pointerdown'])addEventListener(type,e=>{if(!e.repeat)void audio.activate(e);},{capture:true});
 const haptics=new BrowserHaptics(document.querySelector('#haptics'),{getXRInputSources:()=>xr.session?.inputSources||[]});
 document.querySelector('#haptics').addEventListener('click',()=>haptics.setEnabled(!haptics.on));
-const touch=new BrowserTouch(document.querySelector('#touch'),{force:query.has('touch'),allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!xr.active,activate:e=>void audio.activate(e),interact:()=>game.interact(),jump:()=>game.jump(),horn:on=>horn(on),beacon:()=>game.beacon(),view:()=>{viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);},pause:()=>{if(game&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing)pause(!paused);}});
+const touch=new BrowserTouch(document.querySelector('#touch'),{force:query.has('touch'),allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!xr.active,activate:e=>void audio.activate(e),interact:()=>game.interact(),jump:()=>game.jump(),horn:on=>horn(on),beacon:()=>game.beacon(),view:()=>{viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);},pause:()=>{if(game&&!mapShown&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing)pause(!paused);}});
 const xr=new BrowserXR(document.querySelector('#vr'),{game:()=>game,controls,pollPad,notify,
  hold:()=>{if(settingsShown){game.settings_close();renderSettings(game.settings_state());}xrPreparing=true;cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();},
  prepared:()=>{xrPreparing=false;audioGate();},
@@ -61,7 +61,82 @@ function showArrival(){
  message.classList.remove('toast');message.hidden=false;
  message.textContent=s.error?'Arrival could not finish: '+s.error:!s.footfall?'Arriving · Reading the neighbourhood…':p?.constructed<p?.constructor_room*1200?`Arriving · Preparing people ${p.constructed}/${p.constructor_room*1200}…`:p?.scatter_pending?'Arriving · Placing people in the neighbourhood…':'Arriving · Preparing the streets…';
 }
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());game.frame(dt,...input);showArrival();haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);void serviceWorld();}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());game.frame(dt,...input);showArrival();haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);serviceNav(false);void serviceWorld();}
+// Source map and directions (satnav.ts, startmap.ts). Rust owns the choice,
+// the Satnav and every rule; the page draws the street picture in CSS pixels
+// (hit testing uses the same CSS pixels, never the world's Sharpness scale)
+// and owns the pause the map holds, exactly like Settings.
+const mapBox=document.querySelector('#map'),mapCanvas=document.querySelector('#map-canvas'),navBox=document.querySelector('#nav'),mapButton=document.querySelector('#map-button');
+let mapShown=false,mapWasPaused=false,mapView=null,mapRevision=null,mapSegments=null,navPaint=0,navNotice='';
+const mapKeys={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',Enter:'confirm',KeyE:'confirm',Space:'confirm',KeyK:'stop',Equal:'zoom_in',NumpadAdd:'zoom_in',Minus:'zoom_out',NumpadSubtract:'zoom_out',Escape:'close'};
+const mapPadKeys={Escape:'close',Enter:'confirm',KeyE:'confirm',ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',KeyF:'zoom_in',ShiftLeft:'zoom_out'};
+function mapBusy(){return !game||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||sourceRestoring||xr.active||xr.busy;}
+function openMap(){
+ if(mapShown||settingsShown||mapBusy())return false;
+ const nav=JSON.parse(game.navigation_state());
+ if(!nav.map.available){if(nav.map.text)notify(nav.map.text);return false;}
+ mapWasPaused=paused;pause(true);
+ let s;try{s=JSON.parse(game.map_open());}catch{pause(mapWasPaused);notify(czech()?'Mapu teď nejde otevřít. Zkus to za chvíli.':'The map can’t open right now. Try again in a moment.');return false;}
+ mapShown=true;mapBox.hidden=false;navBox.hidden=true;renderMap(s);mapCanvas.focus();return true;
+}
+function closeMapView(){mapShown=false;mapBox.hidden=true;mapView=null;mapRevision=null;mapSegments=null;pause(mapWasPaused);canvas.focus?.();serviceNav(true);}
+function mapAction(action){
+ if(!mapShown||mapBusy())return null;
+ let s;try{s=JSON.parse(game.map_action(action));}catch(error){fail(error);return null;}
+ if(!s.open){closeMapView();return s;}
+ return renderMap(s);
+}
+function mapPointer(event){
+ if(!mapShown||mapBusy())return null;
+ const r=mapCanvas.getBoundingClientRect();
+ try{return renderMap(JSON.parse(game.map_pointer(event.clientX-r.left,event.clientY-r.top,r.width,r.height)));}catch(error){fail(error);return null;}
+}
+function renderMap(s){
+ mapView=s;
+ const set=(id,text)=>{const e=document.querySelector(id);if(e.textContent!==(text||''))e.textContent=text||'';};
+ set('#map-title',s.title);set('#map-question',s.question);set('#map-selected',s.selected?s.selected.name:s.hint);set('#map-note',s.note);set('#map-keys',s.keys);
+ set('#map-go',s.go);set('#map-close',s.close);const stop=document.querySelector('#map-stop');stop.hidden=!s.stop;set('#map-stop',s.stop);
+ mapCanvas.setAttribute('aria-label',s.selected?s.question+' '+s.selected.name:s.question+' '+s.hint);
+ const cs=czech(),labels={left:cs?'Posunout mapu na západ':'Move the map west',right:cs?'Posunout mapu na východ':'Move the map east',up:cs?'Posunout mapu na sever':'Move the map north',down:cs?'Posunout mapu na jih':'Move the map south',zoom_in:s.zoom_in,zoom_out:s.zoom_out};
+ for(const b of mapBox.querySelectorAll('[data-map]'))b.setAttribute('aria-label',labels[b.dataset.map]);
+ const revision=s.picture?.revision??null;
+ if(revision!==mapRevision){mapRevision=revision;mapSegments=revision===null?null:game.map_segments();}
+ drawMap();return s;
+}
+function drawMap(){
+ const v=mapView;if(!v||!mapShown)return;
+ const r=mapCanvas.getBoundingClientRect(),W=Math.max(1,r.width),H=Math.max(1,r.height),d=windowRatio();
+ const w=Math.max(1,Math.min(4096,Math.round(W*d))),h=Math.max(1,Math.min(4096,Math.round(H*d)));
+ if(mapCanvas.width!==w)mapCanvas.width=w;if(mapCanvas.height!==h)mapCanvas.height=h;
+ const x=mapCanvas.getContext('2d');x.setTransform(w/W,0,0,h/H,0,0);
+ const k=H/(2*v.half_height),sx=m=>W/2+(m-v.centre[0])*k,sy=m=>H/2-(m-v.centre[1])*k;
+ x.fillStyle='#f1ead8';x.fillRect(0,0,W,H);
+ if(mapSegments&&v.picture?.ends){const [cx,cy]=v.picture.centre;let start=0;x.lineCap='round';x.strokeStyle='rgba(20,13,12,.65)';
+  [1.5,2.4,3.2].forEach((width,g)=>{const end=v.picture.ends[g];x.beginPath();for(let i=start;i<end;i++){const o=4*i;x.moveTo(sx(cx+mapSegments[o]),sy(cy+mapSegments[o+1]));x.lineTo(sx(cx+mapSegments[o+2]),sy(cy+mapSegments[o+3]));}x.lineWidth=width+1;x.stroke();start=end;});}
+ x.strokeStyle='rgba(20,13,12,.5)';x.lineWidth=1;x.beginPath();x.moveTo(W/2-6,H/2);x.lineTo(W/2+6,H/2);x.moveTo(W/2,H/2-6);x.lineTo(W/2,H/2+6);x.stroke();
+ const mx=sx(v.me[0]),my=sy(v.me[1]),hx=Math.cos(v.heading),hy=-Math.sin(v.heading);
+ x.fillStyle='#1d6fd6';x.beginPath();x.moveTo(mx+hx*10,my+hy*10);x.lineTo(mx-hx*6-hy*6,my-hy*6+hx*6);x.lineTo(mx-hx*6+hy*6,my-hy*6-hx*6);x.closePath();x.fill();
+ const p=v.selected?.point||v.pending;
+ if(p){const px=sx(p[0]),py=sy(p[1]);x.fillStyle='rgb(200,36,29)';x.beginPath();x.arc(px,py-11,6,0,2*Math.PI);x.fill();x.beginPath();x.moveTo(px,py);x.lineTo(px-5,py-9);x.lineTo(px+5,py-9);x.closePath();x.fill();}
+}
+// The directions card, arrival notice and map availability (at most 4/s).
+function serviceNav(force){
+ if(!game||!sourceWorld||mapBusy())return;
+ const now=performance.now();if(!force&&now-navPaint<250)return;navPaint=now;
+ const s=JSON.parse(game.navigation_state());
+ mapButton.hidden=false;if(mapButton.textContent!==s.label)mapButton.textContent=s.label;mapButton.setAttribute('aria-disabled',String(!s.map.available));mapButton.title=s.map.available?s.label:(s.map.text||s.label);
+ const lines=(s.card||[]).filter(Boolean);if(s.assist)lines.push(s.assist.text);if(s.ribbon_note&&lines.length)lines.push(s.ribbon_note);
+ const text=lines.join('\n');if(navBox.textContent!==text)navBox.textContent=text;navBox.hidden=!text||mapShown;
+ if(s.notice&&s.notice!==navNotice)notify(s.notice);navNotice=s.notice||'';
+ if(mapShown)renderMap(JSON.parse(game.map_state()));
+}
+mapCanvas.addEventListener('click',e=>{if(mapShown){e.preventDefault();mapPointer(e);}});
+mapCanvas.addEventListener('wheel',e=>{if(!mapShown)return;e.preventDefault();mapAction(e.deltaY<0?'zoom_in':'zoom_out');},{passive:false});
+document.querySelector('#map-close').addEventListener('click',()=>mapAction('close'));
+document.querySelector('#map-go').addEventListener('click',()=>mapAction('confirm'));
+document.querySelector('#map-stop').addEventListener('click',()=>mapAction('stop'));
+for(const b of mapBox.querySelectorAll('[data-map]'))b.addEventListener('click',()=>mapAction(b.dataset.map));
+mapButton.addEventListener('click',()=>{mapButton.blur();if(mapShown)mapAction('close');else openMap();});
 // The owned Rust job holds its prepaid loan across IO; this host never borrows
 // WebGame across that await. Publish only outside existing GPU/XR mutable awaits.
 async function serviceWorld(){
@@ -159,7 +234,7 @@ function notify(text){message.classList.add('toast');message.textContent=text;me
 function radioCommand(kind,value=0){if(!game||paused||recovering||sourceDraining||contextLost||xrPreparing||sizing||stopped)return null;try{return audio.radioCommand(game,kind,value);}catch(error){fail(error);return null;}}
 function radioNext(){const r=radioCommand('next');if(r?.applied)notify(r.station??(czech()?'Rádio vypnuto':'Radio off'));return r;}
 function save(){if(recovering||sourceDraining||contextLost||xrPreparing||sizing)throw Error('Graphics are restoring');const slot='hand:'+Date.now();game.save_slot(slot,Date.now());try{localStorage.setItem('rust-browser:last-slot',slot);}catch{}notify('Saved');return slot;}
-function load(){haptics.stop();touch.clear();clearCamera();if(recovering||sourceDraining||contextLost||xrPreparing||sizing)throw Error('Graphics are restoring');const slot=localStorage.getItem('rust-browser:last-slot')||'auto';if(sourceWorld)return importSource(game.source_slot_raw(slot)).then(()=>{previous=undefined;notify('Loaded');return slot;});game.load_slot(slot);previous=undefined;notify('Loaded');return slot;}
+function load(){haptics.stop();touch.clear();clearCamera();if(recovering||sourceDraining||contextLost||xrPreparing||sizing)throw Error('Graphics are restoring');if(mapShown)mapAction('close');const slot=localStorage.getItem('rust-browser:last-slot')||'auto';if(sourceWorld)return importSource(game.source_slot_raw(slot)).then(()=>{previous=undefined;notify('Loaded');return slot;});game.load_slot(slot);previous=undefined;notify('Loaded');return slot;}
 document.querySelector('#save').addEventListener('click',()=>{try{save();}catch(e){notify(String(e));}});
 document.querySelector('#load').addEventListener('click',async()=>{try{await load();}catch(e){notify(String(e));}});
 function pause(value){if(xrPreparing)return;paused=value;xr.clearInput();touch.paused(value);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();if(!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing){game.pause(value);if(settingsShown)renderSettings(game.settings_state());}}
@@ -268,7 +343,7 @@ function renderSettings(raw){
  else if(s.ambient_pending!=null&&!sizing&&!sourceDraining&&!recovering)queueMicrotask(()=>void prepareGraphics('ambient'));
  return s;
 }
-function openSettings(){if(!game||settingsShown||sourceRestoring||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||xr.active||xr.busy)return;pause(true);const s=renderSettings(game.settings_open());document.querySelector('#settings-rows').focus();return s;}
+function openSettings(){if(!game||settingsShown||mapShown||sourceRestoring||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||xr.active||xr.busy)return;pause(true);const s=renderSettings(game.settings_open());document.querySelector('#settings-rows').focus();return s;}
 function closeSettings(){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;game.settings_close();renderSettings(game.settings_state());pause(false);canvas.focus?.();}
 // Escape/B/the dialog's back button: a nested page returns to the main rows;
 // the main rows close Settings and resume play (Source main.ts Escape).
@@ -292,7 +367,7 @@ function settingsTab(step,end){if(sizing||recovering||sourceDraining||contextLos
 function settingsPick(index){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();let s=JSON.parse(game.settings_state());const at=()=>s.items.rows.findIndex(r=>r.selected);
  if(at()===index)return settingsKey('activate');for(let n=0;n<s.items.rows.length&&at()!==index;n++)s=settingsKey('down');return s;}
 // Source main.ts: Escape pauses by opening Settings and closes them again.
-function escape(){if(sourceRestoring){arrivalCanceled=true;return;}if(settingsShown)settingsBack();else if(paused)pause(false);else openSettings();}
+function escape(){if(sourceRestoring){arrivalCanceled=true;return;}if(mapShown){mapAction('close');return;}if(settingsShown)settingsBack();else if(paused)pause(false);else openSettings();}
 
 function controls(){return [Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown')),Number(keys.has('KeyA')||keys.has('ArrowLeft'))-Number(keys.has('KeyD')||keys.has('ArrowRight')),keys.has('Space'),keys.has('ShiftLeft')||keys.has('ShiftRight'),keys.has('AltLeft')||keys.has('AltRight')];}
 function pollPad(dt){
@@ -307,6 +382,8 @@ function pollPad(dt){
  const state=JSON.parse(game.gamepad(JSON.stringify(raw),xr.active?xr.session?.visibilityState==='visible':document.hasFocus()&&!document.hidden,dt));
  if(state.horn_tick)haptics.emit('tick');
  for(const change of state.changes){if(!change.down)continue;
+  // The open map takes the controller: B back, A/X choose, D-pad move, LB/RB zoom.
+  if(mapShown){const a=mapPadKeys[change.key];if(a)mapAction(a);continue;}
   if(change.key==='KeyE'&&!paused)game.interact();
   if(change.key==='Space'&&!paused)game.jump();
   if(change.key==='KeyR'&&!paused&&!settingsShown)radioNext();
@@ -341,7 +418,14 @@ async function recover(){
 }
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
 function frame(time){if(stepping||stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
-addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(e.code==='KeyR'&&settingsShown&&!(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();settingsRadioToggle();return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')horn(true);if(e.code==='KeyX')game.beacon();if(e.code==='KeyR'&&!paused)radioNext();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
+addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();
+ // The open map takes the keys (native map: arrows, +/-, Enter/E, K, Esc); F5 still saves.
+ if(mapShown){const onButton=e.target instanceof HTMLButtonElement&&mapBox.contains(e.target),a=mapKeys[e.code];
+  if(e.code==='F5'){e.preventDefault();if(!e.repeat)try{save();}catch(error){notify(String(error));}}
+  else if(a&&!(onButton&&(e.code==='Enter'||e.code==='Space'))){e.preventDefault();const held=['left','right','up','down','zoom_in','zoom_out'].includes(a);if(!e.repeat||held){void audio.activate(e);mapAction(a);}}
+  return;}
+ // Source N: the map and directions; the page pauses, closing restores its previous pause.
+ if(e.code==='KeyN'&&!e.repeat&&!settingsShown&&sourceWorld){e.preventDefault();void audio.activate(e);openMap();return;}if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(e.code==='KeyR'&&settingsShown&&!(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();settingsRadioToggle();return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')horn(true);if(e.code==='KeyX')game.beacon();if(e.code==='KeyR'&&!paused)radioNext();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 // Source honk: Q sounds your horn (a bicycle's bell) for as long as it is held.
 // A release skipped during a hold is covered by game.pause/gamepad_suspend.
 function hornAllowed(){return !!game&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped;}
@@ -349,7 +433,7 @@ function horn(on){if(hornAllowed()&&game.horn(on))haptics.emit('tick');}
 addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='KeyQ')horn(false);});
 addEventListener('blur',()=>{if(game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
-addEventListener('resize',()=>{try{resize();}catch(error){fail(error);}});
+addEventListener('resize',()=>{try{resize();if(mapShown)drawMap();}catch(error){fail(error);}});
 // Canvas gestures never share pointer ownership with the thumb or buttons.
 const cameraAllowed=()=>game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sourceRestoring&&!sizing&&!stopped&&!xr.active;
 const span=()=>{const[a,b]=fingers.values();return a&&b?Math.hypot(a[0]-b[0],a[1]-b[1]):0;};
@@ -400,7 +484,9 @@ try{
  document.querySelector('#settings-tabs').addEventListener('keydown',guard(e=>{const move={ArrowRight:[1],End:[0,1],ArrowLeft:[-1],Home:[0,-1]}[e.key];if(!move||!settingsShown)return;e.preventDefault();e.stopPropagation();const to=settingsTab(...move);if(to)document.querySelector('#settings-tab-'+to)?.focus();}));
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
  globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),arrival:()=>JSON.parse(game.arrival_state()),randomDraws:()=>Number(game.source_random_draws()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),radio:{status:()=>audio.status().radio,command:(kind,value)=>radioCommand(kind,value),next:radioNext},touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
-  settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,radio:settingsRadio,radioToggle:settingsRadioToggle,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
+  settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,radio:settingsRadio,radioToggle:settingsRadioToggle,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},
+  // Read-only map/directions views; the observer drives them with ordinary keys/pointer.
+  navigation:()=>JSON.parse(game.navigation_state()),map:{shown:()=>mapShown&&!mapBox.hidden,view:()=>mapView,segments:()=>mapSegments,paused:()=>paused,canvas:()=>{const r=mapCanvas.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,backing:[mapCanvas.width,mapCanvas.height]};}},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
   step:async(count,input={})=>{

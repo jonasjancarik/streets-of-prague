@@ -112,10 +112,10 @@ renderer status, not Cache-credited. Only the indicator delta is funded:
   path retries `adopt` every frame (atomic reservation attempts only) until it
   succeeds. Nothing is drawn while the credit is not owned by the current
   Cache (`credit_current`, `adoption` in status).
-- Browser: the kit exists only after the Native host's explicit
-  `prepare_navigation_indicators()`. The shared route Gpu no longer creates
-  anything; the browser draw path sees no kit (a None check, no shader,
-  buffer or Queue write). Browser parity remains unfinished.
+- Browser: the browser host now prepares the same kit explicitly (with the
+  ribbon, through `prepare_navigation_route()`), funded from its Source
+  Cache with a one-image browser Queue window instead of these three images.
+  Native behaviour is unchanged. See `rust-browser-navigation-indicators.md`.
 
 ## Shader conventions (checked against `rust/shaders`)
 
