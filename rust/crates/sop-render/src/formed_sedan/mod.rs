@@ -12,7 +12,7 @@ use sop_world::models::{ModelIdentity, formed_sedan::PreparedFormedSedan};
 use std::{mem::size_of, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 mod gpu;
-pub(crate) use gpu::{upload_mips,upload_mips_levels};
+pub(crate) use gpu::upload_mips_levels;
 pub mod textures;
 pub const MAX_INSTANCES: usize = 1024;
 pub const POSE_BYTES: usize = 416;
