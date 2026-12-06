@@ -56,6 +56,7 @@ impl NativeMotion{
 #[cfg(test)]
 mod tests{
     use super::*;
+    use sop_core::driving::Car;
     struct Flat;
     impl Ground for Flat{fn height(&self,_:f64,_:f64)->f64{0.}fn solid(&self,_:f64,_:f64)->bool{false}}
     struct Cars(Vec<CityVehicle>);
