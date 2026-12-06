@@ -69,6 +69,10 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     }
     for row in r2["ridden_bikes"].as_array().unwrap(){let kind=match row["readback"]["kind"].as_str().unwrap(){"bike"=>sop_core::two_wheel::Kind::Bike,"moto"=>sop_core::two_wheel::Kind::Moto,_=>panic!("actual source two-wheel")};add(&row["readback"],sop_core::driving::Car::from_two_wheel(kind,0.,0.,0.).unwrap().dimensions());}
     let roots=bodies.len();assert_eq!(roots,if old{8}else if parking{206}else{5});
+    // Production indexes this same fixed scratch, including empty slots. Keep
+    // its actual sort/read work in the capture rather than a shorter Vec-only
+    // carrier, while retaining every captured root and its conservative sweep.
+    bodies.resize(34+super::super::ridden::CAPACITY,None);
     let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
