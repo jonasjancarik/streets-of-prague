@@ -237,57 +237,92 @@ mod browser {
             ensure!(limit>0&&limit<=MAX_ASSET_BYTES,"asset reader limit");
             validate_path(path)?;
             let url = format!("{}/{path}", self.0.trim_end_matches('/'));
-            let window = web_sys::window().ok_or_else(|| anyhow!("no browser window"))?;
             let init=js_sys::Object::new();
             if let Some(signal)=signal {js_sys::Reflect::set(&init,&JsValue::from_str("signal"),signal).map_err(|e|anyhow!("fetch signal: {e:?}"))?;}
-            let fetch:js_sys::Function=js_sys::Reflect::get(&window,&JsValue::from_str("fetch")).map_err(|e|anyhow!("fetch function: {e:?}"))?.unchecked_into();
-            let pending=fetch.call2(&window,&JsValue::from_str(&url),&init).map_err(|e|anyhow!("fetch request: {e:?}"))?;
-            let response: web_sys::Response = JsFuture::from(js_sys::Promise::from(pending))
-                .await
-                .map_err(|e| anyhow!("fetch {url}: {e:?}"))?
-                .dyn_into()
-                .map_err(|_| anyhow!("invalid fetch response"))?;
+            let response=fetch(&url,&init).await?;
             if optional&&response.status()==404{return Ok(None);}
             ensure!(response.ok(), "GET {url}: HTTP {}", response.status());
-            let Some(body) = response.body() else {
-                return Ok(Some(Vec::new()));
-            };
-            let reader: web_sys::ReadableStreamDefaultReader = body
-                .get_reader()
-                .dyn_into()
-                .map_err(|e| anyhow!("response reader {url}: {e:?}"))?;
-            // Cancel/release even when the requesting Rust future is dropped.
-            let reader = AssetReader(reader);
-            let mut out = Vec::new();
-            loop {
-                let part: web_sys::ReadableStreamReadResult = JsFuture::from(reader.0.read())
-                    .await
-                    .map_err(|e| anyhow!("read {url}: {e:?}"))?
-                    .unchecked_into();
-                if part.get_done() == Some(true) {
-                    return Ok(Some(out));
-                }
-                let chunk: js_sys::Uint8Array = part
-                    .get_value()
-                    .dyn_into()
-                    .map_err(|e| anyhow!("invalid asset chunk {url}: {e:?}"))?;
-                let length = out
-                    .len()
-                    .checked_add(chunk.length() as usize)
-                    .filter(|&n| n <= limit)
-                    .ok_or_else(|| anyhow!("asset exceeds byte budget: {url}"))?;
-                if length > out.capacity() {
-                    let capacity = length
-                        .max(out.capacity().saturating_mul(2))
-                        .min(limit);
-                    out.try_reserve_exact(capacity - out.len())
-                        .map_err(|e| anyhow!("asset allocation {url}: {e}"))?;
-                }
-                let previous = out.len();
-                out.resize(length, 0);
-                chunk.copy_to(&mut out[previous..]);
-            }
+            read_body(&response,&url,limit).await.map(Some)
         }
+    }
+    async fn fetch(url:&str,init:&js_sys::Object)->Result<web_sys::Response>{
+        let window = web_sys::window().ok_or_else(|| anyhow!("no browser window"))?;
+        let fetch:js_sys::Function=js_sys::Reflect::get(&window,&JsValue::from_str("fetch")).map_err(|e|anyhow!("fetch function: {e:?}"))?.unchecked_into();
+        let pending=fetch.call2(&window,&JsValue::from_str(url),init).map_err(|e|anyhow!("fetch request: {e:?}"))?;
+        JsFuture::from(js_sys::Promise::from(pending))
+            .await
+            .map_err(|e| anyhow!("fetch {url}: {e:?}"))?
+            .dyn_into()
+            .map_err(|_| anyhow!("invalid fetch response"))
+    }
+    /// The body past `limit` is refused (this marker), never truncated.
+    #[derive(Debug)]
+    struct ExceedsLimit;
+    impl std::fmt::Display for ExceedsLimit{fn fmt(&self,f:&mut std::fmt::Formatter)->std::fmt::Result{f.write_str("response exceeds its byte budget")}}
+    impl std::error::Error for ExceedsLimit{}
+    async fn read_body(response:&web_sys::Response,url:&str,limit:usize)->Result<Vec<u8>>{
+        let Some(body) = response.body() else {
+            return Ok(Vec::new());
+        };
+        let reader: web_sys::ReadableStreamDefaultReader = body
+            .get_reader()
+            .dyn_into()
+            .map_err(|e| anyhow!("response reader {url}: {e:?}"))?;
+        // Cancel/release even when the requesting Rust future is dropped.
+        let reader = AssetReader(reader);
+        let mut out = Vec::new();
+        loop {
+            let part: web_sys::ReadableStreamReadResult = JsFuture::from(reader.0.read())
+                .await
+                .map_err(|e| anyhow!("read {url}: {e:?}"))?
+                .unchecked_into();
+            if part.get_done() == Some(true) {
+                return Ok(out);
+            }
+            let chunk: js_sys::Uint8Array = part
+                .get_value()
+                .dyn_into()
+                .map_err(|e| anyhow!("invalid asset chunk {url}: {e:?}"))?;
+            let length = out
+                .len()
+                .checked_add(chunk.length() as usize)
+                .filter(|&n| n <= limit)
+                .ok_or_else(|| anyhow::Error::new(ExceedsLimit).context(format!("asset exceeds byte budget: {url}")))?;
+            if length > out.capacity() {
+                let capacity = length
+                    .max(out.capacity().saturating_mul(2))
+                    .min(limit);
+                out.try_reserve_exact(capacity - out.len())
+                    .map_err(|e| anyhow!("asset allocation {url}: {e}"))?;
+            }
+            let previous = out.len();
+            out.resize(length, 0);
+            chunk.copy_to(&mut out[previous..]);
+        }
+    }
+    /// Why a cross-origin read failed, said as such (never retried here).
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub(crate) enum UrlFailure{
+        /// No answer: offline, refused, CORS, aborted, or the stream broke.
+        Network,
+        /// An answer that was not HTTP success.
+        Server,
+        /// A success body over the caller's byte bound.
+        TooLarge,
+    }
+    /// One ordinary cross-origin GET (CORS mode, the page's own referrer
+    /// policy, no credentials of another origin) with one CORS-safelisted
+    /// request header, cancellable through the caller's AbortSignal and
+    /// bounded to `limit` bytes.
+    pub(crate) async fn read_url(url:&str,header:[&str;2],signal:&JsValue,limit:usize)->Result<Vec<u8>,UrlFailure>{
+        if limit==0||limit>MAX_ASSET_BYTES||!(url.starts_with("https://")||url.starts_with("http://")){return Err(UrlFailure::Network);}
+        let init=js_sys::Object::new();let headers=js_sys::Object::new();
+        let set=|o:&js_sys::Object,k:&str,v:&JsValue|js_sys::Reflect::set(o,&JsValue::from_str(k),v).map(|_|()).map_err(|_|UrlFailure::Network);
+        set(&headers,header[0],&JsValue::from_str(header[1]))?;
+        set(&init,"headers",&headers)?;set(&init,"signal",signal)?;set(&init,"mode",&JsValue::from_str("cors"))?;
+        let response=fetch(url,&init).await.map_err(|_|UrlFailure::Network)?;
+        if !response.ok(){return Err(UrlFailure::Server);}
+        read_body(&response,url,limit).await.map_err(|e|if e.downcast_ref::<ExceedsLimit>().is_some(){UrlFailure::TooLarge}else{UrlFailure::Network})
     }
     // The browser may have queued network data; never retain its reader after
     // completion, oversize/error refusal or cancellation of the owning request.

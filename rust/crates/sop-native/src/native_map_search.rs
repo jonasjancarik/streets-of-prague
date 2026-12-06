@@ -11,12 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::task::AbortHandle;
-pub const DEFAULT_ENDPOINT: &str = "https://nominatim.openstreetmap.org/search";
+pub const DEFAULT_ENDPOINT: &str = data::ADDRESS_ENDPOINT;
+/// Source request header (shared with the browser's fetch).
+pub const ACCEPT_LANGUAGE: &str = data::ADDRESS_LANGUAGE;
 const UI_BYTES: usize = 32 * 1024;
 const NAMES_STAGE: usize = 2 * 1024 * 1024;
-const HTTP_STAGE: usize = 1024 * 1024;
-const HTTP_BODY: usize = 64 * 1024;
-const ONLINE_HITS: usize = 6;
+const HTTP_STAGE: usize = data::ADDRESS_STAGE;
+const HTTP_BODY: usize = data::ADDRESS_BODY;
+const ONLINE_HITS: usize = data::ADDRESS_HITS;
 const CACHE: usize = 8;
 const ROWS: usize = 12;
 #[derive(Clone)]
@@ -589,64 +591,30 @@ impl State {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"active":self.active,"query":self.query,"selected":self.selected,"names":self.names.as_ref().map(|n|n.data.rows.len()),"names_bytes":self.names.as_ref().map(|n|n.data.retained_bytes()),"loading_names":self.names_pending.is_some(),"pending":self.pending.is_some(),"hits":self.hits.iter().map(|h|serde_json::json!({"name":h.label,"point":h.point,"geographic":h.geographic})).collect::<Vec<_>>(),"note":self.note,"endpoint":self.endpoint,"attribution":"© OpenStreetMap contributors / Nominatim","client_version":env!("CARGO_PKG_VERSION"),"source_lookup":"dev.ts","native_action":"select_existing_map_then_confirm_satnav"})
+        serde_json::json!({"active":self.active,"query":self.query,"selected":self.selected,"names":self.names.as_ref().map(|n|n.data.rows.len()),"names_bytes":self.names.as_ref().map(|n|n.data.retained_bytes()),"loading_names":self.names_pending.is_some(),"pending":self.pending.is_some(),"hits":self.hits.iter().map(|h|serde_json::json!({"name":h.label,"point":h.point,"geographic":h.geographic})).collect::<Vec<_>>(),"note":self.note,"endpoint":self.endpoint,"attribution":data::ADDRESS_ATTRIBUTION,"client_version":env!("CARGO_PKG_VERSION"),"source_lookup":"dev.ts","native_action":"select_existing_map_then_confirm_satnav"})
     }
 }
-pub fn request_url(
-    endpoint: &str,
-    [west, south, east, north]: [f64; 4],
-    query: &str,
-) -> Result<reqwest::Url> {
-    ensure!(
-        query.len() <= QUERY_LIMIT && [west, south, east, north].iter().all(|v| v.is_finite()),
-        "geocoding request bound"
-    );
-    let mut url = reqwest::Url::parse(&self::endpoint(endpoint)?)?;
-    url.query_pairs_mut().extend_pairs([
-        ("format", "jsonv2"),
-        ("limit", "6"),
-        ("bounded", "1"),
-        ("viewbox", &format!("{west},{north},{east},{south}")),
-        ("q", query),
-    ]);
-    Ok(url)
+/// Native's validated endpoint, then the shared Source/Native request
+/// (`data::address_url`, bounded to the actual map: `Reach::Map`).
+pub fn request_url(endpoint: &str, bounds: [f64; 4], query: &str) -> Result<reqwest::Url> {
+    let url = data::address_url(
+        &self::endpoint(endpoint)?,
+        bounds,
+        query,
+        data::Reach::Map,
+    )?;
+    Ok(reqwest::Url::parse(&url)?)
 }
-#[derive(serde::Deserialize)]
-struct Address {
-    lon: String,
-    lat: String,
-    display_name: String,
-}
+/// The shared answer rules (`data::decode_addresses`) as Native hits.
 fn decode_addresses(raw: &[u8]) -> Result<Vec<Hit>> {
-    ensure!(raw.len() <= HTTP_BODY, "geocoding encoded bound");
-    let rows: Vec<Address> = serde_json::from_slice(raw)?;
-    ensure!(rows.len() <= ONLINE_HITS, "geocoding result count");
-    let mut hits = Vec::with_capacity(rows.len());
-    for row in rows {
-        let point = [row.lon.parse::<f64>()?, row.lat.parse::<f64>()?];
-        ensure!(
-            point.iter().all(|v| v.is_finite())
-                && (-180. ..=180.).contains(&point[0])
-                && (-90. ..=90.).contains(&point[1]),
-            "geocoding coordinate range"
-        );
-        let label = row
-            .display_name
-            .split(',')
-            .take(3)
-            .collect::<Vec<_>>()
-            .join(",");
-        ensure!(
-            label.len() <= data::LABEL_LIMIT && !label.chars().any(char::is_control),
-            "geocoding label bound/controls"
-        );
-        hits.push(Hit {
-            label: label.into_boxed_str(),
-            point,
+    Ok(data::decode_addresses(raw)?
+        .into_iter()
+        .map(|a| Hit {
+            label: a.label,
+            point: a.point,
             geographic: true,
-        });
-    }
-    Ok(hits)
+        })
+        .collect())
 }
 
 /// Only an issued work item can produce its current-scope task binding/completion.
@@ -776,7 +744,9 @@ impl Rate {
         if state.1
             || state
                 .0
-                .is_some_and(|last| last.elapsed() < Duration::from_secs(1))
+                .is_some_and(|last| {
+                    last.elapsed() < Duration::from_millis(data::ADDRESS_INTERVAL_MS)
+                })
         {
             return Ok(None);
         }
@@ -962,6 +932,79 @@ mod tests {
         assert_eq!(pairs["viewbox"], "14,51,15,49");
         assert_eq!(pairs["limit"], "6");
         assert_eq!(pairs["bounded"], "1");
+        // The shared builder writes exactly what Native's query serializer wrote.
+        assert_eq!(
+            url.as_str(),
+            "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&bounded=1&viewbox=14%2C51%2C15%2C49&q=N%C3%A1rodn%C3%AD+%26+Karl%C5%AFv+most"
+        );
+        // The browser observer's canonical request for the actual Ujezd bounds.
+        assert_eq!(
+            data::address_url(
+                DEFAULT_ENDPOINT,
+                [14.3985, 50.0765, 14.4155, 50.0865],
+                "Všehrdova, Praha",
+                data::Reach::Map
+            )
+            .unwrap(),
+            "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&bounded=1&viewbox=14.3985%2C50.0865%2C14.4155%2C50.0765&q=V%C5%A1ehrdova%2C+Praha"
+        );
+        assert!(
+            data::address_url(
+                DEFAULT_ENDPOINT,
+                [14., 49., 15., 51.],
+                "x",
+                data::Reach::Anywhere
+            )
+            .unwrap()
+            .contains("&bounded=0&")
+        );
+        let configured = request_url(
+            "http://localhost:5000/search?key=a",
+            [14., 49., 15., 51.],
+            "a b",
+        )
+        .unwrap();
+        assert_eq!(
+            configured.as_str(),
+            "http://localhost:5000/search?key=a&format=jsonv2&limit=6&bounded=1&viewbox=14%2C51%2C15%2C49&q=a+b"
+        );
+        assert!(request_url(DEFAULT_ENDPOINT, [f64::NAN, 49., 15., 51.], "x").is_err());
+        assert!(
+            request_url(
+                DEFAULT_ENDPOINT,
+                [14., 49., 15., 51.],
+                &"x".repeat(QUERY_LIMIT + 1)
+            )
+            .is_err()
+        );
+        // Shared answer rules: first three parts, order kept, whole-answer refusal.
+        let hits = decode_addresses(
+            r#"[{"lon":"14.4057677","lat":"50.0830553","display_name":"Všehrdova, Malá Strana, Praha, Hlavní město Praha, Česko","place_id":1},{"lon":"14.4206","lat":"50.0873","display_name":"Národní 1, Praha, Česko"}]"#
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].label.as_ref(), "Všehrdova, Malá Strana, Praha");
+        assert_eq!(hits[0].point, [14.4057677, 50.0830553]);
+        assert_eq!(hits[1].label.as_ref(), "Národní 1, Praha, Česko");
+        assert!(decode_addresses(b"[]").unwrap().is_empty());
+        let refused: [&[u8]; 6] = [
+            br#"{"lon":"14","lat":"50","display_name":"x"}"#,
+            br#"[{"lon":14,"lat":"50","display_name":"x"}]"#,
+            br#"[{"lon":"200","lat":"50","display_name":"x"}]"#,
+            br#"[{"lon":"14","lat":"50"}]"#,
+            br#"[{"lon":"NaN","lat":"50","display_name":"x"}]"#,
+            b"not json",
+        ];
+        for bad in refused {
+            assert!(decode_addresses(bad).is_err());
+        }
+        let seven = format!(
+            "[{}]",
+            vec![r#"{"lon":"14","lat":"50","display_name":"x"}"#; 7].join(",")
+        );
+        assert!(decode_addresses(seven.as_bytes()).is_err(), "never truncated to six");
+        assert!(decode_addresses(&vec![b' '; HTTP_BODY + 1]).is_err());
         assert!(endpoint("file:///local").is_err());
         assert!(endpoint("https://user:pass@example.com/search").is_err());
         assert!(endpoint("https://example.com/search#wrong").is_err());

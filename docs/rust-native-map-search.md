@@ -35,6 +35,19 @@ The reply is limited to 64 KiB, HTTP/1 only, no redirects and a 20-second timeou
 errors leave offline names, coordinates and map controls usable. The visible
 search header credits OpenStreetMap contributors/Nominatim.
 
+The request URL and the answer rules are shared with the browser's Find a
+place: `native_map_search/data.rs` `address_url(endpoint, bbox, query, Reach)`
+and `decode_addresses(raw)`, with the `ADDRESS_*` endpoint, attribution,
+language, six-row, 64 KiB, 1 MiB-stage and 1000 ms constants. Native's
+`request_url` validates its endpoint as before and passes `Reach::Map`
+(`bounded=1` over the actual map bbox) explicitly; `Reach::Anywhere`
+(`bounded=0`, Source's dev-server mode) exists only as a caller's explicit
+choice and is used by no host yet. The builder writes the same keys, order and
+form encoding the former `query_pairs_mut` did, appended to a configured
+endpoint's own query; the decoder is the former Native one moved unchanged.
+Only transport stays per target: reqwest here, the page's CORS `fetch` in the
+browser (docs/rust-browser-navigation-indicators.md).
+
 The primary [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/)
 requires explicit end-user requests, identifying client/attribution, caching,
 provider switching and an aggregate application-wide ceiling of one request per
@@ -90,6 +103,9 @@ all external declarations and execute these exact filters:
 - native_map_search::tests::actual_source_names_rank_and_paid_work_cancel_without_publishing_a_stale_epoch
 - native_map_search::tests::cached_results_and_request_credit_survive_until_actual_publication
 - native_map_search::tests::explicit_provider_and_source_coordinate_links_are_bounded_and_do_not_need_network
+  (now also pins the exact shared URL bytes, including the browser observer's
+  Újezd request, a configured endpoint's own query, `Reach::Anywhere`, and the
+  shared decoder's label/order/whole-answer refusals; not yet executed)
 - native_map_search_clipboard::tests::clipboard_decoder_preserves_unicode_and_refuses_invalid_or_oversize
 - Existing native_satnav target: actual_praha_map_pending_then_named_pick_and_same_domain_load
 

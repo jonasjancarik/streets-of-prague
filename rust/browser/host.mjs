@@ -130,6 +130,8 @@ function serviceNav(force){
  const text=lines.join('\n');if(navBox.textContent!==text)navBox.textContent=text;navBox.hidden=!text||mapShown;
  if(s.notice&&s.notice!==navNotice)notify(s.notice);navNotice=s.notice||'';
  if(mapShown)renderMap(JSON.parse(game.map_state()));
+ // A request prepared while graphics were held starts once they return.
+ if(searchShown)void serviceAddress();
 }
 mapCanvas.addEventListener('click',e=>{if(mapShown){e.preventDefault();mapPointer(e);}});
 mapCanvas.addEventListener('wheel',e=>{if(!mapShown)return;e.preventDefault();mapAction(e.deltaY<0?'zoom_in':'zoom_out');},{passive:false});
@@ -149,7 +151,8 @@ const searchPadKeys={Escape:'close',Enter:'submit',KeyE:'submit',ArrowUp:'previo
 function renderSearch(q,set){
  const open=!!q?.open,opened=open&&!searchShown;searchShown=open;searchBox.hidden=!open;mapButtons.hidden=open;
  if(!open){searchRevision=null;searchInput.setAttribute('aria-expanded','false');searchInput.removeAttribute('aria-activedescendant');return;}
- set('#map-search-title',q.title);set('#map-search-back',q.back);set('#map-search-note',q.note||(q.query?'':q.hint));
+ set('#map-search-title',q.title);set('#map-search-back',q.back);set('#map-search-note',q.note||(q.query?'':q.hint));set('#map-search-attribution',q.attribution);
+ searchList.setAttribute('aria-busy',String(!!q.busy));
  if(searchInput.placeholder!==q.label){searchInput.placeholder=q.label;searchInput.setAttribute('aria-label',q.label);}
  searchList.setAttribute('aria-label',q.results);
  // Rust's query is authoritative (a refused text restores the previous one).
@@ -171,8 +174,22 @@ function searchCall(call){
  if(!s.open){closeMapView();return s;}
  const v=renderMap(s);if(!searchShown)mapCanvas.focus();return v;
 }
-const searchAction=action=>searchCall(()=>game.map_search_action(action));
+// Enter on an address: Rust prepares the funded request; the page starts it.
+const searchAction=action=>{const v=searchCall(()=>game.map_search_action(action));if(action==='submit')void serviceAddress();return v;};
 const searchChoose=index=>searchCall(()=>game.map_search_choose(index));
+// Source dev.ts online address lookup: the owned Rust job (its prepaid loan
+// and the page's one request slot ride with it) fetches and decodes; WebGame
+// is never borrowed across that await. A cancelled or stale answer is still
+// handed back, so Rust discards it and frees its loan and slot.
+let addressBusy=false;
+async function serviceAddress(){
+ if(addressBusy||!searchShown||mapBusy())return;
+ let job;try{job=game.map_search_address_job();}catch(e){fail(e);return;}if(!job)return;
+ addressBusy=true;
+ try{const result=await job.run();while(recovering||xrPreparing||sizing||sourceDraining)await new Promise(r=>setTimeout(r,16));
+  if(stopped){result.free();return;}const s=JSON.parse(game.map_search_address_finish(result));if(mapShown)renderMap(s);}
+ catch(e){fail(e);}finally{addressBusy=false;}
+}
 // The area's names read: an owned Rust job (its prepaid loan rides with it);
 // WebGame is never borrowed across the fetch, as serviceWorld.
 async function serviceSearch(){
@@ -546,7 +563,7 @@ try{
   settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,radio:settingsRadio,radioToggle:settingsRadioToggle,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},
   // Read-only map/directions views; the observer drives them with ordinary keys/pointer.
   navigation:()=>JSON.parse(game.navigation_state()),map:{shown:()=>mapShown&&!mapBox.hidden,view:()=>mapView,segments:()=>mapSegments,paused:()=>paused,
-   search:()=>({shown:searchShown&&!searchBox.hidden,busy:searchBusy,focused:document.activeElement===searchInput,value:searchInput.value,view:mapView?.search??null,rows:[...searchList.children].map(li=>({label:li.textContent,selected:li.getAttribute('aria-selected')==='true'}))}),canvas:()=>{const r=mapCanvas.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,backing:[mapCanvas.width,mapCanvas.height]};}},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
+   search:()=>({shown:searchShown&&!searchBox.hidden,busy:searchBusy,addressBusy,attribution:document.querySelector('#map-search-attribution').textContent,focused:document.activeElement===searchInput,value:searchInput.value,view:mapView?.search??null,rows:[...searchList.children].map(li=>({label:li.textContent,selected:li.getAttribute('aria-selected')==='true'}))}),canvas:()=>{const r=mapCanvas.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,backing:[mapCanvas.width,mapCanvas.height]};}},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
   step:async(count,input={})=>{
