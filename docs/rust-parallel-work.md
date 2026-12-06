@@ -1,5 +1,43 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R118 on 6 December
+
+1. Integration: frozen Native71c813a2/source12a5 combines the final dense-query
+   correction, Tram shift, Sharpness, navigation and shared Core/Web Police.
+   Native feature/default and Wasm strict checks, the common affected-test build
+   and Native production build pass. Run the existing departure/pavement/parked
+   lifecycle once; reuse unchanged Bike/tram/headlight and UI/recovery evidence.
+   The actual71c route now fails before step0 on mandatory Source upgrade GPU
+   admission (1796531527156-18668). Integration owns collision-only replacement
+   and physics-demand/GPU separation; both production builds have completed.
+   Native7a080c70 already passes all five Sharpness and filtering chips, compatible
+   preferences and GPU recreation; its saved TPV settings captures are reviewed.
+2. Police (`bus_recovery`, `codex/rust-native-full-police`): finish the required
+   full Native caller/provider/render/contact/audio/ordinary interaction path and
+   five-star observer. Shared Core/Web Police is integrated. Four affected
+   rules/storage/save/placement checks pass. The actual GL2 Air fallback shader
+   check fails on an exact authored declaration; reviewed fix111cb91d is queued
+   for the next compatible batch, preserving the failed receipt.
+3. Browser loading (`sedan_recovery`, `codex/rust-browser-capture-credit`): final
+   dense query0f8d38c7 is integrated and passes54,022/65,536 with unchanged
+   geometry/caps and fitted/brute/empty coverage. The owner now fixes the actual
+   all-required-page capturing-job credit deadlock: a589's real route has
+   370,104,636B available for a385,875,968B job. No page/actor cuts or cap increases.
+   The older underlying pedestrian lifecycle failure remains preserved/open.
+4. Presentation (`lighting_recovery`,
+   `codex/rust-native-texture-resolution-20261206`): complete authentic frozen
+   Full/Half next-start texture quality for eligible TextureLoader images with
+   paid row/Queue ownership, real dimensions, Settings and recovery. Preserve
+   full authenticated CPU caches and Source exemptions. Sharpness acceptance is
+   reused; Half device acceptance is not yet established.
+
+Use the four actual slots including integration. Keep larger end-to-end slices,
+one combined candidate, affected checks and serialized GPU runs. Generated-only
+reversible compression has unchanged hashes; source, worktrees, user changes,
+immutable binaries and failed receipts remain preserved. All remaining stages,
+individual visual capabilities and secondary browser/platform scope remain.
+Older sections below are historical snapshots.
+
 ## Current critical path and owners, R116 on 6 December
 
 1. Integration (`codex/rust-engine-completion`): complete the native departure/
