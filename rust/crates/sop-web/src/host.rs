@@ -950,7 +950,7 @@ impl WebGame {
             let _weather_cold=source.precipitation_preparation_credit().map_err(js_error)?;
             let _ao_noise=if self.ambient_prepared{Some(source.ambient_noise_credit().map_err(js_error)?)}else{None};
             let _volume_cold=if self.mist_mode==sop_render::local_mist::Mode::Volume{Some(source.cache.reserve_temporary_cpu(sop_render::local_mist::PORTABLE_PREPARATION_CPU_BYTES).ok_or_else(||js_error("Source volume recovery CPU credit"))?)}else{None};
-            next.prepare_materials(crate::gpu::Materials{pixels:source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,mvp:&self.mvp,input,camera,ambient:self.ambient_prepared,volume:self.mist_mode==sop_render::local_mist::Mode::Volume,resolution:self.resolution,cache:&source.cache}).await.map_err(js_error)?;
+            next.prepare_materials(crate::gpu::Materials{pixels:source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,mvp:&self.mvp,input,camera,ambient:self.ambient_prepared,volume:self.mist_mode==sop_render::local_mist::Mode::Volume,resolution:self.resolution}).await.map_err(js_error)?;
             drop(_ao_noise);
             drop(_weather_cold);
             source.material_ready(bytes).map_err(js_error)?;
@@ -959,13 +959,13 @@ impl WebGame {
             source.release_material_pixels().map_err(js_error)?;
             source.admit_actor_gpu().map_err(js_error)?;
             if let Some(v)=self.van.as_ref(){v.prepare_near(&mut next.renderer,&source.cache).await.map_err(js_error)?;}
-            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph,&source.cache,source.police_air_capacity).await.map_err(js_error)?;}
+            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph,&source.cache,source.police_air_capacity,source.police_people_capacity).await.map_err(js_error)?;}
             // Same funded kits on the replacement renderer (same presentation
             // loan; fresh cold band). The next generation is the one published below.
             let generation=self.graphics_generation+1;
             if let Some(d)=self.directions.as_deref_mut()&&d.gpu_funded()&&d.prepare_gpu(&source.cache,&mut next.renderer,generation).await.is_err(){d.refuse("prepare");}
         }
-        if let Some(source)=self.source.as_mut(){source.actors_ready(&next.renderer).map_err(js_error)?;source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
+        if let Some(source)=self.source.as_mut(){source.actors_ready(&next.renderer).map_err(js_error)?;if self.materials{next.prepare_material_target(self.resolution,&source.cache).await.map_err(js_error)?;}source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
         if let Some(umbrellas)=self.umbrellas.as_ref(){
             let source=self.source.as_ref().ok_or_else(||js_error("Source umbrella recovery Cache"))?;
             let city=source.traffic.as_ref().ok_or_else(||js_error("Source umbrella recovery cohort"))?;
@@ -1317,7 +1317,7 @@ impl WebGame {
             if mist_mode==sop_render::local_mist::Mode::Volume{
                 volume_renderer_cpu=Some(state.cache.reserve_temporary_cpu(sop_render::local_mist::RETAINED_CPU_BYTES+sop_render::local_mist::PORTABLE_PREPARATION_CPU_BYTES).context("Source volume renderer cold CPU credit")?);
             }
-            gpu.prepare_materials(crate::gpu::Materials{pixels:state.materials().as_deref().context("Source material pixels")?,mvp:&mvp,input,camera,ambient:post_request.level>0,volume:mist_mode==sop_render::local_mist::Mode::Volume,resolution,cache:&state.cache}).await?;
+            gpu.prepare_materials(crate::gpu::Materials{pixels:state.materials().as_deref().context("Source material pixels")?,mvp:&mvp,input,camera,ambient:post_request.level>0,volume:mist_mode==sop_render::local_mist::Mode::Volume,resolution}).await?;
             if let Some(loan)=volume_renderer_cpu.as_mut(){loan.shrink_to(sop_render::local_mist::RETAINED_CPU_BYTES)?;}
             drop(_ao_noise);
             drop(_weather_cold);
@@ -1328,12 +1328,12 @@ impl WebGame {
             state.release_material_pixels()?;
             state.admit_actor_gpu()?;
             if let Some(v)=van.as_ref(){v.prepare_near(&mut gpu.renderer,&state.cache).await?;}
-            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph,&state.cache,state.police_air_capacity).await?;}
+            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph,&state.cache,state.police_air_capacity,state.police_people_capacity).await?;}
             if let Some(d)=directions.as_deref_mut()&&d.gpu_funded()&&d.prepare_gpu(&state.cache,&mut gpu.renderer,1).await.is_err(){d.refuse("prepare");}
         }
         // Initial page is small and uses the same bounded upload batches. Yield
         // to the browser between them; no Game is published without real floor.
-        if let Some(s)=source.as_mut(){s.actors_ready(&gpu.renderer)?;s.restore_pages(&mut gpu.renderer).await?;}
+        if let Some(s)=source.as_mut(){s.actors_ready(&gpu.renderer)?;if materials{gpu.prepare_material_target(resolution,&s.cache).await?;}s.restore_pages(&mut gpu.renderer).await?;}
         let avatar = mvp.avatar.evaluator();
         let car = mvp.car.evaluator();
         // Paid from the same Source cache before any picture storage exists;

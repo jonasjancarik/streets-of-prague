@@ -16,7 +16,7 @@ impl Cold{
 pub(super) struct Materials<'a>{
     pub pixels:&'a sop_render::source_material_assets::Prepared,pub mvp:&'a Mvp,
     pub input:sop_render::source_host::Input,pub camera:sop_core::Camera,pub ambient:bool,pub volume:bool,
-    pub resolution:sop_render::render_resolution::Resolution,pub cache:&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
+    pub resolution:sop_render::render_resolution::Resolution,
 }
 pub(super) struct BrowserGpu {
     pub surface: wgpu::Surface<'static>,
@@ -111,7 +111,7 @@ impl BrowserGpu {
         })
     }
     pub async fn prepare_materials(&mut self,request:Materials<'_>)->Result<()> {
-        let Materials{pixels,mvp,input,camera,ambient,volume,resolution,cache}=request;
+        let Materials{pixels,mvp,input,camera,ambient,volume,resolution}=request;
         use sop_render::source_scene::{SourceActors,SourceProfile};
         sop_render::native_windows::validate_limits(&self.renderer.device.limits())?;
         let sky=input.sky(camera)?;
@@ -142,12 +142,20 @@ impl BrowserGpu {
         const _:()=assert!(sop_render::source_post::AMBIENT_CPU_COLD_BYTES<=sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES);
         let post=if ambient{self.renderer.prepare_source_post(1,true).await?}else{self.renderer.prepare_source_motion(1).await?};
         self.renderer.install_source_post(post)?;
-        self.reserve_target(cache,sop_render::source_scene::TargetQuote::new(extent,scene.sample_count(),true,ambient,false)?)?;
-        let target=self.renderer.prepare_source_target(&scene,extent).await?;
-        self.ack_target(&target).await?;
+        // Actor pipelines require this exact scene; its target has not been
+        // allocated yet. Complete and ACK their real upload peaks first.
         self.renderer.install_source_scene(scene)?;
-        self.publish_target(target);self.device_ratio=device_ratio;
+        self.renderer.wait_source_preparation().await?;
+        self.device_ratio=device_ratio;
         Ok(())
+    }
+    pub async fn prepare_material_target(&mut self,resolution:sop_render::render_resolution::Resolution,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<()>{
+        ensure!(self.target.is_none(),"cold Source target allocated once");
+        let (extent,ratio)=crate::resolution::extent(resolution,self.config.width,self.config.height)?;
+        self.reserve_target(cache,self.renderer.source_target_quote(extent)?)?;
+        let scene=self.renderer.source_scene().context("same prepared Source scene")?;
+        let target=self.renderer.prepare_source_target(scene,extent).await?;
+        self.ack_target(&target).await?;self.publish_target(target);self.device_ratio=ratio;Ok(())
     }
     pub fn reserve_target(&mut self,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,quote:sop_render::source_scene::TargetQuote)->Result<()> {
         ensure!(self.target_failed_credit.is_none(),"previous Source target acknowledgement awaits device recovery");

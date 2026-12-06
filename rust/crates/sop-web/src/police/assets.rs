@@ -36,17 +36,17 @@ impl Assets{
     /// Full future residents are paid once by the existing Source actor owner.
     /// Each immutable upload and pose replacement separately prepays its real
     /// transient bank/copy before preparation and releases only after Queue ACK.
-    pub fn gpu_bytes(&self,r:&sop_render::Renderer,air_capacity:usize)->Result<usize>{
+    pub fn gpu_bytes(&self,r:&sop_render::Renderer,air_capacity:usize,people:[usize;2])->Result<usize>{
         let mut bytes=r.police_cars_gpu_bytes(&self.models.bodies)?;
         let mut roles=0u64;
-        for role in self.models.roles(){roles=roles.checked_add(r.source_police_people_gpu_bytes(role,1024)?.total()).context("whole Police roles invoice")?;}
+        for (role,room) in self.models.roles().iter().zip(people){roles=roles.checked_add(r.source_police_people_gpu_bytes(role,room)?.total()).context("whole Police roles invoice")?;}
         let queue=2*1024*sop_render::city_avatars::PACKED_POSE_BYTES as u64;
         ensure!(roles.checked_add(queue).is_some_and(|n|n<=64*1024*1024),"whole Police roles current/recurring Queue family guard");
         bytes=bytes.checked_add(roles).and_then(|b|b.checked_add(r.police_air_gpu_bytes(&self.models.air,air_capacity).ok()?)).context("whole Police residents invoice")?;
         usize::try_from(bytes).context("Police GPU host address width")
     }
-    pub async fn prepare_gpu(&self,cache:&Cache<PreparedTile>,r:&mut sop_render::Renderer,air_capacity:usize)->Result<()>{
-        self.gpu_bytes(r,air_capacity)?;
+    pub async fn prepare_gpu(&self,cache:&Cache<PreparedTile>,r:&mut sop_render::Renderer,air_capacity:usize,people:[usize;2])->Result<()>{
+        self.gpu_bytes(r,air_capacity,people)?;
         let upload=crate::source::ActorUpload::new(cache,r,usize::try_from(r.police_cars_gpu_bytes(&self.models.bodies)?)?)?;
         let ready=r.prepare_police_cars(&self.models.bodies).await?;
         r.install_police_cars(ready,&self.models.bodies)?;upload.acknowledged(r).await?;
@@ -58,11 +58,12 @@ impl Assets{
             let ready=r.prepare_police_people(role).await?;
             r.install_police_people(ready,&role.source)?;upload.acknowledged(r).await?;
         }
-        for role in self.models.roles(){
-            let bytes=r.source_police_pose_room_bytes(&role.source,1024)?;
+        for (role,room) in self.models.roles().iter().zip(people){
+            if room==super::INITIAL_POSE_ROOM{continue;}
+            let bytes=r.source_police_pose_room_bytes(&role.source,room)?;
             let _cpu=cache.reserve_temporary_cpu(bytes.candidate_cpu).context("Police same-bank pose candidate CPU")?;
             let upload=crate::source::ActorUpload::new(cache,r,usize::try_from(bytes.candidate_gpu.checked_add(bytes.queue_gpu).context("Police pose replacement copy invoice")?)?)?;
-            let ready=r.prepare_source_police_pose_room(&role.source,1024).await?;
+            let ready=r.prepare_source_police_pose_room(&role.source,room).await?;
             r.install_source_police_pose_room(&role.source,ready)?;upload.acknowledged(r).await?;
         }
         let upload=crate::source::ActorUpload::new(cache,r,usize::try_from(r.police_air_gpu_bytes(&self.models.air,air_capacity)?)?)?;

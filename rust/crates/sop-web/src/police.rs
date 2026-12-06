@@ -13,6 +13,36 @@ pub(crate) mod take;
 #[path="../../sop-native/src/recovery.rs"]
 mod recovery;
 pub(crate) use assets::Assets;
+pub(crate) const INITIAL_POSE_ROOM:usize=sop_render::city_avatars::MAX_INSTANCES;
+pub(crate) fn pose_room(obligations:usize,primary:usize)->Result<usize>{
+    ensure!(primary==sop_render::police_cars::MAX_INSTANCES&&obligations<=primary,"actual Police picture obligations/issuer bound");
+    // update_inner can add one patrol and one dispatched chaser, followed by
+    // one actual roadblock layout. Crew leaving a car reuses its existing ID.
+    let births=2+sop_core::police::roadblock::Layout::CAPACITY;
+    Ok(obligations.saturating_add(births).min(primary).max(INITIAL_POSE_ROOM).next_power_of_two().min(primary))
+}
+#[cfg(test)]
+mod pose_room_tests{
+    #[test]
+    fn complete_police_prefix_room_covers_births_without_shrinking_live_policy(){
+        for (obligations,expected) in [(0,8),(2,8),(3,16),(10,16),(11,32),(1018,1024),(1024,1024)]{
+            let room=super::pose_room(obligations,1024).unwrap();
+            assert_eq!(room,expected);
+            assert!(room>=obligations.saturating_add(2+sop_core::police::roadblock::Layout::CAPACITY).min(1024));
+        }
+        assert!(super::pose_room(0,8).is_err());
+        assert!(super::pose_room(1025,1024).is_err());
+    }
+}
+pub(super) struct Pictures<'a,'s>{pub scope:crate::native_police_view::SourceReady<'a,'s>,pub room:usize}
+impl crate::native_police::Pictures for Pictures<'_,'_>{
+    fn source_room(&self,assets:&crate::native_police_assets::Assets,ids:&sop_core::city_identity::CityIds)->Result<(),sop_core::network::NetworkError>{self.scope.source_room_for(assets,ids,self.room)}
+    fn preflight(&self,assets:&crate::native_police_assets::Assets,additional:usize)->Result<(),sop_core::network::NetworkError>{
+        if additional>self.room||self.scope.bodies>=sop_render::police_cars::MAX_INSTANCES{return Err(sop_core::network::NetworkError::Limit("actual Police complete picture obligations"));}
+        self.scope.source_room_for(assets,self.scope.ids,self.room)
+    }
+    fn air(&self,assets:&crate::native_police_assets::Assets,capacity:usize)->bool{self.scope.renderer.police_air_ready(&assets.air,capacity)}
+}
 
 #[allow(clippy::large_enum_variant,reason="Retain the existing inline cold Wanted until its one synchronous transfer; City pays this exact enum")]
 pub(crate) enum Law{
@@ -61,7 +91,7 @@ impl Police{
         let arrest=Box::new(crate::native_police::arrest::Scene::new(index.clone(),density.arrival(index,&nav.walk)?,nav)?);
         let mut signals=crate::native_signal_placement::State::new(traffic.police_signal_source().context("same Police/Traffic signal source")?.clone(),index,&nav.drive)?;
         signals.sync_graph(&nav.drive,nav.revision())?;
-        let ready=crate::native_police_view::SourceReady{renderer,view:&view,ids:traffic.police_ids(),bodies:0,scene:crate::native_police_view::SourceScene::Cold(scene),epoch,sequence:None,map:index};
+        let ready=Pictures{scope:crate::native_police_view::SourceReady{renderer,view:&view,ids:traffic.police_ids(),bodies:0,scene:crate::native_police_view::SourceScene::Cold(scene),epoch,sequence:None,map:index},room:pose_room(0,traffic.police_ids().capacity())?};
         let owner=Box::new(crate::native_police::State::new_source(nav,traffic,motion,assets.models.clone(),wanted,air_seed,&ready)?);
         // No fallible work follows the successful linear Wanted transfer.
         Ok(Box::new(Self{owner,arrest,view,signals,recovery:Default::default(),shake:0.,assets:assets.clone(),scope:None,pending_take:None,take_support:None,fade:Default::default(),rows:std::array::from_fn(|_|String::with_capacity(128)),_wrappers:wrappers}))

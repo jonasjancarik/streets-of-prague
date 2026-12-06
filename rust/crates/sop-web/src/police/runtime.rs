@@ -61,7 +61,11 @@ impl Police{
             +usize::from(owner.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_police_body(&game.car));
         let scene=RefCell::new(scene);
         let environment=environment::Environment{world,index,coverage,ids,scene:Some(&scene),scope:Some((u32::try_from(scope.epoch)?,stamp)),signals:&self.signals,tracks,camera:scope.camera,radius:scope.radius,clock:scope.clock};
-        let pictures=crate::native_police_view::SourceReady{renderer,view:&self.view,ids,bodies:count,scene:crate::native_police_view::SourceScene::Sealed(&scene),epoch:scope.epoch,sequence:Some(stamp),map:index};
+        let room=super::pose_room(self.owner.actor_obligations(),ids.capacity())?;
+        // A genuine resource hold precedes this Source prefix's constructors,
+        // timers and RNG. The existing Source worker grows the same banks.
+        if self.assets.models.roles().iter().any(|role|!renderer.source_police_people_has_room(&role.source,room)){return Ok(false);}
+        let pictures=super::Pictures{scope:crate::native_police_view::SourceReady{renderer,view:&self.view,ids,bodies:count,scene:crate::native_police_view::SourceScene::Sealed(&scene),epoch:scope.epoch,sequence:Some(stamp),map:index},room};
         let mut transitions=Transitions{recovery:&mut self.recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts};
         let mut host=owner.player.bodies(game);
         self.owner.update(native_police::Frame{

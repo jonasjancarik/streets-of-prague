@@ -7,10 +7,16 @@ use std::{mem::size_of,sync::{Arc,atomic::{AtomicBool,AtomicUsize,Ordering}}};
 pub(crate) struct Upload {
     loan:Option<(TemporaryCpu,TemporaryGpu)>,
     queue:wgpu::Queue,
+    acknowledged:bool,
 }
 impl Upload {
     pub fn new(cache:&Cache<PreparedTile>,renderer:&sop_render::Renderer,bytes:usize)->Result<Self>{
-        Ok(Self{loan:Some(upload_credit(cache,bytes)?),queue:renderer.queue.clone()})
+        Ok(Self{loan:Some(upload_credit(cache,bytes)?),queue:renderer.queue.clone(),acknowledged:false})
+    }
+    pub(super) fn try_new(cache:&Cache<PreparedTile>,renderer:&sop_render::Renderer,bytes:usize)->Option<Self>{
+        let cpu=cache.reserve_temporary_cpu(2*size_of::<Upload>()+2*size_of::<usize>())?;
+        let gpu=cache.reserve_temporary_gpu(bytes)?;
+        Some(Self{loan:Some((cpu,gpu)),queue:renderer.queue.clone(),acknowledged:false})
     }
     pub async fn acknowledged(mut self,renderer:&sop_render::Renderer)->Result<()>{
         renderer.wait_source_preparation().await?;
@@ -21,6 +27,12 @@ impl Upload {
         anyhow::ensure!(ready.acknowledges(&self.queue),"actual aircraft upload Queue receipt");
         self.loan=None;Ok(())
     }
+    /// ACK does not retire a still-owned candidate bank. Keep its full credit
+    /// through Source-result waiting and old-bank replacement/publication.
+    pub fn retained_people(mut self,ready:&sop_render::city_avatars::ReadyPolicePoseRoom)->Result<Self>{
+        anyhow::ensure!(ready.acknowledges(&self.queue),"actual Police pose upload Queue receipt");self.acknowledged=true;Ok(self)
+    }
+    pub(super) fn gpu_credit(&mut self)->Result<&mut TemporaryGpu>{Ok(&mut self.loan.as_mut().context("actual retained candidate credit")?.1)}
 }
 fn upload_credit(cache:&Cache<PreparedTile>,bytes:usize)->Result<(TemporaryCpu,TemporaryGpu)>{
         // Current guard plus the completion closure's moved loans/Queue handle.
@@ -32,6 +44,7 @@ fn upload_credit(cache:&Cache<PreparedTile>,bytes:usize)->Result<(TemporaryCpu,T
 impl Drop for Upload {
     fn drop(&mut self){
         if let Some(loan)=self.loan.take(){
+            if self.acknowledged{drop(loan);return;}
             // Also covers error/cancellation after only part of a family was
             // created. Submit pending writes before installing their callback.
             self.queue.submit([]);
@@ -65,6 +78,28 @@ impl Drop for Flight {
 mod tests {
     use super::*;
     use sop_world::streaming::Budget;
+
+    #[test]
+    fn acknowledged_candidate_keeps_overlap_until_same_cache_install_transfer(){
+        let cache=Cache::<PreparedTile>::new(Budget{tiles:1,jobs:1,cpu_bytes:4096,gpu_bytes:1024}).unwrap();
+        let mut current=cache.reserve_temporary_gpu(600).unwrap();
+        let (cpu,mut candidate)=upload_credit(&cache,400).unwrap();
+        // ACK alone does not destroy a ready candidate waiting for Source_finish.
+        assert_eq!(cache.counts().external_gpu_bytes,1000);
+        assert!(cache.reserve_temporary_gpu(25).is_none());
+        drop(current.prepare_transfer(&mut candidate,800).unwrap());
+        assert_eq!(current.bytes(),600); // refused/cancelled publication leaves it intact
+        assert_eq!(candidate.bytes(),400);
+        current.prepare_transfer(&mut candidate,800).unwrap().publish();
+        assert_eq!(cache.counts().external_gpu_bytes,1000); // transfer has no refund gap
+        assert_eq!(current.bytes(),800);
+        assert_eq!(candidate.bytes(),200);
+        // New bank installed and old bank retired; only then release ACKed copy.
+        drop(candidate);drop(cpu);
+        assert_eq!(cache.counts().external_gpu_bytes,800);
+        drop(current);
+        assert_eq!(cache.counts().external_gpu_bytes,0);
+    }
 
     #[test]
     fn stage_refusal_and_cancelled_callback_never_release_surviving_residents(){

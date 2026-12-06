@@ -21,7 +21,7 @@ use wgpu::util::DeviceExt;
 mod police_source;
 #[path="police_poses.rs"]
 mod police_poses;
-pub use police_poses::{ReadyPolicePoseRoom,PolicePoseRoomBytes};
+pub use police_poses::{ReadyPolicePoseRoom,PolicePoseRoomBytes,PolicePoseRoomRequest};
 pub const MAX_INSTANCES: usize = 8;
 /// Internal dedicated Source role banks share the real City population ceiling.
 /// The public ordinary/civilian constructor remains explicitly1..8.
@@ -959,6 +959,11 @@ impl Renderer {
     pub fn source_police_people_ready_for(&self,source:&AvatarSource,capacity:usize)->bool{
         police_member(source).ok().and_then(|member|self.police_people[member].as_ref())
             .is_some_and(|r|r.check(self).is_ok()&&r.owns(source)&&r.frame.status.capacity==capacity)
+    }
+    /// Complete retained room may exceed a later smaller Source obligation.
+    pub fn source_police_people_has_room(&self,source:&AvatarSource,capacity:usize)->bool{
+        (1..=MAX_ROLE_INSTANCES).contains(&capacity)&&police_member(source).ok().and_then(|member|self.police_people[member].as_ref())
+            .is_some_and(|r|r.check(self).is_ok()&&r.owns(source)&&r.frame.status.capacity>=capacity)
     }
     pub fn police_people_ready(&self) -> bool {
         self.police_people
