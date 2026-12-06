@@ -25,6 +25,7 @@ pub struct Prepared {
     wanted: Quality,
     sun: Option<wgpu::Texture>,
     lamps: Option<[wgpu::Texture; 4]>,
+    close:Option<wgpu::Texture>,
     bind: wgpu::BindGroup,
     shadow_bind: wgpu::BindGroup,
     #[cfg(not(target_arch="wasm32"))]
@@ -35,6 +36,7 @@ struct Retired {
     #[cfg(not(target_arch="wasm32"))]
     _probe_bind:Option<wgpu::BindGroup>,
     _sun: Option<wgpu::Texture>,
+    _close:Option<wgpu::Texture>,
     _lamps: Option<[wgpu::Texture; 4]>,
     _bind: wgpu::BindGroup,
     _shadow_bind: wgpu::BindGroup,
@@ -55,6 +57,7 @@ impl Publication<'_> {
         let retired = Retired {
             #[cfg(not(target_arch="wasm32"))]
             _probe_bind:old_probe,
+            _close:ready.close.map(|t|a.lamps.close.replace_texture(t)),
             _sun: ready
                 .sun
                 .map(|t| std::mem::replace(&mut a.sun_shadows.texture, t)),
@@ -109,7 +112,7 @@ impl Renderer {
             super::lamp_texture_bytes(q.lamp_size)
         } else {
             0
-        })
+        }+if a.lamps.close.allocated()!=(q.lamp_level>=3){q.close_texture_bytes()}else{0})
     }
     /// Caller must own the same-cache old+candidate GPU credit before this method.
     pub async fn prepare_shadow_maps(&self, q: Quality) -> Result<Prepared> {
@@ -162,12 +165,13 @@ impl Renderer {
                 })
             })
         });
+        let close_texture=if a.lamps.close.allocated()!=(q.lamp_level>=3){Some(crate::source_scene::lamp_posed::Maps::prepare_texture(self,q.lamp_level>=3)?)}else{None};
         let sun_view = sun
             .as_ref()
             .unwrap_or(&a.sun_shadows.texture)
             .create_view(&Default::default());
         let fallback = a.sun_shadows.fallback.create_view(&Default::default());
-        let close = a.lamps.close.texture.create_view(&Default::default());
+        let close = close_texture.as_ref().unwrap_or(&a.lamps.close.texture).create_view(&Default::default());
         let build = || -> Result<_> {
             Ok((
                 shadow_bind(
@@ -202,7 +206,7 @@ impl Renderer {
         #[cfg(not(target_arch="wasm32"))]
         let probe_bind=self.car_probe.as_ref().map(|p|shadow_bind(self,&a.layout,&a.uniform,&a._textures[0],&a._textures[1],&a.lamps,&a.sun_shadows,lamps.as_ref().unwrap_or(&a.lamps.textures),a._point_sampler.as_ref(),&sun_view,&close,Some(&p.lamp),Some(&p.sun))).transpose();
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        if let Some(t) = &sun {
+        for t in sun.iter().chain(close_texture.iter()) {
             let view = t.create_view(&Default::default());
             let _p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Source staged sun clear"),
@@ -263,6 +267,7 @@ impl Renderer {
             wanted: q,
             sun,
             lamps,
+            close:close_texture,
             bind,
             shadow_bind,
             #[cfg(not(target_arch="wasm32"))]

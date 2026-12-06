@@ -38,28 +38,18 @@ impl Maps {
         }
         *old = Some((epoch, next));
     }
+    pub(crate) fn capable(r:&Renderer)->bool{
+        let feature=r.adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float);r.device.limits().max_texture_dimension_2d>=SIZE*COUNT as u32&&feature.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING)
+    }
+    pub(crate) fn prepare_texture(r:&Renderer,full:bool)->Result<wgpu::Texture>{
+        ensure!(!full||Self::capable(r),"Source level3 posed lamp atlas capability unavailable");
+        Ok(r.device.create_texture(&wgpu::TextureDescriptor{label:Some(if full{"Source level3 three-slot posed depth atlas"}else{"Source inactive posed-lamp D2 depth1x1"}),size:crate::lamp_shadows::close::extent(full),mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]}))
+    }
+    pub(crate) fn allocated(&self)->bool{self.texture.width()==SIZE*COUNT as u32&&self.texture.height()==SIZE}
+    pub(crate) fn replace_texture(&mut self,texture:wgpu::Texture)->wgpu::Texture{*self.last.lock().unwrap()=None;self.passes.store(0,std::sync::atomic::Ordering::Relaxed);std::mem::replace(&mut self.texture,texture)}
     pub fn new(r: &Renderer) -> Result<Self> {
-        let feature = r
-            .adapter
-            .get_texture_format_features(wgpu::TextureFormat::Depth32Float);
-        let available = r.device.limits().max_texture_dimension_2d >= SIZE * 3
-            && feature.allowed_usages.contains(
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            );
-        let texture = r.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Source Ultra three posed2048 depth slots or disabled1x1"),
-            size: wgpu::Extent3d {
-                width: if available { SIZE * 3 } else { 1 },
-                height: if available { SIZE } else { 1 },
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
+        let available=Self::capable(r);
+        let texture=Self::prepare_texture(r,r.shadow_quality().lamp_level>=3)?;
         // Separate80B buffers obey every backend's uniform offset alignment.
         let cameras = std::array::from_fn(|_| {
             r.device.create_buffer(&wgpu::BufferDescriptor {
@@ -108,6 +98,7 @@ impl Maps {
     }
 }
 impl Renderer {
+    pub fn street_lamp_close_extent(&self)->Option<[u32;3]>{self.shared_atmosphere.as_ref().map(|s|[s.lamps.close.texture.width(),s.lamps.close.texture.height(),s.lamps.close.texture.depth_or_array_layers()])}
     pub fn street_lamp_close_available(&self) -> bool {
         self.shared_atmosphere
             .as_ref()
@@ -128,7 +119,7 @@ impl Renderer {
             *maps.last.lock().unwrap() = None;
             return Ok(());
         };
-        if !maps.available || u.shadow[0] < 2.5 || u.roi[3] < 0.5 {
+        if !maps.available || !maps.allocated() || u.shadow[0] < 2.5 || u.roi[3] < 0.5 {
             u.roi[3] = 0.;
             *maps.last.lock().unwrap() = None;
             return Ok(());

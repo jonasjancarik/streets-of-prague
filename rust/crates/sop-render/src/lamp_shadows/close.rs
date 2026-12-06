@@ -6,6 +6,10 @@ use glam::{DMat4, DVec3};
 pub const COUNT: usize = 3;
 pub const SIZE: u32 = 2048;
 pub const ATLAS_BYTES: u64 = COUNT as u64 * SIZE as u64 * SIZE as u64 * 4;
+/// The shader binds one D2 depth atlas, not a three-layer array.
+pub const DISABLED_BYTES:u64=4;
+pub const fn extent(full:bool)->wgpu::Extent3d{wgpu::Extent3d{width:if full{SIZE*COUNT as u32}else{1},height:if full{SIZE}else{1},depth_or_array_layers:1}}
+pub const fn texture_bytes(full:bool)->u64{if full{ATLAS_BYTES}else{DISABLED_BYTES}}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Slot {

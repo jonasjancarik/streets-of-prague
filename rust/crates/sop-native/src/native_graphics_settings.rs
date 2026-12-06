@@ -609,6 +609,7 @@ impl App {
             "car_probe":{"requested":s.inputs.probe,"content_ready":self.car_probe_content_ready(),"edit_pending":self.probe_request.pending(),"coverage":self.streaming.as_ref().map(|s|s.probe_interest_status(self.scene_epoch)),"live_ready":self.car_probe_edit_available(),"gpu":self.gpu.as_ref().map(|g|g.renderer.car_probe_status()),"browser_supported":false},
             "people_shadows":{"requested_simple":s.inputs.people_simple,"ready":self.people_shadows_edit_available(),"street_forces_full":true,"gpu_allowance_bytes":sop_render::simple_people::SHADOW_GPU_ALLOWANCE_BYTES},
             "shadow_request":s.shadows(),
+            "posed_lamp_resource_extent":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_close_extent()),
             "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),
             "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),
             "current_shadow_quality":self.gpu.as_ref().map(|g|g.renderer.shadow_quality()),
