@@ -112,7 +112,10 @@ impl App {
     pub(super) fn update_street_lamps(&mut self, dt: f64) -> Result<()> {
         // Static base, dynamic tail and their shadows are one accepted kit.
         // Replacing only the base would erase the held vehicle-light ranges.
-        if self.population_picture_held()? { return Ok(()); }
+        // Every authenticated Source continuation keeps the preceding complete
+        // kit. Its Scene contacts are sealed: replacing the physical post
+        // cohort here would create a readiness hold inside that same tail.
+        if self.light_picture_held()? { return Ok(()); }
         self.street_lamps.input = None;
         #[cfg(feature="rapier-physics")] self.physics.hold_lamp_posts(self.options.stream&&self.options.source_atmosphere&&self.physics.lamp_posts_requested());
         if !self.options.stream || !self.options.source_atmosphere {
