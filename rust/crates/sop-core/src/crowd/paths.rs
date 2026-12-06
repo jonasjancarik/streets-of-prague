@@ -27,7 +27,7 @@ impl Crowd {
         // Reserve replacement storage while the complete old index still owns
         // its lease. Sorting is in place and never copies point geometry.
         let index_bytes = count * std::mem::size_of::<IndexedSegment>()
-            + graph.edges().len() * std::mem::size_of::<Arc<WalkEdge>>() + 256;
+            + std::mem::size_of_val(graph.edges()) + 256;
         let allocation = graph.budget().reserve_owned(0, index_bytes)?;
         let mut segments = Vec::new();
         segments.try_reserve_exact(count).map_err(|_| Error::Limit("crowd segment allocation"))?;
