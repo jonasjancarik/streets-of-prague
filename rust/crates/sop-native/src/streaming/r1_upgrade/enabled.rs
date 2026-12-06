@@ -55,6 +55,12 @@ impl Key {
             && self.chunks.ptr_eq(&other.chunks)
     }
 }
+/// Only real current Cache demand can claim coarse CPU priority. Failed/known
+/// payloads are separate states; no hypothetical job or actor is manufactured.
+fn required_cpu_packet(cache:&Cache<PreparedTile>,protected:impl Fn(Ticket)->bool)->bool{
+    cache.residents().any(|r|r.payload.is_none()&&matches!(r.readiness,Readiness::Queued|Readiness::Loading)
+        &&(r.required()||r.cpu_required()||protected(r.ticket)))
+}
 struct Candidate {
     tile: PreparedTile,
     cooked: Option<Cooked>,
@@ -277,6 +283,8 @@ impl Work {
     }
 }
 impl Streaming {
+    fn required_coarse_cpu(&self)->bool{required_cpu_packet(&self.cache,|t|self.required_gpu.protected(t))}
+
     fn cancel_upgrade_scene(&mut self,physics:&mut Physics,pending:&mut Pending)->Result<()>{
         if pending.scene_expected{
             physics::cancel(physics,pending.key.epoch,pending.key.replacement.next(),true)?;
@@ -377,7 +385,7 @@ impl Streaming {
         // parking excludes live workers, real Scene/capture and every upload.
         // Cancel only its private candidate; the existing stale path drops its
         // heavy buffers before refunding the permit and keeps the accepted page.
-        if self.upgrades.preempt_for_required_cpu(physics.needs_cpu_preparation(&self.cache))
+        if self.upgrades.preempt_for_required_cpu(physics.needs_cpu_preparation(&self.cache)||self.required_coarse_cpu())
             ||self.upgrades.preempt_for_parking(self.parking_wire_cpu_need()?,self.cache.cpu_headroom()){
             self.upgrades.cancel_worker();
         }
@@ -696,6 +704,7 @@ impl Streaming {
         self.upgrades
             .failed
             .retain(|(epoch, _, spacing,clutter)| *epoch == physics::epoch(physics,self.source_epoch)&&*spacing==self.ground_spacing&&*clutter==self.roof_clutter);
+        let required_coarse=self.required_coarse_cpu();
         let mut selected = None;
         let distance=|tile:TileId| {
             let x=(f64::from(tile.0)+0.5)*self.index.tile-self.index.origin[0]-eye[0];
@@ -706,6 +715,9 @@ impl Streaming {
         for r in self.cache.residents() {
             let Some(p)=r.payload.as_ref()else{continue;};
             let scene=physics.capture_required(r.ticket.tile);
+            // Finish actual new required/actor/render packets before borrowing
+            // the sole Source lane for another old-page visual replacement.
+            if required_coarse&&!scene{continue;}
             // Do not replace optional detail while the exact actor picture loan
             // is waiting. Scene/required support still runs; charged work stays pinned.
             if self.required_actor_gpu_wait.is_some()&&!scene&&!r.required(){continue;}

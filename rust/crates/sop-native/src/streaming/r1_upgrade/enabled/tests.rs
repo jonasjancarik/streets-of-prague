@@ -73,6 +73,25 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert!(!credit_wait.requires_cpu_room(&cache),"distant optional content cannot evict current support");
     cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:id,priority:0,required:true}]).unwrap();
     assert!(credit_wait.requires_cpu_room(&cache));
+    // Real missing coarse packet priority is independent of Scene capture.
+    // Exercise all three actual ownership flags and both queued/loading states.
+    let next=TileId(2,3);
+    for (required,cpu_required,render_only,expected) in [
+        (true,false,false,true),(false,true,false,true),
+        (false,false,true,true),(false,false,false,false),
+    ]{
+        let old_demand=Demand{tile:id,priority:0,required:true,cpu_required:false,gpu_requested:true};
+        let missing=Demand{tile:next,priority:1,required,cpu_required,gpu_requested:!cpu_required};
+        cache.reconcile([old_demand,missing]).unwrap();
+        let protected=|ticket:Ticket|render_only&&ticket.tile==next;
+        assert_eq!(required_cpu_packet(&cache,protected),expected,"only genuine required/actor/protected render CPU demand gets priority");
+        let request=cache.requests()[0];assert_eq!(request.tile,next);
+        assert_eq!(required_cpu_packet(&cache,protected),expected,"escaped required work keeps its actual Loading priority");
+        assert!(cache.finish(request,Err(anyhow::anyhow!("fixture completed refusal"))));
+        assert!(!required_cpu_packet(&cache,protected),"a failed packet is an explicit refusal, not an imaginary queued worker");
+        cache.reconcile([old_demand]).unwrap();
+        assert_eq!(cache.resident(id).unwrap().ticket,ticket);assert!(old_world.upgrade().is_some());
+    }
     let permit = cache
         .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
         .unwrap();
