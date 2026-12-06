@@ -111,7 +111,7 @@ mod tests {
             + 36 * 4
             + MAX_INSTANCES * 5 * 80
             + 2*80
-            + [Detail::Overhead,Detail::Fitted].into_iter().map(|detail|{let m=source.mesh(Key{kind:Kind::Bike,courier:None,detail});(0..3).map(|p|source.bike_part_indices(detail,p).len()*4).sum::<usize>()}).sum::<usize>();
+            + [Detail::Overhead,Detail::Fitted].into_iter().map(|detail|(0..3).map(|p|source.bike_part_indices(detail,p).len()*4).sum::<usize>()).sum::<usize>();
         assert!(gpu < 16*1024*1024,"complete actual source+wheel GPU bank fits unchanged16MiB");
     }
     #[test]
