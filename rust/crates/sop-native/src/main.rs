@@ -5709,7 +5709,7 @@ impl App {
                     renderer.wait_source_preparation().await?;
                     if let Some(credit)=&mut target_credit{credit.prepared(&target)?;}
                     renderer.install_source_scene(ready)?;
-                    if prepare_asphalt{native_street_ironwork::prepare(&mut renderer,&mut ironwork_source,&material_assets,ironwork_cold).await.context("actual Source close ironwork")?;ironwork_credit.as_mut().context("ironwork candidate kit credit")?.prepared(&renderer)?;}
+                    if prepare_asphalt{let ironwork_assets=assets::Assets::new(&material_assets)?;native_street_ironwork::prepare(&mut renderer,&mut ironwork_source,&ironwork_assets,ironwork_cold).await.context("actual Source close ironwork")?;ironwork_credit.as_mut().context("ironwork candidate kit credit")?.prepared(&renderer)?;}
                     // Spray authenticates the actual installed Source scene.
                     // This same preparation order is reused for GPU recovery.
                     if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?;renderer.prepare_chimney_smoke(4).await.context("required Source chimney vapour bank")?;renderer.prepare_light_fx(4).await.context("required Source LIGHT_FX bank")?; }
@@ -9711,7 +9711,7 @@ impl ApplicationHandler<Event> for App {
                             // host staging or GPU Frame allocations, same Cache.
                             match stream.cache.reserve_temporary_cpu(sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Ordinary body picture CPU credit unavailable".into());return;}}
                             if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Ordinary body host picture allocation: {e}"));return;}
-                            match native_street_ironwork::CacheHandoff::prepare(&stream.cache,self.ironwork_source.as_ref(),self.gpu.as_ref()){Ok(h)=>ironwork_handoff=Some(h),Err(error)=>{self.fail(event_loop,format!("ironwork incoming Cache: {error:#}"));return;}}
+                            match native_street_ironwork::CacheHandoff::prepare(&stream.cache,self.ironwork_source.as_ref(),self.gpu.as_deref()){Ok(h)=>ironwork_handoff=Some(h),Err(error)=>{self.fail(event_loop,format!("ironwork incoming Cache: {error:#}"));return;}}
                             if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));

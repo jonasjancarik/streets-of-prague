@@ -464,11 +464,10 @@ impl App {
 fn image_bytes(images: &render::assets::Prepared) -> usize {
     images.retained_bytes() + size_of::<PaidImages>() + 4 * size_of::<usize>()
 }
-/// Declared AFTER Renderer in Gpu, so actual resources die before their loan.
-
 pub const NATIVE_HEADERS: usize = 5 * size_of::<Option<Images>>()
     + 2 * size_of::<Option<GpuCredit>>()
     + size_of::<Option<Box<State>>>();
+/// Declared AFTER Renderer in Gpu, so actual resources die before their loan.
 pub struct GpuCredit {
     _cpu: TemporaryCpu,
     _gpu: TemporaryGpu,
