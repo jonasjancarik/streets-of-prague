@@ -5,6 +5,8 @@
 //! rows) and, where it draws a minimap, Minimap (Source `minimap`). Every other
 //! row the shared panel lists shows its stored value and an explicit gate: the
 //! browser applies glow and driving motion with the prepared HDR/depth kit.
+//! Sharpness stages the shared resolution target and commits maxRatio only
+//! after acknowledgement; canvas/HUD/input remain at physical window DPR.
 //! Ambient shading stages the genuine shared GTAO kit and replacement target
 //! before committing its existing graphics/graphicsCustom Source keys. Wet-street
 //! reflections remain gated; their stored values stay opaque.
@@ -144,6 +146,7 @@ pub struct Settings<S> {
     motion_ready:bool,blur_asked_off:bool,
     ambient_ready:bool,ambient_asked:Option<u8>,ambient_pending:Option<u8>,ambient_refused:bool,
     post_asked:Option<bool>,
+    sharpness_ready:bool,sharpness_fixed:bool,sharpness_pending:Option<u8>,sharpness_refused:bool,
     last: Option<PersistenceOutcome>,
     /// The last passing-traffic update the host ran (None before the first):
     /// the only input for whether Traffic around you is fed.
@@ -214,7 +217,7 @@ impl<S: Storage> Settings<S> {
             sound,
             game: false,
             reduced_motion: None,
-            glow_ready:false,post_asked:None,motion_ready:false,blur_asked_off:false,ambient_ready:false,ambient_asked:None,ambient_pending:None,ambient_refused:false,
+            glow_ready:false,post_asked:None,sharpness_ready:false,sharpness_fixed:false,sharpness_pending:None,sharpness_refused:false,motion_ready:false,blur_asked_off:false,ambient_ready:false,ambient_asked:None,ambient_pending:None,ambient_refused:false,
             last: None,
             traffic: None,
             horns: None,
@@ -234,10 +237,21 @@ impl<S: Storage> Settings<S> {
         if self.ambient_pending!=Some(level){return;}self.ambient_pending=None;self.ambient_refused = !accepted;
         if accepted{self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:None,ao:Some(level)}));}
     }
+    pub fn set_sharpness_ready(&mut self,ready:bool,fixed:bool){self.sharpness_ready=ready;self.sharpness_fixed=fixed;}
+    pub fn pending_sharpness(&self)->Option<u8>{self.sharpness_pending}
+    pub fn sharpness_ratio(&self,chip:u8)->Result<f64,&'static str>{
+        let old=self.prefs.graphics.effective()?;let next=self.prefs.graphics.with_sharpness(chip)?.effective()?;
+        let mut compared=next;compared.tier=old.tier;compared.max_ratio=old.max_ratio;
+        if compared!=old{return Err("stored Custom requires other unprepared consumers; current sharpness kept");}Ok(next.max_ratio)
+    }
+    pub fn finish_sharpness(&mut self,chip:u8,accepted:bool){
+        if self.sharpness_pending!=Some(chip){return;}self.sharpness_pending=None;self.sharpness_refused=!accepted;
+        if accepted{self.edit(PreferenceEdit::Sharpness(chip));}
+    }
     /// Source WEATHER_DETAIL follows canonical cached Global Look.
     pub fn weather_detail(&self)->bool{self.prefs.graphics.look()}
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
-    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none();s}
+    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.sharpness=self.sharpness_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();s}
     /// The host's passing-traffic outcome of this render frame. Display
     /// support only: never stored, never an edit.
     pub fn set_traffic(&mut self, outcome: crate::traffic_audio::Outcome) {
@@ -517,9 +531,10 @@ impl<S: Storage> Settings<S> {
                 else{self.ambient_pending=Some(level);}
                 Applied::default()
             }
+            Action::Edit(Edit::Sharpness(chip))=>{self.sharpness_refused=false;self.sharpness_pending=Some(chip);Applied::default()}
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Sharpness(_) | Edit::Textures(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Textures(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -547,17 +562,20 @@ impl<S: Storage> Settings<S> {
     /// Other unsupported effects remain explicit in Supports.
     fn graphics(&self) -> Graphics {
         let g = &self.prefs.graphics;
-
+        let material=g.effective().ok().map_or_else(||Graphics::default().materials,|e|sop_app::settings::Materials{look:e.look,close_relief:e.close_relief,street_detail:e.street_detail,ground_fine:match e.ground_fine{1.=>1,2.=>2,4.=>4,_=>0},ground_flat:match e.ground_flat{8.=>8,_=>0},roofs:e.roofs,clutter:e.clutter,canopy:e.canopy,lights:e.lights});
         Graphics {
+            materials:material,
             choice: g.choice,
             textures_requested_half:g.texture_choice(),
+            sharpness_fixed:self.sharpness_fixed,
+            ground_preparing:self.sharpness_pending.is_some()||self.ambient_pending.is_some(),
             sharpness:g.effective().ok().and_then(|e|sop_app::persistence::graphics::sharpness_chip(e.max_ratio)),
             auto_tier: AUTO_TIER,
             glow: self.glow(),
             glow_fixed:self.post_asked.is_some(),
             post_ready:self.glow_ready,post_on:self.glow()||self.ambient()>0,
             ambient: self.ambient(),ambient_ready:self.ambient_ready,ambient_fixed:self.ambient_asked.is_some(),
-            refused:self.ambient_refused.then_some(Row::Ambient),
+            refused:self.sharpness_refused.then_some(Row::Sharpness).or(self.ambient_refused.then_some(Row::Ambient)),
             reflections: g.reflections,
             water: g.water(),
             ..Graphics::default()
@@ -599,6 +617,7 @@ impl<S: Storage> Settings<S> {
             .panel
             .items(self.snapshot(view, view_available, minimap));
         if self.ambient_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI STÍNOVÁNÍ"}else{"PREPARING SHADING"};}
+        if self.sharpness_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI OSTROST"}else{"PREPARING SHARPNESS"};}
         // The native "F11" shortcut is not a browser key: the row opens its page.
         for row in &mut items.rows {
             if row.row == Row::FirstPerson {
@@ -619,7 +638,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Materials => "Materials",
                 sop_app::settings::Page::Roofs => "Roofs",
             } },
-            "graphics": self.graphics(),"ambient_pending":self.ambient_pending,
+            "graphics": self.graphics(),"ambient_pending":self.ambient_pending,"sharpness_pending":self.sharpness_pending,
             "lang": self.prefs.lang.as_str(),
             "stored_view": self.prefs.view.as_str(),
             "first_person": {

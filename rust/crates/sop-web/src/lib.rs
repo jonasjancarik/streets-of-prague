@@ -21,6 +21,8 @@ mod native_saves_radio;
 #[cfg(target_arch = "wasm32")]
 mod gpu;
 #[cfg(target_arch="wasm32")]
+mod resolution;
+#[cfg(target_arch="wasm32")]
 mod detailed;
 #[cfg(target_arch = "wasm32")]
 mod host;

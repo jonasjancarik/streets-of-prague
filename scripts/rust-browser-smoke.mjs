@@ -9,14 +9,15 @@ import {checkIn} from './game-lock.mjs';
 import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
-import {observeSettings,observeDrivingPost} from './rust-browser-settings-check.mjs';
+import {observeSettings,observeDrivingPost,observeSharpness} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
 import {observeTraffic,observePolice,preflightPeople,approachSourceOriginal} from './rust-browser-traffic-check.mjs';
 import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--traffic'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
+assert(args.every(a=>a==='--traffic'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
 
+assert(!args.includes('--sharpness')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'Sharpness uses actual Source target/Settings owners');
 assert(!args.includes('--police')||args.includes('--traffic'),'Police uses the genuine shared traffic profile');
 assert(!args.includes('--traffic')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'traffic requires the actual joint Source profile');
 assert(!args.includes('--spray')||args.includes('--precipitation'),'spray extends the existing real precipitation route');
@@ -42,6 +43,7 @@ const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pi
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/radio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
 if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
+if(args.includes('--sharpness'))pinned.push('rust/crates/sop-render/src/render_resolution.rs','rust/crates/sop-render/src/render_resolution/credit.rs','rust/crates/sop-web/src/resolution.rs','rust/crates/sop-web/Cargo.toml');
 if(args.includes('--materials'))pinned.push('rust/crates/sop-render/src/source_post.rs','rust/crates/sop-render/src/source_post/frame.rs','rust/shaders/source_post.wgsl','rust/crates/sop-web/src/gpu.rs','rust/crates/sop-web/src/post.rs','rust/crates/sop-web/src/settings.rs','scripts/rust-browser-settings-check.mjs');
 if(args.includes('--precipitation'))pinned.push('scripts/rust-browser-source-world-check.mjs','rust/crates/sop-app/src/precipitation_cover.rs','rust/crates/sop-render/src/precipitation.rs','rust/shaders/precipitation.wgsl','rust/crates/sop-web/src/weather.rs','rust/crates/sop-web/src/roof.rs','rust/crates/sop-web/src/source/roofs.rs','src/spray.ts','rust/crates/sop-world/src/spray.rs','rust/crates/sop-render/src/spray.rs','rust/crates/sop-render/src/spray.wgsl','rust/crates/sop-web/src/spray.rs','rust/crates/sop-web/src/mist.rs','rust/crates/sop-render/src/source_viewpoint.rs','rust/crates/sop-render/src/mist_sheets.rs','rust/shaders/mist_sheets.wgsl');
 if(mistMode)pinned.push('src/localmist.ts','src/webgpu/localmist.ts','rust/crates/sop-world/src/local_mist.rs','rust/crates/sop-world/src/bounded/weather_projection.rs','rust/crates/sop-render/src/local_mist.rs','rust/shaders/local_mist.wgsl','rust/crates/sop-web/src/mist_volume.rs','rust/crates/sop-web/src/source/weather_grounds.rs','rust/crates/sop-web/src/source/job.rs');
@@ -425,7 +427,7 @@ try{
  assert(log.includes(owned)&&server.exitCode===null,'owned local asset server did not start: '+log);
  const {chromium}=createRequire(import.meta.url)('playwright');
  browser=await chromium.launch({channel:'chrome',headless:true});result.browser_version=browser.version();
- const page=await browser.newPage({viewport:{width:960,height:640}});
+ const page=await browser.newPage({viewport:{width:960,height:640},deviceScaleFactor:args.includes('--sharpness')?2:1});
  result.failed_requests=[];
  page.on('response',r=>{if(r.status()>=400)result.failed_requests.push({status:r.status(),url:r.url()});});
  if(args.includes('--xr'))await installXRProbe(page);
@@ -629,9 +631,10 @@ try{
   const context=await page.evaluate(()=>__rust.contextStatus());assert.equal(context.losses,held.context.losses+1);assert.equal(context.restores,held.context.restores+1);result.actual_context_recovery=context;
   await page.screenshot({path:join(out,'actual-context-recovered.png')});
  }
- await page.setViewportSize({width:760,height:600});await page.waitForFunction(()=>!__rust.contextStatus().resizing&&!__rust.contextStatus().recovering,null,{timeout:15000});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());assert.equal(resized.width,760);assert.equal(resized.height,600);
+ await page.setViewportSize({width:760,height:600});await page.waitForFunction(()=>!__rust.contextStatus().resizing&&!__rust.contextStatus().recovering,null,{timeout:15000});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());const ratio=await page.evaluate(()=>devicePixelRatio);assert.equal(resized.width,Math.min(4096,Math.round(760*ratio)));assert.equal(resized.height,Math.min(4096,Math.round(600*ratio)));
  if(args.includes('--touch'))result.touch=await observeTouch(page,out,record);
  if(args.includes('--zoom'))result.zoom=await observeZoom(page,out,record);
+ if(args.includes('--sharpness'))result.sharpness=await observeSharpness(page,out,record);
  if(args.includes('--settings'))result.settings=await observeSettings(page,out,record);
  if(args.includes('--xr'))result.xr=await observeXR(page,out,record);
  for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);
