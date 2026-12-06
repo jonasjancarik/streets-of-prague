@@ -234,6 +234,12 @@ enum TreeNeed {
 #[derive(Clone,Copy)]
 struct RootPolicy {ground:f64,reach:Option<f64>}
 const BODY_CAPACITY: usize = 34+super::ridden::CAPACITY;
+// Failure-only facts. No retained World/actor owner, heap allocation or new
+// gameplay state; the existing scratch reservation pays this stack record.
+struct Refusal { stage:&'static str, tile:Option<TileId>, ordinal:Option<usize>, bodies:usize, max_sweep:f64 }
+impl Refusal {
+    fn sweep(&mut self, value:f64){if !value.is_finite()||value>self.max_sweep{self.max_sweep=value;}}
+}
 #[derive(Clone, Copy, Default)]
 struct BodyRow { first: u16, end: u16 }
 struct BodyScratch {
@@ -261,6 +267,7 @@ struct BodyQuery<'a> {
 const _: () = assert!(BODY_CAPACITY<=u16::MAX as usize
     && std::mem::size_of::<BodyScratch>()+std::mem::size_of::<BodyQuery<'static>>()
         +4*std::mem::size_of::<BodyCandidates<'static>>()
+        +std::mem::size_of::<Refusal>()+std::mem::size_of::<usize>()
         <=std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>());
 // Internal partition only: no Source/grid/collider geometry is quantized.
 // Both query axes retain actual f64 bounds and conservative roundoff padding.
@@ -1301,12 +1308,16 @@ impl Scene {
         self.prepare_r2_trunks_original(epoch,source,Some((car,matrix)),input,owned,ridden)
     }
     pub fn prepare_r2_trunks_original(&mut self,epoch:u64,source:Option<&Arc<PreparedTrees>>,original:Option<(&sop_core::driving::Car,[[f64;4];4])>,input:&actors::Inputs,owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,ridden:&super::ridden::PreparedInputs<'_>)->Result<Option<(TileId,usize)>,Error>{
+        let mut refusal=Refusal{stage:"epoch/source",tile:None,ordinal:None,bodies:0,max_sweep:0.};
+        let mut work=0;
+        let result=(||{
         self.check_epoch(epoch)?;
         if let Some((_,matrix))=original{RigidPose::from_matrix(matrix)?;}
         if self.r2.as_ref().is_some_and(|r| r.pending) {
             return Err(Error::ForeignSource);
         }
         let Some(source) = source else {
+            refusal.stage="legacy standing";
             if let Some((car,matrix))=original&&let Some(hit)=self.r2_standing_contact(car,matrix,input)?{return Ok(Some(hit));}
             if let Some((c,m))=owned&&let Some(hit)=self.r2_standing_contact(c,m,input)?{return Ok(Some(hit));}
             for p in ridden.iter().flatten(){if let Some(hit)=self.r2_standing_contact(&p.vehicle.car,p.matrix,input)?{return Ok(Some(hit));}}
@@ -1319,6 +1330,7 @@ impl Scene {
         {
             return Err(Error::ForeignSource);
         }
+        refusal.stage="retained records";
         if self
             .status()
             .owned_bytes
@@ -1331,6 +1343,7 @@ impl Scene {
         {
             return Err(Error::Limit);
         }
+        refusal.stage="cold templates";
         let mut cold = if self.trunks.is_none() {
             Some(Trunks::prepare(source)?)
         } else {
@@ -1341,36 +1354,43 @@ impl Scene {
         let primary_speed=original.map_or_else(||owned.map_or(0.,|(c,_)|c.speed()).max(ridden.iter().flatten().map(|p|p.vehicle.car.speed()).fold(0.,f64::max)),|(c,_)|c.speed());
         let mut bodies=BodyScratch::new();
         if let Some((car,matrix))=original{
+            refusal.stage="Original sweep";
             let d=car.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
             let spin=car.external_motion.map_or(car.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
             let accel=car.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel.abs();
             let margin=(car.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
+            refusal.sweep(margin);
             if !margin.is_finite()||margin>5.{tracing::error!(target:"sop_physics::standing",margin,peer,spin,speed=car.speed(),"standing Original sweep exceeds supported bound");return Err(Error::Limit);}
             bodies.push(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|[0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z)))))).expand(margin))?;
         }
         if let Some((c,matrix))=owned{
+            refusal.bodies=bodies.len;refusal.stage="owned sweep";
             let d=c.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
             let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
             let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
             let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
+            refusal.sweep(extra);
             if !extra.is_finite()||extra>5.{tracing::error!(target:"sop_physics::standing",extra,peer,spin,speed=c.speed(),"standing owned sweep exceeds supported bound");return Err(Error::Limit);}
             bodies.push(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
             })).expand(extra))?;
         }
         for p in ridden.iter().flatten(){
+            refusal.bodies=bodies.len;refusal.stage="ridden sweep";
             let c=&p.vehicle.car;let d=c.dimensions();let m=DMat4::from_cols_array_2d(&p.matrix);
             RigidPose::from_matrix(p.matrix)?;
             let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
             if !super::ridden::admitted(c){return Err(Error::ForeignSource);}
             let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
             let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
+            refusal.sweep(extra);
             if !extra.is_finite()||extra>5.{tracing::error!(target:"sop_physics::standing",extra,peer,spin,speed=c.speed(),id=?p.vehicle.id(),"standing peer sweep exceeds supported bound");return Err(Error::Limit);}
             bodies.push(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
             })).expand(extra))?;
         }
         for p in self.props.iter().filter(|p| p.detached) {
+            refusal.bodies=bodies.len;refusal.stage="detached prop sweep";
             let c = &self.backend.world.colliders[p.body.collider];
             let at = *self.backend.world.bodies[p.body.body].position()
                 * *c.position_wrt_parent().ok_or(Error::Backend)?;
@@ -1378,6 +1398,7 @@ impl Scene {
             let velocity = DVec3::from_array(self.backend.velocity(p.body)).length();
             let omega = DVec3::from_array(self.backend.angular_velocity(p.body)).length();
             let extra = (velocity + omega * 2. + primary_speed * 2.5) * DT + 0.25;
+            refusal.sweep(extra);
             if !extra.is_finite() || extra > 5. {
                 tracing::error!(target:"sop_physics::standing",extra,velocity,omega,primary_speed,"standing prop sweep exceeds supported bound");
                 return Err(Error::Limit);
@@ -1394,7 +1415,8 @@ impl Scene {
         // The entire retained node arrays are paid by records_bytes above;
         // also meter their one-time source reads/merges before this frame's
         // ordinary query work. An existing bank never repeats construction.
-        let (mut count, mut work) = (0, cold.as_ref().map_or(0, |t|t.templates.iter().map(|t|t.construction_work).sum()));
+        let mut count=0;work=cold.as_ref().map_or(0, |t|t.templates.iter().map(|t|t.construction_work).sum());
+        refusal.bodies=bodies.len;refusal.stage="body index";
         let body_query=body_query(&mut bodies,&mut work).inspect_err(|error|{
             tracing::error!(target:"sop_physics::standing",?error,work,"standing body index refused");
         })?;
@@ -1403,6 +1425,7 @@ impl Scene {
             selected[count]=Some(Candidate{chunk:ci,ticket:s.ticket,ordinal:s.ordinal,matrix:s.matrix,year:s.year,kind:s.kind});count+=1;
         }
         let mut hold = None;
+        refusal.stage="Source query";
         'chunks: for (ci, chunk) in self.chunks.iter().enumerate() {
             if chunk.world.standing_request == sop_world::standing_trees::Request::Unrequested {
                 continue;
@@ -1414,6 +1437,7 @@ impl Scene {
                 .ok_or(Error::Support(chunk.ticket.tile))?;
             let trees = &standing.instances;
             for (i, &matrix) in trees.matrices.iter().enumerate() {
+                refusal.tile=Some(chunk.ticket.tile);refusal.ordinal=Some(i);
                 if standing.down(i){continue;}
                 let root_policy=if i>=trees.count()-trees.shrubs-trees.conifers {standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
                 let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{tracing::error!(target:"sop_physics::standing",?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),"standing Source query refused");})?;
@@ -1441,6 +1465,7 @@ impl Scene {
             self.trunks.as_mut().unwrap().wait = Some(why);
             return Ok(Some(key));
         }
+        refusal.stage="candidate invoice";
         let needed = selected.iter().flatten().count();
         let primitive = if self.r2.is_some() {
             0
@@ -1521,6 +1546,7 @@ impl Scene {
         let bank = self.trunks.as_mut().unwrap();
         bank.wait = None;
         let mut cooked: [Option<(Candidate, Collider)>; CAPACITY] = std::array::from_fn(|_| None);
+        refusal.stage="canonical cook";
         // Cook the COMPLETE replacement before mutating any installed body.
         // No callback/tick can interleave with this bounded cold transaction.
         for (c, output) in selected
@@ -1535,6 +1561,7 @@ impl Scene {
             })
             .zip(&mut cooked)
         {
+            refusal.tile=Some(c.ticket.tile);refusal.ordinal=Some(c.ordinal);
             let standing = self.chunks[c.chunk]
                 .world
                 .standing
@@ -1553,6 +1580,7 @@ impl Scene {
                 )?},
             ));
         }
+        refusal.stage="publication";
         // Independent cold retirement only for shapes proven clear of every
         // current/swept Hatch and detached/sleeping prop above. Their old source
         // pins remain charged until the normal pin transaction below.
@@ -1594,5 +1622,8 @@ impl Scene {
             bank.installed += 1;
         }
         Ok(None)
+        })();
+        if let Err(error)=&result{tracing::error!(target:"sop_physics::standing",?error,stage=refusal.stage,work,tile=?refusal.tile,ordinal=?refusal.ordinal,body_count=refusal.bodies,max_sweep=refusal.max_sweep,"standing complete preflight refused");}
+        result
     }
 }
