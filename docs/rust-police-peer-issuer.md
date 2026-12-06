@@ -1,0 +1,7 @@
+# Police birth collision-peer ownership
+
+The Native ff59/source d2df failure at step364 (receipt rust-rapier-r2-smoke/1796564519338-16356) originates in shared source_birth_clearance, not the full-Source Police admission accessor. Motion contains genuine activated parked cars (e.g. slot3480 generation1), while the old peer guard required the PRIMARY pool.
+
+Constructor and staged Police admission remains PRIMARY-only. Collision clearance authenticates each actual linear PRIMARY/PARKED lease against the same primary issuer and live full ID, excluding Crowd and foreign issuers. Hosted player/Police/Medical/Fire providers expose a borrowed default-false ownership witness; no numeric-ID-only fallback exists. All existing peers, canonical sweeps, sealed Scene epoch/sequence, geometry readiness, phase and RNG order remain unchanged. No allocation, field, capacity, budget or solver change.
+
+Focused cases: Core parked_census_pool_reuses_vacancies_and_grows_same_issuer_without_primary_aliases; activation_moves_same_canonical_car_and_lease_and_refuses_equal_bits_from_another_issuer; App actual_taken_parked_peer_keeps_issuer_and_full_id_through_host_and_return; Native actual_full_source_storage_keeps_transient_officers_and_refunds_return_room. They cover actual primary/parked vs Crowd, foreign equal bits, split/take/return and stale-ID/ABA host refusal. Parser/source audit only in this lane; execution, coherent declarations and existing ordinary stage6 replay remain Root gates. Original failed receipt preserved.
