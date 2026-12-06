@@ -20,10 +20,41 @@ use std::{
 type CandidateIndex = u16;
 const CANDIDATE_LIMIT:usize=250_000;
 const NETWORK_EDGE_LIMIT:usize=CandidateIndex::MAX as usize+1;
-// Replace only the old250k Arc scratch payload. All other retained/build-peak
-// allowance remains intact; no route/nearby/edge limit is reduced.
-const NETWORK_BASE_BYTES:usize=4_004_096-CANDIDATE_LIMIT*
-    (std::mem::size_of::<Arc<WalkEdge>>()-std::mem::size_of::<CandidateIndex>())+std::mem::size_of::<usize>();
+// The semantic callback ceiling is not a cold allocation requirement. Each
+// actual ordered scratch growth is paid before reserve; duplicates stay intact.
+#[derive(Debug,Default)]
+struct Candidates { values:Vec<CandidateIndex>, memory:Option<GraphMemory> }
+impl Candidates {
+    fn clear(&mut self){self.values.clear();}
+    fn iter(&self)->std::slice::Iter<'_,CandidateIndex>{self.values.iter()}
+    fn push(&mut self,value:CandidateIndex,budget:&GraphBudget)->Result<(),NetworkError>{
+        if self.values.len()==CANDIDATE_LIMIT{return Err(NetworkError::Limit("police nearby edges"));}
+        if self.values.len()==self.values.capacity(){
+            let capacity=(self.values.len()+1).checked_next_power_of_two()
+                .map(|n|n.min(CANDIDATE_LIMIT)).ok_or(NetworkError::Limit("police candidate capacity"))?;
+            // Old allocation/credit remains live through realloc. A refusal
+            // preserves it; callers clear the unpublished query prefix.
+            let memory=budget.reserve_memory(capacity*std::mem::size_of::<CandidateIndex>())?;
+            self.values.try_reserve_exact(capacity-self.values.len())
+                .map_err(|_|NetworkError::Limit("police candidate allocation"))?;
+            if self.values.capacity()>capacity{self.values=Vec::new();return Err(NetworkError::Limit("police candidate invoice"));}
+            self.memory=Some(memory);
+        }
+        self.values.push(value);Ok(())
+    }
+}
+// std HashMap's 7/8 load table: payload, control bytes and group/alignment
+// tail. Typed entries include their real padding. Check actual capacities too.
+fn table_bytes<T>(entries:usize)->Option<usize>{
+    if entries==0{return Some(0);}
+    let buckets=entries.checked_mul(8)?.div_ceil(7).checked_next_power_of_two()?.max(4);
+    buckets.checked_mul(std::mem::size_of::<T>().checked_add(1)?)?
+        .checked_add(16+std::mem::align_of::<T>())
+}
+fn arc_name_bytes(length:usize)->Option<usize>{
+    let align=std::mem::align_of::<usize>();
+    Some(length.checked_add(2*std::mem::size_of::<usize>()+align-1)? & !(align-1))
+}
 
 /// Candidate order is the Source tile/edge order, including repeated receipts.
 /// Callbacks borrow graph-owned edges and cannot fabricate an admitted edge.
@@ -136,6 +167,14 @@ struct Hit {
     d: f64,
 }
 
+// Target-checked upper layout for the recorded Ujezd wasm quote proof. The
+// production quote itself always uses actual size_of, including all padding.
+#[cfg(target_pointer_width="32")]
+const _:()=assert!(std::mem::size_of::<Network>()<=512
+    &&std::mem::size_of::<Edge>()<=80&&std::mem::size_of::<Link>()<=16
+    &&std::mem::size_of::<(Key,usize)>()<=24
+    &&std::mem::size_of::<(Arc<str>,Node)>()<=40);
+
 /// One immutable actual-graph snapshot. Rebuild only on the host's graph revision,
 /// never every frame. Old edges stay genuinely pinned and charged by GraphBudget;
 /// live refs/identities are checked before producing a new route.
@@ -154,7 +193,8 @@ pub struct Network {
     bytes: usize,
     next_order: u64,
     work: Cell<usize>,
-    candidates: RefCell<Vec<CandidateIndex>>,
+    candidates: RefCell<Candidates>,
+    budget:GraphBudget,
     _memory: GraphMemory,
 }
 #[derive(Debug)]
@@ -231,24 +271,7 @@ impl Network {
             .checked_add(walk.edges().iter().filter(|e| drivable(e.raw())).count())
             .filter(|n| *n <= NETWORK_EDGE_LIMIT)
             .ok_or(NetworkError::Limit("police network edges"))?;
-        // Two node keys, two ordered links and hash-table slack per edge, raw-mid
-        // points/cumulative distances, all retained Vec capacities and build peak.
-        let bytes = drive
-            .edges()
-            .iter()
-            .map(|e| e.raw())
-            .chain(
-                walk.edges()
-                    .iter()
-                    .filter(|e| drivable(e.raw()))
-                    .map(|e| e.raw()),
-            )
-            .try_fold(NETWORK_BASE_BYTES, |n, e| {
-                n.checked_add(2048)?
-                    .checked_add(e.u.len().checked_add(e.v.len())?.checked_mul(4)?)?
-                    .checked_add(e.pts.len().checked_mul(64)?)
-            })
-            .ok_or(NetworkError::Limit("police network bytes"))?;
+        let bytes=Self::preparation_bytes(drive,walk)?;
         let memory = drive.budget().reserve_memory(bytes)?;
         let mut result = Self {
             drive: drive.identity(),
@@ -264,7 +287,8 @@ impl Network {
             bytes,
             next_order: previous.map_or(0, |p| p.next_order),
             work: Cell::new(0),
-            candidates: RefCell::new(Vec::with_capacity(CANDIDATE_LIMIT)),
+            candidates: RefCell::new(Candidates::default()),
+            budget:drive.budget().clone(),
             _memory: memory,
         };
         for e in drive.edges() {
@@ -310,15 +334,12 @@ impl Network {
                 previous,
             );
         }
-        // Source links are ordered by learning time across BOTH graphs.
-        let mut edges = std::mem::take(&mut result.edges);
-        edges.sort_by_key(|e| e.order);
-        result.edges = Vec::with_capacity(count);
-        result.nodes.clear();
-        result.index.clear();
-        for edge in edges {
-            result.add(edge, previous)
-        }
+        // Orders are unique by construction across BOTH graphs. In-place
+        // unstable sorting needs no second Edge Vec or sort allocation.
+        result.edges.sort_unstable_by_key(|e|e.order);
+        result.nodes.clear();result.index.clear();
+        for i in 0..result.edges.len(){result.connect(i,previous);}
+        if result.allocated_bytes()>bytes{return Err(NetworkError::Limit("actual police network invoice"));}
         Ok(result)
     }
     fn order(&mut self, old: Option<&Edge>) -> Result<u64, NetworkError> {
@@ -359,8 +380,48 @@ impl Network {
         }
         Ok(beside >= 2)
     }
+    /// Typed whole construction/retained bound, before the first allocation.
+    /// Existing Graph edges retain their own payload leases; this pays every
+    /// new Network-owned allocation, including old/new snapshot overlap.
+    pub fn preparation_bytes(drive:&DriveGraph,walk:&WalkGraph)->Result<usize,NetworkError>{
+        if !drive.budget().same_owner(walk.budget()) {return Err(NetworkError::Invalid("police graph budget owner"));}
+        let count=drive.edges().len().checked_add(walk.edges().iter().filter(|e|drivable(e.raw())).count())
+            .filter(|&n|n<=NETWORK_EDGE_LIMIT).ok_or(NetworkError::Limit("police network edges"))?;
+        let bytes=(||{
+            let nodes=count.checked_mul(2)?;
+            let mut bytes=std::mem::size_of::<Self>().checked_add(count.checked_mul(std::mem::size_of::<Edge>())?)?
+                .checked_add(table_bytes::<(Key,usize)>(count)?)?
+                .checked_add(table_bytes::<(Arc<str>,Node)>(nodes)?)?
+                // Vec<Link> starts at four and doubles: <=4 slots per link,
+                // even when all endpoints are distinct single-link nodes.
+                .checked_add(nodes.checked_mul(4*std::mem::size_of::<Link>())?)?;
+            for e in drive.edges().iter().map(|e|e.raw()).chain(walk.edges().iter().filter(|e|drivable(e.raw())).map(|e|e.raw())){
+                bytes=bytes.checked_add(arc_name_bytes(e.u.len())?.checked_add(arc_name_bytes(e.v.len())?)?.checked_mul(2)?)?;
+            }
+            for e in drive.edges(){
+                // Exact cloned raw points plus both geometric Vecs, including
+                // one old capacity while either Vec reallocates during build.
+                let points=e.raw().pts.len();let grown=points.checked_next_power_of_two()?.max(4);
+                bytes=bytes.checked_add(points.checked_mul(std::mem::size_of::<Point>())?)?
+                    .checked_add(grown.checked_mul(3*std::mem::size_of::<f64>())?)?;
+            }
+            Some(bytes)
+        })().ok_or(NetworkError::Limit("police network bytes"))?;
+        Ok(bytes)
+    }
+    fn allocated_bytes(&self)->usize{
+        std::mem::size_of::<Self>()+self.edges.capacity()*std::mem::size_of::<Edge>()
+            +table_bytes::<(Key,usize)>(self.index.capacity()).unwrap_or(usize::MAX/4)
+            +table_bytes::<(Arc<str>,Node)>(self.nodes.capacity()).unwrap_or(usize::MAX/4)
+            +self.nodes.iter().map(|(key,node)|arc_name_bytes(key.len()).unwrap()+node.links.capacity()*std::mem::size_of::<Link>()
+                +node.links.iter().map(|link|arc_name_bytes(link.to.len()).unwrap()).sum::<usize>()).sum::<usize>()
+            +self.edges.iter().filter_map(|edge|edge.mid.as_ref()).map(|line|line.retained_bytes()-std::mem::size_of::<Polyline>()).sum::<usize>()
+    }
     fn add(&mut self, edge: Edge, previous: Option<&Self>) {
-        let i = self.edges.len();
+        let i=self.edges.len();self.edges.push(edge);self.connect(i,previous);
+    }
+    fn connect(&mut self,i:usize,previous:Option<&Self>){
+        let edge=&self.edges[i];
         for (from, to, back, p) in [
             (
                 &edge.owner.raw().u,
@@ -395,12 +456,12 @@ impl Network {
             });
         }
         self.index.insert(edge.owner.key(), i);
-        self.edges.push(edge);
     }
     pub fn retained_bytes(&self) -> usize {
-        self.bytes
+        self.bytes+self.candidates.borrow().memory.as_ref().map_or(0,GraphMemory::bytes)
     }
-    /// Full ordered scratch capacity, independent of the current query length.
+    /// Maximum semantic scratch size; actual retained demand is reported by
+    /// retained_bytes(), including its separate pre-allocation Graph loan.
     /// Network owns the actual checked WalkEdge Arcs behind these private indices.
     pub const fn candidate_storage_bytes()->usize{
         CANDIDATE_LIMIT*std::mem::size_of::<CandidateIndex>()
@@ -487,7 +548,7 @@ impl Network {
                     return;
                 }
                 match CandidateIndex::try_from(i){
-                    Ok(i)=>candidates.push(i),
+                    Ok(i)=>{if let Err(e)=candidates.push(i,&self.budget){error=Some(e);}},
                     Err(_)=>error=Some(NetworkError::Limit("police network candidate index")),
                 }
             });
@@ -601,7 +662,7 @@ impl Network {
                         error=Some(NetworkError::Invalid("foreign police roadside path"));return;
                     }
                     match CandidateIndex::try_from(i){
-                        Ok(i)=>candidates.push(i),
+                        Ok(i)=>{if let Err(e)=candidates.push(i,&self.budget){error=Some(e);}},
                         Err(_)=>error=Some(NetworkError::Limit("police network candidate index")),
                     }
                 }

@@ -113,10 +113,20 @@ fn compact_ordered_police_candidates_preserve_duplicate_ties_and_replacement_own
     let mut near=Repeated{walk:&walk,reverse:true,calls:0};
     let before=budget.usage().bytes;let first=Network::prepare(&drive,&walk,&mut near).unwrap();
     assert_eq!(budget.usage().bytes,before+first.retained_bytes());
-    assert!(first.retained_bytes()<3_000_000,"the removed2MB Arc scratch must not remain billed");
+    assert_eq!(first.retained_bytes(),Network::preparation_bytes(&drive,&walk).unwrap(),"no absent candidate bank is charged");
+    let hold=budget.reserve_memory(budget.limits().bytes-budget.usage().bytes).unwrap();
+    assert!(matches!(first.roadside(&drive,&walk,[5.,0.],true,0,&mut near),Err(NetworkError::Limit("retained graph budget"))));
+    assert_eq!(first.retained_bytes(),Network::preparation_bytes(&drive,&walk).unwrap(),"refused query leaves no allocation or paid prefix");
+    drop(hold);near.calls=0;
+    assert_eq!(Network::candidate_storage_bytes(),500_000,"the full250k callback ceiling remains");
     assert_eq!(first.roadside(&drive,&walk,[5.,0.],true,0,&mut near).unwrap(),Some([5.,-1.]));assert_eq!(near.calls,3);
     near.reverse=false;near.calls=0;
     assert_eq!(first.roadside(&drive,&walk,[5.,0.],true,0,&mut near).unwrap(),Some([5.,1.]));assert_eq!(near.calls,3);
+    let paid=budget.usage().bytes;
+    let hold=budget.reserve_memory(budget.limits().bytes-paid).unwrap();
+    assert!(matches!(Network::refresh(Some(&first),&drive,&walk,&mut near),Err(NetworkError::Limit("retained graph budget"))));
+    drop(hold);assert_eq!(budget.usage().bytes,paid,"refused replacement preserves all old graph/candidate owners");
+    assert_eq!(first.roadside(&drive,&walk,[5.,0.],true,0,&mut near).unwrap(),Some([5.,1.]));
     let second=Network::refresh(Some(&first),&drive,&walk,&mut near).unwrap();
     assert_eq!(budget.usage().bytes,before+first.retained_bytes()+second.retained_bytes(),"old and new actual snapshots remain paid together");
     assert_eq!(second.roadside(&drive,&walk,[5.,0.],true,0,&mut near).unwrap(),Some([5.,1.]));
@@ -372,4 +382,40 @@ fn sync_only_subset_is_provisional_and_refresh_retries_actual_neighbor_receipts(
     assert!(complete.route(&d, &w, [0., 0.], [190., 0.], None, &mut near).unwrap().is_some());
     drop(complete); drop(provisional); d.release(road).unwrap(); w.release(foot).unwrap();
     assert_eq!(budget.usage().bytes, 0);
+}
+
+/// Same actual25-tile Ujezd graph as the captured R135b browser route. Explicit
+/// input path keeps local data optional; no network, fabricated geometry or
+/// production path fallback is used by this affected integration case.
+#[test]
+#[ignore="requires actual Ujezd map via SOP_POLICE_ROUTE_DATA"]
+fn actual_ujezd_network_two_snapshots_fit_captured_browser_headroom(){
+    let path=std::env::var("SOP_POLICE_ROUTE_DATA").expect("actual Ujezd data path");
+    let index:serde_json::Value=serde_json::from_slice(&std::fs::read(std::path::Path::new(&path).join("index.json")).unwrap()).unwrap();
+    let budget=GraphBudget::new(GraphLimits::default());
+    let mut drive=DriveGraph::with_budget(budget.clone());let mut walk=WalkGraph::with_budget(budget.clone());
+    let mut receipts=Vec::new();
+    for tile in index["tiles"].as_array().expect("actual indexed tile list"){
+        let i=tile[0].as_i64().unwrap();let j=tile[1].as_i64().unwrap();
+        let json:serde_json::Value=serde_json::from_slice(&std::fs::read(std::path::Path::new(&path).join(format!("tiles/{i}_{j}.json"))).unwrap()).unwrap();
+        let d:Vec<RawStreetEdge>=serde_json::from_value(json.get("drive").cloned().unwrap_or_else(||serde_json::json!([]))).unwrap();
+        let w:Vec<RawStreetEdge>=serde_json::from_value(json.get("walk").cloned().unwrap_or_else(||serde_json::json!([]))).unwrap();
+        receipts.push((drive.add_batch(d).unwrap(),walk.add_batch(w).unwrap()));
+    }
+    assert_eq!((drive.edges().len(),walk.edges().len()),(352,1873),"actual captured edge cohort");
+    let baseline=budget.usage().bytes;let mut near=Actual{drive:&drive,walk:&walk};
+    let quote=Network::preparation_bytes(&drive,&walk).unwrap();
+    let first=Network::prepare(&drive,&walk,&mut near).unwrap();
+    assert_eq!(first.retained_bytes(),quote);
+    // Cold speed-limit uses actual roads and does not allocate walk candidates.
+    let speed=first.speed_limit(&drive,&walk,drive.edges()[0].raw().pts[0],&mut near).unwrap();
+    assert!(speed.is_finite()&&speed>0.);assert_eq!(first.retained_bytes(),quote);
+    let second=Network::refresh(Some(&first),&drive,&walk,&mut near).unwrap();
+    assert_eq!(budget.usage().bytes-baseline,2*quote);
+    println!("actual Ujezd Network: quote={quote}, old+new={}, captured wasm room=525503",2*quote);
+    // The test can also run on64-bit hosts; wasm exact type sizes are smaller.
+    if cfg!(target_pointer_width="32"){assert!(2*quote<=525_503,"actual old/new Network must fit the captured remaining room");}
+    drop((first,second,near));
+    for (d,w) in receipts{drive.release(d).unwrap();walk.release(w).unwrap();}
+    assert_eq!(budget.usage().bytes,0);
 }

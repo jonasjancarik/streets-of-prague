@@ -111,3 +111,62 @@ Affected existing cases (declarations/execution remain Root's combined gates):
   consumer: wrong epoch/sequence refuse, missing ground retains its birth/held
   state, and ready release preserves its full ID/pose/damage. This private CPU
   consumer case does not certify a physical birth's producer or Scene receipt.
+
+## Mandatory Network preparation after cold admission
+
+The R135b capture had33,028,929/33,554,432 Graph bytes retained, leaving525,503.
+Wanted's ordinary in-car speed-limit check prepares the same emergency Network.
+Its old wasm formula quoted3,504,100 base bytes plus901,892 for the actual381
+emergency edges:4,405,992 total. Source limits and routes were not the problem;
+the empty250,000-entry candidate Vec and a historical maximum allowance were
+reserved before an actual walk query.
+
+Network now prepays typed actual Edge storage, both hash tables (including load,
+control/group/alignment bytes), bounded geometric link-Vec capacities, padded
+owned Arc names and the drive midline point/cumulative/angle capacities, including the old Vec capacity during
+construction reallocation. Actual
+post-construction capacities are checked before escape. Previously retained graph
+edge payloads keep their existing edge-owned leases. Snapshot replacement retains
+both complete loans; refusal drops the candidate without replacing the accepted
+Network. Sorting unique learning orders now uses in-place unstable sort, removing
+the second Edge Vec and sort buffer; original links, endpoint state and Source
+learning order are rebuilt in precisely the same order.
+
+The existing u16 scratch grows before each actual ordered callback append, funded
+by the same GraphBudget. Old allocation and loan survive through reserve; failure
+clears only the unpublished query prefix. The semantic250,000 callbacks, duplicate
+receipts, strict full graph/Arc identity validation, tie behavior and65,536 edge
+union remain unchanged. Actual retained scratch credit is included in
+Network::retained_bytes; candidate_storage_bytes remains the unchanged500,000B
+maximum, rather than a claim that every cold Network owns that allocation.
+
+Current actual Ujezd index SHA256 is
+`d908d74d9ab9bdc0ca6be5816a6d41bd8235d0b3992f0fb0087ff4ce7edf7052`.
+Its25 files reproduce352 unique drive and1873 walk edges (the captured2225),
+including29 admissible emergency walk edges and1475 raw emergency points.
+The captured Graph's15562 points also include derived graph storage; it is not
+relabeled as this raw count. All25 input hashes are retained privately. Wasm
+compile-time upper-layout assertions bound the production typed quote to231,528B,
+including headers/padding; two snapshots are at most463,056B, leaving62,447B of
+the captured room before actual query scratch. This is a conservative source
+formula proof, not another executed Wasm diagnostic or runtime fit claim.
+
+Focused existing carrier: compact_ordered_police_candidates_preserve_duplicate_ties_and_replacement_owners
+now checks unfunded first scratch growth preserves credit/cohort and unchanged
+duplicate/tie callbacks after recovery. The same police_routes carrier includes
+ignored actual_ujezd_network_two_snapshots_fit_captured_browser_headroom;
+set SOP_POLICE_ROUTE_DATA to the actual Ujezd map and run it explicitly. It prints
+actual native or Wasm quote/overlap, checks source counts, first speed-limit query,
+old/new paid ownership and full final refund. The captured525,503 room assertion
+is Wasm-only; a64-bit test is not a Wasm layout measurement.
+
+Lane checks: Rust parser and diff/source checks only. The one earlier frozen-e9d
+Wasm size diagnostic used127 unchanged exact artifact hashes and evaluated typed
+bank constants, but also reported two absent sparse include_bytes fixtures; it
+was not a clean declaration pass. No SOP dependency rebuild or second diagnostic
+was performed. Coherent declarations/execution and ordinary browser first-frame,
+in-car and recovery acceptance remain Root's combined gates.
+
+The separate pursuit route/lookout Scratch maximum reservations still require
+actual-obligation funding as the immediate follow-on. This Network change does
+not claim that those later route/search paths or maximum Police activity fit.
