@@ -5,7 +5,7 @@ use sop_core::{city_identity::CityActorId,play::{Game,Ground},random::SessionRan
 pub(crate) struct Pending{pub epoch:u64,pub id:CityActorId,pub car:[f64;3],pub walker:[f64;3]}
 impl Pending{pub(crate) fn new(epoch:u64,vehicle:&sop_core::traffic::CityVehicle,game:&Game)->Self{Self{epoch,id:vehicle.id(),car:[vehicle.car.x,vehicle.car.y,vehicle.car.h],walker:[game.walker.x,game.walker.y,game.walker.h]}}}
 impl Police{
-    pub fn cancel_take(&mut self)->bool{let was=self.pending_take.take().is_some();self.take_support=None;was}
+    pub fn cancel_take(&mut self)->bool{let was=self.pending_take.take().is_some();self.take_support=None;if was{self.owner.shot_readiness(None);}was}
 
     #[allow(clippy::too_many_arguments,reason="Actual E proof, existing linear transfer and shared policy/body owners")]
     pub(crate) fn take(&mut self,id:CityActorId,owner:&mut crate::van::Owner,scene:&sop_physics::Scene,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&crate::native_crowd::NativeCrowd,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,world:&impl Ground,renderer:&sop_render::Renderer,random:&mut SessionRandom)->Result<()>{

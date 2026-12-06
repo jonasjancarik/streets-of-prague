@@ -628,6 +628,20 @@ fn paint(domain: Domain, wrecked: bool, painted: u8, transparent: bool) -> [f32;
     })
 }
 
+
+fn packet_entry(mode:crate::road_pose::Mode,bytes:u64)->wgpu::BindGroupLayoutEntry{
+    let mut entry=mode.entry(0,bytes);entry.visibility=wgpu::ShaderStages::VERTEX|wgpu::ShaderStages::FRAGMENT;entry
+}
+fn gpu_bytes_mode(source:&PreparedPoliceAir,capacity:usize,mode:crate::road_pose::Mode)->Result<u64>{
+    ensure!(capacity>0,"actual nonempty air draw allocation");
+    let rows=capacity.checked_mul(groups(source)).and_then(|n|n.checked_mul(size_of::<Packed>())).context("actual aircraft pose bytes")?;
+    crate::road_pose::Bank::padded_bytes(rows as u64,mode)?.checked_add(std::mem::size_of_val(source.vertices())as u64)
+        .and_then(|b|b.checked_add(fx::gpu_bytes_mode(mode).ok()?)).context("actual aircraft GPU ownership invoice")
+}
+impl Renderer{
+    pub fn police_air_gpu_bytes(&self,source:&PreparedPoliceAir,capacity:usize)->Result<u64>{gpu_bytes_mode(source,capacity,crate::road_pose::Mode::for_renderer(self))}
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -650,17 +664,4 @@ mod tests {
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
         }
     }
-}
-
-fn packet_entry(mode:crate::road_pose::Mode,bytes:u64)->wgpu::BindGroupLayoutEntry{
-    let mut entry=mode.entry(0,bytes);entry.visibility=wgpu::ShaderStages::VERTEX|wgpu::ShaderStages::FRAGMENT;entry
-}
-fn gpu_bytes_mode(source:&PreparedPoliceAir,capacity:usize,mode:crate::road_pose::Mode)->Result<u64>{
-    ensure!(capacity>0,"actual nonempty air draw allocation");
-    let rows=capacity.checked_mul(groups(source)).and_then(|n|n.checked_mul(size_of::<Packed>())).context("actual aircraft pose bytes")?;
-    crate::road_pose::Bank::padded_bytes(rows as u64,mode)?.checked_add(std::mem::size_of_val(source.vertices())as u64)
-        .and_then(|b|b.checked_add(fx::gpu_bytes_mode(mode).ok()?)).context("actual aircraft GPU ownership invoice")
-}
-impl Renderer{
-    pub fn police_air_gpu_bytes(&self,source:&PreparedPoliceAir,capacity:usize)->Result<u64>{gpu_bytes_mode(source,capacity,crate::road_pose::Mode::for_renderer(self))}
 }

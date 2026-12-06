@@ -22,6 +22,7 @@ impl State{
     }
     /// Only the next real pre-solve boundary may release constructor poses.
     /// Current Source birth controls are already retained on the same Chase.
+    #[cfg(feature="rapier-physics")]
     pub(crate) fn release_source_births(&mut self,world:&impl Ground,epoch:u32,next_sequence:u64)->Result<Option<Point>,NetworkError>{
         for chase in &mut self.cars{
             let Some((born_epoch,born_sequence))=chase.source_birth else{continue};

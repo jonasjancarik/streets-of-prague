@@ -23,7 +23,7 @@ impl City {
         r: &sop_render::Renderer,
         random:&mut SessionRandom,
     ) -> Result<bool> {
-        if self.wanted.police_mut().is_some_and(|p|p.cancel_take()){ensure!(self.pending.is_none()&&!physics.scene.r2_pending_contacts(),"Police E cancellation before sole solve");self.held=false;self.control=None;self.wait=None;return Ok(true);}
+        if self.wanted.police_mut().is_some_and(|p|p.cancel_take()){ensure!(self.pending.is_none()&&!physics.scene.r2_pending_contacts(),"Police E cancellation before sole solve");self.held=false;self.control=None;self.wait=None;self.witness_support=None;return Ok(true);}
         if self.cycle_take.active(){self.cancel_cycle_command(&physics.scene)?;return Ok(true);}
         ensure!(
             !self.held && self.pending.is_none() && !physics.scene.r2_pending_contacts(),
