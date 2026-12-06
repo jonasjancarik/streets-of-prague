@@ -10,7 +10,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import {nativeBuildRecord,nativeBuildIdentity,nativeBuildVersion} from './rust-native-build-identity.mjs';
+import {nativeBuildRecord,nativeBuildIdentity,nativeBuildVersion,checkNativeReleaseEnvironment,cleanNativeReleaseSource,nativeReleaseFlags,nativeReleasePlan,verifyNativeReleaseArtifact} from './rust-native-build-identity.mjs';
 import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
@@ -28,6 +28,74 @@ const temp = mkdtempSync(join(evidence, 'package-tests-'));
 // Retain these owned fixtures with the test log, including failed cases.
 let n = 0;
 const stamp={format:'sop-native-build/1',product:'Streets of Prague Native',native:'0.1.0',game:'v-fixture-abc123',commit:'a'.repeat(40),dirty:false};
+function releaseSourceFixture(){
+  const root=join(temp,`clean release source ${++n}`);mkdirSync(root);
+  const files={'package.json':'{"name":"streets-of-prague"}', 'rust/Cargo.toml':'[workspace]\n[workspace.package]\nversion = "0.1.0"\n', 'rust/Cargo.lock':'version = 4\n[[package]]\nname = "cc"\nversion = "1.12.0"\n', 'rust/rust-toolchain.toml':'[toolchain]\nchannel = "1.100.1"\n', 'rust/crates/sop-native/build.rs':'// fixture only; no compilation\n'};
+  for(const name of ['sop-native','sop-core','sop-world','sop-app','sop-render','sop-physics'])files[`rust/crates/${name}/Cargo.toml`]=`[package]\nname = "${name}"\nversion = "0.1.0"\n`;
+  for(const [name,text]of Object.entries(files)){mkdirSync(dirname(join(root,name)),{recursive:true});writeFileSync(join(root,name),text);}
+  mkdirSync(join(root,'public/data/praha_now'),{recursive:true});writeFileSync(join(root,'public/data/praha_now/index.json'),'{}');
+  const git=(...args)=>{const r=spawnSync('git',['-C',root,...args],{encoding:'utf8',windowsHide:true,env:{...process.env,GIT_AUTHOR_DATE:'2026-01-02T03:04:05Z',GIT_COMMITTER_DATE:'2026-01-02T03:04:05Z'}});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
+  git('init','--quiet');git('add','.');git('-c','user.name=release fixture','-c','user.email=fixture@example.invalid','commit','--quiet','-m','release fixture');
+  return {root,git};
+}
+test('release recipe rejects inherited policy without printing its values',()=>{
+  checkNativeReleaseEnvironment({PATH:'ordinary',RUST_LOG:'info'});
+  for(const key of ['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER','CARGO_PROFILE_RELEASE_DEBUG','CFLAGS_x86_64_pc_windows_gnullvm','SOURCE_DATE_EPOCH','SOP_NATIVE_BUILD_JSON','GIT_INDEX_FILE']){
+    assert.throws(()=>checkNativeReleaseEnvironment({[key]:'private-value'}),error=>error.message.includes(key)&&!error.message.includes('private-value'));
+  }
+});
+test('release remaps preserve spaces, explicit encoding and specific-root precedence',()=>{
+  const flags=nativeReleaseFlags([['C:\\build tree','/sop/source'],['C:\\build tree\\sdk','/sop/toolchain'],['D:\\cargo home','/sop/cargo']]);
+  assert.deepEqual(flags.encodedRust.split('\x1f'),flags.rust);
+  assert(flags.rust.includes('--remap-path-prefix=C:/build tree/sdk=/sop/toolchain'));
+  assert(flags.rust.indexOf('--remap-path-prefix=C:/build tree/sdk=/sop/toolchain')>flags.rust.indexOf('--remap-path-prefix=C:/build tree=/sop/source'));
+  assert(flags.shellC.includes("'-ffile-prefix-map=C:/build tree/sdk=/sop/toolchain'"));
+  assert(flags.rust.includes('link-arg=-Wl,--no-insert-timestamp'));
+  assert.throws(()=>nativeReleaseFlags([['C:/a','/sop/source'],['C:/a','/sop/cargo']]),/ambiguous/);
+});
+test('release source reads actual clean HEAD/lock/time and refuses dirty or hidden inputs',()=>{
+  const f=releaseSourceFixture(),source=cleanNativeReleaseSource(f.root,{});
+  assert.equal(source.commit,f.git('rev-parse','HEAD'));assert.equal(source.sourceDateEpoch,'1767323045');assert.equal(source.dirty,false);
+  assert.equal(source.lockSha256,createHash('sha256').update(readFileSync(join(f.root,'rust/Cargo.lock'))).digest('hex'));
+  f.git('update-index','--skip-worktree','package.json');assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/skip-worktree/);f.git('update-index','--no-skip-worktree','package.json');
+  f.git('update-index','--assume-unchanged','package.json');assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/assume-unchanged/);f.git('update-index','--no-assume-unchanged','package.json');
+  writeFileSync(join(f.root,'untracked.rs'),'// real untracked input');assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/dirty or has untracked/);unlinkSync(join(f.root,'untracked.rs'));
+  appendFileSync(join(f.root,'rust/Cargo.lock'),'\n# changed');assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/dirty/);
+});
+test('release source refuses sparse checkout rather than calling omitted source clean',()=>{
+  const f=releaseSourceFixture();f.git('config','core.sparseCheckout','true');assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/sparse/);
+});
+test('release plan probes real pinned tools but creates no target or Cargo output',{skip:!windows||!process.env.SOP_RELEASE_TEST_TOOLCHAIN},()=>{
+  const f=releaseSourceFixture(),targetDir=join(temp,`absent release target ${++n}`);
+  const opts={checkout:f.root,targetDir,toolchainRoot:process.env.SOP_RELEASE_TEST_TOOLCHAIN};
+  const plan=nativeReleasePlan(opts,{});
+  assert(!existsSync(targetDir));assert.equal(plan.verification.reproducibleBuildVerified,false);
+  assert.equal(plan.environment.SOURCE_DATE_EPOCH,'1767323045');assert.equal(plan.environment.CC_SHELL_ESCAPED_FLAGS,'1');
+  assert(plan.cargoArgs.includes('--locked')&&plan.cargoArgs.includes('--offline')&&plan.cargoArgs.includes('sop-native/rapier-physics'));
+  assert(plan.toolComponents.length>0&&plan.tools.rustc.sha256.length===64);
+  assert.throws(()=>nativeReleasePlan({...opts,targetDir:f.root},{}),/fresh/);
+  assert.throws(()=>nativeReleasePlan({...opts,targetDir:join(f.root,'new target')},{}),/outside source/);
+  mkdirSync(join(f.root,'.cargo'));writeFileSync(join(f.root,'.cargo/config.toml'),'[build]\nrustflags=[]\n');f.git('add','.');f.git('-c','user.name=fixture','-c','user.email=fixture@example.invalid','commit','--quiet','-m','fixture config');
+  assert.throws(()=>nativeReleasePlan(opts,{}),/implicit Cargo configuration/);
+});
+test('release verification reads actual PE/stamp/path bytes, never executes or infers source',{skip:!windows},async()=>{
+  const f=releaseSourceFixture(),source=cleanNativeReleaseSource(f.root,{}),exe=join(temp,`release-pe-${++n}.exe`);
+  const original=readFileSync(join(system32,'whoami.exe')),peOffset=original.readUInt32LE(0x3c),base=Buffer.from(original);base.writeUInt32LE(0,peOffset+8);
+  const identity={...stamp,commit:source.commit,game:source.describe};writeFileSync(exe,Buffer.concat([base,nativeBuildRecord(identity)]));
+  const plan={source,expectedExecutable:exe,remappings:[{from:f.root,to:'/sop/source'}]};
+  const verified=await verifyNativeReleaseArtifact(plan);assert.equal(verified.buildIdentity.dirty,false);assert.equal(verified.pe.linkTimestamp,0);assert.equal(verified.sourceCommitVerified,false);
+  assert.equal(verified.sha256,createHash('sha256').update(readFileSync(exe)).digest('hex'));
+  writeFileSync(exe,Buffer.concat([base,nativeBuildRecord({...identity,dirty:true})]));await assert.rejects(verifyNativeReleaseArtifact(plan),/build identity/);
+  writeFileSync(exe,Buffer.concat([original,nativeBuildRecord(identity)]));await assert.rejects(verifyNativeReleaseArtifact(plan),/timestamp/);
+  writeFileSync(exe,Buffer.concat([base,nativeBuildRecord(identity),Buffer.from(f.root)]));await assert.rejects(verifyNativeReleaseArtifact(plan),/host source/);
+});
+test('PowerShell explicit release help never reaches Cargo; normal Cargo passthrough stays intact',{skip:!windows},()=>{
+  const script=join(repo,'scripts/rust.ps1');
+  const help=spawnSync('pwsh',['-NoProfile','-File',script,'native-release-plan','--help'],{encoding:'utf8',windowsHide:true,timeout:30000});assert.equal(help.status,0,help.stderr);assert.match(help.stdout,/CLEAN_FULL_CHECKOUT/);
+  if(existsSync(join(repo,'.local-rust/cargo/bin/cargo.exe')))return; // optional local toolchain owns this normal path
+  const fake=join(temp,`cargo passthrough ${++n}`);mkdirSync(fake);copyFileSync(join(system32,'cmd.exe'),join(fake,'cargo.exe'));
+  const passthrough=spawnSync('pwsh',['-NoProfile','-File',script,'/d','/c','exit','17'],{encoding:'utf8',windowsHide:true,timeout:30000,env:{...process.env,PATH:`${fake};${process.env.PATH??process.env.Path}`}});assert.equal(passthrough.status,17,passthrough.stderr);
+});
 test('Native build identity authenticates one bounded canonical record without executing input',()=>{
   const record=nativeBuildRecord(stamp);
   assert.equal(record.length,1024);assert.deepEqual(nativeBuildIdentity(Buffer.concat([Buffer.from('ordinary PE data'),record])),stamp);
