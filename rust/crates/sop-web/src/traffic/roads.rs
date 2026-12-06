@@ -93,12 +93,12 @@ pub struct Roads {
     pub drive: DriveGraph,
     pub walk: WalkGraph,
     map: Weak<MapIndex>,
-    rows: BTreeMap<TileId, Row>,
+    rows: BTreeMap<TileId, Arc<Row>>,
     nearby: NearbyTiles,
     maximum: usize,
     appended:usize,
     revision:u64,
-    interest:BTreeMap<TileId,Interest>,
+    interest:BTreeMap<TileId,Arc<Interest>>,
     pub(super) retirement_pending:bool,
     _tables: GraphMemory,
 }
@@ -155,7 +155,7 @@ impl Roads {
             );
             return Ok(false);
         }
-        let memory=self.drive.budget().reserve_memory(table_key_bytes::<Row>())?;
+        let memory=self.drive.budget().reserve_memory(size_of::<Row>()+2*size_of::<usize>()+table_key_bytes::<Arc<Row>>())?;
         let appended=self.appended.checked_add(1).context("Source accepted metadata ordinal overflow")?;
         let revision=self.revision.checked_add(1).context("Source topology revision overflow")?;
         let Metadata {
@@ -175,14 +175,14 @@ impl Roads {
         };
         self.rows.insert(
             tile,
-            Row {
+            Arc::new(Row {
                 ordinal:self.appended,
                 digest,
                 drive,
                 walk,
                 built_up,
                 _memory:memory,
-            },
+            }),
         );
         self.appended=appended;self.revision=revision;
         Ok(true)
@@ -370,8 +370,8 @@ impl Roads {
         for tile in tiles {
             ensure!(map.contains_tile(tile),"Source topology interest outside actual map");
             if next.contains_key(&tile){continue;}
-            let memory=self.drive.budget().reserve_memory(table_key_bytes::<Interest>())?;
-            next.insert(tile,Interest{order:next.len(),_memory:memory});
+            let memory=self.drive.budget().reserve_memory(size_of::<Interest>()+2*size_of::<usize>()+table_key_bytes::<Arc<Interest>>())?;
+            next.insert(tile,Arc::new(Interest{order:next.len(),_memory:memory}));
         }
         self.interest=next;self.retirement_pending=true;Ok(())
     }
@@ -380,6 +380,7 @@ impl Roads {
     pub fn retire_unborrowed(&mut self)->Result<()> {
         loop {
             let tile=self.rows.iter().find(|(tile,row)|!self.interest.contains_key(*tile)
+                &&Arc::strong_count(row)==1
                 &&self.drive.batch_unborrowed(&row.drive)
                 &&self.walk.batch_unborrowed(&row.walk,self.rows.values().map(|r|&r.walk))).map(|(tile,_)|*tile);
             let Some(tile)=tile else{self.retirement_pending=false;return Ok(());};
@@ -389,7 +390,7 @@ impl Roads {
             // HashSet while all original rows/edges remain paid.
             let _release=self.drive.budget().reserve_memory(128+count.checked_mul(96).context("Source topology release staging")?)?;
             let revision=self.revision.checked_add(1).context("Source topology revision overflow")?;
-            let row=self.rows.remove(&tile).expect("actual owned row");
+            let row=Arc::try_unwrap(self.rows.remove(&tile).expect("actual owned row")).map_err(|_|anyhow::anyhow!("Source metadata receipt still borrowed"))?;
             drop(self.drive.release(row.drive).map_err(|_|anyhow::anyhow!("Source drive receipt release"))?);
             drop(self.walk.release(row.walk).map_err(|_|anyhow::anyhow!("Source walk receipt release"))?);
             self.revision=revision;

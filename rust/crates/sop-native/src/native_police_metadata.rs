@@ -34,6 +34,18 @@ impl Local {
         let points=primary+2;
         Self::new_room(index,nav,points,points*128+128)
     }
+    /// Same full Source limits/query policy, funded from actual live role
+    /// obligations. Native's existing historical/full constructors stay intact.
+    #[cfg(target_arch="wasm32")]
+    pub fn new_source_obligations(index:Arc<MapIndex>,nav:&Navigation,primary:usize,actual:usize)->Result<Self,NetworkError>{
+        if primary!=sop_render::police_cars::MAX_INSTANCES||actual>primary{return Err(NetworkError::Invalid("full Source metadata actual primary obligations"));}
+        let points=actual.checked_add(2).ok_or(NetworkError::Limit("Police actual metadata point count"))?;
+        let tiles=points.checked_mul(128).ok_or(NetworkError::Limit("Police actual metadata tile count"))?;
+        // Authored city membership is an additional mathematical union bound,
+        // never a cut to the1026 points or128 members of an individual query.
+        let tiles=if index.countryside.is_none(){tiles.min(index.tile_ids().count())}else{tiles};
+        Self::new_room(index,nav,points,tiles)
+    }
     fn new_room(index:Arc<MapIndex>,nav:&Navigation,points:usize,tiles:usize)->Result<Self,NetworkError>{
         let bytes=size_of::<Self>()+points*(size_of::<Option<[i64;2]>>()+size_of::<Option<[f64;2]>>())+tiles*size_of::<TileId>()+size_of::<NearbyTiles>()+128*size_of::<(f64,TileId)>();
         let memory=nav.drive.budget().reserve_memory(bytes)?;
@@ -64,6 +76,16 @@ impl Local {
     ) -> Result<&[TileId], NetworkError> {
         if !Arc::ptr_eq(index, &self.index) || !nav.drive.owns_identity(&self.graph) {
             return Err(NetworkError::Invalid("foreign police metadata owner"));
+        }
+        #[cfg(target_arch="wasm32")]
+        if police.full_source(){
+            let actual=police.cars().len().checked_add(police.contact_officers().count()).ok_or(NetworkError::Limit("Police actual metadata roles"))?;
+            if actual.checked_add(2).is_none_or(|needed|needed>self.points.len()){
+                // New Vecs/query scratch are fully prepaid while all old arrays
+                // and their GraphMemory still live. Failure leaves self intact.
+                let next=Self::new_source_obligations(self.index.clone(),nav,sop_render::police_cars::MAX_INSTANCES,actual)?;
+                *self=next;
+            }
         }
         self.points.fill(None);
         self.points[0]=Some(me);

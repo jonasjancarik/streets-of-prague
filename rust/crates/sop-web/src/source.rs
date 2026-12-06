@@ -1,6 +1,7 @@
 //! Opt-in Source streaming owner. An exported cold job owns its loan and fetch
 //! cancellation; no WebGame borrow survives its IO or CPU preparation.
 pub(crate) mod geography;
+pub(crate) mod support;
 #[path="source/actor.rs"] mod actor;
 pub(crate) use actor::Upload as ActorUpload;
 use anyhow::{Context, Result, ensure};
@@ -254,6 +255,7 @@ pub(crate) struct State {
     pub cache: Cache<PreparedTile>,
     pub index: Arc<MapIndex>,
     pub initial_point:[f64;2],
+    pub(crate) order:Option<Arc<support::Order>>,
     pub coverage: Arc<Coverage>,
     pub(crate) sources: Arc<TileSources>,
     scene: Arc<()>,
@@ -339,7 +341,7 @@ impl Drop for State {
 }
 impl State {
     pub fn asset_base(&self)->&str{&self.base}
-    pub fn enable_weather_volume(&mut self)->Result<()>{ensure!(self.weather_grounds.is_none(),"weather projection owner already installed");self.weather_grounds=Some(weather_grounds::State::new(&self.cache,&self.index)?);Ok(())}
+    pub fn enable_weather_volume(&mut self)->Result<()>{ensure!(self.weather_grounds.is_none(),"weather projection owner already installed");self.weather_grounds=Some(weather_grounds::State::new(&self.cache,&self.index,self.order.as_ref())?);Ok(())}
     pub fn weather_volume_interest(&mut self,bounds:Option<[[f64;2];2]>){self.volume_interest=bounds;}
     pub(crate) fn density_error(&self)->Option<&String>{self.density_error.as_ref()}
     pub async fn load(
@@ -368,6 +370,7 @@ impl State {
         let index = Arc::new(MapIndex::decode(&data.read("index.json").await?)?);
         let initial_point=geography::start(&index,start)?;
         let coverage = Arc::new(Coverage::new(&index));
+        let order=support::Order::prepare(&cache,&index)?;
         let id = coverage
             .at(initial_point)
             .context("actual initial Source home")?;
@@ -416,6 +419,7 @@ impl State {
             // uniform image (the atlas itself is in the material GPU charge).
             + if materials { sop_render::ground_relief::CPU_ALLOWANCE_BYTES+sop_render::source_post::GLOW_CPU_RETAINED_BYTES+crate::post::CPU_BYTES } else { 0 }
             + METADATA
+            + std::mem::size_of::<Option<Arc<support::Order>>>()
             + std::mem::size_of::<[f64;2]>() // accepted start retained by this Source owner
             + std::mem::size_of::<Option<SourceResult>>()
             + std::mem::size_of::<SourceJob>()
@@ -459,6 +463,7 @@ impl State {
                 cache,
                 index,
                 initial_point,
+                order,
                 coverage,
                 sources,
                 scene: Arc::new(()),
@@ -760,11 +765,15 @@ impl State {
         city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
         city.view=Some(Box::new(assets.view(mvp,&city.graph)?));
         let source=crate::browser::FetchAssets(self.base.clone());
+        let signal_bound=sop_world::signals::Source::preparation_bound(&assets.signals)?;
+        let signal_bytes=signal_bound.checked_add(std::mem::size_of::<sop_world::signals::Source>()+2*std::mem::size_of::<usize>()).context("actual signal decode/wrapper cold quote")?;
+        let signal_cold=self.cache.reserve_temporary_cpu(signal_bytes).context("actual selected-map signal decode cold prepayment")?;
         let signals=Arc::new(sop_world::signals::Source::decode(self.index.clone(),&assets.signals,&city.graph)?);
-        city.runtime.traffic.install_signals(signals,&self.index)?;
+        ensure!(signals.preparation_bytes()<=signal_bound,"actual signal decode within prepaid bound");
+        city.runtime.traffic.install_signals(signals,&self.index)?;drop(signal_cold);
         city.pictures=Some(crate::traffic::picture::Pictures::prepare(&self.cache,&self.index,&source).await?);
         physics.owner=Some(Box::new(crate::van::Owner::traffic_startup(&self.cache,mvp,epoch,&city.graph,&city.ids)?));
-        let grounds=grounds::State::new(&self.cache,&self.index,epoch)?;
+        let grounds=grounds::State::new(&self.cache,&self.index,epoch,self.order.as_ref())?;
         self.traffic=Some(city);self.grounds=Some(grounds);Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="Actual retained city, camera policy and one session constructor cursor")]
@@ -808,17 +817,17 @@ impl State {
         if self.physics.as_ref().is_some_and(|p|!p.credit_ready()){return Ok(());}
         let p=eye.unwrap_or(if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]});
         self.roofs.plan(&self.index,&self.coverage,p,self.weather_requested)?;
-        if let Some(weather)=self.weather_grounds.as_mut(){weather.plan(&self.index,&self.coverage,self.physics.as_ref().map(|p|p.epoch),if self.arrival.is_none(){self.volume_interest}else{None})?;}
+        if let Some(weather)=self.weather_grounds.as_mut(){weather.plan(&self.cache,&self.index,&self.coverage,self.physics.as_ref().map(|p|p.epoch),if self.arrival.is_none(){self.volume_interest}else{None})?;}
         if let Some((Key::WeatherGround(key),cancel))=&self.active&&self.weather_grounds.as_ref().is_none_or(|w|!w.current(*key)){cancel.stop();}
         if let Some(city)=self.traffic.as_mut(){
             if !city.held{city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};}
             if let Some(owner)=self.physics.as_ref().and_then(|p|p.owner.as_ref()){
-                self.grounds.as_mut().context("actual traffic ground owner")?.plan(&self.index,&self.coverage,city.regions(&owner.motion))?;
+                self.grounds.as_mut().context("actual traffic ground owner")?.plan(&self.cache,&self.index,&self.coverage,city.regions(&owner.motion))?;
             }
         }
         if let Some(a)=self.arrival.as_mut(){
             let owner=a.owner.as_ref().or_else(||a.physics.as_ref().and_then(|p|p.owner.as_ref())).context("candidate actual body owner")?;
-            a.grounds.plan(&self.index,&self.coverage,a.city.regions(&owner.motion))?;
+            a.grounds.plan(&self.cache,&self.index,&self.coverage,a.city.regions(&owner.motion))?;
         }
         if let Some((Key::Roof(key),cancel))=&self.active&& !self.roofs.current(*key){cancel.stop();}
         let mut demand = Vec::with_capacity(32);
@@ -1482,6 +1491,7 @@ impl State {
         let mut named = 0usize;
         let own = [
             ("shared", self._retained.bytes()),
+            ("source_tile_order",self.order.as_ref().map_or(0,|o|o.bytes())),
             ("materials", self.material.as_ref().map_or(0, |m| m._permit.bytes())),
             ("physics_scene", self.physics.as_ref().map_or(0, |p| p.cpu_reservation())),
             ("job_loan", self.active_loan),

@@ -17,15 +17,19 @@ substituted. The station catalogue is unchanged by this prerequisite.
 Topology uses the existing one SourceJob metadata purpose and 32MiB Graph loan.
 Crowd 380m and Traffic 330m construction retain their existing Source order.
 Ujezd retains its complete 25-row cohort. Praha starts with genuine local 500m
-readiness and then shares Native `native_police_metadata::Local` unchanged:
-1,026 point slots, `1026*128+128` wanted slots, 128 nearby-query slots. The 128 is
-per-query scratch, not a population or union cut. Its constructor prepays its
-actual typed formula before allocating; a candidate owns another real instance
-under the same32MiB Graph budget, alongside old policy/network and graph owners.
+readiness and then shares Native `native_police_metadata::Local` unchanged query
+logic. A narrow Wasm constructor funds actual live primary roles plus player and
+known-position slots, with complete wanted upper bound
+`min(authored map tile count,128*actual point count)`. It grows before allocation
+as real cars/officers appear, with old+new GraphMemory simultaneously paid. The
+semantic1026-point/128-per-query limits stay intact;128 is not a union cut. Native
+constructors and behavior are unchanged. Existing old+candidate policy/network,
+graph and local-query owners all remain in the SAME32MiB Graph budget.
 
-Each live metadata row and each interest key prepays a conservative full BTree
-node (11 key/value slots, 12 child pointers, 128B header/alignment), rather than
-assuming an amortized partial node is paid. Old/new interest maps coexist under
+Each live metadata row and interest key owns one immutable Arc record. Its
+actual typed record/Arc header and a conservative full pointer-valued BTree
+node (11 key/value slots,12 child pointers,128B header/alignment) are prepaid
+before allocation, rather than assuming an amortized partial node is paid. Old/new interest maps coexist under
 their real loans. Row release prepays 128B plus 96B per original edge occurrence
 for existing release scratch. The accepted initial point adds 16 retained bytes.
 No family, CPU, GPU or actor cap is raised.
@@ -64,3 +68,33 @@ remain Root gates.
 The full Source random-start/tram/service predecessor stream remains the
 existing explicit startup qualification gap; the linked-start recipe here
 preserves the accepted two Hatch draws plus one starter Bike draw.
+
+Praha CPU support uses one immutable same-Cache original-index order lookup,
+shared by current/candidate donors. Only the actual intersecting grid rectangle
+is searched; resulting keys preserve original authored MapIndex order and
+half-open/perimeter semantics. Complete wanted unions and donor tables grow
+before allocation with old+new storage paid. Failed staging leaves accepted
+keys, Worlds and their loans intact. This replaces the Ujezd-only25-row table
+assumption without changing Ujezd allocation/order or building another World.
+The existing16-cell chosen-crowd envelope remains only for its actual small
+query. The760m arrest interest is enumerated in full by the donor owner; generic
+Ground ready_region retains its existing25-cell guard. Physical Scene9-member
+IR support/render Cache9 and camera roof16 remain separate actual fit gates,
+never evidence that a larger required actor union can be clipped.
+
+Signal decode now obtains the existing preflight/typed-output bound before
+allocation from World::signals::Source, then reserves that exact temporary
+Cache overlap. Post-decode actual preparation must fit it. The immutable
+Catalogue remains Graph-funded, and its enclosing Source/Arc header is paid
+by the existing City wrapper credit. Saved candidates share only definitions
+with identical MapIndex Arc, Graph budget and authenticated retained JSON SHA;
+each Traffic consumer keeps separate mutable clock/query state. No candidate
+signal decode or duplicate catalogue loan occurs.
+
+Actual Source500m topology preflight yields Ujezd2225 unique edges/2468 raw
+occurrences and Praha2391/2634 in22 rows at the linked start. Raw typed payload
+plus receipt lower bounds are3,122,005B versus3,375,089B; these are deliberately
+not fit invoices because path capacities, learned snapshots and simultaneous
+current/candidate owners add actual charges. Source parser checks cover the
+connected support/order/funding paths; Root's coherent declarations, actual
+Graph ledger and ordinary first-frame/arrival runs remain required.

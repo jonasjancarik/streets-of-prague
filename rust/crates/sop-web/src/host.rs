@@ -1115,7 +1115,7 @@ impl WebGame {
                 city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
                 let candidate=current.reset_in_city(&source.cache,source.index.clone(),&source.coverage,&mut game,&ground,restored,self.van.as_ref(),&self.mvp,Some((&city.graph,&city.ids))).map_err(js_error)?;
                 if game.car.two_wheel().is_some()&&game.driving{city.carried.carry(game.car.courier);}
-                next_grounds=Some(crate::source::grounds::State::new(&source.cache,&source.index,epoch).map_err(js_error)?);next_city=Some(city);Some(candidate)
+                next_grounds=Some(crate::source::grounds::State::new(&source.cache,&source.index,epoch,source.order.as_ref()).map_err(js_error)?);next_city=Some(city);Some(candidate)
             }else{Some(current.reset(&source.cache,source.index.clone(),&source.coverage,&mut game,&ground,restored,self.van.as_ref(),&self.mvp).map_err(js_error)?)}
         }else{if restored.is_some(){return Err(js_error("saved road car requires its real Source Scene"));}None};
         if let Some(owner)=physics.as_mut().and_then(|p|p.owner.as_mut()){

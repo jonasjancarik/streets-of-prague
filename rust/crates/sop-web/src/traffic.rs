@@ -82,7 +82,11 @@ impl City{
     fn with_graph(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64,graph:sop_core::network::GraphBudget,graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>)->Result<Box<Self>>{
         let limits=shared::Limits::default();
         let wrapper=shared::NativeTraffic::wrapper_preparation_bytes(limits)?;
-        let credit=cache.reserve_temporary_cpu(wrapper+std::mem::size_of::<Self>()).ok_or_else(||anyhow::anyhow!("traffic city wrapper prepayment"))?;
+        // Catalogue owns its actual Graph allocation. The enclosing immutable
+        // Source/Arc header stays Cache-paid through the whole City lifetime;
+        // candidates conservatively reserve the same header while sharing it.
+        let signal_header=std::mem::size_of::<sop_world::signals::Source>()-std::mem::size_of::<sop_core::signals::Catalogue>()+2*std::mem::size_of::<usize>();
+        let credit=cache.reserve_temporary_cpu(wrapper+std::mem::size_of::<Self>()+signal_header).ok_or_else(||anyhow::anyhow!("traffic city wrapper prepayment"))?;
         let ids=CityIds::new_with_crowd_pool(&graph,1024,2416)?;
         let roads=roads::Roads::new(index,&graph)?;
         let runtime=Runtime::new(&roads.drive,&ids)?;
