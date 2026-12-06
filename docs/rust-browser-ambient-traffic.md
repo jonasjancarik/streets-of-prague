@@ -134,3 +134,60 @@ nearest selection, and exact old bucket/tie/station/work parity. Source/parser
 and actual-data quote checks were run in the lane; Rust declaration/execution
 and the unchanged ordinary browser moving route belong to Root's combined
 batch. This is not a new device or performance pass.
+
+
+### Full-profile cold GPU overlap and genuine Police room demand
+
+R123's full DPR2 browser receipt `1796546571388-21152` refused before page
+upload: 408,113,486 B existing loans plus 131,624,364 B deferred actors was
+539,737,850 B against the unchanged 536,870,912 B Source GPU envelope.
+Material upload/atlas loans had already ACKed and shrunk; they cannot be
+refunded twice. The material policy, target pixels, geometry and actors remain.
+
+Both genuine Police role banks were created with eight rows, then eagerly
+expanded to all 1,024 primary rows before any Source Police phase. The browser
+now retains the actual eight-row banks initially. The unchanged 5,392-byte
+record, losslessly padded to complete 4,096-byte portable rows, needs 45,056 B
+for eight and 5,521,408 B for 1,024: two initial banks save 10,952,704 B. This
+removes the captured 2,866,938 B initial admission shortfall; the resulting
+8,085,766 B is pre-page/pre-recurring headroom, not proof of every future view.
+The full Source logical Police/identity/body ceilings stay unchanged.
+
+Before a Police Source prefix can mutate clocks, constructors or RNG, the
+browser requires room for its actual retained crew plus officers, plus the
+maximum one patrol, one dispatched chaser and one four-car roadblock from that
+prefix. Room grows by powers of two up to the same primary 1,024 ceiling.
+Later smaller obligations reuse larger accepted room. Staged/held phases retain
+the same gameplay scope and accepted picture. Native's default full-primary
+Source proof remains; the shared proof still checks actual model, issuer, map,
+Scene epoch and sole-solve/contact sequence.
+
+A typed same-model request owns its snapshot in the existing single Source
+job slot. CPU snapshot/wrapper bytes and the maximum of candidate+actual Queue
+copy versus final resident+recurring growth are paid before allocation. The
+real Queue ACK is retained with the completed candidate; it does not refund a
+still-owned bank waiting for Source_finish. Installation rechecks renderer,
+model, scene and accepted full-ID/packet prefix before replacing the old bank.
+The same Cache transfer publishes resident/recurring growth without a refund
+gap, then the retired bank and acknowledged remainder can drop. Refusal holds
+the previous picture; cancellation/recovery drops resources before their
+actual credit, and stale device results cannot publish. Grown capacities persist
+through recovery and are recreated before picture publication.
+
+Cold/recovery scene and post/material pipelines are prepared and ACKed first,
+but their as-yet-unallocated target is deferred until every actor constructor
+and true immutable upload ACK, followed by actors_ready. The identical target
+quote is then reserved, created and ACKed before pages or WebGame/replacement
+renderer publication. Existing targets are never refunded early. Recovery first
+destroys the old device/target as before; errors retain candidate target credit
+through actual device drop. No target size, sample count or Source content is
+changed by this sequencing.
+
+Focused existing tests cover complete prefix room bounds, exact portable
+transport/cold saving, and ACK-retained candidate/refused-transfer/publication
+credit lifecycle. Lane parsing, exact arithmetic and coherent six-SOP wasm32 production
+declarations passed, followed by Web production Clippy with warnings denied.
+The graph was sop-web/3b91854205d2e2aa, fingerprint 5ee9ffce7b7272e7; all
+121 third-party artifact hashes were unchanged. Own metadata output totalled
+141,984,069 B (below 150 MiB). The still-required ordinary full DPR2
+cold/moving/recovery device route and executed Rust tests belong to Root. No new GPU acceptance or performance claim is made here.

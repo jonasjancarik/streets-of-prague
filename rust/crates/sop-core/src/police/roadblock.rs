@@ -35,10 +35,11 @@ impl Ahead {
     }
 }
 pub struct Layout {
-    rows: [Option<Placed>; 4],
+    rows: [Option<Placed>; Self::CAPACITY],
     len: usize,
 }
 impl Layout {
+    pub const CAPACITY: usize = 4;
     pub fn cars(&self) -> impl Iterator<Item = &Placed> {
         self.rows[..self.len].iter().flatten()
     }

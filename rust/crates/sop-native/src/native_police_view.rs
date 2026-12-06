@@ -59,6 +59,15 @@ impl native_police::Pictures for SourceReady<'_,'_>{
         self.source_room(assets,self.ids)
     }
     fn source_room(&self,assets:&Assets,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
+        self.source_room_for(assets,ids,ids.capacity())
+    }
+    fn air(&self,assets:&Assets,capacity:usize)->bool{self.renderer.police_air_ready(&assets.air,capacity)}
+}
+#[cfg(any(target_arch="wasm32",feature="rapier-physics"))]
+impl SourceReady<'_,'_>{
+    /// Same Scene/map/issuer/CPU room proof. Native keeps the whole primary
+    /// GPU room; the browser supplies its pre-prefix complete demand room.
+    pub(crate) fn source_room_for(&self,assets:&Assets,ids:&sop_core::city_identity::CityIds,room:usize)->Result<(),NetworkError>{
         let primary=ids.capacity();
         let check=|scene:&crate::native_physics::Scene|scene.owns_index(self.map)&&match self.sequence{
             None=>scene.r2_acknowledged(self.epoch).unwrap_or(false),
@@ -71,14 +80,13 @@ impl native_police::Pictures for SourceReady<'_,'_>{
             #[cfg(not(target_arch="wasm32"))]
             SourceScene::Native(state)=>state.try_borrow().is_ok_and(|state|state.police_scene().is_some_and(check)),
         };
-        if primary!=police_cars::MAX_INSTANCES||!self.ids.same_pool(ids)||self.view.people.capacity()!=primary
+        if primary!=police_cars::MAX_INSTANCES||!(sop_render::city_avatars::MAX_INSTANCES..=primary).contains(&room)||!self.ids.same_pool(ids)||self.view.people.capacity()!=primary
             ||!actual_phase
             ||!self.renderer.police_cars_ready(&assets.bodies)||!self.renderer.near_city_drivers_ready()
-            ||assets.roles().iter().any(|role|!self.renderer.source_police_people_ready_for(&role.source,primary)){
+            ||assets.roles().iter().any(|role|!self.renderer.source_police_people_has_room(&role.source,room)){
             return Err(NetworkError::Invalid("full Source Police prepaid same-model picture room"));
         }Ok(())
     }
-    fn air(&self,assets:&Assets,capacity:usize)->bool{self.renderer.police_air_ready(&assets.air,capacity)}
 }
 struct Wheel {
     id: CityActorId,

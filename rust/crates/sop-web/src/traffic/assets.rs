@@ -175,6 +175,7 @@ impl Assets {
         graph: &sop_core::network::GraphBudget,
         cache: &Cache<PreparedTile>,
         air_capacity:usize,
+        people_capacity:[usize;2],
     ) -> Result<()> {
         let upload=crate::source::ActorUpload::new(cache,r,sop_render::city_cycles::ridden_gpu_bytes(&self.cycles.bodies,&self.cycles.parts))?;
         let ready = r
@@ -211,7 +212,7 @@ impl Assets {
         let ready = r.prepare_near_city_drivers(&self.drivers).await?;
         r.install_near_city_drivers(ready, &self.drivers)?;
         upload.acknowledged(r).await?;
-        self.police.prepare_gpu(cache,r,air_capacity).await?;
+        self.police.prepare_gpu(cache,r,air_capacity,people_capacity).await?;
         Ok(())
     }
     pub fn supports(
