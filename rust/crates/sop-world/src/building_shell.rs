@@ -346,12 +346,14 @@ impl Receipt {
                 for wall in &mut b.walls{wall.id=wall.id.checked_add(parent_offset).context("OSM exact wall namespace")?;for p in &mut wall.parents{*p=p.checked_add(parent_offset).context("OSM exact parent namespace")?;}for l in &mut wall.links{l.chunk=l.chunk.checked_add(chunk_offset).context("OSM exact chunk namespace")?;}}
                 a.walls.try_reserve_exact(b.walls.len())?;a.walls.append(&mut b.walls);
                 let work=a.context_work.checked_add(b.context_work).context("whole building close work")?;
-                let mut source=crate::building_close::Source::new(index,a.tile,digest,a.walls)?;source.context_work=work;Ok(Arc::new(source))
+                let mut context_inputs=[0usize;4];
+                for (i,total) in context_inputs.iter_mut().enumerate(){*total=if i==3{a.context_inputs[i].saturating_add(b.context_inputs[i])}else{a.context_inputs[i].checked_add(b.context_inputs[i]).context("whole building close input counts")?};}
+                let mut source=crate::building_close::Source::new(index,a.tile,digest,a.walls)?;source.context_work=work;source.context_inputs=context_inputs;Ok(Arc::new(source))
             },(Err(a),Err(b))=>Err(format!("IPR: {a}; OSM: {b}")),(Err(e),_)|(_,Err(e))=>Err(e),
         };
         self.stats.raw_triangles+=other.stats.raw_triangles;self.stats.groups+=other.stats.groups;self.stats.party_groups+=other.stats.party_groups;self.stats.mapped_groups+=other.stats.mapped_groups;self.stats.eligible_triangles+=other.stats.eligible_triangles;self.stats.output_triangles+=other.stats.output_triangles;self.stats.excluded_parents+=other.stats.excluded_parents;self.stats.unprepared_roof_parents+=other.stats.unprepared_roof_parents;self.stats.bytes+=other.stats.bytes;self.stats.context_bytes+=other.stats.context_bytes;self.stats.work=self.stats.work.checked_add(other.stats.work).context("whole building Shell work")?;self.stats.preparation_bound=self.stats.preparation_bound.max(other.stats.preparation_bound);self.stats.worker_phase_bound=self.stats.worker_phase_bound.max(other.stats.worker_phase_bound);self.source_digest=digest;Ok(self)
     }
-    pub fn close_status(&self)->serde_json::Value{match &self.close{Ok(s)=>serde_json::json!({"groups":s.walls.len(),"context_bytes":s.bytes,"context_work":s.context_work,"wall_ids":s.walls.iter().take(32).map(|w|w.id).collect::<Vec<_>>()}),Err(e)=>serde_json::json!({"error":e})}}
+    pub fn close_status(&self)->serde_json::Value{match &self.close{Ok(s)=>serde_json::json!({"groups":s.walls.len(),"context_bytes":s.bytes,"context_work":s.context_work,"context_input_groups":s.context_inputs[0],"context_split_triangles":s.context_inputs[1],"context_rays":s.context_inputs[2],"context_old_scan_quote_saturated":s.context_inputs[3],"wall_ids":s.walls.iter().take(32).map(|w|w.id).collect::<Vec<_>>()}),Err(e)=>serde_json::json!({"error":e})}}
 }
 pub(super) fn charge(work: &mut u64, n: u64) -> Result<()> {
     *work = work.checked_add(n).context("shell work overflow")?;

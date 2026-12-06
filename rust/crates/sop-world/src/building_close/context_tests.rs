@@ -1,0 +1,195 @@
+use super::*;
+
+fn index() -> Arc<MapIndex> {
+    Arc::new(
+        MapIndex::decode(include_bytes!(
+            "../../../../tests/fixtures/ujezd/index.json"
+        ))
+        .unwrap(),
+    )
+}
+fn specs() -> Vec<GroupSpec> {
+    vec![
+        GroupSpec {
+            id: 99,
+            parents: vec![1, 3],
+            normal: [0., 0., 1.],
+        },
+        GroupSpec {
+            id: 55,
+            parents: vec![0],
+            normal: [0., 0., 1.],
+        },
+    ]
+}
+fn vertices() -> Vec<Vertex> {
+    (0..15)
+        .map(|i| Vertex {
+            position: [[0., 0., 0.], [4., 0., 0.], [4., 4., 0.]][i % 3],
+            normal: [0., 0., 1.],
+            color: [i as f32, 0., 0.],
+            uv: [i as f32, 1.],
+        })
+        .collect()
+}
+#[test]
+fn parent_ranges_preserve_full_scan_membership_order_and_work_refusal() {
+    let p = [0, 0, 1, 3, 3, 7, 9, 9];
+    for mask in 0..1024u32 {
+        let parents = (0..10u32)
+            .filter(|id| mask & (1u32 << *id) != 0)
+            .collect::<Vec<_>>();
+        let expected = p
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| parents.binary_search(id).is_ok().then_some(i))
+            .collect::<Vec<_>>();
+        let mut work = 0;
+        validate_parent_order(&p, &mut work).unwrap();
+        let mut actual = Vec::new();
+        for id in parents {
+            actual.extend(parent_range(&p, id, &mut work).unwrap());
+        }
+        assert_eq!(actual, expected);
+        assert!(work < WORK);
+    }
+    let mut work = 0;
+    assert_eq!(parent_range(&[], 3, &mut work).unwrap(), 0..0);
+    assert_eq!(
+        parent_range(&p, u32::MAX, &mut work).unwrap(),
+        p.len()..p.len()
+    );
+    work = WORK;
+    assert!(parent_range(&p, 3, &mut work).is_err());
+    assert_eq!(work, WORK + 1);
+}
+#[test]
+fn source_context_ranges_keep_group_triangle_vertex_and_label_order() {
+    let index = index();
+    let v = vertices();
+    let a = v
+        .iter()
+        .map(|v| [v.position[0], v.position[1], 4., 1.])
+        .collect::<Vec<_>>();
+    let sky = (0..15).map(|i| i as f32 / 16.).collect::<Vec<_>>();
+    let p = [0, 1, 1, 2, 3];
+    let rays = [
+        [2., -10., 2., 10., 20., 3., 7.],
+        [2., -10., 2., 10., 12., 0., 0.],
+        [2., -10., 2., 10., 20., 4., 8.],
+    ];
+    let (source, owners) = gather(
+        &index,
+        crate::streaming::TileId(1, 4),
+        [7; 32],
+        specs(),
+        &v,
+        &a,
+        &p,
+        &sky,
+        &[],
+        &rays,
+    )
+    .unwrap();
+    assert_eq!(
+        source.walls.iter().map(|w| w.id).collect::<Vec<_>>(),
+        [99, 55]
+    );
+    assert_eq!(owners, BTreeMap::from([(0, 1), (1, 0), (3, 0)]));
+    let expected = p
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| [1u32, 3].contains(*id))
+        .flat_map(|(t, _)| t * 3..t * 3 + 3)
+        .collect::<Vec<_>>();
+    for (got, i) in source.walls[0].input.iter().zip(&expected) {
+        assert_eq!(got.vertex.position, v[*i].position);
+        assert_eq!(got.vertex.normal, v[*i].normal);
+        assert_eq!(got.vertex.color, v[*i].color);
+        assert_eq!(got.vertex.uv, v[*i].uv);
+        assert_eq!(got.facade, a[*i]);
+        assert_eq!(got.sky, sky[*i]);
+    }
+    assert_eq!(source.walls[0].input.len(), expected.len());
+    for wall in &source.walls {
+        assert_eq!(wall.shops, [[2., 3., 7.], [2., 4., 8.]]);
+        assert_eq!(wall.plaques, [2.]);
+    }
+    assert!(source.owns(&index));
+    assert_eq!(source.context_inputs, [2, 5, 3, 32]);
+    assert!(source.context_work > 0 && source.context_work < WORK);
+    assert!(source.bytes >= size_of::<Source>() + source.walls.capacity() * size_of::<Wall>());
+    let (hidden, owners) = gather(
+        &index,
+        source.tile,
+        [7; 32],
+        specs(),
+        &v,
+        &a,
+        &p,
+        &sky,
+        &[0],
+        &rays,
+    )
+    .unwrap();
+    assert_eq!(hidden.walls.len(), 1);
+    assert_eq!(hidden.walls[0].id, 99);
+    assert_eq!(owners, BTreeMap::from([(1, 0), (3, 0)]));
+}
+#[test]
+fn context_refuses_nonmonotone_source_before_walls_escape() {
+    let index = index();
+    let v = vertices();
+    let a = vec![[0., 0., 4., 1.]; v.len()];
+    let sky = vec![1.; v.len()];
+    for mode in 0..3 {
+        let mut groups = specs();
+        let mut p = [0, 1, 1, 2, 3];
+        let mut excluded = vec![0, 3];
+        match mode {
+            0 => p.swap(0, 4),
+            1 => groups[0].parents.reverse(),
+            _ => excluded.reverse(),
+        }
+        let error = gather(
+            &index,
+            crate::streaming::TileId(1, 4),
+            [7; 32],
+            groups,
+            &v,
+            &a,
+            &p,
+            &sky,
+            &excluded,
+            &[],
+        )
+        .err()
+        .unwrap();
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("nonmonotone original parents"),
+            "{message}"
+        );
+        assert!(
+            message.contains("groups=2 split_triangles=5 rays=0"),
+            "{message}"
+        );
+    }
+    let mut groups = specs();
+    groups[0].parents.insert(1, 1);
+    let error = gather(
+        &index,
+        crate::streaming::TileId(1, 4),
+        [7; 32],
+        groups,
+        &v,
+        &a,
+        &[0, 1, 1, 2, 3],
+        &sky,
+        &[],
+        &[],
+    )
+    .err()
+    .unwrap();
+    assert!(format!("{error:#}").contains("close parent belongs to two groups"));
+}

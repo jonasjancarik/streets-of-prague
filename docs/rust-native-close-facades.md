@@ -502,3 +502,48 @@ Its sourceSha256 remains the old house pin and actual sourceBytesSha256 is the
 Root LF35250…105f. This closes only the observed missing artwork input; actual
 complete wall production/rendering and the required all-map census remain open.
 The original Root generator refusal and all prior bank/evidence snapshots remain.
+
+
+### Bounded parent-range context gathering
+
+The canonical all-index Ujezd inventory stopped at actual tile1_4 with the
+old close-context full-scan admission formula. That source JSON names83IPR
+buildings and14769raw triangles; these are not the later split-triangle or
+eligible-group counts. The old formula multiplied every group by two complete
+split-parent scans and two ray scans before attempting any group. Its real
+refusal receipt is retained; no all-map generation was completed by that run.
+
+Both genuine shell producers preserve original parent order: placement::split
+appends all children of each original triangle before advancing, and the OSM
+producer appends its later original detail ordinals afterward. Group parents
+already have ascending original ordinals. Context gathering now validates all
+these orders and stream lengths before allocating any wall. Each requested
+parent is located by lower/upper binary bounds; only its contiguous child range
+is counted and visited. Ascending parents therefore yield exactly the previous
+full-filter triangle/vertex order, including the first usable along-wall pair.
+Duplicate parent selection is visited once, with the original duplicate-owner
+refusal retained. Nonmonotone input refuses; it is never sorted or repaired.
+Group order, exclusions, material checks, bounds, ray order and label arithmetic
+are unchanged. There is no new index, geometry copy or range allocation.
+
+The same20,000,000work ceiling now meters actual validation comparisons, binary
+probes, selected triangles/vertex bounds and copied fields, reached ray stages,
+along-wall visits and owner insertions. The existing shell meter still consumes
+that work. The8MiBretained-context and2x64MiBpreparation policies are unchanged.
+Four usize diagnostic counters add exactly4*sizeof(usize) to the Source header
+(already included by its real sizeof-based retained and join-before-allocation
+quotes): original groups, split triangles, rays, and the saturated old scan
+quote. Joined IPR/OSM receipts combine their actual counters. Existing status,
+refusals and frontage_label_preflight source_receipts expose these bounded facts.
+No counter is used as a readiness or geometry substitute.
+
+Focused existing World filters are building_close::context_tests::
+parent_ranges_preserve_full_scan_membership_order_and_work_refusal,
+source_context_ranges_keep_group_triangle_vertex_and_label_order, and
+context_refuses_nonmonotone_source_before_walls_escape. They compare all1024
+small membership cohorts with the original filter, verify actual gathered
+attribute/sky and shop/plaque order plus exclusions, and keep refusal explicit.
+Parser/source checks are local only; compilation and the SAME actual --all
+inventory remain Root's combined-batch gates. Reuse unchanged Home two-tile
+Source/art evidence; complete all-map inventory/art and ordinary close views
+remain required rather than being inferred from this algorithm change.
