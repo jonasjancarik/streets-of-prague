@@ -227,7 +227,7 @@ impl ReadyTrams {
         stats: &mut DrawStats,
         probe:Option<[&'a wgpu::RenderPipeline;3]>,
     ) {
-        let opaque=probe.map_or(&*self.opaque,|p|p[0]);let glass=probe.map_or(&*self.glass,|p|p[1]);let fleet=probe.map_or(&*self.fleet,|p|p[2]);
+        let opaque:&wgpu::RenderPipeline=probe.map_or(&self.opaque,|p|p[0]);let glass:&wgpu::RenderPipeline=probe.map_or(&self.glass,|p|p[1]);let fleet:&wgpu::RenderPipeline=probe.map_or(&self.fleet,|p|p[2]);
         if self.frame.rows.is_empty() {
             return;
         }

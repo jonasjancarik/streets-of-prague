@@ -295,7 +295,7 @@ impl Ready {
         mirror: bool,
         probe:Option<[&'a wgpu::RenderPipeline;3]>,
     ) {
-        let opaque=probe.map_or(&*self.opaque,|p|p[0]);let close=probe.map_or(&*self.close,|p|p[1]);let panes=probe.map_or(&*self.panes,|p|p[2]);
+        let opaque:&wgpu::RenderPipeline=probe.map_or(&self.opaque,|p|p[0]);let close:&wgpu::RenderPipeline=probe.map_or(&self.close,|p|p[1]);let panes:&wgpu::RenderPipeline=probe.map_or(&self.panes,|p|p[2]);
         p.set_bind_group(1, &self.bind, &[]);
         for (part, range) in self.parts.iter().zip(&self.ranges) {
             if range.is_empty() {
