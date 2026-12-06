@@ -146,11 +146,22 @@ fn real_home_four_wheel_pair_impl(class:FourWheelClass,variant:Option<&str>,impo
         std::f64::consts::FRAC_PI_2,
     )
     .unwrap();
-    let paint=if class==FourWheelClass::Taxi{CityVehicle::PLAYER_TAXI_PAINT}else{"#12AbEF"};
+    let paint=match class{FourWheelClass::Taxi=>CityVehicle::PLAYER_TAXI_PAINT,FourWheelClass::Garbage=>"#e8701e",FourWheelClass::Bus|FourWheelClass::Minibus=>CityVehicle::SOURCE_BUS_PAINT,_=>"#12AbEF"};
     let mut van = CityVehicle::from_restored_four_wheel(&budget, &ids, van, vs, paint).unwrap();
     let id = van.id();
     van.car.vy = 4.;
-    let source=if import{
+    // The historical Source Physical samples four full perimeter levels into
+    // its existing256-point room. These long canonical bodies never had an
+    // admissible legacy owner; verify refusal, then exercise their genuine
+    // moving cold Rapier path rather than manufacture a fake hot snapshot.
+    let legacy_unavailable=matches!(class,FourWheelClass::Artic|FourWheelClass::Bus);
+    if import&&legacy_unavailable{
+        let before=(van.car.x,van.car.y,van.car.h,van.car.vx,van.car.vy,van.car.w,van.car.origin,van.car.axes,scene.steps(),scene.backend.world.bodies.len());
+        assert!(sop_core::physical::Physics::new(&mut van.car,&van.support.view(&*tile.world)).is_err());
+        assert!(van.car.physical.is_none());
+        assert_eq!((van.car.x,van.car.y,van.car.h,van.car.vx,van.car.vy,van.car.w,van.car.origin,van.car.axes,scene.steps(),scene.backend.world.bodies.len()),before);
+    }
+    let source=if import&&!legacy_unavailable{
         let d=van.car.dimensions();van.car.dent_at(van.car.four_wheel().unwrap().axles.front,d.width/2.,2.5,Some([-0.5,-1.])).unwrap();
         native_car::advance_on(&mut van.car,&mut van.support,&*tile.world,Some(Controls{throttle:0.4,steer:0.1,..Default::default()}),DT,Default::default(),Default::default()).unwrap();
         // Genuine committed Source corrections must enter the handoff; the old
