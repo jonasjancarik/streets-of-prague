@@ -54,7 +54,7 @@ impl Roads {
         for (_, tile) in nearby.entries() {
             if let Some(row) = self.rows.get(tile) {
                 result.known_tiles += 1;
-                for edge in row.drive.edges() { add(&**edge)?; }
+                for edge in row.drive.edges() { add(edge)?; }
             } else { result.missing_tiles += 1; }
         }
         Ok(result)

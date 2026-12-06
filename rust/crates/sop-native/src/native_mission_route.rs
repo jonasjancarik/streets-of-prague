@@ -27,9 +27,14 @@ const LIMITS: SearchLimits = SearchLimits {
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one bounded synchronous reply retains DriveWay inline instead of adding a heap allocation"
+// DriveWay's Vec/Arc fields are pointer-sized: the variant gap only crosses
+// clippy's threshold on 64-bit Native layouts, not on wasm32 (shared via #[path]).
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "one bounded synchronous reply retains DriveWay inline instead of adding a heap allocation"
+    )
 )]
 pub enum Reply {
     Ready {
