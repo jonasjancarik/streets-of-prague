@@ -31,6 +31,10 @@ rust/third_party/symphonia/** -text
 rust/third_party/symphonia/*.json text eol=lf
 rust/third_party/rstar/** -text
 rust/third_party/rstar/*.json text eol=lf
+rust/third_party/zune-core/** -text
+rust/third_party/zune-core/*.json text eol=lf
+rust/third_party/zune-jpeg/** -text
+rust/third_party/zune-jpeg/*.json text eol=lf
 # Canonical unmodified Source standing-tree constructor bank.
 rust/assets/standing-trees-v1.bin.gz binary
 

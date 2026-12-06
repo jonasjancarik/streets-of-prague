@@ -105,7 +105,7 @@ impl App {
             self.parking.wait = Some("actual parking renderer CPU credit");
             return Ok(false);
         };
-        let Some(gpu_credit) = stream.cache.reserve_temporary_gpu(quote.gpu_bytes) else {
+        let Some(gpu_credit) = stream.reserve_actor_gpu(quote.gpu_bytes) else {
             stream.require_actor_gpu(Some(quote.gpu_bytes));
             self.parking.wait = Some("actual parking renderer GPU credit");
             return Ok(false);

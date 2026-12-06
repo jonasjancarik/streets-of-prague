@@ -24,10 +24,40 @@ impl Roads {
     /// the exact existing topology revision, without a new mutable clock.
     pub fn revision(&self) -> u64 { self.rows.len() as u64 }
 
-    pub fn near<'a>(&'a self, tiles: &'a NearbyTiles) -> Result<Near<'a>> {
-        ensure!(self.map.upgrade().is_some(),"Police navigation actual map lifetime");
-        ensure!(tiles.entries().iter().all(|(_,tile)|self.rows.contains_key(tile)),"Police navigation source receipts unavailable");
+    /// Native `Navigation::near` contract: the first absent receipt is named,
+    /// never treated as an empty street. Police callers map any error alike.
+    pub fn near<'a>(&'a self, tiles: &'a NearbyTiles) -> std::result::Result<Near<'a>, TileId> {
+        let alive = self.map.upgrade().is_some();
+        for (_, tile) in tiles.entries() {
+            if !alive || !self.rows.contains_key(tile) {
+                return Err(*tile);
+            }
+        }
         Ok(Near { roads:self, tiles })
+    }
+
+    /// Native `metadata_ready`: every tile of the City's actual bounded map
+    /// domain has its accepted drive/walk receipt (directions plan only then).
+    pub fn metadata_ready(&self) -> bool {
+        self.map.upgrade().is_some_and(|map| map.tile_ids().all(|tile| self.rows.contains_key(&tile)))
+    }
+
+    /// Native `minimap_edges`: learned receipts in Coverage order, borrowed
+    /// only for the call. Missing rows are counted, never certified empty.
+    pub fn minimap_edges(
+        &self, coverage: &Coverage, centre: [f64;2], radius: f64,
+        nearby: &mut NearbyTiles, mut add: impl FnMut(&DriveEdge) -> Result<()>,
+    ) -> Result<KnownRoads> {
+        ensure!(self.map.upgrade().is_some(),"map navigation actual map lifetime");
+        coverage.around(centre, radius, nearby)?;
+        let mut result = KnownRoads::default();
+        for (_, tile) in nearby.entries() {
+            if let Some(row) = self.rows.get(tile) {
+                result.known_tiles += 1;
+                for edge in row.drive.edges() { add(edge)?; }
+            } else { result.missing_tiles += 1; }
+        }
+        Ok(result)
     }
 
     /// Identical learned-receipt semantics to Native Navigation: known rows

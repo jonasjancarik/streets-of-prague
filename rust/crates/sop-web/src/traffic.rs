@@ -12,6 +12,7 @@ pub(crate) mod roads;
 pub(crate) mod assets;
 mod ridden;
 mod prepare;
+mod life;
 mod step;
 mod boot;
 pub(crate) mod people;
@@ -126,7 +127,13 @@ impl City{
     }
     pub fn install_metadata(&mut self,index:&std::sync::Arc<sop_world::MapIndex>,key:super::source::grounds::Key,metadata:roads::Metadata)->Result<()>{
         ensure!(self.metadata_current(key)&&key.tile==metadata.tile,"actual traffic metadata request");
-        self.roads.install(index,metadata)?;self.metadata=None;Ok(())
+        self.roads.install(index,metadata)?;
+        // Metadata publication is outside an active Source callback. Refresh
+        // the SAME graph owner before a new nearest/scatter/ejection cursor
+        // can select its newly admitted edges. Already frozen cursors retain
+        // their own original indexed/adjacent cohort through support holds.
+        self.crowd.sync_graph(&self.roads.walk,self.roads.ready_tiles() as u64)?;
+        self.metadata=None;Ok(())
     }
     pub fn bytes(&self)->usize{self._credit.bytes()+self.pictures.as_ref().map_or(0,|p|p.bytes())+self.queued.as_ref().map_or(0,|(_,_,p)|p.bytes())}
     pub fn graph_bytes(&self)->usize{self._graph_credit.bytes()}

@@ -6,6 +6,7 @@ pub(crate) struct People<'a, G: Ground> {
     pub world: &'a G,
 }
 impl<G: Ground> ExternalPeople for People<'_, G> {
+    fn references_source_car(&self,id:CityActorId)->bool{self.owner.references(id)}
     fn namespace(&self) -> Option<&CityIds> {
         Some(self.owner.namespace())
     }

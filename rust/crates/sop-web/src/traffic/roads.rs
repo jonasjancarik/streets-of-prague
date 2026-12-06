@@ -343,3 +343,4 @@ impl Roads {
 }
 
 mod police_navigation;
+pub use police_navigation::KnownRoads;

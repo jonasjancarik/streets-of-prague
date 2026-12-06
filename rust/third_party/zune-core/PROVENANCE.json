@@ -1,0 +1,30 @@
+{
+  "schema": "sop-upstream-notice-supplement/1",
+  "repository": "https://github.com/etemesi254/zune-image",
+  "commit": "f8fbb123d5ed04441e8324a555bfcda0cb1bd28f",
+  "packages": [
+    {
+      "name": "zune-core",
+      "version": "0.4.12",
+      "lockedArchiveSha256": "3f423a2c17029964870cfaabb1f13dfab7d092a62a29a89264f4d36990ca414a",
+      "pathInVcs": "crates/zune-core",
+      "vcsDirty": null
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE.md",
+      "bytes": 357,
+      "sha256": "c6dff146a9f31848ac296faa5a08a4253caf2c384c86f906dc99e7fc0a39cc8c",
+      "url": "https://raw.githubusercontent.com/etemesi254/zune-image/f8fbb123d5ed04441e8324a555bfcda0cb1bd28f/LICENSE.md"
+    },
+    {
+      "path": "LICENSE-ZLIB",
+      "bytes": 818,
+      "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352",
+      "url": "https://raw.githubusercontent.com/etemesi254/zune-image/f8fbb123d5ed04441e8324a555bfcda0cb1bd28f/LICENSE-ZLIB"
+    }
+  ],
+  "verification": "The cached published .crate archive was rehashed against the exact Cargo.lock checksum. Its own .cargo_vcs_info.json identifies this commit and package path. Original upstream root texts were fetched verbatim over HTTPS at this commit and hashed. Missing archive dirty flags remain unknown.",
+  "scope": "Pinned original project text supplement. It does not certify pristine source, corresponding source availability, exact linked contents or legal/release completion."
+}

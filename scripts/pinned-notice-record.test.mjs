@@ -109,6 +109,15 @@ test('rejects non-canonical repository URLs and malformed commits', () => {
   }
 });
 
+test('canonical GitLab pinned projects retain their genuine raw-file URLs',()=>{
+  const input=fixture();input.repository='https://gitlab.com/gilrs-project/gilrs';
+  const record=createPinnedNoticeRecord(input);
+  assert.equal(record.files[0].url,`https://gitlab.com/gilrs-project/gilrs/-/raw/${COMMIT}/LICENSE-MIT`);
+  for(const repository of ['https://gitlab.com/user/group/project','https://user:pass@gitlab.com/user/project','https://gitlab.com/user/project?ref=main']){
+    rejects(i=>{i.repository=repository;},/repository must be a canonical/);
+  }
+});
+
 test('rejects malformed hashes and package identities', () => {
   for (const hash of ['A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), `${'a'.repeat(63)}g`, 7]) {
     rejects((i) => { i.packages[0].lockedArchiveSha256 = hash; i.packages[0].actualArchiveSha256 = hash; }, /lockedArchiveSha256 must be exactly 64 lowercase hex/);

@@ -91,6 +91,9 @@ pub struct WebGame {
     minimap_capable: bool,
     /// Page devicePixelRatio (Source caps it at 2 for the minimap).
     pixel_ratio: f32,
+    /// Source map pick, Satnav, Shift preference, ribbon and indicators over
+    /// the City's actual roads (Traffic profile only; else unsupported).
+    directions: Option<Box<crate::directions::Directions>>,
     resolution:sop_render::render_resolution::Resolution,
     image_quality:sop_render::texture_resolution::ImageQuality,
 }
@@ -238,6 +241,10 @@ impl WebGame {
         // Resuming closes Settings; a focus/visibility hold keeps it open.
         if !paused && let Some(s) = self.settings.as_mut() {
             s.close();
+        }
+        // Likewise the map (Source: the game waits while it is up).
+        if !paused && let Some(d) = self.directions.as_deref_mut() && d.map.active() {
+            let _ = d.map.action(crate::directions::Action::Close);
         }
         self.game.paused = paused;
         self.accumulator = 0.;
@@ -727,6 +734,99 @@ impl WebGame {
         serde_json::to_string(&state).map_err(js_error)
     }
 
+    /// Source map/directions facts for the page: whether N/the map button can
+    /// open the map (and a plain reason if not), the directions card rows,
+    /// the arrival notice and the Shift assist hint. Readonly except for the
+    /// shared card text buffers.
+    pub fn navigation_state(&mut self) -> Result<String, JsValue> {
+        use sop_app::persistence::preferences::Lang;
+        let lang=self.language();let cs=lang==Lang::Cs;
+        let reason=self.map_unavailable();
+        let text=reason.map(|r|match (r,cs){
+            ("unsupported",false)=>"The map and directions aren’t available in this version.",
+            ("unsupported",true)=>"Mapa a navigace v této verzi nejsou k dispozici.",
+            ("loading",false)=>"The map opens once the streets have loaded.",
+            ("loading",true)=>"Mapa se otevře, až se načtou ulice.",
+            (_,false)=>"The map can’t open right now.",
+            (_,true)=>"Mapu teď nejde otevřít.",
+        });
+        let generation=self.graphics_generation;let elapsed=self.game.elapsed;
+        let Some(d)=self.directions.as_deref_mut() else {
+            return serde_json::to_string(&serde_json::json!({"map":{"available":false,"reason":reason,"text":text},"label":if cs{"Mapa a navigace (N)"}else{"Map and directions (N)"}})).map_err(js_error);
+        };
+        let notice=d.satnav.notice(lang,elapsed);
+        let drawn_drive=matches!(d.satnav.drawn(),Some(sop_core::satnav::Way::Drive(_)));
+        let ribbon_note=(drawn_drive&&!d.ribbon_ready(generation)).then_some(if cs{"Cestu teď nejde ukázat na silnici. Řiď se pokyny."}else{"The way can’t be shown on the road right now. Follow the directions."});
+        let assist=d.lane.hint();
+        let card:Vec<&str>=d.satnav.rows(&[],lang).iter().map(String::as_str).collect();
+        serde_json::to_string(&serde_json::json!({"map":{"available":reason.is_none(),"reason":reason,"text":text,"open":d.map.active()},
+            "label":if cs{"Mapa a navigace (N)"}else{"Map and directions (N)"},
+            "card":card,"notice":notice,"ribbon_note":ribbon_note,
+            "assist":assist.map(|(limit,intent)|serde_json::json!({"limit":limit,"intent":intent,"text":if cs{format!("Asistent {limit} km/h")}else{format!("Lane assist {limit} km/h")}}))})).map_err(js_error)
+    }
+    /// Source openMap over the page-owned pause (the page pauses first and
+    /// restores its own previous pause when the map closes).
+    pub fn map_open(&mut self) -> Result<String, JsValue> {
+        if let Some(reason)=self.map_unavailable(){return Err(js_error(reason));}
+        if !self.game.paused{return Err(js_error("map opens over a paused game"));}
+        if self.settings.as_ref().is_some_and(|s|s.is_open()){return Err(js_error("Settings are open"));}
+        let me=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
+        let source=self.source.as_ref().ok_or_else(||js_error("Source profile absent"))?;
+        let city=source.traffic.as_ref().ok_or_else(||js_error("city roads absent"))?;
+        let d=self.directions.as_deref_mut().ok_or_else(||js_error("unsupported"))?;
+        d.satnav.prepare(&source.index,&city.roads).map_err(|e|js_error(format!("map directions: {e:?}")))?;
+        let crate::directions::Directions{map,satnav,..}=d;
+        map.open(&source.index,&source.cache,me,satnav.goal()).map_err(js_error)?;
+        self.map_state()
+    }
+    /// Map keys/buttons: `close`, `confirm`, `stop`, `left`/`right`/`up`/`down`,
+    /// `zoom_in`/`zoom_out`. Confirm with nothing chosen picks the place under
+    /// the middle of the map first (keyboard/controller), as the start map does.
+    pub fn map_action(&mut self, action: &str) -> Result<String, JsValue> {
+        use crate::directions::Action;
+        if action.len()>16{return Err(js_error("bounded map action"));}
+        let action:Action=serde_json::from_value(serde_json::Value::String(action.to_owned())).map_err(js_error)?;
+        let lang=self.language();
+        let source=self.source.as_ref().ok_or_else(||js_error("Source profile absent"))?;
+        let city=source.traffic.as_ref().ok_or_else(||js_error("city roads absent"))?;
+        let d=self.directions.as_deref_mut().ok_or_else(||js_error("unsupported"))?;
+        if !d.map.active(){return Err(js_error("map is closed"));}
+        if matches!(action,Action::Confirm)&&d.map.selected().is_none()&&!d.map.pending(){
+            d.map.pick_centre(&city.roads,&source.coverage,lang).map_err(js_error)?;
+        }else{
+            let out=d.map.action(action).map_err(js_error)?;
+            if let Some(goal)=out.goal{d.satnav.pick(&source.index,&city.roads,goal).map_err(|e|js_error(format!("map selection: {e:?}")))?;}
+            else if out.clear{d.satnav.clear();}
+        }
+        self.map_state()
+    }
+    /// A click/tap in the page's map canvas, in its CSS pixels and size. Points
+    /// are map metres from the same view the page drew (no world scaling).
+    pub fn map_pointer(&mut self, x: f64, y: f64, width: f64, height: f64) -> Result<String, JsValue> {
+        let lang=self.language();
+        let source=self.source.as_ref().ok_or_else(||js_error("Source profile absent"))?;
+        let city=source.traffic.as_ref().ok_or_else(||js_error("city roads absent"))?;
+        let d=self.directions.as_deref_mut().ok_or_else(||js_error("unsupported"))?;
+        d.map.pointer([x,y],[width,height],&city.roads,&source.coverage,lang).map_err(js_error)?;
+        self.map_state()
+    }
+    /// The open map's view for the page (finishes a pick whose streets
+    /// arrived and rebuilds the street picture after a pan/zoom).
+    pub fn map_state(&mut self) -> Result<String, JsValue> {
+        let lang=self.language();
+        let walking=self.game.view==View::Eye&&!self.game.driving;
+        let (me,heading)=if self.game.driving{([self.game.car.x,self.game.car.y],self.game.car.h)}else{([self.game.walker.x,self.game.walker.y],self.game.walker.h)};
+        let Some(d)=self.directions.as_deref_mut() else {return serde_json::to_string(&serde_json::json!({"open":false})).map_err(js_error);};
+        if d.map.active()&&let Some(source)=self.source.as_ref()&&let Some(city)=source.traffic.as_ref(){d.map.update(&city.roads,&source.coverage,lang).map_err(js_error)?;}
+        let target=d.satnav.target().is_some();
+        serde_json::to_string(&d.map.view(lang,walking,me,heading,target)).map_err(js_error)
+    }
+    /// The accepted street picture as one JS-owned copy (the page asks only
+    /// when `picture.revision` changed).
+    pub fn map_segments(&self) -> Result<js_sys::Float32Array, JsValue> {
+        self.directions.as_deref().ok_or_else(||js_error("unsupported"))?.map.segments().map_err(js_error)
+    }
+
     pub fn orbit(&mut self, yaw: f64, pitch: f64) -> Result<(), JsValue> {
         if !yaw.is_finite() || !pitch.is_finite() {
             return Err(js_error("nonfinite orbit"));
@@ -825,6 +925,9 @@ impl WebGame {
             old.renderer.device.destroy();
             drop(old);
         }
+        // The ribbon/indicator kits died with that renderer; the CPU Satnav,
+        // route values, map and blink phase stay (recovery is not a scene).
+        if let Some(d)=self.directions.as_deref_mut(){d.graphics_lost();}
         self.accumulator = 0.;
         if let Some(source)=self.source.as_mut(){source.reset_render();source.begin_actor_recovery().map_err(js_error)?;}
         let actor_cold=if self.detailed.is_some()||self.source.is_some()&&!self.materials{Some(self.source.as_ref().ok_or_else(||js_error("Source preparation owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
@@ -857,6 +960,10 @@ impl WebGame {
             source.admit_actor_gpu().map_err(js_error)?;
             if let Some(v)=self.van.as_ref(){v.prepare_near(&mut next.renderer,&source.cache).await.map_err(js_error)?;}
             if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph,&source.cache,source.police_air_capacity).await.map_err(js_error)?;}
+            // Same funded kits on the replacement renderer (same presentation
+            // loan; fresh cold band). The next generation is the one published below.
+            let generation=self.graphics_generation+1;
+            if let Some(d)=self.directions.as_deref_mut()&&d.gpu_funded()&&d.prepare_gpu(&source.cache,&mut next.renderer,generation).await.is_err(){d.refuse("prepare");}
         }
         if let Some(source)=self.source.as_mut(){source.actors_ready(&next.renderer).map_err(js_error)?;source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
         if let Some(umbrellas)=self.umbrellas.as_ref(){
@@ -976,6 +1083,7 @@ impl WebGame {
         if let Some(map) = self.minimap.as_mut() {
             map.reset_scene();
         }
+        if let (Some(d),Some(source))=(self.directions.as_deref_mut(),self.source.as_ref()){d.reset_scene(&source.index);}
         Ok(())
     }
     pub fn save_slot(&mut self, slot: &str, at: f64) -> Result<String, JsValue> {
@@ -1174,6 +1282,16 @@ impl WebGame {
             source.as_mut().context("Source spray Cache owner")?.charge_presentation_gpu(usize::try_from(sop_render::spray::BUFFER_BYTES)?,usize::try_from(sop_render::spray::GPU_ALLOWANCE_BYTES-sop_render::spray::BUFFER_BYTES)?,"Source spray retained/current/candidate/Queue")?;
         }
         let(mut spray,mut spray_renderer_cpu)=(None,None);
+        // Source directions exist only with the City's actual roads. Their
+        // ribbon/indicator GPU and headers are prepaid after every existing
+        // family; a refusal leaves the feature explained as unavailable.
+        let mut directions=if let Some(state)=source.as_mut()&&state.traffic.is_some(){
+            let mut d=Box::new(crate::directions::Directions::new(&state.cache)?);
+            let cpu=state.cache.reserve_temporary_cpu(crate::directions::RETAINED_CPU);
+            let charged=cpu.is_some()&&state.charge_presentation_gpu(usize::try_from(crate::directions::GPU_RESIDENT)?,usize::try_from(crate::directions::GPU_QUEUE)?,"Source Satnav ribbon, indicators and one Queue window").is_ok();
+            d.fund(if charged{cpu}else{None});
+            Some(d)
+        }else{None};
         let mut detailed=crate::detailed::State::new(&mvp,&game)?;
         if let Some(state)=detailed.as_mut(){let camera=game.camera(mvp.world.as_ref(),0.);state.update(&mvp,&game,mvp.world.as_ref(),camera,0.,session.progress.clock.night())?;}
         let actor_cold=if detailed.is_some()||source.is_some()&&!materials{Some(source.as_ref().context("Source preparation owner absent")?.actor_preparation_credit()?)}else{None};
@@ -1211,6 +1329,7 @@ impl WebGame {
             state.admit_actor_gpu()?;
             if let Some(v)=van.as_ref(){v.prepare_near(&mut gpu.renderer,&state.cache).await?;}
             if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph,&state.cache,state.police_air_capacity).await?;}
+            if let Some(d)=directions.as_deref_mut()&&d.gpu_funded()&&d.prepare_gpu(&state.cache,&mut gpu.renderer,1).await.is_err(){d.refuse("prepare");}
         }
         // Initial page is small and uses the same bounded upload batches. Yield
         // to the browser between them; no Game is published without real floor.
@@ -1278,8 +1397,21 @@ impl WebGame {
             cockpit: Default::default(),
             minimap,
             minimap_capable,
-            pixel_ratio: 1.,resolution,image_quality,
+            pixel_ratio: 1.,directions,resolution,image_quality,
         })
+    }
+    fn language(&self) -> sop_app::persistence::preferences::Lang {
+        self.settings.as_ref().map_or(sop_app::persistence::preferences::Lang::En, |s| s.language())
+    }
+    /// Why N / the map button cannot open the map now (None: it can).
+    /// `unsupported`: this view has no city streets to route on; `loading`:
+    /// the city's streets/people are still arriving; `busy`: graphics,
+    /// headset or a Source load/arrival hold the game.
+    fn map_unavailable(&self) -> Option<&'static str> {
+        let Some(city)=self.directions.as_ref().and(self.source.as_ref()).and_then(|s|s.traffic.as_ref()) else {return Some("unsupported");};
+        if self.arriving()||!city.ready(){return Some("loading");}
+        if self.graphics_lost()||self.xr_graphics.is_some()||city.held{return Some("busy");}
+        None
     }
     /// A minimap is drawn: the streamed Source world (its streets) and the
     /// renderer's minimap capability. Otherwise the Settings row is a gate.
@@ -1560,6 +1692,16 @@ impl WebGame {
                         // AUDIO ONLY: the City's actual (scene epoch, controller
                         // step_sequence) before this call; read-only.
                         let honk_before=source.traffic.as_ref().map(|c|(c.epoch,c.runtime.traffic.step_sequence()));
+                        // Source Shift assist (assist.ts, prefer = satnav.next)
+                        // filters ordinary input immediately before the SAME mover.
+                        let controls=match (self.directions.as_deref_mut(),source.traffic.as_ref()){
+                            (Some(d),Some(city))=>{
+                                let body=source.physics.as_ref().and_then(|p|p.owner.as_ref()).and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
+                                let crate::directions::Directions{lane,satnav,..}=d;
+                                lane.filter_with_satnav(Some((&city.roads,&*source.coverage)),&self.game,body,controls,Some(&*satnav))
+                            }
+                            _=>controls,
+                        };
                         if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress,&gpu.renderer,&mut self.audio)?{source.holds+=1;self.accumulator=0.;return Ok(());}
                         // AUDIO ONLY (Source Traffic.onHonk -> Sound.toot): this
                         // accepted step's own ordered events and pre-controller
@@ -1634,6 +1776,13 @@ impl WebGame {
                     let affected=city.crowd.horn_scare(pulse.point,pulse.radius,&mut||self.session.random.draw())?;
                     self.horn_gameplay.affected(affected);
                 }
+                // Source satnav.update then blinkers (main.ts order) in this
+                // completed step only: never on a held prefix/tail or paused.
+                if let Some(d)=self.directions.as_deref_mut()&&let Some(source)=self.source.as_ref()&&let Some(city)=source.traffic.as_ref(){
+                    let owner=source.physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|crate::directions::Owner{epoch:o.epoch,city:o.player.city_id().map(|id|id.encoded())});
+                    let ground=crate::source::View::new(Some(source),&self.mvp);
+                    d.step(1./60.,&source.index,&city.roads,&source.coverage,&ground,&self.game,owner);
+                }
                 self.accumulator = (self.accumulator - 1. / 60.).max(0.);
                 self.steps += 1;
             }
@@ -1642,6 +1791,8 @@ impl WebGame {
         let presentation_dt=if self.game.paused{0.}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
             (self.steps-steps_before)as f64/60.
         }else{dt};
+        // The one-submission window recurring ribbon/indicator writes are paid for.
+        let directions_window=self.source.as_ref().is_some_and(|s|s.actor_frame_open());
         let post=self.post_settings();
         let weather_detail=self.settings.as_ref().is_none_or(crate::settings::Settings::weather_detail);
         let input=Self::source_input(&self.session,&self.game);
@@ -1706,8 +1857,10 @@ impl WebGame {
             // Settings > Sound > Traffic around you shows this actual outcome.
             if let Some(s)=self.settings.as_mut(){s.set_traffic(outcome);}
         }
-        let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
-            .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
+        // Same one extraction as before; its authenticated controlled pose and
+        // body identities are kept for the indicators (Source matrixOf).
+        let (frame,bodies) = if let Some(owner)=owner.as_ref(){let b=owner.body_frame(&self.game,&ground,false)?;(b.frame,Some(b))}else{(sop_core::presentation::try_extract(&self.game, &ground)
+            .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?,None)};
         let immersive=self.xr_graphics.is_some();
         let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_deref_mut()).context("graphics recovery in progress")?;
         for actor in frame.actors {
@@ -1771,12 +1924,18 @@ impl WebGame {
         if let Some(map) = self.minimap.as_mut()
             && let crate::source::View::Source(streets) = &ground
         {
-            let show = self.settings.as_ref().is_none_or(|s| s.minimap()) && !immersive && self.minimap_capable;
+            // Source also hides it while the big map is up (!mapOpen()).
+            let show = self.settings.as_ref().is_none_or(|s| s.minimap()) && !immersive && self.minimap_capable && !self.directions.as_deref().is_some_and(|d|d.map.active());
             let g = &self.game;
             let (x, y, h) = if g.driving { (g.car.x, g.car.y, g.car.h) } else { (g.walker.x, g.walker.y, g.walker.h) };
-            map.update(presentation_dt, show, sop_app::minimap::Actor { x, y, h }, self.pixel_ratio, streets.cache, streets.coverage);
+            // Source minimap.update(..., satnav.drawn(), satnav.target): the
+            // goal dot and the same retained route values as the road ribbon.
+            let target=self.directions.as_deref().and_then(|d|d.satnav.target());
+            map.update(presentation_dt, show, sop_app::minimap::Actor { x, y, h }, self.pixel_ratio, target, streets.cache, streets.coverage);
             if self.minimap_capable && !immersive {
-                map.draw(&mut gpu.renderer, gpu.config.width, gpu.config.height);
+                let route=self.directions.as_deref().and_then(|d|map.sampled_actor().and_then(|a|d.minimap_route([a.x,a.y])));
+                let job=self.directions.as_deref().is_some_and(|d|d.job());
+                map.draw(&mut gpu.renderer, gpu.config.width, gpu.config.height, route, job);
             }
         }
         let camera = self.game.camera(
@@ -1866,6 +2025,32 @@ impl WebGame {
         // After the owned body's own cockpit publication (cleared unless that
         // body is the cab): the Original's glass/SELF only with its cab eye.
         gpu.renderer.set_original_hatch_cockpit(self.cockpit.original())?;
+        // Source satnav ribbon then blinkers.update(dt, inCar, signal, carPool):
+        // only after every body picture of this frame has published.
+        if let Some(d)=self.directions.as_deref_mut()&&let crate::source::View::Source(streets)=&ground{
+            use sop_core::traffic::CityVehicle;
+            let nav_owner=owner.as_deref().map(|o|crate::directions::Owner{epoch:o.epoch,city:o.player.city_id().map(|id|id.encoded())});
+            // Source CarPool.matrixOf: the extraction's controlled transform,
+            // only where the bank drawing that body holds exactly that matrix.
+            let r=&gpu.renderer;let c=&self.game.car;
+            let pose=bodies.and_then(|b|b.controlled.map(|pose|(b,pose))).filter(|_|self.game.driving).and_then(|(b,pose)|{
+                let m32=pose.render_matrix();let m64=pose.render_matrix_f64().to_cols_array_2d();
+                let drawn=match owner.as_deref().and_then(|o|o.player.city_id()){
+                    None=>b.frame.actors[1].visible&&(if r.hatch_active(){r.hatch_pose_ready()&&self.detailed.as_ref().and_then(crate::detailed::State::hatch_pose_model)==Some(m32)}else{self.detailed.is_none()}),
+                    Some(id) if c.two_wheel().is_some()=>b.cycle.is_some_and(|m|m.id==id)&&city.as_deref().and_then(|c|c.view.as_ref()).and_then(|v|v.player_picture(r,id))==Some(m32),
+                    Some(id) if CityVehicle::supported_ambulance_body(c)=>r.ambulance_body_drawn(id,m32).unwrap_or(false),
+                    Some(id) if CityVehicle::supported_fire_body(c)=>r.fire_engine_body_drawn(id,m32).unwrap_or(false),
+                    Some(id) if CityVehicle::supported_bus_body(c)=>r.bus_body_model(id.encoded())==Some(m64),
+                    Some(id) if CityVehicle::supported_police_body(c)=>r.police_body_drawn(id,m32).unwrap_or(false),
+                    Some(id) if CityVehicle::supported_heavy_road_body(c)=>r.heavy_road_body_model(id.encoded())==Some(m64),
+                    Some(id) if r.source_hatch_id()==Some(id)=>b.city_four_wheel.is_some_and(|f|f.id==id),
+                    Some(id)=>b.city_four_wheel.is_some_and(|f|f.id==id)&&r.near_city_body_drawn(id,m32).unwrap_or(false),
+                };
+                drawn.then_some(pose)
+            });
+            let terrain=crate::directions::terrain_stamp(streets.cache);
+            d.present(&mut gpu.renderer,streets.cache,&ground,nav_owner.map_or(0,|o|o.epoch),terrain,self.graphics_generation,directions_window&&!immersive,&self.game,nav_owner,pose);
+        }
 
         if let Some(sky)=&post_sky{
             let context=crate::post::Context{epoch:owner.as_deref().map_or(0,|o|o.epoch),night:sky.lighting.dark,wet:input.weather.wet};
@@ -1941,11 +2126,12 @@ impl WebGame {
         let mut status=serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"texture_resolution":self.texture_resolution_status(),"resolution":self.resolution_status(),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
+            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"texture_resolution":self.texture_resolution_status(),"resolution":self.resolution_status(),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.detailed.as_ref().zip(self.gpu.as_ref()).is_some_and(|(d,g)|d.ready(&g.renderer)),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
         status["mist"]=self.mist.as_ref().map(|m|m.status(&self.mvp.world.index,self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch),self.material_draws.as_ref().map_or(0,|d|d.mist_sheets))).into();
         status["mist_mode"]=self.mist_mode.to_string().into();
         status["radio"]=self.radio.status();
+        status["directions"]=self.directions.as_ref().map(|d|{let mut v=d.status(self.gpu.as_ref().map(|g|&g.renderer));v["map_unavailable"]=self.map_unavailable().into();v["ribbon_ready"]=d.ribbon_ready(self.graphics_generation).into();v}).into();
         status["mist_volume"]=self.volume.as_ref().zip(self.source.as_ref()).zip(self.gpu.as_ref()).map(|((v,s),gpu)|v.status(crate::mist_volume::Sources{cache:&s.cache,index:&s.index,coverage:&s.coverage,inputs:&s.sources,traffic:s.grounds.as_ref(),weather:s.weather_grounds.as_ref()},&gpu.renderer)).into();
         status["spray"]=serde_json::json!({"requested":self.spray.is_some(),"picture":self.spray.as_ref().map(crate::spray::State::status),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.spray_status())});
         status["umbrellas"]=serde_json::json!({"requested":self.umbrellas.is_some(),"pending":self.umbrellas.is_some()&&self.game.view!=View::Overhead&&self.session.progress.weather.conditions().rain>0.2&&self.source.as_ref().is_none_or(|s|!s.weather.coverage_ready||s.weather.pending||s.weather.cover[3]<=0.),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.umbrella_status()),"picture":self.umbrellas.as_ref().zip(self.source.as_ref()).and_then(|(u,s)|s.traffic.as_ref().and_then(|c|u32::try_from(c.epoch).ok().map(|epoch|u.status(epoch,&s.index,self.last_camera.map(|c|c.eye)))))});
@@ -1997,6 +2183,7 @@ impl WebGame {
             ("foreground_car_areas",self.car_areas.as_ref().map_or(0,crate::car_environment::Owner::bytes)),
             ("minimap_header", header),
             ("minimap_picture", picture),
+            ("directions", self.directions.as_ref().map_or(0, |d| d.cpu_bytes())),
         ]))
     }
 }

@@ -55,6 +55,7 @@ impl NativeMotion {
         let id = vehicle.id();
         self.indices.insert(id,self.loose.len());
         self.loose.push(LooseVehicle {
+            standing: Default::default(),
             vehicle,
             settled: false,
             held: false,

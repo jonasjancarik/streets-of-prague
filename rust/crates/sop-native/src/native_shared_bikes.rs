@@ -184,6 +184,7 @@ pub struct NativeSharedBikes {
     pending: Option<Pending>,
     events: Vec<Event>,
     last_life: Option<u64>,
+    loose_prelude: Option<u64>,
     hold: Option<&'static str>,
     fault: Option<Error>,
     work: usize,
@@ -295,6 +296,7 @@ impl NativeSharedBikes {
             pending: None,
             events: reserve(MAX_EVENTS)?,
             last_life: None,
+            loose_prelude: None,
             hold: None,
             fault: None,
             work: 0,
@@ -549,6 +551,26 @@ impl NativeSharedBikes {
     /// refill. No caller-supplied clock/timer or second population scheduler.
     #[allow(clippy::too_many_arguments)]
     pub fn rental_active(&self,key:CityActorId)->bool{self.book.rental(key).is_some()}
+    /// Existing Source life only; removal/Scene retirement belongs to the SAME
+    /// loose-owner transaction. No fee/RNG/station work runs before scatter.
+    pub fn begin_loose_life(&mut self,life:&CityLife,index:&Arc<MapIndex>)->Result<(),Error>{
+        self.ready()?;
+        if !self.catalogue.owns_map(index)||self.last_life.is_some_and(|s|life.sequence()<=s)||!clock(life.clock()){return Err(Error::Sequence);}
+        if self.loose_prelude==Some(life.sequence()){return Ok(());}
+        if self.loose_prelude.is_some(){return Err(Error::Sequence);}
+        self.gone.clear();self.loose_prelude=Some(life.sequence());Ok(())
+    }
+    pub fn loose_far_ready(&self,life:&CityLife,vehicle:&CityVehicle)->Result<(),Error>{
+        if self.loose_prelude!=Some(life.sequence())||!vehicle.has_city_owner(&self.ids)||!vehicle.is_source_shared_bike()
+            ||vehicle.car.share.as_ref().is_none_or(|s|s.system>=self.catalogue.systems().len())
+            ||self.gone.len()>=self.gone.capacity()||self.gone.iter().any(|(id,_,_)|*id==vehicle.id()) {return Err(Error::Identity);}
+        Ok(())
+    }
+    pub fn loose_far_removed(&mut self,life:&CityLife,vehicle:&CityVehicle)->Result<(),Error>{
+        self.loose_far_ready(life,vehicle)?;
+        let share=vehicle.car.share.as_ref().ok_or(Error::Identity)?;
+        self.gone.push((vehicle.id(),share.system,[vehicle.car.x,vehicle.car.y]));Ok(())
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn on_city_life(
         &mut self,
@@ -587,8 +609,12 @@ impl NativeSharedBikes {
         self.begin()?;
         self.last_life = Some(life.sequence());
         self.work = 0;
+        let preluded=self.loose_prelude==Some(life.sequence());
+        if self.loose_prelude.is_some()&&!preluded{return Err(Error::Sequence);}
+        if preluded{for i in 0..self.gone.len(){self.event(Event::Retired{key:self.gone[i].0})?;}}
         let result = self.life_impl(
             life.clock(),
+            preluded,
             navigation,
             coverage,
             ground,
@@ -599,12 +625,14 @@ impl NativeSharedBikes {
             protected_ids,
             ready,
         );
+        self.loose_prelude=None;
         self.finish(result)
     }
     #[allow(clippy::too_many_arguments)]
     fn life_impl(
         &mut self,
         now: f64,
+        preluded: bool,
         navigation: &Navigation,
         coverage: &Coverage,
         ground: &impl Ground,
@@ -623,9 +651,10 @@ impl NativeSharedBikes {
         };
         // Source removes far loose members before charge. Retain genuine
         // removal values until update/fee; no failed lookup becomes a witness.
-        self.gone.clear();
+        if !preluded { self.gone.clear(); }
         self.fees.clear();
         self.ends.clear();
+        if !preluded {
         for i in (0..motion.loose().len()).rev() {
             let v = motion.loose()[i].vehicle();
             if v.is_source_shared_bike() && (v.car.x - me[0]).hypot(v.car.y - me[1]) > 600. {
@@ -638,6 +667,7 @@ impl NativeSharedBikes {
                 }
                 drop(v);
             }
+        }
         }
         self.charge_inner(now, wallet)?;
         // Actual removed rented bodies are ended during Source update, before

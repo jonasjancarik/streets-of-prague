@@ -321,7 +321,10 @@ export async function observeDrivingPost(page,out,record){
  assert(st.post.motion_blur_supported&&st.post.motion_depth==='ready','actual Source depth/motion owner absent');
  if(st.post.motion_asked_off)return {supported:true,fixed_off:true,required:'ordinary non-overridden blur demonstration'};
  assert(st.game.driving,'post demo needs the genuinely entered Source road body');
- for(let n=0;Math.hypot(st.game.car.vx,st.game.car.vy)<8&&n<6;n++)st=await page.evaluate(()=>__rust.step(30,{throttle:.4}));
+ // Reach the effect through the actual accelerator. Partial pedal on the
+ // starter car did not reach this threshold within the old three-second bound.
+ // Retain each real step result so a road/support failure stays diagnosable.
+ for(let n=0;Math.hypot(st.game.car.vx,st.game.car.vy)<8&&n<6;n++)st=record('post-drive-'+n,await page.evaluate(()=>__rust.step(30,{throttle:1})));
  assert(Math.hypot(st.game.car.vx,st.game.car.vy)>=8,'ordinary road did not reach Source blur speed');
  const stored=await page.evaluate(()=>localStorage.getItem('motionBlur'));
  await page.evaluate(async ()=>{__rust.pause(true);__rust.view('eye');await __rust.step(1);__rust.settings.open();});

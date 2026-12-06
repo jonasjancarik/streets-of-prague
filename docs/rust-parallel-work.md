@@ -1,6 +1,33 @@
 # Rust parallel implementation
 
 
+
+## Current critical path and owners, R122 on 6 December
+
+1. Integration: R121 all strict/builds and13 actual affected cases pass. The live
+   Nativea678 route now passes parking initialization but holds after one step on
+   empty physical-post receipts awaiting optional uploads. Integrate the narrow
+   empty-set fix with returned Core live-index29af and complete compatible leaves;
+   batch affected checks and ordinary routes. Frozen binaries/failed receipts stay.
+2. Gameplay: bus_recovery owns complete loose-car/service reference lifetime and
+   save/retirement behavior in rust-loose-car-maintenance; bounded own coherent
+   declarations run without Cargo/GPU, after five SOP declarations pass.
+3. Presentation: lighting_recovery owns full-family native AA in rust-native-aa,
+   including genuine pipeline/target/Queue transactions, menu/recovery and actual
+   shared inputs. Castle, packaging and cold camera-origin returns are integrated.
+4. Platform: sedan_recovery returned live pedestrian index29af and now owns current
+   pinned-notice closure in rust-windows-pinned-notices. All22 real notice gaps
+   remain explicit;20 have existing authenticated upstream records, two Zune
+   versions need their exact primary evidence. Full-city dry plan follows.
+5. Actual Claude Opus high worker owns browser real Satnav/map/destination picking,
+   route presentation and indicators as one end-to-end feature. Its preflight
+   found the real missing navigation dependency; it is now explicitly assigned.
+
+Cleanup is newly authorized by the user.25 clean integrated checkouts without
+local/ignored data were removed; branches remain. Active worktrees, bank/cache
+paths, evidence and local work are preserved. No force-removal or branch deletion.
+Codex concurrency remains four including integration; Claude runs separately.
+
 ## Current critical path and owners, R121 on 6 December
 
 1. Integration owns the combined parking/Camera-origin/Castle/indicator/browser

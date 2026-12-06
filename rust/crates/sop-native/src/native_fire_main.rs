@@ -97,6 +97,7 @@ const _: () = assert!(
         <= native_motion::SERVICE_WRAPPER_BYTES
 );
 impl State {
+    pub(crate) fn source_epoch(&self)->Option<u32>{self.epoch}
     pub fn pending(&self) -> bool {
         self.credit.is_some()||self.cannon_credit.is_some()||self.birth.pending()
     }

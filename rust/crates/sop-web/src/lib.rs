@@ -44,7 +44,34 @@ mod police;
 // Existing host-neutral owners, not additional service instances. Their
 // constructors remain gated by the real paid model/Scene/city adapters.
 #[cfg(target_arch="wasm32")]
-mod navigation{pub(crate) use crate::traffic::roads::Roads as Navigation;}
+mod navigation{pub(crate) use crate::traffic::roads::{KnownRoads,Roads as Navigation};}
+// Source directions: the shared Native Satnav, route query, walking query,
+// lane assist, route values and map street picture over the same City roads.
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_mission_route.rs"]
+#[allow(dead_code,reason="Shared directions query keeps its Native serialization carriers")]
+mod native_mission_route;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_mission_walk.rs"]
+#[allow(dead_code,reason="Shared walking query keeps its Native boat-approach adapter")]
+mod native_mission_walk;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_satnav.rs"]
+#[allow(dead_code,reason="Shared Satnav owner keeps Native diagnostic accessors")]
+mod native_satnav;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_navigation_line.rs"]
+mod native_navigation_line;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_minimap.rs"]
+#[allow(dead_code,reason="Shared street picture keeps its Native minimap frame accessors")]
+mod native_minimap;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_lane_assist.rs"]
+#[allow(dead_code,reason="Shared Shift assist keeps its target-free Native wrapper")]
+mod native_lane_assist;
+#[cfg(target_arch="wasm32")]
+mod directions;
 #[cfg(target_arch="wasm32")]
 mod assets{pub(crate) use crate::browser::FetchAssets as Assets;}
 #[cfg(target_arch="wasm32")]

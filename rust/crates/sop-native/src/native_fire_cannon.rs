@@ -123,7 +123,9 @@ pub(crate) fn update<H: HostBodies, E: native_police::Environment, F: native_fir
     // Source uses all actual cars here, unlike spatial flame/blast queries.
     let mut i = 0;
     while let Some(b) = sources.body_at(i) {
+        let live=sources.source_live_at(i);
         i += 1;
+        if !live {continue;}
         let other = b.key;
         if other != key
             && fires.on_fire(other, b.state.burnt)

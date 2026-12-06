@@ -170,13 +170,16 @@ impl Minimap {
                 sum.wrapping_add(id.wrapping_mul(0xbf58476d1ce4e5b9) | 1)
             })
     }
-    /// Source minimap.update(dt, minimapOn() && ...) once a frame.
+    /// Source minimap.update(dt, minimapOn() && ..., me, drawn, target) once
+    /// a frame. `target` is the Satnav's actual destination (goal dot).
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         dt: f64,
         show: bool,
         actor: Actor,
         dpr: f32,
+        target: Option<[f64; 2]>,
         cache: &Cache<PreparedTile>,
         coverage: &Coverage,
     ) {
@@ -192,7 +195,7 @@ impl Minimap {
         };
         let result = self
             .state
-            .update(dt, show, actor, count, dpr, None, admit, |centre, radius, b| {
+            .update(dt, show, actor, count, dpr, target, admit, |centre, radius, b| {
                 coverage.around(centre, radius, nearby)?;
                 let mut known = KnownRoads::default();
                 for &(_, tile) in nearby.entries() {
@@ -223,7 +226,18 @@ impl Minimap {
     /// No placement (hidden, nothing learnt yet) hides the panel. The Queue
     /// staging of one call is at most `sop_render::minimap::QUEUE_BYTES`,
     /// prepaid with the renderer's minimap in the presentation GPU charge.
-    pub fn draw(&mut self, renderer: &mut sop_render::Renderer, width: u32, height: u32) {
+    /// The actor position of the last look (the route line's reference point).
+    pub fn sampled_actor(&self) -> Option<Actor> {
+        self.state.sampled_actor()
+    }
+    pub fn draw(
+        &mut self,
+        renderer: &mut sop_render::Renderer,
+        width: u32,
+        height: u32,
+        route: Option<sop_render::minimap::Route<'_>>,
+        job: bool,
+    ) {
         let layer = self.state.layer().map(|(revision, segments, ends)| Layer {
             revision,
             segments,
@@ -237,7 +251,7 @@ impl Minimap {
             heading: p.heading,
             goal: p.goal,
         });
-        match renderer.update_minimap(layer, frame) {
+        match renderer.update_minimap_navigation(layer, frame, route, job) {
             Ok(()) => self.draw_error.clear(),
             Err(error) => self.draw_error.record(&error),
         }

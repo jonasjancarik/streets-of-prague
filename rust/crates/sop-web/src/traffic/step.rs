@@ -456,6 +456,9 @@ impl City {
                 profile: shared::Profile::NativeKnownActors,
             };
             let mut people_error = None;
+            let mut life_error = None;
+            let mut original_retirement = None;
+            let physical=physics.scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Source life physical scope: {e:?}"))?;
             let rest = self.bridge.finish_population_polling(
                 &mut self.runtime.traffic,
                 &mut owner.motion,
@@ -466,17 +469,37 @@ impl City {
                 &mut || random.draw(),
                 admission,
                 &mut ready,
-                |_,draw,_|people::scatter(&mut self.crowd,&self.roads,&self.coverage,field,self.at,world,scope.camera,scope.radius,scope.wardrobe,true,draw,&mut|p|assets.person(mvp,p)).map_err(|error|{people_error=Some(error);sop_core::network::NetworkError::Invalid("actual Source pedestrian life")}),
+                |life,draw,motion,actual|{
+                    match physics.scene.checked_mut().and_then(|scene|life::run(life,actual,motion,&owner.player,game,scene,self.epoch,scope.camera,scope.radius)){
+                        Ok(Some(proof))=>{original_retirement=Some(proof);return Ok(false);},
+                        Ok(None)=>{},
+                        Err(error)=>{life_error=Some(error);return Err(sop_core::network::NetworkError::Invalid("actual Source loose-car maintenance"));}
+                    }
+                    people::scatter(&mut self.crowd,&self.roads,&self.coverage,field,self.at,world,scope.camera,scope.radius,scope.wardrobe,true,draw,&mut|p|assets.person(mvp,p)).map_err(|error|{people_error=Some(error);sop_core::network::NetworkError::Invalid("actual Source pedestrian life")})
+                },
                 None,
                 &mut |v| {
                     drop(v);
                     Ok(())
                 },
                 |_,_,_,_,_|Ok(true),
-            ).map_err(|error|people_error.map_or_else(||anyhow::Error::from(error),|error|error.context("actual Source pedestrian life")))?;
+            ).map_err(|error|life_error.or(people_error).map_or_else(||anyhow::Error::from(error),|error|error.context("actual Source city life")))?;
+            let original_boundary=original_retirement.is_some();
+            if let Some(proof)=original_retirement.as_ref(){
+                match owner.player.source_original_retirement_current(self.epoch,game,proof){
+                    Ok(())=>{
+                        ensure!(physics.scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Source Original physical scope: {e:?}"))?==physical,"stale Source Original physical step");
+                        physics.scene.checked_mut()?.retire_r2_car(self.epoch,None).map_err(|e|anyhow::anyhow!("Source Original body retirement: {e:?}"))?;
+                        let proof=owner.player.retire_source_original(self.epoch,game,&mut original_retirement).map_err(|e|anyhow::anyhow!("Source Original splice: {e:?}"))?;
+                        self.runtime.traffic.mark_source_original_retired(self.epoch,&proof)?;
+                    }
+                    Err(crate::native_player_vehicle::Error::InvalidGame)=>{},
+                    Err(e)=>anyhow::bail!("Source Original current owner: {e:?}"),
+                }
+            }
             if let Some(population) = rest {
                 pending.population = Some(population);
-                self.wait = Some("actual_source_population");
+                self.wait = Some(if original_boundary{"actual_source_loose_original_retirement"}else{"actual_source_population"});
                 return Ok(false);
             }
         }

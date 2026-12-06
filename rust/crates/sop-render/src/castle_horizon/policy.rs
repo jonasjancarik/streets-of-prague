@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn flood_factor_keeps_existing_source_native_lamp_bits() -> anyhow::Result<()> {
         for seconds in [
-            0., 1., 60., 300., 599., 600., 43199., 43200., 79200., 86399., 86400.,
+            0f64, 1., 60., 300., 599., 600., 43199., 43200., 79200., 86399., 86400.,
         ] {
             let clock: f64 = seconds % 86400.;
             let old = if clock >= 43200. {

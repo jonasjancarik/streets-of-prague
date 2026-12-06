@@ -164,7 +164,10 @@ impl State {
                 }
                 continue;
             };
-            if !renderer.wire_tile_current(ticket) {
+            // An authenticated empty standing set contributes no physical post
+            // and has no static/actor picture ownership to transfer. Its CPU
+            // support tile can remain collision-only while optional art waits.
+            if !receipt.geometry.standing.is_empty() && !renderer.wire_tile_current(ticket) {
                 if physics.wire_pole_source_interest(tile.world.bounds) {
                     *self
                         .source_wait
