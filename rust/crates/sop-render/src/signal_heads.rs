@@ -1,7 +1,7 @@
 //! Retained genuine standing Source signal heads. Placement, phase/time production,
 //! collisions and post lifecycle are caller-owned; no I/O or gameplay state here.
 #[cfg(not(target_arch = "wasm32"))]
-crate::antialiasing::visit::fields!(ReadySignalHeads; pipelines; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(ReadySignalHeads; pipelines,cues; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,
     source_scene::{SCENE_FORMAT, SourceProfile},
@@ -19,6 +19,9 @@ pub use frame::{Frame, Instance, Status};
 pub use shader::shader;
 pub const MAX_HEADS: usize = 800;
 pub const OWNED_GPU_BYTES: u64 = 403328;
+/// Extra raw handles plus three simultaneously assembled source copies. AA
+/// wrapper/Arc recipes are separately prepaid by the existing static-slot census.
+pub const CUE_CPU_BYTES:usize=2*size_of::<wgpu::RenderPipeline>()+3*include_str!("signal_heads/cues.wgsl").len();
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Materials {
@@ -137,6 +140,7 @@ pub struct ReadySignalHeads {
     _textures: mips::Textures,
     _sampler: wgpu::Sampler,
     pipelines: [[crate::antialiasing::Pipeline; 5]; 2],
+    cues: [crate::antialiasing::Pipeline; 2],
     ranges: [std::ops::Range<u32>; 9],
     staging: frame::Staging,
     plan: PreparationPlan,
@@ -223,6 +227,15 @@ impl ReadySignalHeads {
             }
         }
         Ok(self.status())
+    }
+    /// Source overview-only transparent renderOrder5, after opaque/ordinary glazing.
+    /// No extra poses, geometry, textures or uploads: the accepted packet is read directly.
+    pub(crate) fn draw_cues<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,stats:&mut DrawCounts){self.draw_cues_from(p,stats,&self.pose_bind,None);}
+    pub(crate) fn draw_cues_from<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,stats:&mut DrawCounts,bind:&wgpu::BindGroup,probe:Option<[&'a wgpu::RenderPipeline;2]>){
+        let counts=self.status().cue_counts();
+        if counts==[0,0]{return;}
+        p.set_bind_group(1,bind,&[]);p.set_bind_group(2,&self.material_bind,&[]);
+        for (role,count) in counts.into_iter().enumerate(){if count==0{continue;}let pipeline:&wgpu::RenderPipeline=probe.map_or(&self.cues[role],|p|p[role]);p.set_pipeline(pipeline);p.draw(0..6,0..count as u32);stats.draws+=1;stats.triangles+=2*count as u64;}
     }
     /// Parent has bound the matching camera and shared group3 in the opaque HDR pass.
     pub fn draw<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawCounts) {
@@ -411,6 +424,7 @@ impl Renderer {
             "source signal raw optics need filtered render/copy RGBA8Unorm"
         );
         let color = self.adapter.get_texture_format_features(SCENE_FORMAT);
+        ensure!(color.flags.contains(wgpu::TextureFormatFeatureFlags::BLENDABLE),"Source signal cues need actual HDR additive blending");
         let depth = self
             .adapter
             .get_texture_format_features(wgpu::TextureFormat::Depth32Float);
@@ -558,6 +572,7 @@ impl Renderer {
                 pipeline(self, &module, &layout, lod == 1, role, scene.sample_count())
             })
         });
+        let cues=std::array::from_fn(|role|cue_pipeline(self,&module,&layout,role,scene.sample_count()));
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let submission = self.queue.submit([encoder.finish()]);
@@ -594,6 +609,7 @@ impl Renderer {
             _textures: textures,
             _sampler: sampler,
             pipelines,
+            cues,
             ranges: std::array::from_fn(|i| {
                 s.mesh(sop_world::models::signal_heads::PARTS[i]).indices()
             }),
@@ -606,4 +622,21 @@ impl Renderer {
 }
 
 #[cfg(not(target_arch="wasm32"))]
-impl ReadySignalHeads{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;10]{std::array::from_fn(|i|&self.pipelines[i/5][i%5])}}
+impl ReadySignalHeads{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;12]{std::array::from_fn(|i|if i<10{&self.pipelines[i/5][i%5]}else{&self.cues[i-10]})}}
+
+impl Status {
+    /// Genuine primary Source visibility, also retained in wet/probe captures.
+    pub(crate) fn cue_counts(&self)->[usize;2]{if self.street{[0,0]}else{[self.walks,self.cars]}}
+}
+const CUE_BLEND:wgpu::BlendState=wgpu::BlendState{color:wgpu::BlendComponent{src_factor:wgpu::BlendFactor::SrcAlpha,dst_factor:wgpu::BlendFactor::One,operation:wgpu::BlendOperation::Add},alpha:wgpu::BlendComponent{src_factor:wgpu::BlendFactor::Zero,dst_factor:wgpu::BlendFactor::One,operation:wgpu::BlendOperation::Add}};
+fn cue_pipeline(r:&Renderer,module:&wgpu::ShaderModule,layout:&wgpu::PipelineLayout,role:usize,samples:u32)->crate::antialiasing::Pipeline{
+    // mirror.ts mirroredGlow adds RGB while leaving destination coverage alpha intact.
+    let blend=CUE_BLEND;
+    crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor{
+        label:Some("Source overview signal glow/flare"),layout:Some(layout),
+        vertex:wgpu::VertexState{module,entry_point:Some(["vs_signal_glow","vs_signal_flare"][role]),compilation_options:Default::default(),buffers:&[]},
+        fragment:Some(wgpu::FragmentState{module,entry_point:Some(["fs_signal_glow","fs_signal_flare"][role]),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:SCENE_FORMAT,blend:Some(blend),write_mask:wgpu::ColorWrites::ALL})]}),
+        primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(false),depth_compare:Some(wgpu::CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default()}),
+        multisample:wgpu::MultisampleState{count:samples,..Default::default()},multiview_mask:None,cache:None,
+    })
+}

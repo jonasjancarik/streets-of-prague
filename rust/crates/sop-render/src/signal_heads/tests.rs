@@ -63,6 +63,7 @@ fn bounded_publication_reorders_source_cohorts_and_preserves_previous_on_rejecti
     b.prepare(&f, [input(9, true), input(3, false)]).unwrap();
     assert_eq!((b.status.heads, b.status.cars, b.status.walks), (2, 1, 1));
     assert_eq!(&b.status.keys[..2], &[3, 9]);
+    assert_eq!(b.status.cue_counts(),[0,0],"street keeps genuine detailed solid lenses only");
     let published = bytemuck::cast_slice::<_, u8>(&b.poses).to_vec();
     let uniform = bytemuck::bytes_of(&b.uniform).to_vec();
     for invalid in [
@@ -110,6 +111,13 @@ fn full_staging_has_no_hot_allocation_and_exact_source_camera() {
     assert_eq!(b.poses.len() * 96, 76800);
     assert_eq!(b.status.cars, 400);
     assert_eq!(b.status.walks, 400);
+    assert_eq!(b.status.cue_counts(),[400,400]);
+    assert_eq!(CUE_BLEND.alpha.src_factor,wgpu::BlendFactor::Zero);
+    assert_eq!(CUE_BLEND.alpha.dst_factor,wgpu::BlendFactor::One);
+    assert_eq!(CUE_BLEND.color.src_factor,wgpu::BlendFactor::SrcAlpha);
+    assert_eq!(CUE_BLEND.color.dst_factor,wgpu::BlendFactor::One);
+    #[cfg(not(target_arch="wasm32"))]
+    assert_eq!(<ReadySignalHeads as crate::antialiasing::visit::Visit>::STATIC_SLOTS,12);
     assert!(b.cpu_bytes() < 200000);
 }
 #[test]
@@ -139,7 +147,11 @@ fn source_family_shaders_layouts_and_literal_mips_validate_without_device() {
             };
             assert_eq!(span, expected);
         }
-        assert_eq!(module.entry_points.len(), 10);
+        assert_eq!(module.entry_points.len(), 14);
+        for entry in ["vs_signal_glow","vs_signal_flare","fs_signal_glow","fs_signal_flare"]{assert!(module.entry_points.iter().any(|e|e.name==entry));}
+        assert!(!code.contains("SIGNAL_LAMP_ON"));
+        assert!(code.contains(if profile==SourceProfile::BaseLightingAtmosphereNoPost{"f*f*(.9+.5*lamp_frame.control.y)"}else{"f*f*(.9+.5*light.control.z)"}));
+        assert!(code.contains("up-along*(up-.05),.5+along*2.2"));
         assert!(code.contains("2.85-.3*f32(lamp)"));
         assert!(code.contains("2.44-.28*f32(lamp)"));
         assert!(code.contains("vec2((uv.x+f32(lamp))*.5,uv.y)"));

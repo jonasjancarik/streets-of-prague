@@ -2342,6 +2342,8 @@ impl Renderer {
             // ground, before the lamps' panes and glows.
             if streak_count>0&&let Some(streaks)=&self.source_streaks{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);streaks.draw(&mut pass,streak_count,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
             if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().draw(&mut pass,&mut stats,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            // signals.ts overview cues: transparent renderOrder5, after opaque/glazing.
+            if let Some(heads)=&self.signal_heads{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);let mut c=crate::signal_heads::DrawCounts::default();heads.draw_cues(&mut pass,&mut c);stats.signal_head_draws+=c.draws;stats.triangles+=c.triangles;pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if packet.metro_ride && let Some(ride)=&self.metro_ride {
                 ride.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
             }
@@ -2569,6 +2571,12 @@ impl SecondaryTarget<'_>{
   if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.signals{h.draw_from_with(p,d,b,Some(std::array::from_fn(|i|std::array::from_fn(|j|&rows[i*5+j].one))));}return;}
   h.draw_from(p,d,b);
  }
+ fn draw_signal_cues<'a>(&'a self,h:&'a crate::signal_heads::ReadySignalHeads,p:&mut wgpu::RenderPass<'a>,d:&mut crate::signal_heads::DrawCounts,b:&wgpu::BindGroup){
+  #[cfg(not(target_arch="wasm32"))]
+  if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.signals{h.draw_cues_from(p,d,b,Some([&rows[10].one,&rows[11].one]));}return;}
+  h.draw_cues_from(p,d,b,None);
+ }
+
  fn draw_trams<'a>(&'a self,t:&'a crate::tram_service::ReadyTrams,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats){
   #[cfg(not(target_arch="wasm32"))]
   if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.trams{t.draw_with(p,self.shared,d,Some(rows.each_ref().map(|r|&r.one)));}return;}
@@ -2715,6 +2723,9 @@ impl Renderer {
   if !secondary.is_probe()&&let Some(drivers)=&self.near_city_drivers{drivers.draw(&mut pass,&mut d,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Trees (vegetation.ts).
   if let Some(trees)=&self.standing_trees{secondary.draw_trees(trees,&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  // Accepted Source overview signal cues also join MIRROR_LAYER. Preserve
+  // the primary view's visibility and the probe's private lamp-off uniform.
+  if let (Some(heads),Some(b))=(&self.signal_heads,signal_bind){let mut c=crate::signal_heads::DrawCounts::default();secondary.draw_signal_cues(heads,&mut pass,&mut c,b);d.triangles+=c.triangles;pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Glazing, then the lamps' panes and upward glows (mirroredGlow), last as in the scene.
   if !secondary.is_probe(){
   if let Some(cars)=&self.near_city_cars{cars.draw(&mut pass,&mut d,true,true);pass.set_bind_group(2,&source.empty,&[]);}

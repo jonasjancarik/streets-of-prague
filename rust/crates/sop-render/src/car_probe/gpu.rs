@@ -30,7 +30,7 @@ const SAMPLING_CPU: usize =
     size_of::<Sampling>() + ARC_HEADER + size_of::<Mutex<Credit>>() + ARC_HEADER;
 const CAPTURE_CPU: usize =
     size_of::<Ready>() + size_of::<Mutex<Credit>>() + 2 * ARC_HEADER + 2 * size_of::<Advance>();
-const COLD_SCRATCH: usize = crate::antialiasing::probe_scratch_bytes()
+const COLD_SCRATCH: usize = recipes::CUE_SCRATCH_BYTES + crate::antialiasing::probe_scratch_bytes()
     + size_of::<crate::car_environment::CarEnvironment>()
     + size_of::<[wgpu::BindGroupEntry<'static>; 19]>()
     + size_of::<[wgpu::BindGroup; 5]>()

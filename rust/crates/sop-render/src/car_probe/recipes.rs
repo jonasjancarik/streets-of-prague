@@ -34,6 +34,8 @@ fn check<const N: usize>(
         _ => anyhow::bail!("Source probe MIRROR family owner changed"),
     }
 }
+// Extra two temporary Option<Colour> rows during exact single-sample preparation.
+pub(crate) const CUE_SCRATCH_BYTES:usize=2*std::mem::size_of::<Option<Colour>>();
 pub(crate) struct Pipelines {
     pub world: Colour,
     pub stone: Option<[Colour; 1]>,
@@ -47,7 +49,7 @@ pub(crate) struct Pipelines {
     pub trees: Option<[Colour; 1]>,
     pub lamps: Option<[Colour; 3]>,
     pub trams: Option<[Colour; 3]>,
-    pub signals: Option<[Colour; 10]>,
+    pub signals: Option<[Colour; 12]>,
 }
 impl Pipelines {
     pub fn prepare(r: &Renderer) -> Result<Self> {
