@@ -298,6 +298,32 @@ impl<T> Cache<T> {
         e.gpu_bytes += bytes;
         true
     }
+    /// Charge an additional candidate beside its accepted page by transferring
+    /// UNUSED same-Cache mandatory quota. Failure changes neither owner.
+    pub fn add_fine_gpu_from_claim(&mut self,ticket:Ticket,bytes:usize,claim:&mut TemporaryGpu)->bool {
+        if !self.owns_temporary_gpu(claim){return false;}
+        let used=self.entries.values().map(|e|e.gpu_bytes).sum::<usize>();
+        let limit=self.gpu_limit();
+        let Some(e)=self.entries.get_mut(&ticket.tile)else{return false;};
+        if e.ticket!=ticket||e.payload.is_none()||!matches!(e.readiness,Readiness::Coarse|Readiness::Fine){return false;}
+        let moved=bytes.min(claim.bytes);
+        if bytes-moved>limit.saturating_sub(used){return false;}
+        let Some(total)=e.gpu_bytes.checked_add(bytes)else{return false;};
+        e.gpu_bytes=total;claim.bytes-=moved;
+        let previous=self.temporary_gpu.fetch_sub(moved,Ordering::AcqRel);debug_assert!(previous>=moved);
+        true
+    }
+    /// Keep a retired additional bank charged until its actual Queue completes.
+    /// Same full-ticket/Renderer proof as release_fine_gpu_bytes is required.
+    pub fn retire_fine_gpu_bytes(&mut self,ticket:Ticket,bytes:usize)->Result<TemporaryGpu>{
+        let e=self.entries.get_mut(&ticket.tile).filter(|e|e.ticket==ticket&&e.payload.is_some()
+            &&matches!(e.readiness,Readiness::Coarse|Readiness::Fine)&&bytes<=e.gpu_bytes)
+            .ok_or_else(||anyhow::anyhow!("GPU candidate retirement lost charged ticket"))?;
+        self.temporary_gpu.try_update(Ordering::AcqRel,Ordering::Acquire,|used|used.checked_add(bytes))
+            .map_err(|_|anyhow::anyhow!("GPU candidate retirement overflow"))?;
+        e.gpu_bytes-=bytes;
+        Ok(TemporaryGpu{used:self.temporary_gpu.clone(),bytes})
+    }
     /// Caller must prove exact actual bank amount AND current Renderer/GPU
     /// owner. Old receipts are discarded at reset; they cannot release new
     /// owner's charges merely because its tile ticket survived that reset.
@@ -756,6 +782,36 @@ mod signed_grid_tests {
             let foreign=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:8,gpu_bytes:100}).unwrap();let mut wrong=foreign.reserve_temporary_gpu(1).unwrap();
             assert!(!c.resize_unused_gpu_claim(&mut wrong,0));assert!(!c.reserve_upload_from_claim(ot,1,&mut wrong));assert_eq!(wrong.bytes(),1);
             assert_eq!(c.counts().gpu_bytes,60);assert!(c.resize_unused_gpu_claim(&mut claim,0));
+            // Mandatory Scene candidate needs its FULL retained allocation
+            // beside the accepted image, not merely its eventual size delta.
+            assert!(c.resize_unused_gpu_claim(&mut claim,30));
+            let stale=Ticket{generation:at.generation+1,..at};
+            assert!(!c.add_fine_gpu_from_claim(stale,30,&mut claim));
+            assert!(!c.add_fine_gpu_from_claim(at,1,&mut wrong));
+            assert_eq!(claim.bytes(),30);assert_eq!(c.counts().gpu_bytes,60);
+            assert!(c.add_fine_gpu_from_claim(at,30,&mut claim));
+            assert_eq!((claim.bytes(),c.counts().gpu_bytes,c.counts().external_gpu_bytes),(0,90,0));
+            assert!(c.reserve_temporary_gpu(11).is_none());
+            assert!(c.retire_fine_gpu_bytes(stale,30).is_err());
+            let cancelled=c.retire_fine_gpu_bytes(at,30).unwrap();
+            assert_eq!((c.counts().gpu_bytes,c.counts().external_gpu_bytes),(60,30));
+            assert_eq!(c.resident(a).unwrap().ticket,at);assert!(c.playable(a));
+            assert!(c.reserve_temporary_gpu(11).is_none(),"cancelled buffers stay charged until their actual ACK");
+            drop(cancelled);
+            assert_eq!((c.counts().gpu_bytes,c.counts().external_gpu_bytes),(60,0));
+            // Successful publication keeps OLD queued buffers charged too;
+            // no admission can spend the old image before its real ACK.
+            assert!(c.resize_unused_gpu_claim(&mut claim,30));
+            assert!(c.add_fine_gpu_from_claim(at,30,&mut claim));
+            let key=c.begin_replacement(at,0).unwrap();
+            let mut permit=c.reserve_temporary_cpu(32).unwrap();
+            let retired=c.prepare_reserved_replacement(&key,8,30,&mut permit).unwrap().publish_retiring_gpu(());
+            assert_eq!(retired.bytes(),40);
+            assert_eq!((c.counts().gpu_bytes,c.counts().external_gpu_bytes),(50,40));
+            assert_eq!(c.resident(a).unwrap().ticket,key.next());assert!(c.playable(a));
+            assert!(c.reserve_temporary_gpu(11).is_none());
+            drop(retired);drop(permit);
+            assert_eq!((c.counts().gpu_bytes,c.counts().external_gpu_bytes),(50,0));
         }
         // Render-only caster ownership outranks optional rows without changing
         // CPU or gameplay flags, and refusal leaves accepted residents intact.

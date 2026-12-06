@@ -5,7 +5,7 @@ use crate::native_physics_main::State as Physics;
 use anyhow::{Context, ensure};
 use sop_world::{
     chunks::Chunk,
-    streaming::{Replacement, TemporaryCpu},
+    streaming::{Replacement, TemporaryCpu, TemporaryGpu},
 };
 use std::sync::{
     Weak,
@@ -72,6 +72,7 @@ struct Pending {
     charged: bool,
     scene_expected:bool,
     budget:sop_world::tile_job::physics_budget::WorkerBudget,
+    retirement_cpu:Option<TemporaryCpu>,
 }
 impl Pending {
     /// Cancellation is sealed even if demand returns before the worker's ack.
@@ -79,6 +80,22 @@ impl Pending {
     fn current(&self,epoch:u64,cache:&Cache<PreparedTile>,spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,required:bool)->bool{
         !self.cancel.load(Ordering::Acquire)&&self.key.spacing==spacing&&self.key.roof_clutter==roof_clutter&&required&&self.key.current(epoch,cache)
     }
+}
+/// Exact additional candidate in the same current/accepted render union.
+#[derive(Clone,Copy,serde::Serialize)]
+pub(crate) struct RequiredRender {
+    pub ticket:Ticket,
+    pub next:Ticket,
+    pub bytes:Option<usize>,
+    pub charged:bool,
+    pub render:bool,
+}
+const RETIRE_CPU:usize=std::mem::size_of::<(TemporaryGpu,TemporaryCpu)>()
+    +6*std::mem::size_of::<Box<dyn FnOnce()+Send>>();
+fn retire_after_submission(renderer:&Renderer,gpu:TemporaryGpu,cpu:TemporaryCpu){
+    // Flush writes/BufferInit even on cancellation without a subsequent draw.
+    renderer.queue.submit([]);
+    renderer.queue.on_submitted_work_done(move||drop((gpu,cpu)));
 }
 #[derive(Default)]
 pub(crate) struct State {
@@ -98,6 +115,18 @@ pub(crate) struct State {
     required_credit_wait: Option<Ticket>,
 }
 impl State {
+    pub(crate) fn required_render(&self,cache:&Cache<PreparedTile>,renderer:&Renderer,spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool)->Option<RequiredRender>{
+        let p=self.pending.as_ref()?;
+        if !(p.key.scene||p.scene_expected)||!p.current(self.epoch,cache,spacing,roof_clutter,true){return None;}
+        let r=cache.resident(p.key.replacement.old().tile)?;
+        let render=match r.readiness{
+            Readiness::Coarse|Readiness::Fine=>true,
+            Readiness::Collision if !r.gpu_requested()&&r.gpu_bytes==0=>false,
+            _=>return Some(RequiredRender{ticket:r.ticket,next:p.key.replacement.next(),bytes:None,charged:false,render:true}),
+        };
+        Some(RequiredRender{ticket:r.ticket,next:p.key.replacement.next(),
+            bytes:p.candidate.as_ref().map(|c|if render{super::super::view_distance::page_gpu_bytes(&c.tile,renderer)}else{0}),charged:p.charged,render})
+    }
     pub(crate) fn render_pin(&self)->Option<Ticket>{
         self.pending.as_ref().filter(|p|p.charged).map(|p|p.key.replacement.old())
     }
@@ -129,11 +158,19 @@ impl State {
     }
     /// A retained fully prepared candidate still owns replacement/Cache credit,
     /// but its blocking CPU task has joined before candidate becomes Some.
+    fn joined_optional_candidate(&self)->bool{
+        self.pending.as_ref().is_some_and(|p|
+            p.candidate.is_some()&&!p.key.scene&&!p.key.capture&&!p.scene_expected&&!p.charged&&p.uploaded==0)
+    }
+    fn joined_optional_gpu_wait(&self)->bool{
+        self.wait==Some("primary_gpu_admission")&&self.joined_optional_candidate()
+    }
     fn preempt_for_parking(&self,need:Option<(usize,bool)>,headroom:usize)->bool{
         let Some((bytes,blocked_lane))=need else{return false;};
-        if !blocked_lane&&headroom>=bytes{return false;}
-        self.wait==Some("primary_gpu_admission")&&self.pending.as_ref().is_some_and(|p|
-            p.candidate.is_some()&&!p.key.scene&&!p.key.capture&&!p.scene_expected&&!p.charged&&p.uploaded==0)
+        (blocked_lane||headroom<bytes)&&self.joined_optional_gpu_wait()
+    }
+    fn preempt_for_required_cpu(&self,needed:bool)->bool{
+        needed&&self.joined_optional_candidate()
     }
     pub(crate) fn worker_running(&self) -> bool {
         self.pending.as_ref().is_some_and(|p|p.candidate.is_none())
@@ -297,18 +334,16 @@ impl Streaming {
         }
         let current = p.gpu_owner.as_ref().is_some_and(|o| o.current(renderer));
         if current {
+            ensure!(self.cache.replacement_current(&p.key.replacement),"R1 charged candidate lost exact replacement ticket");
+            ensure!(p.retirement_cpu.is_some(),"R1 charged candidate lost retirement CPU credit");
+            let gpu=self.cache.retire_fine_gpu_bytes(p.key.replacement.old(),p.gpu_bytes)?;
             // Reservation precedes the first allocation. A fallible first
             // buffer can leave no page yet, while its same-owner charge is real.
             if renderer.tile_page_bytes(p.key.replacement.next()).is_some(){
                 renderer.retire_tile(p.key.replacement.next());
             }
-            if self.cache.replacement_current(&p.key.replacement) {
-                ensure!(
-                    self.cache
-                        .release_fine_gpu_bytes(p.key.replacement.old(), p.gpu_bytes),
-                    "R1 matching candidate GPU charge release refused"
-                );
-            }
+            let cpu=p.retirement_cpu.take().unwrap();
+            retire_after_submission(renderer,gpu,cpu);
         } else if let Some(entry) = self.cache.resident(p.key.replacement.old().tile)
             && entry.ticket == p.key.replacement.old()
         {
@@ -317,6 +352,7 @@ impl Streaming {
                 "R1 candidate GPU reset lacks actual cache acknowledgement"
             );
         }
+        drop(p.retirement_cpu.take());
         p.charged = false;
         p.uploaded = 0;
         p.gpu_bytes = 0;
@@ -336,9 +372,13 @@ impl Streaming {
             self.upgrades.failed.clear();
             self.upgrades.error = None;
         }
-        // A joined cosmetic replacement may not retain the only Source lane
-        // or required wire credit indefinitely while GPU admission is refused.
-        if self.upgrades.preempt_for_parking(self.parking_wire_cpu_need()?,self.cache.cpu_headroom()){
+        // A joined cosmetic replacement may not retain the sole Source lane
+        // while actual physics source/cook work needs it. The same guard as
+        // parking excludes live workers, real Scene/capture and every upload.
+        // Cancel only its private candidate; the existing stale path drops its
+        // heavy buffers before refunding the permit and keeps the accepted page.
+        if self.upgrades.preempt_for_required_cpu(physics.needs_cpu_preparation(&self.cache))
+            ||self.upgrades.preempt_for_parking(self.parking_wire_cpu_need()?,self.cache.cpu_headroom()){
             self.upgrades.cancel_worker();
         }
         let Some(mut pending) = self.upgrades.pending.take() else {
@@ -426,13 +466,27 @@ impl Streaming {
             if render {
             // CPU/collision replacement remains independent. A new visual
             // candidate cannot spend unknown/outstanding mandatory page credit.
-            if !pending.charged && !self.required_gpu.complete {
+            let mandatory=pending.key.scene||pending.scene_expected;
+            let prior_ready=if mandatory{self.required_gpu.base_complete}else{self.required_gpu.complete};
+            if !pending.charged && !prior_ready {
                 self.upgrades.wait=Some("required_render_union");
                 return Ok(true);
             }
             if !pending.charged {
-                candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.world.landmarks.gpu_bytes()+candidate.tile.chimney_smoke.as_ref().filter(|_|renderer.chimney_smoke_ready()).map_or(0,|p|p.gpu_bytes());
-                if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
+                candidate.gpu_bytes=super::super::view_distance::page_gpu_bytes(&candidate.tile,renderer);
+                if pending.retirement_cpu.is_none(){
+                    pending.retirement_cpu=self.cache.reserve_temporary_cpu(RETIRE_CPU);
+                    if pending.retirement_cpu.is_none(){self.upgrades.wait=Some("replacement GPU retirement CPU credit");return Ok(true);}
+                }
+                if mandatory&&!self.required_gpu.candidate.is_some_and(|c|
+                    c.ticket==old&&c.next==next&&c.bytes==Some(candidate.gpu_bytes)&&!c.charged){
+                    self.upgrades.wait=Some("required Scene candidate quote");return Ok(true);
+                }
+                let charged=if mandatory{
+                    self.required_gpu.claim.as_mut().is_some_and(|claim|
+                        self.cache.add_fine_gpu_from_claim(old,candidate.gpu_bytes,claim))
+                }else{self.cache.add_fine_gpu_bytes(old,candidate.gpu_bytes)};
+                if !charged {
                     self.upgrades.wait=Some("primary_gpu_admission");
                     return Ok(true);
                 }
@@ -562,7 +616,11 @@ impl Streaming {
             // present can observe their internal order at this frame boundary.
             if let Some(page)=page{page.publish();}
             if let Some(scene)=scene{scene.publish();}
-            cache.publish(candidate.tile);
+            if render{
+                let retired=cache.publish_retiring_gpu(candidate.tile);
+                let cpu=pending.retirement_cpu.take().expect("charged replacement retirement CPU prepaid");
+                retire_after_submission(renderer,retired,cpu);
+            }else{cache.publish(candidate.tile);}
             let mut protected = false;
             for ticket in &mut self.constructor_tickets {
                 if *ticket == Some(old) {
@@ -752,6 +810,7 @@ impl Streaming {
             gpu_bytes: 0,
             charged: false,
             scene_expected:false,
+            retirement_cpu:None,
             budget,
         });
         self.upgrades.wait = None;
