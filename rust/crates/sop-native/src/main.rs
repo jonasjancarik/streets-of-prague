@@ -3271,15 +3271,7 @@ impl App {
         if let Some(continuation)=self.city_continuation{
             if self.game.paused{self.physics.discard_wall_debt();return Ok(true);}
             anyhow::ensure!(continuation.epoch==self.scene_epoch&&continuation.dt==dt,"retained city Source fixed credit");
-            let scope=match continuation.phase{
-                native_city_continuation::Phase::PlayerAir=>{anyhow::ensure!(self.player_air.effects.as_ref().is_some_and(|p|p.epoch==self.scene_epoch&&p.dt==dt),"actual aircraft Source continuation credit");None}
-                native_city_continuation::Phase::Police=>{anyhow::ensure!(self.police.owner.as_ref().is_some_and(|p|p.air_credit_matches(self.scene_epoch,dt)),"Police Source continuation fixed credit");self.police.navigation_scope}
-                native_city_continuation::Phase::Brigade=>{let prefix=self.fire.credit.context("Fire continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Fire Source continuation fixed credit");None}
-                native_city_continuation::Phase::Cannon=>{let prefix=self.fire.cannon_credit.context("Cannon Source continuation absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Cannon Source fixed credit");None}
-                native_city_continuation::Phase::Refuse=>{let prefix=self.refuse.credit.context("Refuse continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Refuse Source fixed credit");self.refuse.navigation_scope}
-                native_city_continuation::Phase::Medical=>{let prefix=self.medical.credit.context("medical continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"medical Source continuation fixed credit");None}
-                native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Contacts|native_city_continuation::Phase::Fires|native_city_continuation::Phase::Population=>{let prefix=&self.contact_prefix.as_ref().context("actual contact continuation payload absent")?.frame;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"actual contact Source fixed credit");Some(prefix.scope)}
-            }.or(self.refuse.navigation_scope).or(self.police.navigation_scope);
+            let scope=self.city_continuation_scope(continuation)?;
             self.update_city_traffic(dt)?;
             if self.city_continuation.is_some(){self.physics.discard_wall_debt();return Ok(false);}
             let complete=self.finish_world_city_tail(dt)?;
@@ -3645,6 +3637,34 @@ impl App {
             let affected=crowd.horn_scare(pulse.point,pulse.radius,&mut||self.random.draw())?;
             self.horn_gameplay.affected(affected);
         }
+        Ok(true)
+    }
+    // Resume and presentation authenticate the same retained Source payload.
+    // A held owner may have changed Cars after the solve while the published
+    // bridge picture still belongs to the preceding complete Traffic tail.
+    fn city_continuation_scope(&self,continuation:native_city_continuation::CityContinuation)->Result<Option<(u64,u64)>>{
+        let dt=continuation.dt;
+        anyhow::ensure!(continuation.epoch==self.scene_epoch,"retained city picture epoch");
+        Ok(match continuation.phase{
+                native_city_continuation::Phase::PlayerAir=>{anyhow::ensure!(self.player_air.effects.as_ref().is_some_and(|p|p.epoch==self.scene_epoch&&p.dt==dt),"actual aircraft Source continuation credit");None}
+                native_city_continuation::Phase::Police=>{anyhow::ensure!(self.police.owner.as_ref().is_some_and(|p|p.air_credit_matches(self.scene_epoch,dt)),"Police Source continuation fixed credit");self.police.navigation_scope}
+                native_city_continuation::Phase::Brigade=>{let prefix=self.fire.credit.context("Fire continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Fire Source continuation fixed credit");None}
+                native_city_continuation::Phase::Cannon=>{let prefix=self.fire.cannon_credit.context("Cannon Source continuation absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Cannon Source fixed credit");None}
+                native_city_continuation::Phase::Refuse=>{let prefix=self.refuse.credit.context("Refuse continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Refuse Source fixed credit");self.refuse.navigation_scope}
+                native_city_continuation::Phase::Medical=>{let prefix=self.medical.credit.context("medical continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"medical Source continuation fixed credit");None}
+                native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Contacts|native_city_continuation::Phase::Fires|native_city_continuation::Phase::Population=>{let prefix=&self.contact_prefix.as_ref().context("actual contact continuation payload absent")?.frame;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"actual contact Source fixed credit");Some(prefix.scope)}
+            }.or(self.refuse.navigation_scope).or(self.police.navigation_scope))
+    }
+    fn light_picture_held(&self)->Result<bool>{
+        if self.population_picture_held()?{return Ok(true);}
+        let Some(continuation)=self.city_continuation else{return Ok(false);};
+        let scope=self.city_continuation_scope(continuation)?;
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2&&let Some(scope)=scope{
+            anyhow::ensure!(self.physics.r2_contacts_stamp()?==scope,"held city light picture sole R2 receipt");
+        }
+        #[cfg(not(feature="rapier-physics"))]
+        let _=scope;
         Ok(true)
     }
     /// Population can retire/create genuine owners before its Source life

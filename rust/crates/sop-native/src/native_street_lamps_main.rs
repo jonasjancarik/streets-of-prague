@@ -318,10 +318,10 @@ fn light_body(
 }
 impl App {
     /// Keep the whole light/spray/shadow picture during an authenticated partial
-    /// Population tail. In particular spray must not resolve retained light IDs
+    /// Source continuation. In particular spray must not resolve retained light IDs
     /// against a roster that has already retired/refilled some of those cars.
     pub(super) fn refresh_vehicle_light_picture(&mut self) -> Result<()> {
-        let held=self.population_picture_held()?;
+        let held=self.light_picture_held()?;
         // A consumer can hold an already-read-back R2 step before the Source
         // tail publishes its city poses. Compose from the last accepted light/
         // shade roster until that tail commits, rather than joining old poses
