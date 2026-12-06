@@ -42,6 +42,17 @@ is an existing live actor. The old refusal and GPU-failure receipts are retained
   loans; the handle banks stay paid until Search drops. The existing 3000-name
   and cumulative `len + 32 <= 2 MiB` semantic checks, order, ties and RNG remain.
   Historical `Search::new` keeps its previous whole allowance.
+* An active `Look` separately owns its actual selected name loan, including for
+  historical callers. It can survive the query Scratch, Network, a Search
+  generation reset, and Search destruction. Network caches its largest actual
+  node-name length while adding the same authenticated endpoints (one paid
+  `usize` added to its existing base quote). Before any old-Look mutation or
+  route RNG, a possible replacement prepays that measured extent; publication
+  shrinks the same loan to the selected padded string bytes using the existing
+  Lease retain operation. A no-node result drops the unused loan. No graph
+  scan, string clone order, tie, route or random sampling changes occur.
+  A refused prepayment preserves the old timer, node, visited state and RNG;
+  a refused visited-name loan also preserves the valid old Look timer.
 
 The same scene/issuer/model checks still precede Source policy effects. CPU
 room and both actual GPU roles must be ready before the existing Source prefix
@@ -53,8 +64,10 @@ still precedes the sole Wanted transfer. No Graph/Cache/GPU cap changes.
 Parser and source/diff checks are lane-local. Compilation and execution belong
 to the next coherent Root batch; none is claimed by this return:
 
-* Core `police::routes::search::retained_tests` (three tests: exact name lifetime,
-  failed-credit rollback/reset, and the unchanged 3000-corner limit).
+* Core `police::routes::search::retained_tests` (five tests: exact visited-name
+  lifetime, failed-credit rollback/reset, the unchanged 3000-corner limit, active
+  Look ownership through generation/Network/Search drop for both constructors,
+  and old-Look/timer/visited/RNG preservation on failed replacement funding).
 * Native `native_police_view::retained_room_tests::source_cpu_picture_grows_after_funding_and_preserves_full_id_history_on_refusal`.
 * Existing Native `native_police::arrival_retirement_tests::actual_full_source_storage_keeps_transient_officers_and_refunds_return_room`
   now checks empty initial retirement room and funded replacement refusal.

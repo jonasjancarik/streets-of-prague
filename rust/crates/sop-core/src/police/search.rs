@@ -12,7 +12,7 @@ pub struct Search {
     // Full Source pays actual escaping names before retaining them. Their
     // original Network may retire while this same search still owns the Arc.
     name_credits: Option<Vec<GraphMemory>>,
-    budget: Option<GraphBudget>,
+    budget: GraphBudget,
     _memory: GraphMemory,
 }
 pub struct Look {
@@ -20,6 +20,9 @@ pub struct Look {
     pub left: f64,
     node: Option<Arc<str>>,
     generation: u64,
+    // The Arc can outlive Scratch, Network, Search's generation and Search.
+    // Drop the actual name before returning its independent retained credit.
+    _name_memory:Option<GraphMemory>,
 }
 impl Look {
     pub fn corner(&self) -> bool {
@@ -53,7 +56,7 @@ impl Search {
             been: Vec::with_capacity(3000),
             name_bytes: 0,
             name_credits: source.then(||Vec::with_capacity(3000)),
-            budget: source.then(||budget.clone()),
+            budget: budget.clone(),
             _memory: memory,
         })
     }
@@ -121,18 +124,20 @@ impl Search {
         if self.been.len() == 3000 {
             return Err(NetworkError::Limit("police searched corners"));
         }
-        let credit=if let Some(budget)=&self.budget{
+        let credit=if self.name_credits.is_some(){
             // Arc header plus allocation alignment, not an arbitrary 2MiB
             // allowance. Reserving precedes both the clone and visited state.
-            let align=std::mem::align_of::<usize>();
-            let retained=node.len().checked_add(2*std::mem::size_of::<usize>()+align-1)
-                .ok_or(NetworkError::Limit("police searched name invoice"))? & !(align-1);
-            Some(budget.reserve_memory(retained)?)
+            Some(self.budget.reserve_memory(Self::name_bytes(node.len())?)?)
         }else{None};
         self.been.push(node.clone());
         if let Some(credit)=credit{self.name_credits.as_mut().expect("Source name-credit bank").push(credit);}
         self.name_bytes = bytes;
         Ok(())
+    }
+    fn name_bytes(length:usize)->Result<usize,NetworkError>{
+        let align=std::mem::align_of::<usize>();
+        Ok(length.checked_add(2*std::mem::size_of::<usize>()+align-1)
+            .ok_or(NetworkError::Limit("police searched name invoice"))? & !(align-1))
     }
     pub fn same(&self, look: &Look) -> bool {
         self.active && look.generation == self.generation
@@ -155,6 +160,7 @@ impl Network {
         random: &mut impl FnMut() -> f64,
     ) -> Result<Lookout, NetworkError> {
         if !self.valid(drive, walk)
+            || !search.budget.same_owner(drive.budget())
             || !search.active
             || others.len() > 16
             || !dt.is_finite()
@@ -163,12 +169,18 @@ impl Network {
             return Err(NetworkError::Invalid("police lookout owner"));
         }
         self.work.set(0);
+        // Fund a possible escaping name BEFORE old-Look mutation or any route
+        // RNG. This extent was measured from these same immutable node names
+        // at Network construction, not a global string-limit allowance.
+        let replan=look.as_ref().is_none_or(|l|l.generation!=search.generation||l.left-dt<0.||(l.point[0]-car[0]).hypot(l.point[1]-car[1])<14.);
+        let checked=search.checked||look.as_ref().is_some_and(|l|l.generation==search.generation&&l.left-dt>=0.&&l.node.is_none()&&(l.point[0]-car[0]).hypot(l.point[1]-car[1])<14.);
+        let mut name_memory=if replan&&(checked||!first)&&!self.nodes.is_empty(){Some(search.budget.reserve_memory(Search::name_bytes(self.maximum_node_len)?)?)}else{None};
         if let Some(l) = look {
             if l.generation != search.generation {
                 *look = None
             } else {
-                l.left -= dt;
-                if l.left < 0. {
+                let left=l.left-dt;
+                if left < 0. {
                     *look = None
                 } else if (l.point[0] - car[0]).hypot(l.point[1] - car[1]) < 14. {
                     if let Some(n) = &l.node {
@@ -177,6 +189,8 @@ impl Network {
                         search.checked = true;
                     }
                     *look = None;
+                }else{
+                    l.left=left;
                 }
             }
         }
@@ -271,11 +285,16 @@ impl Network {
             } else {
                 (search.point, None, 10.)
             };
+            if let Some(node)=&node{
+                name_memory.as_mut().ok_or(NetworkError::Invalid("police selected name prepayment"))?
+                    .retain_bytes(Search::name_bytes(node.len())?)?;
+            }else{drop(name_memory.take());}
             *look = Some(Look {
                 point,
                 node,
                 left,
                 generation: search.generation,
+                _name_memory:name_memory,
             });
         }
         Ok(Lookout {
@@ -289,6 +308,40 @@ impl Network {
 mod retained_tests{
     use super::*;
     fn budget()->GraphBudget{GraphBudget::new(GraphLimits{bytes:512*1024,..Default::default()})}
+    struct Actual<'a>{drive:&'a DriveGraph,walk:&'a WalkGraph}
+    impl Nearby for Actual<'_>{
+        fn drive(&mut self,_:Point,_:f64,visit:&mut dyn FnMut(&Arc<DriveEdge>))->Result<(),NetworkError>{for e in self.drive.edges(){visit(e);}Ok(())}
+        fn walk(&mut self,_:Point,_:f64,visit:&mut dyn FnMut(&Arc<WalkEdge>))->Result<(),NetworkError>{for e in self.walk.edges(){visit(e);}Ok(())}
+    }
+    fn street()->RawStreetEdge{serde_json::from_value(serde_json::json!({"id":"25674673>25674684>0","u":"25674673","v":"25674684","pts":[[0.,0.],[100.,0.]],"hw":"residential","width":5.,"oneway":true})).unwrap()}
+    #[test]
+    fn active_look_keeps_exact_name_credit_across_generation_network_and_search_drop(){
+        for source in [false,true]{
+            let budget=GraphBudget::new(Default::default());let mut drive=DriveGraph::with_budget(budget.clone());let walk=WalkGraph::with_budget(budget.clone());
+            let receipt=drive.add_batch(vec![street()]).unwrap();let mut near=Actual{drive:&drive,walk:&walk};
+            let network=Network::prepare(&drive,&walk,&mut near).unwrap();
+            let mut search=if source{Search::new_source(&budget)}else{Search::new(&budget)}.unwrap();search.update([2.,0.],None,0.,true).unwrap();
+            let mut look=None;network.lookout(&drive,&walk,&mut search,&mut look,[2.,0.],0.,false,&[],0,&mut near,&mut||0.25).unwrap();
+            let live=look.as_ref().unwrap();let node=live.node.as_ref().expect("actual chosen junction");let weak=Arc::downgrade(node);
+            let name_bytes=Search::name_bytes(node.len()).unwrap();assert_eq!(live._name_memory.as_ref().unwrap().bytes(),name_bytes);
+            search.visited(node).unwrap();search.update([3.,0.],None,0.,true).unwrap();assert!(!search.same(look.as_ref().unwrap()));
+            drop(network);drive.release(receipt).unwrap();drop(search);
+            assert!(weak.upgrade().is_some());assert_eq!(budget.usage().bytes,name_bytes,"only this still-live Look owns the actual escaping string");
+            drop(look);assert!(weak.upgrade().is_none());assert_eq!(budget.usage().bytes,0);
+        }
+    }
+    #[test]
+    fn active_look_credit_refusal_precedes_timer_visited_and_rng_mutation(){
+        let budget=GraphBudget::new(Default::default());let mut drive=DriveGraph::with_budget(budget.clone());let walk=WalkGraph::with_budget(budget.clone());
+        let _receipt=drive.add_batch(vec![street()]).unwrap();let mut near=Actual{drive:&drive,walk:&walk};let network=Network::prepare(&drive,&walk,&mut near).unwrap();
+        let mut search=Search::new_source(&budget).unwrap();search.update([2.,0.],None,0.,true).unwrap();let mut look=None;
+        network.lookout(&drive,&walk,&mut search,&mut look,[2.,0.],0.,false,&[],0,&mut near,&mut||0.25).unwrap();
+        let previous=look.as_ref().unwrap();let point=previous.point;let left=previous.left;let generation=previous.generation;let name=previous.node.as_ref().unwrap().clone();
+        let hold=budget.reserve_memory(budget.limits().bytes-budget.usage().bytes).unwrap();let mut draws=0;
+        assert!(matches!(network.lookout(&drive,&walk,&mut search,&mut look,point,0.01,false,&[],0,&mut near,&mut||{draws+=1;0.25}),Err(NetworkError::Limit("retained graph budget"))));
+        let retained=look.as_ref().unwrap();assert_eq!(retained.left,left);assert_eq!(retained.generation,generation);assert!(Arc::ptr_eq(retained.node.as_ref().unwrap(),&name));assert_eq!(draws,0);assert!(search.been.is_empty());
+        drop(hold);network.lookout(&drive,&walk,&mut search,&mut look,point,0.01,false,&[],0,&mut near,&mut||0.25).unwrap();assert_eq!(search.been.len(),1);
+    }
     #[test]
     fn source_search_pays_real_names_and_releases_them_after_same_search_reset(){
         let budget=budget();let mut search=Search::new_source(&budget).unwrap();

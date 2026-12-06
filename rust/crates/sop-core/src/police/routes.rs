@@ -23,7 +23,7 @@ const NETWORK_EDGE_LIMIT:usize=CandidateIndex::MAX as usize+1;
 // Replace only the old250k Arc scratch payload. All other retained/build-peak
 // allowance remains intact; no route/nearby/edge limit is reduced.
 const NETWORK_BASE_BYTES:usize=4_004_096-CANDIDATE_LIMIT*
-    (std::mem::size_of::<Arc<WalkEdge>>()-std::mem::size_of::<CandidateIndex>());
+    (std::mem::size_of::<Arc<WalkEdge>>()-std::mem::size_of::<CandidateIndex>())+std::mem::size_of::<usize>();
 
 /// Candidate order is the Source tile/edge order, including repeated receipts.
 /// Callbacks borrow graph-owned edges and cannot fabricate an admitted edge.
@@ -150,6 +150,7 @@ pub struct Network {
     edges: Vec<Edge>,
     index: HashMap<Key, usize>,
     nodes: HashMap<Arc<str>, Node>,
+    maximum_node_len:usize,
     bytes: usize,
     next_order: u64,
     work: Cell<usize>,
@@ -259,6 +260,7 @@ impl Network {
             edges: Vec::with_capacity(count),
             index: HashMap::with_capacity(count),
             nodes: HashMap::with_capacity(count.saturating_mul(2)),
+            maximum_node_len:0,
             bytes,
             next_order: previous.map_or(0, |p| p.next_order),
             work: Cell::new(0),
@@ -373,6 +375,7 @@ impl Network {
                 *edge.owner.raw().pts.last().unwrap(),
             ),
         ] {
+            self.maximum_node_len=self.maximum_node_len.max(from.len()).max(to.len());
             let node = self
                 .nodes
                 .entry(Arc::from(from.as_str()))

@@ -58,6 +58,8 @@ pub struct GraphMemory {
 impl GraphMemory{
     /// Actual bytes retained by this non-clone reservation; no credit is moved.
     pub fn bytes(&self)->usize{self._lease.bytes}
+    /// Retain only a prepaid escaping byte payload; never acquires new credit.
+    pub(crate) fn retain_bytes(&mut self,bytes:usize)->Result<(),NetworkError>{self._lease.retain_owned(0,bytes)}
 }
 impl GraphBudget {
     /// Identity of the existing shared graph reservation owner, not its usage.
