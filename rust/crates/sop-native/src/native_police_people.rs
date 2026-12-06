@@ -19,7 +19,7 @@ impl<H: HostBodies, E: Environment> ContactOwner<'_, '_, H, E> {
         if self.bodies.fire.as_deref().is_some_and(|f|f.r2_people.contains(id)){return Some(ExternalKey{id,owner:ExternalOwner::Fighter});}
         if self.bodies.medical.as_deref().is_some_and(|m|m.r2_people.contains(id)){Some(ExternalKey{id,owner:ExternalOwner::Medic})}
         else if self.inspector.as_deref().is_some_and(|i|i.r2_people.contains(id)){Some(ExternalKey{id,owner:ExternalOwner::Inspector})}
-        else if self.bodies.police.as_deref().is_some_and(|p|p.r2_people.contains(id)){Some(ExternalKey{id,owner:ExternalOwner::Officer})}
+        else if self.bodies.police.as_deref().is_some_and(|p|p.r2_person_contains(id)){Some(ExternalKey{id,owner:ExternalOwner::Officer})}
         else{None}
     }
     #[cfg(feature="rapier-physics")]
@@ -29,7 +29,7 @@ impl<H: HostBodies, E: Environment> ContactOwner<'_, '_, H, E> {
             ExternalOwner::Fighter=>self.bodies.fire.as_deref_mut().ok_or(NetworkError::Invalid("R2 Fire witness absent"))?.r2_people.consume(stamp,key.id,live),
             ExternalOwner::Medic=>self.bodies.medical.as_deref_mut().ok_or(NetworkError::Invalid("R2 medical witness absent"))?.r2_people.consume(stamp,key.id,live),
             ExternalOwner::Inspector=>self.inspector.as_deref_mut().ok_or(NetworkError::Invalid("R2 Inspector witness absent"))?.r2_people.consume(stamp,key.id,live),
-            ExternalOwner::Officer=>self.bodies.police.as_deref_mut().ok_or(NetworkError::Invalid("R2 officer witness absent"))?.r2_people.consume(stamp,key.id,live),
+            ExternalOwner::Officer=>self.bodies.police.as_deref_mut().ok_or(NetworkError::Invalid("R2 officer witness absent"))?.r2_person_consume(stamp,key.id,live),
         }
     }
     fn index(&self, key: ExternalKey) -> Result<usize, NetworkError> {

@@ -34,6 +34,19 @@ fn explicit_source_police_preserves_blocked_candidate_paint_order_and_actual_arm
         let mut draws=0;let staged=PoliceConstructor::on_source_edge(&g,&edge,station,&mut ||{draws+=1;roll}).unwrap();
         assert_eq!(draws,1);assert_eq!(ids.available(),1024);assert_eq!(staged.car().world_samples().count(),12);
         assert_eq!(staged.car().four_wheel().unwrap().body_style,livery.style());drop(staged);
+        // The real existing factory runs once, but no Agent is visible before
+        // physical publication. Cancellation refunds its exact lease/Route.
+        let before=g.budget().usage().bytes;let free=ids.available();
+        let candidate=traffic.prepare_candidate(&g,&sampler,&mut ||0.5,&mut |_,_,_|true).unwrap().unwrap();
+        let PoliceConstruction::Ready(staged)=traffic.stage_police(&g,candidate,&mut ||true,&mut ||roll).unwrap()else{panic!("actual staged patrol")};
+        let id=staged.vehicle().id();assert!(ids.is_live(id));assert_eq!(ids.available(),free-1);assert!(traffic.agents().is_empty());assert!(staged.current(&traffic,&g));
+        drop(staged);assert!(!ids.is_live(id));assert_eq!(ids.available(),free);assert_eq!(g.budget().usage().bytes,before);
+        let candidate=traffic.prepare_candidate(&g,&sampler,&mut ||0.5,&mut |_,_,_|true).unwrap().unwrap();
+        let PoliceConstruction::Ready(mut staged)=traffic.stage_police(&g,candidate,&mut ||true,&mut ||roll).unwrap()else{panic!("same factory")};
+        let id=staged.vehicle().id();let pose=[staged.vehicle().car.x,staged.vehicle().car.y,staged.vehicle().car.h];
+        staged.defer_first_physical_step();let published=traffic.publish_police(&g,staged).unwrap_or_else(|e|panic!("{:?}",e.error));
+        assert_eq!(published,id);assert!(traffic.agents[0].police_birth_step);assert_eq!([traffic.agents[0].vehicle.car.x,traffic.agents[0].vehicle.car.y,traffic.agents[0].vehicle.car.h],pose);
+        drop(traffic.detach(id).unwrap());assert_eq!(ids.available(),free);
     }
 }
 fn fixture() -> Value {

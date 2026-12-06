@@ -108,6 +108,11 @@ pub struct Control {
     last: u64,
 }
 impl Control {
+    #[allow(dead_code,reason="Shared browser preallocation pays the same graph, excluding already-paid shared noise")]
+    pub fn retained_bytes_bound()->usize{std::mem::size_of::<Shared>()+std::mem::size_of::<Prepared>()+4*std::mem::size_of::<usize>()+Prepared::table_bytes_bound()}
+    #[allow(dead_code,reason="Shared browser verifies the actual same retained Source graph")]
+    pub fn retained_bytes(&self)->usize{std::mem::size_of::<Shared>()+std::mem::size_of::<Prepared>()+4*std::mem::size_of::<usize>()+self.retained_table_bytes()}
+
     pub fn new(noise: Arc<[f32]>) -> Result<(Self, Dsp), Error> {
         if noise.len() != 88200 || noise.iter().any(|v| !v.is_finite()) {
             return Err(Error::Invalid);

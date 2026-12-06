@@ -812,6 +812,9 @@ impl Renderer {
         +self.ground_bags.as_ref().map_or(0,ground_bags::ReadyGroundBags::queue_bytes)
         +self.near_city_drivers.as_ref().map_or(0,near_city_drivers::ReadyNearCityDrivers::queue_bytes)
         +self.city_avatars.as_ref().map_or(0,city_avatars::ReadyCityAvatars::queue_bytes)
+        +self.police_people.iter().flatten().map(city_avatars::ReadyCityAvatars::queue_bytes).sum::<u64>()
+        +self.police_cars.as_ref().map_or(0,police_cars::ReadyPoliceCars::queue_bytes)
+        +self.police_air.as_ref().map_or(0,police_air::Ready::queue_bytes)
         +self.bus_service.as_ref().map_or(0,bus_service::ReadyBuses::queue_bytes)
     }
     pub async fn prepare_foreground(

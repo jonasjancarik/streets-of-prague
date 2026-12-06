@@ -116,7 +116,7 @@ impl Traffic {
             kerb: None,
             bus: Some(run),
             hired: false,
-            refuse:None,
+            refuse:None,police_birth_step:false,
         });
         Ok(id)
     }

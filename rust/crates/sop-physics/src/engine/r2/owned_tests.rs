@@ -982,6 +982,9 @@ fn actual_home_sealed_placement_keeps_pending_receipt_and_swept_peers(){
     assert!(!query.clear(&car,matrix).unwrap(),"actual occupied same chassis");
     assert!(!query.clear(&next,next_matrix).unwrap(),"actual linear/angular peer sweep protects first displacement");
     assert!(query.clear(&empty,empty_matrix).unwrap(),"genuine separated Home position");
+    assert!(!query.car_peer_clear(&car,matrix,&car,matrix).unwrap(),"borrowed actual same chassis remains occupied");
+    assert!(!query.car_peer_clear(&next,next_matrix,&car,matrix).unwrap(),"borrowed actual full linear/angular sweep matches Scene peer policy");
+    assert!(query.car_peer_clear(&empty,empty_matrix,&car,matrix).unwrap(),"real separated Source constructor remains clear of the actual peer");
     assert!(matches!(query.region([[-130.,-180.],[-126.,-176.]]),Err(Error::Support(_))));
  }
  assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),car.external_motion,car.origin,car.axes),before);

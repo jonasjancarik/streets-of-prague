@@ -414,7 +414,7 @@ impl WriteJob {
                 .field_raw(&["car"])?
                 .is_some_and(|raw| raw.get().trim() == "null");
             let same_car = self.base_car_key == s.car.as_ref().map(|c| c.key);
-            let constructor_choice=same_car&&self.constructor_choice.as_ref().zip(self.base.as_ref()).zip(s.car.as_ref()).is_some_and(|((choice,data),car)|choice.matches(data,car));
+            let constructor_choice=same_car&&self.constructor_choice.as_ref().zip(self.base.as_ref()).zip(s.car.as_ref()).is_some_and(|((choice,data),car)|choice.matches_descriptor(data,car.type_key,car.variant_name.as_deref(),&car.paint));
             let taxi_baseline = descriptor
                 .filter(|d| d.type_key == "taxi" && same_car && !baseline_on_foot&&!constructor_choice)
                 .map(|d| four_wheel::taxi_capture_baseline(base, d))

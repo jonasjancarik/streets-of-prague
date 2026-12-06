@@ -15,7 +15,8 @@ use sop_core::{clock::PragueTime, play::Game};
 pub(super) struct Session {
     pub progress: Progress,
     pub random:sop_core::random::SessionRandom,
-    pub baseline: Option<SaveData>,
+    pub baseline: Option<std::sync::Arc<SaveData>>,
+    pub constructor_choice:Option<persistence::constructor::Choice>,
     pub base_car:Option<(u64,Option<sop_core::city_identity::CityActorId>)>,
     /// Ambient Math.random draws taken by Weather's lightning (observer only).
     pub lightning_draws: u64,
@@ -29,6 +30,7 @@ impl Session {
         Ok(Self {
             progress: Progress::new(PragueTime { day, seconds }, season)?,
             baseline: None,
+            constructor_choice:None,
             base_car:None,
             random:Default::default(),
             lightning_draws: 0,
@@ -101,7 +103,14 @@ impl Session {
                 .field_raw(&["car"])?
                 .is_some_and(|r| r.get().trim() == "null");
             let normalized=if game.driving&&!baseline_foot{match descriptor.type_key{"taxi"=>Some(persistence::four_wheel::taxi_capture_baseline(base,descriptor)?),"bus"|"minibus"=>Some(persistence::four_wheel::bus_capture_baseline(base,descriptor)?),_=>None}}else{None};
-            let base=normalized.as_ref().unwrap_or(base);
+            let base=normalized.as_ref().unwrap_or(base.as_ref());
+            let chosen=self.constructor_choice.as_ref().zip(self.baseline.as_ref()).filter(|(c,d)|self.base_car==owner.map(|o|(o.epoch,o.player.city_id()))&&c.matches_descriptor(d,descriptor.type_key,descriptor.model,descriptor.paint));
+            let chosen_raw=chosen.map(|_|{
+                let raw=persistence::RawObject::parse(&raw_car)?;
+                let actual=base.patched(["type","paint","variant","damage"].into_iter().map(|k|raw.get(k).map(|v|persistence::SavePatch::from_raw(&["car",k],v.get())).context("actual chosen car descriptor")).collect::<Result<Vec<_>>>()?)?;
+                let actual=persistence::damage::patch(actual,game.car.damage_state().context("same chosen body damage")?)?;
+                persistence::constructor::replacement(base,&actual.field_raw(&["car"])?.context("actual chosen capture")?)
+            }).transpose()?;
             let input = live::CaptureInput {
                 at,
                 pose,
@@ -120,7 +129,8 @@ impl Session {
                     live::CarCapture::Exited
                 },
             };
-            let data=if game.driving && (baseline_foot || self.base_car!=owner.map(|o|(o.epoch,o.player.city_id()))) {
+            let data=if game.driving && (baseline_foot || chosen_raw.is_some() || self.base_car!=owner.map(|o|(o.epoch,o.player.city_id()))) {
+                let car=live::QualifiedCarInput{descriptor,raw:chosen_raw.as_deref().unwrap_or(&raw_car)};
                 live::capture_new_vehicle(base, &mvp.world.index, input, car)?
             } else {
                 live::capture_existing(base, &mvp.world.index, input)?
@@ -200,11 +210,13 @@ impl Session {
         if let Some(car) = &plan.car {
             // Use the canonical pure Native codec BEFORE descriptor admission:
             // Source Taxi ignores requested paint, including opaque UTF16.
-            let candidate=if request!=crate::van::Request::None{crate::van::read_restored(&data,&plan,plan.target,&mvp.car_paint,request)?}else{None};
+            let police=request==crate::van::Request::Traffic&&data.field_value(&["car","type"])?.is_some_and(|v|v.as_str()==Some("police"));
+            if police{ensure!(persistence::constructor::Pending::read(&data,&plan)?.is_some_and(|p|p.class==sop_core::vehicle::FourWheelClass::Police),"actual Source Police restore");}
+            let candidate=if !police&&request!=crate::van::Request::None{crate::van::read_restored(&data,&plan,plan.target,&mvp.car_paint,request)?}else{None};
             if let Some(candidate)=candidate {
                 ensure!(request.admits(candidate.car()),"saved class requires its actual additional browser model/lifecycle; original retained");
                 owned=true;
-            }else{
+            }else if !police{
                 let d=car.descriptor.as_ref().context("saved vehicle identity is not representable")?;
                 ensure!(d.type_key=="hatch"&&d.paint==mvp.car_paint&&d.model.is_none(),"saved vehicle is not prepared by this browser profile; original retained");
             }
@@ -244,10 +256,13 @@ impl Session {
             ground.ready(plan.target[0], plan.target[1]),
             "saved position is outside this bounded browser map; original retained"
         );
+        let police=request==crate::van::Request::Traffic&&data.field_value(&["car","type"])?.is_some_and(|v|v.as_str()==Some("police"));
         let owned=if wants_owned{crate::van::read_restored(&data,&plan,plan.target,&mvp.car_paint,request)?}else{None};
         if let Some(body)=owned.as_ref(){
             ensure!(request.admits(body.car()),"actual requested ordinary Source profile");
             next.refresh_support(ground);
+        }else if police{
+            [next.walker.x,next.walker.y]=plan.target;next.walker.h=game.walker.h;next.refresh_support(ground);
         }else if let Some(car) = &plan.car {
 
             next.car =
@@ -271,7 +286,7 @@ impl Session {
             "saved vehicle support is not ready; original retained"
         );
         next.paused = game.paused;
-        Ok((Self{progress,baseline:Some(data),base_car:None,lightning_draws:self.lightning_draws,random:self.random},next,owned))
+        Ok((Self{progress,baseline:Some(std::sync::Arc::new(data)),constructor_choice:None,base_car:None,lightning_draws:self.lightning_draws,random:self.random},next,owned))
     }
 }
 use sop_core::play::Ground;

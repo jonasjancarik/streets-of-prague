@@ -46,6 +46,37 @@ impl native_police::Pictures for Ready<'_> {
         Ok(())
     }
 }
+/// A full-Source caller must borrow the actual model-bound, prepaid room.
+/// Historical Native Ready retains its sixteen/eight admission unchanged.
+#[cfg(target_arch="wasm32")]
+pub enum SourceScene<'a,'s>{Cold(&'a crate::native_physics::Scene),Sealed(&'a std::cell::RefCell<&'s mut crate::native_physics::Scene>)}
+#[cfg(target_arch="wasm32")]
+pub struct SourceReady<'a,'s>{pub renderer:&'a Renderer,pub view:&'a View,pub ids:&'a sop_core::city_identity::CityIds,pub bodies:usize,pub scene:SourceScene<'a,'s>,pub epoch:u64,pub sequence:Option<u64>,pub map:&'a std::sync::Arc<sop_world::MapIndex>}
+#[cfg(target_arch="wasm32")]
+impl native_police::Pictures for SourceReady<'_,'_>{
+    fn preflight(&self,assets:&Assets,additional:usize)->Result<(),NetworkError>{
+        if additional>self.ids.capacity()||self.bodies>=police_cars::MAX_INSTANCES{return Err(NetworkError::Limit("Source Police actual picture obligations"));}
+        self.source_room(assets,self.ids)
+    }
+    fn source_room(&self,assets:&Assets,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
+        let primary=ids.capacity();
+        let check=|scene:&crate::native_physics::Scene|scene.owns_index(self.map)&&match self.sequence{
+            None=>scene.r2_acknowledged(self.epoch).unwrap_or(false),
+            Some(sequence)=>scene.r2_contacts_stamp()==Ok((self.epoch,sequence)),
+        };
+        let actual_phase=match &self.scene{
+            SourceScene::Cold(scene)=>check(scene),
+            SourceScene::Sealed(scene)=>scene.try_borrow().is_ok_and(|scene|check(&scene)),
+        };
+        if primary!=police_cars::MAX_INSTANCES||!self.ids.same_pool(ids)||self.view.people.capacity()!=primary
+            ||!actual_phase
+            ||!self.renderer.police_cars_ready(&assets.bodies)||!self.renderer.near_city_drivers_ready()
+            ||assets.roles().iter().any(|role|!self.renderer.source_police_people_ready_for(&role.source,primary)){
+            return Err(NetworkError::Invalid("full Source Police prepaid same-model picture room"));
+        }Ok(())
+    }
+    fn air(&self,assets:&Assets,capacity:usize)->bool{self.renderer.police_air_ready(&assets.air,capacity)}
+}
 struct Wheel {
     id: CityActorId,
     motion: HatchMotion,
@@ -59,12 +90,20 @@ pub struct View {
 }
 impl View {
     pub fn new(budget: &GraphBudget) -> Result<Self> {
-        let bytes=std::mem::size_of::<Self>()+police_cars::MAX_INSTANCES*(std::mem::size_of::<Wheel>()+std::mem::size_of::<police_cars::Instance>())+native_police::MAX_OFFICERS*std::mem::size_of::<(usize,CityActorId,AvatarDrawPacket)>();
+        Self::new_capacity(budget,native_police::MAX_OFFICERS)
+    }
+    #[cfg(target_arch="wasm32")]
+    pub fn new_source(budget:&GraphBudget,primary:usize)->Result<Self>{
+        ensure!(primary==police_cars::MAX_INSTANCES,"full Source Police actual primary picture scope");
+        Self::new_capacity(budget,primary)
+    }
+    fn new_capacity(budget:&GraphBudget,people:usize)->Result<Self>{
+        let bytes=std::mem::size_of::<Self>()+police_cars::MAX_INSTANCES*(std::mem::size_of::<Wheel>()+std::mem::size_of::<police_cars::Instance>())+people*std::mem::size_of::<(usize,CityActorId,AvatarDrawPacket)>();
         let memory=budget.reserve_memory(bytes)?;
         Ok(Self {
             wheels: Vec::with_capacity(police_cars::MAX_INSTANCES),
             input: Vec::with_capacity(police_cars::MAX_INSTANCES),
-            people: Vec::with_capacity(native_police::MAX_OFFICERS),
+            people: Vec::with_capacity(people),
             idle: Default::default(),
             _memory: memory,
         })
@@ -206,6 +245,7 @@ impl View {
         ensure!(time.is_finite(),"actual shared Police flash clock");
         ensure!(dt.is_finite() && dt >= 0., "police picture dt");
         let assets = police.assets().clone();
+        ensure!(police.contact_officers().len()<=self.people.capacity(),"actual prepaid Police packet room");
         self.input.clear();
         // Prune genuinely retired wheel owners, keeping history across each
         // Traffic -> chase -> loose handoff of the SAME full City key.
@@ -314,6 +354,7 @@ impl View {
         renderer.clear_police_people();
         for member in 0..2 {
             let prepared = assets.role(member);
+            if police.full_source(){renderer.update_source_police_packets(&prepared.source,&self.people)?;continue;}
             let mut indices = [0usize; native_police::MAX_OFFICERS];
             let mut count = 0;
             for (i, (role, _, _)) in self.people.iter().enumerate() {

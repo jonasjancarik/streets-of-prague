@@ -76,6 +76,20 @@ pub(crate) struct Bank {
 }
 const _: () = assert!(std::mem::size_of::<Bank>() <= 1024);
 impl Bank {
+    /// Original compact rows on storage devices; whole lossless texture rows
+    /// on portable devices. The actual padded resident is quoted before alloc.
+    pub fn padded_bytes(bytes:u64,mode:Mode)->Result<u64>{
+        ensure!(bytes>0&&bytes.is_multiple_of(16),"actual road packet vec4 rows");
+        if mode==Mode::Storage{Ok(bytes)}else{
+            bytes.checked_add(ROW_BYTES as u64-1).map(|n|n/ROW_BYTES as u64*ROW_BYTES as u64).ok_or_else(||anyhow::anyhow!("road packet row padding overflow"))
+        }
+    }
+    pub fn new_padded(device:&wgpu::Device,label:&str,bytes:u64,mode:Mode)->Result<Self>{
+        let resident=Self::padded_bytes(bytes,mode)?;
+        if mode==Mode::UintTexture{return Self::new(device,label,resident,mode);}
+        ensure!(resident<=device.limits().max_buffer_size&&resident<=device.limits().max_storage_buffer_binding_size,"actual packet storage limits");
+        Ok(Self::from_storage(device.create_buffer(&wgpu::BufferDescriptor{label:Some(label),size:resident,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false})))
+    }
     pub fn from_storage(buffer:wgpu::Buffer)->Self{Self{bytes:buffer.size(),resource:Resource::Storage(buffer)}}
     pub fn new(device: &wgpu::Device, label: &str, bytes: u64, mode: Mode) -> Result<Self> {
         ensure!(
@@ -304,6 +318,49 @@ pub(crate) fn near(mut s: String, mode: Mode) -> Result<String> {
     ));
     Ok(s)
 }
+/// The real Police appendix shares the ordinary Hatch/wheel/dent ABI. Only
+/// its four original integer beacon words need an additional lossless reader.
+pub(crate) fn police(s: String, mode: Mode, beacons: bool) -> Result<String> {
+    let mut s = near(s, mode)?;
+    if mode == Mode::Storage || !beacons {
+        return Ok(s);
+    }
+    replace_one(
+        &mut s,
+        "@group(1) @binding(3) var<storage,read> police_beacons:array<PoliceBeacon>;",
+        "@group(1) @binding(3) var road_police_beacon_texture:texture_2d<u32>;",
+    )?;
+    ensure!(s.matches("cars[police_beacons[i].pose]").count() == 3
+        && s.matches("police_beacons[i]").count() == 7,
+        "actual Police beacon pose/bar reads moved");
+    s = s.replace("cars[police_beacons[i].pose]", "road_car(road_police_beacon(i).pose)")
+        .replace("police_beacons[i]", "road_police_beacon(i)");
+    s.push_str("\nfn road_police_beacon(index:u32)->PoliceBeacon{let word=textureLoad(road_police_beacon_texture,vec2<i32>(i32(index%256u),i32(index/256u)),0);return PoliceBeacon(word.x,word.y,word.zw);}\n");
+    Ok(s)
+}
+pub(crate) fn air(mut s:String,mode:Mode,effects:bool)->Result<String>{
+    if mode==Mode::Storage{return Ok(s);}
+    let (name,kind,stride,fields,reads)=if effects{
+        ("road_air_fx","PoliceFx",11,{
+            let mut fields=vec![matrix("road_air_fx"),format!("mat4x4<f32>({})",(4..8).map(|i|load("road_air_fx",i)).collect::<Vec<_>>().join(","))];
+            fields.extend((8..11).map(|i|load("road_air_fx",i)));fields
+        },["fx[i]","fx[i.row]"])
+    }else{
+        ("road_air","AirPose",12,{
+            let mut fields=vec![matrix("road_air"),format!("mat4x4<f32>({})",(4..8).map(|i|load("road_air",i)).collect::<Vec<_>>().join(","))];
+            fields.extend((8..12).map(|i|load("road_air",i)));fields
+        },["air[i]","air[i.row]"])
+    };
+    let bank=if effects{"fx"}else{"air"};
+    // The authored Air declaration separates the variable token; FX does not.
+    let separator=if effects{""}else{" "};
+    replace_one(&mut s,&format!("@group(1)@binding(0)var<storage,read>{separator}{bank}:array<{kind}>;"),&format!("@group(1)@binding(0)var {name}_texture:texture_2d<u32>;"))?;
+    for (old,index) in reads.into_iter().zip(["i","i.row"]){
+        ensure!(s.matches(old).count()==1,"actual Source aircraft row read moved: {old}");
+        s=s.replacen(old,&format!("{name}({index})"),1);
+    }
+    s.push_str(&typed_loader(name,kind,stride,fields));Ok(s)
+}
 pub(crate) fn sedan(mut s: String, mode: Mode) -> Result<String> {
     if mode == Mode::Storage {
         return Ok(s);
@@ -390,6 +447,12 @@ mod tests {
             avatar::shader(crate::city_avatars::shader(Some(profile)).unwrap(),Mode::UintTexture).unwrap(),
         ];
         for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow", "M013"].into_iter().zip(sources).chain([
+            ("Police aircraft",air(crate::police_air::shader().unwrap(),Mode::UintTexture,false).unwrap()),
+            ("Police aircraft effects",air(crate::police_air::effect_shader().unwrap(),Mode::UintTexture,true).unwrap()),
+            ("Police legacy",crate::police_cars::portable_shader(None,false).unwrap()),
+            ("Police atmosphere",crate::police_cars::portable_shader(Some(profile),false).unwrap()),
+            ("Police beacon legacy",crate::police_cars::portable_shader(None,true).unwrap()),
+            ("Police beacon atmosphere",crate::police_cars::portable_shader(Some(profile),true).unwrap()),
             ("umbrellas vertex",crate::umbrellas::shader(true).unwrap()),
             ("spray vertex",crate::spray::vertex_shader().unwrap()),
             ("local mist volume",crate::local_mist::shader(1).unwrap()),

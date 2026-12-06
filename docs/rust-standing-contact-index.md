@@ -65,3 +65,42 @@ Production and test strict metadata pass in the isolated matching Source graph.
 The R113 failure remains preserved. Execution of the updated dense carrier and
 the strengthened existing Ujezd case is pending Root's coherent CPU batch;
 this lane has not run Cargo, a linked carrier, GPU or a performance measurement.
+
+## Remaining row-query cost and completed captured gate
+
+R116b executed upper-geometry coverage successfully, but the complete padded
+capture still refused at 51_59 row46/work65,538. A pinned Physics-only local
+replay reproduced that exact failure: initial indexing cost 3,783;51_61's 909
+trees cost 35,380, with no individual tree exceeding 64 work. That remaining
+cost came from repeated broad-query row discovery rather than exact triangles.
+The failed receipt, executable hashes and first dense-span attempt are kept.
+
+The same 1,058-body scratch now uses a dense checked prefix plus prebuilt
+`u16 {first,end}` occupied-row spans. Only genuine bodies are sorted. A query
+does one lower-row binary search; iteration reads the original f64 row key and
+stops at the first occupied row above the same conservatively padded upper
+bound. It never walks empty grid cells or narrows a geometric bound. Row/span
+reads, actual key reads, comparisons and candidate-body reads remain charged.
+
+The complete typed64-bit footprint, including padding, slice headers and four
+simultaneous iterator copies, is 55,520B within the previous 59,248B array alone:
+55,024B dense scratch,48B query and112B per iterator. No heap/retained record,
+shape, body or work-cap increase is involved. Empty bodies/row windows return
+before indexing; the existing brute-coverage case checks those paths too.
+
+The authorized local carrier builds only Physics against the exact completed
+R116b Core/World/third-party codegen graph, selected by artifact records and
+losslessly matched dependency fingerprints. All95 linked file hashes were
+verified unchanged before/after builds and equal across comparisons. Actual
+assets are read from the recorded Root manifest directory; no Root output,
+Core/World build, Cargo invocation or GPU is used.
+
+The same capture now executes all 1,595 rows/206 genuine body roots at 54,022
+of 65,536 work, required11/unsupported0, preserving the 1.3m all-axis replay
+margin and the complete fixed-size workspace. Brute overlap coverage and the
+actual fitted-wood case also execute successfully. This qualifies the captured
+warm query gate; the ordinary runtime, existing cold-cook/shape guards and
+performance acceptance remain separate. Final production/test strict metadata
+also pass against that exact linked graph. Args, source/input hashes, logs,
+failed comparisons and manifests remain under the owned
+`.codex-attachments/standing-cpu/` directory.

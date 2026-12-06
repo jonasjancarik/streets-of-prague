@@ -25,6 +25,7 @@ pub(crate) struct State {
 pub(super) fn sources<'a>(
     traffic: &'a NativeTraffic,
     motion: &'a NativeMotion,
+    police:Option<&'a crate::native_police::State>,
 ) -> impl Iterator<Item = ContactCandidate<'a>> {
     traffic
         .agents()
@@ -39,7 +40,9 @@ pub(super) fn sources<'a>(
             intent: None,
             loose: true,
         }))
+        .chain(police.into_iter().flat_map(|p|p.cars()).map(|c|ContactCandidate{vehicle:&c.vehicle,intent:Some(Intent::Police(c.r2_controls)),loose:false}))
 }
+pub(super) fn vehicle<'a>(id:CityActorId,traffic:&'a NativeTraffic,motion:&'a NativeMotion,police:Option<&'a crate::native_police::State>)->Option<&'a CityVehicle>{traffic.vehicle(id).or_else(||motion.vehicle(id)).or_else(||police?.vehicle(id))}
 pub(super) fn matrix(v: &CityVehicle, world: &impl Ground) -> Result<[[f64; 4]; 4]> {
     Ok(
         sop_core::presentation::car_transform(&v.car, &v.support, world)
@@ -78,6 +81,7 @@ impl State {
         scene: &Scene,
         traffic: &NativeTraffic,
         motion: &NativeMotion,
+        police:Option<&crate::native_police::State>,
         owned: Option<CityActorId>,
         centres: [[f64; 2]; 2],
         primaries: [Option<(&Car, f64)>; 2],
@@ -137,7 +141,7 @@ impl State {
             Ok(())
         };
         let result = (|| -> Result<(), String> {
-            for c in sources(traffic, motion) {
+            for c in sources(traffic, motion,police) {
                 let v = c.vehicle;
                 if Some(v.id()) == owned {
                     continue;
@@ -163,7 +167,7 @@ impl State {
                 }
             }
             self.plan.admit_contacts(
-                || sources(traffic, motion),
+                || sources(traffic, motion,police),
                 owned,
                 primaries,
                 |p, c| select(p, c, false, true, &mut counts, &mut self.support),
@@ -173,7 +177,7 @@ impl State {
                 if Some(id) == owned || self.plan.contains(id) {
                     continue;
                 }
-                if !traffic.retired_before_contacts(id) {
+                if !traffic.retired_before_contacts(id)&&!police.is_some_and(|p|p.retired_before_contacts(id)) {
                     return Err("actual finite Traffic provider disappeared".into());
                 }
                 self.plan.retired[n] = Some(id);
@@ -191,14 +195,13 @@ impl State {
         &self,
         traffic: &'a NativeTraffic,
         motion: &'a NativeMotion,
+        police:Option<&'a crate::native_police::State>,
         world: &impl Ground,
     ) -> Result<ridden::PreparedInputs<'a>> {
         let mut out = Vec::new();
         out.try_reserve_exact(self.plan.len())?;
         for p in self.plan.values.iter().flatten() {
-            let v = traffic
-                .vehicle(p.id)
-                .or_else(|| motion.vehicle(p.id))
+            let v = vehicle(p.id,traffic,motion,police)
                 .context("actual finite car owner absent")?;
             out.push(Some(ridden::Prepared {
                 vehicle: v,
@@ -212,6 +215,7 @@ impl State {
         &self,
         traffic: &'a mut NativeTraffic,
         motion: &'a mut NativeMotion,
+        police:Option<&'a mut crate::native_police::State>,
         world: &impl Ground,
         owned: Option<CityActorId>,
     ) -> Result<(ridden::Inputs<'a>, Option<&'a mut CityVehicle>)> {
@@ -219,7 +223,7 @@ impl State {
             .take(self.plan.len())
             .collect::<ridden::Inputs<'a>>();
         let mut loose_owned = None;
-        for v in traffic.vehicles_mut().chain(motion.vehicles_mut()) {
+        for v in traffic.vehicles_mut().chain(motion.vehicles_mut()).chain(police.into_iter().flat_map(|p|p.cars_mut()).map(|c|&mut c.vehicle)) {
             if Some(v.id()) == owned {
                 ensure!(loose_owned.is_none(), "actual owned body alias");
                 loose_owned = Some(v);
@@ -257,12 +261,13 @@ impl State {
         epoch: u64,
         traffic: &NativeTraffic,
         motion: &NativeMotion,
+        police:Option<&crate::native_police::State>,
         owned: Option<CityActorId>,
         primaries: [Option<(&Car, f64)>; 2],
         world: &impl Ground,
         input: &mut sop_physics::actors::Inputs,
     ) -> Result<bool> {
-        for candidate in sources(traffic, motion) {
+        for candidate in sources(traffic, motion,police) {
             let v = candidate.vehicle;
             if Some(v.id()) == owned || self.plan.contains(v.id()) {
                 continue;
@@ -272,7 +277,7 @@ impl State {
                 .flatten()
                 .map(|(c, h)| (c, Some(h)))
                 .chain(self.plan.ids().filter_map(|id| {
-                    sources(traffic, motion)
+                    sources(traffic, motion,police)
                         .find(|c| c.vehicle.id() == id)
                         .map(|c| (&c.vehicle.car, c.vehicle.support.height))
                 }));
@@ -293,6 +298,7 @@ impl State {
                 return Ok(false);
             }
             let held = traffic.actor_held(v.id())
+                ||police.is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==v.id()&&c.held))
                 || motion
                     .loose()
                     .iter()

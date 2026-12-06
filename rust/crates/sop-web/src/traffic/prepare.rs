@@ -24,6 +24,10 @@ impl City {
         );
         self.crowd.prepare_source_support(world)?;
         self.people_support=None;
+        let next=physics.scene.r2_next_sequence().map_err(|e|anyhow::anyhow!("Police next actual sole solve: {e:?}"))?;
+        let waiting=self.runtime.traffic.release_police_birth(world,self.epoch,next)?;
+        let waiting=if waiting.is_some(){waiting}else if let Some(p)=self.wanted.police_mut(){p.owner.release_source_births(world,u32::try_from(self.epoch)?,next)?}else{None};
+        if let Some(point)=waiting{if let Some(p)=self.wanted.police_mut(){p.owner.shot_readiness(Some(point));}self.wait=Some("actual_police_first_physical_support");return Ok(false);}
         let owner = physics
             .owner
             .as_mut()
@@ -37,6 +41,12 @@ impl City {
         {
             self.wait = Some("actual_player_support");
             return Ok(false);
+        }
+        if let Some(police)=self.wanted.police_mut(){
+            let target=Self::police_target(owner,game,world)?;
+            if let Some(point)=police.owner.sight_support(&self.runtime.traffic,world,&self.coverage,target.point,&self.crowd)?{
+                police.owner.shot_readiness(Some(point));self.wait=Some("actual_police_sight_support");return Ok(false);
+            }
         }
         let original = owner
             .player
@@ -71,6 +81,7 @@ impl City {
             &physics.scene,
             &self.runtime.traffic,
             &owner.motion,
+            self.wanted.police().map(|p|&*p.owner),
             owner.id,
             centres,
             primaries,
@@ -89,6 +100,7 @@ impl City {
             self.epoch,
             &self.runtime.traffic,
             &owner.motion,
+            self.wanted.police().map(|p|&*p.owner),
             owner.id,
             primaries,
             world,
@@ -152,7 +164,7 @@ impl City {
                 .runtime
                 .traffic
                 .vehicle(id)
-                .or_else(|| owner.motion.vehicle(id))
+                .or_else(|| owner.motion.vehicle(id)).or_else(||self.wanted.police()?.owner.vehicle(id))
                 .context("actual finite person query owner")?;
             physics
                 .scene
@@ -165,7 +177,7 @@ impl City {
                     .runtime
                     .traffic
                     .vehicle(id)
-                    .or_else(|| owner.motion.vehicle(id))
+                    .or_else(|| owner.motion.vehicle(id)).or_else(||self.wanted.police()?.owner.vehicle(id))
                     .context("actual proxy person query owner")?;
                 physics
                     .scene
@@ -238,6 +250,7 @@ impl City {
                 .push(candidate)
                 .map_err(|e| anyhow::anyhow!("actual person union: {e:?}"))?;
         }
+        if !self.prepare_police_people(&physics.scene,&mut physics.input,world)?{return Ok(false);}
         if let Some(w) = walker {
             physics
                 .input
@@ -246,7 +259,7 @@ impl City {
         }
         let prepared = self
             .plan
-            .prepared(&self.runtime.traffic, &owner.motion, world)?;
+            .prepared(&self.runtime.traffic, &owner.motion,self.wanted.police().map(|p|&*p.owner),world)?;
         physics
             .scene
             .set_r2_ridden_footprints(&prepared)
@@ -281,13 +294,14 @@ impl City {
         self.crowd
             .rigid_contacts
             .begin_with_revisions(stamp, ids, revisions)?;
-        let requests = super::ridden::sources(&self.runtime.traffic, &owner.motion)
+        self.begin_police_people(&physics.input,stamp)?;
+        let requests = super::ridden::sources(&self.runtime.traffic, &owner.motion,self.wanted.police().map(|p|&*p.owner))
             .filter(|c| {
                 Some(c.vehicle.id()) != owner.id
                     && c.vehicle.car.cycle_rider().is_some()
                     && (c.loose
                         || self.plan.plan.contains(c.vehicle.id())
-                        || super::ridden::sources(&self.runtime.traffic, &owner.motion).any(|p| {
+                        || super::ridden::sources(&self.runtime.traffic, &owner.motion,self.wanted.police().map(|p|&*p.owner)).any(|p| {
                             p.vehicle.id() != c.vehicle.id()
                                 && sop_physics::driver::contact_reachable(
                                     &c.vehicle.car,

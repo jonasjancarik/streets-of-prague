@@ -51,6 +51,38 @@ pub struct Shot {
     pub to: [f64; 3],
     pub hit: bool,
 }
+/// Source police.ts chase window branch. The host supplies the same canonical
+/// car muzzle/target heights and original same-level result, not a new ray body.
+#[derive(Clone,Copy,Debug)]
+pub struct CarShotFrame {
+    pub shot:ShotFrame,
+    pub dt:f64,
+    pub crew:bool,
+    pub hunting:bool,
+    pub target_air:bool,
+    pub same_level:bool,
+    pub arresting:bool,
+}
+pub fn car_shot(
+    reload:&mut Option<f64>,frame:CarShotFrame,
+    clear:&mut impl FnMut()->Result<bool,NetworkError>,
+    random:&mut impl FnMut()->f64,
+)->Result<Option<Shot>,NetworkError>{
+    if !frame.dt.is_finite()||!(0. ..=1.).contains(&frame.dt)||frame.shot.stars>5||reload.is_some_and(|t|!t.is_finite())||frame.shot.from.into_iter().chain(frame.shot.to).chain([frame.shot.speed]).any(|v|!v.is_finite())||frame.shot.speed<0.{
+        return Err(NetworkError::Invalid("Source chase window shot frame"));
+    }
+    let next=reload.unwrap_or(1.)-frame.dt;
+    let distance=(frame.shot.to[0]-frame.shot.from[0]).hypot(frame.shot.to[1]-frame.shot.from[1]);
+    let eligible=frame.crew&&!frame.hunting&&frame.shot.stars>=4&&!frame.target_air&&frame.same_level&&distance<24.&&next<=0.;
+    // Missing actual geometry holds before the timer commits or any RNG draw.
+    let ready=eligible&&clear()?;
+    *reload=Some(next);
+    if !ready{return Ok(None);}
+    *reload=Some(shot_pace(frame.shot.stars,random)?+1.);
+    // Source resets pace before shoot(), whose first action is this guard.
+    if frame.arresting{return Ok(None);}
+    shot(frame.shot,random).map(Some)
+}
 pub const TRACERS: usize = 24;
 #[derive(Clone, Copy, Debug)]
 struct Trace { shot: Shot, length: f64, age: f64 }
@@ -162,6 +194,27 @@ mod tests {
             stars: 3,
             difficulty: GunDifficulty::Normal,
         }
+    }
+    #[test]
+    fn car_window_shots_keep_source_timer_level_range_and_draw_order(){
+        let input=CarShotFrame{shot:ShotFrame{stars:4,..frame()},dt:1.,crew:true,hunting:false,target_air:false,same_level:true,arresting:false};
+        let mut timer=None;let mut draws=0;
+        let result=car_shot(&mut timer,input,&mut||Ok(true),&mut||{draws+=1;0.}).unwrap().unwrap();
+        assert!(result.hit);assert_eq!(draws,2);assert_eq!(timer,Some(1.7));
+        let mut timer=Some(0.);let mut draws=0;
+        assert!(car_shot(&mut timer,input,&mut||Err(NetworkError::Invalid("actual missing window sight")),&mut||{draws+=1;0.}).is_err());
+        assert_eq!(timer,Some(0.));assert_eq!(draws,0);
+        for changed in [CarShotFrame{crew:false,..input},CarShotFrame{hunting:true,..input},CarShotFrame{same_level:false,..input},CarShotFrame{target_air:true,..input},CarShotFrame{shot:ShotFrame{stars:3,..input.shot},..input}]{
+            let mut timer=None;let mut draws=0;
+            assert!(car_shot(&mut timer,changed,&mut||panic!("Source short-circuit must not query sight"),&mut||{draws+=1;0.}).unwrap().is_none());
+            assert_eq!(timer,Some(0.));assert_eq!(draws,0);
+        }
+        let mut timer=None;let mut draws=0;
+        assert!(car_shot(&mut timer,CarShotFrame{arresting:true,..input},&mut||Ok(true),&mut||{draws+=1;0.}).unwrap().is_none());
+        assert_eq!(draws,1);assert_eq!(timer,Some(1.7));
+        let mut timer=None;let mut choices=[0.4,0.99,0.25,0.5,0.75].into_iter();
+        assert!(!car_shot(&mut timer,input,&mut||Ok(true),&mut||choices.next().expect("only original shot draws")).unwrap().unwrap().hit);
+        assert!(choices.next().is_none());
     }
     #[test]
     fn hit_and_miss_consume_only_their_actual_callback_draws() {

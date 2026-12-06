@@ -14,6 +14,9 @@ use std::{mem::size_of, ops::Range, sync::Arc};
 #[path = "police_air_fx.rs"]
 mod fx;
 pub use fx::{Spot, shader as effect_shader};
+#[path = "police_air/pose_room.rs"]
+mod pose_room;
+pub use pose_room::{AirPoseRoomBytes, AirPoseRoomRequest, ReadyAirPoseRoom};
 
 #[derive(Clone, Copy)]
 pub struct Instance {
@@ -119,6 +122,7 @@ struct Packed {
     specular: [f32; 4],
     paint: [f32; 4],
 }
+#[derive(Clone, PartialEq)]
 struct Draw {
     vertices: Range<u32>,
     row: u32,
@@ -131,7 +135,7 @@ pub struct Ready {
     scene: Arc<()>,
     samples: u32,
     vertices: wgpu::Buffer,
-    poses: wgpu::Buffer,
+    poses: crate::road_pose::Bank,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
     pipelines: [crate::sun_shadows::Pipeline; 8],
@@ -195,6 +199,7 @@ pub fn coordinator_bytes(source: &PreparedPoliceAir, capacity: usize) -> Result<
         .context("police air CPU coordinator arithmetic")
 }
 impl Ready {
+    pub(crate) fn queue_bytes(&self)->u64{self.poses.buffer_bytes()+self.poses.texture_bytes()+self.effects.queue_bytes()}
     pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
         let scene = r.source_scene.as_ref().context("police air Source scene")?;
@@ -287,11 +292,11 @@ impl Renderer {
             scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
             "police air atmosphere profile"
         );
-        let bytes = gpu_bytes(source, capacity)?;
-        let row_count = capacity * groups(source);
+        let mode=crate::road_pose::Mode::for_renderer(self);
+        let bytes = gpu_bytes_mode(source,capacity,mode)?;
+        let row_count = capacity.checked_mul(groups(source)).context("actual aircraft row capacity")?;
         ensure!(
-            (row_count * size_of::<Packed>()) as u64
-                <= self.device.limits().max_storage_buffer_binding_size,
+            if mode==crate::road_pose::Mode::Storage{(row_count*size_of::<Packed>())as u64<=self.device.limits().max_storage_buffer_binding_size}else{self.device.limits().max_sampled_textures_per_shader_stage>=16&&crate::road_pose::Bank::padded_bytes((row_count*size_of::<Packed>())as u64,mode)?/4096<=u64::from(self.device.limits().max_texture_dimension_2d)},
             "police air storage limit"
         );
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -302,35 +307,17 @@ impl Renderer {
             bytemuck::cast_slice(source.vertices()),
             wgpu::BufferUsages::VERTEX,
         )?;
-        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Source helicopter material poses"),
-            size: (row_count * size_of::<Packed>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let poses=crate::road_pose::Bank::new_padded(&self.device,"Source helicopter material poses",(row_count*size_of::<Packed>())as u64,mode)?;
+        let layout=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{
+            label:Some("Source police air material poses"),
+            entries:&[packet_entry(mode,(row_count*size_of::<Packed>())as u64)],
         });
-        let layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Source police air material poses"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(
-                            (row_count * size_of::<Packed>()) as u64,
-                        ),
-                    },
-                    count: None,
-                }],
-            });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Source police air poses"),
             layout: &layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: poses.as_entire_binding(),
+                resource: poses.binding(),
             }],
         });
         let empty_layout = self
@@ -363,7 +350,7 @@ impl Renderer {
             });
         let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("actual police air Source shader"),
-                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::road_pose::air(shader()?,mode,false)?.into()),
             },self.shadow_quality());
         const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32,4=>Float32,5=>Float32];
         let pipelines = std::array::from_fn(|flags| {
@@ -426,11 +413,7 @@ impl Renderer {
         // in this reverse declaration order, with no await while they are live.
         let oom = oom.pop();
         let validation = validation.pop();
-        let submit = self.queue.submit([]);
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submit),
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })?;
+        self.wait_source_preparation().await?;
         if let Some(error) = validation.await.or(oom.await) {
             anyhow::bail!("police air GPU preparation: {error}");
         }
@@ -500,6 +483,11 @@ impl Renderer {
         input: &[Instance],
     ) -> Result<()> {
         self.update_aircraft_iter(source, input.iter().copied().map(AircraftInstance::from))
+    }
+    /// Borrow an existing owned Source entry list; no duplicate input Vec or
+    /// aircraft/density cap is introduced for a browser host.
+    pub fn update_police_air_iter(&mut self,source:&PreparedPoliceAir,input:impl ExactSizeIterator<Item=Instance>+Clone)->Result<()>{
+        self.update_aircraft_iter(source,input.map(AircraftInstance::from))
     }
     /// One actual draw owner for police and player aircraft. The host combines
     /// already-owned packets before upload, so neither family clears the other.
@@ -610,8 +598,7 @@ impl Renderer {
             ready.ids.push(instance.key);
         }
         if !ready.rows.is_empty() {
-            self.queue
-                .write_buffer(&ready.poses, 0, bytemuck::cast_slice(&ready.rows));
+            ready.poses.write(&self.queue,bytemuck::cast_slice(&ready.rows));
         }
         ready.sequence = ready
             .sequence
@@ -639,6 +626,20 @@ fn paint(domain: Domain, wrecked: bool, painted: u8, transparent: bool) -> [f32;
     colour.map_or([0.; 4], |c| {
         [c[0], c[1], c[2], 1.]
     })
+}
+
+
+fn packet_entry(mode:crate::road_pose::Mode,bytes:u64)->wgpu::BindGroupLayoutEntry{
+    let mut entry=mode.entry(0,bytes);entry.visibility=wgpu::ShaderStages::VERTEX|wgpu::ShaderStages::FRAGMENT;entry
+}
+fn gpu_bytes_mode(source:&PreparedPoliceAir,capacity:usize,mode:crate::road_pose::Mode)->Result<u64>{
+    ensure!(capacity>0,"actual nonempty air draw allocation");
+    let rows=capacity.checked_mul(groups(source)).and_then(|n|n.checked_mul(size_of::<Packed>())).context("actual aircraft pose bytes")?;
+    crate::road_pose::Bank::padded_bytes(rows as u64,mode)?.checked_add(std::mem::size_of_val(source.vertices())as u64)
+        .and_then(|b|b.checked_add(fx::gpu_bytes_mode(mode).ok()?)).context("actual aircraft GPU ownership invoice")
+}
+impl Renderer{
+    pub fn police_air_gpu_bytes(&self,source:&PreparedPoliceAir,capacity:usize)->Result<u64>{gpu_bytes_mode(source,capacity,crate::road_pose::Mode::for_renderer(self))}
 }
 
 #[cfg(test)]

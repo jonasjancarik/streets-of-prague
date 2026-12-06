@@ -188,10 +188,10 @@ impl WebGame {
         // A visible minimap whose rebuild was deferred for room gets the next
         // frame before optional prefetch takes the room again (one look).
         let hold=self.minimap.as_ref().is_some_and(|m|m.waiting_for_room());
-        self.source.as_mut().map_or(Ok(None),|s|s.job(hold)).map_err(js_error)
+        self.source.as_mut().map_or(Ok(None),|s|s.job(hold,self.gpu.as_ref().map(|g|&g.renderer))).map_err(js_error)
     }
     pub fn source_finish(&mut self,result:crate::source::SourceResult)->Result<(),JsValue> {
-        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result).map_err(js_error)
+        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result,self.gpu.as_mut().map(|g|&mut g.renderer)).map_err(js_error)
     }
 
     pub fn source_restore_request(&mut self,raw:&str)->Result<(),JsValue>{
@@ -278,6 +278,7 @@ impl WebGame {
         for c in frame.changes().filter(|c| c.key == sop_app::gamepad::KeyCode::KeyQ) {
             horn_tick |= self.horn(c.down);
         }
+        for c in frame.changes().filter(|c|c.key==sop_app::gamepad::KeyCode::KeyX&&c.down){let _=c;self.beacon();}
         let changes: Vec<_> = frame
             .changes()
             .map(|c| serde_json::json!({"key":c.key,"down":c.down}))
@@ -314,6 +315,13 @@ impl WebGame {
         Ok(())
     }
 
+    pub fn beacon_available(&self)->bool{self.game.driving&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)&&self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).is_some_and(|o|o.player.source_police_taken())}
+    pub fn beacon(&mut self)->bool{
+        if self.game.paused||self.game.boarding.active()||!self.game.driving||self.game.car.burnt==Some(true)||!sop_core::traffic::CityVehicle::supported_police_body(&self.game.car){return false;}
+        let ready=self.source.as_ref().is_some_and(|s|s.arrival.is_none()&&s.traffic.as_ref().is_some_and(|c|c.ready()&&!c.held)&&s.physics.as_ref().is_some_and(|p|!p.scene.r2_pending_contacts()&&p.owner.as_ref().is_some_and(|o|o.player.source_police_taken())));
+        if !ready{return false;}
+        use sop_core::driving::Beacon;self.game.car.beacon=Some(match self.game.car.beacon.unwrap_or(Beacon::Lights){Beacon::Lights=>Beacon::Siren,Beacon::Siren=>Beacon::Off,Beacon::Off=>Beacon::Lights});true
+    }
     pub fn driving(&self) -> bool { self.game.driving }
     pub fn paused(&self) -> bool { self.game.paused }
 
@@ -823,7 +831,8 @@ impl WebGame {
             // canonical pixels again for this renderer only.
             source.reload_materials(self.mvp.tunnel_finishes.as_ref().ok_or_else(||js_error("Source tunnel inputs"))?).await.map_err(js_error)?;
             let bytes=crate::gpu::BrowserGpu::target_bytes(next.config.width,next.config.height,self.ambient_prepared).map_err(js_error)?;
-            let deferred=self.van.as_ref().map(|v|v.deferred_gpu_bytes(&next.renderer)).transpose().map_err(js_error)?.unwrap_or(0)+self.traffic_assets.as_ref().map_or(0,|t|t.gpu);
+            let police=self.traffic_assets.as_ref().map(|t|source.plan_police_gpu(&t.police,&next.renderer)).transpose().map_err(js_error)?.unwrap_or(0);
+            let deferred=self.van.as_ref().map(|v|v.deferred_gpu_bytes(&next.renderer)).transpose().map_err(js_error)?.unwrap_or(0)+self.traffic_assets.as_ref().map_or(0,|t|t.gpu)+police;
             let shadow=next.renderer.shadow_quality();
             let _cold=if deferred==0{source.begin_material_gpu(bytes,shadow)}else{source.begin_material_gpu_deferred(bytes,deferred,shadow)}.map_err(js_error)?;
             let _weather_cold=source.precipitation_preparation_credit().map_err(js_error)?;
@@ -838,7 +847,7 @@ impl WebGame {
             source.release_material_pixels().map_err(js_error)?;
             source.admit_actor_gpu().map_err(js_error)?;
             if let Some(v)=self.van.as_ref(){v.prepare_near(&mut next.renderer,&source.cache).await.map_err(js_error)?;}
-            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph,&source.cache).await.map_err(js_error)?;}
+            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph,&source.cache,source.police_air_capacity).await.map_err(js_error)?;}
         }
         if let Some(source)=self.source.as_mut(){source.actors_ready(&next.renderer).map_err(js_error)?;source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
         if let Some(umbrellas)=self.umbrellas.as_ref(){
@@ -904,7 +913,7 @@ impl WebGame {
                 city.view=Some(Box::new(assets.view(&self.mvp,&city.graph).map_err(js_error)?));
                 let signals=std::sync::Arc::new(sop_world::signals::Source::decode(source.index.clone(),&assets.signals,&city.graph).map_err(js_error)?);
                 city.runtime.traffic.install_signals(signals,&source.index).map_err(js_error)?;
-                city.wanted=sop_core::police::Wanted::new(&city.graph,session.baseline.as_ref().context("actual imported Source document").map_err(js_error)?.field_value(&["heat"]).map_err(js_error)?.and_then(|v|v.as_f64()).context("actual saved heat").map_err(js_error)?).map_err(js_error)?;
+                city.wanted=crate::police::Law::cold(&city.graph,session.baseline.as_ref().context("actual imported Source document").map_err(js_error)?.field_value(&["heat"]).map_err(js_error)?.and_then(|v|v.as_f64()).context("actual saved heat").map_err(js_error)?).map_err(js_error)?;
                 city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
                 let candidate=current.reset_in_city(&source.cache,source.index.clone(),&source.coverage,&mut game,&ground,restored,self.van.as_ref(),&self.mvp,Some((&city.graph,&city.ids))).map_err(js_error)?;
                 if game.car.two_wheel().is_some()&&game.driving{city.carried.carry(game.car.courier);}
@@ -983,7 +992,7 @@ impl WebGame {
         let raw = sop_app::persistence::encode(&data).map_err(js_error)?;
         store.set_item(&key, &raw)?; // Quota/permission errors leave the old value intact.
         self.session.base_car=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
-        self.session.baseline = Some(data);
+        self.session.baseline = Some(std::sync::Arc::new(data));self.session.constructor_choice=None;
         Ok(raw)
     }
     pub fn load_slot(&mut self, slot: &str) -> Result<(), JsValue> {
@@ -1133,12 +1142,13 @@ impl WebGame {
         }
         let car_areas=if materials&&mvp.detailed_avatar.is_some()&&profile!=Profile::Traffic{let state=source.as_ref().context("foreground car areas Source owner")?;Some(crate::car_environment::Owner::prepare(&state.cache,&state.index,state.asset_base()).await?)}else{None};
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Traffic=>Some(crate::van::Request::Traffic),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
-        let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
+        let mut van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
         let traffic_assets=if profile==Profile::Traffic{
             let state=source.as_mut().context("actual traffic Source owner")?;
-            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets,state.asset_base()).await?;
+            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets,state.asset_base(),&state.index).await?;
             state.add_actor_gpu(prepared.gpu,0,"actual traffic driver/cycle/person banks")?;Some(prepared)
         }else{None};
+        if let (Some(roads),Some(traffic))=(van.as_mut(),traffic_assets.as_ref()){roads.bind_police(&traffic.police,&mvp.world.index)?;}
         let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
         ensure!(game.step_ready(mvp.world.as_ref(),1./60.),"initial browser collision support absent");
         if let Some(traffic)=traffic_assets.as_ref(){source.as_mut().context("actual traffic Source owner")?.enable_traffic(&mvp,&game,traffic).await?;}
@@ -1164,7 +1174,8 @@ impl WebGame {
             let state=source.as_mut().context("Source material scope")?;
             state.load_materials(&assets,mvp.tunnel_finishes.as_ref().context("Source tunnel inputs")?).await?;
             let bytes=crate::gpu::BrowserGpu::target_bytes(gpu.config.width,gpu.config.height,post_request.level>0)?;
-            let deferred=van.as_ref().map(|v|v.deferred_gpu_bytes(&gpu.renderer)).transpose()?.unwrap_or(0)+traffic_assets.as_ref().map_or(0,|t|t.gpu);
+            let police=traffic_assets.as_ref().map(|t|state.plan_police_gpu(&t.police,&gpu.renderer)).transpose()?.unwrap_or(0);
+            let deferred=van.as_ref().map(|v|v.deferred_gpu_bytes(&gpu.renderer)).transpose()?.unwrap_or(0)+traffic_assets.as_ref().map_or(0,|t|t.gpu)+police;
             let shadow=gpu.renderer.shadow_quality();
             let _cold=if deferred==0{state.begin_material_gpu(bytes,shadow)}else{state.begin_material_gpu_deferred(bytes,deferred,shadow)}?;
             let mut query=Game::default();query.refresh_support(mvp.world.as_ref());
@@ -1186,7 +1197,7 @@ impl WebGame {
             state.release_material_pixels()?;
             state.admit_actor_gpu()?;
             if let Some(v)=van.as_ref(){v.prepare_near(&mut gpu.renderer,&state.cache).await?;}
-            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph,&state.cache).await?;}
+            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph,&state.cache,state.police_air_capacity).await?;}
         }
         // Initial page is small and uses the same bounded upload batches. Yield
         // to the browser between them; no Game is published without real floor.
@@ -1357,7 +1368,7 @@ impl WebGame {
     }
     fn with_traffic_heat(&self,data:sop_app::persistence::SaveData)->Result<sop_app::persistence::SaveData>{
         if let Some(city)=self.source.as_ref().and_then(|s|s.traffic.as_ref()){
-            ensure!(!city.held&&!city.take.active()&&!city.cycle_take.active(),"Source capture waits for actual Traffic/driver phase");
+            ensure!(!city.held&&!city.take.active()&&!city.cycle_take.active()&&!city.wanted.police().is_some_and(|p|p.arrest.active()||p.recovery.state.frozen>0.||p.recovery.state.wasted_t>0.||p.pending_take.is_some()),"Source capture waits for actual Police/Traffic/player phase");
             Ok(data.patched([sop_app::persistence::SavePatch::set(&["heat"],serde_json::json!(city.wanted.heat()))])?)
         }else{Ok(data)}
     }
@@ -1453,7 +1464,7 @@ impl WebGame {
             let size=self.gpu.as_ref().context("actual traffic renderer")?;
             let radius=self.overhead_zoom.offscreen_radius(camera.fov,size.config.width.max(1)as f64/size.config.height.max(1)as f64)?;
             let season=sop_core::season::Season::at(self.session.progress.season_day).context("actual traffic season")?;
-            if !source.traffic_boot(&self.mvp,&mut self.game,traffic_assets,self.van.as_ref().context("actual traffic road bank")?,camera,radius,self.session.progress.clock.t,sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},&mut self.session.random)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+            if !source.traffic_boot(&self.mvp,&mut self.game,traffic_assets,self.van.as_ref().context("actual traffic road bank")?,&size.renderer,camera,radius,self.session.progress.clock.t,sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},&mut self.session.random)?{source.holds+=1;self.accumulator=0.;return Ok(());}
             if source.traffic.as_mut().is_some_and(|c|c.stock.take_picture_reset().is_some()){
                 let original=source.physics.as_ref().and_then(|p|p.owner.as_ref()).context("actual cold Original owner")?.player.original_storage(&self.game).0;
                 if let Some(d)=self.detailed.as_mut(){d.reset_original(&self.mvp,original)?;}
@@ -1512,11 +1523,11 @@ impl WebGame {
                         let radius=self.overhead_zoom.offscreen_radius(camera.fov,gpu.config.width.max(1)as f64/gpu.config.height.max(1)as f64)?;
                         let season=sop_core::season::Season::at(self.session.progress.season_day).context("actual traffic season")?;
                         let mut clock=self.session.progress.clock;clock.advance(1./60.);
-                        let scope=crate::traffic::Scope{epoch:source.physics.as_ref().context("actual traffic Scene")?.epoch,clock:clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before};
+                        let scope=crate::traffic::Scope{epoch:source.physics.as_ref().context("actual traffic Scene")?.epoch,clock:clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before,dim:Self::source_input(&self.session,&self.game).sky(camera)?.lighting.dark,guns:self.settings.as_ref().map_or(Default::default(),|s|s.gun_difficulty())};
                         // AUDIO ONLY: the City's actual (scene epoch, controller
                         // step_sequence) before this call; read-only.
                         let honk_before=source.traffic.as_ref().map(|c|(c.epoch,c.runtime.traffic.step_sequence()));
-                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress.health,&mut self.audio)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress,&gpu.renderer,&mut self.audio)?{source.holds+=1;self.accumulator=0.;return Ok(());}
                         // AUDIO ONLY (Source Traffic.onHonk -> Sound.toot): this
                         // accepted step's own ordered events and pre-controller
                         // origins, borrowed before the next step replaces them,
@@ -1635,7 +1646,7 @@ impl WebGame {
         // Source honk per-frame rule (a horn held after leaving the vehicle
         // stops), then Settings > Sound's player-horn readiness. Audio only.
         self.audio.horn_frame(&self.game);
-        if let Some(s)=self.settings.as_mut(){s.set_player_horn(self.audio.player_horn_ready());}
+        if let Some(s)=self.settings.as_mut(){s.set_player_horn(self.audio.player_horn_ready());s.set_police_audio(self.audio.player_horn_ready()&&city.as_deref().is_some_and(|c|c.wanted.police().is_some()));}
         // Source surfaceT/surfaceUnder at the occupied car from the resident
         // tiles' own street receipts (shared TyreLatch), then the one update.
         self.audio.tyre_material(&ground,&self.game,dt);
@@ -1645,6 +1656,7 @@ impl WebGame {
         // then the ambience inputs from the resident Source tiles.
         if matches!(ground,crate::source::View::Source(_)) {self.audio.weather(self.session.progress.weather.conditions());}
         self.audio.ambience(dt,&self.game,&self.session.progress,&ground);
+        if let Some(police)=city.as_deref().and_then(|c|c.wanted.police()){self.audio.police(&police.owner,&self.game,owner.as_ref().and_then(|o|o.player.city_id()),&ground,self.last_camera)?;}
         // Source passing traffic (same Sound.update, after the Ambience): the
         // actual Traffic agents borrowed for this call, never detached loose
         // cars; unknown (nothing submitted) until the City's genuine
@@ -1716,7 +1728,9 @@ impl WebGame {
         gpu.renderer.canopy_pose(frame.canopy)?;
         // Host HTML supplies responsive, accessible input hints. The fixed
         // desktop bitmap instructions otherwise overlap phone controls.
-        gpu.renderer.hud(&[], gpu.config.width, gpu.config.height);
+        let language=self.settings.as_ref().map_or(sop_app::persistence::preferences::Lang::En,|s|s.language());
+        let rows=city.as_deref_mut().and_then(|c|c.wanted.police_mut()).map_or(&[][..],|p|p.rows(language));
+        gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         // Source minimap.update(dt, minimapOn() && !vr.active, me): the shared
         // picture from the streamed tiles' streets, drawn by the renderer in
         // the display pass. A headset has no minimap; GPU recovery rebuilds
@@ -1795,13 +1809,14 @@ impl WebGame {
                 if let Some(state)=self.detailed.as_mut(){state.update_with_areas(&self.mvp,&self.game,&ground,camera,presentation_dt,self.session.progress.clock.night(),Some((owner,assets)),&mut classify)?;}
             }else if let Some(state)=self.detailed.as_mut(){state.update_with_areas(&self.mvp,&self.game,&ground,camera,presentation_dt,self.session.progress.clock.night(),None,&mut classify)?;}
         }
+        let post_sky=self.materials.then(||input.sky(camera)).transpose()?;
         if let Some(owner)=owner.as_deref_mut(){
             let assets=self.van.as_ref().context("same saved Van Source assets absent")?;
             if let Some(state)=self.detailed.as_mut(){state.publish_with_original(&self.mvp,owner.player.original_storage(&self.game).0,&self.game,&mut gpu.renderer)?;}
             let car_conditions=self.session.progress.weather.conditions();
             let car_weather=sop_render::formed_sedan::Weather::new(car_conditions.wet as f32,car_conditions.cover as f32)?;
             if let Some(city)=city.as_deref_mut(){
-                if !city.picture(owner,&self.mvp,self.traffic_assets.as_ref().context("actual traffic assets")?,&mut self.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,self.session.progress.clock.night(),car_weather,&mut gpu.renderer,self.umbrellas.as_ref().map(|current|crate::umbrellas::Input{current,cover:weather.as_deref().expect("material Source weather checked"),rain:input.weather.rain,pending:umbrella_pending}))?{return Ok(());}
+                if !city.picture(owner,&self.mvp,self.traffic_assets.as_ref().context("actual traffic assets")?,&mut self.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,self.session.progress.clock.night(),self.session.progress.clock.t,weather.as_deref().context("actual Police visual clock")?.time,post_sky.as_ref().context("actual Police shared sky")?,car_weather,&mut gpu.renderer,self.umbrellas.as_ref().map(|current|crate::umbrellas::Input{current,cover:weather.as_deref().expect("material Source weather checked"),rain:input.weather.rain,pending:umbrella_pending}))?{return Ok(());}
             }else{owner.publish(assets,&self.game,camera,gpu.config.width as f32/gpu.config.height as f32,&mut gpu.renderer,car_weather)?;}
         }else if let Some(state)=self.detailed.as_mut(){state.publish(&self.mvp,&self.game,&mut gpu.renderer)?;}
         if !umbrella_pending&&let Some(umbrellas)=self.umbrellas.as_mut()&&let Some(city)=city.as_deref(){
@@ -1809,10 +1824,16 @@ impl WebGame {
             let view=city.view.as_ref().context("Source umbrella actual people picture")?;
             umbrellas.prepare_with(&city.crowd,input.weather.rain,input.street,u32::try_from(city.epoch)?,&self.mvp.world.index,&gpu.renderer,&mut|x,y,h|cover.umbrella_sheltered(x,y,h),&mut|id|view.umbrella_hand(id))?;
         }
+        let now=js_sys::Date::now()/1000.;
+        let mut police_fade=0.;
+        if let Some(police)=city.as_deref_mut().and_then(|c|c.wanted.police_mut()){
+            police.fade.target(police.arrest.fade,now);police_fade=police.fade.value(now);
+            if !police.arrest.visible{gpu.renderer.avatar_visible(false);if self.detailed.is_some(){gpu.renderer.detailed_avatar_visible(false)?;}}
+        }
         // After the owned body's own cockpit publication (cleared unless that
         // body is the cab): the Original's glass/SELF only with its cab eye.
         gpu.renderer.set_original_hatch_cockpit(self.cockpit.original())?;
-        let post_sky=self.materials.then(||input.sky(camera)).transpose()?;
+
         if let Some(sky)=&post_sky{
             let context=crate::post::Context{epoch:owner.as_deref().map_or(0,|o|o.epoch),night:sky.lighting.dark,wet:input.weather.wet};
             if !self.post_picture.accept(&self.game,&ground,crate::post::Owners{owner:owner.as_deref(),city:city.as_deref()},post,context)?{return Ok(());}
@@ -1863,7 +1884,7 @@ impl WebGame {
                     let height=if input.street{100.}else{camera.eye[1]-camera.target[1]};
                     let radius=height*(camera.fov.to_radians()/2.).tan()*1f64.hypot(gpu.config.width as f64/gpu.config.height as f64)+15.;
                     if support.is_none(){weather.pending=true;}
-                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,mist_origin,(epoch,volume_bank),self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?)?);
+                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,mist_origin,(epoch,volume_bank),self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?,police_fade)?);
                 }else{gpu.renderer.draw_frame(&view,gpu.depth.as_ref().context("legacy depth")?,camera,gpu.config.width,gpu.config.height,None);}
                 gpu.renderer.queue.present(output);
                 self.frames += 1;

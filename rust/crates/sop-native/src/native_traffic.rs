@@ -36,6 +36,8 @@ mod population;
 mod bus;
 #[path = "native_traffic_refuse.rs"]
 mod refuse;
+#[path="native_traffic_police_birth.rs"]
+pub(crate) mod police_birth;
 #[allow(unused_imports, reason = "Main owns Refuse; isolated legacy traffic carriers import only their existing consumers")]
 pub(crate) use refuse::{Construction as RefuseConstruction, Staged as RefuseStaged};
 #[path = "native_traffic_arrival.rs"]
@@ -646,6 +648,7 @@ pub struct NativeTraffic {
     parking_frozen:Vec<parked_queries::Frame>,
     _parking_frame_memory:sop_core::network::GraphMemory,
     refuse_birth: Option<refuse::Birth>,
+    police_birth:Option<Box<police_birth::Birth>>,
     r2_movers:R2Movers,
     bus_navigation:Option<bus::Guard>,
     bus_refill_pending:bool,
@@ -796,6 +799,7 @@ impl NativeTraffic {
         Ok(Self {
             parking_sources,parking_frozen,_parking_frame_memory:parking_frame_memory,
             refuse_birth: None,
+            police_birth:None,
             r2_movers,
             bus_navigation:None,
             bus_refill_pending:false,
@@ -925,6 +929,8 @@ impl NativeTraffic {
     pub fn signal_status(&self) -> signals::Status {
         self.signals.status()
     }
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn police_signal_source(&self)->Option<&Arc<sop_world::signals::Source>>{self.signals.source.as_ref()}
     /// Initialization was attempted successfully, including an interrupted
     /// initial batch. Continue those attempts with step(), not initialize().
     pub fn initialized(&self) -> bool {
@@ -1611,7 +1617,7 @@ impl NativeTraffic {
         self.held_mask.clear();
         for a in self.traffic.agents() {
             let id = a.vehicle().id();
-            if self.current_refuse_birth(id)||!traffic_footprint_ready(world, &a.vehicle().car)||self.bus_navigation.as_ref().is_some_and(|b|b.holds(id)) {
+            if self.current_refuse_birth(id)||self.current_police_birth(id)||!traffic_footprint_ready(world, &a.vehicle().car)||self.bus_navigation.as_ref().is_some_and(|b|b.holds(id)) {
                 if self.held_mask.len()==self.held_mask.capacity(){return Err(NetworkError::Limit("Traffic actual held car union"));}self.held_mask.push(Some(id));
                 self.held_actors.push(id);
             }
@@ -1621,7 +1627,8 @@ impl NativeTraffic {
         // A real late constructor runs its Source brain/RNG at this phase;
         // only its physical/contact eligibility waits for next sole solve.
         let birth = self.refuse_birth.as_ref().map(|birth| birth.id);
-        let mut admitted = |a: &traffic::Agent| !held(mask, a.vehicle().id()) || birth == Some(a.vehicle().id());
+        let police_birth=self.police_birth.as_ref().map(|birth|birth.id);
+        let mut admitted = |a: &traffic::Agent| !held(mask, a.vehicle().id()) || birth == Some(a.vehicle().id()) || police_birth == Some(a.vehicle().id());
         self.traffic.hold_unready(&mut admitted);
         self.traffic.track_support_guarded(world, &mut admitted)?;
         self.snapshot.circles.clear();
@@ -1969,7 +1976,7 @@ impl NativeTraffic {
             } else {
                 paint(v.paint())?
             };
-            let transform = if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) {
+            let transform = if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) && !self.police_birth.as_ref().is_some_and(|birth|birth.id==v.id()) {
                 cached
                     .filter(|(id, _, _)| *id == v.id())
                     .map(|(_, _, pose)| pose)
@@ -2024,7 +2031,7 @@ impl NativeTraffic {
                     .height
                     .filter(|h| h.is_finite())
                     .ok_or(NetworkError::Invalid("native traffic support height"))?;
-                if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) {
+                if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) && !self.police_birth.as_ref().is_some_and(|birth|birth.id==v.id()) {
                     self.paint_slots.get(&v.id()).and_then(|i|self.paint_cache.get(*i))
                         .and_then(|cached| *cached)
                         .filter(|(id, _, _)| *id == v.id())

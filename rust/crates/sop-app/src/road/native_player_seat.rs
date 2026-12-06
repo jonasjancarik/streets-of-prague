@@ -153,6 +153,13 @@ pub(super) fn select_loose(
     bags: &[bags::Bag],
     original_present: bool,
 ) -> Result<Option<Key>, Error> {
+    select_loose_with_external(game,motion,traffic,world,bags,original_present,std::iter::empty())
+}
+#[allow(clippy::too_many_arguments,reason="Same Source selector with actual externally owned cars appended in Source order")]
+fn select_loose_with_external<'v>(
+    game:&Game,motion:&NativeMotion,traffic:&(impl AsRef<[sop_core::traffic::Agent]>+?Sized),world:&impl Ground,bags:&[bags::Bag],original_present:bool,
+    external:impl ExactSizeIterator<Item=&'v CityVehicle>,
+)->Result<Option<Key>,Error>{
     if game.paused || game.driving || game.boarding.active() || game.walker.flight.is_some() {
         return Ok(None);
     }
@@ -160,7 +167,7 @@ pub(super) fn select_loose(
     if foot.level == Some(ROOFTOP) {
         return Ok(None);
     }
-    if motion.loose().len() + traffic.as_ref().len() > 1024 || bags.len() > 128 {
+    if motion.loose().len() + traffic.as_ref().len() + external.len() > 1024 || bags.len() > 128 {
         return Err(Error::InvalidGame);
     }
     let point = [game.walker.x, game.walker.y];
@@ -169,7 +176,7 @@ pub(super) fn select_loose(
     let mut to_best = f64::INFINITY;
     let mut inspect = |key: Key, c: &Car, s: &Support| -> Result<(), Error> {
         body_contact::validate(c).map_err(|_| Error::InvalidGame)?;
-        if c.overturned() {
+        if c.burnt==Some(true)||c.overturned() {
             return Ok(());
         }
         let d = c.interaction_vehicle().gap(point);
@@ -202,6 +209,7 @@ pub(super) fn select_loose(
         let v = a.vehicle();
         inspect(Key::City(v.id()), &v.car, &v.support)?;
     }
+    for v in external{inspect(Key::City(v.id()),&v.car,&v.support)?;}
     let mut near = 2.;
     for b in bags {
         let d = distance(b.x - point[0], b.y - point[1]);
@@ -238,6 +246,10 @@ impl NativePlayerVehicle {
         bags: &[bags::Bag],
         carried: &bags::Carried,
     ) -> Result<InteractionChoice, Error> {
+        self.interaction_choice_with_external(game,motion,traffic,world,bags,carried,std::iter::empty())
+    }
+    #[allow(clippy::too_many_arguments,reason="Same one Source E selector, with authenticated actual hosted cars in their existing owner order")]
+    pub fn interaction_choice_with_external<'v>(&self,game:&Game,motion:&NativeMotion,traffic:&(impl AsRef<[sop_core::traffic::Agent]>+?Sized),world:&impl Ground,bags:&[bags::Bag],carried:&bags::Carried,external:impl ExactSizeIterator<Item=&'v CityVehicle>)->Result<InteractionChoice,Error>{
         if game.paused
             || game.driving
             || game.boarding.active()
@@ -251,7 +263,7 @@ impl NativePlayerVehicle {
         } else {
             bags
         };
-        match select_loose(game, motion, traffic, world, available, self.original_present()) {
+        match select_loose_with_external(game, motion, traffic, world, available, self.original_present(),external) {
             Err(Error::BagInteractionRequired) => {
                 let mut nearest = None;
                 let mut reach = 2.;

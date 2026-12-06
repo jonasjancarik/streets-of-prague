@@ -258,6 +258,20 @@ pub struct Control {
     sequence: u64,
 }
 impl Control {
+    /// Shared browser admission; the Native device owner keeps its own invoice.
+    #[allow(dead_code,reason="The shared browser audio owner prepays this actual Native graph before allocation")]
+    pub fn retained_bytes_bound()->usize{
+        std::mem::size_of::<Shared>()+std::mem::size_of::<Prepared>()+4*std::mem::size_of::<usize>()
+        +WaveBank::<7>::heap_bytes_bound(400.,1360.,1.)+WaveBank::<10>::heap_bytes_bound(400.,2720.,1.)
+        +3841*std::mem::size_of::<Coeff>()+1025*std::mem::size_of::<[f64;2]>()
+    }
+    #[allow(dead_code,reason="The shared browser audio owner verifies the actual retained graph against its paid bound")]
+    pub fn retained_bytes(&self)->usize{
+        std::mem::size_of::<Shared>()+std::mem::size_of::<Prepared>()+4*std::mem::size_of::<usize>()
+        +self._prepared.saw.retained_heap_bytes()+self._prepared.square.retained_heap_bytes()
+        +self._prepared.filters.capacity()*std::mem::size_of::<Coeff>()+self._prepared.pans.capacity()*std::mem::size_of::<[f64;2]>()
+    }
+
     pub(super) fn new(mut random: impl FnMut() -> f64) -> Result<(Self, Dsp), Error> {
         let model = Model::new(&mut random)?;
         let shared = Arc::new(Shared {

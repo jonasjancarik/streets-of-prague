@@ -347,6 +347,8 @@ pub struct Scene {
     fault: bool,
 }
 impl Scene {
+    /// Canonical source identity only; no query, readiness promotion or pin.
+    pub fn owns_index(&self,index:&Arc<MapIndex>)->bool{Arc::ptr_eq(&self.map,index)}
     fn record_limit(&self)->usize{if self.r2_budget{R2_OWNER_RECORD_BYTES}else{OWNER_RECORD_BYTES}}
     pub fn new(
         epoch: u64,

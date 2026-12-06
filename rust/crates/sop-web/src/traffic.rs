@@ -8,15 +8,16 @@ use sop_core::{city_identity::CityIds,network::DriveGraph,play::Ground,random::S
 #[path="../../sop-native/src/native_traffic.rs"]
 pub(crate) mod shared;
 
-pub(super) mod roads;
+pub(crate) mod roads;
 pub(crate) mod assets;
 mod ridden;
 mod prepare;
 mod step;
 mod boot;
-mod people;
+pub(crate) mod people;
 mod stock;
 mod take;
+mod police;
 pub(crate) mod picture;
 pub(crate) use step::Scope;
 
@@ -54,14 +55,15 @@ pub(crate) const GRAPH_BYTES:usize=32*1024*1024;
 pub(crate) struct City{
     pub roads:roads::Roads,pub runtime:Runtime,
     pub bridge:crate::native_motion_bridge::NativeMotionBridge,pub crowd:crate::native_crowd::NativeCrowd,pub contacts:crate::native_motion_bridge::cycles::NativeCycleContacts,pub people:crate::native_person_contacts::NativePersonContacts,pub plan:Box<ridden::State>,pub ids:CityIds,pub graph:sop_core::network::GraphBudget,
-    pub take:crate::native_traffic_take::State,pub cycle_take:crate::native_cycle_take::State,pub carried:sop_core::driving::cycle::bags::Carried,pub wanted:sop_core::police::Wanted,pub witness_support:Option<[[f64;2];2]>,pub player_exit_support:Option<[[f64;2];2]>,pub pictures:Option<picture::Pictures>,pub view:Option<Box<crate::native_cycle_view::CycleView>>,pub primitives:Option<sop_physics::people_primitives::PeoplePrimitives>,pub coverage:std::sync::Arc<sop_world::streaming::Coverage>,pending:Option<step::Pending>,control:Option<(step::Scope,sop_core::driving::Controls,sop_core::vehicle::RoadConditions)>,pub hurt:f64,pub epoch:u64,pub at:[f64;2],pub held:bool,queued:Option<(super::source::grounds::Key,roads::Metadata,sop_world::streaming::TemporaryCpu)>,metadata:Option<super::source::grounds::Key>,serial:u64,
+    pub take:crate::native_traffic_take::State,pub cycle_take:crate::native_cycle_take::State,pub carried:sop_core::driving::cycle::bags::Carried,pub wanted:crate::police::Law,pub witness_support:Option<[[f64;2];2]>,pub player_exit_support:Option<[[f64;2];2]>,pub pictures:Option<picture::Pictures>,pub view:Option<Box<crate::native_cycle_view::CycleView>>,pub primitives:Option<sop_physics::people_primitives::PeoplePrimitives>,pub coverage:std::sync::Arc<sop_world::streaming::Coverage>,pending:Option<step::Pending>,control:Option<(step::Scope,sop_core::driving::Controls,sop_core::vehicle::RoadConditions)>,pub hurt:f64,pub epoch:u64,pub at:[f64;2],pub held:bool,queued:Option<(super::source::grounds::Key,roads::Metadata,sop_world::streaming::TemporaryCpu)>,metadata:Option<super::source::grounds::Key>,serial:u64,
     pub wait:Option<&'static str>,pub error:Option<String>,_credit:sop_world::streaming::TemporaryCpu,
     pub stock:stock::State,arrival:people::Arrival,pub people_support:Option<[[f64;2];2]>,
     _graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>,
     _npc_impact_credit:sop_core::network::GraphMemory,
+    pub police_air_seed:u32,police_prefix:bool,police_frozen:bool,
 }
 impl City{
-    pub fn ready(&self)->bool{self.arrival.ready}
+    pub fn ready(&self)->bool{self.arrival.ready&&self.wanted.police().is_some()}
     pub fn arrival_status(&self)->serde_json::Value{serde_json::json!({"ready":self.ready(),"wait":self.wait,"people":self.crowd.source_population_status(),"cursor":self.arrival.status()})}
     pub fn foot_before(&self)->Option<[f64;2]>{self.control.map(|(scope,_,_)|scope.foot_before)}
     fn topology_sealed(&self)->bool{self.control.is_some()||self.pending.as_ref().is_some_and(|p|p.started)||self.take.preparing()||self.cycle_take.active()||self.arrival.sealed()}
@@ -89,19 +91,21 @@ impl City{
         let contacts=crate::native_motion_bridge::cycles::NativeCycleContacts::new(&graph)?;
         let people=crate::native_person_contacts::NativePersonContacts::new_population(Default::default(),2416,&graph)?;
         let plan=ridden::State::new(&graph)?;
-        let wanted=sop_core::police::Wanted::new(&graph,0.)?;
+        let wanted=crate::police::Law::cold(&graph,0.)?;
+        let police_air_seed=((js_sys::Math::random()*4294967296.)as u32)^((js_sys::Math::random()*4294967296.)as u32).rotate_left(16);
         let stock=stock::State::new(&graph)?;
         let npc_impact_credit=graph.reserve_memory(crate::audio::NPC_IMPACT_BYTES)?;
         // Both components are paid: graph-owned banks once, wrapper-only
         // arrays separately. Vec growth cannot hide behind an idle allowance.
         ensure!(runtime.traffic.wrapper_retained_bytes()<=wrapper,"traffic actual wrapper allocation invoice");
-        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,hurt:0.,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit,_npc_impact_credit:npc_impact_credit}))
+        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,hurt:0.,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit,_npc_impact_credit:npc_impact_credit,police_air_seed,police_prefix:false,police_frozen:false}))
     }
     pub fn metadata_current(&self,key:super::source::grounds::Key)->bool{key.epoch==self.epoch&&self.metadata==Some(key)}
     pub fn next_metadata(&mut self,coverage:&sop_world::streaming::Coverage)->Result<Option<super::source::grounds::Key>>{
         if self.error.is_some()||self.metadata_sealed()||self.queued.is_some(){return Ok(None);}
         let anchor=if self.ready(){self.at}else{self.stock.metadata_target(self.at)};
-        let Some(tile)=self.roads.missing_radius(coverage,anchor,if self.ready(){330.}else{380.})?else{return Ok(None);};
+        let next=if self.arrival.ready{self.roads.missing_police_domain()?}else{self.roads.missing_radius(coverage,anchor,380.)?};
+        let Some(tile)=next else{return Ok(None);};
         if let Some(key)=self.metadata{return Ok(Some(key));}
         self.serial=self.serial.checked_add(1).ok_or_else(||anyhow::anyhow!("traffic graph serial overflow"))?;
         let key=super::source::grounds::Key{tile,epoch:self.epoch,serial:self.serial};self.metadata=Some(key);Ok(Some(key))
@@ -128,11 +132,12 @@ impl City{
     pub fn graph_bytes(&self)->usize{self._graph_credit.bytes()}
     pub fn status(&self)->serde_json::Value{
         let mut v=serde_json::json!({"epoch":self.epoch,"namespace_capacity":self.ids.namespace_capacity(),"primary_capacity":self.ids.capacity(),"graph":self.graph.usage(),"graph_limit":GRAPH_BYTES,"cpu_bytes":self.bytes(),"metadata_pending":self.metadata,"ready_street_tiles":self.roads.ready_tiles(),"wait":self.wait,"error":self.error,"runtime":self.runtime.status()});
+        v["police"]=self.wanted.police().map(|p|serde_json::json!({"runtime":p.owner.status(&self.runtime.traffic),"arrest":p.arrest.status(),"frozen":p.recovery.state.frozen,"wasted":p.recovery.wasted,"wasted_in":p.recovery.state.wasted_t,"air":p.owner.air().map(|a|a.status()),"selected_E":p.pending_take.as_ref().map(|q|serde_json::json!({"epoch":q.epoch,"id":q.id,"car":q.car,"walker":q.walker})),"entry_support":p.take_support,"remaining":["actual global/backend fit","full Native five-star caller qualification"]})).into();
         v["areas"]=self.pictures.as_ref().map(|p|p.areas.status()).into();v["cycle_take"]=self.cycle_take.status();v["take"]=self.take.status();v["held"]=self.held.into();v["wanted"]=serde_json::json!({"heat":self.wanted.heat(),"stars":self.wanted.stars(),"reports":self.wanted.reports()});
         v["cycles"]=serde_json::json!(self.view.as_ref().map(|v|v.status()));
         v["startup_stock"]=self.stock.status();v["arrival"]=self.arrival.status();v["crowd"]=self.crowd.status();
         v["actors"]=serde_json::json!(self.runtime.traffic.agents().iter().map(|a|{let v=a.vehicle();serde_json::json!({"id":v.id(),"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"class":v.car.four_wheel().map(|p|p.class),"two_wheel":v.car.two_wheel().map(|_|format!("{:?}",v.car.kind())),"takeable":self.runtime.traffic.ordinary_driver_candidate(v.id()),"type":v.car.logical_key(),"rider":v.car.cycle_rider(),"courier":v.car.courier})}).collect::<Vec<_>>());
-        v["remaining"]=serde_json::json!(["Police/pursuit and scheduled/service owners", "parked-car source cohort", "wider browser map domains and quality-dependent crowd rooms"]);v
+        v["remaining"]=serde_json::json!(["scheduled/service owners", "parked-car source cohort", "wider browser map domains and quality-dependent crowd rooms"]);v
     }
 
 }

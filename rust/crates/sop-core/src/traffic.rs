@@ -312,6 +312,8 @@ pub use ordinary_takeover::{OrdinaryDriver, OrdinaryDriverReturn};
 mod refuse;
 mod refuse_constructor;
 pub use refuse_constructor::{RefuseConstruction,RefusePublishError,StagedRefuse};
+mod police_constructor;
+pub use police_constructor::{PoliceConstruction,PolicePublishError,StagedPolice};
 pub use refuse::{RefuseCart,RefuseDriver,RefuseFrame};
 #[path = "traffic/bus_takeover.rs"]
 mod bus_takeover;
@@ -549,6 +551,7 @@ pub struct Agent {
     bus:Option<crate::buses::Run>,
     hired:bool,
     refuse:Option<refuse::Collection>,
+    police_birth_step:bool,
 }
 impl Agent {
     pub fn bus(&self)->Option<&crate::buses::Run>{self.bus.as_ref()}
@@ -943,7 +946,7 @@ impl Traffic {
             notice: None,
             controller: Default::default(),
             kerb:None,
-            bus:None,hired:false,refuse:None,
+            bus:None,hired:false,refuse:None,police_birth_step:false,
         });
         Ok(SpawnOutcome::Spawned(id))
     }

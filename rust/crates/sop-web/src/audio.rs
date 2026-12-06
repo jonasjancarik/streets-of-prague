@@ -667,6 +667,16 @@ impl Audio {
         self.player_horn.frame(game, synth);
     }
     /// The player's horn voice exists (prepaid synth) and its input is wired.
+    pub fn police(&mut self,police:&crate::native_police::State,game:&Game,owned:Option<sop_core::city_identity::CityActorId>,ground:&impl sop_core::play::Ground,camera:Option<Camera>)->Result<()>{
+        use sop_core::play::Ground as _;
+        let z=if game.driving{game.car_support.view(ground).height(game.car.x,game.car.y)}else{game.walker.flight.as_ref().map_or_else(||game.walker_support.view(ground).height(game.walker.x,game.walker.y),|f|f.height)};
+        let random=&mut self.random;
+        if let Some(p)=self.synth.as_mut(){p.synth.police(police,game,owned,z,camera.as_ref().and_then(fg::ear_right),||random.draw())?;}Ok(())
+    }
+    pub fn police_shot(&mut self,from:[f64;3],game:&Game,camera:Camera){
+        let at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};let random=&mut self.random;
+        if let Some(p)=self.synth.as_mut(){p.synth.shot(from,at,fg::ear_right(&camera),&mut||random.draw());}
+    }
     pub fn player_horn_ready(&self) -> bool {
         self.synth.is_some()
     }
@@ -827,7 +837,7 @@ impl Audio {
             "tyre":{"surface":self.tyre.last().and_then(Result::ok),"error":self.tyre.last().and_then(Result::err).map(|e|format!("{e:?}")),
                 "refresh_in":self.tyre.refresh_in(),"revision":self.tyre.revision(),"queries":self.tyre_queries,
                 "tiles":self.synth.as_ref().map(|p|p.tyre_tiles.entries().len()),"source":"tile_street_receipts"},
-            "scope":"shared_source_doors_footfalls_engine_tyres_crashes_weather_city_ambience_passing_traffic_horns_bells_player_horn"})
+            "scope":"shared_source_doors_footfalls_engine_tyres_crashes_weather_city_ambience_passing_traffic_horns_bells_player_horn_police_sirens_rotors_shots"})
     }
 }
 

@@ -7,7 +7,7 @@ use sop_world::{
         police::PreparedPolice,
     },
 };
-use std::sync::Arc;
+use std::{ops::AsyncFn,sync::Arc};
 pub struct Assets {
     pub air: sop_world::models::police_air::PreparedPoliceAir,
     pub air_body:sop_world::models::police_air::BodySource,
@@ -17,8 +17,13 @@ pub struct Assets {
 }
 impl Assets {
     pub async fn prepare(source: &impl AssetSource) -> Result<Arc<Self>> {
+        Self::prepare_with_read(&async |path:&str,_remaining:usize|source.read(path).await).await
+    }
+    /// Same constructor and read order; portable hosts enforce the actual
+    /// remaining encoded capacity before their fetch allocates its buffer.
+    pub async fn prepare_with_read(read:&impl AsyncFn(&str,usize)->Result<Vec<u8>>)->Result<Arc<Self>>{
         let mut encoded = 16 * 1024 * 1024;
-        let cars = input(source, "cars.glb", &mut encoded).await?;
+        let cars = input(read, "cars.glb", &mut encoded).await?;
         ensure!(
             cars.capacity() <= 16 * 1024 * 1024,
             "police encoded car allocation"
@@ -26,10 +31,10 @@ impl Assets {
         let bodies = PreparedPolice::prepare(&cars)?;
         drop(cars);
         encoded = 16 * 1024 * 1024;
-        let glb = input(source, "rocketbox/male-adult-10.glb", &mut encoded).await?;
-        let uniform = input(source, "rocketbox/police-male-adult-10.ktx2", &mut encoded).await?;
-        let motion = input(source, "rocketbox/clips.bin", &mut encoded).await?;
-        let actions = input(source, "rocketbox/actions.bin", &mut encoded).await?;
+        let glb = input(read, "rocketbox/male-adult-10.glb", &mut encoded).await?;
+        let uniform = input(read, "rocketbox/police-male-adult-10.ktx2", &mut encoded).await?;
+        let motion = input(read, "rocketbox/clips.bin", &mut encoded).await?;
+        let actions = input(read, "rocketbox/actions.bin", &mut encoded).await?;
         ensure!(
             [
                 glb.capacity(),
@@ -45,9 +50,9 @@ impl Assets {
         let officer = PreparedAvatar::prepare_police(&glb, &uniform, &motion, &actions)?;
         drop(glb);
         drop(uniform);
-        let female_glb = input(source, "rocketbox/female-adult-05.glb", &mut encoded).await?;
+        let female_glb = input(read, "rocketbox/female-adult-05.glb", &mut encoded).await?;
         let female_uniform = input(
-            source,
+            read,
             "rocketbox/police-female-adult-05.ktx2",
             &mut encoded,
         )
@@ -61,7 +66,7 @@ impl Assets {
         )?;
         drop(female_glb);drop(female_uniform);drop(motion);drop(actions);
         let mut air_encoded=1024*1024;
-        let air_glb=input(source,"helicopters.glb",&mut air_encoded).await?;
+        let air_glb=input(read,"helicopters.glb",&mut air_encoded).await?;
         let air=sop_world::models::police_air::PreparedPoliceAir::prepare(&air_glb)?;
         let air_body=air.body_source(&air_glb)?;
         Ok(Arc::new(Self {
@@ -112,8 +117,8 @@ impl Assets {
     }
 }
 
-async fn input(source: &impl AssetSource, path: &str, remaining: &mut usize) -> Result<Vec<u8>> {
-    let value = source.read(path).await?;
+async fn input(read:&impl AsyncFn(&str,usize)->Result<Vec<u8>>,path:&str,remaining:&mut usize)->Result<Vec<u8>>{
+    let value=read(path,*remaining).await?;
     *remaining = remaining
         .checked_sub(value.capacity())
         .context("police encoded allocation budget")?;

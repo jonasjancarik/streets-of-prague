@@ -154,6 +154,7 @@ pub struct Settings<S> {
     /// The player's own horn/bell voice exists and its input is wired
     /// (`Audio::player_horn_ready`, set by the host each render frame).
     player_horn: bool,
+    police_audio:bool,
     /// Some(a station is tuned) while the browser radio owner exists: Source
     /// `sound.radioOn` reads the Radio then, else the stored intent.
     radio: Option<bool>,
@@ -217,7 +218,7 @@ impl<S: Storage> Settings<S> {
             last: None,
             traffic: None,
             horns: None,
-            player_horn: false,
+            player_horn: false,police_audio:false,
             radio: None,
             radio_request: None,
         }
@@ -225,6 +226,7 @@ impl<S: Storage> Settings<S> {
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
     pub fn set_motion_ready(&mut self,ready:bool,asked_off:bool){self.motion_ready=ready;self.blur_asked_off=asked_off;}
     pub fn motion_blur(&self)->bool{self.prefs.motion_blur&&!self.blur_asked_off}
+    pub fn gun_difficulty(&self)->sop_core::police::GunDifficulty{self.prefs.difficulty}
     pub fn set_ambient_ready(&mut self,ready:bool,asked:Option<u8>){self.ambient_ready=ready;self.ambient_asked=asked;}
     pub fn ambient(&self)->u8{self.ambient_asked.unwrap_or(self.prefs.graphics.drawn().ao)}
     pub fn pending_ambient(&self)->Option<u8>{self.ambient_pending}
@@ -249,6 +251,8 @@ impl<S: Storage> Settings<S> {
         crate::foreground_audio::horns::fed(self.horns, self.traffic)
     }
     /// The host's player-horn readiness this render frame. Display only.
+    pub fn set_police_audio(&mut self,ready:bool){self.police_audio=ready;}
+    pub fn language(&self)->sop_app::persistence::preferences::Lang{self.prefs.lang}
     pub fn set_player_horn(&mut self, ready: bool) {
         self.player_horn = ready;
     }
@@ -276,7 +280,7 @@ impl<S: Storage> Settings<S> {
         }
     }
     fn supports_sound(&self) -> sound::Supports {
-        sound_supports(self.traffic, self.radio.is_some())
+        let mut supports=sound_supports(self.traffic,self.radio.is_some());supports.fed[3]=self.police_audio;supports
     }
     /// A Sound edit: Car radio goes to the radio owner while it exists.
     fn sound_edit(&mut self, edit: PreferenceEdit) {
@@ -574,7 +578,7 @@ impl<S: Storage> Settings<S> {
             // horn or traffic horns and bells play, its note says which
             // instead of "nothing plays".
             if let Some(note) =
-                horns_note(self.prefs.lang, self.player_horn, self.horns_fed())
+                if self.police_audio{None}else{horns_note(self.prefs.lang, self.player_horn, self.horns_fed())}
             {
                 for row in &mut items.rows {
                     if row.row == sound::Row::Mix(Bus::Horns) {
@@ -650,10 +654,10 @@ impl<S: Storage> Settings<S> {
                 // still required), else `unavailable`. The group's
                 // `supports.fed` entry stays false either way.
                 "horns": {
-                    "producer": if self.horns_fed() || self.player_horn { "partial" } else { "unavailable" },
+                    "producer": if self.police_audio{"installed"}else if self.horns_fed() || self.player_horn { "partial" } else { "unavailable" },
                     "horns_and_bells": if self.horns_fed() { "installed" } else { "unavailable" },
                     "player_horn": if self.player_horn { "installed" } else { "unavailable" },
-                    "sirens": "required",
+                    "sirens": if self.police_audio{"installed"}else{"required"},
                     "last": self.horns.map_or_else(|| "NotConsumed".to_owned(), |o| format!("{o:?}")),
                     "muted": !self.prefs.audio.on || self.prefs.audio.volume(Bus::Horns) == 0.,
                 },

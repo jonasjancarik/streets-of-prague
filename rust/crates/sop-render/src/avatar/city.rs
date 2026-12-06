@@ -15,6 +15,11 @@ use sop_world::models::{
 };
 use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
+#[path="police_source.rs"]
+mod police_source;
+#[path="police_poses.rs"]
+mod police_poses;
+pub use police_poses::{ReadyPolicePoseRoom,PolicePoseRoomBytes};
 pub const MAX_INSTANCES: usize = 8;
 /// Internal dedicated Source role banks share the real City population ceiling.
 /// The public ordinary/civilian constructor remains explicitly1..8.
@@ -72,8 +77,11 @@ impl Frame {
         self.prepare_iter(source,instances.iter().copied())
     }
     fn prepare_iter<'a>(&mut self,source:&AvatarSource,instances:impl ExactSizeIterator<Item=Instance<'a>>+Clone)->Result<()>{
+        let count=instances.len();self.prepare_counted(source,instances,count)
+    }
+    fn prepare_counted<'a>(&mut self,source:&AvatarSource,instances:impl Iterator<Item=Instance<'a>>+Clone,count:usize)->Result<()>{
         ensure!(
-            instances.len() <= self.status.capacity,
+            count <= self.status.capacity,
             "city avatar instance capacity exceeded"
         );
         // Validate everything before modifying the last drawable frame or writes.
@@ -91,7 +99,7 @@ impl Frame {
         self.ids.clear();
         let mut status = Status {
             capacity: self.status.capacity,
-            visible: instances.len(),
+            visible: count,
             ..Default::default()
         };
         for (i, instance) in instances.enumerate() {
@@ -156,7 +164,14 @@ pub fn police_people_cpu_capacity_bytes(source: &PreparedAvatar) -> usize {
 /// The old public ordinary1..8 constructor remains unchanged.
 pub fn source_people_cpu_capacity_bytes(source:&PreparedAvatar,capacity:usize)->Result<usize>{
     ensure!(source.source.choice.index()==9&&(1..=48).contains(&capacity),"actual Source M013 draw capacity");
+    role_cpu_capacity_bytes(source,capacity)
+}
+fn role_cpu_capacity_bytes(source:&PreparedAvatar,capacity:usize)->Result<usize>{
+    ensure!((1..=MAX_ROLE_INSTANCES).contains(&capacity),"actual primary role picture capacity");
     Ok(size_of::<ReadyCityAvatars>()+capacity*(size_of::<Packed>()+2*size_of::<u64>())+(source.source.draws.len()+1)*size_of::<MaterialDraw>()+2*(source.textures.len()+1)*size_of::<wgpu::Texture>())
+}
+pub fn source_police_people_cpu_capacity_bytes(source:&PreparedAvatar,capacity:usize)->Result<usize>{
+    police_source::member(&source.source)?;role_cpu_capacity_bytes(source,capacity)
 }
 pub fn source_people_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->Result<super::AvatarGpuBytes>{
     source_people_cpu_capacity_bytes(source,capacity)?;role_gpu_bytes(source,limits,capacity)
@@ -164,10 +179,31 @@ pub fn source_people_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capac
 /// Portable Source backing: same record bits, whole RGBA32Uint rows.
 pub fn source_people_portable_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->Result<super::AvatarGpuBytes>{
     source_people_cpu_capacity_bytes(source,capacity)?;
+    portable_role_gpu_bytes(source,limits,capacity)
+}
+fn portable_role_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->Result<super::AvatarGpuBytes>{
+    ensure!((1..=MAX_ROLE_INSTANCES).contains(&capacity),"actual primary portable role capacity");
     ensure!(limits.max_texture_dimension_2d>=256&&limits.max_sampled_textures_per_shader_stage>=3&&limits.max_inter_stage_shader_variables>=7,"Source M013 portable pose limits");
     let mut bytes=super::validate_source(source,limits)?;
     bytes.buffers-=5376;bytes.textures+=crate::road_pose::avatar::bytes(capacity)as u64;
     ensure!(bytes.total()<=super::MAX_AVATAR_GPU_BYTES as u64,"Source M013 portable family budget");Ok(bytes)
+}
+/// Same eight-pose role bank, authenticated actual police uniform and donor.
+pub fn police_people_portable_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits)->Result<super::AvatarGpuBytes>{
+    police_source::member(&source.source)?;
+    portable_role_gpu_bytes(source,limits,MAX_INSTANCES)
+}
+/// Full Source caller prepays its actual role room. This is a storage bound,
+/// not a new officer/primary actor count or a visibility selector.
+pub fn source_police_people_portable_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->Result<super::AvatarGpuBytes>{
+    police_source::member(&source.source)?;portable_role_gpu_bytes(source,limits,capacity)
+}
+pub fn police_people_portable_pair_gpu_bytes(roles:[&PreparedAvatar;2],limits:&wgpu::Limits)->Result<super::AvatarGpuBytes>{
+    ensure!(police_source::member(&roles[0].source)?==0&&police_source::member(&roles[1].source)?==1,"actual police donor pair/order");
+    let mut total=super::AvatarGpuBytes{buffers:0,textures:0};
+    for role in roles{let b=police_people_portable_gpu_bytes(role,limits)?;total.buffers+=b.buffers;total.textures+=b.textures;}
+    ensure!(total.total()+size_of::<AvatarUniform>()as u64<=super::MAX_AVATAR_GPU_BYTES as u64,"complete portable police donor GPU reservation");
+    Ok(total)
 }
 /// Both actual roles retain the former single-role64MiB GPU ceiling, including
 /// one sequential preparation's temporary single-pose buffer.
@@ -315,6 +351,7 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     s.push_str("\n@fragment fn fs_shadow(in:Output){let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){discard;}}\n");
     Ok(s)
 }
+#[derive(Clone)]
 struct SceneOwner {
     token: Arc<()>,
     generation: u64,
@@ -588,7 +625,9 @@ impl Renderer {
     async fn prepare_role_avatars_mode(&self,source:&PreparedAvatar,capacity:usize,mode:crate::road_pose::Mode)->Result<ReadyCityAvatars>{
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let bytes = if mode==crate::road_pose::Mode::Storage{role_gpu_bytes(source,&self.device.limits(),capacity)?}else{source_people_portable_gpu_bytes(source,&self.device.limits(),capacity)?};
+        let bytes = if mode==crate::road_pose::Mode::Storage{role_gpu_bytes(source,&self.device.limits(),capacity)?}else if source.source.choice.index()==9{source_people_portable_gpu_bytes(source,&self.device.limits(),capacity)?}else{
+            source_police_people_portable_gpu_bytes(source,&self.device.limits(),capacity)?
+        };
         let frame = if capacity <= MAX_INSTANCES { Frame::new(capacity)? } else { Frame::role(capacity)? };
         let scene = self.source_scene.as_ref().map(SceneOwner::new);
         if let Some(scene) = &self.source_scene {
@@ -800,21 +839,35 @@ impl Renderer {
             .map_or(0, ReadyCityAvatars::retained_cpu_bytes)
     }
     pub fn police_people_budget(&self,roles:[&PreparedAvatar;2])->Result<super::AvatarGpuBytes>{
-        police_people_pair_gpu_bytes(roles,&self.device.limits())
+        if crate::road_pose::Mode::for_renderer(self)==crate::road_pose::Mode::Storage{police_people_pair_gpu_bytes(roles,&self.device.limits())}else{police_people_portable_pair_gpu_bytes(roles,&self.device.limits())}
+    }
+    pub fn source_police_people_gpu_bytes(&self,source:&PreparedAvatar,capacity:usize)->Result<super::AvatarGpuBytes>{
+        source_police_people_cpu_capacity_bytes(source,capacity)?;
+        if crate::road_pose::Mode::for_renderer(self)==crate::road_pose::Mode::Storage{role_gpu_bytes(source,&self.device.limits(),capacity)}else{portable_role_gpu_bytes(source,&self.device.limits(),capacity)}
+    }
+    /// Full generation-qualified picture IDs; the historical eight-ID Status
+    /// remains a compatibility view and is never the full-Source authority.
+    pub fn source_police_people_status(&self)->Option<MedicalPeopleStatus<'_>>{
+        if self.police_people.iter().all(Option::is_none){return None;}
+        Some(MedicalPeopleStatus{
+            capacity:self.police_people.iter().flatten().map(|p|p.frame.status.capacity).sum(),
+            visible:self.police_people.iter().flatten().map(|p|p.frame.status.visible).sum(),
+            ids:std::array::from_fn(|i|self.police_people[i].as_ref().map(|p|p.frame.ids.as_slice())),
+            buffers:self.police_people.iter().flatten().map(ReadyCityAvatars::buffer_bytes).sum(),
+            textures:self.police_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
+            cpu:self.police_people.iter().flatten().map(ReadyCityAvatars::retained_cpu_bytes).sum(),
+        })
     }
     /// Actual Source police donors selected by the officer's ordinal.
     pub async fn prepare_police_people(&self, source: &PreparedAvatar) -> Result<ReadyCityAvatars> {
-        let member = police_member(&source.source)?;
-        let image = if member == 0 {
-            "police-male-adult-10"
-        } else {
-            "uniform-female-adult-05"
-        };
-        ensure!(
-            source.source.images.iter().any(|im| im.name == image),
-            "actual Source police role required"
-        );
-        self.prepare_city_avatars(source, MAX_INSTANCES as u8).await
+        police_source::member(&source.source)?;
+        self.prepare_role_avatars_mode(source,MAX_INSTANCES,crate::road_pose::Mode::for_renderer(self)).await
+    }
+    /// Full Source preparation uses the SAME authenticated role slots/assets.
+    /// Old Native eight-person preparation and update APIs keep their contract.
+    pub async fn prepare_source_police_people(&self,source:&PreparedAvatar,capacity:usize)->Result<ReadyCityAvatars>{
+        source_police_people_cpu_capacity_bytes(source,capacity)?;
+        self.prepare_role_avatars_mode(source,capacity,crate::road_pose::Mode::for_renderer(self)).await
     }
     pub fn install_police_people(
         &mut self,
@@ -834,12 +887,29 @@ impl Renderer {
         source: &AvatarSource,
         instances: &[Instance<'_>],
     ) -> Result<()> {
+        self.update_police_people_mode(source,instances,MAX_INSTANCES)
+    }
+    pub fn update_source_police_people(&mut self,source:&AvatarSource,instances:&[Instance<'_>])->Result<()>{
+        self.update_police_people_mode(source,instances,MAX_ROLE_INSTANCES)
+    }
+    /// Borrow the SAME retained Source packets, selecting their actual uniform
+    /// role without allocating another reference table or copying palettes.
+    pub fn update_source_police_packets(&mut self,source:&AvatarSource,input:&[(usize,CityActorId,AvatarDrawPacket)])->Result<()>{
+        let role=police_member(source)?;
+        let instances=input.iter().filter(move |(member,_,_)|*member==role).map(|(_,id,packet)|Instance{id:*id,packet});
+        let count=instances.clone().count();
+        self.update_police_people_iter(source,instances,count,MAX_ROLE_INSTANCES)
+    }
+    fn update_police_people_mode(&mut self,source:&AvatarSource,instances:&[Instance<'_>],maximum:usize)->Result<()>{
+        self.update_police_people_iter(source,instances.iter().copied(),instances.len(),maximum)
+    }
+    fn update_police_people_iter<'a>(&mut self,source:&AvatarSource,instances:impl Iterator<Item=Instance<'a>>+Clone,count:usize,maximum:usize)->Result<()>{
         let member = police_member(source)?;
         let other = self.police_people[1 - member]
             .as_ref()
             .map_or(0, |p| p.frame.status.visible);
         ensure!(
-            instances.len() + other <= MAX_INSTANCES,
+            count + other <= maximum,
             "combined actual police person capacity"
         );
         self.police_people[member]
@@ -851,7 +921,7 @@ impl Renderer {
             ready.owns(source),
             "police person update model owner mismatch"
         );
-        ready.frame.prepare(source, instances)?;
+        ready.frame.prepare_counted(source, instances,count)?;
         if !ready.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&ready.frame.packed);
             let writes=ready.pose.write(&self.queue,bytes);
@@ -883,6 +953,10 @@ impl Renderer {
             .ok()
             .and_then(|member| self.police_people[member].as_ref())
             .is_some_and(|r| r.check(self).is_ok() && r.owns(source))
+    }
+    pub fn source_police_people_ready_for(&self,source:&AvatarSource,capacity:usize)->bool{
+        police_member(source).ok().and_then(|member|self.police_people[member].as_ref())
+            .is_some_and(|r|r.check(self).is_ok()&&r.owns(source)&&r.frame.status.capacity==capacity)
     }
     pub fn police_people_ready(&self) -> bool {
         self.police_people
@@ -1083,6 +1157,32 @@ mod tests {
         assert!(frame48.cpu_bytes() <= source_people_cpu_capacity_bytes(&p, 48).unwrap());
         assert!(source_people_cpu_capacity_bytes(&p, 49).is_err());
         assert!(source_people_gpu_bytes(&p, &wgpu::Limits::default(), 0).is_err());
+        // Same portable ABI/entry loop, now also the actual Source police
+        // pair. No GPU is created and ordinary M013 capacity remains48.
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+        let read=|name|std::fs::read(root.join(name)).unwrap();
+        let mut police=[
+            PreparedAvatar::prepare_police_member(0,&read("male-adult-10.glb"),&read("police-male-adult-10.ktx2"),&read("clips.bin"),&read("actions.bin")).unwrap(),
+            PreparedAvatar::prepare_police_member(1,&read("female-adult-05.glb"),&read("police-female-adult-05.ktx2"),&read("clips.bin"),&read("actions.bin")).unwrap(),
+        ];
+        assert_eq!(crate::road_pose::avatar::bytes(8),45_056);
+        for role in &police{
+            let storage=gpu_bytes(role,&wgpu::Limits::default(),8).unwrap();
+            let portable=police_people_portable_gpu_bytes(role,&wgpu::Limits::default()).unwrap();
+            assert_eq!(portable.textures-storage.textures,45_056);
+            assert_eq!(storage.buffers-portable.buffers,8*PACKED_POSE_BYTES as u64);
+        }
+        let pair=police_people_portable_pair_gpu_bytes([&police[0],&police[1]],&wgpu::Limits::default()).unwrap();
+        let storage=police_people_pair_gpu_bytes([&police[0],&police[1]],&wgpu::Limits::default()).unwrap();
+        assert_eq!(pair.total()-storage.total(),3_840);
+        assert!(police_people_portable_pair_gpu_bytes([&police[1],&police[0]],&wgpu::Limits::default()).is_err());
+        assert!(police_people_portable_gpu_bytes(&p,&wgpu::Limits::default()).is_err());
+        let image=police[0].source.images.iter().position(|im|im.name=="police-male-adult-10").unwrap();
+        police[0].source.images[image].encoded[0]^=1;
+        assert!(police_people_portable_gpu_bytes(&police[0],&wgpu::Limits::default()).is_err());
+        police[0].source.images[image].encoded[0]^=1;
+        police[0].source.choice=AvatarChoice::new(9).unwrap();
+        assert!(police_people_portable_gpu_bytes(&police[0],&wgpu::Limits::default()).is_err());
         println!("M013 Source48 retained buffers={} textures={} cpu={} temporary pose={}", source48.buffers, source48.textures, source_people_cpu_capacity_bytes(&p, 48).unwrap(), 48 * PACKED_POSE_BYTES);
         for cap in [0, 9, usize::MAX] {
             assert!(validate_limits(&wgpu::Limits::default(), cap).is_err());

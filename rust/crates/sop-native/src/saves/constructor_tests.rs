@@ -77,5 +77,5 @@ fn unresolved_choice_cannot_apply_or_forge_a_base_profile(){
  let budget=GraphBudget::new(Default::default());let mut candidate=SessionRandom::default();
  let data=Arc::new(capture(&game()).patched([SavePatch::set(&["car","type"],serde_json::json!("suv")),SavePatch::set(&["car","variant"],serde_json::Value::Null)]).unwrap());
  let mut resume=restore::Resume::from_data(data,&index()).unwrap();resume.resolve_constructor(&mut candidate,&budget).unwrap();assert_eq!(budget.usage().bytes,CHOICE_BYTES);drop(resume);assert_eq!(budget.usage().bytes,0,"cancelled candidate releases the sole receipt");
- println!("constructor receipt: typed={}B +Arc={}B +bounded name/paint={}B +inline={}B, charged={}B; pending={}B vs restored={}B",std::mem::size_of::<Receipt>(),2*std::mem::size_of::<usize>(),128+7,INLINE_BYTES,CHOICE_BYTES,std::mem::size_of::<Pending>(),std::mem::size_of::<super::super::four_wheel::Restored>());
+ println!("constructor receipt: typed={}B +Arc={}B +bounded name/paint={}B +inline={}B, charged={}B; pending={}B vs restored={}B",Choice::receipt_bytes(),2*std::mem::size_of::<usize>(),128+7,INLINE_BYTES,CHOICE_BYTES,std::mem::size_of::<Pending>(),std::mem::size_of::<super::super::four_wheel::Restored>());
 }

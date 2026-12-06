@@ -20,6 +20,7 @@ pub const PEOPLE_CAPACITY: usize = 2416;
 pub const SIMPLE_CAPACITY: usize = PEOPLE_CAPACITY + 64 + 2;
 
 pub(crate) struct Assets {
+    pub police:Arc<crate::police::Assets>,
     pub cycles: Arc<CycleAssets>,
     pub detailed: Arc<PreparedAvatar>,
     pub drivers: PreparedTrafficDrivers,
@@ -37,6 +38,7 @@ impl Assets {
         mvp: &Mvp,
         source: &FetchAssets,
         map_base: &str,
+        index:&Arc<sop_world::MapIndex>,
     ) -> Result<Self> {
         let mut signal_credit = cache
             .reserve_temporary_cpu(2 * 1024 * 1024 + 64)
@@ -138,7 +140,9 @@ impl Assets {
                 )?
                 .total(),
             )?;
+        let police=crate::police::Assets::prepare(cache,index,source,map_base).await?;
         Ok(Self {
+            police,
             cycles,
             detailed,
             drivers,
@@ -170,6 +174,7 @@ impl Assets {
         r: &mut Renderer,
         graph: &sop_core::network::GraphBudget,
         cache: &Cache<PreparedTile>,
+        air_capacity:usize,
     ) -> Result<()> {
         let upload=crate::source::ActorUpload::new(cache,r,sop_render::city_cycles::ridden_gpu_bytes(&self.cycles.bodies,&self.cycles.parts))?;
         let ready = r
@@ -206,6 +211,7 @@ impl Assets {
         let ready = r.prepare_near_city_drivers(&self.drivers).await?;
         r.install_near_city_drivers(ready, &self.drivers)?;
         upload.acknowledged(r).await?;
+        self.police.prepare_gpu(cache,r,air_capacity).await?;
         Ok(())
     }
     pub fn supports(
@@ -224,6 +230,7 @@ impl Assets {
     }
     pub fn cpu_bytes(&self) -> usize {
         self._signals.bytes()
+            + self.police.bytes()
             + self._cycles.bytes()
             + self._detailed.bytes()
             + self._drivers.bytes()

@@ -9,35 +9,7 @@ use std::cell::RefCell;
 pub use tracks::Completed as TrackCompleted;
 pub(crate) use tracks::Source as TrackSource;
 
-#[derive(Default)]
-struct Fade {
-    from: f64,
-    to: f64,
-    at: f64,
-}
-impl Fade {
-    fn value(&self, now: f64) -> f32 {
-        let t = ((now - self.at) / 0.8).clamp(0., 1.);
-        // CSS ease-in-out cubic-bezier(0.42,0,0.58,1), Source index.html.
-        let (mut lo, mut hi) = (0., 1.);
-        for _ in 0..16 {
-            let u = (lo + hi) * 0.5;
-            let x = 3. * 0.42 * u * (1. - u) * (1. - u) + 3. * 0.58 * u * u * (1. - u) + u * u * u;
-            if x < t { lo = u } else { hi = u }
-        }
-        let u = (lo + hi) * 0.5;
-        let y = 3. * u * u - 2. * u * u * u;
-        (self.from + (self.to - self.from) * y) as f32
-    }
-    fn target(&mut self, on: bool, now: f64) {
-        let to = if on { 1. } else { 0. };
-        if to != self.to {
-            self.from = f64::from(self.value(now));
-            self.to = to;
-            self.at = now;
-        }
-    }
-}
+use sop_app::police_presentation::Fade;
 #[derive(Default)]
 pub struct State {
     pub owner: Option<native_police::State>,
@@ -1017,45 +989,7 @@ impl App {
     }
 }
 
-pub fn target(
-    host: &impl native_motion::HostBodies,
-    world: &impl Ground,
-) -> Result<sop_core::police::Target, NetworkError> {
-    let game = host.game();
-    let (point, support, velocity) = if game.driving {
-        let body = host
-            .body(host.controlled_key())
-            .ok_or(NetworkError::Invalid("police actual controlled target"))?;
-        (
-            [body.car.x, body.car.y],
-            body.support,
-            [body.car.vx, body.car.vy],
-        )
-    } else {
-        (
-            [game.walker.x, game.walker.y],
-            &game.walker_support,
-            [game.walker.vx, game.walker.vy],
-        )
-    };
-    if !world.ready(point[0], point[1]) {
-        return Err(NetworkError::Invalid("police actual target World"));
-    }
-    let level = support
-        .level
-        .ok_or(NetworkError::Invalid("police actual target level"))?;
-    let z = support.view(world).height(point[0], point[1]);
-    let result = sop_core::police::Target {
-        point,
-        z,
-        level,
-        velocity,
-        speed: velocity[0].hypot(velocity[1]),
-        in_car: game.driving,
-        air: game.walker.flight.is_some() || level == sop_core::support::ROOFTOP,
-        riding: false,
-        duty: game.driving && (sop_core::traffic::CityVehicle::supported_police_body(&game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&game.car)),
-    };
-    result.validate()?;
-    Ok(result)
+pub fn target(host:&impl native_motion::HostBodies,world:&impl Ground)->Result<sop_core::police::Target,NetworkError>{
+    let body=if host.game().driving{Some(host.body(host.controlled_key()).ok_or(NetworkError::Invalid("police actual controlled target"))?)}else{None};
+    native_police::target_body(host.game(),body.map(|b|(b.car,b.support)),world)
 }

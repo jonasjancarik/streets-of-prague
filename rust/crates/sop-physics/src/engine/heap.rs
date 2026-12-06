@@ -164,6 +164,8 @@ mod tests {
         assert_eq!(Arc::strong_count(&assets), 1);
         let boxed = Scene::new_boxed(1, map.clone(), assets.clone(), Limits::default()).unwrap();
         assert!(Arc::ptr_eq(&boxed.map, &map));
+        assert!(boxed.owns_index(&map));
+        assert!(!boxed.owns_index(&Arc::new((*map).clone())),"equal map fields cannot replace the canonical source Arc");
         assert!(Arc::ptr_eq(&boxed.assets, &assets));
         assert!(boxed.r2_ridden_footprints.iter().all(Option::is_none));
         assert!(boxed.r2_rail_footprints.iter().all(Option::is_none));

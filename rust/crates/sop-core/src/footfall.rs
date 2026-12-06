@@ -182,6 +182,14 @@ impl<'a> PeopleSampler<'a> {
         if !footfall.same_budget(graph.budget()) {
             return Err(Error::Invalid("foreign footfall graph budget"));
         }
+        Self::prepare_with_pull(graph,edges,&mut|edge|footfall.pull(edge))
+    }
+    /// The same table/order for a host borrowing its already authenticated
+    /// immutable density owner; this never copies or fetches a raster.
+    pub fn prepare_with_pull(
+        graph:&'a WalkGraph,edges:&'a [Arc<WalkEdge>],
+        pull:&mut impl FnMut(&Arc<WalkEdge>)->Result<f64,Error>,
+    )->Result<Self,Error>{
         if edges.len() > MAX_EDGES {
             return Err(Error::Limit("people sampler edges"));
         }
@@ -197,7 +205,9 @@ impl<'a> PeopleSampler<'a> {
             .map_err(|_| Error::Limit("people sampler allocation"))?;
         let mut total = 0.;
         for edge in edges {
-            total += edge.path().length() * footfall.pull(edge)?;
+            let weight=pull(edge)?;
+            if !weight.is_finite()||weight<0.{return Err(Error::Invalid("people sampler density"));}
+            total += edge.path().length() * weight;
             if !total.is_finite() {
                 return Err(Error::Invalid("people sampler total"));
             }
@@ -336,6 +346,20 @@ mod tests {
             let s = PeopleSampler::prepare(&graph, batch.edges(), &f).unwrap();
             assert!(s.total() > 0.);
             assert_eq!(budget.usage().bytes - used, s.retained_bytes());
+            {
+                let borrowed=PeopleSampler::prepare_with_pull(&graph,batch.edges(),&mut|edge|f.pull(edge)).unwrap();
+                assert_eq!(borrowed.total(),s.total());
+                for values in [[0.,0.25],[0.7,0.6],[0.999,0.999]]{
+                    let mut a=values.into_iter();let mut b=values.into_iter();
+                    let left=s.pick(&mut||a.next().unwrap(),None).unwrap().unwrap();
+                    let right=borrowed.pick(&mut||b.next().unwrap(),None).unwrap().unwrap();
+                    assert!(Arc::ptr_eq(left.edge,right.edge));assert_eq!(left.station,right.station);
+                    assert!(a.next().is_none()&&b.next().is_none());
+                }
+            }
+            assert!(PeopleSampler::prepare_with_pull(&foreign,batch.edges(),&mut|_|Ok(1.)).is_err());
+            assert!(PeopleSampler::prepare_with_pull(&graph,batch.edges(),&mut|_|Ok(-1.)).is_err());
+            assert_eq!(budget.usage().bytes-used,s.retained_bytes());
             let mut draw = [0., 0.25].into_iter();
             let p = s.pick(&mut || draw.next().unwrap(), None).unwrap().unwrap();
             assert!(Arc::ptr_eq(p.edge, &batch.edges()[0]));

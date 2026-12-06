@@ -1,5 +1,45 @@
 # Rust engine port: remaining-stage ledger
 
+## Current playable integration, R118 on 6 December
+
+Native7a080c70/source05a passes the real saved-foot first-person/settings route
+1796529932996-24268: all five Sharpness changes, all five filtering changes,
+compatible preference persistence and GPU recreation. The saved TPV settings
+captures are reviewed: readable HUD, intact avatar and nearby pavement. Reuse
+earlier EN/CS help/identity/recovery acceptance; this does not close the full road
+route or a performance/platform gate. Seventeen affected R117 tests pass,
+including actual navigation arrival, Tram save/progression and shader validation.
+
+Final standing-query0f8d38c7 is integrated in12a5. The existing actual206-root/
+1058-slot dense carrier now passes54,022/65,536 work. Fitted wood, brute coverage
+and empty-input checks pass; scratch55,520B stays within59,248B. Geometry, actor
+counts and work limits are unchanged. Reuse this executed evidence rather than
+rebuilding the same isolated corpus. The prior dense failures remain failed.
+
+Whole shared Core/Web Police88888c8f is integrated. R118b Native feature/default
+and Wasm strict checks, the common affected-test build and Native production
+build pass. Four actual Police rules/storage/save/placement cases pass; the real
+GL2 fallback shader case fails on the Air declaration's authored separator.
+Fix111cb91d is reviewed and queued for the next integration batch, not relabeled
+as a passing test. Full Native activation remains with the same Police owner;
+historical Native16-car/8-officer/up-to-three-star activation is not full parity.
+
+Frozen Native71c813a2/source12a5 fails the existing ordinary
+departure/pavement/parked lifecycle before its first accepted step in
+1796531527156-18668: a mandatory52_60 Source upgrade is CPU-ready but waits on
+primary_gpu_admission. Existing pages use137,221,236B of140,548,192B page credit;
+the new truthful render-target charge consumes36,516,104B. Native and Wasm
+production builds both pass. Integration now separates collision-only Source
+replacement from camera-driven GPU page readiness; budgets/content stay intact.
+Browsera589/source05a's full route instead
+stops on actual source-collider readiness: all five pages are required and only
+370,104,636B remain for a385,875,968B capturing job. A separate owner fixes actual
+resource/recipe ownership without caps/content cuts. The earlier pedestrian
+lifecycle failure remains preserved and unresolved, rather than declared fixed
+by a readiness failure that occurs first. Full Native Police and authentic
+next-start Half textures continue in independent worktrees. Remaining stages,
+browser/platform scope and individual presentation capabilities stay open.
+
 ## Current playable integration, R116 on 6 December
 
 Whole Source filtering52a8ac94 and Native build identity/version notice9f12272c

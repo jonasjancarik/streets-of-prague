@@ -192,3 +192,51 @@ async function observeOccupiedCycle(page,out,record,kind){
  s=record('traffic-'+kind+'-fresh-browser-Source-restored',await advance(page,1));assert(s.game.driving&&s.streaming.physics.owned.live);assert.equal(s.streaming.physics.owned.kind,kind);assert.equal(s.game.car.damage,saved.car.damage);
  return{kind,id:target,driver:taken.streaming.traffic.cycle_take.last_person,bag:taken.streaming.traffic.cycle_take.last_bag,same_lease_E_cancel_drive_return:true,Source_menu_and_fresh_restore:true,fall_visuals:'require actual collision receipt; no forced actor state'};
 }
+
+// Full Police extends this same ordinary traffic observer; no actor commands.
+// A missing genuine reachable opportunity is a failed receipt, never placement.
+export async function observePolice(page,out,record){
+ const law=s=>{const p=city(s)?.police;assert(p?.runtime?.profile==='source_police_full_primary_capacity'&&p.runtime.max_supported_stars===5,'actual complete Source Police capability');assert.equal(p.runtime.fault,null);assert.equal(p.arrest.fault,null);return p;};
+ let s=await page.evaluate(()=>__rust.status());law(s);
+ if(s.game.driving){assert(await page.evaluate(()=>__rust.interact()));s=await advance(page,180);}
+ await page.evaluate(()=>__rust.view('third'));
+ let target=null,car=null,entered=false,last=[s.game.walker.x,s.game.walker.y],stalled=0;
+ for(let tick=0;tick<2400;tick+=5){
+  const p=law(s),rows=[...p.runtime.patrols,...p.runtime.cars],w=s.game.walker;
+  if(!target)target=rows.filter(c=>c.speed<1.5&&!c.wrecked&&Math.hypot(c.x-w.x,c.y-w.y)<45).sort((a,b)=>Math.hypot(a.x-w.x,a.y-w.y)-Math.hypot(b.x-w.x,b.y-w.y))[0]?.id;
+  car=rows.find(c=>same(c.id,target));if(!car){target=null;s=await advance(page,5);continue;}
+  const geometry=car.entry_geometry;assert(geometry?.doors?.length===4,'actual canonical Police door geometry');
+  const door=geometry.doors.find(d=>d.n===1),along=(door.front+door.back)/2-.25,left=door.side*(geometry.width/2+.55);
+  const goal=[car.x+Math.cos(car.h)*along-Math.sin(car.h)*left,car.y+Math.sin(car.h)*along+Math.cos(car.h)*left],d=Math.hypot(goal[0]-w.x,goal[1]-w.y);
+  if(d<.4){
+   const before=await page.evaluate(()=>({s:__rust.status(),draws:__rust.randomDraws()}));
+   if(await page.evaluate(()=>__rust.interact())){
+    const chosen=await page.evaluate(()=>__rust.status());assert(same(law(chosen).selected_E?.id,target),'ordinary priority selected a different real body');
+    assert(await page.evaluate(()=>__rust.interact()));const cancelled=record('Police-chosen-E-canceled',await page.evaluate(()=>__rust.status()));
+    assert(!law(cancelled).selected_E&&!cancelled.game.driving);assert.equal(await page.evaluate(()=>__rust.randomDraws()),before.draws,'unpublished choice cancellation consumed Source RNG');
+    assert.deepEqual(law(cancelled).runtime.officers,law(before.s).runtime.officers,'cancellation detached actual crew');
+    assert(await page.evaluate(()=>__rust.interact()));
+    for(let n=0;n<600;n++){s=await advance(page,1);if(s.game.driving&&!s.game.boarding.play)break;}
+    assert(s.game.driving&&same(s.streaming.physics.owned.controlled,target),'same selected Police ownership failed');entered=true;break;
+   }
+  }
+  const turn=Math.atan2(Math.sin(Math.atan2(goal[1]-w.y,goal[0]-w.x)-w.h),Math.cos(Math.atan2(goal[1]-w.y,goal[0]-w.x)-w.h));await page.evaluate(turn=>__rust.orbit(turn,0),turn);s=await advance(page,5,{throttle:d<1?.3:.8});
+  const moved=Math.hypot(s.game.walker.x-last[0],s.game.walker.y-last[1]);stalled=moved<.005?stalled+5:0;last=[s.game.walker.x,s.game.walker.y];assert(stalled<180,'actual Police door approach obstructed '+JSON.stringify({target,goal,walker:s.game.walker,car}));
+ }
+ assert(entered,'no genuine reachable Police opportunity on this ordinary route');
+ s=record('Police-same-body-ordinary-E',s);const owned=s.streaming.physics.owned,epoch=s.streaming.physics.epoch;
+ assert(owned.source_police_taken&&owned.kind==='police'&&owned.live);assert(s.streaming.physics.r2.owned_four_wheel.body_handle);
+ assert(!law(s).runtime.cars.some(c=>same(c.id,target))&&!law(s).runtime.patrols.some(c=>same(c.id,target)),'controlled Police still has another car mover');
+ const from=[s.game.car.x,s.game.car.y];s=await advance(page,75,{throttle:.25});assert(s.game.driving&&Math.hypot(s.game.car.x-from[0],s.game.car.y-from[1])>.5);s=await advance(page,180,{brake:true});
+ await page.keyboard.press('x');s=await advance(page,1);assert.equal(s.game.car.beacon,'siren');
+ if(s.audio.synth){assert(s.audio.synth.police.calls>0&&/^Queued/.test(s.audio.synth.police.siren),'same Source siren snapshot not submitted');assert(s.audio.synth.retained_bytes<=s.audio.synth.cpu_charge);}
+ const raw=await page.evaluate(()=>__rust.saveSlot('hand:1700000000700',1700000000700)),saved=JSON.parse(raw);assert.equal(saved.car.type,'police');assert.equal(saved.car.variant,null);assert.equal(saved.car.damage,s.game.car.damage);assert.equal(saved.heat,city(s).wanted.heat);
+ for(const v of ['third','eye','overhead']){await page.evaluate(async v=>{__rust.view(v);await __rust.step(1);},v);await page.screenshot({path:join(out,'Police-owned-'+v+'.png')});}
+ assert(await page.evaluate(()=>__rust.interact()));s=await advance(page,180);assert(!s.game.driving&&same(s.streaming.physics.owned.id,target)&&s.streaming.physics.owned.parked);
+ const beforeRemount=city(s).wanted.heat;assert(await page.evaluate(()=>__rust.interact()));s=await advance(page,180);assert(s.game.driving&&same(s.streaming.physics.owned.controlled,target));assert(city(s).wanted.heat<=beforeRemount,'same Source-taken remount charged another theft');
+ for(const fresh of [false,true]){if(fresh){await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>globalThis.__rust&&__rust.status().frames>0,null,{timeout:120000});}
+  await page.evaluate(raw=>__rust.importSource(raw),raw);await page.evaluate(()=>__rust.resume());await page.waitForFunction(()=>__rust.status().streaming?.traffic?.police&&__rust.status().streaming.traffic.arrival.ready,null,{timeout:120000});
+  s=record(fresh?'Police-fresh-Source-restore':'Police-menu-Source-restore',await advance(page,1));assert(s.game.driving&&s.streaming.physics.epoch>epoch&&s.streaming.physics.owned.source_police_taken);assert.equal(s.streaming.physics.owned.paint,saved.car.paint);assert.equal(s.game.car.damage,saved.car.damage);assert.equal(city(s).wanted.heat,saved.heat);
+ }
+ return{ordinary_E_cancel_same_body:true,source_id:target,actual_cab_three_views:true,drive_return_remount_once_crime:true,Source_menu_and_fresh_restore:true,full_five_star_policy:law(s).runtime.max_supported_stars,five_star_device_response_qualified:false};
+}

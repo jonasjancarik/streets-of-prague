@@ -5,6 +5,9 @@ use std::{
     task::{Context, Poll, Waker},
 };
 struct Files(PathBuf);
+fn body_scratch(bodies: impl IntoIterator<Item=Option<Bounds>>) -> BodyScratch {
+    let mut scratch=BodyScratch::new();for b in bodies.into_iter().flatten(){scratch.push(b).unwrap();}scratch
+}
 #[test]
 fn actual_fantova_collapsed_big_row_keeps_source_grid_and_near_hold() {
     let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
@@ -24,16 +27,18 @@ fn actual_fantova_collapsed_big_row_keeps_source_grid_and_near_hold() {
     let templates = [Template::prepare(&source, 4).unwrap(), Template::prepare(&source, 5).unwrap()];
     // Conservative box around both actual cold body roots in the R34 receipt.
     // This changes no live body, source row, render instance or grid cell.
-    let mut cold = [Some(Bounds::points([
+    let cold = [Some(Bounds::points([
         DVec3::new(-2225., -100., -2640.), DVec3::new(-2205., 100., -2620.)
     ]))];
     let mut work = 0;
+    let mut cold=body_scratch(cold);
     let query = body_query(&mut cold, &mut work).unwrap();
     assert_eq!(required_tree(&source,&templates,trees,9,&query,&mut work,None).unwrap(), TreeNeed::Unused);
     // A query intersecting its authored 0.35m grid circle still holds;
     // a collapsed row cannot supply invented positive-height rigid wood.
     let root = DVec3::new(f64::from(matrix[12]), f64::from(matrix[13]), f64::from(matrix[14]));
-    let mut near = [Some(Bounds::points([root-DVec3::splat(0.1), root+DVec3::splat(0.1)]))];
+    let near = [Some(Bounds::points([root-DVec3::splat(0.1), root+DVec3::splat(0.1)]))];
+    let mut near=body_scratch(near);
     let query = body_query(&mut near, &mut work).unwrap();
     assert_eq!(required_tree(&source,&templates,trees,9,&query,&mut work,None).unwrap(), TreeNeed::Unsupported);
     assert!(tile.world.standing_tree_blocked(root.x, -root.z, 0));
@@ -69,30 +74,49 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     }
     for row in r2["ridden_bikes"].as_array().unwrap(){let kind=match row["readback"]["kind"].as_str().unwrap(){"bike"=>sop_core::two_wheel::Kind::Bike,"moto"=>sop_core::two_wheel::Kind::Moto,_=>panic!("actual source two-wheel")};add(&row["readback"],sop_core::driving::Car::from_two_wheel(kind,0.,0.,0.).unwrap().dimensions());}
     let roots=bodies.len();assert_eq!(roots,if old{8}else if parking{206}else{5});
-    // Production indexes this same fixed scratch, including empty slots. Keep
-    // its actual sort/read work in the capture rather than a shorter Vec-only
-    // carrier, while retaining every captured root and its conservative sweep.
-    bodies.resize(34+super::super::ridden::CAPACITY,None);
+    // Same complete fixed1058-slot dense storage as production; only actual
+    // captured bodies populate its checked prefix. No geometry is omitted.
+    let mut bodies=body_scratch(bodies);
     let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let source=PreparedTrees::prepare().unwrap();let templates=[Template::prepare(&source,4).unwrap(),Template::prepare(&source,5).unwrap()];
     let(mut work,mut total,mut needed,mut unsupported)=(0,0,0,0);let query=body_query(&mut bodies,&mut work).unwrap();
-    for row in last["physics"]["installed"].as_array().unwrap(){let pair:[i32;2]=serde_json::from_value(row["tile"].clone()).unwrap();let tile=ready(TileBytes::fetch(&files,&index,TileId(pair[0],pair[1]))).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested).build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let standing=tile.world.standing.as_ref().unwrap();total+=standing.instances.count();for i in 0..standing.instances.count(){match required_tree(&source,&templates,&standing.instances,i,&query,&mut work,None).unwrap_or_else(|e|panic!("tile{pair:?} row{i} work{work}: {e:?}")){TreeNeed::Unused=>{},TreeNeed::Required(_)=>needed+=1,TreeNeed::Unsupported=>unsupported+=1}}}
+    eprintln!("captured standing index: work={work}, roots={roots}, scratch=1058");
+    for row in last["physics"]["installed"].as_array().unwrap(){
+        let pair:[i32;2]=serde_json::from_value(row["tile"].clone()).unwrap();
+        let tile=ready(TileBytes::fetch(&files,&index,TileId(pair[0],pair[1]))).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested).build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();
+        let standing=tile.world.standing.as_ref().unwrap();total+=standing.instances.count();let before=work;let mut bins=[0;4];
+        for i in 0..standing.instances.count(){
+            let start=work;
+            let result=required_tree(&source,&templates,&standing.instances,i,&query,&mut work,None);
+            let delta=work-start;bins[if delta<=32{0}else if delta<=64{1}else if delta<=256{2}else{3}]+=1;
+            let need=result.unwrap_or_else(|e|panic!("tile{pair:?} row{i} work{work}: {e:?}; tile_work={}, row_cost_bins={bins:?}",work-before));
+            match need {TreeNeed::Unused=>{},TreeNeed::Required(_)=>needed+=1,TreeNeed::Unsupported=>unsupported+=1}
+        }
+        eprintln!("captured standing tile{pair:?}: rows={}, work={}, cumulative={work}, row_cost_bins(<=32,<=64,<=256,>256)={bins:?}",standing.instances.count(),work-before);
+    }
     assert_eq!(total,if old{2726}else if parking{1595}else{974});assert!(work<=65536);
     eprintln!("actual captured standing reader: {total} source rows,{roots} actual body roots with conservative Source-class dimensions/1.3m sweeps, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",Trunks::records_bytes());
 }
 #[test]
 fn standing_body_rows_cover_brute_force_bounds_without_far_axis_work() {
+    let mut empty=BodyScratch::new();let mut empty_work=0;
+    let query=body_query(&mut empty,&mut empty_work).unwrap();
+    assert!(query.bodies.is_empty()&&query.rows.is_empty());
+    for clip in [[-1.,-1.,1.,1.],[-1000.,-1000.,-999.,-999.]] {
+        assert!(query.candidates(clip,&mut empty_work).unwrap().next(&mut empty_work).unwrap().is_none());
+    }
+    eprintln!("standing scratch: dense={}B, query={}B, iterator={}B, including four iterator copies={}B <= previous={}B",std::mem::size_of::<BodyScratch>(),std::mem::size_of::<BodyQuery<'static>>(),std::mem::size_of::<BodyCandidates<'static>>(),std::mem::size_of::<BodyScratch>()+std::mem::size_of::<BodyQuery<'static>>()+4*std::mem::size_of::<BodyCandidates<'static>>(),std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>());
     // Same existing 1024-car union, true long-body extents, negative row
     // boundaries and empty rows. The index may return conservative extras;
     // it must retain every actual touching body, including exact tangencies.
-    let mut bodies:Vec<_>=(0..1024).map(|i|{
+    let bodies:Vec<_>=(0..1024).map(|i|{
         let x=(i%32) as f64*7.-112.;let z=(i/32) as f64*40.-640.;
         let half=DVec3::new(if i%7==0{14.}else{2.5},1.6,if i%11==0{18.}else{1.5});
         let c=DVec3::new(x,0.,z);Some(Bounds{min:c-half,max:c+half})
     }).collect();
-    let original=bodies.clone();let mut work=0;
+    let original=bodies.clone();let mut bodies=body_scratch(bodies);let mut work=0;
     let query=body_query(&mut bodies,&mut work).unwrap();
     for clip in [[-110.,-642.,-109.5,-640.],[-98.,-32.,-96.,0.],[-1.,-1.,1.,1.],[-126.,-658.,-126.,-658.],[110.,600.,125.,620.]] {
         let mut scan=query.candidates(clip,&mut work).unwrap();let mut found=Vec::new();

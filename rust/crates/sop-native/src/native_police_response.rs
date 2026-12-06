@@ -2,10 +2,14 @@
 //! Wanted, dispatch, timers, constructors or an already completed response stage.
 use super::*;
 use sop_core::police::roadblock::{self, Ahead, Layout, Spot};
+#[path="native_police_block_birth.rs"]
+mod block_birth;
+pub(super) use block_birth::BlockBirth;
 
 enum Stage {
     Begin,
     Blocks,
+    BlockBirth,
     CutsBegin,
     Cuts,
     Done,
@@ -315,11 +319,22 @@ impl State {
                             prefix.candidate_checked = false;
                         }
                         Placement::Ready(layout) => {
-                            self.setup_block(frame, traffic, pictures, spot, &layout, random)?;
-                            prefix.stage = Stage::CutsBegin;
-                            prefix.ahead = None;
+                            if self.full_source(){
+                                if self.stage_source_block(frame,pictures,spot,&layout,random)?{prefix.stage=Stage::BlockBirth;}
+                                else{prefix.stage=Stage::CutsBegin;prefix.ahead=None;}
+                            }else{
+                                self.setup_block(frame, traffic, pictures, spot, &layout, random)?;
+                                prefix.stage = Stage::CutsBegin;
+                                prefix.ahead = None;
+                            }
                         }
                     }
+                }
+                Stage::BlockBirth=>{
+                    if !self.finish_source_block(frame,traffic,motion,random)?{
+                        self.response_credit=Some(prefix);return Ok(());
+                    }
+                    prefix.stage=Stage::CutsBegin;prefix.ahead=None;
                 }
                 Stage::CutsBegin => {
                     self.cut_t -= prefix.dt;
@@ -363,13 +378,14 @@ impl State {
         let count = layout.len();
         // Pure local resource backpressure leaves this attempt unconsumed and
         // lets ordinary World retirement proceed; it never freezes a full bank.
-        if self.cars.len() + count > MAX_CARS
-            || self.officers.len() + self.crew.len() + count > MAX_OFFICERS
+        self.reserve_source_room(count)?;
+        if self.cars.len() + count > self.car_capacity()
+            || self.officers.len() + self.crew.len() + count > self.officer_capacity()
             || self
                 .controllers
                 .iter()
                 .any(|v| v.len() < self.crew.len() + count)
-            || self.events.len() + count * 2 > 1024
+            || self.events.len() + count * 2 > self.event_capacity()
             || self.ids.available() < frame.protected_ids + count * 2
         {
             return Ok(());
@@ -392,10 +408,6 @@ impl State {
             serial: self.block_serial,
         };
         let mut block = roadblock::Block::new(key, spot)?;
-        let away = [
-            spot.point[0] - spot.heading.cos() * 60.,
-            spot.point[1] - spot.heading.sin() * 60.,
-        ];
         for q in layout.cars() {
             let constructor = credits.construct(&frame.navigation.drive, *q, random)?;
             let mut support = Support::default();
@@ -413,6 +425,17 @@ impl State {
                     .armour_police()
                     .map_err(|_| NetworkError::Invalid("Source block authentic ram"))?;
             }
+            self.publish_block_car(frame,traffic,&mut block,vehicle,None,Some(&mut ids))?;
+        }
+        self.block = Some(block);
+        self.block_t = roadblock::tier(self.wanted.stars())?.rest + sample(random)? * 8.;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments,reason="Same Source block publication: actual mass, linear crew, door/post and body owner")]
+    fn publish_block_car<E:Environment,H:HostBodies>(&mut self,frame:&mut Frame<'_,E,H>,traffic:&NativeTraffic,block:&mut roadblock::Block,mut vehicle:CityVehicle,crew:Option<Crew>,ids:Option<&mut sop_core::city_identity::ActorCapacity>)->Result<(),NetworkError>{
+        let key=block.key();let spot=block.spot;
+        let away=[spot.point[0]-spot.heading.cos()*60.,spot.point[1]-spot.heading.sin()*60.];
             let id = vehicle.id();
             let mass = vehicle
                 .car
@@ -420,7 +443,7 @@ impl State {
             (frame.mass)(mass, &vehicle.car)?;
             self.crew.push(Crew {
                 car: id,
-                lease: self.ids.allocate_reserved(&mut ids)?,
+                lease: match crew { Some(c)=>{if c.car!=id{return Err(NetworkError::Invalid("Source staged block crew owner"));}c.lease},None=>self.ids.allocate_reserved(ids.ok_or(NetworkError::Invalid("Source block crew capacity"))?)? },
             });
             self.get_out(&mut vehicle, traffic, frame.environment, Some(away))?;
             let officer = self
@@ -460,16 +483,15 @@ impl State {
                 block: Some(key),
                 cut: None,
                 side: None,
+                reload: None,
                 crew: false,
                 calm: false,
                 wrecked: false,
                 halt: false,
-                held: false,
+                held: self.full_source(),
+                source_birth:if self.full_source(){Some((frame.epoch,frame.stamp))}else{None},
                 transform,
             });
-        }
-        self.block = Some(block);
-        self.block_t = roadblock::tier(self.wanted.stars())?.rest + sample(random)? * 8.;
         Ok(())
     }
     fn tend_block<E: Environment, H: HostBodies>(
@@ -579,6 +601,10 @@ impl State {
             let mut len = 0;
             for c in &mut self.cars {
                 if !c.calm && !c.wrecked && c.block.is_none() && c.crew && !c.halt {
+                    // Wanted trimmed the SAME active chase set to response.chasers
+                    // before this retained prefix. Calm/old roadblock cars remain
+                    // general owners, but never participate in this Source cut set.
+                    if len==order.len(){return Err(NetworkError::Invalid("Source bounded active chase cutoff set"));}
                     order[len] = Some(c.vehicle.id());
                     len += 1;
                 } else {

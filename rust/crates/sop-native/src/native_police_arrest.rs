@@ -2,8 +2,7 @@
 //! Main owns mission interruption, shared frozen state and retirement consumers.
 use super::*;
 use crate::{
-    native_footfall,
-    native_onfoot_arrival::Arrival,
+    native_onfoot_arrival::{Arrival,Density},
     native_player_vehicle::{self as player, KeptVehicle, Retired, ScriptLeave},
 };
 use native_motion::{Key, NativeMotion};
@@ -14,6 +13,15 @@ use sop_core::{
     player::Walker,
 };
 use sop_world::MapIndex;
+#[cfg(not(target_arch="wasm32"))]
+type DefaultDensity=Arc<crate::native_footfall::Prepared>;
+#[cfg(target_arch="wasm32")]
+type DefaultDensity=Arc<dyn Density>;
+fn source_cell(index:&MapIndex,stars:u8)->Result<Option<Point>,NetworkError>{
+    let projection=index.projection().map_err(|_|NetworkError::Invalid("Source prison actual map projection"))?;
+    let point=if stars>=3&&projection.contains(14.43747,50.05786){[14.43747,50.05786]}else{[14.41636,50.08256]};
+    if projection.contains(point[0],point[1]){projection.to_local(point[0],point[1]).map(Some).map_err(|_|NetworkError::Invalid("Source prison actual geography"))}else{Ok(None)}
+}
 pub trait Transitions {
     fn busted(&mut self,wallet:&mut sop_core::money::Wallet);
     fn frozen(&self) -> f64;
@@ -36,7 +44,7 @@ pub trait Transitions {
         police: &mut State,
     ) -> Result<(), NetworkError>;
 }
-pub struct Scene {
+pub struct Scene<F=DefaultDensity> {
     core: arrest::Arrest<Key, CityActorId>,
     kept: Option<KeptVehicle>,
     pub retired: Option<Retired>,
@@ -48,12 +56,12 @@ pub struct Scene {
     pub last_jump: Option<f64>,
     cell: Option<Point>,
     index: Arc<MapIndex>,
-    footfall: Arc<native_footfall::Prepared>,
+    footfall: F,
 }
-impl Scene {
+impl<F:Density> Scene<F> {
     pub fn new(
         index: Arc<MapIndex>,
-        footfall: Arc<native_footfall::Prepared>,
+        footfall: F,
         nav: &Navigation,
     ) -> Result<Self, NetworkError> {
         if !footfall.owns(&index, &nav.walk) {
@@ -227,7 +235,7 @@ impl Scene {
         let Some(at) = &mut self.arrival else {
             return Ok(false);
         };
-        let ready = crate::native_onfoot_arrival::step_with_reset(
+        let ready = crate::native_onfoot_arrival::step_with_density(
             at,
             &mut self.hold,
             &self.footfall,
@@ -253,8 +261,8 @@ impl Scene {
 fn player_error(_: player::Error) -> NetworkError {
     NetworkError::Invalid("actual arrest player transition")
 }
-struct Host<'a, 'b, E: Environment, T: Transitions, R: FnMut() -> f64> {
-    scene: &'a mut Scene,
+struct Host<'a, 'b, F:Density, E: Environment, T: Transitions, R: FnMut() -> f64> {
+    scene: &'a mut Scene<F>,
     police: &'a mut State,
     player: &'a mut player::Bodies<'b>,
     traffic: &'a mut NativeTraffic,
@@ -266,7 +274,7 @@ struct Host<'a, 'b, E: Environment, T: Transitions, R: FnMut() -> f64> {
     transitions: &'a mut T,
     random: &'a mut R,
 }
-impl<E: Environment, T: Transitions, R: FnMut() -> f64> Host<'_, '_, E, T, R> {
+impl<F:Density,E: Environment, T: Transitions, R: FnMut() -> f64> Host<'_, '_, F, E, T, R> {
     fn car(&self, key: Key) -> Result<&Car, NetworkError> {
         self.player
             .body(key)
@@ -303,7 +311,7 @@ impl<E: Environment, T: Transitions, R: FnMut() -> f64> Host<'_, '_, E, T, R> {
             .ok_or(NetworkError::Invalid("arrest stale city body"))
     }
 }
-impl<E: Environment, T: Transitions, R: FnMut() -> f64> arrest::Host for Host<'_, '_, E, T, R> {
+impl<F:Density,E: Environment, T: Transitions, R: FnMut() -> f64> arrest::Host for Host<'_, '_, F, E, T, R> {
     type Car = Key;
     type Person = CityActorId;
     fn walker(&self) -> &Walker {
@@ -412,6 +420,9 @@ impl<E: Environment, T: Transitions, R: FnMut() -> f64> arrest::Host for Host<'_
         if self.scene.retired.is_some() {
             return Err(NetworkError::Invalid("unconsumed arrest retirement"));
         }
+        // Source chooses from CURRENT stars before leave/forgive. An actual
+        // out-of-map cell remains absent, including both cells in Ujezd.
+        let cell=if self.police.full_source(){source_cell(&self.scene.index,self.police.wanted.stars())?}else{self.scene.cell};
         self.player
             .arrest_cancel(self.motion, None)
             .map_err(player_error)?;
@@ -428,6 +439,7 @@ impl<E: Environment, T: Transitions, R: FnMut() -> f64> arrest::Host for Host<'_
             self.transitions
                 .retired(&mut self.scene.retired, self.police)?;
         }
+        self.scene.cell=cell;
         self.police.wanted.forgive();
         let seconds = (3. + sample(self.random)? * 5.) * 3600.;
         self.progress.clock.advance(seconds);
