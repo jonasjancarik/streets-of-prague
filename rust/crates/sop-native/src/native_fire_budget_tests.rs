@@ -100,15 +100,15 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let _fires=native_fires::State::new(&nav.drive,1024).unwrap();
     let _sources=native_fire_sources::Sources::new(&nav.drive,1024).unwrap();
     let _particles=native_fire_particles::Particles::new(&nav.drive,1).unwrap();
-    let _medical_view=native_medical_view::View::new(&budget,1024).unwrap();
-    let _fire_view=native_fire_view::View::new(&budget,1024).unwrap();
+    let _medical_view=native_medical_view::View::new_owned(&budget,1024).unwrap();
+    let _fire_view=native_fire_view::View::new_owned(&budget,1024).unwrap();
     let _packets=native_service_packets::Packets::new(&nav.drive).unwrap();
     // Reuse the accepted835 Refuse owner/staged-send/two-crew coexistence
     // contract; its immutable assets remain in the separate Cache invoice.
     let refuse_assets=runtime.block_on(crate::native_refuse_assets::Assets::prepare(&assets,&cancel)).unwrap();
     let _refuse_main=budget.reserve_memory(std::mem::size_of::<crate::native_refuse_main::State>()+2*std::mem::size_of::<usize>()).unwrap();
     let refuse=crate::native_refuse::State::new(&nav.drive,traffic.police_ids().clone(),refuse_assets).unwrap();
-    let _refuse_view=crate::native_refuse_view::View::new(&budget).unwrap();
+    let _refuse_view=crate::native_refuse_view::View::new_owned(&budget).unwrap();
     let _send=budget.reserve_memory(crate::native_refuse_main::State::send_record_bytes()).unwrap();
     let chosen=nav.drive.edges().iter().find(|e|sop_core::refuse::street(&e.raw().hw,e.raw().bridge,e.raw().tunnel)&&e.path().length()>30.).unwrap().clone();
     let sampler=sop_core::traffic::SpawnSampler::new(&nav.drive,vec![chosen],sop_core::traffic::SpawnKind::Explicit("garbage".into())).unwrap();

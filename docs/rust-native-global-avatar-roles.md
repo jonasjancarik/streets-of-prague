@@ -46,14 +46,15 @@ step/foot matrix with its former packet path, including real chassis tilt.
 Each Native role view owns paid current/candidate rows before allocation:
 
 ```
-sizeof(View) + existing body/wheel/gear rows
+sizeof(View) + sizeof(Pictures) + existing body/wheel/gear rows
   + 2 * (min(N,48)*sizeof(Full) + N*sizeof(Simple))
 ```
 
 `Full` stores the real key/member/AvatarDrawPacket; `Simple` stores the same key,
 member and actual FigureKit instance. Both complete payload banks are retained
-under the View's real GraphMemory. Actual capacities are checked. The enclosing
-View fields drop their CPU payload before the memory loan. Police's former
+under the View's real GraphMemory. `Pictures` is an owned Box, not an inline
+addition to the fixed solver record wrapper. Actual capacities are checked. The
+enclosing View fields drop their CPU payload and Box before the memory loan. Police's former
 N-full-packet storage becomes this actual-obligation representation; its
 complete logical room remains N, not48. No logical actor is clipped.
 
@@ -63,6 +64,28 @@ Current rows retain actual map/epoch and model identity. A genuine held prefix
 or same-scene GPU recovery replays those cached CPU rows and body/gear pictures
 without actor, floor or partial-roster lookup. Foreign/replaced scopes cannot
 replay. Cancellation never publishes the candidate.
+
+R157b found that the original inline picture header was also embedded in the
+Main service State's optional View and in the conservative fixed-wrapper sum.
+It exceeded the unchanged37,776B service/44,688B Refuse allowances. The corrected
+Native Main States own boxed Medical/Fire/Refuse Views. Their checked
+`new_owned` constructors reserve a temporary `sizeof(View)` loan before the
+move into the Box; the retained View header is already paid by its `_memory`.
+Likewise the real picture header and unchanged row payload are reserved before
+its Box allocates, with a separate temporary `sizeof(Pictures)` move loan.
+Peak constructor admission is thus the actual retained View quote plus both
+temporary headers. No old picture, GPU completion or future destructor funds it.
+The19MiB solver/record bound and both original wrapper inequalities remain
+unchanged. Browser/historical `View::new` signatures remain unchanged.
+
+`native_fire_main::role_picture_wrapper_tests::actual_owned_headers_preserve_fixed_service_and_refuse_wrappers`
+prints actual platform sizeof aggregates and complete retained/constructor
+quotes, drives all three real owned constructors at the exact paid boundary,
+and checks one-byte refusal/refund. The existing actual role-picture test checks
+constructor refusal with the old accepted map/epoch/model rows still retained,
+then an honestly funded replacement and payload-before-credit drop order.
+The existing ignored all-service credit case now uses the production owned
+constructors. No additional N*5392 Render/GPU payment is introduced.
 
 ## Same GPU bank, both current transports
 

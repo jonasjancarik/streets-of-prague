@@ -23,12 +23,15 @@ struct Wheel {
 }
 pub(crate) struct View {
     #[cfg(not(target_arch="wasm32"))]
-    roles:crate::native_avatar_roles::Pictures,
+    roles:Box<crate::native_avatar_roles::Pictures>,
     wheels: Vec<Wheel>,
     input: Vec<Instance>,
     _memory: GraphMemory,
 }
 impl View {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn new_owned(budget:&GraphBudget,population:usize)->Result<Box<Self>>{let staging=budget.reserve_memory(std::mem::size_of::<Self>())?;let owned=Box::new(Self::new(budget,population)?);drop(staging);Ok(owned)}
+
     #[cfg(not(target_arch="wasm32"))]
     pub fn replay(&self,assets:&crate::native_medical_assets::Assets,model:&sop_world::models::Model,map:&std::sync::Arc<sop_world::MapIndex>,epoch:u32,r:&mut Renderer)->Result<bool>{
         if !self.roles.replay(r,sop_render::city_avatars::RoleFamily::Medical,[&assets.medics[0].source,&assets.medics[1].source],model,map,epoch)?{return Ok(false);}
@@ -36,7 +39,7 @@ impl View {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub fn role_status(&self)->serde_json::Value{self.roles.status()}
-    const fn role_bytes(capacity:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::heap_bytes(capacity)}#[cfg(target_arch="wasm32")]{let _=capacity;0}}
+    const fn role_bytes(capacity:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::owned_bytes(capacity)}#[cfg(target_arch="wasm32")]{let _=capacity;0}}
     pub const fn capacity_bytes(population:usize)->usize{population * (std::mem::size_of::<Wheel>() + std::mem::size_of::<Instance>())
             + std::mem::size_of::<Self>()+Self::role_bytes(population)}
     pub fn new(budget: &GraphBudget, population: usize) -> Result<Self> {
@@ -48,7 +51,7 @@ impl View {
         let memory = budget.reserve_memory(bytes)?;
         Ok(Self {
             #[cfg(not(target_arch="wasm32"))]
-            roles:crate::native_avatar_roles::Pictures::new(population,&memory)?,
+            roles:crate::native_avatar_roles::Pictures::new_owned(population,budget,&memory)?,
             wheels: Vec::with_capacity(population),
             input: Vec::with_capacity(population),
             _memory: memory,

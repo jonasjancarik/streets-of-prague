@@ -66,7 +66,7 @@ pub(crate) struct State {
         sop_core::network::DriveGraphIdentity,
     )>,
     pub owner: Option<Box<native_refuse::State>>,
-    pub view: Option<native_refuse_view::View>,
+    pub view: Option<Box<native_refuse_view::View>>,
     pub assets: Option<Arc<native_refuse_assets::Assets>>,
     scope: Arc<()>,
     serial: u64,
@@ -87,7 +87,7 @@ pub(crate) struct State {
 }
 // This actual fixed physics-consumer record allowance is separately paid in
 // the existing19MiB R2 category; all growable logical jobs remain Graph-owned.
-const _: () = {
+pub(crate) const REFUSE_WRAPPER_ACTUAL:usize = {
     let bytes = std::mem::size_of::<State>()
         + std::mem::size_of::<native_refuse::State>()
         + std::mem::size_of::<native_refuse_view::View>();
@@ -95,8 +95,9 @@ const _: () = {
     let bytes = bytes
         + 2 * (std::mem::size_of::<native_police::r2_bounds::Cache>()
             + 2 * std::mem::size_of::<usize>());
-    assert!(bytes <= native_motion::REFUSE_WRAPPER_BYTES);
+    bytes
 };
+const _:()=assert!(REFUSE_WRAPPER_ACTUAL<=native_motion::REFUSE_WRAPPER_BYTES);
 impl State {
     pub(crate) const fn send_record_bytes()->usize {std::mem::size_of::<Send>()}
     pub fn pending(&self) -> bool {
@@ -404,7 +405,7 @@ impl App {
                 assets,
             )?;
             owner.restore_crew_counter(self.refuse.next_crew)?;
-            self.refuse.view = Some(native_refuse_view::View::new(
+            self.refuse.view = Some(native_refuse_view::View::new_owned(
                 stream.navigation.drive.budget(),
             )?);
             self.refuse.owner = Some(Box::new(owner));

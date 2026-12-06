@@ -64,7 +64,7 @@ pub(crate) struct State {
     pub particles: Option<Box<native_fire_particles::Particles>>,
     pub cannon: sop_core::cannon::Cannon,
     pub birth:native_fire_callbacks::Birth,
-    pub view: Option<native_fire_view::View>,
+    pub view: Option<Box<native_fire_view::View>>,
     pub assets: Option<Arc<native_fire_assets::Assets>>,
     scope: Arc<()>,
     serial: u64,
@@ -83,7 +83,7 @@ pub(crate) struct State {
 // Production owners/retirement/impact tables are also charged by their Graph
 // budgets. Keep their conservative Scene wrapper double-charge inside the
 // explicitly measured and paid service wrapper ceiling; service phases are separate.
-const _: () = assert!(
+pub(crate) const SERVICE_WRAPPER_ACTUAL:usize=
     std::mem::size_of::<native_medical_main::State>()
         + std::mem::size_of::<native_medical::State>()
         + sop_core::ambulance::RETAINED_RIGS*std::mem::size_of::<native_medical::Rig>()
@@ -93,9 +93,35 @@ const _: () = assert!(
         + sop_core::brigade::RETAINED_ENGINES * std::mem::size_of::<native_fire::Rig>()
         + std::mem::size_of::<native_fire_view::View>()
         + std::mem::size_of::<Option<native_city_continuation::CityContinuation>>()
-        + std::mem::size_of::<native_service_packets::Packets>()
-        <= native_motion::SERVICE_WRAPPER_BYTES
-);
+        + std::mem::size_of::<native_service_packets::Packets>();
+const _:()=assert!(SERVICE_WRAPPER_ACTUAL<=native_motion::SERVICE_WRAPPER_BYTES);
+#[cfg(test)]
+mod role_picture_wrapper_tests{
+    use super::*;
+    use sop_core::network::{GraphBudget,GraphLimits};
+    #[test]
+    fn actual_owned_headers_preserve_fixed_service_and_refuse_wrappers(){
+        let header=std::mem::size_of::<native_avatar_roles::Pictures>();
+        let medical=native_medical_view::View::capacity_bytes(1);
+        let fire=native_fire_view::View::capacity_bytes(1);
+        let refuse=native_refuse_view::View::capacity_bytes();
+        // This is the actual production constructor, including both nested
+        // boxed moves. One missing byte must refuse before an owner escapes.
+        let limited=GraphBudget::new(GraphLimits{bytes:medical+std::mem::size_of::<native_medical_view::View>()+header-1,..Default::default()});
+        assert!(native_medical_view::View::new_owned(&limited,1).is_err());assert_eq!(limited.usage().bytes,0);
+        let exact=GraphBudget::new(GraphLimits{bytes:medical+std::mem::size_of::<native_medical_view::View>()+header,..Default::default()});
+        let view=native_medical_view::View::new_owned(&exact,1).unwrap();assert_eq!(exact.usage().bytes,medical);drop(view);assert_eq!(exact.usage().bytes,0);
+        let limited=GraphBudget::new(GraphLimits{bytes:fire+std::mem::size_of::<native_fire_view::View>()+header-1,..Default::default()});
+        assert!(native_fire_view::View::new_owned(&limited,1).is_err());assert_eq!(limited.usage().bytes,0);
+        let exact=GraphBudget::new(GraphLimits{bytes:fire+std::mem::size_of::<native_fire_view::View>()+header,..Default::default()});
+        let view=native_fire_view::View::new_owned(&exact,1).unwrap();assert_eq!(exact.usage().bytes,fire);drop(view);assert_eq!(exact.usage().bytes,0);
+        let limited=GraphBudget::new(GraphLimits{bytes:refuse+std::mem::size_of::<native_refuse_view::View>()+header-1,..Default::default()});
+        assert!(native_refuse_view::View::new_owned(&limited).is_err());assert_eq!(limited.usage().bytes,0);
+        let exact=GraphBudget::new(GraphLimits{bytes:refuse+std::mem::size_of::<native_refuse_view::View>()+header,..Default::default()});
+        let view=native_refuse_view::View::new_owned(&exact).unwrap();assert_eq!(exact.usage().bytes,refuse);drop(view);assert_eq!(exact.usage().bytes,0);
+        println!("{}",serde_json::json!({"service_wrapper_actual":SERVICE_WRAPPER_ACTUAL,"service_wrapper_paid":native_motion::SERVICE_WRAPPER_BYTES,"refuse_wrapper_actual":native_refuse_main::REFUSE_WRAPPER_ACTUAL,"refuse_wrapper_paid":native_motion::REFUSE_WRAPPER_BYTES,"picture_header":header,"view_headers":{"medical":std::mem::size_of::<native_medical_view::View>(),"fire":std::mem::size_of::<native_fire_view::View>(),"refuse":std::mem::size_of::<native_refuse_view::View>()},"main_states":{"medical":std::mem::size_of::<native_medical_main::State>(),"fire":std::mem::size_of::<State>(),"refuse":std::mem::size_of::<native_refuse_main::State>()},"complete_view_credit":{"medical1024":native_medical_view::View::capacity_bytes(1024),"fire1024":native_fire_view::View::capacity_bytes(1024),"refuse16":refuse},"picture_owned1024":native_avatar_roles::Pictures::owned_bytes(1024),"picture_rows1024":native_avatar_roles::Pictures::heap_bytes(1024),"fixed_record_limits_unchanged":true}));
+    }
+}
 impl State {
     pub(crate) fn source_epoch(&self)->Option<u32>{self.epoch}
     pub fn pending(&self) -> bool {
@@ -602,7 +628,7 @@ impl App {
         {
             if self.service_packets.as_ref().is_none_or(|p|!p.owns(&stream.navigation.drive)){self.service_packets=Some(native_service_packets::Packets::new(&stream.navigation.drive)?);}
             let owner = native_fire::State::new(&stream.navigation, traffic, assets)?;
-            let view = native_fire_view::View::new(
+            let view = native_fire_view::View::new_owned(
                 stream.navigation.drive.budget(),
                 traffic.police_ids().capacity(),
             )?;

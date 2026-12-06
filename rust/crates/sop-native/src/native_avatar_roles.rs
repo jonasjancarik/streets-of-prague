@@ -1,7 +1,7 @@
 //! Visual-only Source role figures. Same full ID, current revision, root and
 //! action as the detailed packet; no policy/action clock or random draw here.
 use anyhow::{Result, ensure};
-use sop_core::network::GraphMemory;
+use sop_core::network::{GraphBudget, GraphMemory};
 use sop_core::{
     player::AnimationState,
     presentation::{Transform, avatar_claims::Key},
@@ -52,8 +52,8 @@ impl Rows {
         self.full.len() + self.simple.len()
     }
 }
-/// Inline header belongs to the enclosing View's sizeof-based Graph loan. Two
-/// actual typed payload banks are prepaid there BEFORE either Vec allocates.
+/// The owned header and both actual payload banks belong to the enclosing
+/// View's real Graph loan. Fixed Scene wrappers carry only the Box pointer.
 pub(crate) struct Pictures {
     capacity: usize,
     current: Rows,
@@ -61,13 +61,16 @@ pub(crate) struct Pictures {
     scope: Option<(Weak<MapIndex>, u32, ModelIdentity)>,
 }
 impl Pictures {
+    pub const fn owned_bytes(capacity: usize) -> usize {
+        size_of::<Self>() + Self::heap_bytes(capacity)
+    }
     pub const fn heap_bytes(capacity: usize) -> usize {
         2 * ((if capacity < 48 { capacity } else { 48 }) * size_of::<Full>()
             + capacity * size_of::<Simple>())
     }
-    pub fn new(capacity: usize, credit: &GraphMemory) -> Result<Self> {
+    fn new(capacity: usize, credit: &GraphMemory) -> Result<Self> {
         ensure!(
-            capacity > 0 && capacity <= 1024 && credit.bytes() >= Self::heap_bytes(capacity),
+            capacity > 0 && capacity <= 1024 && credit.bytes() >= Self::owned_bytes(capacity),
             "actual role current/candidate picture funding"
         );
         Ok(Self {
@@ -76,6 +79,23 @@ impl Pictures {
             candidate: Rows::new(capacity)?,
             scope: None,
         })
+    }
+    pub fn new_owned(
+        capacity: usize,
+        budget: &GraphBudget,
+        credit: &GraphMemory,
+    ) -> Result<Box<Self>> {
+        ensure!(
+            capacity > 0 && capacity <= 1024 && credit.bytes() >= Self::owned_bytes(capacity),
+            "actual owned role header/current/candidate funding"
+        );
+        // Retained header + Vec payload are already in `credit`. The temporary
+        // move into the Box is a separate, simultaneously owned construction
+        // reservation, acquired before any allocation or accepted-row mutation.
+        let staging = budget.reserve_memory(size_of::<Self>())?;
+        let owned = Box::new(Self::new(capacity, credit)?);
+        drop(staging);
+        Ok(owned)
     }
     pub fn capacity(&self) -> usize {
         self.capacity
@@ -217,7 +237,7 @@ impl Pictures {
         self.scope = old.scope.take();
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"capacity":self.capacity,"full":self.current.full.len(),"coarse":self.current.simple.len(),"epoch":self.scope.as_ref().map(|(_,e,_)|e),"payload_bytes":Self::heap_bytes(self.capacity),"full_keys":self.current.full.iter().map(|p|p.key).collect::<Vec<_>>(),"coarse_keys":self.current.simple.iter().map(|p|p.key).collect::<Vec<_>>()})
+        serde_json::json!({"capacity":self.capacity,"full":self.current.full.len(),"coarse":self.current.simple.len(),"epoch":self.scope.as_ref().map(|(_,e,_)|e),"payload_bytes":Self::heap_bytes(self.capacity),"header_bytes":size_of::<Self>(),"owned_bytes":Self::owned_bytes(self.capacity),"construction_bytes":size_of::<Self>(),"full_keys":self.current.full.iter().map(|p|p.key).collect::<Vec<_>>(),"coarse_keys":self.current.simple.iter().map(|p|p.key).collect::<Vec<_>>()})
     }
 }
 #[cfg(test)]
@@ -245,14 +265,17 @@ mod tests {
         let ids = CityIds::new(&graph, 8).unwrap();
         let leases = (0..8).map(|_| ids.allocate().unwrap()).collect::<Vec<_>>();
         let before = graph.usage().bytes;
-        let insufficient = graph.reserve_memory(Pictures::heap_bytes(8) - 1).unwrap();
-        assert!(Pictures::new(8, &insufficient).is_err());
+        let insufficient = graph.reserve_memory(Pictures::owned_bytes(8) - 1).unwrap();
+        assert!(Pictures::new_owned(8, &graph, &insufficient).is_err());
         drop(insufficient);
         assert_eq!(graph.usage().bytes, before);
-        let credit = graph
-            .reserve_memory(size_of::<Pictures>() + Pictures::heap_bytes(8))
-            .unwrap();
-        let mut p = Pictures::new(8, &credit).unwrap();
+        let credit = graph.reserve_memory(Pictures::owned_bytes(8)).unwrap();
+        let mut p = Pictures::new_owned(8, &graph, &credit).unwrap();
+        assert_eq!(
+            graph.usage().bytes - before,
+            Pictures::owned_bytes(8),
+            "temporary move reservation is returned only after owned construction"
+        );
         let target = root([7., 13.], 0.7, Some(3.)).unwrap().render_matrix_f64();
         let animation = AnimationState::default();
         for (i, revision) in [
@@ -302,10 +325,34 @@ mod tests {
             p.current.simple[0].picture.frame, accepted,
             "cancelled candidate cannot replace accepted rows"
         );
-        assert_eq!(
-            credit.bytes(),
-            size_of::<Pictures>() + Pictures::heap_bytes(8)
+        let next_credit = graph.reserve_memory(Pictures::owned_bytes(8)).unwrap();
+        let spare = graph.limits().bytes - graph.usage().bytes;
+        let held = graph
+            .reserve_memory(spare - size_of::<Pictures>() + 1)
+            .unwrap();
+        let paid = graph.usage().bytes;
+        assert!(
+            Pictures::new_owned(8, &graph, &next_credit).is_err(),
+            "retained rows cannot borrow constructor credit from the old picture"
         );
+        assert_eq!(graph.usage().bytes, paid);
+        assert!(p.owns_picture(&model, &map, 7));
+        assert_eq!(p.current.simple[0].picture.frame, accepted);
+        drop(held);
+        let mut next = Pictures::new_owned(8, &graph, &next_credit).unwrap();
+        assert_eq!(graph.usage().bytes - before, 2 * Pictures::owned_bytes(8));
+        next.move_accepted_from(&mut p);
+        assert!(next.owns_picture(&model, &map, 7));
+        assert_eq!(next.current.simple[0].picture.frame, accepted);
+        assert_eq!(next.current.simple.len(), 8);
+        drop(p);
+        drop(credit);
+        assert_eq!(
+            graph.usage().bytes - before,
+            Pictures::owned_bytes(8),
+            "old payload and Box drop before their old loan is refunded"
+        );
+        assert_eq!(next_credit.bytes(), Pictures::owned_bytes(8));
         println!(
             "role pictures header={} full_row={} coarse_row={} complete8={} complete1024={}",
             size_of::<Pictures>(),
@@ -314,8 +361,8 @@ mod tests {
             Pictures::heap_bytes(8),
             Pictures::heap_bytes(1024)
         );
-        drop(p);
-        drop(credit);
+        drop(next);
+        drop(next_credit);
         assert_eq!(graph.usage().bytes, before);
     }
 }

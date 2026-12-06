@@ -59,7 +59,7 @@ impl Default for Waits {
 #[derive(Default)]
 pub(crate) struct State {
     pub owner: Option<Box<native_medical::State>>,
-    pub view: Option<native_medical_view::View>,
+    pub view: Option<Box<native_medical_view::View>>,
     pub assets: Option<Arc<native_medical_assets::Assets>>,
     scope: Arc<()>,
     serial: u64,
@@ -550,7 +550,7 @@ impl App {
         {
             if self.service_packets.as_ref().is_none_or(|p|!p.owns(&stream.navigation.drive)){self.service_packets=Some(native_service_packets::Packets::new(&stream.navigation.drive)?);}
             let owner = native_medical::State::new(&stream.navigation, traffic, assets)?;
-            let view = native_medical_view::View::new(
+            let view = native_medical_view::View::new_owned(
                 stream.navigation.drive.budget(),
                 traffic.police_ids().capacity(),
             )?;

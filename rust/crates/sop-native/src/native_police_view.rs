@@ -101,7 +101,7 @@ pub struct View {
     #[cfg(target_arch="wasm32")]
     people: Vec<(usize, CityActorId, AvatarDrawPacket)>,
     #[cfg(not(target_arch="wasm32"))]
-    roles:crate::native_avatar_roles::Pictures,
+    roles:Box<crate::native_avatar_roles::Pictures>,
     idle: SessionRandom,
     #[cfg(any(target_arch="wasm32",test))]
     budget: GraphBudget,
@@ -123,7 +123,7 @@ impl View {
         Self::new_capacity(budget,cars,people)
     }
     fn room_bytes(cars:usize,people:usize)->usize{cars*(std::mem::size_of::<Wheel>()+std::mem::size_of::<police_cars::Instance>())+Self::packet_bytes(people)}
-    const fn packet_bytes(people:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::heap_bytes(people)}#[cfg(target_arch="wasm32")]{people*std::mem::size_of::<(usize,CityActorId,AvatarDrawPacket)>()}}
+    const fn packet_bytes(people:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::owned_bytes(people)}#[cfg(target_arch="wasm32")]{people*std::mem::size_of::<(usize,CityActorId,AvatarDrawPacket)>()}}
     fn picture_capacity(&self)->usize{#[cfg(not(target_arch="wasm32"))]{self.roles.capacity()}#[cfg(target_arch="wasm32")]{self.people.capacity()}}
     fn new_capacity(budget:&GraphBudget,cars:usize,people:usize)->Result<Self>{
         let memory=budget.reserve_memory(std::mem::size_of::<Self>())?;
@@ -134,7 +134,7 @@ impl View {
             #[cfg(target_arch="wasm32")]
             people: Vec::with_capacity(people),
             #[cfg(not(target_arch="wasm32"))]
-            roles:crate::native_avatar_roles::Pictures::new(people,&room)?,
+            roles:crate::native_avatar_roles::Pictures::new_owned(people,budget,&room)?,
             idle: Default::default(),
             #[cfg(any(target_arch="wasm32",test))]
             budget:budget.clone(),
@@ -163,7 +163,7 @@ impl View {
         #[cfg(target_arch="wasm32")]
         let mut packets={let mut p=Vec::new();p.try_reserve_exact(people).map_err(|_|NetworkError::Limit("Police funded packet allocation"))?;if p.capacity()!=people{return Err(NetworkError::Limit("Police actual packet capacity"));}p};
         #[cfg(not(target_arch="wasm32"))]
-        let mut roles=crate::native_avatar_roles::Pictures::new(people,&credit).map_err(|_|NetworkError::Limit("Police funded full/coarse allocation"))?;
+        let mut roles=crate::native_avatar_roles::Pictures::new_owned(people,budget,&credit).map_err(|_|NetworkError::Limit("Police funded full/coarse allocation"))?;
         wheels.append(&mut self.wheels);input.append(&mut self.input);
         drop(std::mem::replace(&mut self.wheels,wheels));drop(std::mem::replace(&mut self.input,input));
         #[cfg(target_arch="wasm32")]
