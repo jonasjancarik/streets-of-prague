@@ -26,7 +26,44 @@ pub(super) struct Pending {
     player_prepared:bool,
     updated: bool,
 }
+/// Private authority for one current canonical birth-IR request. No caller
+/// boolean can turn an arbitrary solved tail into a worker credit boundary.
+pub(crate) struct BirthWorkerScope{
+    stamp:(u64,u64),ticket:sop_world::streaming::Ticket,
+    map:std::sync::Weak<sop_world::MapIndex>,
+}
+impl BirthWorkerScope{
+    pub(crate) fn matches(&self,scene:&sop_physics::Scene,epoch:u64,ticket:sop_world::streaming::Ticket)->bool{
+        self.ticket==ticket&&self.stamp.0==epoch
+            &&self.map.upgrade().is_some_and(|map|scene.owns_index(&map))
+            &&scene.sealed_placement(self.stamp).is_ok()
+    }
+}
+impl Pending{
+    fn sealed_police_birth(&self)->bool{
+        !self.started&&self.loose&&!self.police&&self.player_prepared
+            &&self.population.is_none()&&!self.contacts&&!self.vehicle_contacts&&!self.updated
+    }
+}
 impl City {
+    pub(crate) fn sealed_birth_worker_scope(&self,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,physics:&crate::rapier::State,ticket:sop_world::streaming::Ticket)->Result<Option<BirthWorkerScope>>{
+        if self.wait!=Some("actual_source_police")||!physics.credit_ready()
+            ||self.epoch!=physics.epoch||!self.pending.as_ref().is_some_and(|p|p.scope.epoch==self.epoch&&p.sealed_police_birth())
+            ||!cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket&&r.cpu_required()&&r.readiness==sop_world::streaming::Readiness::Queued){return Ok(None);}
+        let Some(police)=self.wanted.police()else{return Ok(None);};
+        if !police.owner.full_source()||!physics.scene.owns_index(index){return Ok(None);}
+        // Match this exact tile against the genuine retained constructor/marker
+        // union; a current player/optional page cannot borrow under this proof.
+        let mut requested=false;
+        for region in police.owner.birth_regions(){
+            for tile in self.coverage.source_support(region?)?{requested|=tile==ticket.tile;}
+        }
+        if !requested{return Ok(None);}
+        let stamp=physics.scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Police birth credit actual Scene stamp: {e:?}"))?;
+        if stamp.0!=self.epoch||physics.owner.as_ref().and_then(|o|o.motion.source_frame_stamp())!=Some(stamp.1)
+            ||physics.scene.sealed_placement(stamp).is_err(){return Ok(None);}
+        Ok(Some(BirthWorkerScope{stamp,ticket,map:std::sync::Arc::downgrade(index)}))
+    }
     pub(crate) fn scene_credit_boundary(&self)->bool{self.pending.is_none()}
     /// The sole solve has finished, but no Source prelude/iterator/contact or
     /// population batch has begun. Genuine streets needed by that prelude may
@@ -554,4 +591,16 @@ fn finish_cycle_exit(owner:&mut crate::van::Owner,game:&mut Game,world:&impl Gro
     health.hurt(outcome.hurt_points);
     if let Some([vx,vy])=outcome.knock_velocity.take(){game.walker.knock(vx,vy);}
     outcome.hurt_points=0.;owner.outcome=Some(outcome);Ok(true)
+}
+
+#[cfg(test)]
+mod birth_credit_phase_tests{
+    use super::*;
+    fn held()->Pending{Pending{scope:Scope{epoch:1,clock:0.,camera:Camera{eye:[0.,2.,0.],target:[0.,0.,1.],up:[0.,1.,0.],fov:60.,near:0.1},radius:100.,wardrobe:Default::default(),foot_before:[0.,0.],dim:1.,guns:Default::default()},started:false,loose:true,police:false,population:None,contacts:false,vehicle_contacts:false,player_prepared:true,updated:false}}
+    #[test]
+    fn shape_credit_boundary_is_only_the_retained_pre_contact_police_phase(){
+        assert!(held().sealed_police_birth());
+        let changes:[fn(&mut Pending);7]=[|p|p.started=true,|p|p.loose=false,|p|p.police=true,|p|p.contacts=true,|p|p.vehicle_contacts=true,|p|p.player_prepared=false,|p|p.updated=true];
+        for change in changes{let mut p=held();change(&mut p);assert!(!p.sealed_police_birth());}
+    }
 }

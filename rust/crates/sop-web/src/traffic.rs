@@ -20,7 +20,7 @@ mod stock;
 mod take;
 mod police;
 pub(crate) mod picture;
-pub(crate) use step::Scope;
+pub(crate) use step::{Scope,BirthWorkerScope};
 
 pub(crate) struct Runtime {
     pub traffic:shared::NativeTraffic,

@@ -81,6 +81,9 @@ mod credit_tests {
     use super::*;
     use sop_world::streaming::Cache;
     fn credit() -> (
+        Cache<()>,Arc<std::sync::Mutex<SceneCredit>>,WorkerCredit,TemporaryCpu,
+    ) {credit_at(435_201_732,152_124_856,63_794_096)}
+    fn credit_at(used:usize,scene_room:usize,actual_shape:usize) -> (
         Cache<()>,
         Arc<std::sync::Mutex<SceneCredit>>,
         WorkerCredit,
@@ -95,28 +98,43 @@ mod credit_tests {
             gpu_bytes: 1,
         })
         .unwrap();
-        const USED: usize = 435_201_732;
-        const SCENE: usize = 152_124_856;
-        let unrelated = cache.reserve_temporary_cpu(USED - SCENE).unwrap();
-        let mut charge = cache.reserve_temporary_cpu(SCENE).unwrap();
+        let used_bytes=used;let scene_bytes=scene_room;
+        let unrelated = cache.reserve_temporary_cpu(used_bytes - scene_bytes).unwrap();
+        let mut charge = cache.reserve_temporary_cpu(scene_bytes).unwrap();
         let remaining = cache.cpu_headroom();
         let job = 368 * 1024 * 1024;
-        assert_eq!(remaining, 370_104_636);
+        assert_eq!(remaining,768*1024*1024-used_bytes);
         assert!(cache.reserve_temporary_cpu(job).is_none());
         let mut permit = cache.reserve_temporary_cpu(remaining).unwrap();
         let deficit = job - remaining;
-        assert_eq!(deficit, 15_771_332);
-        assert!(deficit <= sop_physics::R2_SHAPE_BYTES - 63_794_096);
+        assert!(deficit>0);
+        assert!(deficit <= sop_physics::R2_SHAPE_BYTES - actual_shape);
         charge.move_bytes_to(&mut permit, deficit).unwrap();
         assert_eq!(permit.bytes(), job);
-        assert!(charge.bytes() >= SCENE - (sop_physics::R2_SHAPE_BYTES - 63_794_096));
+        assert!(charge.bytes() >= scene_bytes - (sop_physics::R2_SHAPE_BYTES - actual_shape));
         let scene = Arc::new(std::sync::Mutex::new(SceneCredit {
             charge,
-            full: SCENE,
+            full: scene_bytes,
         }));
         let worker = WorkerCredit::new(permit, Some(scene.clone()));
         assert_eq!(cache.cpu_headroom(), 0);
         (cache, scene, worker, unrelated)
+    }
+    #[test]
+    fn actual_r145_birth_worker_deficit_stays_paid_until_full_restoration(){
+        // Exact captured first-frame ledger; the worker token test certifies
+        // ownership transfer, not geometry readiness or the separate Scene seal.
+        let(cache,scene,mut worker,unrelated)=credit_at(442_055_920,152_124_960,14_669_408);
+        assert_eq!(worker.borrowed(),22_625_520);
+        assert_eq!(worker.bytes(),385_875_968);
+        assert!(!worker.restore(363_250_449).unwrap());
+        assert_eq!(worker.borrowed(),22_625_520);
+        let total=cache.counts().cpu_bytes;
+        assert!(worker.restore(100*1024*1024).unwrap());
+        assert_eq!(cache.counts().cpu_bytes,total);
+        assert_eq!(scene.lock().unwrap().charge.bytes(),152_124_960);
+        let permit=worker.into_inner();assert_eq!(permit.bytes(),363_250_448);
+        drop(permit);assert_eq!(cache.counts().cpu_bytes,152_124_960+unrelated.bytes());
     }
     #[test]
     fn capturing_worker_restores_exact_scene_credit_before_publication() {
