@@ -385,7 +385,7 @@ impl Streaming {
         // parking excludes live workers, real Scene/capture and every upload.
         // Cancel only its private candidate; the existing stale path drops its
         // heavy buffers before refunding the permit and keeps the accepted page.
-        if self.upgrades.preempt_for_required_cpu(physics.needs_cpu_preparation(&self.cache)||self.required_coarse_cpu())
+        if self.upgrades.preempt_for_required_cpu(physics.needs_cpu_preparation(&self.cache)||self.required_coarse_cpu()||self.actor_gpu_waiting())
             ||self.upgrades.preempt_for_parking(self.parking_wire_cpu_need()?,self.cache.cpu_headroom()){
             self.upgrades.cancel_worker();
         }
@@ -720,7 +720,7 @@ impl Streaming {
             if required_coarse&&!scene{continue;}
             // Do not replace optional detail while the exact actor picture loan
             // is waiting. Scene/required support still runs; charged work stays pinned.
-            if self.required_actor_gpu_wait.is_some()&&!scene&&!r.required(){continue;}
+            if self.actor_gpu_waiting()&&!scene{continue;}
             // Do not immediately requeue optional detail before the same
             // mandatory donor/wire/parked-constructor phase obtains its credit.
             if self.parking_wire_priority().is_some()&&!scene{continue;}
