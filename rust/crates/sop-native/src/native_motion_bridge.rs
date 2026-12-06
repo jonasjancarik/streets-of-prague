@@ -1109,6 +1109,10 @@ impl NativeMotionBridge {
                 Ok(())
             }
         };
+        let result=if result.is_ok()&&receipt.updated{
+            let ids=traffic.police_ids().clone();
+            motion.reconcile_completed_source_contacts(game,&mut Access(traffic,parked(context)),&ids).map(|_|()).map_err(Error::Motion)
+        }else{result};
         if matches!(result,Err(Error::Held)){self.pending=Some((sequence,receipt,dt));return result;}
         self.contact_phase=None;
         self.latch(result)

@@ -383,6 +383,7 @@ pub struct NativeMotion {
     external_falls:Vec<Option<(CityActorId,[f64;2])>>,
 
     last_external:Option<(u64,u64)>,
+    contact_reconciled:Option<(u64,u64,u64)>,
     loose: Vec<LooseVehicle>,
     indices: HashMap<CityActorId,usize>,
     done: HashSet<CityActorId>,
@@ -468,7 +469,7 @@ impl NativeMotion {
             external_contacts:vec![None;32],
             external_scratch:vec![None;32],
             external_falls:vec![None;32],
-            last_external:None,
+            last_external:None,contact_reconciled:None,
             loose,
             indices,
             done,
@@ -1666,3 +1667,6 @@ mod preparation_invoice_tests {
   assert_eq!(NativeMotion::preparation_bytes(Limits{slots:usize::MAX,..limit}),Err(Error::Limit));
  }
 }
+
+#[path="native_motion_contact_correction.rs"]
+mod contact_correction;
