@@ -230,6 +230,15 @@ impl<T> Cache<T> {
         self.temporary_gpu.try_update(Ordering::AcqRel,Ordering::Acquire,|used|used.checked_add(bytes).filter(|n|*n<=available)).ok()?;
         Some(TemporaryGpu{used:self.temporary_gpu.clone(),bytes})
     }
+    /// Resize an EXCLUSIVELY UNUSED admission claim, never a resource loan.
+    /// Failure leaves its old amount charged; no release/reserve gap exists.
+    pub fn resize_unused_gpu_claim(&self,claim:&mut TemporaryGpu,bytes:usize)->bool {
+        if !self.owns_temporary_gpu(claim){return false;}
+        let pages=self.entries.values().map(|e|e.gpu_bytes).sum::<usize>();
+        let available=self.budget.gpu_bytes.saturating_sub(pages);
+        if self.temporary_gpu.try_update(Ordering::AcqRel,Ordering::Acquire,|used|used.checked_sub(claim.bytes).and_then(|n|n.checked_add(bytes)).filter(|n|bytes<=claim.bytes||*n<=available)).is_err(){return false;}
+        claim.bytes=bytes;true
+    }
     /// Charge additional retained fine CPU data under the SAME cache budget.
     /// Call only after its worker reservation has been released at publication.
     pub fn add_fine_cpu_bytes(&mut self, ticket: Ticket, bytes: usize) -> bool {
@@ -309,6 +318,12 @@ impl<T> Cache<T> {
     /// Return retired tickets so the renderer can remove resources independently.
     /// A rejected demand leaves the previous playable set unchanged.
     pub fn reconcile(&mut self, demands: impl IntoIterator<Item = Demand>) -> Result<Vec<Ticket>> {
+        self.reconcile_render_union(demands,&[])
+    }
+    /// The host authenticates independent view/caster/reflection owners without
+    /// changing CPU/physics or gameplay-required flags on their shared tickets.
+    pub fn reconcile_render_union(&mut self, demands:impl IntoIterator<Item=Demand>,render_required:&[TileId])->Result<Vec<Ticket>> {
+        ensure!(render_required.len()<=self.budget.tiles,"independent render union exceeds residency slots");
         let mut wanted = BTreeMap::<TileId, Demand>::new();
         for d in demands {
             wanted
@@ -322,11 +337,12 @@ impl<T> Cache<T> {
                 .or_insert(d);
         }
         ensure!(
-            wanted.values().filter(|d| d.required || d.cpu_required).count() <= self.budget.tiles,
+            wanted.values().filter(|d| d.required || d.cpu_required || render_required.contains(&d.tile)).count() <= self.budget.tiles,
             "required tiles exceed residency slots"
         );
+        ensure!(render_required.iter().all(|id|wanted.get(id).is_some_and(|d|d.gpu_requested||d.required)),"independent render owner absent from complete demand");
         let mut ranked: Vec<_> = wanted.into_values().collect();
-        ranked.sort_by_key(|d| (!(d.required || d.cpu_required), d.priority, d.tile));
+        ranked.sort_by_key(|d| (!(d.required || d.cpu_required || render_required.contains(&d.tile)), d.priority, d.tile));
         ranked.truncate(self.budget.tiles);
         let wanted: BTreeMap<_, _> = ranked.into_iter().map(|d| (d.tile, d)).collect();
         let retired: Vec<_> = self
@@ -493,6 +509,26 @@ impl<T> Cache<T> {
         }
         e.gpu_bytes = bytes;
         true
+    }
+    /// Transfer already-paid UNUSED same-cache quota directly into one real
+    /// page's reservation. The aggregate page+external charge never has a gap.
+    pub fn reserve_upload_from_claim(&mut self,ticket:Ticket,bytes:usize,claim:&mut TemporaryGpu)->bool {
+        if !self.owns_temporary_gpu(claim){return false;}
+        let used=self.entries.values().map(|e|e.gpu_bytes).sum::<usize>();
+        let limit=self.gpu_limit();
+        let Some(e)=self.entries.get_mut(&ticket.tile)else{return false;};
+        if e.ticket!=ticket||!e.gpu_requested()||e.readiness!=Readiness::Collision||bytes<e.gpu_bytes{return false;}
+        let delta=bytes-e.gpu_bytes;let moved=delta.min(claim.bytes);
+        if delta-moved>limit.saturating_sub(used){return false;}
+        e.gpu_bytes=bytes;claim.bytes-=moved;
+        let previous=self.temporary_gpu.fetch_sub(moved,Ordering::AcqRel);debug_assert!(previous>=moved);
+        true
+    }
+    /// The host must prove this ticket is outside EVERY accepted/requested
+    /// rendering role. Retain all CPU data and actual physics demand.
+    pub fn defer_optional_render(&mut self,ticket:Ticket)->bool {
+        let Some(e)=self.entries.get_mut(&ticket.tile).filter(|e|e.ticket==ticket&&!e.required())else{return false;};
+        e.demand.gpu_requested=false;true
     }
     /// Fine completion has its own generation gate; keep coarse visible until this.
     pub fn fine_ready(&mut self, ticket: Ticket, additional_gpu_bytes: usize) -> bool {
@@ -695,6 +731,44 @@ mod signed_grid_tests {
     use super::*;
     #[test]
     fn same_cache_gpu_replacement_counts_pending_pages_and_transfers_without_gap() {
+        // A genuine required union fits100, but an optional60-byte image
+        // blocks it. Its CPU/support ticket survives render-only retirement;
+        // the GPU claim cannot reuse that image's charge before Queue release.
+        {
+            let mut c=Cache::<()>::new(Budget{tiles:3,jobs:3,cpu_bytes:128,gpu_bytes:100}).unwrap();
+            let a=TileId(0,0);let sun=TileId(1,0);let optional=TileId(2,0);
+            let row=|tile,required|Demand{tile,required,cpu_required:true,gpu_requested:true,priority:0};
+            c.reconcile_render_union([row(a,true),row(sun,false),row(optional,false)],&[a,sun]).unwrap();
+            for ticket in c.requests(){assert!(c.finish(ticket,Ok(((),8))));}
+            let at=c.resident(a).unwrap().ticket;let st=c.resident(sun).unwrap().ticket;let ot=c.resident(optional).unwrap().ticket;
+            assert!(c.reserve_upload(ot,60));assert!(c.coarse_ready(ot,60));
+            assert!(c.reserve_temporary_gpu(60).is_none());
+            assert!(!c.defer_optional_render(at));assert!(c.defer_optional_render(ot));
+            let queued=c.retire_render(ot).unwrap();
+            assert_eq!(c.resident(optional).unwrap().ticket,ot);assert!(c.resident(optional).unwrap().payload.is_some());assert!(c.resident(optional).unwrap().cpu_required());assert_eq!(c.resident(optional).unwrap().readiness,Readiness::Collision);
+            assert!(c.reserve_temporary_gpu(60).is_none());drop(queued);
+            let mut claim=c.reserve_temporary_gpu(60).unwrap();
+            assert!(!c.resize_unused_gpu_claim(&mut claim,101));assert_eq!(claim.bytes(),60);
+            assert!(c.reserve_temporary_gpu(41).is_none());
+            assert!(c.reserve_upload_from_claim(at,40,&mut claim));assert_eq!((claim.bytes(),c.counts().gpu_bytes,c.counts().external_gpu_bytes),(20,40,20));
+            assert!(c.coarse_ready(at,40));assert!(c.reserve_upload_from_claim(st,20,&mut claim));assert_eq!(claim.bytes(),0);assert!(c.coarse_ready(st,20));
+            assert!(!c.resident(sun).unwrap().required(),"a protected caster is independent of gameplay readiness");
+            let foreign=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:8,gpu_bytes:100}).unwrap();let mut wrong=foreign.reserve_temporary_gpu(1).unwrap();
+            assert!(!c.resize_unused_gpu_claim(&mut wrong,0));assert!(!c.reserve_upload_from_claim(ot,1,&mut wrong));assert_eq!(wrong.bytes(),1);
+            assert_eq!(c.counts().gpu_bytes,60);assert!(c.resize_unused_gpu_claim(&mut claim,0));
+        }
+        // Render-only caster ownership outranks optional rows without changing
+        // CPU or gameplay flags, and refusal leaves accepted residents intact.
+        {
+            let mut c=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:128,gpu_bytes:100}).unwrap();
+            let caster=TileId(1,0);let optional=TileId(0,0);
+            let row=|tile,priority|Demand{tile,priority,required:false,cpu_required:false,gpu_requested:true};
+            c.reconcile_render_union([row(optional,0),row(caster,99)],&[caster]).unwrap();
+            assert!(c.resident(optional).is_none());let before=c.resident(caster).unwrap().ticket;
+            assert!(!c.resident(caster).unwrap().required());assert!(!c.resident(caster).unwrap().cpu_required());
+            assert!(c.reconcile_render_union([row(optional,0),row(caster,99)],&[caster,optional]).is_err());
+            assert_eq!(c.resident(caster).unwrap().ticket,before);
+        }
         let budget=Budget{tiles:2,jobs:1,cpu_bytes:128,gpu_bytes:100};
         let mut cache=Cache::<()>::new(budget).unwrap();
         cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:TileId(0,0),priority:0,required:true}]).unwrap();
