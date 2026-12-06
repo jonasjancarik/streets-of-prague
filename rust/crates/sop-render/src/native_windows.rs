@@ -1,5 +1,7 @@
 //! Source atlas glass1 and joinery5, within the explicit Native atmosphere profile.
 //! Opaque Lambert + emissive interiors/reflection. No scene/local-lamp claim.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyNativeWindow; pipeline, shell_pipeline, roof_pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     CameraUniform,
@@ -20,7 +22,7 @@ pub fn sun_shader()->String{
 }
 pub const FRAME_UPLOAD_BYTES: u64 = 48;
 pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32;
-pub const ROOF_CPU_ALLOWANCE_BYTES:usize=256*1024+std::mem::size_of::<wgpu::RenderPipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
+pub const ROOF_CPU_ALLOWANCE_BYTES:usize=256*1024+std::mem::size_of::<crate::antialiasing::Pipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
 pub fn roof_shader()->Result<String>{let s=sun_shader();let tail=include_str!("../../../shaders/native_roof_clutter.wgsl");ensure!(3*(s.len()+tail.len()+1)<=256*1024,"roof clutter material assembly allowance");Ok(format!("{s}\n{tail}"))}
 #[derive(Clone, Copy, Debug)]
 pub struct NativeWindowFrame {
@@ -150,9 +152,9 @@ pub(crate) struct ReadyNativeWindow {
     frame: wgpu::Buffer,
     material: wgpu::BindGroup,
     material_layout: wgpu::BindGroupLayout,
-    pipeline: wgpu::RenderPipeline,
-    shell_pipeline:wgpu::RenderPipeline,
-    roof_pipeline:wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
+    shell_pipeline:crate::antialiasing::Pipeline,
+    roof_pipeline:crate::antialiasing::Pipeline,
     roof_material:wgpu::BindGroup,
     pub(crate) roof_weather:wgpu::Buffer,
     _texture: wgpu::Texture,
@@ -339,7 +341,7 @@ impl ReadyNativeWindow {
         let shell_shader=crate::portable_depth::create_with_quality(device, wgpu::ShaderModuleDescriptor{label:Some("Source shell using Window owner"),source:wgpu::ShaderSource::Wgsl(shell_source.into())},stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source window HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -388,7 +390,7 @@ impl ReadyNativeWindow {
             multiview_mask: None,
             cache: None,
         });
-        let shell_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let shell_pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source shell HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -437,7 +439,7 @@ impl ReadyNativeWindow {
             multiview_mask: None,
             cache: None,
         });
-        let roof_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let roof_pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source shell HDR/depth32"),
             layout: Some(&roof_layout),
             vertex: wgpu::VertexState {
@@ -620,7 +622,7 @@ fn prepare_image(
         label: Some("literal Three187 mip shader"),
         source: wgpu::ShaderSource::Wgsl(crate::building_plaster_mips::WGSL.into()),
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
         label: Some("window source linear-filter sRGB mip output"),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {

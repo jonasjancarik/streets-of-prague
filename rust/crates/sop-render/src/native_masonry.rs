@@ -1,4 +1,6 @@
 //! Source kind0 masonry on original retained facade streams.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyNativeMasonry; pipeline);
 mod filtering;
 use crate::{
     masonry_mask::{self, CanonicalMasonryMask},
@@ -65,7 +67,7 @@ pub(crate) struct ReadyNativeMasonry {
     stone: Arc<()>,
     windows: Arc<()>,
     material: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     _texture: wgpu::Texture,
 }
 impl ReadyNativeMasonry {
@@ -190,7 +192,7 @@ impl ReadyNativeMasonry {
         },stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source masonry HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -343,7 +345,7 @@ pub(crate) fn prepare_image(
         label: Some("literal Three187 mip shader"),
         source: wgpu::ShaderSource::Wgsl(crate::building_plaster_mips::WGSL.into()),
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
         label: Some("Source raw mask linear-filter mip output"),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {

@@ -1,4 +1,6 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
@@ -93,9 +95,9 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    base: [wgpu::RenderPipeline; 2],
-    picture_base:wgpu::RenderPipeline,
-    pipeline: wgpu::RenderPipeline,
+    base: [crate::antialiasing::Pipeline; 2],
+    picture_base:crate::antialiasing::Pipeline,
+    pipeline: crate::antialiasing::Pipeline,
     binds: Vec<wgpu::BindGroup>,
     season: wgpu::Buffer,
     _layers: Vec<wgpu::Buffer>,
@@ -105,9 +107,9 @@ pub(crate) struct Ready {
 /// both tables reserve exact capacity before construction. Driver metadata is
 /// opaque backend memory, not represented by these literal handle sizes.
 pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
-pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<wgpu::RenderPipeline>());
-pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<wgpu::RenderPipeline>();
-pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<wgpu::RenderPipeline>();
+pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
+pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
+pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const SPORTS_GPU_BYTES:u64=10*32;
 /// Current plus full candidate plus all ten queued uniform uploads.
 pub const SPORTS_GPU_ALLOWANCE_BYTES:u64=3*SPORTS_GPU_BYTES;
@@ -393,8 +395,7 @@ impl crate::Renderer {
         let compact = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
         let general = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         let build = |base: bool, double: bool, picture: bool| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source land base/ordered overlay"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {

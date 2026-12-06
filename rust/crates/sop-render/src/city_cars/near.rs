@@ -1,4 +1,6 @@
 //! Retained real eight-class source close pages, additive to the original far bank.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyNearCityCars; legacy, source; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 mod filtering;
 use crate::{
     CameraUniform, Renderer,
@@ -678,6 +680,10 @@ impl ReadyNearCityCars {
         self.frame.preflight_selection(camera,view,candidates,player)
     }
     pub(super) fn logical_capacity(&self)->usize{self.frame.ids.capacity()}
+    pub(super) fn logical_retained_cpu_bytes(&self)->usize{
+        (self.frame.history.capacity()+self.frame.next_history.capacity())*size_of::<History>()
+            +self.frame.ids.capacity()*size_of::<u64>()+self.frame.far.capacity()*size_of::<super::Instance>()
+    }
     pub(super) fn install_logical(&mut self,next:LogicalCapacity)->Result<()>{self.frame.install_logical(next)}
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
     pub(crate) fn queue_bytes(&self)->u64{self.instances.buffer_bytes()+self.instances.texture_bytes()+self.external.buffer_bytes()+self.external.texture_bytes()+self.dents.buffer_bytes()+self.dents.texture_bytes()}

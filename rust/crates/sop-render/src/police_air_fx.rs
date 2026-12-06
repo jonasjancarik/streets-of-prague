@@ -1,4 +1,6 @@
 //! Source guns.ts meshes and LightFx search cone. Cosmetic packets only.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Effects; pipelines);
 use super::*;
 const COUNT: usize = 2 * sop_core::police::TRACERS + 2;
 #[repr(C)]
@@ -20,7 +22,7 @@ pub struct Spot {
 pub(super) struct Effects {
     storage: crate::road_pose::Bank,
     bind: wgpu::BindGroup,
-    pipelines: [wgpu::RenderPipeline; 2],
+    pipelines: [crate::antialiasing::Pipeline; 2],
     rows: Vec<Packet>,
     kinds: Vec<u32>,
 }
@@ -99,8 +101,7 @@ impl Effects {
             },
         };
         let pipelines = std::array::from_fn(|beam| {
-            r.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source additive guns/search cone"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {

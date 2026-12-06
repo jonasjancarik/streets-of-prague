@@ -121,12 +121,16 @@ impl Static{
 /// A cold, fixed current-transform colour/depth pair; no runtime registry.
 #[derive(Clone)]
 #[doc(hidden)]
-pub struct Pipeline{colour:wgpu::RenderPipeline,depth:wgpu::RenderPipeline}
+pub struct Pipeline{colour:crate::antialiasing::Pipeline,depth:wgpu::RenderPipeline}
 impl std::ops::Deref for Pipeline{type Target=wgpu::RenderPipeline;fn deref(&self)->&Self::Target{&self.colour}}
 impl Pipeline{
  pub fn new(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>)->Self{Self::with_alpha(device,descriptor,if descriptor.vertex.entry_point==Some("vs_body"){Some("fs_shadow")}else{None})}
- pub fn with_alpha(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>,alpha:Option<&str>)->Self{Self{colour:device.create_render_pipeline(descriptor),depth:pipeline(device,descriptor,alpha)}}
+ pub fn with_alpha(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>,alpha:Option<&str>)->Self{Self::with_alpha_policy(device,descriptor,alpha,descriptor.multisample.alpha_to_coverage_enabled)}
+ pub fn with_alpha_policy(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>,alpha:Option<&str>,coverage:bool)->Self{Self{colour:crate::antialiasing::create_with_alpha(device,descriptor,coverage),depth:pipeline(device,descriptor,alpha)}}
  pub fn depth_ref(&self)->&wgpu::RenderPipeline{&self.depth}
+ pub(crate) fn fixed_samples(mut self)->Self{self.colour=crate::antialiasing::fixed(self.colour);self}
+ pub(crate) fn aa(&self)->&crate::antialiasing::Pipeline{&self.colour}
+ pub(crate) fn aa_mut(&mut self)->&mut crate::antialiasing::Pipeline{&mut self.colour}
 }
 
 pub(crate) const FENCE_SHADOW:&str="@fragment fn fs_fence_shadow(i:Out){let k=material.kind.x;if(k==4u&&textureSample(picture,picture_sampler,i.uv).a<.5){discard;}}";

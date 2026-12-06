@@ -8,6 +8,16 @@ pub struct TargetCredit {
     cpu: TemporaryCpu,
 }
 impl TargetCredit {
+    /// Same actual retained target, prepaid into an incoming Cache before its
+    /// publication. There is no new image/upload or decoder/cold allocation.
+    pub fn reused<T>(cache:&Cache<T>,target:&ReadySourceTarget)->Result<Self>{
+        let q=TargetQuote::new(target.extent(),target.sample_count(),target.post_ready(),target.post_ambient_ready(),target.mirror_ready())?;
+        ensure!(target.resource_bytes()==q.gpu,"retained target handoff quote mismatch");
+        let cpu=cache.reserve_temporary_cpu(q.cpu_retained+std::mem::size_of::<Self>()).context("incoming Cache retained Source target CPU credit")?;
+        let gpu=cache.reserve_temporary_gpu(usize::try_from(q.gpu)?).context("incoming Cache retained Source target GPU credit")?;
+        Ok(Self{gpu,candidate:None,cpu})
+    }
+    pub fn owns<T>(&self,cache:&Cache<T>)->bool{cache.owns_temporary_cpu(&self.cpu)&&cache.owns_temporary_gpu(&self.gpu)&&self.candidate.as_ref().is_none_or(|p|cache.owns_temporary_gpu(p))}
     pub fn reserve<T>(cache: &Cache<T>, q: TargetQuote) -> Result<Self> {
         let cpu = cache
             .reserve_temporary_cpu(

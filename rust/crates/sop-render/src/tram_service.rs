@@ -1,4 +1,6 @@
 //! One retained Source tram bank; pose rows batch by actual part/material draw.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyTrams; opaque, glass, fleet; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     Renderer,

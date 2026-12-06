@@ -117,7 +117,7 @@ mod tests {
         for seconds in [
             0., 1., 60., 300., 599., 600., 43199., 43200., 79200., 86399., 86400.,
         ] {
-            let clock = seconds % 86400.;
+            let clock: f64 = seconds % 86400.;
             let old = if clock >= 43200. {
                 1f32
             } else {

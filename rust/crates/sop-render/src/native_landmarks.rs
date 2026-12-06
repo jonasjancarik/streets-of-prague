@@ -1,5 +1,7 @@
 //! Authored static landmark atlases. World-space source vertices, original UVs
 //! and normals share the established camera, cutaway, Lambert light and fog.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline, double_pipeline; owner,samples=>{owner.samples=samples;});
 pub(crate) mod filtering;
 use anyhow::{Context, Result, ensure};
 use sop_world::{bounded::World, landmarks::Replacement, streaming::Ticket};
@@ -43,8 +45,8 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    pipeline: wgpu::RenderPipeline,
-    double_pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
+    double_pipeline: crate::antialiasing::Pipeline,
     layout: wgpu::BindGroupLayout,
     cut: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -305,8 +307,7 @@ impl crate::Renderer {
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
         let make_pipeline = |cull_mode| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("authored landmark opaque HDR"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {

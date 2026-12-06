@@ -1,4 +1,6 @@
 //! Source Basic lining and lit portals. Shares the actual scene camera/fog owner.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context,Result,ensure};
 use std::{sync::Arc,time::Duration};
@@ -13,7 +15,7 @@ pub fn shader()->Result<String>{
     source=source.replace("@location(2) color: vec3<f32>)","@location(2) color: vec3<f32>,@location(3) passage_uv:vec2<f32>)").replace("out.view_depth=out.clip.w;return out;","out.passage_uv=passage_uv;out.view_depth=out.clip.w;return out;");
     source.push_str(include_str!("../../../shaders/native_passages.wgsl"));Ok(source)
 }
-pub(crate) struct Ready {owner:Arc<()>,shared:Arc<()>,samples:u32,pipeline:wgpu::RenderPipeline,binds:[wgpu::BindGroup;10],_textures:[wgpu::Texture;2],_finish:[wgpu::Buffer;10]}
+pub(crate) struct Ready {owner:Arc<()>,shared:Arc<()>,samples:u32,pipeline:crate::antialiasing::Pipeline,binds:[wgpu::BindGroup;10],_textures:[wgpu::Texture;2],_finish:[wgpu::Buffer;10]}
 impl Ready{
     pub(crate) fn check(&self,owner:&Arc<()>,shared:&Arc<()>,samples:u32)->Result<()>{ensure!(Arc::ptr_eq(&self.owner,owner)&&Arc::ptr_eq(&self.shared,shared)&&self.samples==samples,"passage renderer/atmosphere owner");Ok(())}
     pub(crate) fn bind<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,finish:u8){pass.set_pipeline(&self.pipeline);pass.set_bind_group(1,&self.binds[usize::from(finish)],&[]);}
@@ -50,7 +52,7 @@ impl crate::Renderer{
         let pl=self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("passage same camera/atmosphere"),bind_group_layouts:&[Some(&self.camera_layout),Some(&layout),Some(&empty),Some(&shared.layout)],immediate_size:0});
         let module=crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor{label:Some("actual Source unlit passage and lit portals"),source:wgpu::ShaderSource::Wgsl(code.into())},self.shadow_quality());
         let attrs=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
-        let pipeline=self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("Source passage DoubleSide opaque HDR"),layout:Some(&pl),vertex:wgpu::VertexState{module:&module,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:44,step_mode:wgpu::VertexStepMode::Vertex,attributes:&attrs})]},fragment:Some(wgpu::FragmentState{module:&module,entry_point:Some("fs_passage"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:crate::source_scene::SCENE_FORMAT,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default()}),multisample:wgpu::MultisampleState{count:samples,..Default::default()},multiview_mask:None,cache:None});
+        let pipeline=crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor{label:Some("Source passage DoubleSide opaque HDR"),layout:Some(&pl),vertex:wgpu::VertexState{module:&module,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:44,step_mode:wgpu::VertexStepMode::Vertex,attributes:&attrs})]},fragment:Some(wgpu::FragmentState{module:&module,entry_point:Some("fs_passage"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:crate::source_scene::SCENE_FORMAT,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default()}),multisample:wgpu::MultisampleState{count:samples,..Default::default()},multiview_mask:None,cache:None});
         let submission=self.queue.submit([]);let validation=validation.pop();let oom=oom.pop();
         let poll=self.device.poll(wgpu::PollType::Wait{submission_index:Some(submission),timeout:Some(Duration::from_secs(30))});
         let validation=validation.await;let oom=oom.await;poll?;

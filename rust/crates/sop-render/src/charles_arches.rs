@@ -1,4 +1,6 @@
 //! One immutable arches bank, sampled independently by every real pass camera.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -32,7 +34,13 @@ pub struct Ready {
     pipelines: [crate::sun_shadows::Pipeline; 2],
     parts: [Part; 4],
 }
-const _:()=assert!(2*(size_of::<Ready>()+4096)+143*16<=CPU_ALLOWANCE_BYTES);
+// Current recipe headers are paid by the Native cold AA envelope. The
+// returned candidate's extra header is additionally inside PREPARATION_CPU_BYTES.
+#[cfg(not(target_arch="wasm32"))]
+const AA_HEADER_BYTES:usize=<Ready as crate::antialiasing::visit::Visit>::STATIC_SLOTS*crate::antialiasing::PIPELINE_CPU_DELTA;
+#[cfg(target_arch="wasm32")]
+const AA_HEADER_BYTES:usize=0;
+const _:()=assert!(2*(size_of::<Ready>()-AA_HEADER_BYTES+4096)+143*16<=CPU_ALLOWANCE_BYTES);
 #[derive(serde::Serialize)]
 pub struct Status {
     pub ready: bool,
@@ -237,7 +245,7 @@ impl Renderer {
         let pixels = reader.decode()?.into_rgba8();
         ensure!(
             pixels.len() == rgba_bytes as usize
-                && 4 * rgba_bytes as usize + pixels.len() + 2 * code.len() + CPU_ALLOWANCE_BYTES
+                && 4 * rgba_bytes as usize + pixels.len() + 2 * code.len() + CPU_ALLOWANCE_BYTES + 2 * AA_HEADER_BYTES
                     <= PREPARATION_CPU_BYTES,
             "Charles bounded actual CPU upload"
         );
@@ -408,7 +416,7 @@ impl Renderer {
                     },
                 )
             };
-            let pipelines = [pipeline(samples), pipeline(1)];
+            let pipelines = [pipeline(samples), pipeline(1).fixed_samples()];
             Ok(Ready {
                 source: Arc::downgrade(source),
                 asset: source.identity(),

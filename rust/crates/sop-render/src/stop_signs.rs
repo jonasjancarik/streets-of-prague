@@ -1,5 +1,7 @@
 //! Retained actual standing StopSign families. Placement and post/falling-body
 //! ownership stay with native world/gameplay; this bank does no I/O or glyphs.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyStopSigns; legacy, pipelines; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 mod filtering;
 use crate::{
     Renderer,

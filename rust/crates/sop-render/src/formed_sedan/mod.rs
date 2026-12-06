@@ -1,5 +1,7 @@
 //! Uninstalled complete source coachwork/coachglass kit: explicit NativeSunHemi.
 //! Source environment/probe/local lights/shadows remain independent gaps.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyFormedSedan; pipelines; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     CameraUniform, Renderer,

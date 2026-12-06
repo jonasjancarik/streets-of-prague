@@ -104,6 +104,16 @@ impl Ready {
     }
 }
 impl Renderer {
+    /// Actual retained grown vectors and the current full-prefix buffer/Queue
+    /// payload. No new Request/Ready/old-vector preparation scratch is quoted.
+    pub fn retained_city_car_capacity_bytes(&self)->Result<(usize,usize)>{
+        let Some(far)=&self.city_cars else{return Ok((0,0))};
+        if far.frame.scratch.capacity()<=MAX_INSTANCES{return Ok((0,0));}
+        ensure!(far.frame.scratch.capacity()<=MAX_CANDIDATES&&far.frame.packed.capacity()<=MAX_CANDIDATES,"retained car picture capacity bound");
+        let near=self.near_city_cars.as_ref().filter(|n|n.logical_capacity()>MAX_INSTANCES).map_or(0,|n|n.logical_retained_cpu_bytes());
+        let cpu=far.frame.scratch.capacity()*size_of::<Tagged>()+far.frame.packed.capacity()*size_of::<Packed>()+near;
+        Ok((cpu,usize::try_from(far.instances.size())?.checked_mul(2).context("retained car buffer and Queue invoice")?))
+    }
     pub fn city_car_logical_capacity(&self) -> usize {
         self.city_cars
             .as_ref()

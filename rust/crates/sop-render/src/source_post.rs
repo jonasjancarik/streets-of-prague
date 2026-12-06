@@ -263,6 +263,8 @@ fn ambient_status() -> AmbientStatus {
 }
 
 impl ReadyPost {
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn aa_key(&self)->&Arc<()>{&self.token}
     pub const fn sample_count(&self) -> u32 {
         self.samples
     }
@@ -549,7 +551,17 @@ impl Renderer {
     pub async fn prepare_source_motion(&self,samples:u32)->Result<ReadyPost>{
         self.prepare_source_post_dependencies(samples,false,true).await
     }
-    async fn prepare_source_post_dependencies(&self,samples:u32,ambient:bool,motion_blur:bool)->Result<ReadyPost>{
+    pub(crate) async fn prepare_source_post_dependencies(&self,samples:u32,ambient:bool,motion_blur:bool)->Result<ReadyPost>{
+        self.prepare_post_samples(samples,ambient,motion_blur,false).await
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) async fn prepare_post_aa(&self,samples:u32)->Result<Option<ReadyPost>>{
+        let Some(old)=&self.source_post else{return Ok(None)};
+        let ready=self.prepare_post_samples(samples,old.ambient.is_some(),old.motion_blur,true).await?;
+        *ready.settings.lock().map_err(|_|anyhow::anyhow!("AA post settings poisoned"))?= *old.settings.lock().map_err(|_|anyhow::anyhow!("AA current post settings poisoned"))?;
+        Ok(Some(ready))
+    }
+    async fn prepare_post_samples(&self,samples:u32,ambient:bool,motion_blur:bool,aa:bool)->Result<ReadyPost>{
         let limits=self.device.limits();
         ensure!(limits.max_sampled_textures_per_shader_stage>=5&&limits.max_samplers_per_shader_stage>=1
             &&limits.max_uniform_buffers_per_shader_stage>=if ambient{3}else{2}&&limits.max_uniform_buffer_binding_size>=if ambient{AMBIENT_BYTES}else{UNIFORM_BYTES},
@@ -557,7 +569,7 @@ impl Renderer {
         if ambient{let features=self.adapter.get_texture_format_features(AO_FORMAT);ensure!(features.allowed_usages.contains(wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_DST)&&features.flags.contains(wgpu::TextureFormatFeatureFlags::FILTERABLE),"Source AO R8 render/filter/noise capability");}
         let d = &self.device;
         if let Some(scene) = &self.source_scene {
-            ensure!(scene.sample_count() == samples, "post/scene sample count mismatch");
+            ensure!(aa || scene.sample_count() == samples, "post/scene sample count mismatch");
         }
         let sources = [if motion_blur{Module::High}else{Module::HighGlow}, if motion_blur{Module::Output}else{Module::OutputGlow}, Module::Blur, Module::Composite]
             .map(|m| module_source(m, samples, crate::grade::WGSL));

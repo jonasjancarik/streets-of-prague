@@ -1,4 +1,6 @@
 //! Source crowd canopies and actual rig-held canopies share one retained mesh.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 use sop_core::city_identity::CityActorId;
@@ -54,7 +56,7 @@ pub(crate) struct Ready {
     geometry: wgpu::Buffer,
     instances: [wgpu::Buffer; 2],
     binds: [wgpu::BindGroup; 2],
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     shadow: wgpu::RenderPipeline,
     upload: Mutex<Upload>,
 }
@@ -208,8 +210,7 @@ impl Renderer {
         let pose=Some(wgpu::VertexBufferLayout{array_stride:80,step_mode:wgpu::VertexStepMode::Instance,attributes:&INSTANCE_ATTR});
         let storage_layouts=[vertex.clone()];let vertex_layouts=[vertex,pose];
         let pipeline = |shadow| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some(if shadow {
                         "Source rig-held umbrella caster"
                     } else {
@@ -262,7 +263,7 @@ impl Renderer {
             instances,
             binds,
             pipeline: pipeline(false),
-            shadow: pipeline(true),
+            shadow: crate::antialiasing::raw(pipeline(true)),
             upload: Mutex::new(Upload {
                 data,
                 ids,

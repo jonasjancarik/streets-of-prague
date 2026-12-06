@@ -1,4 +1,6 @@
 //! Retained Source asphalt kit. No geometry, support, physics or simulation owner.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
@@ -85,7 +87,7 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    pipeline: [wgpu::RenderPipeline; 24],
+    pipeline: [crate::antialiasing::Pipeline; 24],
     pub(crate) bind: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
@@ -325,8 +327,7 @@ impl crate::Renderer {
             let kerb=i>=22;let tread=i>=20;let court=i>=6&&!tread;
             let area = i == 2 || i == 3 || court;
             let sheltered = i == 4 || i == 5;
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("asphalt unchanged ground HDR/depth"),
                     layout: Some(&pl),
                     vertex: wgpu::VertexState {

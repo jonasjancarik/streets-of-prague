@@ -1,4 +1,6 @@
 //! Retained genuine mapped-water picture bank; no gameplay water owner.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines, depth; owner,samples=>{owner.samples=samples;});
 pub mod assets;
 mod pair;
 use anyhow::{Context, Result};
@@ -157,8 +159,8 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     source: Weak<assets::Prepared>,
-    pipelines: [wgpu::RenderPipeline; 2],
-    depth: [wgpu::RenderPipeline; 2],
+    pipelines: [crate::antialiasing::Pipeline; 2],
+    depth: [crate::antialiasing::Pipeline; 2],
     asphalt: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
     frame: wgpu::Buffer,
@@ -396,8 +398,7 @@ impl crate::Renderer {
             });
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
         let pipelines = [false, true].map(|shade| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create_world(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source water/shore ordered picture"),
                     layout: Some(&pl),
                     vertex: wgpu::VertexState {
@@ -444,8 +445,7 @@ impl crate::Renderer {
                 })
         });
         let depth = [false, true].map(|front| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create_world(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source Base minus0.3 street depth, exact paired water"),
                     layout: Some(&pl),
                     vertex: wgpu::VertexState {

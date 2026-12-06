@@ -10,6 +10,8 @@
 //! native frame chain stages the streaks for the camera it draws with (live
 //! frame and Photo capture alike); the draw writes them only for that same
 //! camera, so a stale staging is never shown from another view.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod frame;
 pub use frame::*;
 
@@ -37,7 +39,7 @@ pub struct Ready {
     storage: wgpu::Buffer,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     staged: Mutex<Staged>,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -141,7 +143,7 @@ impl Renderer {
             label: Some("Source streaks additive"),
             source: wgpu::ShaderSource::Wgsl(code.into()),
         },self.shadow_quality());
-        let pipeline = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source streaks after opaque"),
             layout: Some(&pl),
             vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_streak"), compilation_options: Default::default(), buffers: &[] },

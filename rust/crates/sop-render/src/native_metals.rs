@@ -1,4 +1,6 @@
 //! Source opaque brass6, iron8, metalFrame15 on authentic retained geometry.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyNativeMetals; pipeline);
 use crate::{
     native_display::ReadyNativeDisplay, native_stone::ReadyNativeStone,
     native_windows::ReadyNativeWindow,
@@ -21,7 +23,7 @@ pub(crate) struct ReadyNativeMetals {
     shared: Arc<()>,
     stone: Arc<()>,
     windows: Arc<()>,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
 }
 impl ReadyNativeMetals {
     #[allow(clippy::too_many_arguments)]
@@ -58,7 +60,7 @@ impl ReadyNativeMetals {
         },stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source metals HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

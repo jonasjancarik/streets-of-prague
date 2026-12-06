@@ -1,5 +1,7 @@
 //! Actual source two-wheel frames and Core-owned crank packets. No gameplay,
 //! rider claims/clocks or detail selection are invented by renderer readiness.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyCityCycles; legacy, pipelines; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 use crate::{
     Renderer,
     diagnostics::DrawStats,

@@ -1,5 +1,7 @@
 //! Complete procedural Source fire_engine pages, real livery and authored wheel
 //! parts. One shared GPU family serves actual service/owned/loose full IDs.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyFireEngines; opaque, glass, led, halo; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     Renderer,

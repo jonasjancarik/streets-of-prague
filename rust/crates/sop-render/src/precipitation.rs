@@ -1,4 +1,6 @@
 //! Retained Source WeatherFx rain/snow and default mist sheets. Cosmetic seeds never touch gameplay RNG.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines, volume; owner,samples=>{owner.samples=samples;});
 use anyhow::{Context, Result, ensure};
 use std::{
     sync::{
@@ -205,7 +207,7 @@ impl Input {
 pub(crate) struct Ready {
     owner: Arc<()>,
     samples: u32,
-    pipelines: [wgpu::RenderPipeline; 2],
+    pipelines: [crate::antialiasing::Pipeline; 2],
     mist: crate::mist_sheets::Ready,
     pub(crate) volume:Option<crate::local_mist::Ready>,
     bind: wgpu::BindGroup,
@@ -417,8 +419,7 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(shader.into()),
             },self.shadow_quality());
         let pipelines = std::array::from_fn(|i| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source rain/snow blend"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {

@@ -5,6 +5,7 @@ mod native_photo;
 mod native_photo_main;
 mod native_post_main;
 mod native_render_targets;
+mod native_antialiasing;
 mod native_mirror_main;
 mod native_river_mirror_main;
 /// Source car environment atlas inputs (kinds of area, per-picture frame).
@@ -781,6 +782,7 @@ struct Gpu {
     // Drop order is intentional: Renderer above retires before these permits.
     target_credit:Option<native_render_targets::Credit>,
     target_failed_credit:Option<native_render_targets::Credit>,
+    aa_failed_credit:Option<native_antialiasing::Credit>,
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
     ironwork_credit:Option<native_street_ironwork::GpuCredit>,
     castle_credit:Option<native_castle_horizon::Credit>,
@@ -3013,7 +3015,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -3068,6 +3070,7 @@ impl App {
                 filtering:self.filtering_edit_available(),
                 sharpness:self.sharpness_edit_available(),
                 textures:self.texture_setting_available(),
+                antialiasing:self.antialiasing_edit_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5374,12 +5377,13 @@ impl App {
         let size = window.inner_size();
         let device_ratio=window.scale_factor();
         let target_inputs=(||->Result<_>{
+            let render_samples=if source_atmosphere{sop_render::antialiasing::Choice::from_source(self.graphics_settings.inputs().samples)?.physical_samples()}else{1};
             let resolution=sop_render::render_resolution::Resolution::new(self.graphics_settings.inputs().max_ratio,self.options.dpr)?;
             let extent=resolution.extent(SourceExtent::new(size.width.max(1),size.height.max(1))?,device_ratio)?;
-            let credit=if source_lighting{self.streaming.as_ref().map(|stream|native_render_targets::Credit::reserve(&stream.cache,sop_render::source_scene::TargetQuote::new(extent,if source_atmosphere{4}else{1},prepare_post,prepare_ambient,prepare_mirror)?)).transpose()?}else{None};
-            Ok((resolution,extent,credit))
+            let credit=if source_lighting{self.streaming.as_ref().map(|stream|native_render_targets::Credit::reserve(&stream.cache,sop_render::source_scene::TargetQuote::new(extent,render_samples,prepare_post,prepare_ambient,prepare_mirror)?)).transpose()?}else{None};
+            Ok((resolution,extent,credit,render_samples))
         })();
-        let (resolution,target_extent,target_credit)=match target_inputs{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source target admission: {error:#}")));return;}};
+        let (resolution,target_extent,target_credit,render_samples)=match target_inputs{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source target admission: {error:#}")));return;}};
         // Source blinkers (Native only): funded in the same Cache BEFORE the
         // kit exists. Refusal prepares no kit; the rest of the GPU is unchanged.
         let indicator_credit=if source_lighting{self.streaming.as_ref().and_then(|s|match native_navigation_indicators::Credit::reserve(&s.cache){Ok(c)=>Some(c),Err(error)=>{tracing::warn!(%error,"Source indicators unfunded; no kit prepared");None}})}else{None};
@@ -5557,7 +5561,7 @@ impl App {
                             )
                             .await?;
                         renderer.install_atmosphere(ready)?;
-                        if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),Arc::clone(&source.banners),4).await?;}
+                        if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),Arc::clone(&source.banners),render_samples).await?;}
                         if prepare_stone {
                             let stone = async {
                                 let encoded = assets::Assets::new(&material_assets)?
@@ -5574,7 +5578,7 @@ impl App {
                                     initial_wet,
                                     material_controls.look,
                                 )?;
-                                renderer.prepare_native_stone_with_samples(&base, &frame, 4).await
+                                renderer.prepare_native_stone_with_samples(&base, &frame, render_samples).await
                             }
                             .await;
                             if let Err(error) = stone {
@@ -5668,25 +5672,25 @@ impl App {
                         // ground material below, so it is prepared first, at the
                         // streaming page capacity on the actual map tile grid.
                         if prepare_asphalt&&let Some(mvp)=&mvp{let i=&mvp.world.index;renderer.prepare_ground_relief(crate::streaming::GROUND_RELIEF_CAPACITY,[-i.origin[0],-i.origin[1],i.tile]).await.context("required Source ground relief/sky-view atlas")?;}
-                        if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,4).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
-                        if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,4).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
-                        if let Err(error)=native_passages_main::prepare(&mut renderer,&mut passage_source,&material_assets,4).await{passage_error=Some(format!("{error:#}"));tracing::warn!(%error,"native passage material unavailable; retaining blocked coarse scope");}
-                        if let Err(error)=renderer.prepare_native_landmarks(4).await{tracing::warn!(%error,"native authored landmarks unavailable; retaining actual coarse IPR");}
-                        if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,4).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
-                        if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(4).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
-                        if renderer.native_asphalt_ready()&&let Err(error)=native_water_main::prepare(&mut renderer,&mut water_source,&material_assets,4).await{water_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped water unavailable");}
-                        if renderer.native_asphalt_ready()&&renderer.native_pavement_ready()&&let Err(error)=renderer.prepare_static_tram(4).await{static_tram_error=Some(format!("{error:#}"));tracing::warn!(%error,"native static tram surfaces unavailable");}
-                        if prepare_asphalt{renderer.prepare_precipitation(4).await.context("required precipitation picture bank")?;if let Some(capacity)=umbrella_capacity{renderer.prepare_umbrellas(capacity,4).await.context("required Source umbrella picture bank")?;}}
-                        if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,4).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
-                        if prepare_asphalt&&let Some(credit)=vegetation_credit.as_ref(){native_street_vegetation::prepare(&mut renderer,&mut street_vegetation_source,&material_assets,4,credit).await.context("required Source street vegetation")?;}
+                        if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,render_samples).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
+                        if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,render_samples).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
+                        if let Err(error)=native_passages_main::prepare(&mut renderer,&mut passage_source,&material_assets,render_samples).await{passage_error=Some(format!("{error:#}"));tracing::warn!(%error,"native passage material unavailable; retaining blocked coarse scope");}
+                        if let Err(error)=renderer.prepare_native_landmarks(render_samples).await{tracing::warn!(%error,"native authored landmarks unavailable; retaining actual coarse IPR");}
+                        if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,render_samples).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
+                        if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(render_samples).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
+                        if renderer.native_asphalt_ready()&&let Err(error)=native_water_main::prepare(&mut renderer,&mut water_source,&material_assets,render_samples).await{water_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped water unavailable");}
+                        if renderer.native_asphalt_ready()&&renderer.native_pavement_ready()&&let Err(error)=renderer.prepare_static_tram(render_samples).await{static_tram_error=Some(format!("{error:#}"));tracing::warn!(%error,"native static tram surfaces unavailable");}
+                        if prepare_asphalt{renderer.prepare_precipitation(render_samples).await.context("required precipitation picture bank")?;if let Some(capacity)=umbrella_capacity{renderer.prepare_umbrellas(capacity,render_samples).await.context("required Source umbrella picture bank")?;}}
+                        if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,render_samples).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
+                        if prepare_asphalt&&let Some(credit)=vegetation_credit.as_ref(){native_street_vegetation::prepare(&mut renderer,&mut street_vegetation_source,&material_assets,render_samples,credit).await.context("required Source street vegetation")?;}
                         drop(vegetation_credit);
-                        if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,4).await.context("required standing tree picture bank")?;}
+                        if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,render_samples).await.context("required standing tree picture bank")?;}
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
                         SourceProfile::BaseLightingNoPost
                     };
                     let ready = renderer.prepare_source_scene_with_samples(
-                        profile, &packet, if source_atmosphere { 4 } else { 1 },
+                        profile, &packet, render_samples,
                     ).await?;
                     // Before the target: its bloom chain and sampled depth follow.
                     // Recovery reuses this order; failure keeps the plain grade.
@@ -5907,7 +5911,7 @@ impl App {
                     surface,
                     config,
                     depth,
-                    source_target,resolution,device_ratio,target_credit,target_failed_credit:None,
+                    source_target,resolution,device_ratio,target_credit,target_failed_credit:None,aa_failed_credit:None,
                     sky_source,
                     display_source,
                     facade_atlas_source,
@@ -9773,8 +9777,11 @@ impl ApplicationHandler<Event> for App {
                             match native_castle_horizon::CacheHandoff::prepare(&stream.cache,stream.index(),self.castle_source.as_ref(),self.gpu.as_deref()){Ok(h)=>castle_handoff=Some(h),Err(error)=>{self.fail(event_loop,format!("castle incoming Cache: {error:#}"));return;}}
                             // The retained Gpu's indicator kit is prepaid against this
                             // incoming Cache BEFORE publication; swapped infallibly after.
+                            self.car_areas.poll_loaded();
+                            let parking_handoff=match native_parking_picture::CacheHandoff::prepare(&stream.cache,self){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("retained car picture incoming Cache: {e:#}"));return;}};
+                            let target_handoff=match native_render_targets::CacheHandoff::prepare(&stream.cache,self.gpu.as_deref()){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("Source target incoming Cache prepayment: {e:#}"));return;}};
                             let indicator_handoff=match native_navigation_indicators::CacheHandoff::prepare(&stream.cache,self.gpu.as_deref()){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("Source indicator incoming Cache prepayment: {e:#}"));return;}};
-                            if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);indicator_handoff.publish(self.gpu.as_deref_mut());},
+                            if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);parking_handoff.publish(self);target_handoff.publish(self.gpu.as_deref_mut());indicator_handoff.publish(self.gpu.as_deref_mut());},
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));
                             return;

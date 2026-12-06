@@ -210,6 +210,14 @@ impl State {
     }
     pub fn shade_candidates(&self)->usize{self.shade_current.len()}
     pub fn logical_credit(&self)->usize{self.logical_memory.as_ref().map_or(0,|m|m.bytes())}
+    pub(super) fn prepare_cache_handoff<T>(&self,cache:&sop_world::streaming::Cache<T>)->Result<Option<sop_world::streaming::TemporaryCpu>>{
+        if self.logical_memory.as_ref().is_none_or(|m|cache.owns_temporary_cpu(m)){return Ok(None);}
+        let bytes=self.bodies.capacity()*size_of::<Body>()+self.ids.capacity()*size_of::<u16>()
+            +(self.shade_current.capacity()+self.shade_next.capacity())*size_of::<Shade>()
+            +size_of::<([usize;12],Option<sop_world::streaming::TemporaryCpu>)>();
+        Ok(Some(cache.reserve_temporary_cpu(bytes).context("incoming Cache retained logical light/shade input credit")?))
+    }
+    pub(super) fn publish_cache_handoff(&mut self,memory:Option<sop_world::streaming::TemporaryCpu>){if let Some(memory)=memory{self.logical_memory=Some(memory);}}
     pub fn can_rebind_accepted_shades(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.shade_scope.is_none_or(|epoch|epoch==old)}
     /// Picture namespace only: retain accepted world-space rows and sequence.
     /// This does not turn a Car readback into current physical authority.
@@ -489,7 +497,11 @@ mod tests {
         state.begin_shades(1);state.push_shade(controlled,picture,1.).unwrap();state.pending_shade();state.finish_shades().unwrap();
         assert_eq!(state.shade_candidates(),count);
         assert!(state.logical_credit()>credit);
-        drop(state);assert_eq!(cache.counts().cpu_bytes,0);
+        let foreign=sop_world::streaming::Cache::<()>::new(Default::default()).unwrap();assert!(state.prepare_cache_handoff(&tiny).is_err());assert_eq!(tiny.counts().cpu_bytes,0);
+        let prepared=state.prepare_cache_handoff(&foreign).unwrap();assert!(prepared.is_some());assert!(cache.counts().cpu_bytes>0&&foreign.counts().cpu_bytes>0);state.publish_cache_handoff(prepared);
+        assert_eq!(cache.counts().cpu_bytes,0);assert!(foreign.owns_temporary_cpu(state.logical_memory.as_ref().unwrap()));assert_eq!(state.shade_sequence(),sequence);assert_eq!(state.shade_picture()[0].picture.model,kept);
+        let capacity=state.bodies.capacity();let paid=state.logical_credit();state.begin_source(2);assert_eq!(state.shade_candidates(),0);assert_eq!(state.bodies.capacity(),capacity);assert_eq!(state.logical_credit(),paid);
+        drop(state);assert_eq!(cache.counts().cpu_bytes,0);assert_eq!(foreign.counts().cpu_bytes,0);
     }
 
     fn source() -> (Car, Option<Mount>) {

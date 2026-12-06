@@ -1,4 +1,6 @@
 //! Source Basic chevron ribbon input. No graph, ground or movement owner.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Gpu; pipeline; owner,samples=>{owner.samples=samples;});
 use anyhow::{Result, ensure};
 pub const MAX_VERTICES: usize = 32768;
 pub const MAX_INDICES: usize = 98304;
@@ -57,7 +59,7 @@ pub(crate) struct Gpu {
     indices: wgpu::Buffer,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     stamp: Option<(u64, u64)>,
     count: u32,
     visible: bool,
@@ -130,9 +132,7 @@ impl Gpu {
             });
         const ATTR: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32];
-        let pipeline = r
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("Source unlit Satnav ribbon"),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {

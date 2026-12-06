@@ -1,4 +1,6 @@
 //! Source tyre spray: no texture, body, independent clock or per-step Queue writes.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 use sop_world::{
@@ -71,7 +73,7 @@ pub struct Ready {
     storage: [wgpu::Buffer; 2],
     frames: [wgpu::Buffer; 2],
     binds: [wgpu::BindGroup; 2],
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     vertex_instances: bool,
     upload: Mutex<Upload>,
 }
@@ -187,9 +189,7 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
         let buffers=[Some(wgpu::VertexBufferLayout{array_stride:DROP_BYTES as u64,step_mode:wgpu::VertexStepMode::Instance,attributes:&ATTRIBUTES})];
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("Source spray before mist/rain"),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {

@@ -1,7 +1,7 @@
 use super::*;
 
 const NATIVE: Supports = Supports {
-    roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,
+    roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: true,
     motion_blur: true,
     minimap: true,
@@ -12,7 +12,7 @@ const NATIVE: Supports = Supports {
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
-    roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,
+    roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: false,
     motion_blur: false,
     minimap: false,
@@ -893,4 +893,14 @@ fn browser_next_start_textures_are_reachable_without_material_or_sharpness_suppo
  select(&mut p,Row::RoofControls);p.input(Key::Activate,s);select(&mut p,Row::TextureResolution);
  assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Textures(true)));assert_eq!(s.graphics.textures_active_half,Some(false));
  s.supports.textures=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+}
+
+#[test]
+fn actual_msaa_rows_keep_source_zero_four_order_and_secondary_host_gate(){
+ let mut panel=Panel::default();graphics_page(&mut panel);let mut state=snap();state.supports.materials=true;state.supports.antialiasing=true;
+ panel.input(Key::Right,state);select(&mut panel,Row::RoofControls);panel.input(Key::Activate,state);select(&mut panel,Row::Antialiasing);
+ assert_eq!(panel.input(Key::Activate,state),Action::Edit(Edit::Samples(0)));
+ state.graphics.samples=Some(0);assert_eq!(panel.input(Key::Left,state),Action::Consumed);assert_eq!(panel.input(Key::Right,state),Action::Edit(Edit::Samples(4)));
+ for lang in [Lang::Cs,Lang::En]{panel.set_language(lang);assert!(panel.rows(state).iter().all(|l|l.chars().count()<=WIDTH));assert_eq!(panel.pointer_item(FIRST_ROW+7),Some(7));assert!(panel.items(state).rows[7].editable);}
+ state.supports.antialiasing=false;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);
 }

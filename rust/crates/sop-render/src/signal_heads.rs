@@ -1,5 +1,7 @@
 //! Retained genuine standing Source signal heads. Placement, phase/time production,
 //! collisions and post lifecycle are caller-owned; no I/O or gameplay state here.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadySignalHeads; pipelines; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,
     source_scene::{SCENE_FORMAT, SourceProfile},
@@ -134,7 +136,7 @@ pub struct ReadySignalHeads {
     material_bind: wgpu::BindGroup,
     _textures: mips::Textures,
     _sampler: wgpu::Sampler,
-    pipelines: [[wgpu::RenderPipeline; 5]; 2],
+    pipelines: [[crate::antialiasing::Pipeline; 5]; 2],
     ranges: [std::ops::Range<u32>; 9],
     staging: frame::Staging,
     plan: PreparationPlan,
@@ -306,11 +308,10 @@ fn pipeline(
     street: bool,
     role: usize,
     samples: u32,
-) -> wgpu::RenderPipeline {
+) -> crate::antialiasing::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 3] =
         wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("source signal family"),
             layout: Some(layout),
             vertex: wgpu::VertexState {

@@ -1,4 +1,6 @@
 //! Retained original mapped bins, NativeSunHemi, source view LOD and real tile owners.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyBins; pipelines; owner,samples=>{owner.samples=samples;});
 use crate::{
     CameraUniform, Renderer,
     diagnostics::DrawStats,

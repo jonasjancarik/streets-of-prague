@@ -1,5 +1,7 @@
 //! Additive uninstalled actual Coupe family. Shares the checked near bank's
 //! 144B poses/registration and never creates per-car resources or motion clocks.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyFormedCoupe; pipelines; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     CameraUniform, Renderer,

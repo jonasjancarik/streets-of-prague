@@ -1,4 +1,6 @@
 //! Authored Source close ironwork, receiver-only and outside MIRROR_LAYER.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 pub mod assets;
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
@@ -46,7 +48,7 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     scene: Arc<()>,
     samples: u32,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
     uniform: wgpu::Buffer,
@@ -320,9 +322,7 @@ impl Renderer {
         );
         let a = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
         let b = wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4];
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("Source close ironwork receiver only"),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {

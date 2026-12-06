@@ -1,4 +1,6 @@
 //! Four genuine Source designs sharing the already-qualified lamp matrices.
+#[cfg(not(target_arch="wasm32"))]
+crate::antialiasing::visit::fields!(Banners; pipeline);
 use super::*;
 use sop_world::models::lamp_banners as source;
 pub const BANNER_CAPACITY: usize = source::CAPACITY;
@@ -16,7 +18,7 @@ pub(super) struct Banners {
     geometry: wgpu::Buffer,
     references: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     shadow_pipeline:wgpu::RenderPipeline,
     _texture: wgpu::Texture,
     _sampler: wgpu::Sampler,

@@ -3,6 +3,8 @@
 //! prepares it during cold renderer preparation (the browser host never does).
 //! Its single 96B uniform is staged on the CPU and written at most once per
 //! rendered frame, at the common render boundary before that frame's submit.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Kit; pipeline; owner,samples=>{owner.samples=samples;});
 use anyhow::{Context, Result, ensure};
 use std::{
     mem::size_of,
@@ -83,7 +85,7 @@ pub(crate) struct Kit {
     samples: u32,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     stage: Mutex<Stage>,
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -146,7 +148,7 @@ impl crate::Renderer {
             bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source unlit indicator Glow"),
             layout: Some(&pl),
             vertex: wgpu::VertexState {

@@ -1,5 +1,7 @@
 //! Retained actual Source standing tree pages; placement and NativeKnown cells
 //! are immutable World outputs. This does not install tree rigid bodies/shadows.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 pub mod assets;
 mod frame;
@@ -37,7 +39,7 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     source: Arc<PreparedTrees>,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     shadow_pipeline:wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
     vertices: wgpu::Buffer,
@@ -295,9 +297,7 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x2,7=>Float32x4,8=>Float32x3];
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("standing Source DoubleSide opaque alpha-cut"),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {

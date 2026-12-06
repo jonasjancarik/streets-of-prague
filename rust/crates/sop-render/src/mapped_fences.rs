@@ -1,4 +1,6 @@
 //! Immutable Source fence/hedge pages and the shared original photographed kit.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 mod filtering;
 pub mod assets;
 use anyhow::{Context, Result, ensure};
@@ -306,6 +308,9 @@ impl crate::Renderer {
         let mut materials = Vec::new();
         let mut binds = Vec::new();
         let mut pipelines = Vec::new();
+        ensure!(source.chains.len()==8,"complete Source fence AA recipe census");
+        pipelines.try_reserve_exact(source.chains.len())?;
+        ensure!(pipelines.capacity()==source.chains.len(),"Source fence pipeline capacity invoice");
         let noise = self.device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
             address_mode_v: wgpu::AddressMode::Repeat,
@@ -421,7 +426,7 @@ impl crate::Renderer {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2].to_vec()
             };
             pipelines.push(
-                crate::sun_shadows::Pipeline::with_alpha(&self.device,&wgpu::RenderPipelineDescriptor {
+                crate::sun_shadows::Pipeline::with_alpha_policy(&self.device,&wgpu::RenderPipelineDescriptor {
                         label: Some("Source fence view/hedge leaf pipeline"),
                         layout: Some(&pipeline_layout),
                         vertex: wgpu::VertexState {
@@ -478,7 +483,7 @@ impl crate::Renderer {
                         },
                         multiview_mask: None,
                         cache: None,
-                    },Some("fs_fence_shadow")),
+                    },Some("fs_fence_shadow"),kind==5),
             );
         }
         let submission = self.queue.submit([]);

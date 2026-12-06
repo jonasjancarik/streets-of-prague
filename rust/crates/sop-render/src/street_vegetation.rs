@@ -1,5 +1,7 @@
 //! Source street grass/litter. Immutable actual CPU recipes are host-owned;
 //! candidates stay private until Queue acknowledgement; no shadow casters.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 mod filtering;
 pub mod assets;
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
@@ -80,7 +82,7 @@ pub(crate) struct Ready {
     bind: wgpu::BindGroup,
     _texture: wgpu::Texture,
     index: wgpu::Buffer,
-    pipelines: [wgpu::RenderPipeline; 2],
+    pipelines: [crate::antialiasing::Pipeline; 2],
     cells: Vec<(grass::Cell, Part)>,
     litter: Option<Part>,
     litter_visible: bool,
@@ -394,8 +396,7 @@ impl Renderer {
             } else {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2,4=>Float32x3,5=>Float32x2].to_vec()
             };
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source receive-only grass/litter"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {

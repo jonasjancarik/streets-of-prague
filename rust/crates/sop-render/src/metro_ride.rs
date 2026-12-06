@@ -1,5 +1,7 @@
 //! Retained Source underground.ts earth/tunnels/virtual train. No gameplay clock,
 //! actor ID, vehicle movement or terrain fallback is owned by this renderer.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyMetroRide; tunnel, train, earth_pipeline; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -95,9 +97,9 @@ pub struct ReadyMetroRide {
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
-    tunnel: wgpu::RenderPipeline,
-    train: wgpu::RenderPipeline,
-    earth_pipeline: wgpu::RenderPipeline,
+    tunnel: crate::antialiasing::Pipeline,
+    train: crate::antialiasing::Pipeline,
+    earth_pipeline: crate::antialiasing::Pipeline,
     status: Status,
 }
 /// A live immutable Renderer borrow authenticates installed asset/scene/device.
@@ -188,11 +190,10 @@ fn pipeline(
     fragment: &str,
     samples: u32,
     earth: bool,
-) -> wgpu::RenderPipeline {
+) -> crate::antialiasing::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 3] =
         wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source underground retained pipeline"),
             layout: Some(layout),
             vertex: wgpu::VertexState {

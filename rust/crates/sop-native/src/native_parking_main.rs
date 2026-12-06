@@ -36,7 +36,7 @@ pub(super) struct State {
     pub wait: Option<&'static str>,
     pub error: Option<String>,
     _memory:Option<sop_core::network::GraphMemory>,
-    picture_memory:Option<TemporaryCpu>,
+    pub(super) picture_memory:Option<TemporaryCpu>,
     pub(super) picture_pending:Option<crate::native_parking_picture::Pending>,
     pub(super) picture_serial:u64,
     pub(super) picture_error:Option<String>,

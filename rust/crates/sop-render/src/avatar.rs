@@ -347,8 +347,11 @@ impl ReadyAvatar {
         stats: &mut DrawStats,
         pipelines: &'a [wgpu::RenderPipeline; 2],
     ) {
+        self.draw_with_refs(pass,stats,[&pipelines[0],&pipelines[1]]);
+    }
+    pub(super) fn draw_with_refs<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut DrawStats,pipelines:[&'a wgpu::RenderPipeline;2]){
         pass.set_bind_group(1, &self.pose_bind, &[]);
-        pass.set_pipeline(&pipelines[0]);
+        pass.set_pipeline(pipelines[0]);
         for m in &self.materials[..self.materials.len() - 1] {
             pass.set_bind_group(2, &m.bind, &[]);
             self.body.draw(pass, m.indices.clone());
@@ -357,7 +360,7 @@ impl ReadyAvatar {
         }
         if self.phone_visible {
             let m = self.materials.last().unwrap();
-            pass.set_pipeline(&pipelines[1]);
+            pass.set_pipeline(pipelines[1]);
             pass.set_bind_group(2, &m.bind, &[]);
             self.phone.draw(pass, m.indices.clone());
             stats.actor_draws += 1;

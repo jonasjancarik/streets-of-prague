@@ -1,4 +1,6 @@
 //! Source bridgeStoneMap; same shared GRIT/weather, no geometry or physical owner.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; setts_pipeline, pipelines; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{Renderer, source_scene::SCENE_FORMAT};
 use anyhow::{Context, Result, ensure};
@@ -21,8 +23,8 @@ pub struct Ready {
     cut: wgpu::Buffer,
     bind: wgpu::BindGroup,
     setts_bind: wgpu::BindGroup,
-    setts_pipeline: [wgpu::RenderPipeline; 2],
-    pipelines: [[wgpu::RenderPipeline; 2]; 2],
+    setts_pipeline: [crate::antialiasing::Pipeline; 2],
+    pipelines: [[crate::antialiasing::Pipeline; 2]; 2],
 }
 const _: () = assert!(2 * (std::mem::size_of::<Ready>() + 4096) < CPU_ALLOWANCE_BYTES);
 pub fn shader() -> Result<String> {
@@ -308,8 +310,7 @@ impl Renderer {
             let attrs =
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
             let pipeline = |samples, double| {
-                self.device
-                    .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                         label: Some("Source Charles Lambert slab skin"),
                         layout: Some(&pl),
                         vertex: wgpu::VertexState {
@@ -369,8 +370,7 @@ impl Renderer {
                     });
             let setts_attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
             let setts_pipeline = std::array::from_fn(|top| {
-                self.device
-                    .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                         label: Some("Source Charles existing index-prefix finish"),
                         layout: Some(&setts_layout),
                         vertex: wgpu::VertexState {
@@ -435,7 +435,7 @@ impl Renderer {
                         pipeline(scene.sample_count(), false),
                         pipeline(scene.sample_count(), true),
                     ],
-                    [pipeline(1, false), pipeline(1, true)],
+                    [crate::antialiasing::fixed(pipeline(1, false)), crate::antialiasing::fixed(pipeline(1, true))],
                 ],
             })
         })();

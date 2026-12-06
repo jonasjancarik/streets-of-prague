@@ -1,6 +1,8 @@
 //! Complete source display9 branch, within the explicit Native atmosphere profile.
 //! Opaque Lambert + emissive interiors/reflection and shared mapped shadow0 lamps.
 //! Scene reflections and full Source shadow tiers remain separate.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyNativeDisplay; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     CameraUniform,
@@ -101,7 +103,7 @@ pub(crate) struct ReadyNativeDisplay {
     samples: u32,
     frame: wgpu::Buffer,
     material: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     _textures: [wgpu::Texture; 2],
     /// The strips are the car environment's texture (charged there).
     strips_shared: bool,
@@ -213,7 +215,7 @@ impl ReadyNativeDisplay {
         },stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source display HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

@@ -43,6 +43,8 @@ pub struct CarAreas {
     parking_memory:Option<sop_world::streaming::TemporaryCpu>,
     source_memory:Option<sop_world::streaming::TemporaryCpu>,funding_wait:bool,stage_error_refused:bool,
 }
+#[cfg(not(target_arch="wasm32"))]
+pub(super) struct CacheHandoff{source:Option<sop_world::streaming::TemporaryCpu>,parking:Option<sop_world::streaming::TemporaryCpu>}
 #[derive(serde::Deserialize)]
 struct Row {
     #[serde(default)]
@@ -71,6 +73,23 @@ pub fn decode(raw: &[u8]) -> Result<Districts> {
     )
 }
 impl CarAreas {
+    #[cfg(not(target_arch="wasm32"))]
+    pub(super) fn prepare_cache_handoff<T>(&self,cache:&sop_world::streaming::Cache<T>)->Result<CacheHandoff>{
+        anyhow::ensure!(self.pending.is_none()&&self.pending_result.is_none(),"district worker acknowledgement pending; old Cache retained");
+        let source=if let Some(old)=self.source_memory.as_ref().filter(|m|!cache.owns_temporary_cpu(m)){
+            let cache_bytes=if self.parking_memory.is_some(){self.cache.retained_bytes()}else{0};
+            let bytes=self.retained_bytes()-cache_bytes+2*STAGE_ERROR_BYTES-self.stage_error.as_ref().map_or(0,String::capacity);
+            anyhow::ensure!(bytes<=old.bytes(),"retained Source car areas ownership");
+            Some(cache.reserve_temporary_cpu(bytes).context("incoming Cache retained Source car areas")?)
+        }else{None};
+        let parking=if self.parking_memory.as_ref().is_some_and(|m|!cache.owns_temporary_cpu(m)){
+            Some(cache.reserve_temporary_cpu(self.cache.retained_bytes()+64).context("incoming Cache retained grown car-area vector")?)
+        }else{None};
+        Ok(CacheHandoff{source,parking})
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(super) fn publish_cache_handoff(&mut self,handoff:CacheHandoff){if let Some(memory)=handoff.source{self.source_memory=Some(memory);}
+        if let Some(memory)=handoff.parking{self.parking_memory=Some(memory);}}
     pub fn deferred()->Self{
         Self {
             cache: AreaCache::deferred(),
@@ -230,13 +249,17 @@ mod tests{
         assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES);
         let foreign=Cache::<()>::new(Default::default()).unwrap();assert!(areas.prepare_source(&foreign,32).is_err());
         let send=areas.begin_load().unwrap();assert!(send.send(Err(anyhow::anyhow!("actual district read failed"))).is_ok());
-        areas.begin();assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES,"result alone cannot release a still-owned worker");drop(send);
+        areas.begin();assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES,"result alone cannot release a still-owned worker");assert!(areas.prepare_cache_handoff(&foreign).is_err());assert_eq!(foreign.counts().cpu_bytes,0);drop(send);
         areas.begin();assert!(areas.pending.is_none());assert_eq!(areas.present,Some(false));
         let paid=areas.source_memory.as_ref().unwrap().bytes();assert_eq!(paid,areas.retained_bytes()+2*STAGE_ERROR_BYTES);
         areas.record_stage(Err(anyhow::anyhow!("same renderer refused")));assert_eq!(areas.stage_error.as_deref(),Some("same renderer refused"));
         areas.record_stage(Err(anyhow::anyhow!("{}","x".repeat(STAGE_ERROR_BYTES+1))));
         assert!(areas.stage_error_refused);assert_eq!(areas.stage_error.as_deref(),Some("same renderer refused"));
         assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),paid);areas.reset_scene();assert!(areas.source_memory.is_some());
-        drop(areas);assert_eq!(cache.cpu_headroom(),SOURCE_COLD_BYTES);
+        assert!(areas.prepare_parked(&cache,2048).unwrap());let capacity=areas.cache.capacity();assert_eq!(capacity,4096);
+        let prepared=areas.prepare_cache_handoff(&foreign).unwrap();assert!(cache.counts().cpu_bytes>0&&foreign.counts().cpu_bytes>0);
+        areas.publish_cache_handoff(prepared);assert!(foreign.owns_temporary_cpu(areas.source_memory.as_ref().unwrap()));assert!(foreign.owns_temporary_cpu(areas.parking_memory.as_ref().unwrap()));assert_eq!(cache.cpu_headroom(),SOURCE_COLD_BYTES);
+        areas.cache.area(7,1.,2.,|_,_|0).unwrap();assert_eq!(areas.cache.stats().bodies,1);areas.reset_scene();assert_eq!(areas.cache.stats().bodies,0);assert_eq!(areas.cache.capacity(),capacity);
+        drop(areas);assert_eq!(cache.cpu_headroom(),SOURCE_COLD_BYTES);assert_eq!(foreign.counts().cpu_bytes,0);
     }
 }

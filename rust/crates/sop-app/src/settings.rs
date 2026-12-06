@@ -65,7 +65,7 @@ pub enum Row {
     Water,
     MotionBlur,
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, ShadowBack,
-    MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,RoofBack,
+    MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,
 }
 pub const ORDER: [Row; 6] = [
     Row::CameraView,
@@ -91,7 +91,7 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
 const MATERIAL_ORDER:[Row;6]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::MaterialBack];
-const ROOF_ORDER:[Row;8]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::RoofBack];
+const ROOF_ORDER:[Row;9]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::Antialiasing,Row::RoofBack];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Materials {pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8,pub roofs:bool,pub clutter:bool,pub canopy:bool,pub lights:bool}
 impl Default for Materials{fn default()->Self{Self{look:true,close_relief:true,street_detail:true,ground_fine:2,ground_flat:8,roofs:true,clutter:true,canopy:true,lights:true}}}
@@ -119,6 +119,7 @@ pub enum Edit {
     LightFx(bool),
     Filtering(u8),
     Sharpness(u8),
+    Samples(u32),
     Textures(bool),
     Look(bool),
     CloseRelief(bool),
@@ -151,6 +152,7 @@ pub struct Supports {
     pub filtering:bool,
     pub sharpness:bool,
     pub textures:bool,
+    pub antialiasing:bool,
     pub first_person: bool,
     /// The host draws a driving motion-blur pass that reads the preference.
     pub motion_blur: bool,
@@ -178,6 +180,7 @@ pub struct Graphics {
     pub ground_preparing:bool,
     pub filtering:Option<u8>,
     pub sharpness:Option<u8>,
+    pub samples:Option<u32>,
     pub textures_requested_half:Option<bool>,
     pub textures_active_half:Option<bool>,
     pub sharpness_fixed:bool,
@@ -215,7 +218,7 @@ impl Default for Graphics {
             materials:Default::default(),
             ground_preparing:false,
             filtering:Some(2),
-            sharpness:Some(3),sharpness_fixed:false,
+            sharpness:Some(3),sharpness_fixed:false,samples:Some(4),
             textures_requested_half:Some(false),textures_active_half:None,
             look_ready:false,
             auto_tier: Tier::High,
@@ -428,6 +431,7 @@ impl Panel {
             Row::RoofControls if step==0=>{self.page=Page::Roofs;self.selected=0;self.cache=None;Action::Consumed},
             Row::RoofBack if step==0=>{self.page=Page::Materials;self.selected=4;self.cache=None;Action::Consumed},
             Row::RoofDetail=>on_off(g.materials.roofs,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(on)))),
+            Row::Antialiasing=>chip(usize::from(g.samples.unwrap_or(4)==4),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Samples(if i==0{0}else{4}))),
             Row::TextureResolution=>chip(usize::from(!g.textures_requested_half.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Textures(i==0))),
             Row::Sharpness=>chip(usize::from(g.sharpness.unwrap_or(3)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Sharpness(i as u8))),
             Row::TextureFiltering=>chip(usize::from(g.filtering.unwrap_or(2)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Filtering(i as u8))),
@@ -614,6 +618,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::RoofClutter=>("Chimneys and roof clutter",on(g.materials.clutter)),
         Row::CanopyLeaves=>("Leaves on tree crowns",on(g.materials.canopy)),
         Row::LightBeams=>("Light beams and glints",on(g.materials.lights)),
+        Row::Antialiasing=>("Smooth edges (MSAA)",match g.samples{Some(0)=>"Off",Some(4)=>"4×",_=>"Custom (kept)"}),
         Row::TextureResolution=>("Texture resolution (from the next start)",match g.textures_requested_half{Some(true)=>"Half",Some(false)=>"Full",None=>"Custom (kept)"}),
         Row::Sharpness=>("Sharpness",match g.sharpness{Some(0)=>"Up to 0.75×",Some(1)=>"Up to 1×",Some(2)=>"Up to 1.5×",Some(3)=>"Up to 2×",Some(4)=>"Up to 3× (demanding)",_=>"Custom (kept)"}),
         Row::TextureFiltering=>("Texture filtering",match g.filtering{Some(0)=>"Off",Some(1)=>"Half",Some(2)=>"As made",Some(3)=>"Double",Some(4)=>"Most (16×)",_=>"Custom (kept)"}),
@@ -672,6 +677,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
         Row::MaterialLook=>s.graphics.look_ready,
         Row::RoofControls|Row::RoofBack=>true,
+        Row::Antialiasing=>s.supports.antialiasing&&!s.graphics.ground_preparing,
         Row::TextureResolution=>s.supports.textures&&!s.graphics.ground_preparing,
         Row::Sharpness=>s.supports.sharpness&&!s.graphics.sharpness_fixed&&!s.graphics.ground_preparing,
         Row::TextureFiltering=>s.supports.filtering&&!s.graphics.ground_preparing,
@@ -707,6 +713,9 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::RoofDetail|Row::RoofClutter if !s.supports.roof_quality=>waiting,
         Row::CanopyLeaves if !s.supports.canopy=>waiting,
         Row::LightBeams if !s.supports.light_fx=>waiting,
+        Row::Antialiasing if g.refused==Some(Row::Antialiasing)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::Antialiasing if !s.supports.antialiasing=>waiting,
+        Row::Antialiasing=>custom,
         Row::TextureResolution if g.refused==Some(Row::TextureResolution)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::TextureResolution if !s.supports.textures=>waiting,
         Row::TextureResolution=>"APPLIES THE NEXT TIME THE GAME STARTS",
@@ -777,6 +786,7 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Texture resolution (from the next start)"=>"Rozlišení textur (od příštího spuštění)",
         "APPLIES THE NEXT TIME THE GAME STARTS"=>"PROJEVÍ SE PŘI PŘÍŠTÍM SPUŠTĚNÍ HRY",
         "Full"=>"Plné",
+        "Smooth edges (MSAA)"=>"Vyhlazování hran (MSAA)",
         "Sharpness"=>"Ostrost",
         "Up to 0.75×"=>"Nejvýše 0,75×",
         "Up to 1×"=>"Nejvýše 1×",

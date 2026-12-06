@@ -1,5 +1,7 @@
 //! The second authentic furniture kind reuses the already installed material,
 //! pipelines, options and SAME1024-matrix stream. No GPU material duplication.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(BenchMaterials; pipelines);
 use super::*;
 #[derive(Clone)]
 pub(crate) struct BenchMaterials {

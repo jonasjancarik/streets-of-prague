@@ -1,5 +1,7 @@
 //! Bounded Source smoke/flame/spark/chip/water pictures. CPU effects retain
 //! their Source clock; GPU recovery only reuploads the same finite packets.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyParticles; pipelines; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -19,7 +21,7 @@ pub struct ReadyParticles {
     storage: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
-    pipelines: [wgpu::RenderPipeline; 5],
+    pipelines: [crate::antialiasing::Pipeline; 5],
     rows: Vec<Packet>,
     ranges: [Range<u32>; 5],
     sequence: u64,
@@ -177,8 +179,7 @@ impl Renderer {
                     operation: wgpu::BlendOperation::Add,
                 },
             };
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source puff kind"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {

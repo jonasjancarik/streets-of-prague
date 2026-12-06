@@ -1,4 +1,6 @@
 //! Explicit opt-in coherent base lighting, not default High/Ultra scene parity.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadySourceScene; world, chip_pipeline, area_world, actor, traffic, canopy, tunnel, hatch, avatar, output, present, fade, hud, dome; owner,samples=>{owner.samples=samples;});
 #[path="lamp_shadows/posed.rs"]
 pub(crate) mod lamp_posed;
 use crate::{
@@ -562,25 +564,25 @@ pub struct ReadySourceScene {
     actors:SourceActors,
     _empty_layout: wgpu::BindGroupLayout,
     empty: wgpu::BindGroup,
-    world: [wgpu::RenderPipeline; 2],
-    chip_pipeline:wgpu::RenderPipeline,
+    world: [crate::antialiasing::Pipeline; 2],
+    chip_pipeline:crate::antialiasing::Pipeline,
     pub(crate) chip_vertices:wgpu::Buffer,
-    area_world:[wgpu::RenderPipeline;2],
-    actor: wgpu::RenderPipeline,
+    area_world:[crate::antialiasing::Pipeline;2],
+    actor: crate::antialiasing::Pipeline,
     shadow_canopy:wgpu::RenderPipeline,shadow_actor:wgpu::RenderPipeline,shadow_hatch:Option<wgpu::RenderPipeline>,shadow_avatar:Option<[wgpu::RenderPipeline;2]>,shadow_traffic:Option<wgpu::RenderPipeline>,
-    traffic: Option<wgpu::RenderPipeline>,
-    canopy: [wgpu::RenderPipeline; 2],
-    tunnel: [wgpu::RenderPipeline; 2],
-    hatch: Option<[wgpu::RenderPipeline; 2]>,
-    avatar: Option<[wgpu::RenderPipeline; 2]>,
-    output: [wgpu::RenderPipeline; 2],
-    present:[wgpu::RenderPipeline;2],
-    fade: [wgpu::RenderPipeline; 2],
-    hud: [wgpu::RenderPipeline; 2],
+    traffic: Option<crate::antialiasing::Pipeline>,
+    canopy: [crate::antialiasing::Pipeline; 2],
+    tunnel: [crate::antialiasing::Pipeline; 2],
+    hatch: Option<[crate::antialiasing::Pipeline; 2]>,
+    avatar: Option<[crate::antialiasing::Pipeline; 2]>,
+    output: [crate::antialiasing::Pipeline; 2],
+    present:[crate::antialiasing::Pipeline;2],
+    fade: [crate::antialiasing::Pipeline; 2],
+    hud: [crate::antialiasing::Pipeline; 2],
     output_layout: wgpu::BindGroupLayout,
     grade: wgpu::Buffer,
     atmosphere_token: Option<Arc<()>>,
-    dome: Option<wgpu::RenderPipeline>,
+    dome: Option<crate::antialiasing::Pipeline>,
 }
 impl ReadySourceScene {
     pub(super) fn city_token(&self) -> &Arc<()> {
@@ -605,7 +607,7 @@ impl ReadySourceScene {
     }
     /// The scene's own plain world pipeline (camera, empty, empty, shared
     /// atmosphere), for passes outside this module drawing the same chunks.
-    pub(crate) const fn world_pipeline(&self, double: bool) -> &wgpu::RenderPipeline {
+    pub(crate) const fn world_pipeline(&self, double: bool) -> &crate::antialiasing::Pipeline {
         &self.world[double as usize]
     }
 }
@@ -683,7 +685,7 @@ fn pipeline(
     module: &wgpu::ShaderModule,
     layouts: &[Option<&wgpu::BindGroupLayout>],
     p: Pipeline<'_>,
-) -> wgpu::RenderPipeline {
+) -> crate::antialiasing::Pipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(if p.atmosphere {
             "BaseLightingAtmosphereNoPost exact family layouts"
@@ -693,7 +695,7 @@ fn pipeline(
         bind_group_layouts: layouts,
         immediate_size: 0,
     });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
         label: Some(if p.atmosphere {
             "BaseLightingAtmosphereNoPost coherent family"
         } else {
@@ -1245,22 +1247,28 @@ impl Renderer {
         scene: &ReadySourceScene,
         extent: SourceExtent,
     ) -> Result<ReadySourceTarget> {
-        self.prepare_source_target_post(scene,extent,self.source_post.as_ref()).await
+        self.prepare_source_target_post(scene,extent,self.source_post.as_ref(),scene.samples,None,false).await
     }
     /// A genuine same-device post candidate without altering the installed kit.
     pub async fn prepare_source_target_with_post(&self,scene:&ReadySourceScene,extent:SourceExtent,post:&crate::source_post::ReadyPost)->Result<ReadySourceTarget>{
         post.check(&self.lighting_owner)?;
         ensure!(post.sample_count()==scene.samples,"candidate post/scene sample count mismatch");
-        self.prepare_source_target_post(scene,extent,Some(post)).await
+        self.prepare_source_target_post(scene,extent,Some(post),scene.samples,None,false).await
     }
-    async fn prepare_source_target_post(&self,scene:&ReadySourceScene,extent:SourceExtent,post:Option<&crate::source_post::ReadyPost>)->Result<ReadySourceTarget>{
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) async fn prepare_source_target_aa(&self,extent:SourceExtent,samples:u32,post:Option<&crate::source_post::ReadyPost>,volume:Option<&crate::local_mist::AaDepth>)->Result<ReadySourceTarget>{
+        let scene=self.source_scene().context("antialiasing current Source scene")?;
+        self.prepare_source_target_post(scene,extent,post,samples,volume.map(|v|&v.layout),true).await
+    }
+    #[allow(clippy::too_many_arguments,reason="one shared texture builder; the AA candidate supplies its actual compatible depth layout")]
+    async fn prepare_source_target_post(&self,scene:&ReadySourceScene,extent:SourceExtent,post:Option<&crate::source_post::ReadyPost>,samples:u32,volume_layout:Option<&wgpu::BindGroupLayout>,aa:bool)->Result<ReadySourceTarget>{
         self.check_source_owner(scene)?;
-        let bytes = validate_target_with_samples(extent, &self.device.limits(), scene.samples)?;
+        let bytes = validate_target_with_samples(extent, &self.device.limits(), samples)?;
         validate_multisample_formats(
             self.adapter.get_texture_format_features(SCENE_FORMAT),
             self.adapter
                 .get_texture_format_features(wgpu::TextureFormat::Depth32Float),
-            scene.samples,
+            samples,
         )?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1290,19 +1298,19 @@ impl Renderer {
             "source retained depth",
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | if self.local_mist_ready()||post.is_some(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
-            scene.samples,
+            samples,
         );
-        let multisampled = (scene.samples > 1).then(|| {
+        let multisampled = (samples > 1).then(|| {
             make(
                 "source retained multisampled HDR",
                 SCENE_FORMAT,
                 wgpu::TextureUsages::RENDER_ATTACHMENT,
-                scene.samples,
+                samples,
             )
         });
         let color_view = color.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
-        let local_mist_depth=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).map(|v|v.depth_bind(self,&depth_view));
+        let local_mist_depth=if let Some(layout)=volume_layout{Some(crate::local_mist::depth_bind(&self.device,layout,&depth_view))}else{self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).map(|v|v.depth_bind(self,&depth_view))};
         let render_view = multisampled.as_ref().map_or_else(
             || color_view.clone(),
             |t| t.create_view(&Default::default()),
@@ -1329,13 +1337,13 @@ impl Renderer {
         }else{None};
         let post = match post {
             Some(p) => {
-                ensure!(p.sample_count() == scene.samples, "post/scene sample count mismatch");
+                ensure!(p.sample_count() == samples, "post/target sample count mismatch");
                 p.check(&self.lighting_owner)?;
                 Some(p.prepare_targets(&self.device, [extent.width, extent.height], &color_view, &depth_view, &scene.grade)?)
             }
             None => None,
         };
-        let mirror = self.prepare_mirror_target([extent.width, extent.height], scene.samples)?;
+        let mirror = if aa{self.prepare_mirror_target_samples([extent.width,extent.height],samples,true)?}else{self.prepare_mirror_target([extent.width,extent.height],samples)?};
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
@@ -1349,13 +1357,13 @@ impl Renderer {
             scene: Arc::clone(&scene.token),
             generation: scene.generation,
             extent,
-            samples: scene.samples,
+            samples,
             bytes,
             _color: color,
             _depth: depth,
             _multisampled: multisampled,
             color: render_view,
-            resolve: (scene.samples > 1).then_some(color_view),
+            resolve: (samples > 1).then_some(color_view),
             depth: depth_view,
             output,encoded,local_mist_depth,post,mirror,
         })
@@ -2249,10 +2257,10 @@ impl Renderer {
                 stats.triangles += u64::from(actor.count) / 3;
             }
             if self.detailed_avatar_visible && !self.cockpit_self_hidden() {
-                self.detailed_avatar.as_ref().unwrap().draw_with(
+                self.detailed_avatar.as_ref().unwrap().draw_with_refs(
                     &mut pass,
                     &mut stats,
-                    source.avatar.as_ref().context("Source detailed avatar pipeline absent")?,
+                    {let p=source.avatar.as_ref().context("Source detailed avatar pipeline absent")?;[&p[0],&p[1]]},
                 );
             }
             pass.set_bind_group(2, &source.empty, &[]);

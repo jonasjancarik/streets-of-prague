@@ -18,6 +18,46 @@ pub(super) struct Finished {
     gpu: TemporaryGpu,
     retire: TemporaryCpu,
 }
+/// Existing retained allocations only: no actor, copy, request or GPU work.
+/// Any private old-Cache capacity worker must complete before this publication.
+pub(super) struct CacheHandoff{
+    renderer_cpu:Option<TemporaryCpu>,renderer_gpu:Option<TemporaryGpu>,host:Option<TemporaryCpu>,
+    areas:crate::native_car_environment::CacheHandoff,lights:Option<TemporaryCpu>,
+}
+pub(super) const HANDOFF_CPU_BYTES:usize=std::mem::size_of::<CacheHandoff>();
+impl CacheHandoff{
+    pub(super) fn prepare<T>(cache:&sop_world::streaming::Cache<T>,app:&App)->Result<Self>{
+        anyhow::ensure!(app.parking.picture_pending.is_none(),"parking capacity worker acknowledgement pending; old Cache retained");
+        let areas=app.car_areas.prepare_cache_handoff(cache)?;
+        let lights=app.street_lamps.vehicles.prepare_cache_handoff(cache)?;
+        let host=if app.near_instances.capacity()>sop_render::city_cars::MAX_INSTANCES
+            &&!app.parking.picture_memory.as_ref().is_some_and(|p|cache.owns_temporary_cpu(p)){
+            let bytes=std::mem::size_of::<Vec<sop_render::near_city_cars::Instance>>()
+                +app.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>()+64;
+            Some(cache.reserve_temporary_cpu(bytes).context("incoming Cache retained host car picture vector")?)
+        }else{None};
+        let (mut renderer_cpu,mut renderer_gpu)=(None,None);
+        if let Some(gpu)=&app.gpu{
+            let(cpu_bytes,gpu_bytes)=gpu.renderer.retained_city_car_capacity_bytes()?;
+            if (cpu_bytes>0||gpu.parking_picture_cpu.is_some())&&!gpu.parking_picture_cpu.as_ref().is_some_and(|p|cache.owns_temporary_cpu(p)){
+                renderer_cpu=Some(cache.reserve_temporary_cpu(cpu_bytes).context("incoming Cache retained logical car picture vectors")?);
+            }
+            if (gpu_bytes>0||gpu.parking_picture_gpu.is_some())&&!gpu.parking_picture_gpu.as_ref().is_some_and(|p|cache.owns_temporary_gpu(p)){
+                renderer_gpu=Some(cache.reserve_temporary_gpu(gpu_bytes).context("incoming Cache retained logical car buffer and Queue prefix")?);
+            }
+        }
+        Ok(Self{renderer_cpu,renderer_gpu,host,areas,lights})
+    }
+    pub(super) fn publish(self,app:&mut App){
+        if let Some(gpu)=&mut app.gpu{
+            if let Some(memory)=self.renderer_cpu{gpu.parking_picture_cpu=Some(memory);}
+            if let Some(memory)=self.renderer_gpu{gpu.parking_picture_gpu=Some(memory);}
+        }
+        if let Some(memory)=self.host{app.parking.picture_memory=Some(memory);}
+        app.car_areas.publish_cache_handoff(self.areas);
+        app.street_lamps.vehicles.publish_cache_handoff(self.lights);
+    }
+}
 impl App {
     pub(super) fn prepare_parking_render_capacity(&mut self, count: usize) -> Result<bool> {
         let (Some(stream), Some(gpu)) = (&mut self.streaming, &self.gpu) else {

@@ -460,3 +460,11 @@ fn next_start_textures_preserve_source_opaque_members_and_do_not_change_other_co
  let unsupported=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"textures":"future","future":{"keep":7}}"#)]));assert_eq!(unsupported.texture_choice(),None);assert!(!unsupported.textures_at_start());// Source loadCustom fills omitted members from customFrom(ultra), then spreads saved opaque members.
  let mut expected=object(&custom_from(Tier::Ultra)).unwrap();expected.set("textures",raw(r#""future""#)).unwrap();expected.set("future",raw(r#"{"keep":7}"#)).unwrap();let expected=expected.encode();assert_eq!(unsupported.custom(),Some(expected.as_str()));assert_eq!(member(unsupported.custom().unwrap(),"textures"),r#""future""#);assert_eq!(member(unsupported.custom().unwrap(),"future"),r#"{"keep":7}"#);assert!(unsupported.effective().is_err(),"unsupported texture choice remains unsupported");
 }
+
+#[test]
+fn actual_samples_chips_preserve_opaque_source_members_and_other_consumers(){
+ let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
+ let original=prefs.effective().unwrap();let next=prefs.with_samples(0).unwrap();let mut expected=original;expected.tier=Tier::Ultra;expected.samples=0;assert_eq!(next.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),original);
+ for samples in [0,4]{assert_eq!(prefs.edit_samples(samples,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().samples,samples);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
+ let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();for samples in [1,2,8,u32::MAX]{assert!(prefs.with_samples(samples).is_err());assert_eq!(prefs.edit_samples(samples,&mut saved),PersistenceOutcome::Failed);}assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);assert!(!saved.map.contains_key("samples"));
+}

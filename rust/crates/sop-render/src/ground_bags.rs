@@ -1,6 +1,8 @@
 //! Actual source dropped courier pictures. Core owns their IDs, ground/sink
 //! height and lifetime. One separately owned carried picture follows the actual
 //! walker body; it never receives a synthetic ground-bag ID or collision body.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyGroundBags; legacy, source_pipeline; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 use crate::{
     Renderer,
     diagnostics::DrawStats,

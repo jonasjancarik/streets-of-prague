@@ -1,4 +1,6 @@
 //! Installed ownership and parent draw routing. No I/O, poses or clocks here.
+#[cfg(not(target_arch="wasm32"))]
+crate::antialiasing::visit::fields!(Installed; ready);
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats, formed_coupe::ReadyFormedCoupe};
 use anyhow::{Result, ensure};
 use sop_world::models::formed_coupe::PreparedFormedCoupe;

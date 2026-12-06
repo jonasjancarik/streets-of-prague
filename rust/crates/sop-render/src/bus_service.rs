@@ -1,5 +1,7 @@
 //! Shared Source procedural bus geometry and bounded caption residency. The
 //! complete compressed catalogue stays CPU-owned; one binding serves all64 slots.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyBuses; opaque, glass, label; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     Renderer,

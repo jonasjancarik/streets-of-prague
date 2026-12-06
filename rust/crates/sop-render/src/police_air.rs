@@ -1,4 +1,6 @@
 //! Actual helicopter GLB/cockpit/material pages. Core retains flight authority.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines, effects; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,
     diagnostics::DrawStats,

@@ -1,4 +1,6 @@
 //! Source surveyed setts mosaic, sharing actual GRIT/weather/light owners.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 pub mod assets;
 mod filtering;
 use anyhow::{Context, Result, ensure};
@@ -40,7 +42,7 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    pipeline: [wgpu::RenderPipeline; 4],
+    pipeline: [crate::antialiasing::Pipeline; 4],
     pub(crate) bind: wgpu::BindGroup,
     pub(crate) layout:wgpu::BindGroupLayout,
     _texture: wgpu::Texture,
@@ -229,8 +231,7 @@ impl crate::Renderer {
         let pipeline = [0, 1, 2, 3].map(|i| {
             let double = i % 2 == 1;
             let area = i >= 2;
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("setts unchanged ground HDR/depth"),
                     layout: Some(&pl),
                     vertex: wgpu::VertexState {

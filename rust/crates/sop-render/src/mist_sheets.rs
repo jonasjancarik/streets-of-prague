@@ -1,5 +1,7 @@
 //! Source WeatherFx's default world-anchored mist sheets. One retained alpha
 //! draw; no actor, collision, gameplay random stream or independent clock.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 pub const UNIFORM_BYTES: u64 = 48;
@@ -80,7 +82,7 @@ pub(crate) struct Ready {
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
     pub(crate) empty_layout:wgpu::BindGroupLayout,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
 }
 impl Ready {
     /// Called within precipitation's existing device validation/OOM scopes.
@@ -146,9 +148,7 @@ impl Ready {
             label: Some("Source mist sheets"),
             source: wgpu::ShaderSource::Wgsl(WGSL.into()),
         },r.shadow_quality());
-        let pipeline = r
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("Source mist sheets before precipitation"),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {

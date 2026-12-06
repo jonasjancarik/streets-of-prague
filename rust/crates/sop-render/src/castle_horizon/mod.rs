@@ -1,4 +1,6 @@
 //! Existing Source pass consumer for the authentic distant ridge photographs.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 pub mod assets;
 pub mod policy;
 use crate::{Renderer, diagnostics::DrawStats};
@@ -48,7 +50,7 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     scene: Arc<()>,
     samples: u32,
-    pipelines: [wgpu::RenderPipeline; 2],
+    pipelines: [crate::antialiasing::Pipeline; 2],
     binds: [wgpu::BindGroup; 2],
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -328,8 +330,7 @@ impl Renderer {
             });
         let attributes = wgpu::vertex_attr_array![0=>Sint16x4,1=>Unorm16x2,2=>Uint32];
         let pipelines = std::array::from_fn(|i| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some(if i == 0 {
                         "castle Source ordered alpha"
                     } else {

@@ -10,6 +10,10 @@
 //!
 //! The module names only `super::{ground_bags, source_scene}` so a carrier test
 //! can compile it by path before the crate declares it.
+#[cfg(not(target_arch="wasm32"))]
+crate::antialiasing::visit::fields!(ReadyTramWires; legacy, source);
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Pipelines; wires, poles, actors);
 use super::{
     ground_bags,
     source_scene::{SCENE_FORMAT, SourceProfile},

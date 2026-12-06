@@ -1,4 +1,6 @@
 //! Retained static Source tram surface pages; no moving tram or physics owner.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 use anyhow::{Context, Result, ensure};
 use sop_world::{
     static_tram::{Kind, Prepared},
@@ -99,7 +101,7 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    pipeline: Vec<wgpu::RenderPipeline>,
+    pipeline: Vec<crate::antialiasing::Pipeline>,
     asphalt: wgpu::BindGroup,
     pavement: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
@@ -425,6 +427,7 @@ impl crate::Renderer {
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         )?;
         let mut pipelines = Vec::new();pipelines.try_reserve_exact(16)?;
+        ensure!(pipelines.capacity()==16,"Source tram-surface pipeline capacity invoice");
         let a = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source tram rail/kerb/weather"),
                 source: wgpu::ShaderSource::Wgsl(a_code.into()),
@@ -477,7 +480,7 @@ impl crate::Renderer {
                 }),
             ];
             for top_only in [false, true] {
-                pipelines.push(self.device.create_render_pipeline(
+                pipelines.push(crate::antialiasing::create(&self.device,
                     &wgpu::RenderPipelineDescriptor {
                         label: Some("Source static tram surface"),
                         layout: Some(&pl),

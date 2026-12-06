@@ -1,4 +1,6 @@
 //! Real baked occupied-car donors; no walking-avatar or wardrobe substitution.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyNearCityDrivers; legacy, source);
 use super::*;
 use sop_world::models::{
     avatar::AvatarDriverSeats,

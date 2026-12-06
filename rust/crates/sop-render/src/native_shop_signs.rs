@@ -1,4 +1,6 @@
 //! Source kind13 printed Czech shop signs on original retained facade streams.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyNativeShopSigns; pipeline);
 mod filtering;
 use crate::{
     native_display::ReadyNativeDisplay,
@@ -63,7 +65,7 @@ pub(crate) struct ReadyNativeShopSigns {
     stone: Arc<()>,
     windows: Arc<()>,
     material: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     _texture: wgpu::Texture,
 }
 impl ReadyNativeShopSigns {
@@ -193,7 +195,7 @@ impl ReadyNativeShopSigns {
         },stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source shop_signs HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

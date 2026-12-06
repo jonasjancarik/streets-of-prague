@@ -1,4 +1,6 @@
 //! Actual four Source police body pages. No ordinary-class model substitution.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyPoliceCars; legacy, source, legacy_beacons, source_beacons; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 mod filtering;
 use super::*;
 use sop_core::police::BodyKey;
@@ -169,8 +171,8 @@ pub struct ReadyPoliceCars {
     external_wheels: crate::road_pose::Bank,
     dents: crate::road_pose::Bank,
     beacons: crate::road_pose::Bank,
-    legacy_beacons:[wgpu::RenderPipeline;2],
-    source_beacons:Option<[wgpu::RenderPipeline;2]>,
+    legacy_beacons:[crate::antialiasing::Pipeline;2],
+    source_beacons:Option<[crate::antialiasing::Pipeline;2]>,
     bind: wgpu::BindGroup,
     material: wgpu::BindGroup,
     registration: wgpu::Texture,

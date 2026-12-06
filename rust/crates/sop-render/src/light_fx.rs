@@ -1,5 +1,7 @@
 //! Genuine Source LIGHT_FX cones and car-roof glints. No texture, actor,
 //! blocker bank, terrain query or simulation clock; Source primary layer only.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 mod frame;
 mod geometry;
 use anyhow::{Context, Result, ensure};
@@ -46,7 +48,7 @@ pub(crate) struct Ready {
     glints: wgpu::Buffer,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    pipelines: [wgpu::RenderPipeline; 3],
+    pipelines: [crate::antialiasing::Pipeline; 3],
     ranges: [std::ops::Range<u32>; 3],
     stage: Mutex<Stage>,
 }
@@ -212,8 +214,7 @@ impl crate::Renderer {
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
         let pose = wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4];
         let pipelines = std::array::from_fn(|kind| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source LightFx additive order6"),
                     layout: Some(&pl),
                     vertex: wgpu::VertexState {

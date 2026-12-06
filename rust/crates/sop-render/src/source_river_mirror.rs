@@ -153,6 +153,8 @@ pub struct Status {
     pub layer: &'static str,
 }
 impl ReadyRiver {
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn aa_key(&self)->&wgpu::Buffer{&self.camera}
     pub const fn sample_count(&self) -> u32 {
         self.samples
     }
@@ -171,7 +173,22 @@ impl ReadyRiver {
     }
 }
 
+fn river_attachments(device:&wgpu::Device,samples:u32)->(Vec<wgpu::Texture>,Option<wgpu::TextureView>,wgpu::TextureView){
+    let make=|label,format|device.create_texture(&wgpu::TextureDescriptor{label:Some(label),size:wgpu::Extent3d{width:SINK,height:SINK,depth_or_array_layers:1},mip_level_count:1,sample_count:samples,dimension:wgpu::TextureDimension::D2,format,usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[]});
+    let depth=make("Source river mirror depth",DEPTH);let depth_view=depth.create_view(&Default::default());
+    let mut textures=Vec::with_capacity(2);textures.push(depth);
+    let color=(samples>1).then(||{let texture=make("Source river mirror multisampled HDR",HDR);let view=texture.create_view(&Default::default());textures.push(texture);view});
+    (textures,color,depth_view)
+}
+
 impl Renderer {
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn prepare_river_aa(&self,samples:u32)->Result<Option<ReadyRiver>>{
+        let Some(old)=&self.source_river else{return Ok(None)};
+        old.check(&self.lighting_owner)?;
+        let (textures,color,depth)=river_attachments(&self.device,samples);
+        Ok(Some(ReadyRiver{owner:old.owner.clone(),samples,bytes:owner_texture_bytes(samples)?,camera:old.camera.clone(),camera_bind:old.camera_bind.clone(),_textures:textures,color,depth}))
+    }
     /// The river owner for this scene's sample count (Source makes its
     /// RIVER_MIRROR target whatever the setting; natively it is prepared when
     /// the reflections are not `none`, and released with them).
@@ -199,27 +216,7 @@ impl Renderer {
             layout: &self.camera_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
         });
-        let make = |label, format| {
-            d.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: SINK, height: SINK, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: samples,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            })
-        };
-        let depth = make("Source river mirror depth", DEPTH);
-        let depth_view = depth.create_view(&Default::default());
-        let mut textures = vec![depth];
-        let color = (samples > 1).then(|| {
-            let t = make("Source river mirror multisampled HDR", HDR);
-            let v = t.create_view(&Default::default());
-            textures.push(t);
-            v
-        });
+        let (textures,color,depth_view)=river_attachments(d,samples);
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;

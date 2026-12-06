@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; cable_pipeline, opaque, close, panes, glow, pool, banners; owner,samples=>{owner.samples=samples;});
 #[path="filtering.rs"]
 mod filtering;
 use super::{Input,Model,Pool,Glow};
@@ -58,15 +60,15 @@ pub(crate) struct Ready {
     pools: wgpu::Buffer,
     glows: wgpu::Buffer,
     cables: wgpu::Buffer,
-    cable_pipeline: wgpu::RenderPipeline,
+    cable_pipeline: crate::antialiasing::Pipeline,
     bind: wgpu::BindGroup,
     pool_binds: [wgpu::BindGroup; 5],
     shadows:crate::lamp_shadows::Upload,
-    opaque: wgpu::RenderPipeline,
-    close: wgpu::RenderPipeline,
-    panes: wgpu::RenderPipeline,
-    glow: wgpu::RenderPipeline,
-    pool: wgpu::RenderPipeline,
+    opaque: crate::antialiasing::Pipeline,
+    close: crate::antialiasing::Pipeline,
+    panes: crate::antialiasing::Pipeline,
+    glow: crate::antialiasing::Pipeline,
+    pool: crate::antialiasing::Pipeline,
     ranges: [Range<u32>; 11],
     status: Status,
     vehicle_frame: u64,
@@ -122,14 +124,13 @@ fn pipeline(
     attrs: &[wgpu::VertexAttribute],
     mode: u8,
     samples: u32,
-) -> wgpu::RenderPipeline {
+) -> crate::antialiasing::Pipeline {
     let vertex = [Some(wgpu::VertexBufferLayout {
         array_stride: stride,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: attrs,
     })];
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source lamp model/close/pane/glow"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
@@ -523,9 +524,7 @@ impl Renderer {
                 label: Some("Source authored pool occlusion0..3"),
                 source: wgpu::ShaderSource::Wgsl(pool_shader().into()),
             },self.shadow_quality());
-        let pool = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pool = crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("Source additive RGBA16F pools"),
                 layout: Some(&pool_pl),
                 vertex: wgpu::VertexState {

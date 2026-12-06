@@ -156,6 +156,8 @@ fn ground_bind(d: &wgpu::Device, g: &GroundMirror, relief: &crate::ground_relief
 }
 
 impl ReadyMirror {
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn aa_key(&self)->&Arc<()>{&self.token}
     pub const fn sample_count(&self) -> u32 {
         self.samples
     }
@@ -416,9 +418,12 @@ impl Renderer {
     }
     /// With the scene target (same extent): textures for half its size.
     pub(crate) fn prepare_mirror_target(&self, extent: [u32; 2], samples: u32) -> Result<Option<MirrorTarget>> {
+        self.prepare_mirror_target_samples(extent,samples,false)
+    }
+    pub(crate) fn prepare_mirror_target_samples(&self, extent:[u32;2],samples:u32,aa:bool)->Result<Option<MirrorTarget>>{
         let Some(m) = &self.source_mirror else { return Ok(None) };
         m.check(&self.lighting_owner)?;
-        ensure!(m.samples == samples, "mirror/target sample count mismatch");
+        ensure!(aa || m.samples == samples, "mirror/target sample count mismatch");
         let g = self.ground_mirror.as_ref().context("mirror target needs the ground hook")?;
         let bytes = target_bytes(extent, samples)?;
         let [w, h] = mirror_extent(extent);
@@ -457,6 +462,8 @@ impl Renderer {
         };
         Ok(Some(MirrorTarget { mirror: Arc::clone(&m.token), extent: [w, h], bytes, _textures: textures, color, resolve, depth: depth_view, ground }))
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn publish_mirror_samples(&mut self,samples:u32){if let Some(m)=&mut self.source_mirror{m.samples=samples;}}
     /// Writes the ground's frame uniform for a drawn mirror (96 B). The caller
     /// checked the hook and built the uniform before any write of the frame.
     pub(crate) fn upload_ground_mirror(&self, ground: &GroundMirrorUniform) -> u64 {

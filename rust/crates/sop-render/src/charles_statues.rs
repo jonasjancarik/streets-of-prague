@@ -1,4 +1,6 @@
 //! Authentic deck-owned Source statues and bronze, sampled by each real pass camera.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -516,9 +518,9 @@ impl Renderer {
             let pipelines = [
                 [
                     pipeline(samples, Some(wgpu::Face::Back)),
-                    pipeline(1, Some(wgpu::Face::Back)),
+                    pipeline(1, Some(wgpu::Face::Back)).fixed_samples(),
                 ],
-                [pipeline(samples, None), pipeline(1, None)],
+                [pipeline(samples, None), pipeline(1, None).fixed_samples()],
             ];
             Ok(Ready {
                 source: Arc::downgrade(source),

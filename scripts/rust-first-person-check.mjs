@@ -394,7 +394,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   await reflect(r0);
   // Genuine Source image filtering, same Settings commands and existing pause.
   // Five accepted chips, or an honest busy/credit refusal with no key write.
-  let filtering=null,sharpness=null,textures=null;
+  let filtering=null,sharpness=null,textures=null,antialiasing=null;
   if(g().texture_filtering&&g().material_controls?.ready!==false){
     const source=structuredClone(g().source_inputs),initial=g().texture_filtering.scale;
     await select('Quality');await act('right');
@@ -465,6 +465,24 @@ async function checkGraphics({call,held,shot,profile,state}) {
         textures=structuredClone(g().texture_resolution);
         if(textures.images?.cloud_size)assert.deepEqual(textures.images.cloud_size,textures.active==='Half'?[1380,805]:[2760,1610],'actual cloud image ignored captured Source texture policy');
       }
+      if(g().antialiasing){
+        await select('Antialiasing');
+        const initial=structuredClone(g().antialiasing);let changed=0,refused=null;
+        for(let i=0;i<2;i++){
+          const before=stored(),old=structuredClone(g().antialiasing),target=structuredClone(g().resolution),n=g().refusals;
+          await act('activate');assert.deepEqual(freeze(state),held);
+          if(g().refusals>n){assert.equal(view().refused,'Antialiasing');assert.deepEqual(stored(),before,'refused AA wrote Source preferences');assert.equal(g().antialiasing.physical_samples,old.physical_samples);assert.deepEqual(g().resolution.render_extent,target.render_extent);refused=g().last_error;break;}
+          if(!old.live_ready){assert.deepEqual(stored(),before,'unavailable AA wrote Source preferences');refused='actual AA owners unavailable';break;}
+          const physical=old.physical_samples===4?1:4,source=physical===1?0:4;
+          assert.equal(g().antialiasing.physical_samples,physical,'AA did not reach actual installed scene');assert.equal(g().antialiasing.source_samples,source);
+          assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).samples,source,'canonical Source samples not persisted');
+          assert.equal(g().resolution.current_credit[1],g().resolution.target_owned_gpu_bytes,'AA actual target credit mismatch');
+          assert.deepEqual(g().resolution.display_extent,target.display_extent,'AA changed physical HUD extent');assert.deepEqual(g().resolution.render_extent,target.render_extent,'AA changed world canvas size');
+          changed++;await shot(physical===1?'settings-msaa-off':'settings-msaa-four');
+        }
+        antialiasing={source_samples:g().antialiasing.source_samples,physical_samples:g().antialiasing.physical_samples,changed,refused};
+        if(!refused)assert.equal(antialiasing.physical_samples,initial.physical_samples,'two Source AA chips did not restore the accepted initial samples');
+      }
       await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
     }
   }
@@ -486,7 +504,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
-  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures}};
+  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing}};
 }
 // After a game save/load, a fresh process or GPU recovery: the same Source
 // graphics keys, read back into the same owner state and prepared again.
@@ -497,6 +515,7 @@ function retainedGraphics(s,r,profile) {
   assert.equal(g.stored.reflections,r.reflections??'lights','stored reflections not reloaded');
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
   if(!r.live)return;
+  if(r.antialiasing){assert.equal(g.antialiasing?.physical_samples,r.antialiasing.physical_samples,'GPU recovery changed accepted Source AA');assert.equal(g.antialiasing.source_samples,r.antialiasing.source_samples);}
   if(r.sharpness){assert.equal(g.resolution?.max_ratio,r.sharpness.max_ratio,'accepted Source Sharpness was not restored');assert.equal(g.resolution.current_credit?.[1],g.resolution.target_owned_gpu_bytes,'recovered target credit mismatch');}
   if(r.textures){assert.equal(g.texture_resolution?.active,r.textures.active,'same-process recovery changed captured texture policy');assert.equal(g.texture_resolution?.requested_half,r.textures.requested_half);assert.deepEqual(g.texture_resolution?.images?.cloud_size,r.textures.images?.cloud_size,'recovery changed actual cloud texture dimensions');}
   if(r.filtering)assert.equal(g.texture_filtering?.scale,r.filtering.scale,'GPU/scene recovery did not prepare accepted Source filtering');

@@ -62,7 +62,8 @@ impl State {
     pub(super) fn shadows(&self) -> sop_render::shadow_quality::Quality {
         shadow_request(self.inputs)
     }
-    fn read_inputs(&mut self, request: Result<Effective, &'static str>) {
+    pub(super) fn read_inputs(&mut self, request: Result<Effective, &'static str>) {
+        let request=request.and_then(|inputs|sop_render::antialiasing::Choice::from_source(inputs.samples).map(|_|inputs).map_err(|_|"Source antialiasing request unsupported"));
         let request = request.and_then(|inputs| {
             shadow_request(inputs)
                 .validate()
@@ -81,7 +82,7 @@ impl State {
             }
         }
     }
-    fn accepted(&mut self) {
+    pub(super) fn accepted(&mut self) {
         self.refused = None;
         self.last_error = None;
         self.applied = self.applied.saturating_add(1);
@@ -226,6 +227,7 @@ impl App {
             Edit::Filtering(chip)=>self.graphics_filtering(chip),
             Edit::Sharpness(chip)=>self.graphics_sharpness(chip),
             Edit::Textures(half)=>self.graphics_textures(half),
+            Edit::Samples(samples)=>self.graphics_antialiasing(samples),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
             Edit::StreetDetail(on)=>self.graphics_street_detail(on),
             Edit::CloseRelief(on)=>self.graphics_close_relief(on),
@@ -543,6 +545,7 @@ impl App {
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some(),
             textures_requested_half:prefs.texture_choice(),textures_active_half:Some(self.image_quality.half()),
+            samples:prefs.effective().ok().and_then(|e|sop_render::antialiasing::Choice::from_source(e.samples).ok()).map(sop_render::antialiasing::Choice::source_samples),
             sharpness:sop_app::persistence::graphics::sharpness_chip(self.graphics_settings.inputs.max_ratio),
             sharpness_fixed:self.options.dpr.is_some_and(|r|r!=0.),
             filtering:sop_app::persistence::graphics::filtering_chip(renderer.map_or(self.graphics_settings.inputs.aniso,|r|r.texture_filtering().scale())),
@@ -601,6 +604,7 @@ impl App {
             "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],
             "input_cpu_bytes": INPUT_CPU_BYTES,
             "texture_resolution":self.texture_resolution_status(),
+            "antialiasing":self.antialiasing_status(),
             "resolution":self.sharpness_status(),
             "texture_filtering":self.gpu.as_ref().map(|g|g.renderer.texture_filtering_status()),
             "filtering_live_ready":self.filtering_edit_available(),

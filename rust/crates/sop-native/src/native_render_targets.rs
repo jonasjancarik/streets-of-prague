@@ -13,6 +13,18 @@ pub(super) const CPU_BYTES: usize = std::mem::size_of::<String>()
     + std::mem::size_of::<f64>()
     + 2 * (std::mem::size_of::<Option<Credit>>() - std::mem::size_of::<Credit>());
 pub(super) use sop_render::render_resolution::TargetCredit as Credit;
+/// Same publication boundary as the existing material-kit handoffs. The old
+/// target stays alive and paid until the incoming Cache has its own receipt.
+pub(super) struct CacheHandoff(Option<Credit>);
+impl CacheHandoff{
+    pub(super) fn prepare<T>(cache:&Cache<T>,gpu:Option<&Gpu>)->Result<Self>{
+        let Some(gpu)=gpu else{return Ok(Self(None))};
+        ensure!(gpu.target_failed_credit.is_none()&&gpu.aa_failed_credit.is_none(),"pending graphics acknowledgement requires recovery before Cache publication");
+        let credit=gpu.source_target.as_ref().filter(|_|!gpu.target_credit.as_ref().is_some_and(|p|p.owns(cache))).map(|target|Credit::reused(cache,target)).transpose()?;
+        Ok(Self(credit))
+    }
+    pub(super) fn publish(self,gpu:Option<&mut Gpu>){if let (Some(credit),Some(gpu))=(self.0,gpu){gpu.target_credit=Some(credit);}}
+}
 impl Gpu {
     pub(super) fn render_extent(&self) -> Result<SourceExtent> {
         self.source_target

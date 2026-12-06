@@ -1,4 +1,6 @@
 //! One bounded Source commercial-body kit, shared by actual Traffic/loose/owned IDs.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyHeavyRoad; amber_led, opaque, glass; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,
     city_cars::near::dents::Dents,
@@ -174,7 +176,7 @@ pub struct ReadyHeavyRoad {
     poses: wgpu::Buffer,
     _fittings: wgpu::Buffer,
     amber:wgpu::Buffer,
-    amber_led:wgpu::RenderPipeline,
+    amber_led:crate::antialiasing::Pipeline,
     bind: wgpu::BindGroup,
     environment_bind: wgpu::BindGroup,
     opaque: crate::sun_shadows::Pipeline,
@@ -345,8 +347,8 @@ fn pipeline(
         },
     )
 }
-fn amber_pipeline(r:&Renderer,module:&wgpu::ShaderModule,layout:&wgpu::PipelineLayout,samples:u32)->wgpu::RenderPipeline{
-    r.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("Source Garbage four amber LEDs; no corona"),layout:Some(layout),vertex:wgpu::VertexState{module,entry_point:Some("vs_refuse_led"),compilation_options:Default::default(),buffers:&[]},fragment:Some(wgpu::FragmentState{module,entry_point:Some("fs_refuse_led"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:SCENE_FORMAT,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:wgpu::PrimitiveState{cull_mode:Some(wgpu::Face::Back),..Default::default()},depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default()}),multisample:wgpu::MultisampleState{count:samples,..Default::default()},multiview_mask:None,cache:None})
+fn amber_pipeline(r:&Renderer,module:&wgpu::ShaderModule,layout:&wgpu::PipelineLayout,samples:u32)->crate::antialiasing::Pipeline{
+    crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor{label:Some("Source Garbage four amber LEDs; no corona"),layout:Some(layout),vertex:wgpu::VertexState{module,entry_point:Some("vs_refuse_led"),compilation_options:Default::default(),buffers:&[]},fragment:Some(wgpu::FragmentState{module,entry_point:Some("fs_refuse_led"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:SCENE_FORMAT,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:wgpu::PrimitiveState{cull_mode:Some(wgpu::Face::Back),..Default::default()},depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default()}),multisample:wgpu::MultisampleState{count:samples,..Default::default()},multiview_mask:None,cache:None})
 }
 impl Renderer {
     pub async fn prepare_heavy_roads(&self, source: &PreparedHeavyRoad) -> Result<ReadyHeavyRoad> {

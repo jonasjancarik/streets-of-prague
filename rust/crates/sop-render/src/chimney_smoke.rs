@@ -1,4 +1,6 @@
 //! Page-owned Source chimney vapour. No new clock, texture, actor or registry.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 use sop_world::{MapIndex, chimney_smoke::Prepared, streaming::Ticket};
@@ -32,7 +34,7 @@ pub struct Ready {
     generation: u64,
     frames: [wgpu::Buffer; 2],
     binds: [wgpu::BindGroup; 2],
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     upload: Mutex<Upload>,
 }
 pub(super) struct Part {
@@ -184,9 +186,7 @@ impl Renderer {
             },self.shadow_quality());
         const ATTR: [wgpu::VertexAttribute; 2] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2];
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("Source chimney vapour before mist/rain"),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {

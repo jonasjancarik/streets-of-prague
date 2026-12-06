@@ -41,6 +41,7 @@ pub mod sun_shadows;
 pub mod shadow_quality;
 pub mod texture_filtering;
 pub mod texture_resolution;
+pub mod antialiasing;
 pub mod lamp_shadows;
 pub mod shared_lighting;
 pub mod sky_admission;
@@ -284,6 +285,9 @@ pub struct Renderer {
     ambulance_service:Option<ambulance_service::ReadyAmbulances>,
     native_wires: Option<native_wires::ReadyNativeWires>,
 }
+#[cfg(not(target_arch="wasm32"))]
+crate::antialiasing::visit::fields!(Renderer; navigation_route, navigation_indicators, furniture_bins, furniture_benches, signal_heads, street_lamps, source_scene, source_streaks, light_fx, native_stone, native_display, native_windows, native_masonry, native_metals, native_finish, foot_shade, car_shade, native_asphalt, native_pavement, native_passages, native_landmarks, charles_arches, charles_statues, charles_stone, native_setts, standing_trees, land_use, mapped_fences, street_vegetation, street_ironwork, castle_horizon, static_tram, mapped_water, precipitation, umbrellas, spray, chimney_smoke, native_paint, native_shop_signs, city_avatars, police_people, fire_people, medical_people, refuse_people, near_city_cars, police_cars, formed_sedan, formed_coupe, near_city_drivers, city_cycles, simple_people, ground_bags, stop_signs, road_signs, metro_markers, metro_ride, tram_service, funicular, ferry_service, police_air, river_boats, bus_service, heavy_road, refuse_bins, fire_service, fire_gear, fire_particles, ambulance_service, native_wires);
+
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]

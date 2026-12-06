@@ -1,5 +1,7 @@
 //! Authenticated Source traffic/direction art and original 44-byte vertices.
 //! Tile geometry is independent of the selected local rigid-post union.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 pub(crate) mod filtering;
 use crate::{
     Renderer,
@@ -455,7 +457,7 @@ impl Renderer {
             models,
             model_bind,
             material,
-            pipelines: [pipeline(samples), pipeline(1)],
+            pipelines: [pipeline(samples), pipeline(1).fixed_samples()],
             pages: Vec::with_capacity(PAGES),
             actors: Vec::with_capacity(ACTORS),
             traffic: None,

@@ -1,6 +1,8 @@
 //! Representative live native stone2–4. Other facade kinds remain actual
 //! complete FlatLit geometry. This consumes the existing coherent HDR/atmosphere
 //! profile; it does not choose a backend or admit whole building/postFX parity.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyNativeStone; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use super::{CameraUniform, shared_lighting::LightingUniform};
 use super::{
@@ -154,7 +156,7 @@ pub struct ReadyNativeStone {
     frame: wgpu::Buffer,
     material: wgpu::BindGroup,
     transform: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     _plaster: ReadyPlaster,
     _samplers: [wgpu::Sampler; 2],
 }
@@ -365,7 +367,7 @@ impl ReadyNativeStone {
                 shader_location: 5,
             },
         ];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native representative source stone HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

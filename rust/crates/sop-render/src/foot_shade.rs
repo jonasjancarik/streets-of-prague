@@ -1,5 +1,7 @@
 //! Retained optional Source contact shade on actual final visible ground.
 //! No texture, clock, ground/support change or implicit renderer readiness.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{native_stone::ReadyNativeStone, native_windows::ReadyNativeWindow};
 use anyhow::{Context, Result, ensure};
 use sop_world::{facade_shade::Prepared, streaming::Ticket};
@@ -55,7 +57,7 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     stone: Arc<()>,
     windows: Arc<()>,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     tiles: Vec<Tile>,
 }
 impl Ready {
@@ -91,7 +93,7 @@ impl Ready {
             source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
         let attributes = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("contact shade HDR depth32 -2/-2 no depth write"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

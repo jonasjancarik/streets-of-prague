@@ -1,5 +1,7 @@
 //! Authored Source helmet/nozzle, sharing the firefighter's actual palette.
 //! Full City IDs authorize draw packets; this owns no animation or person.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyGear; pipeline; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,
     diagnostics::DrawStats,

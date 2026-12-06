@@ -1,5 +1,7 @@
 //! Additive, retained same-model civilian instancing. Gameplay owns identity,
 //! pose, appearance and visibility. No per-person GPU bindings or resources.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(ReadyCityAvatars; legacy, source; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 use super::{MaterialDraw, ReadyAvatar, Streams, vertex_layouts};
 use crate::{
     Renderer,

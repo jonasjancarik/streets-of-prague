@@ -1,4 +1,6 @@
 //! Authentic kind0 geometry through the existing furniture material/instance bank.
+#[cfg(not(target_arch="wasm32"))]
+crate::antialiasing::visit::fields!(ReadyBenches; shared);
 use crate::{
     CameraUniform, Renderer,
     diagnostics::DrawStats,

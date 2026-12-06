@@ -1,5 +1,7 @@
 //! Optional Source beta volumes. Existing opaque depth is sampled ONLY in a
 //! separate pass without that depth attachment; default sheets remain intact.
+#[cfg(not(target_arch = "wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 use sop_world::{
@@ -117,12 +119,38 @@ pub(crate) struct Ready {
     pub depth_layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::antialiasing::Pipeline,
     vertices: [wgpu::Buffer; 2],
     indices: wgpu::Buffer,
     _noise: wgpu::Texture,
     upload: Mutex<Upload>,
     samples: u32,
+}
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) struct AaDepth {
+    pub(crate) layout:wgpu::BindGroupLayout,
+    pipeline:crate::antialiasing::Pipeline,
+    samples:u32,
+}
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) const AA_CPU_BYTES:usize=std::mem::size_of::<AaDepth>()+4*(WGSL.len()+crate::street_lamps::WGSL.len()+256)+4*std::mem::size_of::<String>()+8*std::mem::size_of::<wgpu::BindGroupLayoutEntry>();
+#[cfg(not(target_arch="wasm32"))]
+impl Ready{
+    pub(crate) fn aa_key(&self)->wgpu::RenderPipeline{self.pipeline.raw_clone()}
+    pub(crate) fn prepare_aa_depth(&self,r:&Renderer,samples:u32)->Result<AaDepth>{
+        ensure!(matches!(samples,1|4),"Source mist AA samples");
+        let atmosphere=r.shared_atmosphere.as_ref().context("Source mist current atmosphere")?;
+        let layout=r.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source AA stored opaque depth"),entries:&[wgpu::BindGroupLayoutEntry{binding:0,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:samples>1},count:None}]});
+        let frame_layout=self.pipeline.get_bind_group_layout(1);
+        let pipeline_layout=r.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("Source AA volume with retained frame/noise/geometry"),bind_group_layouts:&[Some(&r.camera_layout),Some(&frame_layout),Some(&layout),Some(&atmosphere.layout)],immediate_size:0});
+        let module=crate::portable_depth::create_with_quality(&r.device,wgpu::ShaderModuleDescriptor{label:Some("Source AA volume actual stored-depth variant"),source:wgpu::ShaderSource::Wgsl(shader(samples)?.into())},r.shadow_quality());
+        let pipeline=self.pipeline.prepare_depth_variant(&r.device,samples,pipeline_layout,module)?;
+        Ok(AaDepth{layout,pipeline,samples})
+    }
+    pub(crate) fn publish_aa_depth(&mut self,candidate:AaDepth){self.depth_layout=candidate.layout;self.pipeline=candidate.pipeline;self.samples=candidate.samples;}
+}
+pub(crate) fn depth_bind(device:&wgpu::Device,layout:&wgpu::BindGroupLayout,view:&wgpu::TextureView)->wgpu::BindGroup{
+    device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source current target stored depth"),layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(view)}]})
 }
 pub fn shader(samples: u32) -> Result<String> {
     let source = WGSL.replace(
@@ -311,9 +339,7 @@ impl Ready {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         },r.shadow_quality());
         const ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32];
-        let pipeline = r
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::antialiasing::create_depth_reader(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("Source backface volume alpha, no depth attachment"),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
@@ -382,14 +408,7 @@ impl Ready {
         }))
     }
     pub fn depth_bind(&self, r: &Renderer, view: &wgpu::TextureView) -> wgpu::BindGroup {
-        r.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Source current target stored depth"),
-            layout: &self.depth_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(view),
-            }],
-        })
+        depth_bind(&r.device,&self.depth_layout,view)
     }
     pub fn flush(&self, r: &Renderer, input: Input) -> Result<(u64, u64)> {
         let mut u = self.upload.lock().unwrap();
