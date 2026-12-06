@@ -7,6 +7,7 @@ const STACK_ALLOWANCE: usize = 64 * 1024;
 const MAX_POINTS: usize = 16;
 const AREA_EPS: f64 = 1e-14;
 const HEIGHT_EPS: f64 = 1e-8;
+fn capacity_limit(stage: &'static str) -> Error { Error::ProjectionLimit{stage,work:0,bytes:0,face:0} }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -152,7 +153,7 @@ impl Cell {
     }
     fn push(&mut self, p: [f64; 3]) -> Result<()> {
         if self.len == MAX_POINTS {
-            return Err(Error::Limit);
+            return Err(capacity_limit("convex cell points"));
         }
         if self.len == 0 || self.points[self.len - 1] != p {
             self.points[self.len] = p;
@@ -234,7 +235,7 @@ fn push(out: &mut Vec<Cell>, c: Cell) -> Result<()> {
         return Ok(());
     }
     if out.len() == MAX_CELLS {
-        return Err(Error::Limit);
+        return Err(capacity_limit("overlay cells"));
     }
     out.push(c);
     Ok(())
@@ -442,13 +443,13 @@ fn project_piece(
     meter.tick(1)?;
     stats.attempts += 1;
     if stats.attempts > 65536 {
-        return Err(Error::Limit);
+        return Err(capacity_limit("dyadic attempts"));
     }
     match index.query_meter(t, candidates, meter) {
         Ok(()) => {}
         Err(Error::LocalCandidates) => {
             if depth == 8 {
-                return Err(Error::Limit);
+                return Err(capacity_limit("candidate dyadic depth"));
             }
             // Exact dyadic subdivision of the original source XY/alpha plane.
             let edge = (0..3)
@@ -500,7 +501,7 @@ fn project_piece(
     }
     stats.subfaces += 1;
     if stats.subfaces > 32768 {
-        return Err(Error::Limit);
+        return Err(capacity_limit("projected subfaces"));
     }
     stats.max_candidates = stats.max_candidates.max(candidates.len());
     let mut input_ulp = source_ulp;
@@ -537,7 +538,7 @@ fn project_piece(
                 .checked_add(3)
                 .is_none_or(|n| n > meter.limits.output_vertices)
             {
-                return Err(Error::Limit);
+                return Err(capacity_limit("output vertices"));
             }
             for p in [cell.points[0], cell.points[i], cell.points[i + 1]] {
                 let position = [p[0] as f32, plane(ground, p) as f32, p[1] as f32];
@@ -656,7 +657,7 @@ pub fn prepare(
     };
     let index = GroundIndex::prepare_in_bounds(owners, index_limits, cancelled, source_bounds)
         .map_err(|e| {
-            if source.tram.is_some() && e == Error::Limit {
+            if e == Error::Limit {
                 Error::ProjectionLimit {
                     stage: "ground index",
                     work: meter.work,
@@ -707,9 +708,10 @@ pub fn prepare(
         )
         .map_err(|e| {
             if let Error::AmbiguousDetail{stage,orders,range,..}=e { return Error::AmbiguousDetail{stage,face:count,orders,range}; }
-            if source.tram.is_some() && e == Error::Limit {
+            if let Error::ProjectionLimit{stage,..}=e { return Error::ProjectionLimit{stage,work:meter.work,bytes:meter.bytes,face:count}; }
+            if e == Error::Limit {
                 Error::ProjectionLimit {
-                    stage: "project face",
+                    stage: if meter.work>meter.limits.work { "projection work" } else { "project face" },
                     work: meter.work,
                     bytes: meter.bytes,
                     face: count,
