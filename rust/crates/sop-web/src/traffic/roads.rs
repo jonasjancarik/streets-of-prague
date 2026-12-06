@@ -74,6 +74,9 @@ impl Metadata {
     }
 }
 struct Row {
+    /// Existing immutable append order; not another revision/clock. Candidate
+    /// constructors must see the same graph.edges order after metadata replay.
+    ordinal:usize,
     digest: [u8; 32],
     drive: DriveBatch,
     walk: WalkBatch,
@@ -167,6 +170,7 @@ impl Roads {
         self.rows.insert(
             tile,
             Row {
+                ordinal:self.rows.len(),
                 digest,
                 drive,
                 walk,
@@ -230,7 +234,11 @@ impl Roads {
             self.map.ptr_eq(&Arc::downgrade(index)) && target.map.ptr_eq(&self.map),
             "candidate graph same authenticated map"
         );
-        for (&tile, row) in &self.rows {
+        ensure!(target.rows.is_empty()&&target.drive.edges().is_empty()&&target.walk.edges().is_empty(),"Source metadata replay requires a fresh candidate graph");
+        // The actual admitted domain has25 rows. This bounded scan allocates
+        // no sorting/copy table and preserves original accepted duplicates.
+        for ordinal in 0..self.rows.len(){
+            let (&tile,row)=self.rows.iter().find(|(_,row)|row.ordinal==ordinal).context("Source accepted metadata ordinal absent")?;
             let cost = |e: &sop_core::network::RawStreetEdge| -> Result<usize> {
                 let mut n = size_of::<sop_core::network::RawStreetEdge>();
                 for x in [&e.id, &e.u, &e.v, &e.hw]
@@ -286,6 +294,13 @@ impl Roads {
                 },
             )?;
         }
+        ensure!(
+            self.drive.edges().len() == target.drive.edges().len()
+                && self.walk.edges().len() == target.walk.edges().len()
+                && self.drive.edges().iter().zip(target.drive.edges()).all(|(a,b)|a.raw().id==b.raw().id)
+                && self.walk.edges().iter().zip(target.walk.edges()).all(|(a,b)|a.raw().id==b.raw().id),
+            "Source candidate preserves accepted drive/walk occurrence order"
+        );
         Ok(())
     }
     pub fn speed_limit(&mut self, coverage: &Coverage, at: [f64; 2]) -> Result<f64> {
@@ -318,4 +333,13 @@ impl Roads {
     pub fn ready_tiles(&self) -> usize {
         self.rows.len()
     }
+    /// Police's actual bounded Ujezd domain. Ordinary Crowd/Traffic constructors
+    /// finish their original 380/330m subsets before this extra readiness work.
+    pub fn missing_police_domain(&self)->Result<Option<TileId>>{
+        let map=self.map.upgrade().context("Police navigation actual map lifetime")?;
+        ensure!(map.area=="ujezd"&&map.tiles.len()==25,"Police actual bounded navigation cohort");
+        Ok(map.tile_ids().find(|tile|!self.rows.contains_key(tile)))
+    }
 }
+
+mod police_navigation;

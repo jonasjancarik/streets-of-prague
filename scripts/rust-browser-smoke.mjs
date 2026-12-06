@@ -11,12 +11,13 @@ import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {observeSettings,observeDrivingPost} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
-import {observeTraffic,preflightPeople,approachSourceOriginal} from './rust-browser-traffic-check.mjs';
+import {observeTraffic,observePolice,preflightPeople,approachSourceOriginal} from './rust-browser-traffic-check.mjs';
 import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--traffic'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
+assert(args.every(a=>a==='--traffic'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
 
+assert(!args.includes('--police')||args.includes('--traffic'),'Police uses the genuine shared traffic profile');
 assert(!args.includes('--traffic')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'traffic requires the actual joint Source profile');
 assert(!args.includes('--spray')||args.includes('--precipitation'),'spray extends the existing real precipitation route');
 assert(!args.includes('--precipitation')||['--source-world','--materials'].every(a=>args.includes(a)),'precipitation requires the actual Source HDR weather consumer');
@@ -266,12 +267,14 @@ async function observeWorld(page,record){
  // unfed; its note names exactly the parts that play (your horn/bell, traffic
  // horns and bells) while either is installed.
  const hn=st.sound.horns,partial=/PLAY HERE - NO (?:TRAFFIC HORNS OR )?SIRENS YET$/.test(st.items.rows[6].note||'');
- assert(!fed[3]&&!fed[4]&&st.items.rows[6].note&&st.items.rows[7].note,'Horns and sirens and Trams stay unfed as groups');
+ assert(!fed[4]&&st.items.rows[7].note,'Trams remain a separate required producer');
+ if(args.includes('--traffic')){assert(fed[3]&&hn.producer==='installed'&&hn.sirens==='installed'&&!st.items.rows[6].note,'same installed Source siren bank');}else{
  assert.equal(hn.sirens,'required');assert.equal(hn.producer==='partial',hn.horns_and_bells==='installed'||hn.player_horn==='installed');
  assert.equal(hn.player_horn,'installed','the prepared synth installs your horn');
  assert.equal(/^YOUR HORN/.test(st.items.rows[6].note||''),true,'the note names your horn: '+st.items.rows[6].note);
  assert.equal(partial,hn.producer==='partial','Horns note follows the actual horn producer: '+JSON.stringify({hn,note:st.items.rows[6].note}));
  if(args.includes('--traffic'))assert.equal(hn.producer,'partial','accepted traffic steps feed horns and bells: '+JSON.stringify(hn));
+ }
  assert.equal(hn.muted,!st.sound.on||st.sound.volumes[3]===0);
  assert.equal(tr.muted,st.sound.volumes[2]===0);
  for(let n=0;n<8;n++)st=await page.evaluate(()=>__rust.settings.key('down'));
@@ -564,7 +567,7 @@ try{
  if(args.includes('--owned-van')){const returned=await observeVanReturn(page,out,record);result.saved_van={...result.saved_van,...returned.receipt};exited=returned.exited;}
  if(ordinary){const returned=await observeRoadReturn(page,out,record,ordinary);result.saved_ordinary={...result.saved_ordinary,...returned.receipt};exited=returned.exited;}
  if(carSave){result.source_saves=await observeSourceSaves(page,carSave,braked,exited);result.source_saves_connected=true;}
- if(args.includes('--traffic'))result.traffic=await observeTraffic(page,out,record);
+ if(args.includes('--traffic'))result.traffic=args.includes('--police')?await observePolice(page,out,record):await observeTraffic(page,out,record);
  if(args.includes('--audio')&&args.includes('--source-world')){result.audio_feet=await observeFeet(page,record);result.audio_world=await observeWorld(page,record);const st=await page.evaluate(()=>__rust.status());result.audio_epoch=st.audio.epoch;if(carSave)assert(st.audio.epoch>1,'Source load must start a new audio epoch');result.audio_crashes={observed:st.audio.crashes.observed,recent:st.audio.crashes.recent.slice(-4),synth:st.audio.synth.crash};}
  // The Source save observer deliberately finishes on foot in a fresh scene.
  // Reload the actual occupied slot capture so road recovery qualifies a real

@@ -17,6 +17,10 @@ impl Upload {
         self.loan=None;
         Ok(())
     }
+    pub fn acknowledged_air(mut self,ready:&sop_render::police_air::ReadyAirPoseRoom)->Result<()>{
+        anyhow::ensure!(ready.acknowledges(&self.queue),"actual aircraft upload Queue receipt");
+        self.loan=None;Ok(())
+    }
 }
 fn upload_credit(cache:&Cache<PreparedTile>,bytes:usize)->Result<(TemporaryCpu,TemporaryGpu)>{
         // Current guard plus the completion closure's moved loans/Queue handle.

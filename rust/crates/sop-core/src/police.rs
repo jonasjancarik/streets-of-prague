@@ -13,7 +13,7 @@ mod routes;
 pub use foot::{FootRoute, Footway, foot_samples, footway, walkable};
 pub use officer::{FootFrame, FootOutcome, FootScene, FootState, OtherOfficer, walk_officer, walk_officer_armed};
 mod shots;
-pub use shots::{GunDifficulty, Shot, ShotFrame, shot, shot_pace, Tracers, TracePicture, TRACERS};
+pub use shots::{GunDifficulty, Shot, ShotFrame, CarShotFrame, car_shot, shot, shot_pace, Tracers, TracePicture, TRACERS};
 pub mod air;
 pub mod roadblock;
 pub use routes::{Look, Lookout, Nearby, Network, Search, Way};

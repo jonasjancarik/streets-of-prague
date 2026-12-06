@@ -58,7 +58,7 @@ mod toot;
     reason = "shared native lowpass; the toot tails use lowpass and sample"
 )]
 #[path = "../../../sop-native/src/audio/oneshot/filter.rs"]
-mod oneshot;
+pub(crate) mod oneshot;
 #[path = "../../../sop-native/src/audio/honk.rs"]
 mod honk;
 // The one compiled shared oscillator bank and command-slot shim.

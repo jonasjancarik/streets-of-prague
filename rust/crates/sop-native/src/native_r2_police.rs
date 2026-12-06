@@ -219,20 +219,22 @@ pub(super) fn begin(
                 inspector[0] = Some(id);
             } else {
                 ensure!(
-                    n < officers.len()
-                        && police
+                    police
                             .owner
                             .as_ref()
                             .is_some_and(|p| p.contact_officers().iter().any(|o| o.id() == id)),
                     "R2 actual officer witness"
                 );
-                officers[n] = Some(id);
-                n += 1;
+                if !police.owner.as_ref().is_some_and(|p|p.full_source()){
+                    ensure!(n<officers.len(),"R2 historical officer witness");
+                    officers[n]=Some(id);n+=1;
+                }
             }
         }
     }
     if let Some(p) = police.owner.as_mut() {
-        p.r2_people.begin(stamp, officers)?;
+        if p.full_source(){p.begin_r2_people(stamp,&|id|input.iter().any(|s|s.key==Key::ExternalPerson(id)))?;}
+        else{p.r2_people.begin(stamp,officers)?;}
     }
     if let Some(i) = police.inspector.as_mut() {
         i.r2_people.begin(stamp, inspector)?;
@@ -255,65 +257,5 @@ pub(super) fn effects<H: crate::native_motion::HostBodies, E: crate::native_poli
     ground: &impl Ground,
     random: &mut dyn FnMut() -> f64,
 ) -> Result<()> {
-    use crate::{
-        native_crowd::rigid_contacts::Outcome,
-        native_motion::{HostBodies, Key as CarKey},
-        native_person_contacts::{PeopleHost, RigidExternalContact},
-    };
-    let stamp = physics.r2_contacts_stamp()?;
-    for (index, c) in physics.r2_contacts().enumerate() {
-        let Key::ExternalPerson(id) = c.key else {
-            continue;
-        };
-        if physics
-            .r2_contacts()
-            .any(|o| o.key == c.key && o.closing_speed > c.closing_speed)
-            || physics
-                .r2_contacts()
-                .take(index)
-                .any(|o| o.key == c.key && o.closing_speed == c.closing_speed)
-        {
-            continue;
-        }
-        let key = owner
-            .r2_key(id)
-            .ok_or_else(|| anyhow::anyhow!("R2 full-ID external person witness absent"))?;
-        let live = owner.person(key).is_some();
-        if owner.consume_r2(stamp, key, live)? == Outcome::RetiredBeforeEffects {
-            continue;
-        }
-        let car = c.source.map_or(CarKey::Foreground, CarKey::City);
-        let body = owner.host().body(car).map(|b| (b.car, b.support.height));
-        let actual = body
-            .or_else(|| match car {
-                CarKey::City(id) => owner
-                    .traffic
-                    .vehicle(id)
-                    .or_else(|| motion.vehicle(id))
-                    .map(|v| (&v.car, v.support.height)),
-                _ => None,
-            });
-        let Some((actual,height))=actual else {
-            if matches!(car,CarKey::City(id) if owner.host().retired_before_contacts(id)||owner.traffic.retired_before_contacts(id)){continue;}
-            anyhow::bail!("R2 external-person actual car owner absent");
-        };
-        let mut capsule = sop_core::person_contact::Capsule::from_car(actual, height)?;
-        capsule.velocity = [c.hatch_velocity[0], -c.hatch_velocity[2]];
-        capsule.speed = c.closing_speed;
-        contacts.rigid_external(
-            owner,
-            crowd,
-            ground,
-            RigidExternalContact {
-                person: key,
-                car,
-                velocity: capsule.velocity,
-                normal: [c.normal[0], -c.normal[2]],
-                speed: c.closing_speed,
-                capsule,
-            },
-            random,
-        )?;
-    }
-    Ok(())
+    crate::native_police::rigid_effects::apply(physics.r2_contacts_stamp()?,||physics.r2_contacts(),owner,contacts,crowd,motion,ground,random)
 }

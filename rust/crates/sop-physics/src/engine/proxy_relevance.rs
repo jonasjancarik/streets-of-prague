@@ -87,6 +87,40 @@ impl SealedPlacement<'_> {
         self.current()?;
         self.scene.placement_geometry(car, matrix, true)
     }
+    /// Current far Source owners need no Scene collider to remain real peers.
+    /// Borrow their actual canonical body and full motion without installing,
+    /// stepping or consuming any receipt. The host authenticates the full ID.
+    pub fn car_peer_clear(&self,car:&Car,matrix:[[f64;4];4],other:&Car,other_matrix:[[f64;4];4])->Result<bool,Error>{
+        use rapier3d_f64::parry::{bounding_volume::BoundingVolume,shape::{Cuboid,Shape}};
+        self.current()?;
+        let(shape,pose,_)=car_query_shape(car,matrix)?;
+        let(peer,at,peer_bounds)=car_query_shape(other,other_matrix)?;
+        let(centre,linear,angular)=if let Some(motion)=other.external_motion{
+            if motion.owner!=self.stamp.0||motion.sequence!=self.stamp.1{return Err(Error::ForeignSource);}
+            (glam::DVec3::from_array(other.origin),glam::DVec3::from_array(motion.linear_velocity),glam::DVec3::from_array(motion.angular_velocity))
+        }else if let Some(physical)=&other.physical{
+            let(p,v,w)=physical.query_motion(other).ok_or(Error::ForeignSource)?;
+            (glam::DVec3::from_array(p),glam::DVec3::from_array(v),glam::DVec3::from_array(w))
+        }else{(glam::DVec3::new(other_matrix[3][0],-other_matrix[3][2],other_matrix[3][1]),glam::DVec3::new(other.vx,other.vy,0.),glam::DVec3::new(0.,0.,other.w))};
+        if !centre.is_finite()||!linear.is_finite()||!angular.is_finite(){return Err(Error::Invalid);}
+        let offset=(peer_bounds.center()-Vector::new(centre.x,centre.z,-centre.y)).length();
+        let sweep=placement_sweep(linear.length(),angular.length(),offset+peer_bounds.half_extents().length());
+        if !sweep.is_finite(){return Err(Error::Invalid);}
+        let expanded=Cuboid::new(shape.half_extents+Vector::splat(sweep));
+        if !expanded.compute_aabb(&pose).intersects(&peer_bounds){return Ok(true);}
+        Ok(rapier3d_f64::parry::query::contact(&pose,&expanded,&at,&peer,0.).map_err(|_|Error::Backend)?.is_none_or(|contact|contact.dist>0.))
+    }
+}
+fn placement_sweep(linear:f64,angular:f64,radius:f64)->f64{(2.5*linear+angular*radius)*super::DT}
+fn car_query_shape(car:&Car,matrix:[[f64;4];4])->Result<(rapier3d_f64::parry::shape::Cuboid,rapier3d_f64::math::Pose,rapier3d_f64::parry::bounding_volume::Aabb),Error>{
+    use rapier3d_f64::{math::{Pose,Rotation},parry::shape::{Cuboid,Shape}};
+    super::RigidPose::from_matrix(matrix)?;
+    let super::actors::Primitive::Box{half,offset}=super::actors::Primitive::car_chassis(car)else{return Err(Error::Invalid)};
+    let model=glam::DMat4::from_cols_array_2d(&matrix);let(scale,rotation,_)=model.to_scale_rotation_translation();
+    if (scale-glam::DVec3::ONE).abs().max_element()>1e-8{return Err(Error::Invalid);}
+    let centre=model.transform_point3(glam::DVec3::from_array(offset));
+    let pose=Pose::from_parts(Vector::from_array(centre.to_array()),Rotation::from_array(rotation.to_array()));
+    let shape=Cuboid::new(Vector::from_array(half));let bounds=shape.compute_aabb(&pose);Ok((shape,pose,bounds))
 }
 impl Scene {
     fn check_sealed_placement(&self, stamp: (u64, u64)) -> Result<(), Error> {
@@ -178,30 +212,12 @@ impl Scene {
         sealed: bool,
     ) -> Result<bool, Error> {
         use rapier3d_f64::{
-            math::{Pose, Rotation},
             parry::{
                 bounding_volume::BoundingVolume,
                 shape::{Cuboid, Shape},
             },
         };
-        super::RigidPose::from_matrix(matrix)?;
-        let super::actors::Primitive::Box { half, offset } =
-            super::actors::Primitive::car_chassis(car)
-        else {
-            return Err(Error::Invalid);
-        };
-        let model = glam::DMat4::from_cols_array_2d(&matrix);
-        let (scale, rotation, _) = model.to_scale_rotation_translation();
-        if (scale - glam::DVec3::ONE).abs().max_element() > 1e-8 {
-            return Err(Error::Invalid);
-        }
-        let centre = model.transform_point3(glam::DVec3::from_array(offset));
-        let pose = Pose::from_parts(
-            Vector::from_array(centre.to_array()),
-            Rotation::from_array(rotation.to_array()),
-        );
-        let shape = Cuboid::new(Vector::from_array(half));
-        let bounds = shape.compute_aabb(&pose);
+        let(shape,pose,bounds)=car_query_shape(car,matrix)?;
         self.placement_region_geometry([
             [bounds.mins.x, -bounds.maxs.z],
             [bounds.maxs.x, -bounds.mins.z],
@@ -243,9 +259,7 @@ impl Scene {
             let sweep = if sealed {
                 parent.map_or(0., |b| {
                     let offset = (peer_bounds.center() - b.translation()).length();
-                    (2.5 * b.linvel().length()
-                        + b.angvel().length() * (offset + peer_bounds.half_extents().length()))
-                        * super::DT
+                    placement_sweep(b.linvel().length(),b.angvel().length(),offset+peer_bounds.half_extents().length())
                 })
             } else {
                 0.
@@ -253,7 +267,7 @@ impl Scene {
             if !sweep.is_finite() {
                 return Err(Error::Invalid);
             }
-            let expanded = Cuboid::new(Vector::from_array(half) + Vector::splat(sweep));
+            let expanded = Cuboid::new(shape.half_extents + Vector::splat(sweep));
             let expanded_bounds = expanded.compute_aabb(&pose);
             if !expanded_bounds.intersects(&peer_bounds) {
                 continue;

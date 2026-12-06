@@ -109,6 +109,8 @@ impl City {
         camera: Camera,
         aspect: f32,
         night: bool,
+        time:f64,
+        visual_time:f64,sky:&sop_render::atmosphere::SourceSkyFrame,
         weather: sop_render::formed_sedan::Weather,
         r: &mut Renderer,
         umbrella:Option<crate::umbrellas::Input<'_>>,
@@ -121,9 +123,12 @@ impl City {
             .pictures
             .as_mut()
             .context("actual traffic picture staging owner")?;
+        let view=self.view.as_mut().context("actual shared cycle picture owner")?;
+        let dt=view.consume_gameplay_elapsed(game.elapsed)?;
         pictures.near.clear();
         pictures.drivers.clear();
         for p in self.bridge.merged_poses(&self.runtime.traffic) {
+            if p.class==sop_core::vehicle::FourWheelClass::Police{continue;}
             if Some(p.id) == owner.id {
                 continue;
             }
@@ -178,6 +183,7 @@ impl City {
             weather,
         )?;
         for p in self.runtime.traffic.poses() {
+            if p.class==sop_core::vehicle::FourWheelClass::Police{continue;}
             if Some(p.id) == owner.id {
                 continue;
             }
@@ -187,21 +193,39 @@ impl City {
                 role: DriverRole::Civilian,
             });
         }
+        if let Some(police)=self.wanted.police_mut(){
+            let controlled=owner.player.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_police_body(&game.car))
+                .map(|id|(id,&game.car,&game.car_support,game.driving,game.driving&&game.view==View::Eye&&!game.boarding.active()));
+            police.view.update(&mut police.owner,&self.runtime.traffic,&owner.motion,controlled,world,&mut pictures.areas,r,camera,aspect,dt,mvp.detailed_avatar.is_some(),night,time)?;
+            let models=police.owner.assets().clone();
+            if let Some(air)=police.owner.air_mut(){
+                for entry in air.entries_mut(){
+                    let state=entry.aircraft.snapshot();
+                    let reach=75.*if entry.detailed{1.15}else{1.};
+                    let distance=(camera.eye[0]-state.point[0]).powi(2)+(camera.eye[1]-state.z).powi(2)+(camera.eye[2]+state.point[1]).powi(2);
+                    entry.detailed=game.view!=View::Overhead&&distance<reach*reach;
+                }
+                r.update_police_air_iter(&models.air,air.entries().iter().map(|entry|sop_render::police_air::Instance{key:(u64::from(entry.key.epoch)<<32)|u64::from(entry.key.serial),state:entry.aircraft.snapshot(),street:entry.detailed}))?;
+            }else{r.clear_police_air();}
+            let mut spot=None;
+            if let Some(air)=police.owner.air()&&let Some(target)=air.target(){for entry in air.entries(){if let Some(point)=entry.aircraft.searchlight(target,visual_time)?{
+                ensure!(spot.is_none(),"actual Source single watching helicopter");
+                let height=if self.coverage.at(point).is_none(){0.}else if world.ready(point[0],point[1]){sop_core::support::guess(world,point[0],point[1]).1}else{continue;};
+                ensure!(height.is_finite(),"actual Police searchlight ground");let state=entry.aircraft.snapshot();
+                spot=Some(sop_render::police_air::Spot{origin:[state.point[0],state.point[1],state.z+0.75],target:[point[0],point[1],height],night:sky.lighting.dark,murk:sky.atmosphere.murk});
+            }}}
+            r.update_police_effects(&models.air,&police.owner.tracers,spot)?;
+        }
+        // The existing driver preparation borrows current authentic Police
+        // cabin poses itself. It must follow that exact picture publication.
         r.update_near_city_drivers(&pictures.drivers)?;
-        let view = self
-            .view
-            .as_mut()
-            .context("actual shared cycle picture owner")?;
-        let dt = view.consume_gameplay_elapsed(game.elapsed)?;
         self.bridge
             .advance_cycle_presentation(&mut self.runtime.traffic, &mut owner.motion, dt)?;
-        self.bridge.refresh_poses_owned_with_cycles(
-            &owner.motion,
-            &mut self.runtime.traffic,
-            &mut owner.player.bodies(game),
-            world,
-            &mut self.contacts,
-        )?;
+        {
+            let mut base=owner.player.bodies(game);
+            let mut bodies=crate::native_police::Bodies::optional(&mut base,self.wanted.police_mut().map(|p|&mut *p.owner))?;
+            self.bridge.refresh_poses_owned_with_cycles(&owner.motion,&mut self.runtime.traffic,&mut bodies,world,&mut self.contacts)?;
+        }
         view.plan_claims_with_life_size(
             self.bridge
                 .merged_cycle_poses(&self.runtime.traffic)
@@ -228,13 +252,11 @@ impl City {
             .visit_cycle_cars_mut(&mut claim)
             .map_err(|e| anyhow::anyhow!("actual loose cycle claim: {e:?}"))?;
         view.finish_claims()?;
-        self.bridge.refresh_poses_owned_with_cycles(
-            &owner.motion,
-            &mut self.runtime.traffic,
-            &mut owner.player.bodies(game),
-            world,
-            &mut self.contacts,
-        )?;
+        {
+            let mut base=owner.player.bodies(game);
+            let mut bodies=crate::native_police::Bodies::optional(&mut base,self.wanted.police_mut().map(|p|&mut *p.owner))?;
+            self.bridge.refresh_poses_owned_with_cycles(&owner.motion,&mut self.runtime.traffic,&mut bodies,world,&mut self.contacts)?;
+        }
         let umbrella_rig=umbrella.as_ref().map(|u|u.rig(&self.crowd,view)).transpose()?.flatten();
         view.update_with_people_areas_and_umbrella(
             &mvp.avatar,

@@ -15,6 +15,23 @@ pub(crate) struct Prepared{
     pub density:Arc<crate::world_audio::Density>,
     map:Weak<MapIndex>,key:Key,meta_hash:[u8;32],png_hash:[u8;32],
 }
+/// Arrest/arrival borrows the SAME admitted pixels and exact WalkGraph scope.
+/// Cloning this view only increments existing Arc/Weak counters; no raster,
+/// topology, request or independent budget is constructed.
+pub(crate) struct ArrivalDensity{
+    density:Arc<crate::world_audio::Density>,
+    map:Weak<MapIndex>,
+    graph:sop_core::network::WalkGraphIdentity,
+}
+impl crate::native_onfoot_arrival::Density for ArrivalDensity{
+    fn owns(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph)->bool{
+        self.map.ptr_eq(&Arc::downgrade(index))&&graph.owns_identity(&self.graph)
+    }
+    fn pull(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph,edge:&sop_core::network::WalkEdge)->Result<f64,sop_core::network::NetworkError>{
+        if !self.owns(index,graph)||!graph.owns_edge(edge)||edge.refs()==0{return Err(sop_core::network::NetworkError::Invalid("arrival density actual map/graph/edge"));}
+        crate::traffic::people::pull(&self.density.map,edge)
+    }
+}
 impl Payload{
     pub async fn prepare(data:&Data,index:&MapIndex,available:usize,cancel:&dyn Fn()->bool)->Result<Self>{
         ensure!(available>=COLD_BYTES&&!cancel(),"Source Footfall paid cold recipe/cancellation");
@@ -52,6 +69,10 @@ impl Payload{
     }
 }
 impl Prepared{
+    pub fn arrival(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph)->Result<ArrivalDensity>{
+        ensure!(self.owns(index),"arrival density same published map");
+        Ok(ArrivalDensity{density:self.density.clone(),map:self.map.clone(),graph:graph.identity()})
+    }
     pub fn owns(&self,index:&Arc<MapIndex>)->bool{self.map.ptr_eq(&Arc::downgrade(index))}
     pub fn map(&self,index:&Arc<MapIndex>)->Result<&FootfallMap>{ensure!(self.owns(index),"Source Footfall same map");Ok(&self.density.map)}
     pub fn bytes(&self)->usize{self.density.charge.bytes()}

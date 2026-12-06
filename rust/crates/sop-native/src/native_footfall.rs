@@ -245,6 +245,7 @@ impl Prepared {
         ensure!(self.owns(index, graph), "foreign Footfall map/graph");
         Ok(&self.field)
     }
+    #[allow(dead_code,reason="Retained Native Footfall API; shared arrival uses the same weighted field through its borrowed Density provider")]
     pub fn sampler<'a>(
         &'a self,
         index: &Arc<MapIndex>,

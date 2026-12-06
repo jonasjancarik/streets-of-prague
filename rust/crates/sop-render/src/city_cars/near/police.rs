@@ -5,6 +5,17 @@ use sop_core::police::BodyKey;
 use sop_world::models::police::PreparedPolice;
 /// SAME bounded City-car union, independent of global pedestrian namespace.
 pub const MAX_INSTANCES: usize = 1024;
+/// Same Source Police cabin/SELF fit used by both hosts, including the actual
+/// bounded dent displacement. No actor, model or pose history is constructed.
+pub fn player_seat(body:&sop_world::models::near_traffic::Body,seats:&sop_world::models::avatar::AvatarDriverSeats,matrix:glam::DMat4,dents:dents::Dents)->Result<sop_world::models::avatar::AvatarSeat>{
+    ensure!(body.class==sop_core::vehicle::FourWheelClass::Police,"actual Police cabin body");
+    dents.validate()?;
+    let l=&body.cabin_layout;
+    ensure!(l.len()>10,"actual Police cabin layout");
+    let (x,y,z,top)=(l[9]-0.14,l[3]+0.205,-l[10],l[5]);
+    let seat=seats.put_at([x,y,z,top],0,false,matrix,Some(dents.seat(x,y,z,top)?))?;
+    Ok(sop_world::models::avatar::AvatarSeat{seat,door:[0.;2],elapsed:0.,duration:0.62})
+}
 #[path="police_beacons.rs"]
 mod beacons;
 pub const MAX_GPU_BYTES: u64 = 16 * 1024 * 1024;
@@ -154,10 +165,10 @@ pub struct ReadyPoliceCars {
     generation: u64,
     scene: Option<Scene>,
     bodies: Vec<Body>,
-    instances: wgpu::Buffer,
-    external_wheels: wgpu::Buffer,
-    dents:wgpu::Buffer,
-    beacons:wgpu::Buffer,
+    instances: crate::road_pose::Bank,
+    external_wheels: crate::road_pose::Bank,
+    dents: crate::road_pose::Bank,
+    beacons: crate::road_pose::Bank,
     legacy_beacons:[wgpu::RenderPipeline;2],
     source_beacons:Option<[wgpu::RenderPipeline;2]>,
     bind: wgpu::BindGroup,
@@ -189,13 +200,20 @@ impl ReadyPoliceCars {
         s.owns(&self.owner)
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.instances.size()
-            + self.external_wheels.size()+self.dents.size()+self.beacons.size()
+        self.instances.buffer_bytes()
+            + self.external_wheels.buffer_bytes()+self.dents.buffer_bytes()+self.beacons.buffer_bytes()
             + self
                 .bodies
                 .iter()
                 .map(|b| b.vertices.size() + b.indices.size())
                 .sum::<u64>()
+    }
+    pub(crate) fn queue_bytes(&self) -> u64 {
+        [&self.instances,&self.external_wheels,&self.dents,&self.beacons].into_iter()
+            .map(|b|b.buffer_bytes()+b.texture_bytes()).sum()
+    }
+    pub fn pose_texture_bytes(&self) -> u64 {
+        [&self.instances,&self.external_wheels,&self.dents,&self.beacons].into_iter().map(|b|b.texture_bytes()).sum()
     }
     pub fn retained_cpu_bytes(&self) -> usize {
         size_of::<Self>()
@@ -331,17 +349,26 @@ impl ReadyPoliceCars {
     }
 }
 impl Renderer {
+    /// Immutable model plus exact mutable banks; the registration atlas remains
+    /// owned and charged once by Hatch. Caller pays actual candidate/Queue loans.
+    pub fn police_cars_gpu_bytes(&self,s:&PreparedPolice)->Result<u64>{gpu_bytes(s,crate::road_pose::Mode::for_renderer(self))}
     pub fn police_beacon_faces(&self)->usize{self.police_cars.as_ref().map_or(0,|p|p.frame.beacons.len())}
     pub async fn prepare_police_cars(&self, s: &PreparedPolice) -> Result<ReadyPoliceCars> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        validate_limits(&self.device.limits())?;
+        let mode=crate::road_pose::Mode::for_renderer(self);
+        validate_limits_mode(&self.device.limits(),mode)?;
+        ensure!(mode==crate::road_pose::Mode::UintTexture||self.device.limits().max_storage_buffers_per_shader_stage>=4,"Police four actual pose banks");
+        let limits=self.device.limits();
+        for bytes in [(MAX_INSTANCES*INSTANCE_BYTES)as u64,EXTERNAL_WHEEL_BYTES as u64,(MAX_INSTANCES*size_of::<dents::Dents>())as u64,beacon_bytes(mode)]{
+            ensure!(if mode==crate::road_pose::Mode::Storage{bytes<=limits.max_buffer_size&&bytes<=limits.max_storage_buffer_binding_size}else{limits.max_sampled_textures_per_shader_stage>=16&&bytes/4096<=u64::from(limits.max_texture_dimension_2d)&&limits.max_texture_dimension_2d>=crate::road_pose::WIDTH},"Police actual pose transport limits");
+        }
         ensure!(
             self.hatch.is_some() && s.bodies().len() == 4,
             "police car original far bank/all classes required"
         );
         ensure!(
-            (s.bytes() + MAX_INSTANCES * (INSTANCE_BYTES+size_of::<dents::Dents>()) + EXTERNAL_WHEEL_BYTES+beacons::LAMPS*size_of::<beacons::Beacon>()) as u64 <= MAX_GPU_BYTES,
+            gpu_bytes(s,mode)? <= MAX_GPU_BYTES,
             "police car GPU byte budget"
         );
         for b in s.bodies() {
@@ -384,20 +411,20 @@ impl Renderer {
             .as_ref()
             .context("police car actual registration atlas not prepared")?;
         let (texture, sampler, registration_bytes) = hatch.registration_resources();
-        let legacy_code = shader(None)?;
+        let legacy_code = crate::road_pose::police(shader(None)?,mode,false)?;
         let source_code = scene
             .as_ref()
-            .map(|s| shader(Some(s.profile)))
+            .map(|s| crate::road_pose::police(shader(Some(s.profile))?,mode,false))
             .transpose()?;
-        let legacy_beacon_code=beacons::code(None)?;
-        let source_beacon_code=scene.as_ref().map(|s|beacons::code(Some(s.profile))).transpose()?;
+        let legacy_beacon_code=crate::road_pose::police(beacons::code(None)?,mode,true)?;
+        let source_beacon_code=scene.as_ref().map(|s|crate::road_pose::police(beacons::code(Some(s.profile))?,mode,true)).transpose()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pose_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("police shared source pose storage"),
-                entries: &{let mut entries=pose_layout_entries(MAX_INSTANCES).to_vec();entries.push(wgpu::BindGroupLayoutEntry{binding:3,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((beacons::LAMPS*size_of::<beacons::Beacon>())as u64)},count:None});entries.push(wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((MAX_INSTANCES*size_of::<dents::Dents>())as u64)},count:None});entries},
+                entries: &[mode.entry(0,(MAX_INSTANCES*INSTANCE_BYTES)as u64),mode.entry(1,EXTERNAL_WHEEL_BYTES as u64),mode.entry(2,(MAX_INSTANCES*size_of::<dents::Dents>())as u64),mode.entry(3,beacon_bytes(mode))],
             });
         let material_layout =
             self.device
@@ -423,32 +450,22 @@ impl Renderer {
                     ]),
                 });
         let environment = self.car_environment()?;
-        let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("police retained actual poses"),
-            size: (MAX_INSTANCES * INSTANCE_BYTES) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        // Ordinary Source poses keep zero flags; actual finite R2 poses upload
-        // their already allocated per-wheel readback into this same bank.
-        let external_wheels=self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("police retained actual wheel readback"),
-            size:EXTERNAL_WHEEL_BYTES as u64,
-            mapped_at_creation:false,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        });
-        let dents=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Police actual Source blow rows"),size:(MAX_INSTANCES*size_of::<dents::Dents>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-        let beacons=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source Police64 lamp rows"),size:(beacons::LAMPS*size_of::<beacons::Beacon>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+        let instances=crate::road_pose::Bank::new(&self.device,"Police actual poses",(MAX_INSTANCES*INSTANCE_BYTES)as u64,mode)?;
+        let external_wheels=crate::road_pose::Bank::new(&self.device,"Police actual wheel readback",EXTERNAL_WHEEL_BYTES as u64,mode)?;
+        let dents=crate::road_pose::Bank::new(&self.device,"Police actual Source blow rows",(MAX_INSTANCES*size_of::<dents::Dents>())as u64,mode)?;
+        let beacons=if mode==crate::road_pose::Mode::Storage{
+            crate::road_pose::Bank::from_storage(self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source Police64 lamp rows"),size:beacon_bytes(mode),usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}))
+        }else{crate::road_pose::Bank::new(&self.device,"Source Police64 lamp rows",beacon_bytes(mode),mode)?};
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one police pose binding"),
             layout: &pose_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: instances.as_entire_binding(),
+                resource: instances.binding(),
             },wgpu::BindGroupEntry {
                 binding:1,
-                resource:external_wheels.as_entire_binding(),
-            },wgpu::BindGroupEntry{binding:2,resource:dents.as_entire_binding()},wgpu::BindGroupEntry{binding:3,resource:beacons.as_entire_binding()}],
+                resource:external_wheels.binding(),
+            },wgpu::BindGroupEntry{binding:2,resource:dents.binding()},wgpu::BindGroupEntry{binding:3,resource:beacons.binding()}],
         });
         let view = texture.create_view(&Default::default());
         let [e0, e1, e2] = environment.entries();
@@ -518,11 +535,7 @@ impl Renderer {
         });
         let validation = validation.pop();
         let oom = oom.pop();
-        let submission = self.queue.submit([]);
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })?;
+        self.wait_source_preparation().await?;
         let validation = validation.await;
         let oom = oom.await;
         if let Some(e) = validation.or(oom) {
@@ -587,15 +600,15 @@ impl Renderer {
         ready.frame.prepare(camera, aspect, input)?;
         if !ready.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&ready.frame.packed);
-            self.queue.write_buffer(&ready.instances, 0, bytes);
+            let mut calls=ready.instances.write(&self.queue,bytes);
             let external=bytemuck::cast_slice(&ready.frame.external);
-            self.queue.write_buffer(&ready.external_wheels,0,external);
-            let dents=bytemuck::cast_slice(&ready.frame.dents);self.queue.write_buffer(&ready.dents,0,dents);
-            if !ready.frame.beacons.is_empty(){self.queue.write_buffer(&ready.beacons,0,bytemuck::cast_slice(&ready.frame.beacons));}
+            calls+=ready.external_wheels.write(&self.queue,external);
+            let dents=bytemuck::cast_slice(&ready.frame.dents);calls+=ready.dents.write(&self.queue,dents);
+            calls+=ready.beacons.write(&self.queue,bytemuck::cast_slice(&ready.frame.beacons));
             if self.profiling {
                 let mut uploads = self.uploads.lock().unwrap();
                 uploads.0 += (bytes.len()+external.len()+dents.len()+ready.frame.beacons.len()*size_of::<beacons::Beacon>()) as u64;
-                uploads.1 += 3+u64::from(!ready.frame.beacons.is_empty());
+                uploads.1 += calls;
             }
         }
         Ok(())
@@ -630,7 +643,7 @@ impl Renderer {
     }
     pub fn retained_police_car_texture_bytes(&self) -> u64 {
         self.police_cars.as_ref().map_or(0, |r| {
-            if self
+            r.pose_texture_bytes()+if self
                 .hatch
                 .as_ref()
                 .is_some_and(|h| h.registration_resources().0 == &r.registration)
@@ -671,4 +684,17 @@ impl Renderer {
 pub fn cpu_preparation_bytes(source:&PreparedPolice)->usize{
  let frame=size_of::<ReadyPoliceCars>()+4*size_of::<Body>()+MAX_INSTANCES*(size_of::<HatchPose>()+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>()+size_of::<Instance>()+size_of::<Plate>()+size_of::<CityActorId>()+size_of::<u32>())+4*18*8+beacons::LAMPS*size_of::<beacons::Beacon>();
  source.bytes()+2*frame+MAX_INSTANCES*(size_of::<HatchPose>()+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>())+beacons::LAMPS*size_of::<beacons::Beacon>()
+}
+
+fn beacon_bytes(mode:crate::road_pose::Mode)->u64{
+    if mode==crate::road_pose::Mode::Storage{(beacons::LAMPS*size_of::<beacons::Beacon>())as u64}else{4096}
+}
+#[cfg(test)]
+pub(crate) fn portable_shader(profile:Option<SourceProfile>,lamps:bool)->Result<String>{
+    crate::road_pose::police(if lamps{beacons::code(profile)?}else{shader(profile)?},crate::road_pose::Mode::UintTexture,lamps)
+}
+fn gpu_bytes(s:&PreparedPolice,mode:crate::road_pose::Mode)->Result<u64>{
+    let rows=(MAX_INSTANCES*(INSTANCE_BYTES+size_of::<dents::Dents>())+EXTERNAL_WHEEL_BYTES)as u64;
+    let bytes=(s.bytes()as u64).checked_add(rows).and_then(|b|b.checked_add(beacon_bytes(mode))).context("Police GPU invoice overflow")?;
+    ensure!(bytes<=MAX_GPU_BYTES,"Police actual family GPU guard");Ok(bytes)
 }

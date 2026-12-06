@@ -19,8 +19,10 @@ impl WebGame{
         let signals=std::sync::Arc::new(sop_world::signals::Source::decode(source.index.clone(),&traffic.signals,&city.graph)?);
         city.runtime.traffic.install_signals(signals,&source.index)?;
         let data=session.baseline.as_ref().context("Source arrival imported document")?;
-        city.wanted=sop_core::police::Wanted::new(&city.graph,data.field_value(&["heat"])?.and_then(|v|v.as_f64()).context("Source arrival heat")?)?;
+        city.wanted=crate::police::Law::cold(&city.graph,data.field_value(&["heat"])?.and_then(|v|v.as_f64()).context("Source arrival heat")?)?;
         city.stock.saved();
+        let plan=sop_app::persistence::live::prepare_restore(data,&source.index)?;
+        if data.field_value(&["car","type"])?.is_some_and(|v|v.as_str()==Some("police")){city.stock.saved_police(data.clone(),&plan)?;}
         city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
         let owner=if let Some(restored)=restored{crate::van::Owner::restore_in_city(&source.cache,assets,&self.mvp,&mut game,restored,&ground,epoch,Some((&city.graph,&city.ids)))?}
             else{crate::van::Owner::traffic_startup(&source.cache,&self.mvp,epoch,&city.graph,&city.ids)?};
@@ -47,6 +49,7 @@ impl WebGame{
         ensure!(a.physics.is_none(),"cold stock precedes candidate Scene adoption");
         let owner=a.owner.as_mut().context("same candidate cold body owner")?;
         if !a.city.boot(&mut a.game,owner,None,&ground,&self.mvp,traffic,roads,camera,radius,a.session.progress.clock.t,wardrobe,&mut a.session.random,field)?{return Ok(());}
+        if a.city.roads.missing_police_domain()?.is_some(){a.city.wait=Some("actual_source_police_navigation_cohort");return Ok(());}
         // All genuine CPU support is present BEFORE reserving the second
         // rigid Scene. Its allocation and final cooks remain prepaid together
         // with the old complete Scene; refusal never publishes the candidate.
@@ -57,6 +60,7 @@ impl WebGame{
             owner.picture(roads,&a.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,a.session.progress.clock.night())?;
             if let Some(d)=detailed.as_mut(){d.reset_original(&self.mvp,owner.player.original_storage(&a.game).0)?;d.update_with_owner(&self.mvp,&a.game,&ground,camera,0.,a.session.progress.clock.night(),Some((owner,roads)))?;}
         }
+        a.city.wanted.admit(&source.cache,&source.index,&a.city.roads,&a.city.runtime.traffic,&physics.owner.as_ref().context("same candidate actual motion")?.motion,&traffic.police,&gpu.renderer,source.density.as_ref().context("Source candidate actual arrival density")?,&physics.scene,a.city.epoch,a.city.police_air_seed)?;
         a.physics=Some(physics);a.detailed=detailed;a.ready=true;Ok(())
     }
     pub(super) fn publish_traffic_arrival(&mut self,raw:&str)->Result<()> {
@@ -68,13 +72,14 @@ impl WebGame{
         let mut a=source.arrival.take().expect("checked linear Source candidate");
         let old=source.traffic.as_mut().context("old Source city")?;
         a.city.pictures=old.pictures.take();if let Some(p)=a.city.pictures.as_mut(){p.reset_scene();}
-        if let Some(gpu)=self.gpu.as_mut(){gpu.renderer.reset_city_car_scene();gpu.renderer.clear_buses();}
+        if let Some(gpu)=self.gpu.as_mut(){gpu.renderer.reset_city_car_scene();gpu.renderer.clear_buses();gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_police_air();}
         if let Some(areas)=self.car_areas.as_mut(){areas.reset_scene();}
         if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}
         if let Some(spray)=self.spray.as_mut(){spray.clear();}
         if let Some(mist)=self.mist.as_mut(){mist.clear();}
         if let Some(volume)=self.volume.as_mut(){volume.clear();}
         if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();gpu.renderer.clear_spray();}
+        a.session.constructor_choice=a.city.stock.take_choice();
         a.session.base_car=a.physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         source.cancel();source.physics=a.physics.take();source.traffic=Some(a.city);source.grounds=Some(a.grounds);
         self.session=a.session;self.game=a.game;self.detailed=a.detailed;self.post_picture.clear();
