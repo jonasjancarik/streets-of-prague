@@ -16,6 +16,15 @@ fn full_source_room_reuses_same_person_after_eight_protected_retries_without_con
     let edge=graph.edges()[0].clone();let at=edge.path().at(2.);
     crowd.prepare_at(&graph,&Clear,Spot{edge,station:2.},Wardrobe::default(),&mut||0.4).unwrap();
     let id=crowd.admit(&ids,&mut |_|true).unwrap().unwrap();
+    // Real authored kept flags and the caller's independent mission lease both
+    // protect the SAME person in Source retire and relocate, without RNG draws.
+    for authored in [true,false]{
+        crowd.people[0].data.kept=authored;crowd.people[0].data.state=State::Walk;
+        let edge=crowd.people[0].person().edge.clone();let sampler=population::Sampler::new(&graph,&[edge],|_|Ok(1.)).unwrap();
+        let mut pass=population::Pass::new(&graph,&crowd,sampler,0,false,[at.x,at.y]).unwrap();
+        assert!(matches!(pass.next(&crowd,&mut||panic!("kept person drew relocation"),&mut |_|panic!("whole pass has no offscreen filter"),&|actual|!authored&&actual==id).unwrap(),population::Action::Complete));
+        assert_eq!(crowd.people()[0].id(),id);
+    }
     crowd.people[0].data.kept=true;crowd.people[0].data.state=State::Hold;
     crowd.people[0].data.hurt=Some(1.);crowd.people[0].data.grave=true;
     let original=crowd.people[0].data.clone();let revision=crowd.people[0].pose_revision();let serial=crowd.serial;

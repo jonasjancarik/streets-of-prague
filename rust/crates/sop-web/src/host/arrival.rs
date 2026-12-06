@@ -16,8 +16,11 @@ impl WebGame{
         old.roads.seed_candidate(&source.index,&mut city.roads)?;
         let traffic=self.traffic_assets.as_ref().context("Source arrival actual traffic bank")?;
         city.view=Some(Box::new(traffic.view(&self.mvp,&city.graph)?));
-        let signals=std::sync::Arc::new(sop_world::signals::Source::decode(source.index.clone(),&traffic.signals,&city.graph)?);
-        city.runtime.traffic.install_signals(signals,&source.index)?;
+        // Immutable definitions already belong to this exact map and shared
+        // Graph budget. Time/query caches remain in each Traffic consumer.
+        let signals=old.runtime.traffic.police_signal_source().context("actual published signal definitions")?;
+        ensure!(signals.owns(&source.index)&&signals.uses_budget(&city.graph)&&signals.source_hash()==sop_world::asset_hash::sha256(&traffic.signals),"candidate signal definition map/budget/source identity");
+        city.runtime.traffic.install_signals(signals.clone(),&source.index)?;
         let data=session.baseline.as_ref().context("Source arrival imported document")?;
         city.wanted=crate::police::Law::cold(&city.graph,data.field_value(&["heat"])?.and_then(|v|v.as_f64()).context("Source arrival heat")?)?;
         city.stock.saved();
@@ -27,7 +30,7 @@ impl WebGame{
         let owner=if let Some(restored)=restored{crate::van::Owner::restore_in_city(&source.cache,assets,&self.mvp,&mut game,restored,&ground,epoch,Some((&city.graph,&city.ids)))?}
             else{crate::van::Owner::traffic_startup(&source.cache,&self.mvp,epoch,&city.graph,&city.ids)?};
         if game.car.two_wheel().is_some()&&game.driving{city.carried.carry(game.car.courier);}
-        let grounds=crate::source::grounds::State::new(&source.cache,&source.index,epoch)?;
+        let grounds=crate::source::grounds::State::new(&source.cache,&source.index,epoch,source.order.as_ref())?;
         source.arrival=Some(Box::new(crate::source::arrival::Candidate{session,game,seed,city,grounds,owner:Some(Box::new(owner)),physics:None,detailed:None,previous_epoch:current.epoch,ready:false,request}));
         Ok(())
     }

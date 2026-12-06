@@ -19,10 +19,9 @@ impl Near<'_> {
     }
 }
 impl Roads {
-    /// Accepted rows only append within a City. A changed digest is refused;
-    /// scene replacement changes the actual graph identity. Thus row count is
-    /// the exact existing topology revision, without a new mutable clock.
-    pub fn revision(&self) -> u64 { self.rows.len() as u64 }
+    /// Existing accepted topology changes only, independent of Source time.
+    /// Changed source digests are still refused; retired leased rows stay paid.
+    pub fn revision(&self) -> u64 { self.revision }
 
     /// Native `Navigation::near` contract: the first absent receipt is named,
     /// never treated as an empty street. Police callers map any error alike.
@@ -39,7 +38,7 @@ impl Roads {
     /// Native `metadata_ready`: every tile of the City's actual bounded map
     /// domain has its accepted drive/walk receipt (directions plan only then).
     pub fn metadata_ready(&self) -> bool {
-        self.map.upgrade().is_some_and(|map| map.tile_ids().all(|tile| self.rows.contains_key(&tile)))
+        self.missing_police_domain().is_ok_and(|tile|tile.is_none())
     }
 
     /// Native `minimap_edges`: learned receipts in Coverage order, borrowed

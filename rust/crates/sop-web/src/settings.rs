@@ -40,6 +40,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
+        crowd_density:false,traffic_density:false,
         roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,antialiasing:false,people_shadows:false,probe:false,
         first_person: true,
         motion_blur: false,
@@ -546,7 +547,7 @@ impl<S: Storage> Settings<S> {
             Action::Edit(Edit::Textures(half))=>{self.textures(half);Applied::default()}
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_) | Edit::Population(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -576,6 +577,7 @@ impl<S: Storage> Settings<S> {
         let g = &self.prefs.graphics;
         let material=g.effective().ok().map_or_else(||Graphics::default().materials,|e|sop_app::settings::Materials{look:e.look,close_relief:e.close_relief,street_detail:e.street_detail,ground_fine:match e.ground_fine{1.=>1,2.=>2,4.=>4,_=>0},ground_flat:match e.ground_flat{8.=>8,_=>0},roofs:e.roofs,clutter:e.clutter,canopy:e.canopy,lights:e.lights});
         Graphics {
+            population:sop_app::settings::Population{crowd_bits:g.effective().ok().map(|e|e.crowd.to_bits()),traffic_bits:g.effective().ok().map(|e|e.traffic.to_bits()),room:2,crowd_fixed:false},
             materials:material,
             street_distance:g.effective().ok().and_then(|e|sop_app::persistence::graphics::view_distance_chip(e.view)),street_distance_ready:false,
             samples:g.effective().ok().map(|e|e.samples),
@@ -658,6 +660,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Shadows => "Shadows",
                 sop_app::settings::Page::Materials => "Materials",
                 sop_app::settings::Page::Roofs => "Roofs",
+                sop_app::settings::Page::Population=>"Population",
             } },
             "graphics": self.graphics(),"ambient_pending":self.ambient_pending,"sharpness_pending":self.sharpness_pending,
             "lang": self.prefs.lang.as_str(),

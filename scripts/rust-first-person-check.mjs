@@ -409,9 +409,9 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   // Glow round bright lights (Custom post): a live switch of the prepared chain.
   await select('Glow');
   if(!view().glow_fixed) {
-    const glow=view().glow;
+    const glow=view().glow,refusals=g().refusals;
     await act('activate');
-    assert.equal(g().refusals,0,`glow refused: ${g().last_error}`);
+    assert.equal(g().refusals,refusals,`glow refused: ${g().last_error}`);
     assert.equal(view().glow,!glow);assert.equal(view().choice,'custom','Glow did not choose Custom');
     assert.equal(state.shared_lighting.post.state.tier_glow,!glow,'Glow did not reach the post owner');
     assert.equal(state.shared_lighting.post.settings.glow,!glow);
@@ -578,6 +578,32 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
       await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
     }
   }
+  // Genuine population scalars: ordinary chips/Other, with the current
+  // Source roster retained while paused. Natural life/retirement runs later.
+  let population=null;
+  if(g().population){
+    const start=structuredClone(g().population),chips=[.25,.5,.75,1,1.5,2],observed=[];
+    await select('Quality');await act('right');assert.equal(state.settings.page,'Materials');
+    await select('PopulationControls');await act('activate');assert.equal(state.settings.page,'Population');
+    const witness=()=>({draws:g().population.random_draws,room:g().population.constructor_room,capacity:g().population.logical_capacity,
+      crowd:state.crowd?.state&&{active:state.crowd.state.active,steps:state.crowd.state.steps,poses:state.crowd.state.poses,wanted:state.crowd.state.source?.wanted,constructed:state.crowd.state.source?.constructed,namespace:state.crowd.state.source?.namespace_capacity},
+      traffic:state.traffic?.state&&{active:state.traffic.state.active,steps:state.traffic.state.steps,wanted:state.traffic.state.wanted},trafficPoses:state.traffic?.poses});
+    for(const [row,key,ready,kind] of [['CrowdDensity','crowd_factor','crowd_ready','crowd'],['TrafficDensity','traffic_factor','traffic_ready','traffic']]){
+      await select(row);const initial=start[key],beforeWitness=structuredClone(witness());
+      if(!g().population[ready]||!chips.includes(initial)){const before=stored();await act('activate');assert.deepEqual(stored(),before,'held population wrote Source keys');observed.push({kind,held:true});continue;}
+      async function choose(to){for(let i=0;i<7&&g().population[key]!==to;i++){const value=g().population[key],at=chips.indexOf(value),target=chips.indexOf(to),n=g().refusals,before=stored();await act(at<0||target<at?'left':'right');if(g().refusals>n){assert.deepEqual(stored(),before,'refused population wrote keys');return false;}}assert.equal(g().population[key],to);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom'))[kind],to);assert.equal(g().source_inputs[kind],to);assert.deepEqual(witness(),beforeWitness,'paused scalar edit changed Source roster/room/RNG');return true;}
+      let refused=false;for(const value of [.25,1,2]){if(!await choose(value)){refused=true;break;}}
+      if(!refused){
+        await act('right'); // Double -> genuine Other input, without a write.
+        const before=stored();await act({digit:0});assert.deepEqual(stored(),before,'typing Other committed before Enter');await act('activate');assert.equal(g().population[key],0);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom'))[kind],0);assert.deepEqual(witness(),beforeWitness);
+        await act('activate');await act({digit:1});await act({digit:0});await act('activate');assert.equal(g().population[key],10);assert.equal(g().population.constructor_room,start.constructor_room,'Other resized immutable process room');assert.deepEqual(witness(),beforeWitness);
+        await shot('settings-population-'+kind+'-other');await choose(initial);
+      }
+      observed.push({kind,factor:g().population[key],refused});
+    }
+    population={room:g().population.constructor_room,capacity:g().population.logical_capacity,simple_gpu_credit:g().population.simple_gpu_credit,observed};
+    await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
+  }
   // Motion blur when driving: Source 'motionBlur', same post owner.
   const blurStored=readSettings(profile,'motionBlur');
   await select('MotionBlur');
@@ -596,13 +622,14 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
-  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people,probe,shadowFilter}};
+  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people,probe,shadowFilter,population}};
 }
 // After a game save/load, a fresh process or GPU recovery: the same Source
 // graphics keys, read back into the same owner state and prepared again.
 function retainedGraphics(s,r,profile) {
   for(const k of GRAPHICS_KEYS)assert.equal(readSettings(profile,k),r[k],`${k} changed during save/load`);
   const g=s.settings.graphics;
+  groundSpacingRestoreTarget(s);
   assert.equal(g.stored.choice,r.graphics??'auto','stored graphics choice not reloaded');
   assert.equal(g.stored.reflections,r.reflections??'lights','stored reflections not reloaded');
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
@@ -623,6 +650,23 @@ function retainedGraphics(s,r,profile) {
   }
 }
 
+// Inspect the actual cached request and the same Source-epoch restore target.
+// This neither edits a preference nor treats an unaccepted page as ready.
+export function groundSpacingRestoreTarget(s) {
+  const g=s.settings?.graphics,c=g?.material_controls;
+  assert(g&&c,'actual Native ground controls unavailable');
+  if(g.source_input_error!==null)return null; // previous accepted input remains held
+  const spacing={fine:c.ground_fine,flat:c.ground_flat};
+  assert.deepEqual(spacing,{fine:g.source_inputs.ground_fine,flat:g.source_inputs.ground_flat},'ground restore bypassed cached Effective');
+  const expected=g.stored.choice==='custom'||spacing.fine!==2||spacing.flat!==8?spacing:null;
+  assert.deepEqual(c.ground_restore_target,expected,'canonical tier/Custom ground restore target differs');
+  // A live default2/8 page can precede an unrelated UI edit making the stored
+  // choice Custom. Its explicit descriptor is restored on a new Source epoch;
+  // the existing one-pass default remains exactly the same spacing meanwhile.
+  if(c.ground_replacement&&!c.ground_edit_pending)assert.deepEqual(c.ground_replacement.target??{fine:2,flat:8},expected??{fine:2,flat:8},'actual Source-epoch ground target was not synchronized');
+  return expected;
+}
+
 // Optional checkpoint on the existing genuine Praha saved-Foot/TIN route.
 // Publication stays page-atomic. This observes the required current cohort;
 // it never calls a render/preference injection or changes support/clock.
@@ -635,6 +679,7 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
   s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   const controls=()=>s.settings.graphics.material_controls;
   assert(controls().spacing_replacement_ready,'real ground replacement owner unavailable');
+  const initialRestoreTarget=groundSpacingRestoreTarget(s);
   const hasTin=controls().ground_replacement.pages.some(p=>p.required&&p.tin);
   assert.equal(hasTin,expectTin,expectTin?'actual required TIN source absent':'expected the genuine no-TIN lattice route');
   const start=controls().ground_fine,original=structuredClone(s.settings.graphics.source_inputs);
@@ -650,6 +695,7 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
         assert.equal(c.ground_replacement.target.fine,fine);assert.equal(c.ground_replacement.target.flat,8);
         assert(c.ground_replacement.pages.filter(p=>p.required).every(p=>p.target_ready&&p.current.fine===fine&&p.current.flat===8&&p.render_fine_m===(p.tin?fine:8)));
         for(const p of c.ground_replacement.pages.filter(p=>p.required&&physical.has(p.ticket.tile.join('_'))))assert.deepEqual(p.physical,physical.get(p.ticket.tile.join('_')),'render request changed physical recipe');
+        groundSpacingRestoreTarget(s);
         assert.equal(JSON.parse(custom()).ground,fine);
         const changed=structuredClone(s.settings.graphics.source_inputs);changed.tier=original.tier;changed.ground_fine=original.ground_fine;assert.deepEqual(changed,original,'ground chip changed another quality consumer');
         return;
@@ -685,7 +731,7 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
   for(const view of ['eye','third','overhead'])await shot('ground-spacing-'+changed+'-'+view,view);
   await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await chooseFine(start);
   await shot('ground-spacing-restored-eye','eye');
-  const receipt={fine:start,checked_fine:changed,source_chip_order:[4,2,1],flat:8,tin:hasTin,lattice_fine:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
+  const receipt={fine:start,checked_fine:changed,initial_restore_target:initialRestoreTarget,source_chip_order:[4,2,1],flat:8,tin:hasTin,lattice_fine:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return receipt;
 }

@@ -2,6 +2,28 @@
 
 ## Current critical path and owners
 
+1. Integration owns the next combined source batch: real Praha startup/topology,
+   canonical4/8 tier ground and Source population/UI/funded simple poses are now
+   merged. R151 f323 strict/builds and eight affected cases pass; its immutable
+   Native2bbc1c55/browser ee352735 runtime failures remain failed. Batch affected
+   checks/builds after the two actual readiness/admission fixes; reuse unchanged
+   lifecycle evidence. No per-helper release freeze.
+2. lighting_recovery owns Native first-step readiness from actual
+   1796577245854-8776. Required pages now reach missing0; identify and fix the
+   remaining real capture/readiness hold without dropping required unions or
+   raising caps. Population whole return is integrated, device fit still open.
+3. bus_recovery owns browser Metro/Inspector end to end using shared Native
+   trip rules and actual Praha entrances, plus the actual retained-Graph refusal
+   in browser1796577418124-14364. Keep one SourceJob/Scene, authenticated paid
+   publication and Source save behavior; no fake entrance or clipped donor set.
+4. sedan_recovery owns natural-M013 claims/fallback across ordinary Crowd,
+   Inspector and mounted/ejected offers in Source order using the existing48
+   bank and actual controller loans. Follow with the other13 donors and genuine
+   role fallback/global priority; this bounded first family cannot close avatars
+   or whole presets. Root owns actual all-map frontage generation/inventory.
+
+## Previous critical path, R145
+
 1. Integration owns R145: real conditional level3 atlas, actual two-role Police
    funding and default Source R2, with existing handoff/damage/AA/probe changes.
    R142b all strict gates and eight actual affected cases pass; one App fixture

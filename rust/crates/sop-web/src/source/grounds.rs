@@ -7,21 +7,23 @@ pub(crate) struct Key{pub tile:TileId,pub epoch:u64,pub serial:u64}
 struct Donor{key:Key,input:[u8;32],source:Weak<TileSources>,world:Arc<World>,loan:TemporaryCpu}
 pub(crate) struct State{
     map:Weak<MapIndex>,maximum:usize,wanted:Vec<TileId>,current:Vec<Donor>,epoch:u64,serial:u64,
-    pub wait:Option<&'static str>,pub error:Option<String>,_tables:TemporaryCpu,
+    pub wait:Option<&'static str>,pub error:Option<String>,order:Option<Arc<support::Order>>,_tables:TemporaryCpu,
 }
 impl State{
-    pub fn new(cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,epoch:u64)->Result<Self>{
-        ensure!(epoch!=0&&index.area=="ujezd"&&index.tiles.len()==25,"actual browser traffic ground domain");
+    pub fn new(cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,epoch:u64,order:Option<&Arc<support::Order>>)->Result<Self>{
+        ensure!(epoch!=0&&(index.area=="ujezd"&&index.tiles.len()==25||index.area=="praha"&&order.is_some_and(|o|o.owns(cache,index))),"actual browser traffic ground domain");
         let maximum=index.tiles.len();
-        let tables=cache.reserve_temporary_cpu(std::mem::size_of::<Self>()+maximum*(std::mem::size_of::<TileId>()+std::mem::size_of::<Donor>())).context("traffic ground table prepayment")?;
-        let mut wanted=Vec::new();wanted.try_reserve_exact(maximum)?;
-        let mut current=Vec::new();current.try_reserve_exact(maximum)?;
-        Ok(Self{map:Arc::downgrade(index),maximum,wanted,current,epoch,serial:0,wait:None,error:None,_tables:tables})
+        let capacity=if order.is_some(){0}else{maximum};
+        let tables=cache.reserve_temporary_cpu(std::mem::size_of::<Self>()+capacity*(std::mem::size_of::<TileId>()+std::mem::size_of::<Donor>())).context("traffic ground table prepayment")?;
+        let mut wanted=Vec::new();wanted.try_reserve_exact(capacity)?;
+        let mut current=Vec::new();current.try_reserve_exact(capacity)?;
+        Ok(Self{map:Arc::downgrade(index),maximum,wanted,current,epoch,serial:0,wait:None,error:None,order:order.cloned(),_tables:tables})
     }
     /// Replace the COMPLETE actual actor/current chosen-cursor support union.
     /// It is bounded by the authenticated map, never by a nearest-N policy.
-    pub fn plan(&mut self,index:&Arc<MapIndex>,coverage:&Coverage,regions:impl IntoIterator<Item=Result<[[f64;2];2]>>)->Result<()>{
+    pub fn plan(&mut self,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,coverage:&Coverage,regions:impl IntoIterator<Item=Result<[[f64;2];2]>>)->Result<()>{
         ensure!(self.map.ptr_eq(&Arc::downgrade(index)),"traffic ground same map");
+        if self.order.is_some(){return self.plan_local(cache,index,regions);}
         self.wanted.clear();
         for b in regions{
             let b=b?;
@@ -35,6 +37,29 @@ impl State{
             }
         }
         self.current.retain(|d|self.wanted.contains(&d.key.tile));
+        Ok(())
+    }
+    fn plan_local(&mut self,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,regions:impl IntoIterator<Item=Result<[[f64;2];2]>>)->Result<()>{
+        let order=self.order.as_ref().context("actual ordered traffic support")?;
+        ensure!(order.owns(cache,index),"traffic support same Cache/index order");
+        let mut keys=support::Keys::new(cache)?;
+        for bounds in regions{for tile in order.intersections(index,bounds?)?{keys.push(cache,tile,self.maximum)?;}}
+        if self.wanted==keys.values{return Ok(());}
+        let capacity=keys.values.capacity();
+        ensure!(self.current.iter().filter(|d|keys.values.contains(&d.key.tile)).count()<=capacity,"traffic support complete retained donor room");
+        let bytes=std::mem::size_of::<Self>().checked_add(capacity.checked_mul(std::mem::size_of::<TileId>()+std::mem::size_of::<Donor>()).context("traffic support table storage")?).context("traffic support table quote")?;
+        let extra=bytes.checked_sub(keys.loan.bytes()).context("traffic support staged key ownership")?;
+        let mut tables=cache.reserve_temporary_cpu(extra).context("traffic support old/new donor tables prepayment")?;
+        let mut current=Vec::new();current.try_reserve_exact(capacity)?;
+        ensure!(current.capacity()==capacity,"traffic support exact donor capacity");
+        let paid=keys.loan.bytes();keys.loan.move_bytes_to(&mut tables,paid)?;
+        // All fallible preparation ended. Move the real surviving donors; drop
+        // old vector storage before its old permit, without a duplicate World.
+        let wanted=std::mem::take(&mut keys.values);
+        for donor in self.current.drain(..){if wanted.contains(&donor.key.tile){current.push(donor);}}
+        let old=std::mem::replace(&mut self.wanted,wanted);drop(old);
+        let old=std::mem::replace(&mut self.current,current);drop(old);
+        let old=std::mem::replace(&mut self._tables,tables);drop(old);
         Ok(())
     }
     pub fn wanted(&self,tile:TileId)->bool{self.wanted.contains(&tile)}

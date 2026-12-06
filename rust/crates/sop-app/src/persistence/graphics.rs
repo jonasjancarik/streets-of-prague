@@ -21,6 +21,17 @@ source_key!(Choice { Auto => "auto", Ultra => "ultra", High => "high", Medium =>
 source_key!(Tier { Lowest => "lowest", Low => "low", Medium => "medium", High => "high", Ultra => "ultra" });
 source_key!(Reflections { None => "none", Lights => "lights", Mirror => "mirror" });
 
+/// Source population rows and Other (0..10, rounded to tenths).
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub enum PopulationKind { Crowd, Traffic }
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub struct PopulationEdit { pub kind:PopulationKind, pub hundredths:u16 }
+pub const POPULATION_CHIPS:[u16;6]=[25,50,75,100,150,200];
+impl PopulationEdit {
+    pub fn valid(self)->bool{self.hundredths<=1000&&(self.hundredths.is_multiple_of(10)||POPULATION_CHIPS.contains(&self.hundredths))}
+    pub fn factor(self)->f64{f64::from(self.hundredths)/100.}
+}
+
 /// Source settings.ts ground chips, in authored order. Flat spacing is not a
 /// separate preference: every STREET_TIERS entry keeps it at8m.
 pub const GROUND_FINE_CHIPS:[u8;3]=[4,2,1];
@@ -441,6 +452,25 @@ impl GraphicsPrefs {
         self.water.unwrap_or(self.tier() != Tier::Lowest)
     }
     /// Custom as the game holds it (for status), if there is one.
+    /// Source sizes Crowd from saved Custom even under a different preset.
+    pub fn saved_crowd_at_start(&self)->Result<Option<f64>,&'static str>{
+        let Some(text)=self.custom.as_deref()else{return Ok(None);};
+        let o=object(text).ok_or("Source saved Custom object")?;let n=number(o.get("crowd"));
+        if !n.is_finite()||n<0.{return Err("Source saved Custom crowd room");}Ok(Some(n))
+    }
+    pub fn with_population(&self,edit:PopulationEdit)->Result<Self,&'static str>{
+        if !edit.valid(){return Err("Source population factor");}
+        let mut next=self.clone();next.custom_memory(CustomEdit::default());
+        let mut o=object(next.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
+        let key=match edit.kind{PopulationKind::Crowd=>"crowd",PopulationKind::Traffic=>"traffic"};
+        o.set(key,raw(&edit.factor().to_string())).expect("Source population key");next.custom=Some(o.encode());next.refresh();Ok(next)
+    }
+    pub fn edit_population(&mut self,edit:PopulationEdit,store:&mut impl Storage)->PersistenceOutcome{
+        let Ok(next)=self.with_population(edit)else{return PersistenceOutcome::Failed;};let switched=self.choice!=Choice::Custom;*self=next;
+        let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
+        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    }
     pub fn custom(&self) -> Option<&str> {
         self.custom.as_deref()
     }

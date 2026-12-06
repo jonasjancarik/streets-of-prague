@@ -468,6 +468,30 @@ fn controller_preparation_input_caps_errors_and_tracking_are_explicit_and_budget
     assert!(traffic.agents[0].vehicle.support.height.is_none());
     traffic.track_support(&Flat(true)).unwrap();
     assert_eq!(traffic.agents[0].vehicle.support.height, Some(7.));
+    // R151 reached the first Source controller with empty passing maps but
+    // only10,499B spare. Empty maps have no backing allocation to reserve.
+    let controller=&mut traffic.agents[0].controller;
+    assert!(controller.sides.is_empty());assert!(controller._allocation.is_none());
+    let empty_bytes=budget.usage().bytes;
+    for key in 0..3{controller.remember_side(&budget,PassKey::Piece(key),key%2==0,256).unwrap();}
+    let first_bytes=budget.usage().bytes;
+    assert!(first_bytes-empty_bytes<10_499);
+    let capacity=controller.sides.capacity();let sides=std::array::from_fn::<_,3,_>(|n|controller.sides.get(&PassKey::Piece(n as u64)).copied());
+    let hold=budget.reserve_memory(budget.limits().bytes-first_bytes).unwrap();
+    let held_bytes=budget.usage().bytes;
+    assert!(controller.remember_side(&budget,PassKey::Piece(3),false,256).is_err());
+    assert_eq!(std::array::from_fn::<_,3,_>(|n|controller.sides.get(&PassKey::Piece(n as u64)).copied()),sides);assert_eq!(controller.sides.len(),3);assert_eq!(controller.sides.capacity(),capacity);
+    assert_eq!(budget.usage().bytes,held_bytes,"failed growth refunds the delta and changes no choice");
+    drop(hold);
+    for key in 3..256{controller.remember_side(&budget,PassKey::Piece(key),key%2==0,256).unwrap();}
+    let all_bytes=budget.usage().bytes;
+    assert_eq!(controller.sides.len(),256);
+    assert!(all_bytes-empty_bytes<256*96+256,"actual complete map replaces unused maximum-room allowance");
+    assert!(controller.remember_side(&budget,PassKey::Piece(256),true,256).is_err());
+    assert_eq!(controller.sides.len(),256);assert_eq!(budget.usage().bytes,all_bytes);
+    controller.sides.retain(|key,_|matches!(key,PassKey::Piece(n)if *n<3));
+    for key in 256..300{controller.remember_side(&budget,PassKey::Piece(key),false,256).unwrap();}
+    assert_eq!(controller.sides.len(),47,"real retained backing storage remains paid after removals/rehash");
     drop(traffic);
     assert_eq!(budget.usage().bytes, graph_bytes);
 }

@@ -1,5 +1,41 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R151 on 6 December
+
+The combined f323d35b candidate passes Native feature/default/foundation and
+Wasm strict checks, affected test-target types, linked library/Native/route
+builds, both production builds and the actual frontage tool. Eight executed
+affected cases pass, covering the required-GPU reservation transfer, all coherent
+shader families, car environment, large-model hysteresis, Metro markers and
+ordered close-context work/refusal. The prior shader diagnostic-order failure
+is retained; its correction passes the actual validator before production.
+Correctness binaries are Native2bbc1c55 and browser ee352735; neither is a
+performance or release qualification.
+
+Actual Native1796577245854-8776 clears the previous missing required54_60 page:
+required_missing0, coarse17/collision18/fine16. It still times out during the
+first capture before the first gameplay step. Presentation is ready; the held
+readiness predicate remains an integration blocker owned by lighting_recovery.
+Actual browser1796577418124-14364 now refuses retained Graph admission before
+the full route; bus_recovery owns the exact invoice. Both failed receipts remain
+failed. No first-frame, driving, recovery or whole-B1 acceptance is inferred.
+
+The next compatible source batch integrates real Praha linked startup and bounded
+topology, cached Low/Lowest4/8 ground replacement, Source population controls and
+immutable process room, plus actual simple-person retained/Queue/cold-upload
+credits. Their compiler/device gates remain pending. Population edits preserve
+the paused Scene and roster; browser density, full avatar families, whole presets
+and Auto remain unfinished. sedan_recovery owns a complete natural-M013
+claim/fallback slice, followed by the other real donors and role fallbacks.
+
+The actual full25-tile Ujezd close inventory now succeeds with5332 supported
+clusters; its original1_4 work-admission failure remains preserved. Generated
+294 whole-string artworks,132→426, preserving existing artwork bytes, manifest
+entries and the profile. The after-generation inventory has zero missing house
+or street artwork;1117 authentic Source modeled-wall absences remain fallback
+records. Full Praha artwork/visible acceptance remain separate gates. Home's two-tile606-cluster acceptance
+is reused. All remaining stage, browser and platform scope stays open.
+
 ## Current integration, R145 on 6 December
 
 The larger Source candidate now also includes authentic tree-wood detail and

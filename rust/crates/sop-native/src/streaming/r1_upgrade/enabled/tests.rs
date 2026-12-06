@@ -89,7 +89,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     };
     assert!(!key.current(8, &cache));
     let cancel=Arc::new(AtomicBool::new(false));
-    let pending=Pending{key:key.clone(),cancel:cancel.clone(),candidate:None,gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
+    let pending=Pending{key:key.clone(),cancel:cancel.clone(),candidate:None,gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,retirement_cpu:None,budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
     assert!(pending.current(7,&cache,None,true,true));
     assert!(!pending.current(7,&cache,Some(sop_world::ground_quality::Spacing{fine:4.,flat:8.}),true,true),"a different render request cannot publish an old same-ticket acknowledgement");
     assert!(!pending.current(7,&cache,None,false,true),"a different roof-clutter target cannot publish an old same-ticket acknowledgement");
@@ -143,19 +143,32 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     // exclusion, without pretending that its joined CPU task is still running.
     let mut retained=State::default();
     retained.pending=Some(Pending{key:key.clone(),cancel:Arc::new(AtomicBool::new(false)),candidate:None,
-        gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,
+        gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,retirement_cpu:None,
         budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum});
     assert!(retained.active()&&retained.worker_running());
     retained.pending.as_mut().unwrap().candidate=Some(Candidate{tile:candidate,cooked,
         _permit:finished.permit.unwrap(),gpu_bytes:0,_map_scope:finished.map_scope});
     assert!(retained.active()&&!retained.worker_running());
     retained.wait=Some("primary_gpu_admission");
+    assert!(!retained.preempt_for_required_cpu(false),"a renderer hold is not actual required CPU/cook work");
+    assert_eq!(retained.preempt_for_required_cpu(true),!capture,"only an already-joined optional candidate can release the Source lane");
+    retained.wait=Some("required_render_union");
+    assert_eq!(retained.preempt_for_required_cpu(true),!capture,"a private joined candidate yields before a GPU attempt, not only after primary admission fails");
+    retained.wait=Some("primary_gpu_admission");
+    {
+        let pending=retained.pending.as_mut().unwrap();let candidate=pending.candidate.take();
+        assert!(!retained.preempt_for_required_cpu(true),"an escaped worker retains its real loan until completion");
+        retained.pending.as_mut().unwrap().candidate=candidate;
+    }
+    for flag in 0..3{let pending=retained.pending.as_mut().unwrap();match flag{0=>pending.scene_expected=true,1=>pending.charged=true,_=>pending.key.scene=true};assert!(!retained.preempt_for_required_cpu(true),"Scene/charged ownership cannot be preempted");let pending=retained.pending.as_mut().unwrap();pending.scene_expected=false;pending.charged=false;pending.key.scene=capture;}
+
     assert!(!retained.preempt_for_parking(None,0));
     assert!(!retained.preempt_for_parking(Some((256*1024*1024,false)),256*1024*1024));
     assert_eq!(retained.preempt_for_parking(Some((256*1024*1024,false)),168_539_454),!capture,"only real non-Scene non-capture joined candidates may yield wire credit");
     assert_eq!(retained.preempt_for_parking(Some((1,true)),usize::MAX),!capture,"the real Source lane exclusion also requires yielding to a mandatory World donor");
     {let pending=retained.pending.as_mut().unwrap();pending.uploaded=1;}
     assert!(!retained.preempt_for_parking(Some((1,true)),0),"partial uploads keep their actual Queue ownership");
+    assert!(!retained.preempt_for_required_cpu(true),"partial uploads keep their actual Queue ownership for physics too");
     retained.pending.as_mut().unwrap().uploaded=0;
     if retained.preempt_for_parking(Some((256*1024*1024,false)),168_539_454){retained.cancel_worker();assert!(retained.pending.as_ref().unwrap().cancel.load(Ordering::Acquire));}
     let before=cache.counts().cpu_bytes;
@@ -174,6 +187,10 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     );
     drop(retained);
     assert_eq!(cache.counts().cpu_bytes, old_bytes);
+    // The exact accepted CPU payload/ticket survives; actual required cook
+    // priority can reacquire its ordinary unchanged worker reservation.
+    assert_eq!(cache.resident(id).unwrap().ticket,ticket);assert!(old_world.upgrade().is_some());
+    pool.set_phase(true,false,false);pool.restore(&cache,false);assert_eq!(pool.idle_bytes(),sop_world::tile_job::physics_budget::WORKER_BYTES);
     }
 }
 

@@ -25,6 +25,7 @@ pub(crate) struct State {
     current: Vec<Donor>,
     pub wait: Option<&'static str>,
     pub error: Option<String>,
+    order:Option<Arc<support::Order>>,
     tables: TemporaryCpu,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,16 +67,17 @@ pub(crate) fn world<'a>(
         .map(|(key, w)| (WorldOwner::Traffic(key), w))
 }
 impl State {
-    pub fn new(cache: &Cache<PreparedTile>, index: &Arc<MapIndex>) -> Result<Self> {
+    pub fn new(cache: &Cache<PreparedTile>, index: &Arc<MapIndex>,order:Option<&Arc<support::Order>>) -> Result<Self> {
         ensure!(
-            index.area == "ujezd" && index.tiles.len() == 25,
+            index.area == "ujezd" && index.tiles.len() == 25||index.area=="praha"&&order.is_some_and(|o|o.owns(cache,index)),
             "weather projection actual current browser map domain"
         );
         let maximum = index.tiles.len();
+        let capacity=if order.is_some(){0}else{maximum};
         let tables = cache
             .reserve_temporary_cpu(
                 size_of::<Self>()
-                    + maximum * (size_of::<TileId>() + size_of::<Donor>())
+                    + capacity * (size_of::<TileId>() + size_of::<Donor>())
                     + 2048
                     + size_of::<String>()
                     + size_of::<MapIndex>()
@@ -83,11 +85,11 @@ impl State {
             )
             .context("weather projection table prepayment")?;
         let mut wanted = Vec::new();
-        wanted.try_reserve_exact(maximum)?;
+        wanted.try_reserve_exact(capacity)?;
         let mut current = Vec::new();
-        current.try_reserve_exact(maximum)?;
+        current.try_reserve_exact(capacity)?;
         ensure!(
-            wanted.capacity() == maximum && current.capacity() == maximum,
+            wanted.capacity() == capacity && current.capacity() == capacity,
             "weather projection exact domain capacities"
         );
         Ok(Self {
@@ -100,11 +102,13 @@ impl State {
             current,
             wait: None,
             error: None,
+            order:order.cloned(),
             tables,
         })
     }
     pub fn plan(
         &mut self,
+        cache:&Cache<PreparedTile>,
         index: &Arc<MapIndex>,
         coverage: &Coverage,
         scene_epoch: Option<u64>,
@@ -114,6 +118,7 @@ impl State {
             self.map.ptr_eq(&Arc::downgrade(index)),
             "weather projection same map"
         );
+        if self.order.is_some(){return self.plan_local(cache,index,scene_epoch,bounds);}
         if self.scene_epoch != scene_epoch {
             self.epoch = self
                 .epoch
@@ -148,6 +153,30 @@ impl State {
             }
         }
         self.current.retain(|d| self.wanted.contains(&d.key.tile));
+        Ok(())
+    }
+    fn plan_local(&mut self,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,scene_epoch:Option<u64>,bounds:Option<[[f64;2];2]>)->Result<()>{
+        let order=self.order.as_ref().context("actual ordered weather support")?;
+        ensure!(order.owns(cache,index),"weather support same Cache/index order");
+        let mut keys=support::Keys::new(cache)?;
+        if let Some(bounds)=bounds{for tile in order.intersections(index,bounds)?{keys.push(cache,tile,self.maximum)?;}}
+        let changed=self.scene_epoch!=scene_epoch;
+        if !changed&&self.wanted==keys.values{return Ok(());}
+        let epoch=if changed{self.epoch.checked_add(1).context("weather support epoch")?}else{self.epoch};
+        let capacity=keys.values.capacity();
+        ensure!(changed||self.current.iter().filter(|d|keys.values.contains(&d.key.tile)).count()<=capacity,"weather complete retained donor room");
+        let bytes=size_of::<Self>().checked_add(capacity.checked_mul(size_of::<TileId>()+size_of::<Donor>()).context("weather table storage")?).and_then(|n|n.checked_add(2048+size_of::<String>()+size_of::<MapIndex>()+16)).context("weather support table quote")?;
+        let extra=bytes.checked_sub(keys.loan.bytes()).context("weather staged key ownership")?;
+        let mut tables=cache.reserve_temporary_cpu(extra).context("weather old/new donor tables prepayment")?;
+        let mut current=Vec::new();current.try_reserve_exact(capacity)?;
+        ensure!(current.capacity()==capacity,"weather exact donor capacity");
+        let paid=keys.loan.bytes();keys.loan.move_bytes_to(&mut tables,paid)?;
+        let wanted=std::mem::take(&mut keys.values);
+        for donor in self.current.drain(..){if !changed&&wanted.contains(&donor.key.tile){current.push(donor);}}
+        let old=std::mem::replace(&mut self.wanted,wanted);drop(old);
+        let old=std::mem::replace(&mut self.current,current);drop(old);
+        let old=std::mem::replace(&mut self.tables,tables);drop(old);
+        self.epoch=epoch;self.scene_epoch=scene_epoch;if changed{self.error=None;}
         Ok(())
     }
     pub fn current(&self, key: Key) -> bool {

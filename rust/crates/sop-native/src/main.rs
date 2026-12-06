@@ -36,6 +36,8 @@ mod native_first_person_settings;
 mod native_reduced_motion;
 mod native_settings_post;
 mod native_graphics_settings;
+mod native_population_quality;
+mod native_simple_people_gpu;
 mod native_view_distance;
 mod native_bin_assets;
 mod native_benches;
@@ -418,8 +420,8 @@ struct Options {
     #[arg(long, requires = "traffic")]
     crowd: bool,
     /// Source crowd quality factor beyond the protected150-person floor.
-    #[arg(long, default_value_t=1.,requires="crowd")]
-    crowd_factor:f64,
+    #[arg(long,requires="crowd")]
+    crowd_factor:Option<f64>,
     /// Previously selected Source Custom factor used to size its constructor room.
     #[arg(long,requires="crowd")]
     crowd_room:Option<f64>,
@@ -799,6 +801,7 @@ struct Gpu {
     target_failed_credit:Option<native_render_targets::Credit>,
     aa_failed_credit:Option<native_antialiasing::Credit>,
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
+    simple_people_credit:Option<native_simple_people_gpu::Credit>,
     ironwork_credit:Option<native_street_ironwork::GpuCredit>,
     castle_credit:Option<native_castle_horizon::Credit>,
     police_credit:Option<native_police_gpu::Credit>,
@@ -958,6 +961,7 @@ struct App {
     settings_motion_blur: Option<bool>,
     /// Settings > Graphics: refusals and counts (owners keep the effect).
     graphics_settings: native_graphics_settings::State,
+    population_quality:native_population_quality::State,
     view_distance: native_view_distance::State,
     probe_request:native_car_probe::State,
     image_quality:sop_render::texture_resolution::ImageQuality,
@@ -3018,6 +3022,9 @@ impl App {
             "another panel is open over the settings"
         );
         let key = match action {
+            SettingsAction::Digit(digit)=>{anyhow::ensure!(digit<=9&&self.settings_panel.population_entry_active(),"numeric Other field is not focused");let byte=[b'0'+digit];self.settings_panel.population_text(std::str::from_utf8(&byte).unwrap());return Ok(());},
+            SettingsAction::Decimal=>{anyhow::ensure!(self.settings_panel.population_entry_active(),"numeric Other field is not focused");self.settings_panel.population_text(".");return Ok(());},
+            SettingsAction::Erase=>{anyhow::ensure!(self.settings_panel.population_entry_active(),"numeric Other field is not focused");self.settings_panel.population_backspace();return Ok(());},
             // Graphics page -> Settings; Settings -> the pause menu.
             SettingsAction::Back => {
                 if matches!(self.settings_panel.page(),sop_app::settings::Page::Materials|sop_app::settings::Page::Roofs){self.graphics_settings.cancel_ground();}
@@ -3036,7 +3043,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Population(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -3085,6 +3092,8 @@ impl App {
             crash_slow_mo: prefs.crash_slow_mo(),
             graphics: self.graphics_view(),
             supports: Supports {
+                crowd_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Crowd),
+                traffic_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Traffic),
                 roof_quality:self.roof_edit_available(),
                 canopy:self.canopy_edit_available(),
                 light_fx:self.light_fx_edit_available(),
@@ -4255,7 +4264,7 @@ impl App {
             dt,
             clock: self.progress.clock.t,
             density: native_traffic::Density {
-                graphics: if self.options.traffic {1.}else{0.},
+                graphics: if self.options.traffic {self.population_quality.traffic}else{0.},
                 country: 1.,
                 quiet: false,
             },
@@ -4757,7 +4766,7 @@ impl App {
             let mut random=||self.random.draw();
             let mut query=||stream.navigation.traffic_edges(&stream.coverage,at,&mut self.city_nearby);
             let mut post_frame=native_traffic::Frame {game:bodies.game(),dt,clock:self.progress.clock.t,
-                density:native_traffic::Density{graphics:if self.options.traffic{1.}else{0.},country:1.,quiet:false},
+                density:native_traffic::Density{graphics:if self.options.traffic{self.population_quality.traffic}else{0.},country:1.,quiet:false},
                 edges:native_traffic::Candidates::Query(&mut query),offscreen:&mut offscreen,
                 profile:native_traffic::Profile::NativeKnownActors};
             let admission=native_traffic::VehicleAdmission{wardrobe,spare_ejections:self.city_crowd.as_mut().map_or(0,|c|c.shared_rider_admission(self.options.stop_waiting||self.options.trams,self.options.buses||self.options.trams,traffic.mounted_riders()+motion.mounted_riders()))};
@@ -5364,6 +5373,13 @@ impl App {
         let external_bike=self.options.rapier_r2;
         let people_source = self.people_visuals.as_ref().map(|v| v.assets.clone());
         let source_people = self.streaming.as_ref().filter(|_|self.options.crowd).map(|s|(self.source_crowd_settings().capacity()+64+2,s.navigation.drive.budget().clone()));
+        let simple_funding=(||->Result<_>{
+            if !streamed||!self.options.source_lighting||(cycle_source.is_none()&&people_source.is_none()){return Ok(None);}
+            let capacity=source_people.as_ref().map_or(sop_render::simple_people::MAX_INSTANCES,|v|v.0);
+            let parts=cycle_source.as_ref().map(|s|&s.figures).or_else(||people_source.as_ref().map(|s|&s.figures)).context("Source simple authenticated figure PARTS")?;
+            Ok(Some(native_simple_people_gpu::Credit::reserve(&self.streaming.as_ref().expect("Source Cache").cache,parts.parts().len(),capacity)?))
+        })();
+        let simple_people_credit=match simple_funding{Ok(credit)=>credit,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source simple admission: {error:#}")));return;}};
         let near_traffic_source = self.near_traffic_source.clone();
         // Host census vectors survive device loss; replacement model banks start
         // at1024. Fund and rebuild that SAME complete room before Event::Ready.
@@ -5511,6 +5527,7 @@ impl App {
                 let mut ironwork_credit=ironwork_credit;
                 let mut castle_credit=castle_credit;
                 let mut city_people_credit = city_people_credit;
+                let mut simple_people_credit=simple_people_credit;
                 let mut indicator_credit = indicator_credit;
                 let mesh = if let Some(mvp) = &mvp {
                     &mvp.world.mesh
@@ -5842,7 +5859,12 @@ impl App {
                     if prepare_asphalt{let castle_assets=assets::Assets::new(&material_assets)?;native_castle_horizon::prepare(&mut renderer,&mut castle_source,&castle_assets,castle_cold,castle_binding.context("castle accepted map binding")?).await.context("actual Source CastleHorizon")?;castle_credit.as_mut().context("castle candidate kit credit")?.prepared(&renderer)?;}
                     // Spray authenticates the actual installed Source scene.
                     // This same preparation order is reused for GPU recovery.
-                    if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?;renderer.prepare_chimney_smoke(4).await.context("required Source chimney vapour bank")?;renderer.prepare_light_fx(4).await.context("required Source LIGHT_FX bank")?; }
+                    if prepare_asphalt {
+                        let samples=renderer.source_scene().context("required Source effects scene")?.sample_count();
+                        renderer.prepare_spray(samples).await.context("required Source tyre spray bank")?;
+                        renderer.prepare_chimney_smoke(samples).await.context("required Source chimney vapour bank")?;
+                        renderer.prepare_light_fx(samples).await.context("required Source LIGHT_FX bank")?;
+                    }
                     // Source Streaks are made at startup whatever the setting
                     // (streaks.ts); a failure keeps the ground's own lamp mirror.
                     if prepare_asphalt && let Some(samples)=renderer.source_scene().map(|s|s.sample_count())
@@ -5913,6 +5935,7 @@ impl App {
                     let ready = if let Some((capacity,budget))=&source_people {renderer.prepare_source_people(model,&source.figures,*capacity,budget).await?}else{renderer.prepare_simple_people(model,&source.figures).await?};
                     renderer.install_simple_people(ready, model)?;
                 }
+                if let Some(credit)=simple_people_credit.as_mut(){renderer.wait_source_preparation().await?;credit.prepared(&renderer)?;}
                 let mut near_traffic_error=None;
                 let mut formed_sedan_error=None;
                 let mut formed_coupe_error=None;
@@ -6054,7 +6077,7 @@ impl App {
                     signal_head_error,
                     metro_error,
                     traffic_driver_error,
-                    city_people_credit,
+                    city_people_credit,simple_people_credit,
                     police_credit:None,police_air_credit:None,police_air_failed_credit:None,
                     indicator_credit,
                     parking_picture_cpu,parking_picture_gpu,
@@ -6259,6 +6282,7 @@ impl App {
     fn capture_frame(&mut self,path:&Path,clean:bool)->Result<()>{self.capture_frame_sink(path,clean,None)}
     fn capture_frame_sink(&mut self, path: &Path, clean: bool, feedback:Option<&mut Vec<u8>>) -> Result<()> {
         anyhow::ensure!(self.presentation_frame_ready,"native presentation is preparing; retained packets do not yet share the current camera");
+        if let Some(gpu)=&self.gpu&& !gpu.renderer.source_simple_queue_ready(){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;}
         let render_detail=self.render_detail();
         let life_size=self.render_life_size();
         self.update_bins()?;
@@ -10285,6 +10309,23 @@ impl ApplicationHandler<Event> for App {
             _ => {}
         }
         match event {
+            WindowEvent::KeyboardInput {event,..} if self.settings_panel.population_entry_active()=>{
+                self.clear_play_input();self.pointer.invalidate();
+                if event.state==ElementState::Pressed{
+                    let action=match event.physical_key{
+                        PhysicalKey::Code(KeyCode::Enter|KeyCode::NumpadEnter)=>Some(SettingsAction::Activate),
+                        PhysicalKey::Code(KeyCode::Escape)=>Some(SettingsAction::Back),
+                        PhysicalKey::Code(KeyCode::ArrowLeft)=>Some(SettingsAction::Left),
+                        PhysicalKey::Code(KeyCode::ArrowRight)=>Some(SettingsAction::Right),
+                        PhysicalKey::Code(KeyCode::ArrowUp)=>Some(SettingsAction::Up),
+                        PhysicalKey::Code(KeyCode::ArrowDown)=>Some(SettingsAction::Down),
+                        PhysicalKey::Code(KeyCode::Backspace)=>{self.settings_panel.population_backspace();None},
+                        _=>{if let Some(text)=event.text.as_deref(){self.settings_panel.population_text(text);}None}
+                    };
+                    if let Some(action)=action&&let Err(error)=self.settings_panel_action(action){tracing::debug!(%error,"population input held");}
+                }
+                self.window.as_ref().unwrap().request_redraw();
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let dpr = self.window.as_ref().map_or(1., |w|w.scale_factor());
                 match native_overhead_zoom::wheel_delta(delta,dpr).and_then(|y|self.overhead_wheel(y)) {
@@ -10755,6 +10796,11 @@ impl ApplicationHandler<Event> for App {
                 if self.gpu.is_none() || self.camera.is_none() || !self.presentation_frame_ready {
                     return;
                 }
+                // Poll BEFORE this pending gate. A skipped draw submits no old
+                // buffer with the latest CPU count; simulation stays unchanged.
+                match self.gpu.as_ref().unwrap().renderer.poll_source_simple_people(){
+                    Ok(true)=>{},Ok(false)=>{window.request_redraw();return;},Err(error)=>{self.fail(event_loop,format!("Source simple Queue: {error:#}"));return;}
+                }
                 let dimensions = self
                     .gpu
                     .as_ref()
@@ -11068,6 +11114,14 @@ impl ApplicationHandler<Event> for App {
                 _ => {}
             }
         }
+        // Keep the existing event-loop wake alive through an actual Queue ACK,
+        // including paused/minimized windows with no further input events.
+        if let Some(gpu)=&self.gpu&& !gpu.renderer.source_simple_queue_ready(){
+            match gpu.renderer.poll_source_simple_people(){
+                Ok(false)=>{event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));if let Some(window)=&self.window{window.request_redraw();}return;},
+                Ok(true)=>{},Err(error)=>{self.fail(event_loop,format!("Source simple Queue poll: {error:#}"));return;}
+            }
+        }
         let rendering = !self.suspended
             && !self.occluded
             && self.gpu.is_some()
@@ -11125,7 +11179,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let mut options = Options::parse();
     options.resolve_road_physics(cfg!(feature="rapier-physics"))?;
     anyhow::ensure!(!options.player_helicopters || options.rapier_r2 && options.stream, "--player-helicopters requires the streamed Rapier R2 foundation");
-    sop_core::crowd::population::Settings::new(options.crowd_factor,options.crowd_room.or(Some(options.crowd_factor)))?;
+    sop_core::crowd::population::Settings::new(options.crowd_factor.unwrap_or(1.),options.crowd_room)?;
     native_physics_main::validate_request(options.rapier_r1)?;
     if options.source_atmosphere {
         options.source_lighting = true;
@@ -11478,6 +11532,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         },
     );
     let image_quality=sop_render::texture_resolution::ImageQuality::from_half(audio_preferences.graphics().textures_at_start());
+    let population_quality=native_population_quality::State::new(audio_preferences.graphics(),options.crowd_factor,options.crowd_room)?;
     let audio_clock = sop_app::sound::SourceContextClock::new(audio_preferences.audio().on);
     tracing::info!(
         at_millis = civil_now.at_millis,
@@ -11577,7 +11632,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         character_ready: None,
         settings_receipt: None,
         settings_motion_blur: None,
-        graphics_settings: Default::default(),view_distance:Default::default(),probe_request:Default::default(),image_quality,
+        graphics_settings: Default::default(),population_quality,view_distance:Default::default(),probe_request:Default::default(),image_quality,
         reduced_motion: native_reduced_motion::read(),
         eye_motion: None,
         pause_menu: native_pause_menu::Menu::default(),

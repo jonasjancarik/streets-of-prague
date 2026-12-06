@@ -309,6 +309,16 @@ impl<T> ReservedReplacementCommit<'_, T> {
             },
         )
     }
+    /// Infallible checked publication that retains OLD GPU credit for Queue
+    /// retirement. Establish the temporary charge before resident bytes shrink.
+    pub fn publish_retiring_gpu(self,payload:T)->TemporaryGpu{
+        let bytes=self.commit.cache.entries[&self.commit.key.old.tile].gpu_bytes-self.commit.gpu_bytes;
+        let used=self.commit.cache.temporary_gpu.clone();
+        used.try_update(Ordering::AcqRel,Ordering::Acquire,|n|n.checked_add(bytes))
+            .expect("checked resident plus temporary GPU total fits budget");
+        self.publish(payload);
+        TemporaryGpu{used,bytes}
+    }
     pub fn publish(self, payload: T) {
         let bytes = self.commit.cpu_bytes;
         // Establish the resident charge before removing its permit coverage.

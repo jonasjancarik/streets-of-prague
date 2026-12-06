@@ -48,6 +48,9 @@ pub(super) struct State {
     pub unknown: usize,
     pub wait: Option<&'static str>,
     pub complete: bool,
+    pub base_complete:bool,
+    pub scene_cpu_pending:bool,
+    pub candidate:Option<r1_upgrade::RequiredRender>,
     retiring: Arc<AtomicUsize>,
 }
 impl State {
@@ -60,6 +63,9 @@ impl State {
             unknown: 0,
             wait: None,
             complete: false,
+            base_complete:false,
+            scene_cpu_pending:false,
+            candidate:None,
             retiring: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -70,6 +76,9 @@ impl State {
         self.unknown = 0;
         self.wait = None;
         self.complete = false;
+        self.base_complete=false;
+        self.scene_cpu_pending=false;
+        self.candidate=None;
         self.tiles = Default::default();
     }
     pub fn protected(&self, ticket: Ticket) -> bool {
@@ -84,7 +93,8 @@ pub(super) const CPU_BYTES: usize = size_of::<State>()
     + 2 * size_of::<usize>()
     + 3 * size_of::<Tiles>()
     + size_of::<ViewTiles>()
-    + size_of::<Option<TemporaryCpu>>();
+    + size_of::<Option<TemporaryCpu>>()
+    + size_of::<Option<r1_upgrade::RequiredRender>>();
 struct Retired {
     gpu: Option<TemporaryGpu>,
     _cpu: TemporaryCpu,
@@ -119,6 +129,10 @@ impl Streaming {
                 out.add(r.ticket.tile)?;
             }
         }
+        // A Scene replacement may be independent of the forward/gameplay flag.
+        // Its old render page remains protected through the candidate transaction.
+        if let Some(candidate)=self.upgrades.required_render(&self.cache,renderer,self.ground_spacing,self.roof_clutter)
+            &&candidate.render{out.add(candidate.ticket.tile)?;}
         let mut view_tiles = ViewTiles::default();
         for view in [self.view_distance.current, self.view_distance.candidate]
             .into_iter()
@@ -236,7 +250,8 @@ impl Streaming {
         }
         Ok((tiles, credit))
     }
-    pub(super) fn sync_required_gpu(&mut self, renderer: &mut Renderer) -> Result<()> {
+    pub(super) fn sync_required_gpu(&mut self, renderer: &mut Renderer,scene_cpu_pending:bool) -> Result<()> {
+        self.required_gpu.scene_cpu_pending=scene_cpu_pending;
         let tiles = match self.collect_render_union(renderer, None) {
             Ok(v) => v,
             Err(_) => {
@@ -245,6 +260,8 @@ impl Streaming {
                 self.required_gpu.unknown = 1;
                 self.required_gpu.outstanding = 0;
                 self.required_gpu.complete = false;
+                self.required_gpu.base_complete=false;
+                self.required_gpu.candidate=None;
                 if let Some(claim) = &mut self.required_gpu.claim {
                     self.cache.resize_unused_gpu_claim(claim, 0);
                 }
@@ -272,11 +289,23 @@ impl Streaming {
                 .context("outstanding render union byte overflow")?;
             complete &= matches!(r.readiness, Readiness::Coarse | Readiness::Fine);
         }
+        let base_complete=complete&&unknown==0;
+        let candidate=self.upgrades.required_render(&self.cache,renderer,self.ground_spacing,self.roof_clutter);
+        if let Some(candidate)=candidate{
+            if let Some(bytes)=candidate.bytes{
+                if !candidate.charged{
+                    total=total.checked_add(bytes).context("required Scene old+candidate union overflow")?;
+                    needed=needed.checked_add(bytes).context("required Scene outstanding candidate overflow")?;
+                }
+            }else{unknown+=1;}
+        }
+        self.required_gpu.candidate=candidate;
+        self.required_gpu.base_complete=base_complete;
         self.required_gpu.tiles = tiles;
         self.required_gpu.known_total = (unknown == 0).then_some(total);
         self.required_gpu.unknown = unknown;
         self.required_gpu.outstanding = needed;
-        self.required_gpu.complete = complete && unknown == 0;
+        self.required_gpu.complete = base_complete && candidate.is_none()&&!scene_cpu_pending;
         let funded = if let Some(claim) = &mut self.required_gpu.claim {
             self.cache.resize_unused_gpu_claim(claim, needed)
         } else {
@@ -287,6 +316,10 @@ impl Streaming {
             Some("required render CPU packet unknown")
         } else if !funded {
             Some("same-cache complete required render GPU claim")
+        } else if scene_cpu_pending{
+            Some("required Scene source/cook preparation")
+        } else if candidate.is_some(){
+            Some("required Scene replacement upload/publication")
         } else if !self.required_gpu.complete {
             Some("required render packet upload")
         } else {
@@ -332,12 +365,14 @@ impl Streaming {
             pending: self.required_gpu.retiring.clone(),
             bytes,
         };
+        // Include pending upload writes even when no draw follows this retirement.
+        renderer.queue.submit([]);
         renderer.queue.on_submitted_work_done(move || drop(retired));
         self.required_gpu.wait = Some("optional GPU retirement acknowledgement");
         Ok(())
     }
     pub(super) fn required_gpu_status(&self) -> serde_json::Value {
         let s = &self.required_gpu;
-        serde_json::json!({"known_union_bytes":s.known_total,"outstanding_bytes":s.outstanding,"reserved_unused_bytes":s.bytes(),"unknown_packets":s.unknown,"ready":s.complete,"wait":s.wait,"retiring_queue_bytes":s.retiring.load(Ordering::Acquire),"protected":s.tiles.slice(),"metadata_bytes":CPU_BYTES})
+        serde_json::json!({"known_union_bytes":s.known_total,"outstanding_bytes":s.outstanding,"reserved_unused_bytes":s.bytes(),"unknown_packets":s.unknown,"ready":s.complete,"current_packets_ready":s.base_complete,"scene_cpu_pending":s.scene_cpu_pending,"scene_candidate":s.candidate,"wait":s.wait,"retiring_queue_bytes":s.retiring.load(Ordering::Acquire),"protected":s.tiles.slice(),"metadata_bytes":CPU_BYTES})
     }
 }

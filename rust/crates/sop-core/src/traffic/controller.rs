@@ -158,6 +158,46 @@ pub(super) struct AgentController {
     motion_intent: Option<MotionIntent>,
     _allocation: Option<OwnedAllocation>,
 }
+// HashMap's pinned bucket allocation: typed entry slots + one control byte per
+// bucket;256B pays control-group tail/alignment. This is heap storage only;
+// AgentController's inline header is already part of the actual Agent quote.
+const PASS_TABLE_HEADER:usize=256;
+fn pass_buckets(elements:usize)->Result<usize,NetworkError>{
+    if elements==0{return Ok(0);}
+    elements.checked_mul(8).map(|n|n.div_ceil(7)).and_then(usize::checked_next_power_of_two).map(|n|n.max(4)).ok_or(NetworkError::Limit("traffic pass bucket count"))
+}
+fn pass_table_bytes(buckets:usize)->Result<usize,NetworkError>{
+    buckets.checked_mul(std::mem::size_of::<(PassKey,bool)>()+1).and_then(|n|n.checked_add(PASS_TABLE_HEADER)).ok_or(NetworkError::Limit("traffic pass bytes"))
+}
+impl AgentController{
+    fn remember_side(&mut self,budget:&crate::network::GraphBudget,key:PassKey,value:bool,limit:usize)->Result<(),NetworkError>{
+        if self._allocation.as_ref().is_some_and(|credit|!credit.budget().same_owner(budget)){return Err(NetworkError::Invalid("foreign traffic pass storage"));}
+        if self.sides.capacity()!=0&&self._allocation.is_none(){return Err(NetworkError::Invalid("traffic pass storage owner absent"));}
+        if let Some(existing)=self.sides.get_mut(&key){*existing=value;return Ok(());}
+        if self.sides.len()>=limit{return Err(NetworkError::Limit("traffic pass identities"));}
+        if self.sides.len()==self.sides.capacity(){
+            let old=self._allocation.as_ref().map_or(0,OwnedAllocation::owned_bytes);
+            let stride=std::mem::size_of::<(PassKey,bool)>()+1;
+            let old_buckets=old.saturating_sub(PASS_TABLE_HEADER)/stride;
+            // Tombstones may make HashMap.capacity smaller than its backing
+            // table. The existing paid owner retains that actual bucket bound.
+            let buckets=pass_buckets(self.sides.len()+1)?.max(old_buckets.checked_mul(2).ok_or(NetworkError::Limit("traffic pass rehash room"))?);
+            let next=pass_table_bytes(buckets)?;
+            let peak=old.checked_add(next).ok_or(NetworkError::Limit("traffic pass rehash bytes"))?;
+            if let Some(credit)=self._allocation.as_mut(){credit.ensure_owned(0,peak)?;}else{self._allocation=Some(budget.reserve_owned(0,peak)?);}
+            if self.sides.try_reserve(1).is_err(){
+                if old==0{self._allocation=None;}else{self._allocation.as_mut().expect("existing pass owner").retain_owned(0,old)?;}
+                return Err(NetworkError::Limit("traffic pass storage allocation"));
+            }
+            let actual=pass_buckets(self.sides.capacity())?;
+            if actual>buckets{return Err(NetworkError::Limit("traffic pass paid table capacity"));}
+            // try_reserve has completed and the old backing table is gone.
+            // Newly rehashed tables have their complete unfragmented capacity.
+            self._allocation.as_mut().expect("prepaid pass owner").retain_owned(0,pass_table_bytes(actual)?)?;
+        }
+        self.sides.insert(key,value);Ok(())
+    }
+}
 #[derive(Debug)]
 pub(super) struct Scratch {
     limits: ControllerLimits,
@@ -360,18 +400,6 @@ impl Traffic {
                 work.index.insert(key, i);
                 if a.off.abs() > 0.3 {
                     work.out.insert(key);
-                }
-                if a.controller._allocation.is_none() {
-                    a.controller._allocation = Some(
-                        g.budget().reserve_owned(
-                            0,
-                            work.limits
-                                .pass_keys
-                                .checked_mul(96)
-                                .and_then(|n| n.checked_add(256))
-                                .ok_or(NetworkError::Limit("traffic pass bytes"))?,
-                        )?,
-                    );
                 }
             }
             for c in inputs.external_cars {
@@ -823,10 +851,7 @@ fn step(
                         value = !value;
                     }
                     if let Some(k) = pass_key {
-                        if a.controller.sides.len() >= work.limits.pass_keys {
-                            return Err(NetworkError::Limit("traffic pass identities"));
-                        }
-                        a.controller.sides.insert(k, value);
+                        a.controller.remember_side(g.budget(),k,value,work.limits.pass_keys)?;
                     }
                     left_of = Some(value);
                 }

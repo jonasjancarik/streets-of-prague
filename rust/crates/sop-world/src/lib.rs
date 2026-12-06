@@ -195,7 +195,7 @@ impl MapIndex {
         Ok(index)
     }
     pub fn contains_tile(&self,id:streaming::TileId)->bool{self.tiles.iter().any(|t|i64::from(t[0])==i64::from(id.0)&&i64::from(t[1])==i64::from(id.1))||self.countryside.as_ref().is_some_and(|c|c.contains_tile(id))}
-    pub fn tile_ids(&self)->impl Iterator<Item=streaming::TileId>+'_ {
+    pub fn tile_ids(&self)->impl Clone+Iterator<Item=streaming::TileId>+'_ {
         self.tiles.iter().map(|t|streaming::TileId(t[0] as i32,t[1] as i32)).chain(self.countryside.iter().flat_map(|c|c.recipe().records.iter()).filter(|t|!t.partial).map(|t|streaming::TileId(t.tile[0],t.tile[1])))
     }
     /// Local original/prepared order, plus only the actual nearby generated

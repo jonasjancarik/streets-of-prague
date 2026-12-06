@@ -38,6 +38,7 @@ assert(!args.includes('--materials')||!args.includes('--xr'),'off-axis Source ma
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 assert(!args.includes('--radio')||['--audio','--source-world'].every(a=>args.includes(a)),'car radio needs the started Source sound graph');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
+const area=opt('area')||'ujezd',linkedStart=opt('start');assert(['ujezd','praha'].includes(area),'actual Source browser area');assert(area==='ujezd'||args.includes('--traffic'),'Praha prerequisite uses actual complete Source traffic');
 const mistMode=opt('mist');assert(!mistMode||mistMode==='volume','actual Source mist mode');assert(!mistMode||args.includes('--precipitation'),'volume mist uses the existing real weather route');
 const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe','bus','minibus'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
 assert(!ordinary||!args.includes('--owned-van'),'select one saved road scenario');
@@ -71,7 +72,7 @@ if(args.includes('--radio'))pinned.push('rust/browser/radio-settings.mjs','rust/
 const hash=b=>createHash('sha256').update(b).digest('hex');
 result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
 // The Source world's footfall density, served from the asset root.
-if(args.includes('--audio')&&args.includes('--source-world'))for(const p of ['data/ujezd_now/footfall.json','data/ujezd_now/footfall.png']){const b=readFileSync(join(assets,p));result.inputs['assets:'+p]={bytes:b.length,sha256:hash(b)};}
+if(args.includes('--audio')&&args.includes('--source-world'))for(const p of ['data/'+area+'_now/footfall.json','data/'+area+'_now/footfall.png']){const b=readFileSync(join(assets,p));result.inputs['assets:'+p]={bytes:b.length,sha256:hash(b)};}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));let slot,server,browser;
 // Foreground audio on REAL animation frames (the audio clock is the page's
 // running context; scripted step bursts defer engine control by design).
@@ -444,7 +445,7 @@ try{
  result.optional_asset_misses=[];result.console_404_count=0;
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error'){if(m.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')result.console_404_count++;else result.errors.push(m.text());}});
  if(args.includes('--audio'))await mockStations(page,owned);
- const started=Date.now();await page.goto(owned+'?backend='+backend+(helpLanguage?'&lang='+helpLanguage:'')+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(mistMode?'&mist='+mistMode:'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--traffic')?'&traffic=source':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
+ const started=Date.now();await page.goto(owned+'?area='+area+(linkedStart?'&start='+encodeURIComponent(linkedStart):'')+'&backend='+backend+(helpLanguage?'&lang='+helpLanguage:'')+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(mistMode?'&mist='+mistMode:'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--traffic')?'&traffic=source':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
  // The complete Source constructor/scatter can need several genuine tile jobs
@@ -465,12 +466,12 @@ try{
   assert(await page.locator('#graphics').isHidden(),await page.locator('#message').textContent());
   await page.waitForTimeout(12);cold=await page.evaluate(()=>__rust.step(1));
  }
- const first=record('cold',cold);if(args.includes('--rapier')){assert(first.streaming.physics?.requested&&first.streaming.physics.r2.original_present,'actual shared Original Hatch Scene absent');assert.equal(first.streaming.physics.r2.pending_contacts,false);}if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
+ const first=record('cold',cold);if(args.includes('--source-world'))assert.equal(first.streaming.area,area);if(args.includes('--rapier')){assert(first.streaming.physics?.requested&&first.streaming.physics.r2.original_present,'actual shared Original Hatch Scene absent');assert.equal(first.streaming.physics.r2.pending_contacts,false);}if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
  if(ordinary||args.includes('--owned-van')){assert.equal(first.source_materials.road_transport,backend==='webgl2'?'rgba32uint':'storage');assert.equal(first.source_materials.road_pose_texture_bytes>0,backend==='webgl2');}
  if(args.includes('--traffic')){
   const stock=first.streaming.traffic.startup_stock;
   assert(stock?.ready&&stock.constructor_draws[1]-stock.constructor_draws[0]===2&&stock.constructor_draws[2]-stock.constructor_draws[1]===1,'actual Hatch then Bike constructor draws');
-  result.source_people_inputs=preflightPeople(root,stock.foot,stock.target);
+  result.source_people_inputs=preflightPeople(root,stock.foot,stock.target,null,area);
   assert.equal(stock.selected.edge,result.source_people_inputs.startup_street.edge);
   stock.selected.pose.forEach((v,i)=>assert(Math.abs(v-result.source_people_inputs.startup_street.pose[i])<.003,'actual Source startup street pose'));
   const c=first.streaming.traffic,p=c?.crowd?.source;
@@ -672,7 +673,7 @@ try{
  for(const request of result.failed_requests){
   // The radio check's one deliberately failing MOCKED station endpoint.
   if(args.includes('--radio')&&request.status===404&&request.url===result.radio_mock?.failing){(result.radio_mock.expected_404??=[]).push(request);continue;}
-  const url=new URL(request.url),optional=args.includes('--source-world')&&url.origin===new URL(owned).origin&&/^\/data\/ujezd_now\/(?:landmarks\.json|tiles\/\d+_\d+\.passages\.json\.gz)$/.test(url.pathname);
+  const url=new URL(request.url),optional=args.includes('--source-world')&&url.origin===new URL(owned).origin&&new RegExp('^/data/'+area+'_now/(?:landmarks\\.json|tiles/\\d+_\\d+\\.passages\\.json\\.gz)$').test(url.pathname);
   assert(request.status===404&&optional&&!existsSync(join(assets,url.pathname.slice(1))),JSON.stringify(request));
   result.optional_asset_misses.push({...request,scope:url.pathname.endsWith('landmarks.json')?'no authored replacement catalogue':'coarse blocked; passage overlay unavailable'});
  }

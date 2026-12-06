@@ -13,6 +13,10 @@
 use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUND_FINE_CHIPS, VIEW_DISTANCE_CHIPS};
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
+mod population;
+pub use population::Population;
+use population::{FactorEntry,factor_label};
+pub const POPULATION_CPU_BYTES:usize=population::CPU_BYTES;
 
 pub const ROWS: usize = FIRST_ROW + ITEMS as usize + 3;
 /// Widest page line (Graphics): 3 + GRAPHICS_LABEL + 1 + "Plné zrcadlení (náročné)".
@@ -45,6 +49,7 @@ pub enum Page {
     Shadows,
     Materials,
     Roofs,
+    Population,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
@@ -67,7 +72,7 @@ pub enum Row {
     Water,
     MotionBlur,
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, CarProbe, ShadowBack,
-    MaterialLook,CloseRelief,StreetDetail,GroundFine,StreetDistance,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,
+    MaterialLook,CloseRelief,StreetDetail,GroundFine,StreetDistance,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,PopulationControls,CrowdDensity,TrafficDensity,PopulationBack,
 }
 pub const ORDER: [Row; 6] = [
     Row::CameraView,
@@ -92,7 +97,8 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
-const MATERIAL_ORDER:[Row;7]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::MaterialBack];
+const MATERIAL_ORDER:[Row;8]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::PopulationControls,Row::MaterialBack];
+const POPULATION_ORDER:[Row;3]=[Row::CrowdDensity,Row::TrafficDensity,Row::PopulationBack];
 const ROOF_ORDER:[Row;9]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::Antialiasing,Row::RoofBack];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Materials {pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8,pub roofs:bool,pub clutter:bool,pub canopy:bool,pub lights:bool}
@@ -126,6 +132,7 @@ pub enum Edit {
     PeopleShadows(bool),
     Probe(bool),
     Textures(bool),
+    Population(crate::persistence::graphics::PopulationEdit),
     Look(bool),
     CloseRelief(bool),
     StreetDetail(bool),
@@ -151,6 +158,8 @@ pub enum Save {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Supports {
     /// The host has the first-person field of view/look/walking camera panel.
+    pub crowd_density:bool,
+    pub traffic_density:bool,
     pub roof_quality:bool,
     pub canopy:bool,
     pub light_fx:bool,
@@ -180,6 +189,7 @@ pub struct Supports {
 /// The graphics state the host reports for the Graphics page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Graphics {
+    pub population:Population,
     /// The stored Source choice.
     pub choice: Choice,
     pub shadows:Shadows,
@@ -225,6 +235,7 @@ impl Default for Graphics {
     /// Source defaults on a desktop: Auto (High), the glow, no AO, lights reflect.
     fn default() -> Self {
         Self {
+            population:Population::default(),
             choice: Choice::Auto,
             shadows:Default::default(),
             materials:Default::default(),
@@ -272,6 +283,7 @@ struct DisplayKey {
     selected: u8,
 }
 pub struct Panel {
+    factor_entry:Option<FactorEntry>,
     lang: Lang,
     open: bool,
     page: Page,
@@ -283,6 +295,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            factor_entry:None,
             lang: Lang::En,
             open: false,
             page: Page::Main,
@@ -319,6 +332,7 @@ fn order(page: Page) -> &'static [Row] {
         Page::Shadows => &SHADOW_ORDER,
         Page::Materials => &MATERIAL_ORDER,
         Page::Roofs => &ROOF_ORDER,
+        Page::Population=>&POPULATION_ORDER,
     }
 }
 impl Panel {
@@ -340,7 +354,7 @@ impl Panel {
     }
     pub fn pointer_focus(&mut self,item:usize)->bool{
         if !self.open||item>=order(self.page).len()||usize::from(self.selected)==item{return false;}
-        self.selected=item as u8; self.cache=None; true
+        self.factor_entry=None;self.selected=item as u8; self.cache=None; true
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -364,6 +378,7 @@ impl Panel {
     pub fn close(&mut self) -> bool {
         let was = self.open;
         self.open = false;
+        self.factor_entry=None;
         self.leave_graphics();
         self.cache = None;
         was
@@ -371,6 +386,8 @@ impl Panel {
     /// Escape/B: the Graphics page goes back to the main page; the main page
     /// closes. Returns whether the panel is still open.
     pub fn back(&mut self) -> bool {
+        if self.factor_entry.take().is_some(){self.cache=None;return true;}
+        if self.open&&self.page==Page::Population{self.page=Page::Materials;self.selected=6;self.cache=None;return true;}
         if self.open&&self.page==Page::Roofs{self.page=Page::Materials;self.selected=4;self.cache=None;return true;}
         if self.open&&matches!(self.page,Page::Shadows|Page::Materials){self.page=Page::Graphics;self.selected=0;self.cache=None;return true;}
         if self.open && self.page == Page::Graphics {
@@ -390,6 +407,7 @@ impl Panel {
     /// Whole scene replacement discards the menu stack.
     pub fn dismiss(&mut self) {
         self.open = false;
+        self.factor_entry=None;
         self.page = Page::Main;
         self.selected = 0;
         self.cache = None;
@@ -398,6 +416,7 @@ impl Panel {
         if !self.open {
             return Action::Ignored;
         }
+        if self.factor_entry.is_some(){return self.factor_input(key,s);}
         let step: i8 = match key {
             Key::Up | Key::Down => {
                 self.selected = if key == Key::Down {
@@ -417,6 +436,9 @@ impl Panel {
             return Action::Consumed;
         }
         match row {
+            Row::PopulationControls=>{self.page=Page::Population;self.selected=0;self.cache=None;Action::Consumed},
+            Row::PopulationBack=>{self.page=Page::Materials;self.selected=6;self.cache=None;Action::Consumed},
+            Row::CrowdDensity|Row::TrafficDensity=>self.population_chip(row,step,s),
             Row::CameraView => {
                 let at = VIEWS.iter().position(|v| *v == s.view);
                 let next = match (at, step) {
@@ -508,6 +530,7 @@ impl Panel {
             Page::Shadows => ("DISPLAY - SHADOWS",28),
             Page::Materials => ("DISPLAY - SURFACES",28),
             Page::Roofs => ("DISPLAY - SCENE DETAILS",36),
+            Page::Population=>("DISPLAY - PEOPLE AND CARS",28),
         };
         self.lines[0].push_str(t(TITLE[0]));
         self.lines[1].push_str(t(title));
@@ -525,9 +548,12 @@ impl Panel {
                 line.push(' ');
             }
             let _ = write!(line, " {}", t(value));
+            if i==usize::from(self.selected)&&let Some(entry)=&self.factor_entry{line.clear();let _=write!(line," - {}: {}",t("Times the usual"),entry.text());}
         }
         let note = message(self.selected(), snapshot);
         self.lines[MESSAGE_ROW].push_str(t(note));
+        if self.selected()==Row::CrowdDensity&&snapshot.graphics.population.restart_needed()&&snapshot.graphics.refused!=Some(Row::CrowdDensity){self.lines[MESSAGE_ROW].clear();let _=write!(self.lines[MESSAGE_ROW],"{} {}×",t("MORE PEOPLE NEED A RESTART - ROOM AT START"),snapshot.graphics.population.room);}
+        if self.factor_entry.is_some(){self.lines[MESSAGE_ROW].clear();self.lines[MESSAGE_ROW].push_str(t("ENTER ACCEPTS NUMBER - ESC CANCELS"));}
         self.lines[MESSAGE_ROW + 1].push_str(t(HINTS[0]));
         self.lines[MESSAGE_ROW + 2].push_str(t(HINTS[1]));
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
@@ -543,6 +569,7 @@ impl Panel {
             Page::Shadows => "DISPLAY - SHADOWS",
             Page::Materials => "DISPLAY - SURFACES",
             Page::Roofs => "DISPLAY - SCENE DETAILS",
+            Page::Population=>"DISPLAY - PEOPLE AND CARS",
         };
         Items {
             row_count:order(self.page).len(),
@@ -630,6 +657,10 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::StreetDetail=>("Hedges and grass up close",on(g.materials.street_detail)),
         Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{1=>"Fine (1 m, demanding)",2=>"Normal (2 m)",4=>"Coarse (4 m)",_=>"Custom"}),
         Row::StreetDistance=>("View distance from the street",match g.street_distance{Some(0)=>"250 m",Some(1)=>"300 m",Some(2)=>"400 m",Some(3)=>"500 m",Some(4)=>"700 m (demanding)",Some(5)=>"1000 m (demanding)",_=>"Custom (kept)"}),
+        Row::PopulationControls=>("People and moving cars","ENTER"),
+        Row::PopulationBack=>("Back","ENTER"),
+        Row::CrowdDensity=>("People in the streets",factor_label(g.population.crowd_bits)),
+        Row::TrafficDensity=>("Moving cars",factor_label(g.population.traffic_bits)),
         Row::RoofControls=>("Roofs, trees and lights","ENTER"),
         Row::RoofDetail=>("Detailed roofs",on(g.materials.roofs)),
         Row::RoofClutter=>("Chimneys and roof clutter",on(g.materials.clutter)),
@@ -680,6 +711,9 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
 fn editable(row: Row, s: Snapshot) -> bool {
     if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::StreetDistance|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
+        Row::PopulationControls|Row::PopulationBack=>true,
+        Row::CrowdDensity=>s.supports.crowd_density&&!s.graphics.population.crowd_fixed&&!s.graphics.ground_preparing,
+        Row::TrafficDensity=>s.supports.traffic_density&&!s.graphics.ground_preparing,
         Row::CameraView => s.view_available,
         Row::FirstPerson => s.supports.first_person,
         Row::Graphics => true,
@@ -722,6 +756,13 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::FirstPerson if s.supports.first_person => {
             "ENTER OPENS FIELD OF VIEW AND WALKING CAMERA"
         }
+        Row::PopulationControls=>"ENTER OPENS PEOPLE AND MOVING CARS",
+        Row::PopulationBack=>"ENTER RETURNS TO SURFACES",
+        Row::CrowdDensity if g.population.crowd_fixed=>fixed,
+        Row::CrowdDensity|Row::TrafficDensity if g.refused==Some(selected)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::CrowdDensity if g.population.restart_needed()=>"MORE PEOPLE NEED A RESTART - CURRENT ROOM KEPT",
+        Row::CrowdDensity|Row::TrafficDensity if !editable(selected,s)=>"PEOPLE AND TRAFFIC CANNOT CHANGE RIGHT NOW",
+        Row::CrowdDensity|Row::TrafficDensity=>"OTHER ACCEPTS 0 TO 10 TIMES THE USUAL",
         Row::Graphics => "ENTER OPENS GRAPHICS",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
         Row::Quality if s.supports.materials=>"ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING",
@@ -800,6 +841,23 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
     }
     match en {
         // Source settings.ts labels, exactly as cs.ts translates them.
+        "People in the streets"=>"Lidé v ulicích",
+        "Moving cars"=>"Jedoucí auta",
+        "A quarter"=>"Čtvrtina",
+        "Three quarters"=>"Tři čtvrtiny",
+        "As usual"=>"Jako obvykle",
+        "1.5× (demanding)"=>"1,5× (náročné)",
+        "Double (demanding)"=>"Dvojnásobek (náročné)",
+        "Other…"=>"Jiné…",
+        "Times the usual"=>"Krát obvyklý počet",
+        "People and moving cars"=>"Lidé a jedoucí auta",
+        "DISPLAY - PEOPLE AND CARS"=>"OBRAZ - LIDÉ A AUTA",
+        "ENTER OPENS PEOPLE AND MOVING CARS"=>"ENTER OTEVŘE LIDI A JEDOUCÍ AUTA",
+        "ENTER ACCEPTS NUMBER - ESC CANCELS"=>"ENTER POTVRDÍ ČÍSLO - ESC ZRUŠÍ",
+        "MORE PEOPLE NEED A RESTART - CURRENT ROOM KEPT"=>"VÍCE LIDÍ POTŘEBUJE RESTART - SOUČASNÝ POČET ZŮSTÁVÁ",
+        "MORE PEOPLE NEED A RESTART - ROOM AT START"=>"VÍCE LIDÍ POTŘEBUJE RESTART - POČET PŘI STARTU",
+        "PEOPLE AND TRAFFIC CANNOT CHANGE RIGHT NOW"=>"POČET LIDÍ A AUT NYNÍ NELZE ZMĚNIT",
+        "OTHER ACCEPTS 0 TO 10 TIMES THE USUAL"=>"JINÉ PŘIJÍMÁ 0 AŽ 10KRÁT OBVYKLÝ POČET",
         "People’s shadows"=>"Stíny lidí",
         "Their own shape"=>"Podle postavy",
         "Simple"=>"Jednoduché",

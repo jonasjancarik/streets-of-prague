@@ -81,7 +81,9 @@ struct Row {
     drive: DriveBatch,
     walk: WalkBatch,
     built_up: Option<sop_world::built_up::Receipt>,
+    _memory:GraphMemory,
 }
+struct Interest{order:usize,_memory:GraphMemory}
 pub struct Edges {
     pub values: Vec<Arc<DriveEdge>>,
     _memory: GraphMemory,
@@ -91,9 +93,13 @@ pub struct Roads {
     pub drive: DriveGraph,
     pub walk: WalkGraph,
     map: Weak<MapIndex>,
-    rows: BTreeMap<TileId, Row>,
+    rows: BTreeMap<TileId, Arc<Row>>,
     nearby: NearbyTiles,
     maximum: usize,
+    appended:usize,
+    revision:u64,
+    interest:BTreeMap<TileId,Arc<Interest>>,
+    pub(super) retirement_pending:bool,
     _tables: GraphMemory,
 }
 impl Roads {
@@ -117,13 +123,13 @@ impl Roads {
     /// Worlds and actors are still loaded only for the actual required union.
     pub fn new(index: &Arc<MapIndex>, budget: &GraphBudget) -> Result<Self> {
         ensure!(
-            index.area == "ujezd" && index.tiles.len() == 25,
+            matches!(index.area.as_str(),"ujezd"|"praha"),
             "current authenticated browser Source domain"
         );
-        let maximum = index.tiles.len();
+        // Native Coverage query room, not a global metadata or population cap.
+        let maximum = index.tiles.len().min(128);
         let tables = budget.reserve_memory(
             size_of::<Self>()
-                + maximum * (size_of::<Row>() + 160)
                 + NearbyTiles::retained_bytes_bound(maximum)?,
         )?;
         Ok(Self {
@@ -133,6 +139,7 @@ impl Roads {
             rows: BTreeMap::new(),
             nearby: NearbyTiles::new(maximum)?,
             maximum,
+            appended:0,revision:0,interest:BTreeMap::new(),retirement_pending:false,
             _tables: tables,
         })
     }
@@ -148,10 +155,9 @@ impl Roads {
             );
             return Ok(false);
         }
-        ensure!(
-            self.rows.len() < self.maximum,
-            "traffic graph admitted map rows"
-        );
+        let memory=self.drive.budget().reserve_memory(size_of::<Row>()+2*size_of::<usize>()+table_key_bytes::<Arc<Row>>())?;
+        let appended=self.appended.checked_add(1).context("Source accepted metadata ordinal overflow")?;
+        let revision=self.revision.checked_add(1).context("Source topology revision overflow")?;
         let Metadata {
             tile,
             digest,
@@ -169,14 +175,16 @@ impl Roads {
         };
         self.rows.insert(
             tile,
-            Row {
-                ordinal:self.rows.len(),
+            Arc::new(Row {
+                ordinal:self.appended,
                 digest,
                 drive,
                 walk,
                 built_up,
-            },
+                _memory:memory,
+            }),
         );
+        self.appended=appended;self.revision=revision;
         Ok(true)
     }
     pub fn missing(&mut self, coverage: &Coverage, at: [f64; 2]) -> Result<Option<TileId>> {
@@ -235,40 +243,34 @@ impl Roads {
             "candidate graph same authenticated map"
         );
         ensure!(target.rows.is_empty()&&target.drive.edges().is_empty()&&target.walk.edges().is_empty(),"Source metadata replay requires a fresh candidate graph");
-        // The actual admitted domain has25 rows. This bounded scan allocates
-        // no sorting/copy table and preserves original accepted duplicates.
-        for ordinal in 0..self.rows.len(){
-            let (&tile,row)=self.rows.iter().find(|(_,row)|row.ordinal==ordinal).context("Source accepted metadata ordinal absent")?;
-            let cost = |e: &sop_core::network::RawStreetEdge| -> Result<usize> {
-                let mut n = size_of::<sop_core::network::RawStreetEdge>();
-                for x in [&e.id, &e.u, &e.v, &e.hw]
-                    .into_iter()
-                    .chain(e.name.iter())
-                    .chain(e.surface.iter())
-                {
-                    n = n
-                        .checked_add(x.len())
-                        .context("candidate graph text overflow")?;
-                }
-                n = n
-                    .checked_add(
-                        e.pts.len() * size_of::<[f64; 2]>()
-                            + e.levels
-                                .as_ref()
-                                .map_or(0, |v| v.len() * size_of::<(f64, i32)>())
-                            + e.deck
-                                .as_ref()
-                                .map_or(0, |v| v.len() * size_of::<[f64; 4]>()),
-                    )
-                    .context("candidate graph payload overflow")?;
-                Ok(n)
-            };
+        // Preserve the actual surviving global insertion order even when
+        // the first tile which introduced a shared edge has since retired.
+        // Temporary original-order receipts seed the same graph; row replay
+        // adds only genuine occurrences, then these seed receipts are released.
+        let ordered_seed=if self.appended!=self.rows.len(){
+        let count=self.drive.edges().len().checked_add(self.walk.edges().len()).context("Source candidate edge count")?;
+        let raw_bytes=self.drive.edges().iter().map(|e|metadata_edge_bytes(e.raw()))
+            .chain(self.walk.edges().iter().map(|e|metadata_edge_bytes(e.raw())))
+            .try_fold(128usize,|sum,n|sum.checked_add(n?).context("Source candidate ordered seed bytes"))?;
+        let _seed_copy=target.drive.budget().reserve_memory(raw_bytes.checked_add(count.checked_mul(96).context("Source seed release staging")?).context("Source candidate seed construction")?)?;
+        let mut drive=Vec::new();drive.try_reserve_exact(self.drive.edges().len())?;drive.extend(self.drive.edges().iter().map(|e|e.raw().clone()));
+        let mut walk=Vec::new();walk.try_reserve_exact(self.walk.edges().len())?;walk.extend(self.walk.edges().iter().map(|e|e.raw().clone()));
+        let drive_seed=target.drive.add_batch(drive)?;
+        let walk_seed=target.walk.add_batch(walk)?;
+        Some((drive_seed,walk_seed,_seed_copy))
+        }else{None};
+        // Released receipt ordinals may have holes. Select the next actual
+        // retained ordinal without sorting by tile or allocating a copy table.
+        let mut previous=None;
+        for _ in 0..self.rows.len(){
+            let (&tile,row)=self.rows.iter().filter(|(_,r)|previous.is_none_or(|p|r.ordinal>p)).min_by_key(|(_,r)|r.ordinal).context("Source accepted metadata ordinal absent")?;
+            previous=Some(row.ordinal);
             let bytes = row
                 .drive
                 .edges()
                 .iter()
-                .map(|e| cost(e.raw()))
-                .chain(row.walk.edges().iter().map(|e| cost(e.raw())))
+                .map(|e| metadata_edge_bytes(e.raw()))
+                .chain(row.walk.edges().iter().map(|e| metadata_edge_bytes(e.raw())))
                 .try_fold(size_of::<Input>(), |n, b| {
                     n.checked_add(b?).context("candidate graph input overflow")
                 })?;
@@ -294,6 +296,11 @@ impl Roads {
                 },
             )?;
         }
+        if let Some((drive_seed,walk_seed,_seed_copy))=ordered_seed{
+            drop(target.drive.release(drive_seed).map_err(|_|anyhow::anyhow!("Source ordered drive seed receipt"))?);
+            drop(target.walk.release(walk_seed).map_err(|_|anyhow::anyhow!("Source ordered walk seed receipt"))?);
+        }
+        target.set_domain((0..self.interest.len()).map(|order|*self.interest.iter().find(|(_,i)|i.order==order).expect("owned interest order").0))?;
         ensure!(
             self.drive.edges().len() == target.drive.edges().len()
                 && self.walk.edges().len() == target.walk.edges().len()
@@ -330,17 +337,124 @@ impl Roads {
         }
         Ok(sop_core::lane_assist::speed_limit(best))
     }
+    pub(super) fn index(&self)->Result<Arc<MapIndex>>{self.map.upgrade().context("actual Source topology map lifetime")}
     pub fn ready_tiles(&self) -> usize {
         self.rows.len()
     }
-    /// Police's actual bounded Ujezd domain. Ordinary Crowd/Traffic constructors
-    /// finish their original 380/330m subsets before this extra readiness work.
+    /// Same accepted Source cohort, not all tiles in the selected large map.
     pub fn missing_police_domain(&self)->Result<Option<TileId>>{
         let map=self.map.upgrade().context("Police navigation actual map lifetime")?;
-        ensure!(map.area=="ujezd"&&map.tiles.len()==25,"Police actual bounded navigation cohort");
-        Ok(map.tile_ids().find(|tile|!self.rows.contains_key(tile)))
+        if map.area=="ujezd" { return Ok(map.tile_ids().find(|tile|!self.rows.contains_key(tile))); }
+        ensure!(!self.interest.is_empty(),"Police actual local topology interest absent");
+        Ok(self.interest.iter().filter(|(tile,_)|!self.rows.contains_key(*tile)).min_by_key(|(_,i)|i.order).map(|(tile,_)|*tile))
     }
+    pub fn startup_scope_ready(&self,index:&Arc<MapIndex>,tiles:&[TileId])->Result<bool>{
+        ensure!(self.map.ptr_eq(&Arc::downgrade(index)),"foreign Source topology readiness");
+        Ok(tiles.iter().all(|tile|self.rows.contains_key(tile)))
+    }
+    pub fn cold_domain(&mut self,coverage:&Coverage,at:[f64;2])->Result<()> {
+        let map=self.map.upgrade().context("Source topology map lifetime")?;
+        if map.area=="ujezd" { return self.set_domain(map.tile_ids()); }
+        // The same Native local radius; initial380/330 constructors still run
+        // first and preserve their own Source occurrence order.
+        let _memory=self.drive.budget().reserve_memory(NearbyTiles::retained_bytes_bound(self.maximum)?)?;
+        let mut nearby=NearbyTiles::new(self.maximum)?;coverage.around(at,500.,&mut nearby)?;
+        self.set_domain(nearby.entries().iter().map(|(_,tile)|*tile))
+    }
+    pub fn set_domain(&mut self,tiles:impl Clone+Iterator<Item=TileId>)->Result<()> {
+        let map=self.map.upgrade().context("Source topology map lifetime")?;
+        // The shared Local returns distinct first occurrences. Preserve that
+        // order; this shortcut never allocates or changes an accepted receipt.
+        if tiles.clone().enumerate().all(|(order,tile)|self.interest.get(&tile).is_some_and(|i|i.order==order))&&tiles.clone().count()==self.interest.len(){return Ok(());}
+        let mut next=BTreeMap::new();
+        for tile in tiles {
+            ensure!(map.contains_tile(tile),"Source topology interest outside actual map");
+            if next.contains_key(&tile){continue;}
+            let memory=self.drive.budget().reserve_memory(size_of::<Interest>()+2*size_of::<usize>()+table_key_bytes::<Arc<Interest>>())?;
+            next.insert(tile,Arc::new(Interest{order:next.len(),_memory:memory}));
+        }
+        self.interest=next;self.retirement_pending=true;Ok(())
+    }
+    /// Call only outside a sealed Source prefix. Real actor/Way/learned-snapshot
+    /// Arcs pin the entire original row, including duplicate occurrences.
+    pub fn retire_unborrowed(&mut self)->Result<()> {
+        loop {
+            let tile=self.rows.iter().find(|(tile,row)|!self.interest.contains_key(*tile)
+                &&Arc::strong_count(row)==1
+                &&self.drive.batch_unborrowed(&row.drive)
+                &&self.walk.batch_unborrowed(&row.walk,self.rows.values().map(|r|&r.walk))).map(|(tile,_)|*tile);
+            let Some(tile)=tile else{self.retirement_pending=false;return Ok(());};
+            let row=&self.rows[&tile];
+            let count=row.drive.edges().len().checked_add(row.walk.edges().len()).context("Source topology release references")?;
+            // Existing release produces a Vec of removed Arcs and a serial
+            // HashSet while all original rows/edges remain paid.
+            let _release=self.drive.budget().reserve_memory(128+count.checked_mul(96).context("Source topology release staging")?)?;
+            let revision=self.revision.checked_add(1).context("Source topology revision overflow")?;
+            let row=Arc::try_unwrap(self.rows.remove(&tile).expect("actual owned row")).map_err(|_|anyhow::anyhow!("Source metadata receipt still borrowed"))?;
+            drop(self.drive.release(row.drive).map_err(|_|anyhow::anyhow!("Source drive receipt release"))?);
+            drop(self.walk.release(row.walk).map_err(|_|anyhow::anyhow!("Source walk receipt release"))?);
+            self.revision=revision;
+        }
+    }
+
 }
 
 mod police_navigation;
 pub use police_navigation::KnownRoads;
+
+fn metadata_edge_bytes(e:&sop_core::network::RawStreetEdge)->Result<usize>{
+                let mut n = size_of::<sop_core::network::RawStreetEdge>();
+                for x in [&e.id, &e.u, &e.v, &e.hw]
+                    .into_iter()
+                    .chain(e.name.iter())
+                    .chain(e.surface.iter())
+                {
+                    n = n
+                        .checked_add(x.len())
+                        .context("candidate graph text overflow")?;
+                }
+                n = n
+                    .checked_add(
+                        e.pts.len() * size_of::<[f64; 2]>()
+                            + e.levels
+                                .as_ref()
+                                .map_or(0, |v| v.len() * size_of::<(f64, i32)>())
+                            + e.deck
+                                .as_ref()
+                                .map_or(0, |v| v.len() * size_of::<[f64; 4]>()),
+                    )
+                    .context("candidate graph payload overflow")?;
+                Ok(n)
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+    fn map()->Arc<MapIndex>{Arc::new(MapIndex::decode(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../../../public/data/praha_now/index.json"))).unwrap())}
+    fn edge(id:&str)->sop_core::network::RawStreetEdge{serde_json::from_value(serde_json::json!({"id":id,"u":"u","v":"v","hw":"residential","pts":[[0,0],[12,0]],"width":6})).unwrap()}
+    fn metadata(map:&Arc<MapIndex>,tile:TileId,ids:&[&str])->Metadata{Metadata{map:Arc::downgrade(map),tile,digest:[tile.0 as u8;32],input:Input{drive:ids.iter().map(|id|edge(id)).collect(),walk:ids.iter().map(|id|edge(id)).collect()},built_up:None}}
+    #[test]
+    fn praha_local_receipts_pin_real_leases_and_replay_surviving_global_order(){
+        let map=map();let graph=GraphBudget::new(sop_core::network::GraphLimits{bytes:crate::traffic::GRAPH_BYTES,..Default::default()});let mut roads=Roads::new(&map,&graph).unwrap();
+        let tiles:Vec<_>=map.tile_ids().take(3).collect();
+        roads.set_domain(tiles.iter().copied()).unwrap();
+        roads.install(&map,metadata(&map,tiles[0],&["shared","gone"])).unwrap();
+        roads.install(&map,metadata(&map,tiles[1],&["later","shared"])).unwrap();
+        let held=roads.drive.get("gone").unwrap().clone();
+        roads.set_domain([tiles[1]].into_iter()).unwrap();roads.retire_unborrowed().unwrap();assert_eq!(roads.ready_tiles(),2);
+        drop(held);roads.retire_unborrowed().unwrap();assert_eq!(roads.ready_tiles(),1);
+        assert_eq!(roads.drive.edges().iter().map(|e|e.raw().id.as_str()).collect::<Vec<_>>(),["shared","later"]);
+        let mut candidate=Roads::new(&map,&graph).unwrap();roads.seed_candidate(&map,&mut candidate).unwrap();
+        assert_eq!(candidate.drive.edges().iter().map(|e|e.raw().id.as_str()).collect::<Vec<_>>(),["shared","later"]);
+        let foreign=map.clone();assert!(candidate.startup_scope_ready(&foreign,&[tiles[1]]).unwrap());
+        let foreign=Arc::new((*map).clone());assert!(candidate.startup_scope_ready(&foreign,&[tiles[1]]).is_err());
+        let before=roads.revision();roads.install(&map,metadata(&map,tiles[2],&["third"])).unwrap();assert!(roads.revision()>before);
+        assert!(roads.drive.budget().same_owner(candidate.drive.budget()));
+    }
+}
+
+/// One largest current std BTree node per actual live key is conservative even
+/// for the first under-filled root and insertion splits (not an amortized
+/// per-entry claim). Eleven key/value slots, twelve child pointers and128B
+/// cover node header/alignment. This pays old+new interest trees before insert.
+fn table_key_bytes<T>()->usize{128+11*(size_of::<TileId>()+size_of::<T>())+12*size_of::<usize>()}

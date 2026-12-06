@@ -74,6 +74,9 @@ impl DeferredStep {
     }
 }
 impl NativeTraffic {
+    pub(crate) fn population_edit_ready(&self)->bool{
+        self.fault.is_none() && self.initialized && self.initial_complete() && self.batch.is_none() && self.pending.is_none() && self.pending_population.is_none() && !self.bus_refill_pending
+    }
     /// A retained Population is the sole authority to keep the preceding
     /// picture while genuine retire/refill/life callbacks are unpublished.
     /// This does not resolve old picture IDs against the partially changed
