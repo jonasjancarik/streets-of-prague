@@ -344,6 +344,19 @@ fn sealed_source_cooking_is_bounded_and_install_is_map_owned() {
         ))
         .unwrap(),
     );
+    // The Native opt-in does not relax Scene::new or an explicit smaller limit.
+    let native=Limits{shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()};
+    assert!(matches!(Scene::new(1,source.index().clone(),assets.clone(),native),Err(Error::Limit)));
+    assert!(matches!(Scene::new_with_memory_profile(1,source.index().clone(),assets.clone(),Limits{shape_bytes:NATIVE_R2_SHAPE_BYTES+1,..native},SceneMemoryProfile::NativeFullCity),Err(Error::Limit)));
+    assert!(matches!(Scene::new_with_memory_profile(1,source.index().clone(),assets.clone(),Limits{chunks:10,..native},SceneMemoryProfile::NativeFullCity),Err(Error::Limit)));
+    let mut full=Scene::new_with_memory_profile(1,source.index().clone(),assets.clone(),native,SceneMemoryProfile::NativeFullCity).unwrap();
+    full.configure_r2_budget().unwrap();
+    assert_eq!(full.status().memory_profile,SceneMemoryProfile::NativeFullCity);
+    assert_eq!((full.status().shape_limit_bytes,full.status().static_collider_limit),(192*1024*1024,128));
+    assert_eq!(full.limits.chunks,9);assert_eq!(full.limits.props,32);
+    let mut bounded=Scene::new_with_memory_profile(1,source.index().clone(),assets.clone(),Limits{shape_bytes:63*1024*1024,..native},SceneMemoryProfile::NativeFullCity).unwrap();
+    bounded.configure_r2_budget().unwrap();assert_eq!(bounded.status().shape_limit_bytes,63*1024*1024);
+    drop(full);drop(bounded);
     let mut owner = Scene::new(1, source.index().clone(), assets, Limits::default()).unwrap();
     owner.expect(1, ticket).unwrap();
     let prepared = owner

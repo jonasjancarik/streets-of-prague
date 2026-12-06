@@ -47,11 +47,21 @@ use sop_world::{
 use std::sync::Arc;
 
 pub const DT: f64 = backend::DT;
-/// Pure R1 retains its prepaid96MiB Scene. R2 requires a real144MiB
-/// reservation from its prepaid1280MiB native cache before allocating its larger union.
+/// Shared/browser R2 keeps its125MiB shapes+19MiB records partition.
+/// A Native full-city host explicitly prepays its separate192+19MiB profile.
 pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
 pub const R2_OWNER_RECORD_BYTES:usize=19*1024*1024;
 pub const R2_SHAPE_BYTES:usize=125*1024*1024;
+pub const NATIVE_R2_SHAPE_BYTES:usize=192*1024*1024;
+/// A finite host memory contract, independent of solver/actor/source rules.
+/// Scene::new always selects Shared; only an explicitly funded host opts in.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+#[serde(rename_all="snake_case")]
+pub enum SceneMemoryProfile { Shared, NativeFullCity }
+impl SceneMemoryProfile {
+    const fn chunk_limit(self)->usize{match self{Self::Shared=>64,Self::NativeFullCity=>9}}
+    const fn shape_limit(self)->usize{match self{Self::Shared=>R2_SHAPE_BYTES,Self::NativeFullCity=>NATIVE_R2_SHAPE_BYTES}}
+}
 /// Same shared32 props and baseline R1 proxy, independent of R2 actor cuboids.
 fn base_shape_capacity_bytes(limits:Limits)->usize {(limits.props+1)*128}
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,6 +180,8 @@ pub struct Knock {
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Status {
+    pub memory_profile:SceneMemoryProfile,
+    pub shape_limit_bytes:usize,
     pub epoch: u64,
     pub steps: u64,
     pub chunks: usize,
@@ -316,6 +328,7 @@ fn legacy_hatch_half(
 }
 
 pub struct Scene {
+    memory_profile:SceneMemoryProfile,
     epoch: u64,
     map: Arc<MapIndex>,
     limits: Limits,
@@ -357,8 +370,15 @@ impl Scene {
         assets: Arc<bins::Assets>,
         limits: Limits,
     ) -> Result<Self, Error> {
-        let pins = Self::new_pins(epoch, &map, limits)?;
+        Self::new_with_memory_profile(epoch,map,assets,limits,SceneMemoryProfile::Shared)
+    }
+    /// The caller reserves this profile's complete Scene share before entering.
+    /// Counts, input ownership, shape receipts and all replacement guards stay
+    /// under the same Scene; the profile changes only the finite shape ceiling.
+    pub fn new_with_memory_profile(epoch:u64,map:Arc<MapIndex>,assets:Arc<bins::Assets>,limits:Limits,memory_profile:SceneMemoryProfile)->Result<Self,Error>{
+        let pins=Self::new_pins(epoch,&map,limits,memory_profile)?;
         Ok(Self {
+            memory_profile,
             epoch,
             map,
             limits,
@@ -390,18 +410,18 @@ impl Scene {
             fault: false,
         })
     }
-    fn new_pins(epoch: u64, map: &Arc<MapIndex>, limits: Limits) -> Result<pins::Pins, Error> {
+    fn new_pins(epoch: u64, map: &Arc<MapIndex>, limits: Limits, memory_profile:SceneMemoryProfile) -> Result<pins::Pins, Error> {
         if epoch == 0 {
             return Err(Error::Epoch);
         }
         if limits.chunks == 0
-            || limits.chunks > 64
+            || limits.chunks > memory_profile.chunk_limit()
             || limits.props == 0
             || limits.props > 32
             || limits.colliders == 0
             || limits.colliders > 64
             || limits.shape_bytes == 0
-            || limits.shape_bytes > R2_SHAPE_BYTES
+            || limits.shape_bytes > memory_profile.shape_limit()
         {
             return Err(Error::Limit);
         }
@@ -920,6 +940,8 @@ impl Scene {
                 })
                 .sum::<usize>();
         Status {
+            memory_profile:self.memory_profile,
+            shape_limit_bytes:self.limits.shape_bytes,
             epoch: self.epoch,
             steps: self.steps,
             chunks: self.chunks.len(),
