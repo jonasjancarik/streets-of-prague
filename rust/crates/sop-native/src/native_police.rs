@@ -701,6 +701,16 @@ impl State {
     fn event_capacity(&self)->usize{if self.full_source(){self.events.capacity()}else{1024}}
     fn car_capacity(&self)->usize{self.source_storage.as_ref().map_or(MAX_CARS,|s|s.primary())}
     pub fn full_source(&self)->bool{self.source_storage.is_some()}
+    /// Existing full-Source Scene room is the SAME authenticated primary pool.
+    /// Historical callers retain16; this is classification, not new capacity.
+    #[cfg(feature="rapier-physics")]
+    pub fn r2_car_admission_limit(&self,id:CityActorId)->Result<usize,NetworkError>{
+        let Some(source)=&self.source_storage else{return Ok(MAX_CARS);};
+        if source.primary()!=contact_capacity::CITY_CAR_BODIES||self.ids.capacity()!=source.primary()||!self.ids.contains(id)||!self.ids.is_live(id){
+            return Err(NetworkError::Invalid("full Source Police actual primary admission"));
+        }
+        Ok(source.primary())
+    }
     fn officer_capacity(&self)->usize{self.source_storage.as_ref().map_or(MAX_OFFICERS,|s|s.primary())}
     fn reserve_source_room(&mut self,additional:usize)->Result<(),NetworkError>{
         self.reserve_source_counts(additional,additional)
@@ -2492,7 +2502,7 @@ mod arrival_retirement_tests {
         // this is not a GPU, five-star policy or map-route qualification.
         let mut state=State::new_inner(&nav,&traffic,&motion,assets,16.,&mut wanted,true,Some(123)).unwrap();
         assert!(wanted.is_none());assert_eq!(state.response_stars,5);
-        for n in 0..12{
+        for n in 0..17{
             state.reserve_source_room(1).unwrap();
             let constructor=sop_core::traffic::PoliceConstructor::at_roadblock(&nav.drive,police::roadblock::Placed{point:[0.,n as f64*12.],heading:0.},&mut||0.25).unwrap();
             let mut support=Support::default();support.track(&Pavement,0.,n as f64*12.);
@@ -2500,7 +2510,21 @@ mod arrival_retirement_tests {
             state.reserve_crew(id).unwrap();state.enlist(vehicle,&Pavement).unwrap();
             state.get_out_owned(state.cars.len()-1,&traffic,&Pavement).unwrap();
         }
-        assert_eq!((state.cars.len(),state.officers.len(),ids.active()),(12,12,24));
+        assert_eq!((state.cars.len(),state.officers.len(),ids.active()),(17,17,34));
+        #[cfg(feature="rapier-physics")]{
+            let cars:Vec<_>=state.cars.iter().map(|c|c.vehicle.id()).collect();
+            for &id in &cars{assert_eq!(state.r2_car_admission_limit(id).unwrap(),1024);}
+            let historical=State::new(&nav,&traffic,&motion,state.assets.clone(),0.).unwrap();
+            assert_eq!(historical.r2_car_admission_limit(cars[0]).unwrap(),16,"historical mode stays bounded");drop(historical);
+            let foreign=CityIds::new(nav.drive.budget(),1024).unwrap();let foreign_lease=foreign.allocate().unwrap();
+            assert!(state.r2_car_admission_limit(foreign_lease.id()).is_err());drop(foreign_lease);drop(foreign);
+            let old=ids.allocate().unwrap();let stale=old.id();drop(old);
+            assert!(state.r2_car_admission_limit(stale).is_err());
+            let mut support=None;
+            let plan=crate::native_ridden_host::Plan::prepare(Some(&traffic),Some(&motion),Some(&state),None,None,cars.iter().copied(),None,[[0.,0.]],[None;2],&Pavement,&mut support).unwrap();
+            assert_eq!(plan.ids().collect::<Vec<_>>(),cars,"the complete actual17-car Source insertion order must reach the finite plan");
+            assert!(support.is_none());
+        }
         let people:Vec<_>=state.officers.iter().map(Officer::id).collect();
         assert!(people.iter().all(|id|ids.is_live(*id)));
         let capacities=state.controllers.each_ref().map(Vec::capacity);

@@ -392,15 +392,15 @@ impl App {
         for s in input.iter() { if let ActorKey::Car(Some(id))=s.key { let v=vehicle(id).context("R2 person query proxy owner absent")?;
             self.physics.r2_person_query_cold_car(epoch,Some(id),&v.car,Some(s.matrix[3][1]))?; } }
         if let Some(walker)=walker_snapshot.as_ref() { self.physics.r2_person_query_snapshot(epoch,walker)?; }
-        let mut road_peers=0;let mut police_peers=0;let mut medical_peers=0;let mut fire_peers=0;
+        let mut road_peers=0;let mut police_peers=0;let mut medical_peers=0;let mut fire_peers=0;let mut police_limit=crate::native_physics::actors::contact_capacity::POLICE_CARS;
         for id in input.iter().filter_map(|p|match p.key{ActorKey::Car(Some(id))=>Some(id),_=>None}).chain(ridden_plan.ids()) {
             let car=&vehicle(id).with_context(||format!("R2 local vehicle owner absent: {id:?}"))?.car;
-            if crate::native_physics::ridden::police_profile(car){police_peers+=1;}
+            if crate::native_physics::ridden::police_profile(car){if let Some(p)=&self.police.owner{police_limit=p.r2_car_admission_limit(id)?;}police_peers+=1;}
             else if crate::native_medical::source_body(id,car){medical_peers+=1;}
             else if crate::native_fire::source_body(id,car){fire_peers+=1;}
             else{road_peers+=1;}
         }
-        ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=crate::native_physics::actors::contact_capacity::POLICE_CARS&&medical_peers<=crate::native_physics::actors::contact_capacity::MEDICAL_CARS&&fire_peers<=crate::native_physics::actors::contact_capacity::FIRE_CARS,"R2 local road/police/medical/fire peer envelope: road={road_peers}, police={police_peers}, medical={medical_peers}, fire={fire_peers}");
+        ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=police_limit&&medical_peers<=crate::native_physics::actors::contact_capacity::MEDICAL_CARS&&fire_peers<=crate::native_physics::actors::contact_capacity::FIRE_CARS,"R2 local road/police/medical/fire peer envelope: road={road_peers}, police={police_peers}, medical={medical_peers}, fire={fire_peers}");
         if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),&ridden_plan,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
