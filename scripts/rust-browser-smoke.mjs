@@ -54,7 +54,7 @@ if(args.includes('--audio')&&args.includes('--traffic'))pinned.push('rust/crates
  'rust/crates/sop-web/src/foreground_audio/horns.rs','rust/crates/sop-native/src/audio/honk.rs','rust/crates/sop-native/src/audio/toot.rs','rust/crates/sop-native/src/audio/horn.rs','rust/crates/sop-native/src/audio/oneshot/filter.rs');
 if(['sedan','coupe'].includes(ordinary))pinned.push('rust/assets/formed-road-v1.json','rust/assets/formed-'+ordinary+'-v1.bin.gz','rust/crates/sop-web/src/formed.rs','rust/crates/sop-world/src/models/formed_'+ordinary+'.rs');
 if(['bus','minibus'].includes(ordinary))pinned.push('rust/assets/bus-service-v1.json','rust/assets/bus-service-v1.bin.gz','public/car-drivers.glb','rust/crates/sop-web/src/owned_bus.rs','rust/crates/sop-world/src/models/bus_service.rs','rust/crates/sop-render/src/bus_service.rs','rust/crates/sop-render/src/bus_service.wgsl','rust/crates/sop-render/src/city_cars.rs','rust/crates/sop-render/src/city_cars/near.rs','rust/crates/sop-web/src/source.rs');
-if(args.includes('--radio'))pinned.push('rust/crates/sop-web/src/radio.rs','rust/crates/sop-app/src/sound/radio.rs','rust/crates/sop-app/src/persistence/radio_preferences.rs','rust/crates/sop-native/src/saves/radio.rs','rust/crates/sop-web/src/settings.rs');
+if(args.includes('--radio'))pinned.push('rust/browser/radio-settings.mjs','rust/crates/sop-web/src/radio.rs','rust/crates/sop-app/src/sound/radio.rs','rust/crates/sop-app/src/persistence/radio_preferences.rs','rust/crates/sop-native/src/saves/radio.rs','rust/crates/sop-web/src/settings.rs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
 // The Source world's footfall density, served from the asset root.
@@ -357,6 +357,20 @@ async function observeRadio(page,record){
  st=await page.evaluate(()=>__rust.settings.sound('radio','off'));assert.equal(st.sound.radio,false);assert.equal(await page.evaluate(()=>localStorage.getItem('radio')),'off');
  v=await until(v=>v.r.streams.length===0&&v.p.streams.length===0&&!v.r.want,'paused/off closes every stream');
  st=await page.evaluate(()=>__rust.settings.sound('radio','on'));assert.equal(await page.evaluate(()=>localStorage.getItem('radio')),'on');
+ // Genuine Source station exclusions/distribution via the Sound disclosure.
+ // All endpoints remain mocked; edits must not consume gameplay RNG/time.
+ const policyBefore=await page.evaluate(()=>({game:__rust.status().game,draws:__rust.randomDraws()}));
+ await page.keyboard.press('r');
+ assert(await page.locator('[data-radio-policy]').evaluate(el=>el.open),'R opens Radio settings while paused');
+ const policy=await page.evaluate(()=>__rust.settings.radio('allowed',0,0));
+ assert.equal(policy.radio_policy.allowed[0],false);
+ assert((JSON.parse(await page.evaluate(()=>localStorage.getItem('radio-preferences')))).blocked.includes('wave'));
+ const audience=await page.evaluate(()=>__rust.settings.radio('distribution',0,1));
+ assert.equal(audience.radio_policy.distribution,'audience');
+ assert.equal((JSON.parse(await page.evaluate(()=>localStorage.getItem('radio-preferences')))).distribution,'audience');
+ assert.deepEqual(await page.evaluate(()=>({game:__rust.status().game,draws:__rust.randomDraws()})),policyBefore,'policy changed gameplay clock/seed');
+ await page.evaluate(()=>__rust.settings.radio('allowed',0,1));await page.evaluate(()=>__rust.settings.radio('distribution',0,0));
+ await page.evaluate(()=>__rust.settings.back());assert(await page.evaluate(()=>__rust.settings.shown()),'back from radio disclosure keeps Settings paused');
  await page.evaluate(()=>__rust.settings.close());
  v=await until(v=>v.r.want&&v.r.owner_key!=null,'resumed owner');
  assert(v.p.stats.closed>closed);assert(v.r.stats.stale_media>=stale);

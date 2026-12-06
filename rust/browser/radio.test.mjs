@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BrowserRadio, EVENT, ROW } from './radio.mjs';
+import { RadioSettings } from './radio-settings.mjs';
 
 let unhandled = 0;
 process.on('unhandledRejection', () => { unhandled++; });
@@ -252,4 +253,49 @@ test('ordinary controls: the HUD follows Rust and sends only Source commands', (
   } finally {
     delete globalThis.document; delete globalThis.Option;
   }
+});
+
+test('Source policy controller focus uses the same edit path and never owns policy/storage',()=>{
+  const calls=[],model={ready:true,distribution:'random',allowed:Array(10).fill(true)};
+  const ui=new RadioSettings((...args)=>{calls.push(args);return {radio_policy:model};});
+  ui.model=model;
+  assert.equal(ui.key('activate'),false,'closed disclosure leaves ordinary Sound rows alone');
+  assert.equal(ui.toggle(),true);assert.deepEqual(calls.shift(),['prepare',0,0]);
+  ui.key('right');assert.deepEqual(calls.shift(),['distribution',0,1]);
+  ui.key('down');ui.key('left');assert.deepEqual(calls.shift(),['allowed',0,0]);
+  assert.equal(model.allowed[0],true,'only the Rust response changes the policy');
+  for(let i=0;i<30;i++)ui.key('down');assert.equal(ui.selected,10);
+  ui.key('activate');assert.deepEqual(calls.shift(),['allowed',9,0]);
+  ui.model={...model,allowed:Array(10).fill(false)};ui.key('activate');assert.deepEqual(calls.shift(),['allowed',9,1]);
+  ui.close();assert.equal(ui.key('up'),false);
+  const refused=new RadioSettings(()=>null);assert.equal(refused.toggle(),false);assert.equal(refused.open,false);
+});
+
+test('Source policy disclosure shows all ten stations, equal/audience choice and caught-storage status',()=>{
+  class El{
+    constructor(tag){this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.listeners={};this.attrs={};this.classList={toggle:()=>{}};this.options=[];}
+    append(...children){for(const c of children){c.parentElement=this;this.children.push(c);}}
+    add(o){this.options.push(o);}
+    addEventListener(name,fn){this.listeners[name]=fn;}
+    setAttribute(name,value){this.attrs[name]=value;}
+    all(){return this.children.flatMap(c=>[c,...c.all()]);}
+    querySelectorAll(selector){return this.all().filter(n=>selector==='input'&&n.tagName==='INPUT');}
+    querySelector(selector){return this.all().find(n=>selector==='[data-radio-policy]'?'radioPolicy'in n.dataset:selector==='[data-row="radio"]'&&n.dataset.row==='radio');}
+    contains(n){return n===this||this.all().includes(n);}
+    get nextSibling(){return this.parentElement.children[this.parentElement.children.indexOf(this)+1];}
+  }
+  const savedDocument=globalThis.document,savedOption=globalThis.Option;
+  globalThis.document={createElement:tag=>new El(tag)};
+  globalThis.Option=class{constructor(text,value){this.textContent=text;this.value=value;}};
+  try{
+    const root=new El('div'),row=new El('div');row.dataset.row='radio';root.append(row);
+    const calls=[],model={ready:true,distribution:'audience',allowed:Array(10).fill(true),stations:STATIONS,persistence:'Failed'};
+    const ui=new RadioSettings((...args)=>{calls.push(args);return {radio_policy:model};});
+    ui.render(root,model,'en');assert.equal(ui.nodes.rows.length,10);assert.equal(ui.nodes.select.value,'audience');assert.equal(ui.nodes.select.options[0].textContent,'Equal chance');assert.match(ui.nodes.status.textContent,/still applies this session/);
+    ui.nodes.summary.listeners.click({preventDefault(){}});assert.equal(ui.nodes.detail.open,true);
+    ui.nodes.rows[9].checked=false;ui.nodes.rows[9].listeners.change();assert.deepEqual(calls.at(-1),['allowed',9,0]);
+    ui.render(root,{...model,allowed:Array(10).fill(false),persistence:'Stored'},'cs');assert.equal(ui.nodes.empty.hidden,false);assert.equal(ui.nodes.summary.textContent,'Nastavení rádia · R');assert.equal(ui.nodes.status.hidden,true);
+    assert.equal(ui.nodes.rows[9].nextSibling.textContent,'Station 9');
+    ui.close();assert.equal(ui.nodes.detail.open,false);
+  }finally{globalThis.document=savedDocument;globalThis.Option=savedOption;}
 });

@@ -441,13 +441,16 @@ impl WebGame {
     /// the effects for the page and its HUD state `[shown, station index]`.
     pub fn radio_frame(&mut self, generation: u32, time: f64, dt: f64, running: bool) -> Result<String, JsValue> {
         let four_wheel = self.game.car.two_wheel().is_none();
+        let source_key=self.radio_car_key();
+        let retired=self.radio.full().then(||self.radio.retirable().find(|key|self.radio_car(*key).is_none())).flatten();
+        let key=if self.game.driving&&four_wheel&&self.radio.tuned().is_some(){self.radio.reference(source_key,retired).map_err(js_error)?}else{0};
         let frame = crate::radio::Frame {
-            page: generation, time, dt, running,
+            page: generation, time, dt:if self.game.paused{0.}else{dt}, running,
             on: self.audio.on(),
             volume: self.radio_volume(),
             driving: self.game.driving,
             four_wheel,
-            key: self.radio_car_key(),
+            key,
             near: self.radio_near(),
         };
         let mut store = WebStorage(storage().ok());
@@ -629,6 +632,25 @@ impl WebGame {
         self.apply_radio_request();
         self.settings_state()
     }
+    /// The actual Source Sound > Radio settings policy. Preparation reserves
+    /// its codec/old+new credit; edits preflight the live controller before
+    /// writing the shared Source preference and notifying that owner once.
+    pub fn settings_radio_policy(&mut self, command:&str, index:u8, value:u8)->Result<String,JsValue>{
+        use sop_app::persistence::radio_preferences::{Change,Distribution,STATION_IDS};
+        let settings=self.settings.as_ref().ok_or_else(||js_error("settings not started"))?;
+        if !(self.game.paused&&settings.is_open()&&settings.tab()==crate::settings::Tab::Sound){return Err(js_error("radio policy requires open Sound settings"));}
+        let mut store=WebStorage(storage().ok());
+        let cache=self.source.as_ref().map(|s|&s.cache);
+        match command{
+            "prepare"=>self.radio.prepare_policy_ui(cache,&store),
+            "allowed" if usize::from(index)<STATION_IDS.len()&&value<=1=>self.radio.edit_policy(cache,Change::Allowed{id:STATION_IDS[usize::from(index)],allowed:value==1},&mut store,&mut math_random),
+            "distribution" if value<=1=>self.radio.edit_policy(cache,Change::Distribution(if value==1{Distribution::Audience}else{Distribution::Random}),&mut store,&mut math_random),
+            _=>return Err(js_error("invalid radio policy control")),
+        }.map_err(js_error)?;
+        self.sync_radio_settings();
+        let state:serde_json::Value=serde_json::from_str(&self.settings_state()?).map_err(js_error)?;
+        serde_json::to_string(&serde_json::json!({"state":state,"e":self.radio.take()})).map_err(js_error)
+    }
     /// Pointer/touch on a First-person control (`fov`, `sensitivity`,
     /// `motion`): Source slider oninput / select onchange with its value.
     pub fn settings_first_person(&mut self, row: &str, value: &str) -> Result<String, JsValue> {
@@ -685,6 +707,7 @@ impl WebGame {
         state["audio_prefs"] = serde_json::from_str(&self.audio_preferences()?).map_err(js_error)?;
         state["view"] = serde_json::json!(web_view(view));
         state["view_available"] = serde_json::json!(available);
+        state["radio_policy"]=self.radio.policy_view();
         serde_json::to_string(&state).map_err(js_error)
     }
 
@@ -1001,6 +1024,32 @@ impl WebStorage {
     fn get(&self) -> Result<&web_sys::Storage, String> {
         self.0.as_ref().ok_or_else(|| "browser storage unavailable".into())
     }
+    /// Keep the browser-owned JS string in JS until BOTH UTF-16 and UTF-8
+    /// bounds are proven. Storage::get_item would eagerly copy it to Wasm.
+    fn bounded_radio_item(&self,key:&str,limit:usize)->std::result::Result<Option<String>,crate::radio::PolicyReadError>{
+        use crate::radio::PolicyReadError::{Limit,Unavailable};
+        let storage=self.get().map_err(|_|Unavailable)?;
+        let get=js_sys::Reflect::get(storage.as_ref(),&JsValue::from_str("getItem")).map_err(|_|Unavailable)?.dyn_into::<js_sys::Function>().map_err(|_|Unavailable)?;
+        let value=get.call1(storage.as_ref(),&JsValue::from_str(key)).map_err(|_|Unavailable)?;
+        if value.is_null()||value.is_undefined(){return Ok(None);}
+        let text=value.dyn_into::<js_sys::JsString>().map_err(|_|Unavailable)?;
+        let length=text.length();
+        if length as usize>limit{return Err(Limit);}
+        let(mut i,mut bytes)=(0,0usize);
+        while i<length{
+            let unit=text.char_code_at(i)as u16;i+=1;
+            bytes+=match unit{
+                0..=0x7f=>1,0x80..=0x7ff=>2,
+                0xd800..=0xdbff=>{if i==length||!(0xdc00..=0xdfff).contains(&(text.char_code_at(i)as u16)){return Err(Limit);}i+=1;4},
+                0xdc00..=0xdfff=>return Err(Limit),_=>3,
+            };
+            if bytes>limit{return Err(Limit);}
+        }
+        Ok(Some(String::from(text)))
+    }
+}
+impl crate::radio::PolicyStorage for WebStorage{
+    fn read_radio_policy(&self)->std::result::Result<Option<String>,crate::radio::PolicyReadError>{self.bounded_radio_item(sop_app::persistence::radio_preferences::KEY,sop_app::persistence::radio_preferences::MAX_BYTES)}
 }
 fn storage_error(e: JsValue) -> String {
     format!("browser storage: {e:?}")
@@ -1015,6 +1064,9 @@ impl sop_app::persistence::Storage for WebStorage {
         self.get()?.key(index).map_err(storage_error)
     }
     fn get_item(&self, key: &str) -> Result<Option<String>, String> {
+        if matches!(key,"radio"|"radio-preferences"){
+            return self.bounded_radio_item(key,if key=="radio"{8}else{sop_app::persistence::radio_preferences::MAX_BYTES}).map_err(|e|format!("bounded radio storage: {e:?}"));
+        }
         self.get()?.get_item(key).map_err(storage_error)
     }
     fn set_item(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -1252,18 +1304,38 @@ impl WebGame {
         if self.game.driving{let key=self.radio_car_key();self.radio.restore(key,saved.source_value());}
     }
     /// The occupied car lifetime key (the same key the frame's Sound.update uses).
-    fn radio_car_key(&self)->u64{
-        self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded())
+    fn radio_car_key(&self)->crate::radio::CarKey{
+        use sop_app::road_motion::Key;
+        let actor=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).and_then(|o|o.player.city_id()).map_or(Key::Foreground,Key::City);
+        crate::radio::CarKey{epoch:self.source.as_ref().and_then(|s|s.physics.as_ref()).map_or(self.audio.hatch_key(),|p|p.epoch),actor}
     }
-    /// Source main.ts warm near-car query. Complete only where the one Game
-    /// car is the only car (no Traffic City, no owned second body), as the
-    /// native single-car host; elsewhere None: no Warm call, never a guess.
+    fn visit_radio_cars<'a>(&'a self,visit:&mut impl FnMut(crate::radio::CarKey,&'a sop_core::driving::Car)){
+        use sop_app::road_motion::Key;
+        let epoch=self.radio_car_key().epoch;
+        let owner=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref());
+        if let Some(owner)=owner{
+            if owner.player.original_present(){visit(crate::radio::CarKey{epoch,actor:Key::Foreground},owner.player.original_storage(&self.game).0);}
+            if let Some(id)=owner.player.city_id()&&let Some((car,_))=owner.player.body(&self.game,Key::City(id)){visit(crate::radio::CarKey{epoch,actor:Key::City(id)},car);}
+            for body in owner.motion.loose(){visit(crate::radio::CarKey{epoch,actor:Key::City(body.vehicle().id())},&body.vehicle().car);}
+        }else{visit(crate::radio::CarKey{epoch,actor:Key::Foreground},&self.game.car);}
+        if let Some(city)=self.source.as_ref().and_then(|s|s.traffic.as_ref()){
+            for agent in city.runtime.traffic.agents(){let v=agent.vehicle();visit(crate::radio::CarKey{epoch,actor:Key::City(v.id())},&v.car);}
+        }
+    }
+    fn radio_car(&self,key:crate::radio::CarKey)->Option<&sop_core::driving::Car>{let mut out=None;self.visit_radio_cars(&mut|k,c|if k==key{out=Some(c)});out}
+    /// Source main.ts warm across all actual Original/controlled/loose/Traffic
+    /// owners. Linger resolves its own epoch/full ID, never the current car.
     fn radio_near(&self)->Option<crate::radio::Near>{
-        let single=self.source.as_ref().is_none_or(|s|s.traffic.is_none()&&s.physics.as_ref().is_none_or(|p|p.owner.is_none()));
-        if !single{return None;}
-        let (car,w)=(&self.game.car,&self.game.walker);
-        let gap=car.interaction_vehicle().gap([w.x,w.y]);
-        Some(crate::radio::Near{near:!self.game.driving&&w.flight.is_none()&&car.two_wheel().is_none()&&(car.x-w.x).hypot(car.y-w.y)<=25.&&gap<20.,gap})
+        let w=&self.game.walker;let point=[w.x,w.y];let mut near=false;
+        if !self.game.driving&&w.flight.is_none(){self.visit_radio_cars(&mut|_,car|{
+            if !near&&car.two_wheel().is_none()&&car.burnt!=Some(true)&&car.interaction_vehicle().gap(point)<20.{
+                // The genuine Source 25m query is a circle bank; long-car
+                // endpoints may be near while its model origin is farther.
+                near=car.collision_circles().is_ok_and(|c|c.points().iter().any(|p|(p[0]-point[0]).hypot(p[1]-point[1])<=25.+c.radius));
+            }
+        });}
+        let near_linger=self.radio.lingering().and_then(|l|self.radio.source_for_reference(l.key)).and_then(|k|self.radio_car(k)).is_some_and(|car|car.interaction_vehicle().gap(point)<30.);
+        Some(crate::radio::Near{near,near_linger})
     }
     /// The stored Source Car radio bus volume (1 before Settings start).
     fn radio_volume(&self)->f64{

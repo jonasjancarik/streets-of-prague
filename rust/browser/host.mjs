@@ -3,6 +3,7 @@ import {BrowserAudio} from './audio.mjs';
 import {BrowserTouch} from './touch.mjs';
 import {BrowserXR} from './xr.mjs';
 import {BrowserHaptics} from './haptic-feedback.mjs';
+import {RadioSettings} from './radio-settings.mjs';
 const canvas=document.querySelector('#game'),message=document.querySelector('#message');
 const query=new URLSearchParams(location.search),keys=new Set();
 const sourceFormed=['sedan','coupe'].includes(query.get('owned'))?query.get('owned'):null;
@@ -158,6 +159,7 @@ document.querySelector('#load').addEventListener('click',async()=>{try{await loa
 function pause(value){if(xrPreparing)return;paused=value;xr.clearInput();touch.paused(value);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();if(!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing){game.pause(value);if(settingsShown)renderSettings(game.settings_state());}}
 // Shared Rust Settings rows: the page only presents them and routes keys.
 let settingsShown=false;
+const radioSettings=new RadioSettings(settingsRadio);
 const settingsKeys={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'activate'};
 // The First-person controls page (shared sop_app::first_person rows): Source's
 // sliders and select for pointer/touch, the same rows by keys/controller.
@@ -204,7 +206,7 @@ function renderSound(it,root,fresh){
     for(const v of ['on','off']){const b=document.createElement('button');b.type='button';b.dataset.value=v;b.addEventListener('click',()=>settingsSound(r.id,v));chips.append(b);}
     row.append(label,chips,note);
    }
-   row.addEventListener('pointerdown',()=>{if(settingsShown)settingsSoundFocus(r.id);});
+   row.addEventListener('pointerdown',e=>{if(settingsShown&&!e.target.closest?.('[data-radio-policy]'))settingsSoundFocus(r.id);});
    return row;});
   root.replaceChildren(status,retry,...rows.slice(0,3),mixer,...rows.slice(3));
  }
@@ -230,7 +232,7 @@ function renderSettings(raw){
  const i=views.indexOf(s.view);if(i>=0)viewIndex=i;
  // Stored Source sound/mix/anc changed here or by M: the output graph follows.
  if(s.audio_prefs){audio.configure(s.audio_prefs);if(game)audioGate();}
- if(!s.open){box.dataset.page='';return s;}
+ if(!s.open){radioSettings.close();box.dataset.page='';return s;}
  const it=s.items,list=document.querySelector('#settings-rows'),fp=document.querySelector('#settings-fp'),snd=document.querySelector('#settings-sound'),nested=it.page==='FirstPerson',sound=it.page==='Sound',was=box.dataset.page;box.dataset.page=it.page;
  renderTabs(s);
  document.querySelector('#settings-title').textContent=it.title[0];document.querySelector('#settings-sub').textContent=it.title[1];
@@ -238,13 +240,16 @@ function renderSettings(raw){
  list.hidden=nested||sound;fp.hidden=!nested;snd.hidden=!sound;
  if(sound){
   renderSound(it,snd,was!=='Sound');
+  radioSettings.render(snd,s.radio_policy,s.lang);
   const r=it.rows.find(r=>r.selected),say=r?r.label+' '+soundReading(r):'';
   if(was!=='Sound'){soundAnnounced=say;snd.focus();}else if(say!==soundAnnounced){soundAnnounced=say;document.querySelector('#settings-sound-live').textContent=say;}
  }else if(nested){
+  radioSettings.close();
   renderFirstPerson(it,fp,was!=='FirstPerson');
   const r=it.rows.find(r=>r.selected),say=r?r.label+' '+fpReading(r):'';
   if(was!=='FirstPerson'){fpAnnounced=say;fp.focus();}else if(say!==fpAnnounced){fpAnnounced=say;document.querySelector('#settings-fp-live').textContent=say;}
  }else{
+  radioSettings.close();
   list.replaceChildren(...it.rows.map((r,n)=>{const li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('span');
    li.id='settings-row-'+n;li.dataset.index=n;li.setAttribute('role','option');li.setAttribute('aria-selected',String(r.selected));li.setAttribute('aria-disabled',String(!r.editable));
    if(r.row==='FirstPerson')li.setAttribute('aria-haspopup','true');
@@ -260,15 +265,19 @@ function openSettings(){if(!game||settingsShown||sourceRestoring||sizing||recove
 function closeSettings(){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;game.settings_close();renderSettings(game.settings_state());pause(false);canvas.focus?.();}
 // Escape/B/the dialog's back button: a nested page returns to the main rows;
 // the main rows close Settings and resume play (Source main.ts Escape).
-function settingsBack(){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;const s=renderSettings(game.settings_back());if(!s.open){pause(false);canvas.focus?.();}return s;}
+function settingsBack(){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;if(radioSettings.open){radioSettings.close();return settingsRead();}const s=renderSettings(game.settings_back());if(!s.open){pause(false);canvas.focus?.();}return s;}
 function settingsRead(){if(sizing||recovering||sourceDraining){if(sizingSnapshot?.settings?.items)return sizingSnapshot.settings;throw Error('Graphics are preparing');}return JSON.parse(game.settings_state());}
-function settingsKey(name){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();return renderSettings(game.settings_input(name));}
+function settingsKey(name){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(radioSettings.key(name))return settingsRead();return renderSettings(game.settings_input(name));}
+function settingsRadio(command,index=0,value=0){if(!settingsShown||sizing||recovering||sourceDraining||contextLost)return null;
+ try{const result=JSON.parse(game.settings_radio_policy(command,index,value));audio.radio.apply(result.e);radioSettings.error='';return renderSettings(result.state);}
+ catch(error){radioSettings.error=String(error);radioSettings.sync();notify(String(error));return null;}}
+function settingsRadioToggle(){if(settingsShown&&settingsRead().items.page==='Sound')radioSettings.toggle();}
 function settingsFirstPerson(name,value){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;try{return renderSettings(game.settings_first_person(name,String(value)));}catch(error){fail(error);}}
 function settingsSound(name,value){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;try{return renderSettings(game.settings_sound(name,String(value)));}catch(error){fail(error);}}
 // A tap on a Sound row selects it (same rows the keys move through).
 function settingsSoundFocus(name){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();let s=JSON.parse(game.settings_state());const at=()=>s.items.rows?.find(r=>r.selected)?.id;
  for(let n=0;n<s.items.rows.length&&at()!==name;n++)s=settingsKey('down');return s;}
-function settingsPage(page){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;try{return renderSettings(game.settings_page(page));}catch(error){fail(error);}}
+function settingsPage(page){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;try{radioSettings.close();return renderSettings(game.settings_page(page));}catch(error){fail(error);}}
 // Source tab order from Rust (Game, Display and controls, Sound): step or jump, no wrap.
 function settingsTab(step,end){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();if(!settingsShown)return;const tabs=JSON.parse(game.settings_state()).tabs,at=tabs.findIndex(t=>t.selected);
  const to=end===undefined?Math.max(0,Math.min(tabs.length-1,at+step)):end<0?0:tabs.length-1;if(to===at)return;settingsPage(tabs[to].id);return tabs[to].id;}
@@ -294,6 +303,7 @@ function pollPad(dt){
   if(change.key==='KeyE'&&!paused)game.interact();
   if(change.key==='Space'&&!paused)game.jump();
   if(change.key==='KeyR'&&!paused&&!settingsShown)radioNext();
+  if(change.key==='KeyR'&&settingsShown)settingsRadioToggle();
   if(change.key==='Escape')escape();
   // LB/RB step through the Settings tabs (Game, main rows, Sound).
   else if(settingsShown&&(change.key==='ShiftLeft'||change.key==='KeyF'))settingsTab(change.key==='KeyF'?1:-1);
@@ -324,7 +334,7 @@ async function recover(){
 }
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
 function frame(time){if(stepping||stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
-addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')horn(true);if(e.code==='KeyR'&&!paused)radioNext();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
+addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(e.code==='KeyR'&&settingsShown&&!(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();settingsRadioToggle();return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')horn(true);if(e.code==='KeyR'&&!paused)radioNext();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 // Source honk: Q sounds your horn (a bicycle's bell) for as long as it is held.
 // A release skipped during a hold is covered by game.pause/gamepad_suspend.
 function hornAllowed(){return !!game&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped;}
@@ -383,7 +393,7 @@ try{
  document.querySelector('#settings-tabs').addEventListener('keydown',guard(e=>{const move={ArrowRight:[1],End:[0,1],ArrowLeft:[-1],Home:[0,-1]}[e.key];if(!move||!settingsShown)return;e.preventDefault();e.stopPropagation();const to=settingsTab(...move);if(to)document.querySelector('#settings-tab-'+to)?.focus();}));
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
  globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),arrival:()=>JSON.parse(game.arrival_state()),randomDraws:()=>Number(game.source_random_draws()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),radio:{status:()=>audio.status().radio,command:(kind,value)=>radioCommand(kind,value),next:radioNext},touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
-  settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
+  settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,radio:settingsRadio,radioToggle:settingsRadioToggle,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
   step:async(count,input={})=>{

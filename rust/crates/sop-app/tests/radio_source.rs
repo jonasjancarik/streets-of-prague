@@ -558,6 +558,13 @@ fn source_policy_bounds_refuse_without_broadening_or_delivering_external_effects
     }
     assert_eq!(p.register(ListenerId(8)), Err(ResourceError::Listeners));
     assert_eq!(p.listener_count(), 8);
+    // Audio-context replacement removes only the old actual listener. Repeated
+    // context lifetimes do not consume the fixed simultaneous listener bank.
+    p.unregister(ListenerId(3));
+    p.unregister(ListenerId(3));
+    assert_eq!(p.listener_count(), 7);
+    p.register(ListenerId(8)).unwrap();
+    assert_eq!(p.listener_count(), 8);
     struct Reject;
     impl PolicyEffects for Reject {
         type Permit = ();

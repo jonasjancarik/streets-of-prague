@@ -29,13 +29,35 @@ use sop_world::{
     streaming::{Cache, TemporaryCpu},
     tile_job::PreparedTile,
 };
+use std::cell::RefCell;
 
-/// Remembered car stations (native live radio bound).
-pub const MAX_CARS: usize = 1025;
+/// Current browser primary car union, Original and one old-epoch linger.
+/// Parked logical cohorts are not yet a browser producer; they need a census
+/// prepayment before entering this host, not silent eviction of live history.
+pub const MAX_CARS: usize = 1024 + 1 + 1; // admitted primary + Original + old-epoch linger
 /// Six whole Source actions between page drains (each reserves 48 effects).
 pub const QUEUE: usize = 6 * Budget::ACTION.effects as usize;
-/// Transient credit while the stored policy is parsed (native reserve).
-const PREFERENCE_RESERVE: usize = 512 * 1024;
+/// Private codec layout: Box<RawValue>, Vec<u16>, and allocation headers. Vec
+/// growth can retain less than twice the bounded blocked-string count; all raw
+/// bytes/UTF-16 units together are bounded by the 64KiB input/encoded document.
+const POLICY_BYTES: usize = std::mem::size_of::<RadioPreferences>()
+    + 2 * radio_preferences::MAX_BLOCKED
+        * (std::mem::size_of::<Box<serde_json::value::RawValue>>()
+            + std::mem::size_of::<Vec<u16>>()
+            + 4 * std::mem::size_of::<usize>())
+    + 4 * radio_preferences::MAX_BYTES
+    + radio_preferences::MAX_LISTENERS * std::mem::size_of::<radio_preferences::ListenerId>();
+/// Old+candidate codec ownership, raw copy/UTF-16 parsing and encoded write.
+const PREFERENCE_RESERVE: usize = 2 * POLICY_BYTES + 6 * radio_preferences::MAX_BYTES;
+// Six numeric Values per row plus its outer Array value, allocation headers,
+// and simultaneous bounded numeric JSON text (32 bytes/number). The table,
+// policy view and small diagnostic strings use the remaining 16KiB.
+const WIRE_BYTES: usize = QUEUE
+    * (7 * std::mem::size_of::<serde_json::Value>()
+        + 4 * std::mem::size_of::<usize>()
+        + 6 * 32
+        + 16)
+    + 16 * 1024;
 /// The page's Source noiseBuffer for the loading static: two seconds of mono
 /// f32 at the 44.1 kHz context the shared graphs require.
 pub const STATIC_NOISE_BYTES: usize = 2 * 44_100 * 4;
@@ -106,12 +128,21 @@ struct Stats {
 }
 /// The actual near-car query (Source main.ts warm). None where the host has
 /// no complete query: no Warm call is made then, never a guess.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct CarKey {
+    pub epoch: u64,
+    pub actor: sop_app::road_motion::Key,
+}
+#[derive(Clone, Copy, Debug)]
+struct Memory {
+    source: CarKey,
+    owner: Car,
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Near {
     pub near: bool,
-    /// The walker's gap to the car that owns a lingering station, if that
-    /// car is the queried one (Source `lc.gap(walker) < 30`).
-    pub gap: f64,
+    /// The actual lingering car's own gap, independently of the occupied car.
+    pub near_linger: bool,
 }
 /// One render frame (Source Sound.update radio calls, then main.ts warm).
 #[derive(Clone, Copy, Debug)]
@@ -135,12 +166,21 @@ pub struct Frame {
 
 /// Source radio-preferences read: a storage failure or absent value is the
 /// default policy (Source catch); an oversized/over-deep value is refused.
-fn load_policy(store: &impl Storage) -> Result<Policy> {
-    match store.get_item(radio_preferences::KEY) {
-        Ok(Some(raw)) => RadioPreferences::parse(&raw)
-            .map(|p| p.policy())
-            .map_err(|e| anyhow!("radio preferences: {e:?}")),
-        Ok(None) | Err(_) => Ok(Policy::default()),
+#[derive(Clone, Copy, Debug)]
+pub enum PolicyReadError {
+    Unavailable,
+    Limit,
+}
+pub trait PolicyStorage: Storage {
+    fn read_radio_policy(&self) -> std::result::Result<Option<String>, PolicyReadError>;
+}
+fn load_preferences(store: &impl PolicyStorage) -> Result<RadioPreferences> {
+    match store.read_radio_policy() {
+        Ok(Some(raw)) => {
+            RadioPreferences::parse(&raw).map_err(|e| anyhow!("radio preferences: {e:?}"))
+        }
+        Ok(None) | Err(PolicyReadError::Unavailable) => Ok(RadioPreferences::default()),
+        Err(PolicyReadError::Limit) => Err(anyhow!("radio preferences exceed bounded copy")),
     }
 }
 fn frame_at(time: f64) -> Result<ContextFrame> {
@@ -153,7 +193,7 @@ struct Host<'a, S> {
     random: &'a mut dyn FnMut() -> UnitRandom,
     queue: &'a mut Vec<Row>,
     media: &'a mut [Option<Media>; 2],
-    cars: &'a mut Vec<Car>,
+    cars: &'a mut Vec<Memory>,
     store: &'a mut S,
     intent: &'a mut Option<bool>,
     persistence: &'a mut Option<PersistenceOutcome>,
@@ -197,15 +237,10 @@ impl<S: Storage> source::Effects for Host<'_, S> {
     fn emit(&mut self, _: &mut (), effect: Effect) {
         match effect {
             Effect::OwnerStation { key, index } => {
-                if let Some(car) = self.cars.iter_mut().find(|c| c.key == key) {
-                    car.remembered = Some(index);
+                if let Some(car) = self.cars.iter_mut().find(|c| c.owner.key == key) {
+                    car.owner.remembered = Some(index);
                 } else {
-                    // The caller evicted an entry before a full admission.
-                    assert!(self.cars.len() < self.cars.capacity(), "reserved car memory");
-                    self.cars.push(Car {
-                        key,
-                        remembered: Some(index),
-                    });
+                    panic!("OwnerStation lacks its authenticated radio reference");
                 }
             }
             Effect::Open { stream } => {
@@ -279,15 +314,116 @@ impl<S: Storage> source::Effects for Host<'_, S> {
     }
 }
 
+// Two synchronous borrows of the SAME storage owner: shared codec writes
+// between controller preflight and its once-only listener commit. No await or
+// JS callback can replace the controller inside this transaction.
+struct PolicyStore<'a, 'b, S>(&'a RefCell<&'b mut S>);
+impl<S: Storage> Storage for PolicyStore<'_, '_, S> {
+    type Error = S::Error;
+    fn length(&self) -> std::result::Result<usize, S::Error> {
+        self.0.borrow().length()
+    }
+    fn key(&self, n: usize) -> std::result::Result<Option<String>, S::Error> {
+        self.0.borrow().key(n)
+    }
+    fn get_item(&self, key: &str) -> std::result::Result<Option<String>, S::Error> {
+        self.0.borrow().get_item(key)
+    }
+    fn set_item(&mut self, key: &str, value: &str) -> std::result::Result<(), S::Error> {
+        self.0.borrow_mut().set_item(key, value)
+    }
+    fn remove_item(&mut self, key: &str) -> std::result::Result<(), S::Error> {
+        self.0.borrow_mut().remove_item(key)
+    }
+}
+struct PolicyHost<'a, 'b, S> {
+    radio: &'a mut Radio,
+    store: &'a RefCell<&'b mut S>,
+    random: &'a mut dyn FnMut() -> UnitRandom,
+}
+impl<S: Storage> radio_preferences::PolicyEffects for PolicyHost<'_, '_, S> {
+    type Permit = Option<source::PreparedAction<()>>;
+    fn prepare_change(
+        &mut self,
+        policy: Policy,
+        listeners: &[radio_preferences::ListenerId],
+    ) -> std::result::Result<Self::Permit, ResourceError> {
+        let Some(s) = self.radio.session.as_mut() else {
+            assert!(listeners.is_empty());
+            return Ok(None);
+        };
+        assert_eq!(
+            listeners,
+            &[radio_preferences::ListenerId(s.controller.context() as u64)]
+        );
+        let mut store = PolicyStore(self.store);
+        let mut host = Host {
+            now: s.last,
+            random: self.random,
+            queue: &mut self.radio.queue,
+            media: &mut s.media,
+            cars: &mut self.radio.cars,
+            store: &mut store,
+            intent: &mut self.radio.intent,
+            persistence: &mut self.radio.persistence,
+            failed: &mut self.radio.failed,
+            fails: &mut self.radio.stats.fails,
+        };
+        s.controller
+            .prepare(Command::PolicyChanged(policy), &mut host)
+            .map(Some)
+            .map_err(|e| match e {
+                source::Error::Resource(e) => e,
+                source::Error::Invalid => ResourceError::Generation,
+            })
+    }
+    fn notify(
+        &mut self,
+        permit: &mut Self::Permit,
+        listener: radio_preferences::ListenerId,
+        _policy: Policy,
+    ) {
+        let s = self
+            .radio
+            .session
+            .as_mut()
+            .expect("prepared policy controller");
+        assert_eq!(
+            listener,
+            radio_preferences::ListenerId(s.controller.context() as u64)
+        );
+        let mut store = PolicyStore(self.store);
+        let mut host = Host {
+            now: s.last,
+            random: self.random,
+            queue: &mut self.radio.queue,
+            media: &mut s.media,
+            cars: &mut self.radio.cars,
+            store: &mut store,
+            intent: &mut self.radio.intent,
+            persistence: &mut self.radio.persistence,
+            failed: &mut self.radio.failed,
+            fails: &mut self.radio.stats.fails,
+        };
+        s.controller.commit(
+            permit.take().expect("one prepared policy notification"),
+            &mut host,
+        );
+        self.radio.stats.commands += 1;
+    }
+}
 #[derive(Default)]
 pub struct Radio {
     session: Option<Session>,
-    cars: Vec<Car>,
+    cars: Vec<Memory>,
     queue: Vec<Row>,
     /// Source car.radio of the loaded save for the occupied car lifetime
     /// (native Remembered::source_value), until an actual OwnerStation write.
-    restored: Option<(u64, i32)>,
+    restored: Option<(CarKey, i32)>,
     charge: Option<TemporaryCpu>,
+    preferences: Option<RadioPreferences>,
+    policy_persistence: Option<PersistenceOutcome>,
+    next_reference: u64,
     now: f64,
     intent: Option<bool>,
     persistence: Option<PersistenceOutcome>,
@@ -297,23 +433,70 @@ pub struct Radio {
     last_error: Option<String>,
 }
 impl Radio {
+    pub fn prepare_policy_ui(
+        &mut self,
+        cache: Option<&Cache<PreparedTile>>,
+        store: &impl PolicyStorage,
+    ) -> Result<()> {
+        self.ensure_preferences(
+            cache.context("radio settings require the Source tile cache admission")?,
+            store,
+        )
+    }
+    pub fn edit_policy<S: PolicyStorage>(
+        &mut self,
+        cache: Option<&Cache<PreparedTile>>,
+        change: radio_preferences::Change<'_>,
+        store: &mut S,
+        random: &mut dyn FnMut() -> UnitRandom,
+    ) -> Result<()> {
+        let cache = cache.context("radio settings require the Source tile cache admission")?;
+        self.ensure_preferences(cache, store)?;
+        let _cold = cache
+            .reserve_temporary_cpu(PREFERENCE_RESERVE)
+            .context("radio policy old/candidate edit credit")?;
+        let mut prefs = self.preferences.take().expect("paid policy");
+        let storage = RefCell::new(store);
+        let mut writer = PolicyStore(&storage);
+        let mut effects = PolicyHost {
+            radio: self,
+            store: &storage,
+            random,
+        };
+        let result = prefs.edit(change, &mut writer, &mut effects);
+        self.preferences = Some(prefs);
+        self.policy_persistence = Some(result.map_err(|e| anyhow!("radio policy refused: {e:?}"))?);
+        Ok(())
+    }
+    pub fn policy_view(&self) -> serde_json::Value {
+        let policy = self.preferences.as_ref().map(RadioPreferences::policy);
+        serde_json::json!({"ready":policy.is_some(),"allowed":policy.map(|p|p.allowed),"distribution":policy.map(|p|if p.distribution==radio_preferences::Distribution::Audience{"audience"}else{"random"}),"stations":source::STATIONS.iter().map(|s|serde_json::json!({"id":s.id,"name":s.name})).collect::<Vec<_>>(),"persistence":self.policy_persistence.map(|p|format!("{p:?}"))})
+    }
     /// Retained owner payload plus the page's static noise buffer.
     pub fn invoice() -> usize {
         std::mem::size_of::<Session>()
-            + MAX_CARS * std::mem::size_of::<Car>()
+            + MAX_CARS * std::mem::size_of::<Memory>()
             + QUEUE * std::mem::size_of::<Row>()
             + STATIC_NOISE_BYTES
+            + POLICY_BYTES
+            + WIRE_BYTES
     }
     fn retained_bytes(&self) -> usize {
-        self.session.as_ref().map_or(0, |_| std::mem::size_of::<Session>())
-            + self.cars.capacity() * std::mem::size_of::<Car>()
+        self.session
+            .as_ref()
+            .map_or(0, |_| std::mem::size_of::<Session>())
+            + self.cars.capacity() * std::mem::size_of::<Memory>()
             + self.queue.capacity() * std::mem::size_of::<Row>()
+            + self
+                .preferences
+                .as_ref()
+                .map_or(0, RadioPreferences::retained_bytes)
     }
     /// Source Sound.start constructs the Radio with the context: one owner
     /// for page audio context `page`. Paid from the Source cache before any
     /// owned allocation; the stored policy is parsed under a transient credit.
     /// Returns the authentic station table and the owner's identity.
-    pub fn attach<S: Storage>(
+    pub fn attach<S: PolicyStorage>(
         &mut self,
         cache: Option<&Cache<PreparedTile>>,
         page: u32,
@@ -339,7 +522,7 @@ impl Radio {
         }
         result.map(|()| self.table())
     }
-    fn construct<S: Storage>(
+    fn construct<S: PolicyStorage>(
         &mut self,
         cache: Option<&Cache<PreparedTile>>,
         page: u32,
@@ -351,26 +534,12 @@ impl Radio {
         ensure!(page > 0, "radio page context generation");
         let now = frame_at(time)?;
         let cache = cache.context("car radio requires the Source tile cache admission")?;
-        if self.charge.is_none() {
-            let bound = Self::invoice();
-            let charge = cache
-                .reserve_temporary_cpu(bound)
-                .with_context(|| format!("car radio CPU admission ({bound} B)"))?;
-            ensure!(cache.owns_temporary_cpu(&charge), "car radio loan owner");
-            self.cars
-                .try_reserve_exact(MAX_CARS)
-                .map_err(|e| anyhow!("car radio station memory: {e}"))?;
-            self.queue
-                .try_reserve_exact(QUEUE)
-                .map_err(|e| anyhow!("car radio effect queue: {e}"))?;
-            self.charge = Some(charge);
-        }
-        let policy = {
-            let _cold = cache
-                .reserve_temporary_cpu(PREFERENCE_RESERVE)
-                .context("car radio preference parse credit")?;
-            load_policy(store)?
-        };
+        self.ensure_preferences(cache, store)?;
+        let policy = self
+            .preferences
+            .as_ref()
+            .expect("paid radio preferences")
+            .policy();
         let saved = preferences::radio_intent(store);
         let mut media = [None; 2];
         let mut host = Host {
@@ -387,11 +556,15 @@ impl Radio {
         };
         let mut controller = Controller::new(saved, policy, &mut host)
             .map_err(|e| anyhow!("radio constructor: {e:?}"))?;
-        // Source Sound.start: setStreaming(on && !hidden && volume > 0).
         controller
             .apply(Command::SetStreaming(streaming), &mut host)
             .map_err(|e| anyhow!("radio initial streaming: {e:?}"))?;
         *host.intent = Some(saved);
+        self.preferences
+            .as_mut()
+            .expect("paid radio preferences")
+            .register(radio_preferences::ListenerId(controller.context() as u64))
+            .map_err(|e| anyhow!("radio policy listener: {e:?}"))?;
         self.session = Some(Session {
             controller,
             page,
@@ -401,10 +574,50 @@ impl Radio {
         self.now = time;
         Ok(())
     }
+    fn ensure_preferences(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        store: &impl PolicyStorage,
+    ) -> Result<()> {
+        if self.charge.is_none() {
+            let bound = Self::invoice();
+            let charge = cache
+                .reserve_temporary_cpu(bound)
+                .with_context(|| format!("car radio CPU admission ({bound} B)"))?;
+            ensure!(cache.owns_temporary_cpu(&charge), "car radio loan owner");
+            let mut cars = Vec::new();
+            let mut queue = Vec::new();
+            cars.try_reserve_exact(MAX_CARS)
+                .map_err(|e| anyhow!("car radio station memory: {e}"))?;
+            queue
+                .try_reserve_exact(QUEUE)
+                .map_err(|e| anyhow!("car radio effect queue: {e}"))?;
+            self.cars = cars;
+            self.queue = queue;
+            self.charge = Some(charge);
+        }
+        if self.preferences.is_none() {
+            let _cold = cache
+                .reserve_temporary_cpu(PREFERENCE_RESERVE)
+                .context("car radio preference parse credit")?;
+            let prefs = load_preferences(store)?;
+            ensure!(
+                prefs.retained_bytes() <= POLICY_BYTES,
+                "radio policy actual retained bound"
+            );
+            self.preferences = Some(prefs);
+        }
+        Ok(())
+    }
     /// The page closed context `page` and every element of it: the owner and
     /// its undelivered effects go. Car stations (Source car.radio) stay.
     pub fn detach(&mut self, page: u32) {
         if self.session.as_ref().is_some_and(|s| s.page == page) {
+            if let (Some(prefs), Some(session)) = (&mut self.preferences, &self.session) {
+                prefs.unregister(radio_preferences::ListenerId(
+                    session.controller.context() as u64
+                ));
+            }
             self.session = None;
             self.queue.clear();
             self.stats.detaches += 1;
@@ -419,27 +632,33 @@ impl Radio {
                 s.controller.lingering().map(|l| l.key),
             )
         });
-        self.cars
-            .retain(|c| keep.is_some_and(|(o, l)| Some(c.key) == o || Some(c.key) == l));
+        self.cars.retain(|c| {
+            keep.is_some_and(|(o, l)| Some(c.owner.key) == o || Some(c.owner.key) == l)
+        });
         self.restored = None;
     }
     /// Source load: `car.radio` of the restored occupied car (native
     /// Remembered::source_value; an invalid number selects on entry).
-    pub fn restore(&mut self, key: u64, value: Option<i32>) {
+    pub fn restore(&mut self, key: CarKey, value: Option<i32>) {
         self.restored = value.map(|v| (key, v));
     }
     fn remembered_seed(&self, key: u64) -> Option<i32> {
-        self.written(key)
-            .or_else(|| self.restored.filter(|(k, _)| *k == key).map(|(_, v)| v))
+        let row = self.cars.iter().find(|c| c.owner.key == key)?;
+        self.written(row.source).or_else(|| {
+            self.restored
+                .filter(|(k, _)| *k == row.source)
+                .map(|(_, v)| v)
+        })
     }
     /// Only actual OwnerStation writes (the Source value of car.radio to save).
-    pub fn written(&self, key: u64) -> Option<i32> {
+    pub fn written(&self, key: CarKey) -> Option<i32> {
+        let row = self.cars.iter().find(|c| c.source == key)?;
         self.session
             .as_ref()
             .and_then(|s| s.controller.owner())
-            .filter(|o| o.key == key)
+            .filter(|o| o.key == row.owner.key)
             .and_then(|o| o.remembered)
-            .or_else(|| self.cars.iter().find(|c| c.key == key).and_then(|c| c.remembered))
+            .or(row.owner.remembered)
     }
     pub fn lingering(&self) -> Option<Linger> {
         self.session.as_ref().and_then(|s| s.controller.lingering())
@@ -469,7 +688,10 @@ impl Radio {
         store: &mut S,
         random: &mut dyn FnMut() -> UnitRandom,
     ) -> Result<source::Receipt> {
-        ensure!(self.session.is_some(), "no car radio owner (sound has not started)");
+        ensure!(
+            self.session.is_some(),
+            "no car radio owner (sound has not started)"
+        );
         if let Some(t) = time {
             frame_at(t)?;
             self.now = t;
@@ -480,7 +702,10 @@ impl Radio {
         } = command
         {
             car.remembered = self.remembered_seed(car.key);
-            self.make_room(car.key);
+            ensure!(
+                self.cars.iter().any(|c| c.owner.key == car.key),
+                "actual radio owner reference absent"
+            );
         }
         let Self {
             session,
@@ -519,25 +744,65 @@ impl Radio {
             }
         }
     }
-    /// Full car memory: forget the oldest entry the owner does not hold.
-    fn make_room(&mut self, key: u64) {
-        if self.cars.len() < MAX_CARS || self.cars.iter().any(|c| c.key == key) {
-            return;
+    /// Resolve only in the existing paid station-memory rows. No actor is
+    /// issued here; Controller references cannot alias a fresh city namespace.
+    pub fn reference(&mut self, source: CarKey, retired: Option<CarKey>) -> Result<u64> {
+        if let Some(row) = self.cars.iter().find(|c| c.source == source) {
+            return Ok(row.owner.key);
         }
-        let s = self.session.as_ref().map(|s| &s.controller);
-        let held = |k: u64| {
-            s.is_some_and(|c| {
-                c.owner().is_some_and(|o| o.key == k) || c.lingering().is_some_and(|l| l.key == k)
-            })
-        };
-        if let Some(at) = self.cars.iter().position(|c| !held(c.key)) {
+        if self.cars.len() == MAX_CARS
+            && let Some(retired) = retired
+            && let Some(at) = self
+                .cars
+                .iter()
+                .position(|c| c.source == retired && !self.held(c.owner.key))
+        {
             self.cars.remove(at);
             self.stats.evicted_cars += 1;
         }
+        ensure!(
+            self.cars.len() < MAX_CARS && self.cars.len() < self.cars.capacity(),
+            "complete admitted radio car memory capacity"
+        );
+        let key = self
+            .next_reference
+            .checked_add(1)
+            .context("radio reference exhausted")?;
+        self.next_reference = key;
+        self.cars.push(Memory {
+            source,
+            owner: Car {
+                key,
+                remembered: None,
+            },
+        });
+        Ok(key)
     }
-    /// A page media event for (page context, controller, stream generation).
-    /// Anything but a current stream of the current controller is stale.
-    #[allow(clippy::too_many_arguments, reason = "Complete page media stamp")]
+    pub fn source_for_reference(&self, key: u64) -> Option<CarKey> {
+        self.cars
+            .iter()
+            .find(|r| r.owner.key == key)
+            .map(|r| r.source)
+    }
+    pub fn retirable(&self) -> impl Iterator<Item = CarKey> + '_ {
+        self.cars
+            .iter()
+            .filter(|r| !self.held(r.owner.key))
+            .map(|r| r.source)
+    }
+    fn held(&self, key: u64) -> bool {
+        self.session.as_ref().is_some_and(|s| {
+            s.controller.owner().is_some_and(|o| o.key == key)
+                || s.controller.lingering().is_some_and(|l| l.key == key)
+        })
+    }
+    pub fn full(&self) -> bool {
+        self.cars.len() == MAX_CARS
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One authentic page/context/stream media-event transaction; all stamp fields are checked before effects"
+    )]
     pub fn media<S: Storage>(
         &mut self,
         page: u32,
@@ -557,7 +822,11 @@ impl Radio {
             self.stats.stale_media += 1;
             return Ok(());
         };
-        let Some(stream) = s.controller.streams().find(|t| t.generation() == generation) else {
+        let Some(stream) = s
+            .controller
+            .streams()
+            .find(|t| t.generation() == generation)
+        else {
             self.stats.stale_media += 1;
             return Ok(());
         };
@@ -621,14 +890,11 @@ impl Radio {
             }
         };
         run(&mut *self, Command::SetStreaming(streaming));
-        if !f.running || !f.on {
-            run(&mut *self, Command::Update { want: false, owner: None });
-        }
         run(
             &mut *self,
             Command::Update {
                 want: f.running && f.on && f.driving && f.four_wheel,
-                owner: f.driving.then_some(Car {
+                owner: (f.driving && f.four_wheel).then_some(Car {
                     key: f.key,
                     remembered: None,
                 }),
@@ -636,7 +902,7 @@ impl Radio {
         );
         match f.near {
             Some(n) => {
-                let near_linger = self.lingering().is_some_and(|l| l.key == f.key && n.gap < 30.);
+                let near_linger = n.near_linger;
                 run(
                     &mut *self,
                     Command::Warm {
@@ -699,6 +965,11 @@ impl Radio {
             "page_noise_bytes": STATIC_NOISE_BYTES,
             "cpu_charge": self.charge.as_ref().map(TemporaryCpu::bytes),
             "invoice": Self::invoice(),
+            "preference_retained_bound":POLICY_BYTES,
+            "preference_edit_temporary_bound":PREFERENCE_RESERVE,
+            "policy":self.policy_view(),
+            "car_capacity":MAX_CARS,
+            "logical_scope":"current browser primary1024 plus Original and old-epoch linger; future parked cohort requires census funding",
             "media_buffering": "browser_managed_unbounded_by_page",
         })
     }
