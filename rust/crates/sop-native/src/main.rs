@@ -60,6 +60,7 @@ mod native_r2_police;
 mod native_ridden_host;
 mod native_physics_io;
 mod native_gpu_retirement;
+mod native_police_gpu;
 mod native_contact_audio;
 mod native_controlled_view;
 mod native_source_hatch;
@@ -776,6 +777,9 @@ struct Gpu {
     target_credit:Option<native_render_targets::Credit>,
     target_failed_credit:Option<native_render_targets::Credit>,
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
+    police_credit:Option<native_police_gpu::Credit>,
+    police_air_credit:Option<native_police_gpu::AirCredit>,
+    police_air_failed_credit:Option<native_police_gpu::AirCredit>,
     parking_picture_cpu:Option<sop_world::streaming::TemporaryCpu>,
     parking_picture_gpu:Option<sop_world::streaming::TemporaryGpu>,
 }
@@ -1312,6 +1316,7 @@ impl App {
         }
     }
     fn interact_native(&mut self) -> Result<bool> {
+        if self.police.cancel_take(){return Ok(true);}
         if self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),self.streaming.as_ref().map(|s|s.index()).or_else(||self.mvp.as_ref().map(|m|&m.world.index)))?{return Ok(true);}
         anyhow::ensure!(self.city_continuation.is_none()&&self.tram_service.takeover.is_none(),"city Source phase is preparing");
         anyhow::ensure!(!self.controls_help.is_open(),"close controls help first");
@@ -3226,23 +3231,36 @@ impl App {
     }
     fn tick_game(&mut self,dt:f64)->Result<bool>{if (self.options.trams||self.options.buses||self.options.funiculars||self.options.ferries)&&!self.photo.active()&&!self.metro_trip.active()&&!self.navigation_map.active(){self.tick_tram_frame(dt)}else{self.tick_world_step(dt)}}
     fn tick_world_step(&mut self, dt: f64) -> Result<bool> {
+        if self.options.police&&self.options.rapier_r2&&self.police.owner.is_none(){
+            #[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_full_source_police_cold_owner"));
+            self.physics.discard_wall_debt();return Ok(false);
+        }
+        if self.city_continuation.is_none()&&self.options.police&&self.options.rapier_r2{
+            let nav=&self.streaming.as_ref().context("full Police actual navigation")?.navigation;
+            let ready=self.police.metadata.as_ref().map(|m|m.ready(nav)).transpose()?.unwrap_or(false);
+            if !ready{
+                #[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_full_source_police_metadata"));
+                self.physics.discard_wall_debt();return Ok(false);
+            }
+        }
+        if !self.game.paused&&!self.prepare_police_take()?{self.physics.discard_wall_debt();return Ok(false);}
         if self.cycle_take.active()&&!self.prepare_cycle_take()?{self.physics.discard_wall_debt();return Ok(false); }
         if let Some(continuation)=self.city_continuation{
             if self.game.paused{self.physics.discard_wall_debt();return Ok(true);}
             anyhow::ensure!(continuation.epoch==self.scene_epoch&&continuation.dt==dt,"retained city Source fixed credit");
             let scope=match continuation.phase{
                 native_city_continuation::Phase::PlayerAir=>{anyhow::ensure!(self.player_air.effects.as_ref().is_some_and(|p|p.epoch==self.scene_epoch&&p.dt==dt),"actual aircraft Source continuation credit");None}
-                native_city_continuation::Phase::PoliceAir=>{anyhow::ensure!(self.police.owner.as_ref().is_some_and(|p|p.air_credit_matches(self.scene_epoch,dt)),"Police air Source continuation fixed credit");None}
+                native_city_continuation::Phase::Police=>{anyhow::ensure!(self.police.owner.as_ref().is_some_and(|p|p.air_credit_matches(self.scene_epoch,dt)),"Police Source continuation fixed credit");self.police.navigation_scope}
                 native_city_continuation::Phase::Brigade=>{let prefix=self.fire.credit.context("Fire continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Fire Source continuation fixed credit");None}
                 native_city_continuation::Phase::Cannon=>{let prefix=self.fire.cannon_credit.context("Cannon Source continuation absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Cannon Source fixed credit");None}
                 native_city_continuation::Phase::Refuse=>{let prefix=self.refuse.credit.context("Refuse continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Refuse Source fixed credit");self.refuse.navigation_scope}
                 native_city_continuation::Phase::Medical=>{let prefix=self.medical.credit.context("medical continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"medical Source continuation fixed credit");None}
                 native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Contacts|native_city_continuation::Phase::Fires|native_city_continuation::Phase::Population=>{let prefix=&self.contact_prefix.as_ref().context("actual contact continuation payload absent")?.frame;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"actual contact Source fixed credit");Some(prefix.scope)}
-            }.or(self.refuse.navigation_scope);
+            }.or(self.refuse.navigation_scope).or(self.police.navigation_scope);
             self.update_city_traffic(dt)?;
             if self.city_continuation.is_some(){self.physics.discard_wall_debt();return Ok(false);}
             let complete=self.finish_world_city_tail(dt)?;
-            if complete&&let Some(scope)=scope{self.streaming.as_mut().context("actual contact navigation owner absent")?.navigation.release_city(scope)?;self.refuse.navigation_scope=None;}
+            if complete&&let Some(scope)=scope{self.streaming.as_mut().context("actual contact navigation owner absent")?.navigation.release_city(scope)?;self.refuse.navigation_scope=None;self.police.navigation_scope=None;}
             return Ok(complete);
         }
         anyhow::ensure!(self.medical.credit.is_none()&&self.fire.credit.is_none()&&self.refuse.credit.is_none(),"untracked service continuation");
@@ -3623,8 +3641,10 @@ impl App {
     fn update_city_traffic_initial(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,true)}
     fn update_city_traffic_mode(&mut self, dt: f64, initial_only: bool) -> Result<()> {
         let player_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::PlayerAir);
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2{self.physics.plan_police_sources(u64::from(self.scene_epoch),self.police.owner.iter().filter(|p|p.full_source()).flat_map(|p|p.birth_regions()))?;}
         if let Some(at)=self.missions.as_ref().and_then(|m|m.car_placement_target()){self.physics.prepare_car_placement(u64::from(self.scene_epoch),sop_core::mission_car::bounds(at)?)?;}
-        let police_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::PoliceAir);
+        let police_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::Police);
         let refuse_resume=self.refuse.pending();
         let medical_resume=self.medical.pending();
         let brigade_resume=self.fire.credit.is_some();
@@ -3894,23 +3914,31 @@ impl App {
         if (!city_resume||police_air_resume||player_air_resume)&&initialized && self.options.police
             && let (Some(police),Some(arrest),Some(nearby),Some(crowd))=(&mut self.police.owner,&mut self.police.arrest,&self.police.nearby,&mut self.city_crowd){
                 let stamp=motion.source_frame_stamp().context("actual police pre-snapshot stamp")?;
-                let environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()};
+                let phase=*self.police.phase_view.get_or_insert(native_police_main::PhaseView{epoch:self.scene_epoch,dt,source:stamp,camera,radius,clock:self.progress.clock.t,dim:self.lighting_state.map_or(0.,|s|s.dark),guns:self.audio_preferences.difficulty(),conditions:sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false}});
+                anyhow::ensure!(phase.epoch==self.scene_epoch&&phase.dt==dt&&phase.source==stamp,"Police retained actual Source view/clock scope");
+                let policy_physics=std::cell::RefCell::new(&mut self.physics);
+                #[cfg(feature="rapier-physics")]
+                let policy_ids=traffic.police_ids().clone();
+                let environment=native_police_main::FullEnvironment{base:native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:phase.clock,camera:phase.camera,radius:phase.radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()},#[cfg(feature="rapier-physics")]physics:&policy_physics,#[cfg(feature="rapier-physics")]ids:&policy_ids,#[cfg(feature="rapier-physics")]scope:(self.scene_epoch,stamp),lifetime:std::marker::PhantomData};
                 let mut target=if let Some(target)=police.air_frame_target(){target}else if let Some(target)=self.player_air.target(&world)?{target}else{native_police_main::target(&base_bodies,&world)?};target.riding=self.tram_service.active()||self.bus_service.active();
                 let mounted=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
                 let protected=crowd.primary_actor_protection(traffic.police_ids(),mounted)?;
-                let pictures=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)+usize::from(matches!(base_bodies.controlled_key(),native_motion::Key::City(_))&&base_bodies.body(base_bodies.controlled_key()).is_some_and(|b|sop_core::traffic::CityVehicle::supported_police_body(b.car)))};
-                let policy_physics=std::cell::RefCell::new(&mut self.physics);
+                let legacy=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)+usize::from(matches!(base_bodies.controlled_key(),native_motion::Key::City(_))&&base_bodies.body(base_bodies.controlled_key()).is_some_and(|b|sop_core::traffic::CityVehicle::supported_police_body(b.car)))};
+                #[cfg(feature="rapier-physics")]
+                let pictures=if police.full_source(){let physical=policy_physics.borrow().r2_contacts_stamp()?;native_police_view::NativeReady::Full(native_police_view::SourceReady{renderer:&gpu.renderer,view:self.police.view.as_ref().context("full Police actual view")?,ids:&policy_ids,bodies:legacy.bodies,scene:native_police_view::SourceScene::Native(&policy_physics),epoch:u64::from(self.scene_epoch),sequence:Some(physical.1),map:stream.index()})}else{native_police_view::NativeReady::Historical(legacy,std::marker::PhantomData)};
+                #[cfg(not(feature="rapier-physics"))]
+                let pictures=native_police_view::NativeReady::Historical(legacy,std::marker::PhantomData);
                 let policy_fire=std::cell::RefCell::new((&mut self.fire.sources,&mut self.fire.fires));
                 let retirement=std::cell::RefCell::new(|vehicle:sop_core::traffic::CityVehicle,driven:bool|{
                     let mut effects=policy_fire.borrow_mut();let(sources,fires)=&mut*effects;
                     if let(Some(sources),Some(fires))=(sources.as_deref_mut(),fires.as_deref_mut()){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
                 });
                 let mut transitions=native_police_main::Transitions{retirement:Some(&retirement),inspector:&mut self.police.inspector,recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.shared_bikes_ui,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
-                police.update(native_police::Frame{epoch:self.scene_epoch,guns:self.audio_preferences.difficulty(),mass:&mut|effect,car|{
+                police.update(native_police::Frame{epoch:self.scene_epoch,guns:phase.guns,mass:&mut|effect,car|{
                     #[cfg(feature="rapier-physics")]
                     if self.options.rapier_r2{return policy_physics.borrow_mut().r2_police_mass(effect,car).map_err(|error|{tracing::error!(%error,"actual same-body roadblock mass");sop_core::network::NetworkError::Invalid("Source roadblock finite mass transition")});}
                     if !effect.authenticates(car){return Err(sop_core::network::NetworkError::Invalid("Source roadblock logical mass transition"));}Ok(())
-                },retirement:Some(&retirement),environment:&environment,bodies:&mut base_bodies,navigation:&stream.navigation,coverage:&stream.coverage,crowd,target,dt,stamp,dim:self.lighting_state.map_or(0.,|s|s.dark),conditions:sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false},protected_ids:protected},traffic,motion,&pictures,&mut random,&mut |police,host,crowd,traffic,motion,effect,random|{
+                },retirement:Some(&retirement),environment:&environment,bodies:&mut base_bodies,navigation:&stream.navigation,coverage:&stream.coverage,crowd,target,dt,stamp,dim:phase.dim,conditions:phase.conditions,protected_ids:protected},traffic,motion,&pictures,&mut random,&mut |police,host,crowd,traffic,motion,effect,random|{
                     use native_police::arrest::Transitions;
                     let(person,tackled)=match effect{
                         native_police::Effect::Busted{person,tackled}=>(person,tackled),
@@ -4019,10 +4047,13 @@ impl App {
                     }result
                 })?;
                 if police.air_pending(){
-                    self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::PoliceAir});
+                    #[cfg(feature="rapier-physics")]
+                    if police.full_source(){let scope=policy_physics.borrow().r2_contacts_stamp()?;self.police.navigation_scope=Some(scope);self.streaming.as_mut().context("Police held navigation")?.navigation.hold_city(scope)?;}
+                    self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Police});
                     #[cfg(feature="rapier-physics")] self.physics.r2_consumer_wait(Some("actual_police_air_source_surface_or_picture"));
                     return Ok(());
                 }
+                self.police.phase_view=None;
                 if police_air_resume{self.city_continuation=None;}
                 #[cfg(feature="rapier-physics")]
                 if self.options.rapier_r2 {native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}
@@ -4094,7 +4125,7 @@ impl App {
             let complete=match complete{Ok(complete)=>complete,Err(error)=>{
                 let mut host=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?;
                 self.refuse.cancel_source(traffic,motion,&mut host)?;self.city_continuation=None;
-                if self.refuse.navigation_scope.take().is_some(){self.streaming.as_mut().context("cancelled Refuse actual navigation")?.navigation.cancel_city();}
+                if self.refuse.navigation_scope.take().or(self.police.navigation_scope.take()).is_some(){self.streaming.as_mut().context("cancelled Refuse actual navigation")?.navigation.cancel_city();}
                 return Err(error);
             }};
             if !complete {
@@ -4258,7 +4289,7 @@ impl App {
                     gpu.renderer.simple_people_ready()&&(self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)))
                 })?;
                 if !complete{
-                    let scope=self.refuse.navigation_scope.unwrap_or((u64::from(self.scene_epoch),traffic.step_sequence()));
+                    let scope=self.police.navigation_scope.or(self.refuse.navigation_scope).unwrap_or((u64::from(self.scene_epoch),traffic.step_sequence()));
                     self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population,source_frame:source_frame.take()});
                     self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::TramDoors});
                     #[cfg(feature="rapier-physics")]
@@ -5858,6 +5889,7 @@ impl App {
                     metro_error,
                     traffic_driver_error,
                     city_people_credit,
+                    police_credit:None,police_air_credit:None,police_air_failed_credit:None,
                     parking_picture_cpu:None,parking_picture_gpu:None,
                 })
             }
@@ -10259,11 +10291,11 @@ impl ApplicationHandler<Event> for App {
                     let from = if self.game.driving {
                         [self.game.car.x, self.game.car.y]
                     } else { [self.game.walker.x, self.game.walker.y] };
-                    let police=if let(Some(metadata),Some(owner))=(&mut self.police.metadata,&self.police.owner){
+                    if let(Some(metadata),Some(owner))=(&mut self.police.metadata,&self.police.owner){
                         match metadata.reconcile(stream.index(),&stream.navigation,&stream.coverage,u64::from(self.scene_epoch),from,owner){
-                            Ok(tiles)=>{self.police.metadata_error=None;tiles},Err(error)=>{self.police.metadata_error=Some(format!("{error:?}"));&[]}
+                            Ok(_)=>{self.police.metadata_error=None;},Err(error)=>{self.police.metadata_error=Some(format!("{error:?}"));}
                         }
-                    }else{&[]};
+                    }
                     // Traffic's real330m graph is metadata interest, separate
                     // from full render/physics packets. Reserved cook headroom
                     // must not make an otherwise supported nearby car lose its
@@ -10272,7 +10304,7 @@ impl ApplicationHandler<Event> for App {
                     let extra=(||->anyhow::Result<([sop_world::streaming::TileId;128],usize)>{
                         let mut tiles=[sop_world::streaming::TileId(0,0);128];let mut len=0;
                         let medical=self.medical.navigation_tiles();let fire=self.fire.navigation_tiles();
-                        for &tile in police.iter().chain(medical.iter()).chain(fire.iter()) {
+                        for &tile in medical.iter().chain(fire.iter()) {
                             if tiles[..len].contains(&tile){continue;}
                             anyhow::ensure!(len<tiles.len(),"city metadata tile union limit");
                             tiles[len]=tile;len+=1;
@@ -10302,7 +10334,8 @@ impl ApplicationHandler<Event> for App {
                         if startup_overflow&&self.menu_loading{self.menu_load_failed(saves::load::Kind::Unsupported,error);return;}
                         self.fail(event_loop,format!("city metadata interest: {error:#}"));return;
                     }};
-                    if self.city_continuation.is_none_or(|c|!matches!(c.phase,native_city_continuation::Phase::Contacts|native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Population)){stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.missions.as_ref().and_then(|m|m.target()),&extra[..len],&self.runtime,&self.proxy);}
+                    let interests=if let Some(metadata)=&mut self.police.metadata{match metadata.join_city(&extra[..len]){Ok(tiles)=>tiles,Err(error)=>{self.fail(event_loop,format!("Police city metadata: {error:?}"));return;}}}else{&extra[..len]};
+                    if self.city_continuation.is_none_or(|c|!matches!(c.phase,native_city_continuation::Phase::Contacts|native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Population)){stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.missions.as_ref().and_then(|m|m.target()),interests,&self.runtime,&self.proxy);}
                 }
                 let photo_interest=match self.photo.streaming(self.scene_epoch) {
                     Ok(interest)=>interest,
@@ -10314,7 +10347,9 @@ impl ApplicationHandler<Event> for App {
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]]))
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
-                    let tram_region=self.cycle_take.support_region().or_else(||self.traffic_take.support_region()).or_else(||self.tram_service.takeover.as_ref().and_then(|t|t.support_region())).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
+                    #[cfg(feature="rapier-physics")]
+                    if self.options.rapier_r2&&let Err(error)=self.physics.plan_police_sources(u64::from(self.scene_epoch),self.police.owner.iter().filter(|p|p.full_source()).flat_map(|p|p.birth_regions())){self.fail(event_loop,format!("Police source support: {error:#}"));return;}
+                    let tram_region=self.police.take_support.or_else(||self.cycle_take.support_region()).or_else(||self.traffic_take.support_region()).or_else(||self.tram_service.takeover.as_ref().and_then(|t|t.support_region())).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let prefix_support=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support);
                     #[cfg(feature="rapier-physics")]

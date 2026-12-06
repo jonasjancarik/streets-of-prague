@@ -2,8 +2,7 @@
 //! The borrowed Scene body and non-Clone lease keep their existing full key.
 use super::*;
 use sop_core::{city_identity::CityActorId,play::{Game,Ground},random::SessionRandom};
-pub(crate) struct Pending{pub epoch:u64,pub id:CityActorId,pub car:[f64;3],pub walker:[f64;3]}
-impl Pending{pub(crate) fn new(epoch:u64,vehicle:&sop_core::traffic::CityVehicle,game:&Game)->Self{Self{epoch,id:vehicle.id(),car:[vehicle.car.x,vehicle.car.y,vehicle.car.h],walker:[game.walker.x,game.walker.y,game.walker.h]}}}
+pub(crate) use crate::native_police::TakeChoice as Pending;
 impl Police{
     pub fn cancel_take(&mut self)->bool{let was=self.pending_take.take().is_some();self.take_support=None;if was{self.owner.shot_readiness(None);}was}
 

@@ -14,9 +14,11 @@ const POINTS: usize = MAX_CARS + 2;
 pub struct Local {
     index: Arc<MapIndex>,
     graph: DriveGraphIdentity,
-    keys: [Option<[i64; 2]>; POINTS],
+    keys:Vec<Option<[i64;2]>>,
+    points:Vec<Option<[f64;2]>>,
     epoch: Option<u64>,
-    wanted: [TileId; 128],
+    wanted:Vec<TileId>,
+    base_len:usize,
     len: usize,
     nearby: NearbyTiles,
     error: Option<NetworkError>,
@@ -24,23 +26,32 @@ pub struct Local {
 }
 impl Local {
     pub fn new(index: Arc<MapIndex>, nav: &Navigation) -> Result<Self, NetworkError> {
-        let memory = nav.drive.budget().reserve_memory(8192)?;
-        let nearby =
-            NearbyTiles::new(128).map_err(|_| NetworkError::Limit("police metadata nearby"))?;
-        if size_of::<Self>() + nearby.retained_bytes() > 8192 {
-            return Err(NetworkError::Limit("police metadata bytes"));
-        }
-        Ok(Self {
-            index,
-            graph: nav.drive.identity(),
-            keys: [None; POINTS],
-            epoch: None,
-            wanted: [TileId(0, 0); 128],
-            len: 0,
-            nearby,
-            error: None,
-            _memory: memory,
-        })
+        Self::new_room(index,nav,POINTS,128)
+    }
+    #[cfg(feature="rapier-physics")]
+    pub fn new_source(index:Arc<MapIndex>,nav:&Navigation,primary:usize)->Result<Self,NetworkError>{
+        if primary!=sop_render::police_cars::MAX_INSTANCES{return Err(NetworkError::Invalid("Native full Police metadata namespace"));}
+        let points=primary+2;
+        Self::new_room(index,nav,points,points*128+128)
+    }
+    fn new_room(index:Arc<MapIndex>,nav:&Navigation,points:usize,tiles:usize)->Result<Self,NetworkError>{
+        let bytes=size_of::<Self>()+points*(size_of::<Option<[i64;2]>>()+size_of::<Option<[f64;2]>>())+tiles*size_of::<TileId>()+size_of::<NearbyTiles>()+128*size_of::<(f64,TileId)>();
+        let memory=nav.drive.budget().reserve_memory(bytes)?;
+        let nearby=NearbyTiles::new(128).map_err(|_|NetworkError::Limit("police metadata nearby"))?;
+        let mut keys=Vec::new();let mut positions=Vec::new();let mut wanted=Vec::new();
+        keys.try_reserve_exact(points).map_err(|_|NetworkError::Limit("police metadata keys"))?;
+        positions.try_reserve_exact(points).map_err(|_|NetworkError::Limit("police metadata positions"))?;
+        wanted.try_reserve_exact(tiles).map_err(|_|NetworkError::Limit("police metadata union"))?;
+        if keys.capacity()!=points||positions.capacity()!=points||wanted.capacity()!=tiles||size_of::<Self>()+points*(size_of::<Option<[i64;2]>>()+size_of::<Option<[f64;2]>>())+tiles*size_of::<TileId>()+nearby.retained_bytes()>bytes{return Err(NetworkError::Limit("police metadata paid layout"));}
+        keys.resize(points,None);positions.resize(points,None);
+        Ok(Self{index,graph:nav.drive.identity(),keys,points:positions,wanted,base_len:0,epoch:None,len:0,nearby,error:None,_memory:memory})
+    }
+    /// Append the unchanged other Native interests to this same prepaid owner.
+    /// Reconcile's cached Police prefix is preserved between scheduling passes.
+    pub fn join_city(&mut self,tiles:&[TileId])->Result<&[TileId],NetworkError>{
+        self.wanted.truncate(self.base_len);
+        for &tile in tiles{if !self.wanted.contains(&tile){if self.wanted.len()==self.wanted.capacity(){return Err(NetworkError::Limit("actual city metadata union"));}self.wanted.push(tile);}}
+        Ok(&self.wanted)
     }
     pub fn reconcile(
         &mut self,
@@ -54,12 +65,15 @@ impl Local {
         if !Arc::ptr_eq(index, &self.index) || !nav.drive.owns_identity(&self.graph) {
             return Err(NetworkError::Invalid("foreign police metadata owner"));
         }
-        let mut points = [None; POINTS];
-        points[0] = Some(me);
-        for (out, car) in points[1..=MAX_CARS].iter_mut().zip(police.cars()) {
-            *out = Some([car.vehicle.car.x, car.vehicle.car.y]);
+        self.points.fill(None);
+        self.points[0]=Some(me);
+        let mut n=1;
+        for point in police.cars().iter().map(|c|[c.vehicle.car.x,c.vehicle.car.y]).chain(police.contact_officers().iter().filter(|_|police.full_source()).map(|o|o.actor.point)){
+            if n==self.points.len()-1{return Err(NetworkError::Limit("actual Police metadata primary union"));}
+            self.points[n]=Some(point);n+=1;
         }
-        points[POINTS - 1] = police.wanted.known();
+        self.points[n]=police.wanted.known();
+        let points=&self.points;
         if points
             .iter()
             .flatten()
@@ -70,16 +84,17 @@ impl Local {
         }
         // Native scheduling bucket only. Actual Source nearby queries remain
         // exact: 500m covers their 330m radius plus the <142m bucket movement.
-        let keys = points.map(|p| p.map(|p| p.map(|v| (v / 100.).floor() as i64)));
-        if self.epoch == Some(epoch) && self.keys == keys {
+        let same=points.iter().zip(&self.keys).all(|(p,key)|p.map(|p|p.map(|v|(v/100.).floor()as i64))==*key);
+        if self.epoch == Some(epoch) && same {
             return self.error.map_or(Ok(&self.wanted[..self.len]), Err);
         }
         self.epoch = Some(epoch);
-        self.keys = keys;
+        for (out,p) in self.keys.iter_mut().zip(points){*out=p.map(|p|p.map(|v|(v/100.).floor()as i64));}
+        self.wanted.clear();
         self.len = 0;
         self.error = None;
         let result = (|| {
-            for point in points.into_iter().flatten() {
+            for &point in points.iter().flatten() {
                 if coverage.at(point).is_none() {
                     return Err(NetworkError::Invalid("police metadata outside map"));
                 }
@@ -90,23 +105,28 @@ impl Local {
                     if self.wanted[..self.len].contains(&tile) {
                         continue;
                     }
-                    if self.len == 128 {
+                    if self.len == self.wanted.capacity() {
                         return Err(NetworkError::Limit("police metadata tile union"));
                     }
-                    self.wanted[self.len] = tile;
+                    self.wanted.push(tile);
                     self.len += 1;
                 }
             }
             Ok(())
         })();
         if let Err(error) = result {
-            self.len = 0;
+            self.len = 0;self.base_len=0;self.wanted.clear();
             self.error = Some(error);
             return Err(error);
         }
+        self.base_len=self.len;
         Ok(&self.wanted[..self.len])
     }
+    pub(crate) fn ready(&self,nav:&Navigation)->Result<bool,anyhow::Error>{
+        if self.epoch.is_none()||self.error.is_some(){return Ok(false);}
+        nav.startup_scope_ready(&self.index,&self.wanted[..self.base_len])
+    }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"epoch":self.epoch,"tiles":self.len,"error":self.error.map(|e|format!("{e:?}")),"byte_reservation":8192})
+        serde_json::json!({"epoch":self.epoch,"tiles":self.len,"error":self.error.map(|e|format!("{e:?}")),"byte_reservation":self._memory.bytes(),"point_capacity":self.points.capacity(),"tile_capacity":self.wanted.capacity()})
     }
 }

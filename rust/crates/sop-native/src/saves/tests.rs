@@ -384,7 +384,7 @@ fn supported_police_heat_is_owned_opt_in_and_new_capture_keeps_source_schema() {
     for raw in ["4","8.999"]{let data=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();restore::Resume::from_data(Arc::new(data),&index()).unwrap().with_police(true).qualify("#a03f3f").unwrap();}
     for raw in ["9","25"]{let data=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();assert!(restore::Resume::from_data(Arc::new(data),&index()).unwrap().with_police(true).qualify("#a03f3f").is_err());}
     #[cfg(feature="rapier-physics")]
-    for (raw,accepted) in [("9",true),("15.999",true),("16",false),("25",false)] {
+    for (raw,accepted) in [("9",true),("15.999",true),("16",true),("25",true),("40",true),("40.001",false)] {
         let d=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();let original=persistence::encode(&d).unwrap();
         let r=restore::Resume::from_data(Arc::new(d.clone()),&index()).unwrap().with_police(true).with_r2_police(true);
         assert_eq!(r.qualify("#a03f3f").is_ok(),accepted);assert_eq!(persistence::encode(&d).unwrap(),original);

@@ -13,7 +13,7 @@ pub(crate) struct Prefix{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
     PlayerAir,
-    PoliceAir,
+    Police,
     Brigade,
     Medical,
     Refuse,

@@ -12,6 +12,11 @@ pub(crate) use tracks::Source as TrackSource;
 use sop_app::police_presentation::Fade;
 #[derive(Default)]
 pub struct State {
+    sirens:Option<Box<Sirens>>,
+    pub(crate) navigation_scope:Option<(u64,u64)>,
+    pub(crate) phase_view:Option<PhaseView>,
+    pub(crate) pending_take:Option<Box<PendingTake>>,
+    pub(crate) take_support:Option<[[f64;2];2]>,
     pub owner: Option<native_police::State>,
     pub inspector: Option<native_police::inspector::Inspector>,
     pub inspector_updated: bool,
@@ -48,6 +53,12 @@ pub struct State {
     fade: Fade,
     pub sight_target: Option<[f64;2]>,
 }
+#[derive(Clone,Copy)]
+pub(crate) struct PhaseView{pub epoch:u32,pub dt:f64,pub source:u64,pub camera:Camera,pub radius:f64,pub clock:f64,pub dim:f64,pub guns:sop_core::police::GunDifficulty,pub conditions:sop_core::vehicle::RoadConditions}
+pub(crate) struct PendingTake{pub choice:native_police::TakeChoice,_memory:sop_core::network::GraphMemory}
+impl PendingTake{pub fn new(budget:&sop_core::network::GraphBudget,choice:native_police::TakeChoice)->Result<Box<Self>>{let memory=budget.reserve_memory(std::mem::size_of::<Self>())?;Ok(Box::new(Self{choice,_memory:memory}))}}
+struct Sirens{rows:Vec<audio::SirenInput>,_memory:sop_core::network::GraphMemory}
+impl Sirens{fn new(budget:&sop_core::network::GraphBudget)->Result<Box<Self>>{let capacity=sop_render::police_cars::MAX_INSTANCES;let memory=budget.reserve_memory(std::mem::size_of::<Self>()+capacity*std::mem::size_of::<audio::SirenInput>())?;let mut rows=Vec::new();rows.try_reserve_exact(capacity)?;anyhow::ensure!(rows.capacity()==capacity,"actual Police siren union allocation");Ok(Box::new(Self{rows,_memory:memory}))}}
 impl State {
     pub fn complete_tracks(&mut self,done:TrackCompleted,stream:Option<&Streaming>){if self.tracks_pending!=Some(done.serial){return;}self.tracks_pending=None;let Some(stream)=stream else{return;};match done.finish(stream){Ok(Some(source))=>{self.tracks=Some(source);self.tracks_error=None;},Ok(None)=>{},Err(error)=>self.tracks_error=Some(format!("{error:#}"))}}
     pub fn complete(
@@ -258,6 +269,7 @@ impl State {
         }
     }
     pub fn rebind_presentation(&mut self, epoch: u32) {
+        self.cancel_take();self.navigation_scope=None;self.phase_view=None;
         self.epoch = Some(epoch);
         if let Some(inspector) = &mut self.inspector {
             inspector.rebind(u64::from(epoch));
@@ -267,7 +279,9 @@ impl State {
     pub fn fade_at(&self, now: f64) -> f32 {
         self.fade.value(now)
     }
+    pub(crate) fn cancel_take(&mut self)->bool{let was=self.pending_take.take().is_some();self.take_support=None;was}
     pub fn reset_scene(&mut self, heat: f64) {
+        self.cancel_take();self.navigation_scope=None;self.sirens=None;
         self.fade = Default::default();
         self.sight_target=None;self.air_spot=None;self.tracks_pending=None;
         self.wasted_seen = None;
@@ -290,6 +304,37 @@ pub struct Environment<'a, 'b> {
     pub radius: f64,
     pub nearby: Option<&'a RefCell<NearbyTiles>>,
     pub(crate) tracks:Option<&'a tracks::Source>,
+}
+/// Native phase adapter adds only the current sealed query to the established
+/// World/signal/visibility provider. Other Native users keep Environment unchanged.
+pub struct FullEnvironment<'a,'b,'s>{
+    pub base:Environment<'a,'b>,
+    #[cfg(feature="rapier-physics")]pub physics:&'a RefCell<&'s mut crate::native_physics_main::State>,
+    #[cfg(feature="rapier-physics")]pub ids:&'a sop_core::city_identity::CityIds,
+    #[cfg(feature="rapier-physics")]pub scope:(u32,u64),
+    pub lifetime:std::marker::PhantomData<&'s ()>,
+}
+impl FullEnvironment<'_,'_,'_>{pub(crate) fn callback_scope(&self,a:[f64;2],b:[f64;2])->Result<Option<[f64;2]>,NetworkError>{self.base.callback_scope(a,b)}}
+impl<'b> native_police::Environment for FullEnvironment<'_,'b,'_>{
+    type World=GroundView<'b>;
+    fn world(&self)->&Self::World{self.base.world}
+    fn air_height(&self,p:[f64;2])->Result<Option<f64>,NetworkError>{native_police::Environment::air_height(&self.base,p)}
+    fn offscreen(&self,p:[f64;2])->bool{native_police::Environment::offscreen(&self.base,p)}
+    fn track_near(&self,p:[f64;2],r:f64)->Result<Option<bool>,NetworkError>{native_police::Environment::track_near(&self.base,p,r)}
+    fn foot_scope(&self,a:[f64;2],b:[f64;2])->Result<(),NetworkError>{native_police::Environment::foot_scope(&self.base,a,b)}
+    fn red_against(&self,p:[f64;2],h:f64,f:f64)->Result<bool,NetworkError>{native_police::Environment::red_against(&self.base,p,h,f)}
+    #[cfg(feature="rapier-physics")]
+    fn birth_frame(&self,source:(u32,u64))->Result<native_police::BirthFrame,NetworkError>{
+        let state=self.physics.try_borrow().map_err(|_|NetworkError::Invalid("Native Police sealed birth borrow"))?;
+        let scene=state.police_scene().ok_or(NetworkError::Invalid("Native Police actual Scene absent"))?;
+        native_police::source_birth_clearance::frame(scene,self.base.stream.index(),Some(self.scope),source)
+    }
+    #[cfg(feature="rapier-physics")]
+    fn source_birth<H:native_motion::HostBodies>(&self,car:&sop_core::driving::Car,support:&sop_core::support::Support,id:Option<sop_core::city_identity::CityActorId>,scope:(u32,u64),peers:native_police::BirthPeers<'_,H>)->Result<native_police::BirthReady,NetworkError>{
+        let state=self.physics.try_borrow().map_err(|_|NetworkError::Invalid("Native Police reentrant sealed Scene"))?;
+        let scene=state.police_scene().ok_or(NetworkError::Invalid("Native Police actual Scene absent"))?;
+        native_police::source_birth_clearance::clear(self.base.world,self.base.stream.index(),&self.base.stream.coverage,self.ids,scene,Some(self.scope),car,support,id,scope,peers)
+    }
 }
 pub struct Transitions<'a> {
     pub retirement:Option<&'a native_traffic::SourceRetirement<'a>>,
@@ -377,7 +422,7 @@ impl native_police::arrest::Transitions for Transitions<'_> {
             Retired::None => {}
         }
         #[cfg(feature="rapier-physics")]
-        if police.r2_people.prepared(){
+        if police.r2_people_prepared(){
             let key=match actual{Retired::Original(_)=>Some(native_motion::Key::Foreground),Retired::City(p)=>Some(native_motion::Key::City(p.vehicle().id())),Retired::None=>None};
             if let Some(key)=key{
                 if police.r2_retired.contains(&Some(key)){return Err(NetworkError::Invalid("duplicate R2 retirement proof"));}
@@ -690,6 +735,7 @@ impl App {
         }
         if gpu.renderer.police_air_ready(&owner.assets().air,1){gpu.renderer.update_police_effects(&owner.assets().air,&owner.tracers,spot)?;}
         self.police.air_spot=spot;
+        if owner.full_source(){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;}
         Ok(())
     }
     pub(super) fn prepare_police_air(&mut self){
@@ -703,17 +749,21 @@ impl App {
         let result=(||->Result<Option<(TemporaryCpu,Vec<sop_render::police_air::AircraftInstance>)>>{
             let coordinator=sop_render::police_air::coordinator_bytes(source,capacity)?;
             let inputs=capacity.checked_mul(std::mem::size_of::<sop_render::police_air::AircraftInstance>()).context("air input invoice")?;
-            let retained=coordinator.checked_add(inputs).context("air retained invoice")?;
+            let retained=coordinator.checked_add(inputs).and_then(|b|b.checked_add(std::mem::size_of::<crate::native_police_gpu::AirCredit>())).context("air retained invoice")?;
             // Old CPU/GPU owners stay live until synchronous replacement.
             // Charge the complete upload overlap before allocation.
             let staging=retained.checked_add(sop_render::police_air::gpu_bytes(source,capacity)? as usize).context("air staging invoice")?;
             let Some(mut permit)=stream.cache.reserve_temporary_cpu(staging)else{return Ok(None);};
+            if self.options.rapier_r2&&self.options.police{gpu.police_air_failed_credit=Some(crate::native_police_gpu::AirCredit::reserve(&stream.cache,&gpu.renderer,source,capacity)?);}
             let mut input=Vec::new();input.try_reserve_exact(capacity)?;
             anyhow::ensure!(input.capacity()==capacity,"actual air input capacity");
             self.police.air_gpu_attempt=Some((gpu.renderer.owner_stamp(),capacity));
-            let ready=self.runtime.block_on(gpu.renderer.prepare_police_air(source,capacity))?;
+            let prepared=self.runtime.block_on(gpu.renderer.prepare_police_air(source,capacity));
+            self.runtime.block_on(gpu.renderer.wait_source_preparation())?;
+            let ready=prepared?;
             anyhow::ensure!(ready.status().cpu_bytes<=coordinator,"actual air coordinator invoice");
             gpu.renderer.install_police_air(ready,source)?;
+            if let Some(mut credit)=gpu.police_air_failed_credit.take(){credit.failed_upload=None;gpu.police_air_credit=Some(credit);}
             permit.shrink_to(retained)?;Ok(Some((permit,input)))
         })();
         match result{Ok(Some((permit,input)))=>{self.police.air_cpu=Some(permit);self.police.air_inputs=input;self.police.air_capacity=capacity;self.police.gpu_error=None;},Ok(None)=>{},Err(error)=>self.police.gpu_error=Some(format!("police air: {error:#}"))}
@@ -765,12 +815,12 @@ impl App {
         if !self.police.cpu_compact
             && let Some(permit) = self.police.cpu.as_mut().and_then(Arc::get_mut)
         {
-            let bytes = assets.retained_bytes()+sop_render::police_cars::cpu_preparation_bytes(&assets.bodies)
+            let bytes = assets.retained_bytes()+if self.options.rapier_r2{0}else{sop_render::police_cars::cpu_preparation_bytes(&assets.bodies)
                 + assets
                     .roles()
                     .iter()
                     .map(|role| sop_render::city_avatars::police_people_cpu_capacity_bytes(role))
-                    .sum::<usize>();
+                    .sum::<usize>()};
             if let Err(error) = permit.shrink_to(bytes) {
                 self.police.error = Some(format!(
                     "actual police retained/GPU-coordinator credit: {error}"
@@ -779,6 +829,15 @@ impl App {
             }
             self.police.cpu_compact = true;
         }
+        if self.options.rapier_r2 {
+            let Some(gpu)=&mut self.gpu else{return;};
+            let result=(||->Result<()>{
+                if gpu.police_credit.is_none(){gpu.police_credit=Some(crate::native_police_gpu::Credit::reserve(&stream.cache,&gpu.renderer,assets)?);}
+                self.runtime.block_on(gpu.police_credit.as_mut().expect("paid Police owner").prepare(&stream.cache,&mut gpu.renderer,assets))
+            })();
+            if let Err(error)=result{self.police.gpu_error=Some(format!("full Native Police admission: {error:#}"));return;}
+            self.police.gpu_error=None;
+        }else{
         if let Some(gpu) = &mut self.gpu {
             let ready = gpu.renderer.police_cars_ready(&assets.bodies)
                 && assets
@@ -817,7 +876,11 @@ impl App {
                 self.police.gpu_error = result.err().map(|e| format!("{e:#}"));
             }
         }
+
+        }
         if self.police.owner.is_none() {
+            #[cfg(feature="rapier-physics")]
+            if self.options.rapier_r2&&self.physics.police_scene().is_none_or(|s|!s.r2_acknowledged(u64::from(self.scene_epoch)).unwrap_or(false)){return;}
             let (Some(traffic), Some((motion, _)), Some(prepared)) = (
                 &self.city_traffic,
                 &self.city_motion,
@@ -828,7 +891,7 @@ impl App {
             let result = (|| -> Result<_> {
                 let snapshot_capacity = traffic.police_ids().namespace_capacity();
                 let snapshot_memory = stream.navigation.drive.budget().reserve_memory(
-                    snapshot_capacity * std::mem::size_of::<native_traffic::PersonObstacle>(),
+                    std::mem::size_of::<State>()+snapshot_capacity * std::mem::size_of::<native_traffic::PersonObstacle>(),
                 )?;
                 let mut people_snapshot = Vec::new();
                 people_snapshot.try_reserve_exact(snapshot_capacity)?;
@@ -836,33 +899,46 @@ impl App {
                     people_snapshot.capacity() == snapshot_capacity,
                     "actual City person snapshot allocation"
                 );
-                let owner = native_police::State::new(
-                    &stream.navigation,
-                    traffic,
-                    motion,
-                    assets.clone(),
-                    self.police.heat,
-                )?.with_r2_response(self.options.rapier_r2);
                 let arrest = native_police::arrest::Scene::new(
                     stream.index().clone(),
                     prepared.footfall.clone(),
                     &stream.navigation,
                 )?;
-                let view = native_police_view::View::new(stream.navigation.drive.budget())?;
-                let metadata = crate::native_police_metadata::Local::new(
-                    stream.index().clone(),
+                let view = if self.options.rapier_r2 {
+                    #[cfg(feature="rapier-physics")]{native_police_view::View::new_source(stream.navigation.drive.budget(),traffic.police_ids().capacity())?}
+                    #[cfg(not(feature="rapier-physics"))]{anyhow::bail!("full Police requires Physical Native")}
+                }else{native_police_view::View::new(stream.navigation.drive.budget())?};
+                let metadata=if self.options.rapier_r2{
+                    #[cfg(feature="rapier-physics")]{crate::native_police_metadata::Local::new_source(stream.index().clone(),&stream.navigation,traffic.police_ids().capacity())?}
+                    #[cfg(not(feature="rapier-physics"))]{anyhow::bail!("full Police actual metadata requires Physical Native")}
+                }else{crate::native_police_metadata::Local::new(stream.index().clone(),&stream.navigation)?};
+                let inspector=native_police::inspector::Inspector::new(traffic.police_ids().clone(),stream.navigation.drive.budget(),u64::from(self.scene_epoch))?;
+                let sirens=Sirens::new(stream.navigation.drive.budget())?;
+                let owner=if self.options.rapier_r2{
+                    #[cfg(feature="rapier-physics")]{
+                        let scene=self.physics.police_scene().context("full Police awaits actual cold Scene")?;
+                        anyhow::ensure!(scene.r2_acknowledged(u64::from(self.scene_epoch)).unwrap_or(false),"full Police awaits acknowledged cold Scene");
+                        let gpu=self.gpu.as_ref().context("full Police funded renderer")?;
+                        let pictures=native_police_view::SourceReady{renderer:&gpu.renderer,view:&view,ids:traffic.police_ids(),bodies:0,scene:native_police_view::SourceScene::Cold(scene),epoch:u64::from(self.scene_epoch),sequence:None,map:stream.index()};
+                        let mut wanted=Some(sop_core::police::Wanted::new(stream.navigation.drive.budget(),self.police.heat)?);
+                        let seed=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x9e3779b9,|d|d.subsec_nanos().wrapping_add(0x9e3779b9));
+                        native_police::State::new_source(&stream.navigation,traffic,motion,assets.clone(),&mut wanted,seed,&pictures)?
+                    }
+                    #[cfg(not(feature="rapier-physics"))]{anyhow::bail!("full Police requires Physical Native")}
+                }else{ native_police::State::new(
                     &stream.navigation,
-                )?;
+                    traffic,
+                    motion,
+                    assets.clone(),
+                    self.police.heat,
+                )?.with_r2_response(self.options.rapier_r2)};
                 Ok((
                     owner,
                     arrest,
                     view,
                     metadata,
-                    native_police::inspector::Inspector::new(
-                        traffic.police_ids().clone(),
-                        stream.navigation.drive.budget(),
-                        u64::from(self.scene_epoch),
-                    )?,
+                    inspector,
+                    sirens,
                     people_snapshot,
                     snapshot_memory,
                 ))
@@ -874,9 +950,11 @@ impl App {
                     view,
                     metadata,
                     inspector,
+                    sirens,
                     people_snapshot,
                     snapshot_memory,
                 )) => {
+                    self.police.sirens=Some(sirens);
                     self.police.inspector = Some(inspector);
                     self.police.owner = Some(owner);
                     self.police.wasted_seen = Some(self.recovery.wasted);
@@ -939,40 +1017,33 @@ impl App {
                 _ => (u64::from(self.scene_epoch) << 32) | 2,
             },
         );
-        let mut sources = [audio::SirenInput {
-            key: 0,
-            kind: audio::SirenKind::Police,
-            x: 0.,
-            y: 0.,
-            vx: 0.,
-            vy: 0.,
-        }; native_police::MAX_CARS+sop_core::ambulance::RETAINED_RIGS+sop_core::brigade::RETAINED_ENGINES+1];
-        let mut len = 0;
+        let Some(bank)=&mut self.police.sirens else{return;};
+        let sources=&mut bank.rows;
+        sources.clear();
         if let Some(owner) = &self.police.owner {
             for c in owner.cars().iter().filter(|c| !c.calm && !c.wrecked) {
                 let car = &c.vehicle.car;
-                sources[len] = audio::SirenInput {
+                sources.push(audio::SirenInput {
                     key: c.vehicle.id().encoded(),
                     kind: audio::SirenKind::Police,
                     x: car.x,
                     y: car.y,
                     vx: car.vx,
                     vy: car.vy,
-                };
-                len += 1;
+                });
             }
         }
         if let Some(medical)=&self.medical.owner{
-            for r in medical.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::ambulance::Phase::Go){let c=&r.vehicle.car;sources[len]=audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+            for r in medical.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::ambulance::Phase::Go){let c=&r.vehicle.car;sources.push(audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
         }
-        if self.game.driving&&sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+        if self.game.driving&&sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources.push(audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
         if let Some(fire)=&self.fire.owner{
-            for r in fire.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::brigade::Phase::Go){let c=&r.vehicle.car;sources[len]=audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+            for r in fire.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::brigade::Phase::Go){let c=&r.vehicle.car;sources.push(audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
         }
-        if self.game.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
-        if self.game.driving&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Police,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+        if self.game.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources.push(audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
+        if self.game.driving&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources.push(audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Police,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
         sound.sirens(audio::SirenFrame {
-            sources: &sources[..len],
+            sources,
             listener: audio::SirenListener {
                 x: listener.x,
                 y: listener.y,
@@ -984,6 +1055,10 @@ impl App {
     }
     pub(super) fn police_status(&self) -> serde_json::Value {
         let mut status=serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"air":self.police.owner.as_ref().and_then(|p|p.air()).map(|a|a.status()),"air_cpu_credit":self.police.air_cpu.as_ref().map(|p|p.bytes()),"air_render":self.gpu.as_ref().and_then(|g|g.renderer.police_air_status()),"tracks":self.police.tracks.as_ref().map(|t|t.status()),"tracks_loading":self.police.tracks_pending.is_some(),"tracks_error":self.police.tracks_error,"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&a.roles().iter().all(|role|g.renderer.police_people_ready_for(&role.source))&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"officer_roles":g.renderer.police_person_roles(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))});
+        status["full_source_credits"]=self.gpu.as_ref().map(|g|serde_json::json!({"cars_officers":g.police_credit.as_ref().map(|c|c.bytes()),"air":g.police_air_credit.as_ref().map(|c|c.bytes()),"air_candidate":g.police_air_failed_credit.as_ref().map(|c|c.bytes())})).into();
+        status["full_source_officers"]=self.gpu.as_ref().and_then(|g|g.renderer.source_police_people_status()).map(|s|serde_json::to_value(s).expect("typed Police picture status")).into();
+        status["take_support"]=self.police.take_support.into();
+        status["pending_take"]=self.police.pending_take.as_ref().map(|p|serde_json::json!({"epoch":p.choice.epoch,"id":p.choice.id,"car":p.choice.car,"walker":p.choice.walker})).into();
         status["owned"]=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)).map(|id|serde_json::json!({"id":id,"beacon":self.game.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights),"source_taken":self.player_vehicle.source_police_taken()})).into();
         status
     }

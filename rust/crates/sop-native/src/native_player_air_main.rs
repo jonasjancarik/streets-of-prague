@@ -607,6 +607,7 @@ impl App {
         }
         gpu.renderer
             .update_aircraft(source, &self.police.air_inputs)?;
+        if self.police.owner.as_ref().is_some_and(|p|p.full_source()){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;}
         Ok(())
     }
     pub(super) fn prepare_player_air(&mut self) {

@@ -352,6 +352,8 @@ impl Renderer {
     /// Immutable model plus exact mutable banks; the registration atlas remains
     /// owned and charged once by Hatch. Caller pays actual candidate/Queue loans.
     pub fn police_cars_gpu_bytes(&self,s:&PreparedPolice)->Result<u64>{gpu_bytes(s,crate::road_pose::Mode::for_renderer(self))}
+    /// Maximum existing four packet writes; immutable model storage is excluded.
+    pub fn police_cars_queue_bytes(&self)->u64{(MAX_INSTANCES*(INSTANCE_BYTES+size_of::<dents::Dents>())+EXTERNAL_WHEEL_BYTES)as u64+beacon_bytes(crate::road_pose::Mode::for_renderer(self))}
     pub fn police_beacon_faces(&self)->usize{self.police_cars.as_ref().map_or(0,|p|p.frame.beacons.len())}
     pub async fn prepare_police_cars(&self, s: &PreparedPolice) -> Result<ReadyPoliceCars> {
         self.device_loss

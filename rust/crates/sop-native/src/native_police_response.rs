@@ -489,7 +489,7 @@ impl State {
                 wrecked: false,
                 halt: false,
                 held: self.full_source(),
-                source_birth:if self.full_source(){Some((frame.epoch,frame.stamp))}else{None},
+                source_birth:if self.full_source(){Some(frame.environment.birth_frame((frame.epoch,frame.stamp))?.marker())}else{None},
                 transform,
             });
         Ok(())
