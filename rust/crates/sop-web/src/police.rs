@@ -72,6 +72,7 @@ impl DerefMut for Law{fn deref_mut(&mut self)->&mut Wanted{match self{Self::Cold
 
 pub(crate) struct Police{
     pub owner:Box<crate::native_police::State>,
+    pub metadata:Option<crate::native_police_metadata::Local>,
     pub arrest:Box<crate::native_police::arrest::Scene<crate::source::footfall::ArrivalDensity>>,
     pub view:crate::native_police_view::View,
     pub signals:crate::native_signal_placement::State,
@@ -100,10 +101,11 @@ impl Police{
         let arrest=Box::new(crate::native_police::arrest::Scene::new(index.clone(),density.arrival(index,&nav.walk)?,nav).context("Police actual same-map arrival owner")?);
         let mut signals=crate::native_signal_placement::State::new(traffic.police_signal_source().context("same Police/Traffic signal source")?.clone(),index,&nav.drive).context("Police actual signal placement owner")?;
         signals.sync_graph(&nav.drive,nav.revision())?;
+        let metadata=if index.area=="praha"{Some(crate::native_police_metadata::Local::new_source(index.clone(),nav,primary).context("Police actual full Source local topology room")?)}else{None};
         let ready=Pictures{scope:crate::native_police_view::SourceReady{renderer,view:&view,ids:traffic.police_ids(),bodies:count,scene:crate::native_police_view::SourceScene::Cold(scene),epoch,sequence:None,map:index},room:pose_room(0,traffic.police_ids().capacity())?};
         let owner=Box::new(crate::native_police::State::new_source(nav,traffic,motion,assets.models.clone(),wanted,air_seed,&ready).context("Police actual Source owner/search storage")?);
         // No fallible work follows the successful linear Wanted transfer.
-        Ok(Box::new(Self{owner,arrest,view,signals,recovery:Default::default(),shake:0.,assets:assets.clone(),scope:None,pending_take:None,take_support:None,fade:Default::default(),rows:std::array::from_fn(|_|String::with_capacity(128)),_wrappers:wrappers}))
+        Ok(Box::new(Self{owner,metadata,arrest,view,signals,recovery:Default::default(),shake:0.,assets:assets.clone(),scope:None,pending_take:None,take_support:None,fade:Default::default(),rows:std::array::from_fn(|_|String::with_capacity(128)),_wrappers:wrappers}))
     }
 }
 

@@ -7,7 +7,7 @@ export async function saveOccupied(page){return page.evaluate(slot=>__rust.saveS
 export async function observeSourceSaves(page,carRaw,braked,exited){
  const validator=await sourceValidator();assert(validator.upgrade(JSON.parse(carRaw)),'actual Source validator rejected browser occupied save');
  const footRaw=await page.evaluate(slot=>__rust.saveSlot(slot,1700000000002),FOOT),foot=JSON.parse(footRaw);
- assert(validator.upgrade(foot));assert.equal(foot.v,2);assert.equal(foot.car,null);assert.equal(foot.area,'ujezd');
+ assert(validator.upgrade(foot));assert.equal(foot.v,2);assert.equal(foot.car,null);assert.equal(foot.area,braked.streaming?.area||'ujezd');
  assert.equal(await page.evaluate(slot=>localStorage.getItem('save:'+slot),FOOT),footRaw,'canonical same-origin Source slot differs');
  const moved=await page.evaluate(()=>__rust.step(60,{throttle:1,steer:.25}));assert(moved.game.distance_walked>exited.game.distance_walked+.5);
  await page.evaluate(slot=>__rust.loadSlot(slot),FOOT);const restoredFoot=await page.evaluate(()=>__rust.status());

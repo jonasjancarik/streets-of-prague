@@ -58,7 +58,7 @@ impl City {
             return Ok(false);
         }
         self.crowd
-            .sync_graph(&self.roads.walk, self.roads.ready_tiles() as u64)?;
+            .sync_graph(&self.roads.walk, self.roads.revision())?;
         self.arrival.begin(random)?;
         if !people::construct(&mut self.arrival,&mut self.crowd,&self.roads,&self.coverage,self.at,world,wardrobe,&mut|p|assets.person(mvp,p))?{
             self.wait=Some("actual_source_people_constructors");return Ok(false);

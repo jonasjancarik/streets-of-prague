@@ -104,7 +104,17 @@ impl City{
     pub fn metadata_current(&self,key:super::source::grounds::Key)->bool{key.epoch==self.epoch&&self.metadata==Some(key)}
     pub fn next_metadata(&mut self,coverage:&sop_world::streaming::Coverage)->Result<Option<super::source::grounds::Key>>{
         if self.error.is_some()||self.metadata_sealed()||self.queued.is_some(){return Ok(None);}
+        if let Some(key)=self.metadata{return Ok(Some(key));}
         let anchor=if self.ready(){self.at}else{self.stock.metadata_target(self.at)};
+        if let Some(police)=self.wanted.police_mut()&&let Some(metadata)=police.metadata.as_mut(){
+            let index=self.roads.index()?;
+            let tiles=metadata.reconcile(&index,&self.roads,coverage,self.epoch,anchor,&police.owner)?;
+            self.roads.set_domain(tiles.iter().copied())?;
+        }else{self.roads.cold_domain(coverage,anchor)?;}
+        if self.roads.retirement_pending&&!self.topology_sealed(){
+            self.roads.retire_unborrowed()?;
+            self.crowd.sync_graph(&self.roads.walk,self.roads.revision())?;
+        }
         let next=if self.arrival.ready{self.roads.missing_police_domain()?}else{self.roads.missing_radius(coverage,anchor,380.)?};
         let Some(tile)=next else{return Ok(None);};
         if let Some(key)=self.metadata{return Ok(Some(key));}
@@ -132,13 +142,13 @@ impl City{
         // the SAME graph owner before a new nearest/scatter/ejection cursor
         // can select its newly admitted edges. Already frozen cursors retain
         // their own original indexed/adjacent cohort through support holds.
-        self.crowd.sync_graph(&self.roads.walk,self.roads.ready_tiles() as u64)?;
+        self.crowd.sync_graph(&self.roads.walk,self.roads.revision())?;
         self.metadata=None;Ok(())
     }
     pub fn bytes(&self)->usize{self._credit.bytes()+self.pictures.as_ref().map_or(0,|p|p.bytes())+self.queued.as_ref().map_or(0,|(_,_,p)|p.bytes())}
     pub fn graph_bytes(&self)->usize{self._graph_credit.bytes()}
     pub fn status(&self)->serde_json::Value{
-        let mut v=serde_json::json!({"epoch":self.epoch,"namespace_capacity":self.ids.namespace_capacity(),"primary_capacity":self.ids.capacity(),"graph":self.graph.usage(),"graph_limit":GRAPH_BYTES,"cpu_bytes":self.bytes(),"metadata_pending":self.metadata,"ready_street_tiles":self.roads.ready_tiles(),"wait":self.wait,"error":self.error,"runtime":self.runtime.status()});
+        let mut v=serde_json::json!({"epoch":self.epoch,"namespace_capacity":self.ids.namespace_capacity(),"primary_capacity":self.ids.capacity(),"graph":self.graph.usage(),"graph_limit":GRAPH_BYTES,"cpu_bytes":self.bytes(),"metadata_pending":self.metadata,"ready_street_tiles":self.roads.ready_tiles(),"local_navigation":self.wanted.police().and_then(|p|p.metadata.as_ref()).map(|m|m.status()),"wait":self.wait,"error":self.error,"runtime":self.runtime.status()});
         v["police"]=self.wanted.police().map(|p|serde_json::json!({"runtime":p.owner.status(&self.runtime.traffic),"arrest":p.arrest.status(),"frozen":p.recovery.state.frozen,"wasted":p.recovery.wasted,"wasted_in":p.recovery.state.wasted_t,"air":p.owner.air().map(|a|a.status()),"selected_E":p.pending_take.as_ref().map(|q|serde_json::json!({"epoch":q.epoch,"id":q.id,"car":q.car,"walker":q.walker})),"entry_support":p.take_support,"remaining":["actual global/backend fit","full Native five-star caller qualification"]})).into();
         v["areas"]=self.pictures.as_ref().map(|p|p.areas.status()).into();v["cycle_take"]=self.cycle_take.status();v["take"]=self.take.status();v["held"]=self.held.into();v["wanted"]=serde_json::json!({"heat":self.wanted.heat(),"stars":self.wanted.stars(),"reports":self.wanted.reports()});
         v["cycles"]=serde_json::json!(self.view.as_ref().map(|v|v.status()));
