@@ -409,6 +409,8 @@ mod tests {
             ("Passages",crate::native_passages::shader()),
             ("ShelterChips",crate::shelter_chips::shader(true)),
             ("ShelterChipsBase",crate::shelter_chips::shader(false)),
+            ("SignalHeads",crate::signal_heads::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)),
+            ("SignalHeadsBase",crate::signal_heads::shader(crate::source_scene::SourceProfile::BaseLightingNoPost)),
             ("LightFx",Ok(crate::light_fx::shader())),
             ("Umbrellas",crate::umbrellas::shader(false)),
             ("UmbrellasVertex",crate::umbrellas::shader(true)),

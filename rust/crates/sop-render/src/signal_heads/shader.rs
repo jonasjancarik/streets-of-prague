@@ -20,5 +20,6 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
             "return c;"
         },
     );
-    Ok(format!("{prefix}\n{body}"))
+    let cues=include_str!("cues.wgsl").replace("SIGNAL_LAMP_ON",if profile==SourceProfile::BaseLightingAtmosphereNoPost{"lamp_frame.control.y"}else{"light.control.z"});
+    Ok(format!("{prefix}\n{body}\n{cues}"))
 }
