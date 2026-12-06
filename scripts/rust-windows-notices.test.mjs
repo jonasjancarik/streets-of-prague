@@ -5,7 +5,9 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, r
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import {NAGA,NAGA_LICENSES,NAGA_EVIDENCE} from './rust-vendored-naga.mjs';
-import { closure, LIMITS, lockChecksums, planNotices, writeNotices } from './rust-windows-notices.mjs';
+import { closure, LIMITS, lockChecksums, planNotices, writeNotices,renderNoticeIndex } from './rust-windows-notices.mjs';
+import {supplementProof,archiveVcs,SUPPLEMENT_DIAGNOSTIC,SUPPLEMENT_GAP} from './rust-upstream-notices.mjs';
+import {gzipSync} from 'node:zlib';
 import { parseFeatureSelection } from './cargo-feature-selection.mjs';
 import { dependencyNoticesIdentity } from './rust-package-windows.mjs';
 
@@ -205,4 +207,46 @@ test('vendored Naga refuses a linked source directory and importer rechecks all 
   const moved=join(f.root,'original-naga-src');renameSync(join(f.vendor,'src'),moved);
   symlinkSync(moved,join(f.vendor,'src'),process.platform==='win32'?'junction':'dir');
   assert.throws(f.plan,/link refused|link\/nonregular/);
+});
+
+test('pinned original supplement keeps installed gap and dirty state through package import',t=>{
+  const f=fixture(t),dir=resolve(import.meta.dirname,'../rust/third_party/rapier');
+  const record=readFileSync(join(dir,'PROVENANCE.json')),r=JSON.parse(record),p=r.packages[0];
+  const vcs=Buffer.from(JSON.stringify({git:{sha1:r.commit,dirty:true},path_in_vcs:p.pathInVcs}));
+  const text=readFileSync(join(dir,'LICENSE'));
+  const locked=new Map([[`${p.name}@${p.version}`,p.lockedArchiveSha256]]);
+  const proof=()=>supplementProof('rapier',record,new Map([['LICENSE',text]]),new Map([[`${p.name}@${p.version}`,vcs]]),locked);
+  assert.equal(proof().packages[0].vcsDirty,true);
+  f.shared.name=p.name;f.shared.version=p.version;f.shared.license='Apache-2.0';
+  f.lock=Buffer.concat([f.lock,Buffer.from(`\n[[package]]\nname = "${p.name}"\nversion = "${p.version}"\nsource = "${registry}"\nchecksum = "${p.lockedArchiveSha256}"\n`)]);
+  const plan=planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace);
+  const files=[['PROVENANCE.json',record],['LICENSE',text],[`archives/${p.name}-${p.version}.cargo-vcs.json`,vcs]].map(([path,data])=>({path:`upstream/rapier/${path}`,bytes:data.length,sha256:createHash('sha256').update(data).digest('hex'),data}));
+  const c=plan.manifest.third_party_crates.find(c=>c.name===p.name);c.upstream_supplement='rapier';c.diagnostics.push(SUPPLEMENT_DIAGNOSTIC);
+  const m=plan.manifest;m.schema='sop-windows-dependency-notices/4';m.upstream_supplements=[{id:'rapier',repository:r.repository,commit:r.commit,files:files.map(({data,...f})=>f)}];
+  m.missing_installed_texts=[`${p.name}@${p.version}`];m.missing_licenses=[];m.totals.vendored_crates=0;m.totals.copied_files+=files.length;m.totals.copied_bytes+=files.reduce((n,f)=>n+f.bytes,0);m.release_gaps.push(SUPPLEMENT_GAP);
+  plan.files.push(...files);const packaged=()=>{plan.index=renderNoticeIndex(m);return packagedFiles(plan,f.lock);};
+  const imported=dependencyNoticesIdentity(packaged());assert.deepEqual(imported.missingLicenses,[]);assert.deepEqual(imported.missingInstalledTexts,m.missing_installed_texts);
+  const before=files[2].data;files[2].data=Buffer.from(JSON.stringify({git:{sha1:r.commit,dirty:false},path_in_vcs:p.pathInVcs}));
+  assert.throws(()=>dependencyNoticesIdentity(packaged()),/size\/hash differs/);
+  const fileProof=m.upstream_supplements[0].files[2],beforeProof={...fileProof};
+  fileProof.bytes=files[2].data.length;fileProof.sha256=createHash('sha256').update(files[2].data).digest('hex');
+  assert.throws(()=>dependencyNoticesIdentity(packaged()),/VCS\/path\/dirty proof differs/);
+  Object.assign(fileProof,beforeProof);files[2].data=before;
+  m.missing_installed_texts=[];assert.throws(()=>dependencyNoticesIdentity(packaged()),/installed-text gap list differs/);m.missing_installed_texts=[`${p.name}@${p.version}`];
+  c.upstream_supplement='unreviewed';assert.throws(()=>dependencyNoticesIdentity(packaged()),/does not own exact crate/);c.upstream_supplement='rapier';
+  const wrong=new Map(locked);wrong.set(`${p.name}@${p.version}`,'0'.repeat(64));
+  assert.throws(()=>supplementProof('rapier',record,new Map([['LICENSE',text]]),new Map([[`${p.name}@${p.version}`,vcs]]),wrong),/exact Cargo.lock/);
+  assert.throws(()=>supplementProof('rapier',Buffer.from('{}'),new Map(),new Map(),locked),/authentication differs/);
+});
+
+test('published archive proof checks compressed checksum and exact regular VCS member without extraction',()=>{
+  const pkg={name:'fixture',version:'1.0.0'},vcs=Buffer.from('{"git":{"sha1":"'+ '1'.repeat(40)+'"}}');
+  const h=Buffer.alloc(512);h.write('fixture-1.0.0/.cargo_vcs_info.json');h.write(vcs.length.toString(8).padStart(11,'0')+'\0',124);h.fill(32,148,156);h[156]=48;
+  const sum=h.reduce((n,v)=>n+v,0);h.write(sum.toString(8).padStart(6,'0')+'\0 ',148);
+  const tar=Buffer.concat([h,vcs,Buffer.alloc((512-vcs.length%512)%512),Buffer.alloc(1024)]),archive=gzipSync(tar),hash=createHash('sha256').update(archive).digest('hex');
+  assert.deepEqual(archiveVcs(archive,pkg,hash),vcs);
+  assert.throws(()=>archiveVcs(archive,pkg,'0'.repeat(64)),/checksum differs/);
+  h[156]=50;h.fill(32,148,156);h.write(h.reduce((n,v)=>n+v,0).toString(8).padStart(6,'0')+'\0 ',148);
+  const link=gzipSync(Buffer.concat([h,tar.subarray(512)]));
+  assert.throws(()=>archiveVcs(link,pkg,createHash('sha256').update(link).digest('hex')),/linked or oversized/);
 });

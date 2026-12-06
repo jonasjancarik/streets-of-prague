@@ -278,3 +278,82 @@ This notice support does not assemble or qualify a full Source archive, decide
 license compliance, authenticate every registry source file, establish exact
 linked contents, or complete release/distribution review. Those remain open;
 existing original upstream supplements and historical inventories are unchanged.
+
+## Automatic exact-pinned upstream supplements, 6 December
+
+The collector now admits the thirteen reviewed `rust/third_party` records,
+including the two distinct published Zune versions, through notice schema4.
+It remains offline. It authenticates each record against a fixed normalized-JSON
+hash, each actual cached `.crate` against the exact captured Cargo.lock checksum,
+and the archive's own regular `.cargo_vcs_info.json` against the pinned commit,
+package path and dirty/unknown state. Bounded gzip/tar inspection writes no
+extracted files. Original notice text bytes must match their pinned size, SHA256
+and exact-commit public upstream URL. The existing pure pinned-record helper is
+shared with import validation; canonical GitLab raw links support the existing
+GilRs record. Arbitrary path/Git/private-registry dependencies remain refused.
+
+The new Zune records cover `zune-core 0.4.12` at
+`f8fbb123d5ed04441e8324a555bfcda0cb1bd28f` and `zune-jpeg 0.4.21` at
+`fa2c767a01d7d9373911d0bf63e0588553d67e0e`, respectively. Their published archive
+SHA256 values are `3f423a2c17029964870cfaabb1f13dfab7d092a62a29a89264f4d36990ca414a`
+and `29ce2c8a9384ad323cf564b67da86e21d3cfdff87908bc1223ed5c99bc792713`.
+Original upstream `LICENSE.md` and the complete `LICENSE-ZLIB` were fetched at
+each exact commit. The former contains the project's MIT/Apache reference;
+those referenced texts were not synthesized. The original complete Zlib terms
+are included verbatim. Missing archive dirty flags stay unknown.
+
+Schema4 separates `missing_installed_texts` from unresolved `missing_licenses`.
+A real installed gap stays in the former and its crate diagnostics even when
+an authenticated original supplement satisfies the latter. One shared record,
+its original texts and exact archive VCS members are copied once under
+`upstream/<record>/`; crates refer to that record. Rapier's actual `dirty:true`
+survives. Portable import rechecks copied hashes, pinned records, exact lock,
+VCS fields, package references, both gap lists, totals and INDEX. Old schema1–3
+preview inputs retain their original format and validation.
+
+The existing runtime asset specifications remain usable for old previews.
+With schema4, the packager omits a duplicated `licenceFiles` input only after
+its actual bytes equal the already authenticated bundle copy. Original
+Khronos/meshoptimizer/SPIRV-Headers vendored-source supplements and all other
+project/audio/asset notices stay separate. No expression is treated as notice
+text, no source URL replaces bytes, and no prior bundle is rewritten.
+
+Actual current R121 Windows/Rapier metadata and lock
+`50221d2aaedf88cd27f7fe1d7cf7e18eaf11a2bfbf48c734a77513e7986d6419`
+produce 297 registry crates, one authenticated vendored Naga, six workspace
+packages and 583 copied text/proof files / 2,767,040 bytes. All twenty-two
+installed-text gaps remain explicit, with no unresolved notice gap after the
+thirteen pinned supplements. This inventory and its portable import were
+executed locally without Cargo compilation. The focused pinned-record,
+collector and package suite passes 59 cases; twelve existing optional actual
+asset-bank cases were skipped. An initial sparse-checkout fixture failure and
+sandbox junction-creation refusals are retained separately from the corrected
+passing run.
+
+The supplied all-route tram bank authenticates Praha's actual `lines.json`;
+using it with Ujezd correctly refuses instead of weakening map identity.
+Full-city dry planning therefore uses the matching full Praha map, complete
+StopBank and the accepted indexed Source Foot start. Dry planning does not
+assemble, copy game assets, launch, archive or qualify a release. Complete
+source-archive, exact linked-content, legal/distribution and clean-machine
+platform review remain required independent work.
+
+The actual full-Praha no-output plan passed with the supplied executable SHA256
+`a67813869865cc81a5664531bc95ceaa2739221e510750872e8bd5d4c8ad06d2`,
+all eight complete prepared families and the complete accepted StopBank. It
+validated 54,928 planned files / 1,536,645,251 bytes, including all 54,177 map
+files. The accepted Foot start
+`[-4191.708683119387, 2248.0276864637276]` is validated against actual indexed
+tile `[52,61]`. `outputCreated` is false and the requested output path remains
+absent. No full map/assets were copied. The exact options, full planned hashes
+and earlier refused inputs are local evidence, not committed game artifacts.
+
+This input closure does not make the executable a clean distributable build:
+its embedded identity reports source `2d858c48d812b56fa3a1074a4608762f7d6c8182`
+with `dirty:true`, and the existing binary audit finds 1,591 Windows-user and
+1,589 local-toolchain path-string matches. Matched private paths are never
+exported into the notice inventory. Clean build/path hygiene, complete Source
+archive and exact linked-content/distribution review are the concrete next
+packaging work; existing signing/clean-machine/other-platform and runtime
+acceptance gates remain separate. Earlier frozen bundles and failed Ujezd
+line-identity evidence remain unchanged.

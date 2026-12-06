@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFeatureSelection, confirmFeatureSelection } from './cargo-feature-selection.mjs';
 import {authenticatedNaga,NAGA,NAGA_EVIDENCE,NAGA_DIAGNOSTIC} from './rust-vendored-naga.mjs';
+import {collectSupplements,SUPPLEMENT_DIAGNOSTIC,SUPPLEMENT_GAP} from './rust-upstream-notices.mjs';
 
 export const TARGET = 'x86_64-pc-windows-gnullvm';
 const REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index';
@@ -151,17 +152,19 @@ export function checkedFeatureProof(proof) {
   return parsed;
 }
 
-export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection = null) {
+export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection = null, supplementRoot = workspaceRoot) {
   check(metadataBytes.length <= LIMITS.metadata, 'Metadata byte cap');
   const metadata = JSON.parse(metadataBytes.toString('utf8').replace(/^\uFEFF/, ''));
   const featureProof=selection ? confirmFeatureSelection(metadata,'sop-native',selection) : null;
   if(featureProof)checkedFeatureProof(featureProof);
   const checksums = lockChecksums(lockBytes), workspace = new Set(metadata.workspace_members);
+  const resolved=closure(metadata);
+  const supplements=collectSupplements(resolved.map(r=>r.pkg),checksums,workspaceRoot,supplementRoot);
   const files = [], crates = [], local = [], destinations = new Set();
-  const sourceRoots = [realpathSync(workspaceRoot)];
+  const sourceRoots = [realpathSync(workspaceRoot),realpathSync(supplementRoot)];
   let total = 0;
   const meter = { entries: 0 };
-  for (const { pkg, roles } of closure(metadata)) {
+  for (const { pkg, roles } of resolved) {
     check(SAFE.test(pkg.name) && SAFE.test(pkg.version), 'Unsafe crate identity');
     const identity = `${pkg.name}@${pkg.version}`;
     check(pkg.license === null || publicText(pkg.license), 'Unsafe declared licence text');
@@ -200,22 +203,33 @@ export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection =
       const record={path:destination,bytes:bytes.length,sha256:sha(bytes)};
       files.push({...record,data:bytes});evidence.push(record);
     }
+    const supplement=supplements.byPackage.get(identity);
     crates.push({ name: pkg.name, version: pkg.version, roles, declared_license: pkg.license,
       source: vendor?'vendored':'crates.io', archive_url: `https://crates.io/api/v1/crates/${pkg.name}/${pkg.version}/download`,
       lock_checksum_sha256: vendor?null:checksum, texts,
       ...(vendor?{provenance:{...vendor.provenance,evidence}}:{}),
+      ...(supplement?{upstream_supplement:supplement}:{}),
       diagnostics: [...(!texts.length ? ['No selected licence/notice text found in installed crate'] : []),
-        ...(!pkg.license ? ['No declared licence expression'] : []),...(vendor?[NAGA_DIAGNOSTIC]:[])] });
+        ...(!pkg.license ? ['No declared licence expression'] : []),...(vendor?[NAGA_DIAGNOSTIC]:[]),...(!texts.length&&supplement?[SUPPLEMENT_DIAGNOSTIC]:[])] });
   }
+  const upstream=supplements.rows.map(s=>({id:s.id,repository:s.proof.repository,commit:s.proof.commit,
+    files:s.files.map(f=>{
+      total+=f.data.length;check(total<=LIMITS.bytes&&files.length<LIMITS.files,'Aggregate notice file/byte cap');
+      check(!PRIVATE_PATH.test(f.data.toString('utf8')),'Private source path in upstream evidence');
+      const path=`upstream/${s.id}/${f.relative}`;check(!destinations.has(path.toLowerCase()),'Case-insensitive notice output collision');destinations.add(path.toLowerCase());
+      const record={path,bytes:f.data.length,sha256:sha(f.data)};files.push({...record,data:f.data});return record;
+    })}));
   const vendored=crates.filter(c=>c.source==='vendored').length;
-  const gaps=vendored?[...GAPS,'Pinned vendored Naga evidence is included; full source-archive and exact linked-content review remain separate.']:GAPS;
-  const manifest = { schema: vendored?'sop-windows-dependency-notices/3':featureProof ? 'sop-windows-dependency-notices/2' : 'sop-windows-dependency-notices/1', target: TARGET, root_package: 'sop-native',
+  const gaps=[...GAPS,...(vendored?['Pinned vendored Naga evidence is included; full source-archive and exact linked-content review remain separate.']:[]),...(upstream.length?[SUPPLEMENT_GAP]:[])];
+  const installedMissing=crates.filter(c=>!c.texts.length).map(c=>`${c.name}@${c.version}`);
+  const manifest = { schema: upstream.length?'sop-windows-dependency-notices/4':vendored?'sop-windows-dependency-notices/3':featureProof ? 'sop-windows-dependency-notices/2' : 'sop-windows-dependency-notices/1', target: TARGET, root_package: 'sop-native',
     collection: collectionCommand(featureProof?.selection),
     ...(featureProof ? {feature_proof:featureProof} : {}),
     cargo_lock_sha256: sha(lockBytes), metadata_sha256: sha(metadataBytes),
     third_party_crates: crates, workspace_packages: local,
-    missing_licenses: crates.filter(c => !c.texts.length).map(c => `${c.name}@${c.version}`),
-    totals: { registry_crates: crates.length-vendored,...(vendored?{vendored_crates:vendored}:{}), workspace_packages: local.length, scanned_entries: meter.entries, copied_files: files.length, copied_bytes: total },
+    missing_licenses: crates.filter(c => !c.texts.length&&!c.upstream_supplement).map(c => `${c.name}@${c.version}`),
+    ...(upstream.length?{missing_installed_texts:installedMissing,upstream_supplements:upstream}:{}),
+    totals: { registry_crates: crates.length-vendored,...(vendored||upstream.length?{vendored_crates:vendored}:{}), workspace_packages: local.length, scanned_entries: meter.entries, copied_files: files.length, copied_bytes: total },
     release_gaps: gaps };
   const index=renderNoticeIndex(manifest);
   return { manifest, files, index, sourceRoots };
@@ -225,8 +239,10 @@ export function renderNoticeIndex(m){
   return ['Windows native dependency notice inventory','',`Target: ${TARGET}`,'',...m.release_gaps.map(g=>`- ${g}`),'',
     ...m.third_party_crates.flatMap(c=>[`${c.name} ${c.version} [${c.roles.join(', ')}]`,`Declared: ${c.declared_license??'(missing)'}`,c.archive_url,
       ...(c.source==='vendored'?[`Vendored: ${c.provenance.vendor_path}; upstream archive SHA256 ${c.provenance.upstream_archive_sha256}`]:[]),
+      ...(c.upstream_supplement?[`Pinned upstream supplement: upstream/${c.upstream_supplement}/PROVENANCE.json (installed text remains separately reported)`]:[]),
       ...c.texts.map(t=>`  ${t.path}`),...(c.provenance?.evidence??[]).map(t=>`  Evidence: ${t.path}`),
-      ...c.diagnostics.map(d=>`  REVIEW: ${d}`),''])].join('\n');
+      ...c.diagnostics.map(d=>`  REVIEW: ${d}`),'']),
+    ...(m.upstream_supplements??[]).flatMap(s=>[`Upstream supplement ${s.id}`,s.repository,`Commit: ${s.commit}`,...s.files.map(f=>`  ${f.path}`),''])].join('\n');
 }
 
 export function writeNotices(plan, output) {
