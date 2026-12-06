@@ -3,6 +3,7 @@
 use anyhow::{Result, ensure};
 use glam::{DMat4, DVec3};
 pub const SIZE: u32 = 128;
+pub const FAR:f64=150.;
 pub const EVERY: u64 = 3;
 pub const CUBE_BYTES: u64 = 6 * SIZE as u64 * SIZE as u64 * 8;
 pub const CUBES_BYTES: u64 = 3 * CUBE_BYTES;
@@ -147,6 +148,7 @@ impl State {
     pub fn completed(&self) -> u64 {
         self.done
     }
+    pub fn capture_anchor(&self)->Option<[f64;2]>{(self.face!=0).then_some([self.at[0],-self.at[2]])}
     pub fn next_face(&self) -> u32 {
         self.face
     }
@@ -180,7 +182,7 @@ fn cube_frame(
     ];
     let eye = DVec3::from_array(at);
     let view = DMat4::look_at_rh(eye, eye + directions[face as usize], ups[face as usize]);
-    let mut projection = DMat4::perspective_rh(std::f64::consts::FRAC_PI_2, 1., 0.5, 150.);
+    let mut projection = DMat4::perspective_rh(std::f64::consts::FRAC_PI_2, 1., 0.5, FAR);
     // Three CubeCamera deliberately uses fov=-90: both projection axes flip.
     projection.x_axis.x = -projection.x_axis.x;
     projection.y_axis.y = -projection.y_axis.y;
@@ -214,6 +216,7 @@ pub(crate) fn assert_source_rules() {
             assert_eq!(face.frame.eye[0], if tick <= 18 { 3. } else { 21. });
         }
         assert_eq!(state.uniform.at[3]>0.5,tick>=36);
+        if (3..18).contains(&tick)||(21..36).contains(&tick){assert_eq!(state.capture_anchor(),Some([if tick<=18{3.}else{21.},-20.]));}else{assert_eq!(state.capture_anchor(),None);}
     }
     assert_eq!(layers, [12, 13, 14, 15, 16, 17, 6, 7, 8, 9, 10, 11]);
     assert_eq!(state.completed(), 2);

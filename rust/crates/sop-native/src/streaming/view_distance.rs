@@ -11,7 +11,8 @@ pub(crate) struct State {
 }
 pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>()
     + 2 * std::mem::size_of::<ViewTiles>()
-    + 49 * std::mem::size_of::<Option<TileId>>();
+    + 49 * std::mem::size_of::<Option<TileId>>()
+    + super::probe_interest::TILES * std::mem::size_of::<Option<TileId>>();
 impl State {
     pub(super) fn add(
         coverage: &Coverage,
@@ -101,11 +102,13 @@ impl Streaming {
     ) -> Result<Option<sop_world::streaming::TemporaryCpu>> {
         let count = usize::from(self.view_distance.current.is_some())
             + usize::from(self.view_distance.candidate.is_some());
-        if count == 0 {
+        let probe = self.probe_tiles().ok().flatten();
+        self.view_distance.error = None;
+        if count == 0 && probe.is_none() {
             return Ok(None);
         }
-        self.view_distance.error = None;
-        let mut added = [None; sop_world::streaming::MAX_VIEW_SCAN * 2];
+        let mut added =
+            [None; sop_world::streaming::MAX_VIEW_SCAN * 2 + super::probe_interest::TILES];
         let mut additional = 0;
         for view in [self.view_distance.current, self.view_distance.candidate]
             .into_iter()
@@ -121,6 +124,16 @@ impl Streaming {
                     additional < added.len(),
                     "complete Source view new row bound"
                 );
+                added[additional] = Some(id);
+                additional += 1;
+            }
+        }
+        if let Some(probe) = probe {
+            for id in probe.iter() {
+                if demand.iter().any(|d| d.tile == id) || added[..additional].contains(&Some(id)) {
+                    continue;
+                }
+                anyhow::ensure!(additional < added.len(), "complete view/probe row bound");
                 added[additional] = Some(id);
                 additional += 1;
             }
@@ -156,6 +169,13 @@ impl Streaming {
         } else {
             None
         };
+        if let Some(probe) = probe
+            && probe.add(demand).is_err()
+        {
+            self.view_distance.error =
+                Some("complete probe/view/support union exceeds existing Cache admission");
+            return Ok(memory);
+        }
         if let Some(view) = self.view_distance.current
             && State::add(
                 &self.coverage,
@@ -290,7 +310,7 @@ impl Streaming {
             .is_some_and(|bytes| bytes > self.cache.gpu_capacity())
         {
             return Some(
-                "complete required view/current packet cohort exceeds existing GPU capacity",
+                "complete required render/current packet cohort exceeds existing GPU capacity",
             );
         }
 

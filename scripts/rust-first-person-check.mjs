@@ -339,17 +339,19 @@ async function checkGraphics({call,held,shot,profile,state}) {
       for(const wanted of [!initial,initial]){
         const before=stored(),n=g().refusals;await act('activate');
         if(g().refusals>n){assert.equal(view().refused,'CarProbe');assert.deepEqual(stored(),before,'refused car probe wrote preferences');refused=g().last_error;break;}
+        if(g().car_probe.edit_pending){const until=Date.now()+90000;while(g().car_probe.edit_pending){assert.deepEqual(stored(),before,'probe preference written before donor/pipeline readiness');assert.deepEqual(freeze(state),held,'probe donor preparation advanced paused game');assert(Date.now()<until,'complete probe donor/pipeline admission');await new Promise(r=>setTimeout(r,30));state=await call({op:'status'});}}
+        if(g().refusals>n){assert.equal(view().refused,'CarProbe');assert.deepEqual(stored(),before,'refused probe donor wrote preferences');refused=g().last_error;break;}
         assert.equal(g().source_inputs.probe,wanted);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).probe,wanted);
         if(wanted){
           state=await call({op:'view',view:'eye'});const until=Date.now()+90000;
-          while(!g().car_probe.gpu?.active||g().car_probe.gpu.completed<2){assert(!g().car_probe.gpu?.uncertain,'probe has unacknowledged preparation');assert.deepEqual(freeze(state),held,'probe warmup advanced the paused game');assert(Date.now()<until,'actual two-completed-cube Source probe readiness');await new Promise(r=>setTimeout(r,30));state=await call({op:'status'});}
+          while(!g().car_probe.content_ready||!g().car_probe.gpu?.active||g().car_probe.gpu.completed<2){assert(!g().car_probe.gpu?.uncertain,'probe has unacknowledged preparation');assert.deepEqual(freeze(state),held,'probe warmup advanced the paused game');assert(Date.now()<until,'actual two-completed-cube Source probe readiness');await new Promise(r=>setTimeout(r,30));state=await call({op:'status'});}
           for(const camera of ['eye','third','overhead']){state=await call({op:'view',view:camera});assert.deepEqual(freeze(state),held);await shot('settings-car-probe-'+camera);}
           state=await call({op:'view',view:initialView});assert.deepEqual(freeze(state),held);
         }else{
           const until=Date.now()+30000;while(g().car_probe.gpu?.active){assert(Date.now()<until,'Source probe Off publication');await new Promise(r=>setTimeout(r,30));state=await call({op:'status'});assert.deepEqual(freeze(state),held);}
         }
       }
-      probe={on:g().source_inputs.probe,refused};if(!refused)assert.equal(probe.on,initial,'car probe did not restore initial choice');
+      probe={on:g().source_inputs.probe,refused,content_ready:g().car_probe.content_ready,coverage:g().car_probe.coverage};if(!refused)assert.equal(probe.on,initial,'car probe did not restore initial choice');
     }
     await act('back');
   }

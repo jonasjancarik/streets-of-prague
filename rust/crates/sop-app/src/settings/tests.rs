@@ -931,4 +931,7 @@ fn actual_car_probe_row_uses_source_chips_and_secondary_host_gate(){
  assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Probe(true)));s.graphics.probe=Some(true);assert_eq!(p.input(Key::Left,s),Action::Edit(Edit::Probe(false)));assert_eq!(p.input(Key::Right,s),Action::Consumed);
  for lang in [Lang::Cs,Lang::En]{p.set_language(lang);for line in p.rows(s){assert!(line.chars().count()<=WIDTH,"{lang:?}: {line}");}let items=p.items(s);assert_eq!(items.row_count,8);assert_eq!(items.rows[6].row,Row::CarProbe);assert!(items.rows[6].editable);assert_eq!(p.pointer_item(FIRST_ROW+6),Some(6));}
  s.supports.probe=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);s.supports.probe=true;s.graphics.ground_preparing=true;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+ s.graphics.probe_preparing=true;assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Probe(false)),"Off cancels unpublished On");
+ for lang in [Lang::Cs,Lang::En]{p.set_language(lang);for line in p.rows(s){assert!(line.chars().count()<=WIDTH,"{lang:?}: {line}");}}
+
 }
