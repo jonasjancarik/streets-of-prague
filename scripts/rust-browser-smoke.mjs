@@ -15,7 +15,7 @@ import {observeTraffic,preflightPeople,approachSourceOriginal} from './rust-brow
 import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--traffic'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
+assert(args.every(a=>a==='--traffic'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
 
 assert(!args.includes('--traffic')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'traffic requires the actual joint Source profile');
 assert(!args.includes('--spray')||args.includes('--precipitation'),'spray extends the existing real precipitation route');
@@ -27,6 +27,7 @@ assert(!args.includes('--detailed')||args.includes('--materials'),'detailed acto
 assert(!args.includes('--materials')||args.includes('--source-world'),'Source materials require the actual streamed Source profile');
 assert(!args.includes('--materials')||!args.includes('--xr'),'off-axis Source material XR remains a required separate consumer');
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
+assert(!args.includes('--radio')||['--audio','--source-world'].every(a=>args.includes(a)),'car radio needs the started Source sound graph');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const mistMode=opt('mist');assert(!mistMode||mistMode==='volume','actual Source mist mode');assert(!mistMode||args.includes('--precipitation'),'volume mist uses the existing real weather route');
 const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe','bus','minibus'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
@@ -38,7 +39,7 @@ assert(Number.isInteger(port)&&port>0&&port<65536);
 const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
-const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
+const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/radio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
 if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
 if(args.includes('--materials'))pinned.push('rust/crates/sop-render/src/source_post.rs','rust/crates/sop-render/src/source_post/frame.rs','rust/shaders/source_post.wgsl','rust/crates/sop-web/src/gpu.rs','rust/crates/sop-web/src/post.rs','rust/crates/sop-web/src/settings.rs','scripts/rust-browser-settings-check.mjs');
 if(args.includes('--precipitation'))pinned.push('scripts/rust-browser-source-world-check.mjs','rust/crates/sop-app/src/precipitation_cover.rs','rust/crates/sop-render/src/precipitation.rs','rust/shaders/precipitation.wgsl','rust/crates/sop-web/src/weather.rs','rust/crates/sop-web/src/roof.rs','rust/crates/sop-web/src/source/roofs.rs','src/spray.ts','rust/crates/sop-world/src/spray.rs','rust/crates/sop-render/src/spray.rs','rust/crates/sop-render/src/spray.wgsl','rust/crates/sop-web/src/spray.rs','rust/crates/sop-web/src/mist.rs','rust/crates/sop-render/src/source_viewpoint.rs','rust/crates/sop-render/src/mist_sheets.rs','rust/shaders/mist_sheets.wgsl');
@@ -53,6 +54,7 @@ if(args.includes('--audio')&&args.includes('--traffic'))pinned.push('rust/crates
  'rust/crates/sop-web/src/foreground_audio/horns.rs','rust/crates/sop-native/src/audio/honk.rs','rust/crates/sop-native/src/audio/toot.rs','rust/crates/sop-native/src/audio/horn.rs','rust/crates/sop-native/src/audio/oneshot/filter.rs');
 if(['sedan','coupe'].includes(ordinary))pinned.push('rust/assets/formed-road-v1.json','rust/assets/formed-'+ordinary+'-v1.bin.gz','rust/crates/sop-web/src/formed.rs','rust/crates/sop-world/src/models/formed_'+ordinary+'.rs');
 if(['bus','minibus'].includes(ordinary))pinned.push('rust/assets/bus-service-v1.json','rust/assets/bus-service-v1.bin.gz','public/car-drivers.glb','rust/crates/sop-web/src/owned_bus.rs','rust/crates/sop-world/src/models/bus_service.rs','rust/crates/sop-render/src/bus_service.rs','rust/crates/sop-render/src/bus_service.wgsl','rust/crates/sop-render/src/city_cars.rs','rust/crates/sop-render/src/city_cars/near.rs','rust/crates/sop-web/src/source.rs');
+if(args.includes('--radio'))pinned.push('rust/crates/sop-web/src/radio.rs','rust/crates/sop-app/src/sound/radio.rs','rust/crates/sop-app/src/persistence/radio_preferences.rs','rust/crates/sop-native/src/saves/radio.rs','rust/crates/sop-web/src/settings.rs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
 // The Source world's footfall density, served from the asset root.
@@ -250,7 +252,8 @@ async function observeWorld(page,record){
  await page.evaluate(()=>__rust.pause(true));let st=await page.evaluate(()=>__rust.settings.open());
  st=await page.evaluate(()=>__rust.settings.page('sound'));
  assert.equal(st.items.page,'Sound');assert.equal(st.items.rows.length,12);assert.equal(await page.evaluate(()=>localStorage.getItem('settingsTab')),'sound');
- assert.equal(st.items.status,'SOUND OUTPUT READY');assert(!st.items.rows[1].editable&&st.items.rows[1].note,'Car radio stays read-only without a radio owner');
+ assert.equal(st.items.status,'SOUND OUTPUT READY');const radioOwner=(await page.evaluate(()=>__rust.status().radio)).owner==='installed';
+ assert.equal(st.items.rows[1].editable,radioOwner,'Car radio is editable exactly while the radio owner exists');assert.equal(!!st.items.rows[1].note,!radioOwner);
  assert(await page.locator('#settings-sound').isVisible()&&await page.locator('#settings-tab-sound').getAttribute('aria-selected')==='true');
  // Traffic around you is fed only by an actual passing update (installed);
  // otherwise unavailable with its note. Horns/sirens and trams have no
@@ -314,6 +317,54 @@ async function observeWorld(page,record){
 // Weather step ramps the Source conditions; the same conditions reach
 // WeatherSound PCM and the Ambience; pause holds them; mute holds the graph;
 // the player then chooses Clear again through the same row.
+// Car radio (sop-web radio.rs, the shared Source controller, and radio.mjs)
+// on ordinary input and real frames with MOCKED station endpoints: Playwright
+// answers every station URL with a local Source recording (CORS allowed) and
+// one station with 404, and aborts any other non-local request, so no station
+// or other network is reached. Media decoding/buffering is the browser's own.
+// Every other --audio run aborts the station URLs: no live stream is requested.
+const STATIONS=[...readFileSync(join(root,'rust/crates/sop-app/src/sound/radio.rs'),'utf8').matchAll(/name: "([^"]+)",\s*url: "([^"]+)"/g)].map(m=>({name:m[1],url:m[2]}));
+async function mockStations(page,owned){
+ assert.equal(STATIONS.length,10,'authentic station table');
+ if(!args.includes('--radio')){result.radio_mock={aborted:[]};await page.route(url=>STATIONS.some(s=>s.url===url.href),route=>{result.radio_mock.aborted.push(route.request().url());return route.abort();});return;}
+ const wav=readFileSync(join(assets,'audio/footfalls.wav')),failing=STATIONS[2].url;result.radio_mock={recording:'audio/footfalls.wav',sha256:hash(wav),failing,requests:[]};
+ const local=new URL(owned).origin;
+ await page.route(url=>url.origin!==local,route=>{const url=route.request().url(),station=STATIONS.find(s=>s.url===url);
+  result.radio_mock.requests.push(url);
+  if(!station)return route.abort();
+  if(url===failing)return route.fulfill({status:404,headers:{'access-control-allow-origin':'*'},body:''});
+  return route.fulfill({status:200,headers:{'content-type':'audio/wav','access-control-allow-origin':'*'},body:wav});});
+}
+async function observeRadio(page,record){
+ const rs=()=>page.evaluate(()=>({r:__rust.status().radio,p:__rust.radio.status(),m:document.querySelector('#message').textContent}));
+ const until=async(test,label)=>{for(let i=0;i<150;i++){await page.evaluate(()=>__rust.step(2));const v=await rs();if(test(v))return v;await page.waitForTimeout(20);}throw Error('radio '+label+': '+JSON.stringify(await rs()));};
+ let v=await until(v=>v.r.owner==='installed'&&v.p.context===v.r.context&&v.r.owner_key!=null&&v.r.want,'owner in the occupied car');
+ record('radio-owner',v.r);assert.equal(v.r.cpu_charge,v.r.invoice);assert(v.r.retained_bytes<=v.r.cpu_charge);
+ // Ordinary controls: the HUD's station list, then R (next, with a banner).
+ const picked=await page.evaluate(()=>__rust.radio.command('pick',0));assert(picked.applied&&picked.index===0);
+ v=await until(v=>v.r.station_index===0&&v.p.streams.some(s=>s.index===0&&s.level===1)&&v.r.stats.playing>0&&!v.r.loading_static,'mocked station 0 playing');
+ assert(await page.locator('#radio').isVisible(),'radio controls hidden in the car');
+ await page.keyboard.press('r');
+ v=await until(v=>v.r.station_index===1&&v.r.stats.playing>1,'R tuned the next station');assert.equal(v.m,STATIONS[1].name);
+ const closed=v.p.stats.closed;
+ // A failing endpoint: the Source banner, once, and no resurrection.
+ await page.evaluate(()=>__rust.radio.command('pick',2));
+ v=await until(v=>v.r.stats.fails>0&&v.p.stats.fails>0,'404 station failure');assert(v.m.includes(STATIONS[2].name));
+ const stale=v.r.stats.stale_media;
+ // Settings > Sound > Car radio is the owner's: off, then on (Source writes `radio`).
+ await page.evaluate(()=>__rust.settings.open());await page.evaluate(()=>__rust.settings.page('sound'));
+ let st=await page.evaluate(()=>__rust.settings.state());const row=st.items.rows.find(r=>r.id==='radio');assert(row.editable&&!row.note,JSON.stringify(row));
+ st=await page.evaluate(()=>__rust.settings.sound('radio','off'));assert.equal(st.sound.radio,false);assert.equal(await page.evaluate(()=>localStorage.getItem('radio')),'off');
+ v=await until(v=>v.r.streams.length===0&&v.p.streams.length===0&&!v.r.want,'paused/off closes every stream');
+ st=await page.evaluate(()=>__rust.settings.sound('radio','on'));assert.equal(await page.evaluate(()=>localStorage.getItem('radio')),'on');
+ await page.evaluate(()=>__rust.settings.close());
+ v=await until(v=>v.r.want&&v.r.owner_key!=null,'resumed owner');
+ assert(v.p.stats.closed>closed);assert(v.r.stats.stale_media>=stale);
+ // Source save: car.radio is the occupied car's actual station.
+ const raw=await page.evaluate(()=>__rust.saveSlot('hand:7001',1700000000001));assert.equal(JSON.parse(raw).car.radio,v.r.station_index);
+ assert(result.radio_mock.requests.every(u=>STATIONS.some(s=>s.url===u)),'only mocked station endpoints were requested');
+ return {owner:v.r,page:v.p,saved_station:v.r.station_index,mocked_requests:result.radio_mock.requests.length,live_service:false};
+}
 async function observeRain(page,record){
  const r0=await both(page);
  // Advance the actual fixed 1/60 Core Weather, not a wall-clock wait for
@@ -363,6 +414,7 @@ try{
  if(args.includes('--xr'))await installXRProbe(page);
  result.optional_asset_misses=[];result.console_404_count=0;
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error'){if(m.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')result.console_404_count++;else result.errors.push(m.text());}});
+ if(args.includes('--audio'))await mockStations(page,owned);
  const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(mistMode?'&mist='+mistMode:'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--traffic')?'&traffic=source':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
@@ -424,6 +476,7 @@ try{
   if(held.audio.synth){assert(heldAfter.audio.synth.held,'synth not held while paused');assert.equal(heldAfter.audio.synth.frame,held.audio.synth.frame,'pause advanced the audio clock');}
   await page.evaluate(()=>__rust.pause(false));
  }
+ if(args.includes('--radio'))result.radio=await observeRadio(page,record);
  if(args.includes('--gamepad')){
   // Source activates a resumed pad on a pressed button/full trigger, then keeps
   // its analogue value as pressure eases below the device's pressed threshold.
@@ -561,11 +614,13 @@ try{
  // Authenticate only those exact local absences. Every required/other HTTP error
  // and every shader/runtime console error still fails this bounded route.
  for(const request of result.failed_requests){
+  // The radio check's one deliberately failing MOCKED station endpoint.
+  if(args.includes('--radio')&&request.status===404&&request.url===result.radio_mock?.failing){(result.radio_mock.expected_404??=[]).push(request);continue;}
   const url=new URL(request.url),optional=args.includes('--source-world')&&url.origin===new URL(owned).origin&&/^\/data\/ujezd_now\/(?:landmarks\.json|tiles\/\d+_\d+\.passages\.json\.gz)$/.test(url.pathname);
   assert(request.status===404&&optional&&!existsSync(join(assets,url.pathname.slice(1))),JSON.stringify(request));
   result.optional_asset_misses.push({...request,scope:url.pathname.endsWith('landmarks.json')?'no authored replacement catalogue':'coarse blocked; passage overlay unavailable'});
  }
- assert(result.console_404_count<=result.optional_asset_misses.length,'unattributed HTTP404 console error');
+ assert(result.console_404_count<=result.optional_asset_misses.length+(result.radio_mock?.expected_404?.length??0),'unattributed HTTP404 console error');
  assert(!result.errors.length,result.errors.join('\n'));result.passed=true;result.server_log=log;
 }catch(error){result.error=error.stack;
  // Preserve the actual host admission reason at a failure; the last drawn

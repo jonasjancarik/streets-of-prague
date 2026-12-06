@@ -20,7 +20,13 @@ function setView(v){if(xr.active||xr.busy||sizing||recovering||sourceDraining||c
 // The Source world's data (create_source* below) also holds the footfall
 // density the city ambience reads; the legacy world has no Source ambience.
 const DATA='/data/ujezd_now';
-const audio=new BrowserAudio(document.querySelector('#sound'),{data:sourceWorld?DATA:null,sourceDensity:sourceTraffic});
+// Source #radio: the car radio's station controls, shown only in a car with
+// a radio (Rust decides); its media plays through the audio context below.
+const radioBox=document.createElement('div');radioBox.id='radio';radioBox.hidden=true;radioBox.setAttribute('role','group');radioBox.setAttribute('aria-label','Car radio');
+radioBox.style.cssText='position:fixed;left:50%;bottom:5rem;transform:translateX(-50%);z-index:5';document.body.append(radioBox);
+const czech=()=>document.documentElement.lang==='cs';
+const audio=new BrowserAudio(document.querySelector('#sound'),{data:sourceWorld?DATA:null,sourceDensity:sourceTraffic,
+ radio:{controls:radioBox,command:(kind,value)=>radioCommand(kind,value),onFail:name=>{if(name)notify(czech()?name+' teď nehraje':name+' isn’t playing right now');}}});
 // Source Sound.start: any trusted key press, click or tap starts sound, also
 // inside Settings or on a toolbar button (gamepad buttons cannot).
 for(const type of ['keydown','pointerdown'])addEventListener(type,e=>{if(!e.repeat)void audio.activate(e);},{capture:true});
@@ -49,7 +55,7 @@ function showArrival(){
  message.classList.remove('toast');message.hidden=false;
  message.textContent=s.error?'Arrival could not finish: '+s.error:!s.footfall?'Arriving · Reading the neighbourhood…':p?.constructed<p?.constructor_room*1200?`Arriving · Preparing people ${p.constructed}/${p.constructor_room*1200}…`:p?.scatter_pending?'Arriving · Placing people in the neighbourhood…':'Arriving · Preparing the streets…';
 }
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);showArrival();haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));audio.service(game);void serviceWorld();}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);showArrival();haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);void serviceWorld();}
 // The owned Rust job holds its prepaid loan across IO; this host never borrows
 // WebGame across that await. Publish only outside existing GPU/XR mutable awaits.
 async function serviceWorld(){
@@ -140,6 +146,11 @@ async function prepareAmbient(){
 }
 function civil(){const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Prague',weekday:'short',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric',hourCycle:'h23'}).formatToParts(new Date()).filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return [['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(p.weekday),Number(p.hour)*3600+Number(p.minute)*60+Number(p.second),[0,31,59,90,120,151,181,212,243,273,304,334][Number(p.month)-1]+Number(p.day)];}
 function notify(text){message.classList.add('toast');message.textContent=text;message.hidden=false;setTimeout(()=>{if(!stopped&&!contextLost)message.hidden=true;},3000);}
+// Source radio controls: R / left stick click (next, with the station's name
+// as a banner) and the #radio box. Rust applies them only in a car with a
+// radio while play runs; before sound starts there is no radio (Source).
+function radioCommand(kind,value=0){if(!game||paused||recovering||sourceDraining||contextLost||xrPreparing||sizing||stopped)return null;try{return audio.radioCommand(game,kind,value);}catch(error){fail(error);return null;}}
+function radioNext(){const r=radioCommand('next');if(r?.applied)notify(r.station??(czech()?'Rádio vypnuto':'Radio off'));return r;}
 function save(){if(recovering||sourceDraining||contextLost||xrPreparing||sizing)throw Error('Graphics are restoring');const slot='hand:'+Date.now();game.save_slot(slot,Date.now());try{localStorage.setItem('rust-browser:last-slot',slot);}catch{}notify('Saved');return slot;}
 function load(){haptics.stop();touch.clear();clearCamera();if(recovering||sourceDraining||contextLost||xrPreparing||sizing)throw Error('Graphics are restoring');const slot=localStorage.getItem('rust-browser:last-slot')||'auto';if(sourceWorld)return importSource(game.source_slot_raw(slot)).then(()=>{previous=undefined;notify('Loaded');return slot;});game.load_slot(slot);previous=undefined;notify('Loaded');return slot;}
 document.querySelector('#save').addEventListener('click',()=>{try{save();}catch(e){notify(String(e));}});
@@ -282,6 +293,7 @@ function pollPad(dt){
  for(const change of state.changes){if(!change.down)continue;
   if(change.key==='KeyE'&&!paused)game.interact();
   if(change.key==='Space'&&!paused)game.jump();
+  if(change.key==='KeyR'&&!paused&&!settingsShown)radioNext();
   if(change.key==='Escape')escape();
   // LB/RB step through the Settings tabs (Game, main rows, Sound).
   else if(settingsShown&&(change.key==='ShiftLeft'||change.key==='KeyF'))settingsTab(change.key==='KeyF'?1:-1);
@@ -312,7 +324,7 @@ async function recover(){
 }
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
 function frame(time){if(stepping||stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
-addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')horn(true);if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
+addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')horn(true);if(e.code==='KeyR'&&!paused)radioNext();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 // Source honk: Q sounds your horn (a bicycle's bell) for as long as it is held.
 // A release skipped during a hold is covered by game.pause/gamepad_suspend.
 function hornAllowed(){return !!game&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped;}
@@ -370,7 +382,7 @@ try{
  // Source tab list keys: Left/Right (and Home/End) move between the tabs.
  document.querySelector('#settings-tabs').addEventListener('keydown',guard(e=>{const move={ArrowRight:[1],End:[0,1],ArrowLeft:[-1],Home:[0,-1]}[e.key];if(!move||!settingsShown)return;e.preventDefault();e.stopPropagation();const to=settingsTab(...move);if(to)document.querySelector('#settings-tab-'+to)?.focus();}));
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
- globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),arrival:()=>JSON.parse(game.arrival_state()),randomDraws:()=>Number(game.source_random_draws()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
+ globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),arrival:()=>JSON.parse(game.arrival_state()),randomDraws:()=>Number(game.source_random_draws()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),radio:{status:()=>audio.status().radio,command:(kind,value)=>radioCommand(kind,value),next:radioNext},touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
   settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 

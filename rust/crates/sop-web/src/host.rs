@@ -66,6 +66,9 @@ pub struct WebGame {
     audio_block: Option<js_sys::Float32Array>,
     /// The page's retained Source Ambience target array (`audio_ambience`).
     audio_world: Option<js_sys::Float64Array>,
+    /// Source car radio: the shared controller on the page's audio context
+    /// (`crate::radio`; `radio.mjs` is its media adapter).
+    radio: crate::radio::Radio,
     /// Throttle of the latest fixed step's actual merged controls (Source
     /// Sound.update reads the driving input once per render update).
     audio_throttle: f64,
@@ -416,6 +419,74 @@ impl WebGame {
         out.copy_from(block);
         Ok(out)
     }
+    /// Source Sound.start's Radio for page audio context `generation` (the
+    /// page calls this once per context, after the shared graph prepared):
+    /// paid from the Source cache, Source radio intent and radio-preferences
+    /// read, initial streaming applied. Returns the authentic station table.
+    pub fn radio_attach(&mut self, generation: u32, time: f64, running: bool) -> Result<String, JsValue> {
+        let streaming = running && self.audio.on() && self.radio_volume() > 0.;
+        let mut store = WebStorage(storage().ok());
+        let table = self.radio.attach(self.source.as_ref().map(|s| &s.cache), generation, time, streaming, &mut store, &mut math_random).map_err(js_error)?;
+        self.sync_radio_settings();
+        serde_json::to_string(&table).map_err(js_error)
+    }
+    /// The page closed context `generation` and every radio element of it.
+    pub fn radio_detach(&mut self, generation: u32) {
+        self.radio.detach(generation);
+        self.sync_radio_settings();
+    }
+    /// Once per render frame of context `generation` at its `time`: Source
+    /// Sound.update's setStreaming/update with the actual occupied car, then
+    /// main.ts warm where this host has the complete near-car query. Returns
+    /// the effects for the page and its HUD state `[shown, station index]`.
+    pub fn radio_frame(&mut self, generation: u32, time: f64, dt: f64, running: bool) -> Result<String, JsValue> {
+        let four_wheel = self.game.car.two_wheel().is_none();
+        let frame = crate::radio::Frame {
+            page: generation, time, dt, running,
+            on: self.audio.on(),
+            volume: self.radio_volume(),
+            driving: self.game.driving,
+            four_wheel,
+            key: self.radio_car_key(),
+            near: self.radio_near(),
+        };
+        let mut store = WebStorage(storage().ok());
+        self.radio.frame(frame, &mut store, &mut math_random).map_err(js_error)?;
+        self.sync_radio_settings();
+        let shown = self.radio.tuned().is_some() && self.game.driving && four_wheel;
+        serde_json::to_string(&serde_json::json!({"e":self.radio.take(),"h":[shown,self.radio.station_index()]})).map_err(js_error)
+    }
+    /// A page media event (`radio.mjs` EVENT) for the element stamped with
+    /// context generation, radio controller identity and stream generation.
+    /// Stale stamps are counted and ignored. Returns the resulting effects.
+    pub fn radio_media(&mut self, generation: u32, context: f64, stream: f64, event: u8, time: f64) -> Result<String, JsValue> {
+        let whole = |v: f64| (v.is_finite() && v >= 0. && v.fract() == 0. && v <= 9_007_199_254_740_992.).then_some(v as u64);
+        let (Some(context), Some(stream)) = (whole(context), whole(stream)) else { return Err(js_error("invalid radio media stamp")) };
+        let mut store = WebStorage(storage().ok());
+        self.radio.media(generation, context as usize, stream, event, time, &mut store, &mut math_random).map_err(js_error)?;
+        self.sync_radio_settings();
+        serde_json::to_string(&self.radio.take()).map_err(js_error)
+    }
+    /// Source radio controls (R / left stick click: `next`; the HUD's
+    /// `prev`, `next`, `pick` with a station index or -1, `set` with 1/0),
+    /// only in a car with sound started and play running. Returns whether it
+    /// applied, the tuned station name (null: off) and the effects.
+    pub fn radio_command(&mut self, command: &str, value: i32, time: f64) -> Result<String, JsValue> {
+        let command = match command {
+            "next" => sop_app::sound::radio::Command::Next,
+            "prev" => sop_app::sound::radio::Command::Prev,
+            "pick" => sop_app::sound::radio::Command::Pick(value),
+            "set" => sop_app::sound::radio::Command::Set(value != 0),
+            _ => return Err(js_error("unknown radio command")),
+        };
+        let applies = self.radio.tuned().is_some() && self.game.driving && !self.game.paused && self.game.car.two_wheel().is_none();
+        if applies {
+            let mut store = WebStorage(storage().ok());
+            self.radio.command(command, Some(time), &mut store, &mut math_random).map_err(js_error)?;
+            self.sync_radio_settings();
+        }
+        serde_json::to_string(&serde_json::json!({"applied":applies,"station":self.radio.station().map(|s|s.name),"index":self.radio.station_index(),"e":self.radio.take()})).map_err(js_error)
+    }
     /// Actual controlled-car collision/landing strength, independent of sound.
     /// Coalesce the at-most-eight fixed steps; consuming it never advances play.
     pub fn take_haptic_impact(&mut self) -> f64 {
@@ -527,6 +598,7 @@ impl WebGame {
         if applied.audio && !settings.audio().on {
             self.audio.clear();
         }
+        self.apply_radio_request();
         self.settings_state()
     }
     /// The Source tab list: `game` (Settings > Game, Weather), `main` or
@@ -554,6 +626,7 @@ impl WebGame {
         if settings.set_sound(row, value) && !settings.audio().on {
             self.audio.clear();
         }
+        self.apply_radio_request();
         self.settings_state()
     }
     /// Pointer/touch on a First-person control (`fov`, `sensitivity`,
@@ -775,11 +848,14 @@ impl WebGame {
         let owner=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_deref());
         let data=if owner.is_some(){self.session.capture_with_owner(&self.mvp,&ground,&self.game,at,owner)}else{self.session.capture(&self.mvp,&ground,&self.game,at)}.map_err(js_error)?;
         let data=self.with_traffic_heat(data).map_err(js_error)?;
+        let data=self.with_radio(data).map_err(js_error)?;
         sop_app::persistence::encode(&data).map_err(js_error)
     }
     pub fn import_source(&mut self, raw: &str) -> Result<(), JsValue> {
         if self.traffic_assets.is_some(){return self.publish_traffic_arrival(raw).map_err(js_error);}
         let (mut session,mut game,restored)={let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);if let Some(assets)=self.van.as_ref(){self.session.candidate_restore_with_request(&self.mvp,&ground,&self.game,raw,assets.request())}else{self.session.candidate_restore(&self.mvp,&ground,&self.game,raw).map(|(s,g)|(s,g,None))}}.map_err(js_error)?;
+        // Source car.radio of the loaded car, checked before any commit.
+        let radio_saved=crate::native_saves_radio::read(session.baseline.as_ref().context("imported Source document").map_err(js_error)?).map_err(js_error)?;
         self.cancel_cycle_command().map_err(js_error)?;
         let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
         // Construct the genuine Original visual seed before the linear Van
@@ -846,6 +922,7 @@ impl WebGame {
         // New scene: new event epoch/car lifetimes; the old car's graph and
         // pending one-shots are discarded (native Sound::begin_epoch).
         self.audio.begin_epoch();
+        self.radio_scene(radio_saved);
         if let Some(source)=self.source.as_mut(){source.weather_reset().map_err(js_error)?;}
         self.audio_throttle = 0.;
         if let Some(map) = self.minimap.as_mut() {
@@ -872,6 +949,7 @@ impl WebGame {
             .capture_with_owner(&self.mvp, &crate::source::View::new(self.source.as_ref(),&self.mvp), &self.game, at,self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_deref()))
             .map_err(js_error)?;
         let data=self.with_traffic_heat(data).map_err(js_error)?;
+        let data=self.with_radio(data).map_err(js_error)?;
         let raw = sop_app::persistence::encode(&data).map_err(js_error)?;
         store.set_item(&key, &raw)?; // Quota/permission errors leave the old value intact.
         self.session.base_car=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
@@ -938,6 +1016,11 @@ impl sop_app::persistence::Storage for WebStorage {
     fn remove_item(&mut self, key: &str) -> Result<(), String> {
         self.get()?.remove_item(key).map_err(storage_error)
     }
+}
+/// Source radio station draws: the page's Math.random, as Source
+/// selectStation; never the gameplay stream.
+fn math_random() -> sop_app::sound::radio::UnitRandom {
+    sop_app::sound::radio::UnitRandom::new(js_sys::Math::random()).expect("Math.random is in [0, 1)")
 }
 /// The page's camera names (host.mjs `views`).
 fn web_view(view: View) -> &'static str {
@@ -1096,6 +1179,7 @@ impl WebGame {
             session,
             audio: crate::audio::Audio::default(),
             audio_block: None,
+            radio: Default::default(),
             audio_world: None,
             audio_throttle: 0.,
             haptic_impact: 0.,
@@ -1147,6 +1231,50 @@ impl WebGame {
             // Same conditions drive the admitted rain/snow bank; other weather families remain separate readiness gates.
             "precipitation_drawn":self.material_draws.as_ref().is_some_and(|d|d.rain_instances+d.snow_instances>0),
             "precipitation":self.source.as_ref().filter(|_|self.materials).map(|s|s.weather.status(self.material_draws.as_ref(),self.gpu.as_ref().is_some_and(|g|g.renderer.precipitation_ready())))})
+    }
+    /// Source save `car.radio`: only the actual station the radio owner wrote
+    /// for the occupied car lifetime; otherwise the captured value stays.
+    fn with_radio(&self,data:sop_app::persistence::SaveData)->Result<sop_app::persistence::SaveData>{
+        if !self.game.driving||self.game.car.two_wheel().is_some(){return Ok(data);}
+        crate::native_saves_radio::capture(data,self.radio.written(self.radio_car_key()))
+    }
+    /// A committed load/arrival: old car lifetimes end; the restored car's
+    /// Source car.radio seeds its station when the radio owner meets it.
+    pub(crate) fn radio_scene(&mut self,saved:crate::native_saves_radio::Remembered){
+        self.radio.begin_epoch();
+        if self.game.driving{let key=self.radio_car_key();self.radio.restore(key,saved.source_value());}
+    }
+    /// The occupied car lifetime key (the same key the frame's Sound.update uses).
+    fn radio_car_key(&self)->u64{
+        self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded())
+    }
+    /// Source main.ts warm near-car query. Complete only where the one Game
+    /// car is the only car (no Traffic City, no owned second body), as the
+    /// native single-car host; elsewhere None: no Warm call, never a guess.
+    fn radio_near(&self)->Option<crate::radio::Near>{
+        let single=self.source.as_ref().is_none_or(|s|s.traffic.is_none()&&s.physics.as_ref().is_none_or(|p|p.owner.is_none()));
+        if !single{return None;}
+        let (car,w)=(&self.game.car,&self.game.walker);
+        let gap=car.interaction_vehicle().gap([w.x,w.y]);
+        Some(crate::radio::Near{near:!self.game.driving&&w.flight.is_none()&&car.two_wheel().is_none()&&(car.x-w.x).hypot(car.y-w.y)<=25.&&gap<20.,gap})
+    }
+    /// The stored Source Car radio bus volume (1 before Settings start).
+    fn radio_volume(&self)->f64{
+        self.settings.as_ref().map_or(1.,|s|s.audio().volume(sop_app::persistence::preferences::Bus::Radio))
+    }
+    /// Settings > Sound > Car radio follows the owner (Source sound.radioOn).
+    fn sync_radio_settings(&mut self){
+        let tuned=self.radio.tuned();
+        if let Some(s)=self.settings.as_mut(){s.set_radio_owner(tuned);}
+    }
+    /// A Car radio choice from Settings: Source setRadio -> radio.set(on).
+    fn apply_radio_request(&mut self){
+        let Some(on)=self.settings.as_mut().and_then(crate::settings::Settings::take_radio_request) else{return};
+        let mut store=WebStorage(storage().ok());
+        if let Err(e)=self.radio.command(sop_app::sound::radio::Command::Set(on),None,&mut store,&mut math_random){web_sys::console::error_1(&js_error(e));}
+        self.sync_radio_settings();
+        let outcome=self.radio.persistence();
+        if let Some(s)=self.settings.as_mut(){s.observe_radio_save(outcome);}
     }
     fn with_traffic_heat(&self,data:sop_app::persistence::SaveData)->Result<sop_app::persistence::SaveData>{
         if let Some(city)=self.source.as_ref().and_then(|s|s.traffic.as_ref()){
@@ -1684,6 +1812,7 @@ impl WebGame {
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
         status["mist"]=self.mist.as_ref().map(|m|m.status(&self.mvp.world.index,self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch),self.material_draws.as_ref().map_or(0,|d|d.mist_sheets))).into();
         status["mist_mode"]=self.mist_mode.to_string().into();
+        status["radio"]=self.radio.status();
         status["mist_volume"]=self.volume.as_ref().zip(self.source.as_ref()).zip(self.gpu.as_ref()).map(|((v,s),gpu)|v.status(crate::mist_volume::Sources{cache:&s.cache,index:&s.index,coverage:&s.coverage,inputs:&s.sources,traffic:s.grounds.as_ref(),weather:s.weather_grounds.as_ref()},&gpu.renderer)).into();
         status["spray"]=serde_json::json!({"requested":self.spray.is_some(),"picture":self.spray.as_ref().map(crate::spray::State::status),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.spray_status())});
         status["umbrellas"]=serde_json::json!({"requested":self.umbrellas.is_some(),"pending":self.umbrellas.is_some()&&self.game.view!=View::Overhead&&self.session.progress.weather.conditions().rain>0.2&&self.source.as_ref().is_none_or(|s|!s.weather.coverage_ready||s.weather.pending||s.weather.cover[3]<=0.),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.umbrella_status()),"picture":self.umbrellas.as_ref().zip(self.source.as_ref()).and_then(|(u,s)|s.traffic.as_ref().and_then(|c|u32::try_from(c.epoch).ok().map(|epoch|u.status(epoch,&s.index,self.last_camera.map(|c|c.eye)))))});
