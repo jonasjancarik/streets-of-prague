@@ -27,7 +27,8 @@ impl Crowd {
         // Reserve replacement storage while the complete old index still owns
         // its lease. Sorting is in place and never copies point geometry.
         let index_bytes = count * std::mem::size_of::<IndexedSegment>()
-            + std::mem::size_of_val(graph.edges()) + 256;
+            + std::mem::size_of_val(graph.edges())
+            + graph.edges().len() * std::mem::size_of::<f64>() + 256;
         let allocation = graph.budget().reserve_owned(0, index_bytes)?;
         let mut segments = Vec::new();
         segments.try_reserve_exact(count).map_err(|_| Error::Limit("crowd segment allocation"))?;
@@ -35,11 +36,19 @@ impl Crowd {
         indexed
             .try_reserve_exact(graph.edges().len())
             .map_err(|_| Error::Limit("crowd index allocation"))?;
+        let mut reach = Vec::new();
+        reach
+            .try_reserve_exact(graph.edges().len())
+            .map_err(|_| Error::Limit("crowd length index allocation"))?;
         if segments.capacity() * std::mem::size_of::<IndexedSegment>()
-            + indexed.capacity() * std::mem::size_of::<Arc<WalkEdge>>() + 256 > index_bytes {
+            + indexed.capacity() * std::mem::size_of::<Arc<WalkEdge>>()
+            + reach.capacity() * std::mem::size_of::<f64>() + 256 > index_bytes {
             return Err(Error::Limit("crowd index actual allocation"));
         }
+        let mut running = 0.;
         for (edge, e) in graph.edges().iter().enumerate() {
+            running += e.path().length();
+            reach.push(running);
             let edge = u16::try_from(edge).map_err(|_| Error::Limit("crowd index edge ordinal"))?;
             let mut acc = 0.;
             for (point, p) in e.path().pts().windows(2).enumerate() {
@@ -72,8 +81,11 @@ impl Crowd {
             .values()
             .map(|m| 256 + (m.wall.capacity() + m.kerb.capacity() + m.from.capacity()) * 4)
             .sum();
+        // Exactly the expression Source anywhere() evaluated on every call.
+        self.total_length = indexed.iter().map(|e| e.path().length()).sum::<f64>();
         self.segments = segments;
         self.indexed = indexed;
+        self.reach = reach;
         if self.graph_anchor.is_none() {
             self.graph_anchor = self.indexed.first().cloned()
         }
@@ -383,12 +395,43 @@ impl Crowd {
             },
         )
     }
+    /// Source anywhere(): the first edge at which the sequential `x -= length`
+    /// goes negative. Remainders fall monotonically with edge order, so the
+    /// retained running lengths locate that edge in O(log edges). The rounding
+    /// gap between the two sums is at most edges*u*(x+3*total); a draw within
+    /// the (much wider) slack below of either neighbouring boundary repeats
+    /// Source's own scan, so the choice stays bit-identical, ties included.
     pub(super) fn anywhere(
         &self,
         q: &Queries<'_>,
         r: &mut dyn FnMut() -> f64,
     ) -> Option<Arc<WalkEdge>> {
-        let mut x = q.random(r) * self.indexed.iter().map(|e| e.path().length()).sum::<f64>();
+        let mut x = q.random(r) * self.total_length;
+        let n = self.indexed.len();
+        if n == 0 {
+            return None;
+        }
+        if !q.charge() {
+            return None;
+        }
+        if x.is_finite() && self.total_length.is_finite() {
+            let (mut lo, mut hi) = (0, n);
+            while lo < hi {
+                if !q.charge() {
+                    return None;
+                }
+                let mid = (lo + hi) / 2;
+                if self.reach[mid] > x { hi = mid } else { lo = mid + 1 }
+            }
+            let slack =
+                (n as f64 + 2.) * 8. * f64::EPSILON * (x.abs() + 4. * self.total_length);
+            if lo < n
+                && x + slack < self.reach[lo]
+                && (lo == 0 || self.reach[lo - 1] + slack < x)
+            {
+                return Some(self.indexed[lo].clone());
+            }
+        }
         for e in &self.indexed {
             if !q.charge() {
                 return None;
