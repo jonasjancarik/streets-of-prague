@@ -1,4 +1,5 @@
 //! Immutable canonical Source constructors. No placements or GPU state.
+pub mod wood;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};

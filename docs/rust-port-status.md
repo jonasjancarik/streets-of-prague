@@ -1,5 +1,49 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R145 on 6 December
+
+The larger Source candidate now also includes authentic tree-wood detail and
+all six close-facade count/reach/keep consumers. The original tree physics bank
+is unchanged; four exact additional variants and cold/current/recovery loans
+stay inside existing global envelopes. Close selection uses Source0/8/12/24/36/54
+with its original ordering/hysteresis;54 selected +16 retained stairs derive the
+paid70-group envelope without Scene/body/stair growth. Full presets/Auto stay
+closed until every genuine consumer is ready. Actual all-map art generation,
+Home wall5208 classification and device fit remain open.
+
+R143 all four strict gates pass, including the feature-disabled foundation.
+Fast Core/App/Physics/World test-target types pass. Broader old Render and Native
+include-source carriers fail after private API changes; failed receipts remain
+R144/R144b. Park those unrelated carriers rather than expand precision/corpus
+work. Actual Render library and Native binary unit targets remain in the batch.
+Public plaster and precipitation fixture API corrections retain their checks.
+Native parked/pavement uses the genuine default Source R2 launch, so its same
+ordinary scenario also qualifies the implicit startup policy. No actual first
+frame/ground/patrol success is inferred from source or type checks.
+
+## Current integration, R143 on 6 December
+
+Eight actual R142b affected cases pass: genuine Source handoff, cold/live saved
+wheel dents, scrub friction, full Scene record bound, moving hot import, canonical
+heavy support, AA auxiliary role and probe cadence. Shared strict Native/default/
+Wasm pass. App contact fixture had a missing import, now corrected; its test
+remains pending. Existing R140 failures are retained and not relabeled passing.
+
+The next combined candidate integrates genuine inactive-level3 atlas residency
+(High saves50,331,644 actual GPU bytes), actual two-role Police avatar controller
+funding and default Native Source R2 before assets/readiness. Source High maps,
+all level3 content and the full graph/roles remain. Live higher-tier atlas requests
+prepay and ACK old/new resources; role-controller refusal refunds both pools.
+Explicit historical R1 and foundation/demo modes remain; feature-disabled Source
+play errors truthfully. The canonical Native default feature enables Rapier.
+
+Native1ac48798 and browser40e23896 failed receipts remain preserved. Native
+required-page fit and browser first patrol are the next ordinary device gates.
+Batch fast test-target type checks precede linked tests and both production
+builds; reuse unchanged accepted water, gameplay and resource evidence. Complete
+Source close detail/art inventory, tree-wood and Metro-inspector escalation are
+independent end-to-end lanes. No whole stage, platform or performance closure.
+
 ## Current integration, R140/R141 on 6 December
 
 R140 d97de8d2 passes Native feature/default and Wasm strict, both production

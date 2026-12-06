@@ -48,6 +48,12 @@ fn member(custom: &str, key: &str) -> String {
 /// TIERS/extras/STREET_TIERS.groundFine.
 #[test]
 fn custom_from_is_source_json_stringify() {
+    for (street,wood) in [("lowest",0.5),("low",0.5),("medium",0.75),("high",1.),("ultra",1.),("max",1.)] {
+        let raw=format!(r#"{{"street":"{street}","future":{{"keep":7}}}}"#);
+        let stored=store(&[("graphics","custom"),("graphicsCustom",&raw)]);
+        let p=GraphicsPrefs::load(&stored);assert_eq!(p.effective().unwrap().street.tree_wood,wood);
+        assert_eq!(member(p.custom().unwrap(),"future"),r#"{"keep":7}"#);assert!(stored.log.is_empty());
+    }
     assert_eq!(
         custom_from(Tier::Ultra),
         r#"{"look":true,"maxRatio":2,"samples":4,"shadowSize":4096,"shadowBlur":2,"sunEveryFrame":false,"roofs":true,"clutter":true,"crowd":1,"traffic":1,"cars":3,"lights":true,"lampMap":2048,"people":"full","view":500,"aniso":2,"textures":"full","post":true,"ao":0,"probe":true,"canopy":true,"streetDetail":true,"closeRelief":true,"softShadows":true,"street":"ultra","ground":2,"above":false}"#
@@ -487,4 +493,19 @@ fn actual_probe_custom_boolean_preserves_opaque_members_and_other_consumers(){
  for on in [true,false]{assert_eq!(prefs.edit_probe(on,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().probe,on);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);let mut expected=before;expected.tier=Tier::Ultra;expected.probe=on;assert_eq!(prefs.effective().unwrap(),expected);}
  assert!(!saved.map.contains_key("probe"));let unsupported=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"probe":"future","future":{"keep":7}}"#)]));// Source graphics.ts uses own.probe ?1:0; opaque nonempty strings are truthy.
  assert!(unsupported.effective().unwrap().probe);assert_eq!(member(unsupported.custom().unwrap(),"probe"),r#""future""#);assert_eq!(member(unsupported.custom().unwrap(),"future"),r#"{"keep":7}"#);
+}
+
+#[test]
+fn actual_close_facade_tiers_follow_cached_effective_and_preserve_opaque_custom(){
+    for (key,walls,reach) in [("lowest",0,0.),("low",8,20.),("medium",12,27.),("high",24,42.),("ultra",36,56.),("max",54,84.)]{
+        let saved=store(&[("graphics","custom"),("graphicsCustom",&format!(r#"{{"street":"{key}","future":{{"keep":7}}}}"#))]);
+        let prefs=GraphicsPrefs::load(&saved);let actual=prefs.effective().unwrap().street;
+        let q=actual.close_facades().unwrap();assert_eq!((q.walls,q.reach,q.keep()),(walls,reach,reach+8.));
+        assert!(saved.log.is_empty());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
+        let mut foreign=actual;foreign.wall_reach+=0.1;assert!(foreign.close_facades().is_none());
+        let mut foreign=actual;foreign.walls=55;assert!(foreign.close_facades().is_none());
+        let mut foreign=actual;foreign.wall_reach=f64::NAN;assert!(foreign.close_facades().is_none());
+    }
+    let opaque=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"street":"future","future":{"keep":7}}"#)]));
+    assert_eq!(member(opaque.custom().unwrap(),"future"),r#"{"keep":7}"#);
 }

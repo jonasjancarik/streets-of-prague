@@ -6,17 +6,17 @@ mod filtering;
 pub mod assets;
 mod frame;
 mod fine_leaves;
-pub const LOOK_CPU_BYTES:usize=fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
+pub const LOOK_CPU_BYTES:usize=std::mem::size_of::<(std::sync::Arc<sop_world::models::standing_trees::wood::PreparedWood>,wgpu::Buffer,wgpu::Buffer)>()+fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
 /// Complete immutable model, images and pose bank, unchanged by the leaf chip.
-pub const GPU_RETAINED_BYTES:u64=assets::GPU_BYTES+699_708+(frame::MAX_PACKED*128+64) as u64;
-/// Cold image+geometry Queue staging (4,894,012B), including the temporary
+pub const GPU_RETAINED_BYTES:u64=assets::GPU_BYTES+699_708+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+64) as u64;
+/// Cold image+geometry Queue staging (5,502,868B), including the temporary
 /// 32B mip uniforms, is smaller than the bounded once-per-render pose upload.
 pub const GPU_QUEUE_BYTES:u64=(frame::MAX_PACKED*128+64) as u64;
 pub const GPU_ALLOWANCE_BYTES:u64=GPU_RETAINED_BYTES+GPU_QUEUE_BYTES;
 const _:()=assert!(GPU_RETAINED_BYTES<=16*1024*1024&&GPU_ALLOWANCE_BYTES<512*1024*1024);
 use anyhow::{Context, Result, ensure};
 pub use frame::{Input, Status};
-use sop_world::models::standing_trees::PreparedTrees;
+use sop_world::models::standing_trees::{PreparedTrees,wood::PreparedWood};
 use std::{mem::size_of, sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub fn shader() -> Result<String> {
@@ -39,6 +39,9 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     source: Arc<PreparedTrees>,
+    wood: Arc<PreparedWood>,
+    wood_vertices: wgpu::Buffer,
+    wood_indices: wgpu::Buffer,
     pipeline: crate::antialiasing::Pipeline,
     shadow_pipeline:wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
@@ -87,11 +90,20 @@ impl Ready {
         pass.set_bind_group(1, &self.bind, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        let mut using_wood=false;
         for (part, instances) in self.source.parts().iter().zip(&self.frame.ranges) {
             // Source streetMesh(..., false): only street shrub sprays cast.
             if shadow && !casts_shadow(part.kind,self.frame.status.detail) { continue; }
             if instances.is_empty() {
                 continue;
+            }
+            // Same accepted instance ranges and wind attributes in every pass.
+            // Only kind4/5 tube tessellation changes; High uses the original bank.
+            let variant=self.wood.part(self.frame.status.wood_detail,part.kind);
+            let part=variant.as_ref().unwrap_or(part);
+            if using_wood!=variant.is_some(){using_wood=variant.is_some();
+                pass.set_vertex_buffer(0,if using_wood{self.wood_vertices.slice(..)}else{self.vertices.slice(..)});
+                pass.set_index_buffer(if using_wood{self.wood_indices.slice(..)}else{self.indices.slice(..)},wgpu::IndexFormat::Uint32);
             }
             let (first, count) = if self.frame.status.detail && part.kind < 2 {
                 part.simple
@@ -111,6 +123,7 @@ impl crate::Renderer {
     pub async fn prepare_standing_trees(
         &mut self,
         source: Arc<PreparedTrees>,
+        wood: Arc<PreparedWood>,
         pixels: &assets::Prepared,
         samples: u32,
     ) -> Result<()> {
@@ -153,7 +166,7 @@ impl crate::Renderer {
             + (source.vertices().len() * 108
                 + source.indices().len() * 4
                 + frame::MAX_PACKED * size_of::<frame::Packed>()
-                + 64) as u64;
+                + 64 + sop_world::models::standing_trees::wood::GPU_BYTES) as u64;
         ensure!(bytes == GPU_RETAINED_BYTES && bytes <= 16 * 1024 * 1024, "standing retained GPU cap/invoice");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -356,6 +369,8 @@ impl crate::Renderer {
                 contents: bytemuck::cast_slice(source.indices()),
                 usage: wgpu::BufferUsages::INDEX,
             });
+        let wood_vertices=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source .5/.75 wood vertices"),contents:bytemuck::cast_slice(wood.vertices()),usage:wgpu::BufferUsages::VERTEX});
+        let wood_indices=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source .5/.75 wood indices"),contents:bytemuck::cast_slice(wood.indices()),usage:wgpu::BufferUsages::INDEX});
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -375,7 +390,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),
             samples,
-            source,
+            source,wood,wood_vertices,wood_indices,
             pipeline,shadow_pipeline,
             bind,
             vertices,
@@ -430,6 +445,9 @@ impl crate::Renderer {
     pub fn standing_tree_owns(&self,source:&PreparedTrees)->bool{
         self.standing_trees.as_ref().is_some_and(|r|source.owns(&r.source.identity())&&r.check(self).is_ok())
     }
+    pub fn standing_tree_wood_owns(&self,source:&Arc<PreparedWood>)->bool {
+        self.standing_trees.as_ref().is_some_and(|r|Arc::ptr_eq(source,&r.wood)&&r.check(self).is_ok())
+    }
     pub fn standing_tree_bytes(&self) -> (usize, u64) {
         self.standing_trees.as_ref().map_or((0, 0), |r| {
             (
@@ -438,13 +456,13 @@ impl crate::Renderer {
                     + (r.source.vertices().len() * 108
                         + r.source.indices().len() * 4
                         + frame::MAX_PACKED * 128
-                        + 64) as u64,
+                        + 64 + sop_world::models::standing_trees::wood::GPU_BYTES) as u64,
             )
         })
     }
     pub(crate) fn retained_standing_tree_buffer_bytes(&self) -> u64 {
         self.standing_trees.as_ref().map_or(0, |ready| {
-            ready.vertices.size() + ready.indices.size() + ready.poses.size() + ready.uniform.size()
+            ready.vertices.size() + ready.indices.size() + ready.wood_vertices.size() + ready.wood_indices.size() + ready.poses.size() + ready.uniform.size()
         })
     }
     pub(crate) fn retained_standing_tree_texture_bytes(&self) -> u64 {

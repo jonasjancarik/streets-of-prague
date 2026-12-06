@@ -960,17 +960,24 @@ impl State {
             // carries it); the job re-checks the pairing before any phase.
             let traffic_requested=self.traffic.is_some();
             let credit_boundary=self.traffic.as_ref().is_none_or(|c|c.scene_credit_boundary());
+            let city=self.traffic.as_ref();let index=&self.index;
             let physics=&mut self.physics;let mut credit_error=None;
             let tickets=self.cache.requests_admitted(0,|cache,ticket|{
                 if credit_error.is_some(){return false;}
                 let required=cache.resident(ticket.tile).is_some_and(|r|r.required()||r.cpu_required());
                 if (hold_optional||self.weather_requested||traffic_requested)&&!required{return false;}
                 permit=cache.reserve_temporary_cpu(JOB);
-                if permit.is_none()&&required&&credit_boundary&&let Some(physics)=physics.as_mut(){
-                    let deficit=JOB.saturating_sub(cache.cpu_headroom());
-                    if let Some(mut candidate)=cache.reserve_temporary_cpu(JOB-deficit){
-                        match physics.lend_worker_credit(&mut candidate,deficit){
-                            Ok(true)=>permit=Some(candidate),Ok(false)=>{},Err(error)=>credit_error=Some(error),
+                if permit.is_none()&&required&&let Some(physics)=physics.as_mut(){
+                    let birth=if !credit_boundary{match city.map(|c|c.sealed_birth_worker_scope(cache,index,physics,ticket)).transpose(){
+                        Ok(scope)=>scope.flatten(),Err(error)=>{credit_error=Some(error);return false;}
+                    }}else{None};
+                    if credit_boundary||birth.is_some(){
+                        let deficit=JOB.saturating_sub(cache.cpu_headroom());
+                        if let Some(mut candidate)=cache.reserve_temporary_cpu(JOB-deficit){
+                            let borrowed=if let Some(scope)=birth.as_ref(){physics.lend_birth_worker_credit(&mut candidate,deficit,ticket,scope)}else{physics.lend_worker_credit(&mut candidate,deficit)};
+                            match borrowed{
+                                Ok(true)=>permit=Some(candidate),Ok(false)=>{},Err(error)=>credit_error=Some(error),
+                            }
                         }
                     }
                 }

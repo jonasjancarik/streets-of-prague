@@ -1,21 +1,12 @@
-#[allow(dead_code)] // Same cold acknowledgement used by the included mip producer.
-#[path = "../src/gpu_ready.rs"]
-mod gpu_ready;
-#[path = "../src/building_plaster_base.rs"]
-mod building_plaster_base;
-#[path = "../src/building_plaster_mips.rs"]
-mod building_plaster_mips;
-#[path = "../src/canonical_hash.rs"]
-mod canonical_hash;
+use sop_render::{building_plaster_base, building_plaster_mips as m};
+use sop_world::asset_hash as canonical_hash;
 #[allow(dead_code)] // include-only carrier exercises a subset of device-loss helpers
 #[path = "../src/device_loss.rs"]
 mod device_loss;
 use building_plaster_base::*;
-use building_plaster_mips as m;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
-    sync::Arc,
 };
 #[derive(Clone, Copy, Default)]
 struct Stats {
@@ -242,20 +233,17 @@ fn literal_shader_parses_validates_and_retains_implicit_sampling_array_and_flat_
 }
 #[test]
 fn gpu_api_owner_accessors_and_send_are_compile_checked_without_a_device() {
-    fn access(r: &m::ReadyPlaster, o: &Arc<()>) {
-        let _ = r.check_owner(o);
-        let _ = (r.texture(), r.mip_count(), r.source_version(), r.plan());
+    fn access(renderer: &sop_render::Renderer, r: &m::ReadyPlaster) {
+        let _ = renderer.check_stone_plaster(r);
+        let _ = (r.mip_count(), r.source_version(), r.plan());
     }
     fn signature(
-        d: &wgpu::Device,
-        q: &wgpu::Queue,
-        o: &Arc<()>,
-        loss: &device_loss::DeviceLossState,
+        renderer: &sop_render::Renderer,
         b: &CanonicalPlasterBase,
     ) {
         #[cfg(not(target_arch = "wasm32"))]
         fn send<T: Send>(_: T) {}
-        let future = m::prepare(d, q, o, loss, b, format(), wgpu::DownlevelFlags::all());
+        let future = renderer.prepare_stone_plaster(b);
         #[cfg(not(target_arch = "wasm32"))]
         send(future);
         #[cfg(target_arch = "wasm32")]

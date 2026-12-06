@@ -770,6 +770,7 @@ struct Gpu {
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
     standing_source:Option<Arc<sop_world::models::standing_trees::PreparedTrees>>,
     standing_pixels:Option<Arc<sop_render::standing_trees::assets::Prepared>>,
+    standing_wood:Option<native_standing_trees::Wood>,
     shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     near_traffic_error: Option<String>,
     masonry_error: Option<String>,
@@ -1137,6 +1138,7 @@ struct App {
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
     standing_source:Option<Arc<sop_world::models::standing_trees::PreparedTrees>>,
     standing_pixels:Option<Arc<sop_render::standing_trees::assets::Prepared>>,
+    standing_wood:Option<native_standing_trees::Wood>,
     shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     frames: u64,
     standing_view_error:Option<String>,
@@ -5394,8 +5396,10 @@ impl App {
         let cached_pavement=self.pavement_source.clone();
         let cached_passages=self.passage_source.clone();
         let cached_setts=self.setts_source.clone();
-        let cached_standing=self.standing_source.clone();let cached_tree_pixels=self.standing_pixels.clone();
+        let cached_standing=self.standing_source.clone();let cached_tree_pixels=self.standing_pixels.clone();let cached_tree_wood=self.standing_wood.clone();
         let prepare_asphalt=self.options.stream&&source_atmosphere;
+        let wood_funding=(||->Result<_>{if !prepare_asphalt{return Ok(None);}let stream=self.streaming.as_ref().context("Source treeWood current Cache")?;if let Some(wood)=&cached_tree_wood{anyhow::ensure!(wood.owned(&stream.cache),"Source treeWood same Cache retained owner");Ok(None)}else{Ok(Some(stream.cache.reserve_temporary_cpu(native_standing_trees::COLD_BYTES).context("Source treeWood cold CPU prepayment")?))}})();
+        let wood_cold=match wood_funding{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source treeWood admission: {error:#}")));return;}};
         let ironwork_funding=(||->Result<_>{if !prepare_asphalt{return Ok((None,None));}let stream=self.streaming.as_ref().context("Source ironwork current Cache")?;let kit=native_street_ironwork::GpuCredit::reserve(&stream.cache)?;let cold=if cached_ironwork.is_none(){Some(stream.cache.reserve_temporary_cpu(sop_render::street_ironwork::assets::CPU_COLD_BYTES).context("ironwork canonical image cold CPU credit")?)}else{None};Ok((Some(kit),cold))})();
         let(ironwork_credit,ironwork_cold)=match ironwork_funding{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source ironwork admission: {error:#}")));return;}};
         let castle_funding=(||->Result<_>{if !prepare_asphalt{return Ok((None,None,None));}let stream=self.streaming.as_ref().context("castle Source Cache")?;let binding=sop_render::castle_horizon::MapBinding::prepare(stream.index())?;let kit=native_castle_horizon::Credit::reserve(&stream.cache)?;let cold=if cached_castle.is_none(){Some(stream.cache.reserve_temporary_cpu(sop_render::castle_horizon::assets::CPU_COLD_BYTES).context("castle canonical cold CPU credit")?)}else{None};Ok((Some(kit),cold,Some(binding)))})();
@@ -5620,7 +5624,7 @@ impl App {
                 let mut passage_source=cached_passages;
                 let mut setts_source=cached_setts;
                 let mut setts_error=None;let mut land_use_error=None;
-                let mut standing_source=cached_standing;let mut standing_pixels=cached_tree_pixels;let standing_error=None;
+                let mut standing_source=cached_standing;let mut standing_pixels=cached_tree_pixels;let mut standing_wood=cached_tree_wood;let standing_error=None;
                 let mut pavement_error=None;
                 let mut passage_error=None;
                 let mut asphalt_error=None;
@@ -5788,7 +5792,7 @@ impl App {
                         if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,render_samples).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
                         if prepare_asphalt&&let Some(credit)=vegetation_credit.as_ref(){native_street_vegetation::prepare(&mut renderer,&mut street_vegetation_source,&material_assets,render_samples,credit).await.context("required Source street vegetation")?;}
                         drop(vegetation_credit);
-                        if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,render_samples).await.context("required standing tree picture bank")?;}
+                        if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&mut standing_wood,wood_cold,&material_assets,render_samples).await.context("required standing tree picture bank")?;}
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
                         SourceProfile::BaseLightingNoPost
@@ -6032,7 +6036,7 @@ impl App {
                     setts_source,
                     ironwork_source,ironwork_credit,castle_source,castle_credit,
                     setts_error,land_use_error,street_vegetation_source,mapped_fences_source,mapped_fences_error,static_tram_error,
-                    standing_source,standing_pixels,standing_error,
+                    standing_source,standing_pixels,standing_wood,standing_error,
                     pavement_error,
                     passage_error,
                     asphalt_error,
@@ -9834,6 +9838,7 @@ impl ApplicationHandler<Event> for App {
             ) => {
                 let mut ironwork_handoff=None;
                 let mut castle_handoff=None;
+                let mut wood_handoff=None;
                 if let Some(result)=street_lamp_source {match result {Ok(source)=>self.street_lamp_source=Some(source),Err(error)=>self.street_lamp_error=Some(error)}}
                 if let Some(result) = metro_source {
                     match result {
@@ -9911,6 +9916,7 @@ impl ApplicationHandler<Event> for App {
                             match stream.cache.reserve_temporary_cpu(sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Ordinary body picture CPU credit unavailable".into());return;}}
                             if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Ordinary body host picture allocation: {e}"));return;}
                             match native_street_ironwork::CacheHandoff::prepare(&stream.cache,self.ironwork_source.as_ref(),self.gpu.as_deref()){Ok(h)=>ironwork_handoff=Some(h),Err(error)=>{self.fail(event_loop,format!("ironwork incoming Cache: {error:#}"));return;}}
+                            match native_standing_trees::CacheHandoff::prepare(&stream.cache,self.standing_wood.as_ref(),self.gpu.as_deref()){Ok(h)=>wood_handoff=Some(h),Err(error)=>{self.fail(event_loop,format!("Source treeWood incoming Cache: {error:#}"));return;}}
                             match native_castle_horizon::CacheHandoff::prepare(&stream.cache,stream.index(),self.castle_source.as_ref(),self.gpu.as_deref()){Ok(h)=>castle_handoff=Some(h),Err(error)=>{self.fail(event_loop,format!("castle incoming Cache: {error:#}"));return;}}
                             // The retained Gpu's indicator kit is prepaid against this
                             // incoming Cache BEFORE publication; swapped infallibly after.
@@ -10010,6 +10016,7 @@ impl ApplicationHandler<Event> for App {
                 self.mvp = Some(mvp);
                 if let Some(handoff)=ironwork_handoff{handoff.publish(self);}
                 if let Some(handoff)=castle_handoff{handoff.publish(self);}
+                if let Some(handoff)=wood_handoff{handoff.publish(self);}
                 // Source main.ts: setCentre(Old Town Square), then the area's
                 // districts for the cars' kinds of area (reflections.ts kindAt).
                 if let Some(m) = &self.mvp
@@ -10199,6 +10206,7 @@ impl ApplicationHandler<Event> for App {
                 if generation != self.generation || self.suspended {
                     return;
                 }
+                if let Some(stream)=&self.streaming&&let Err(error)=native_standing_trees::adopt(&stream.cache,&mut gpu,&mut self.standing_wood){self.fail(event_loop,format!("Source treeWood GPU adoption: {error:#}"));return;}
                 self.initializing = false;
                 if let Some(stream) = &mut self.streaming {
                     gpu.renderer.begin_streaming();
@@ -10677,7 +10685,7 @@ impl ApplicationHandler<Event> for App {
                         return;
                     }
                 }
-                if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
+                if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.graphics_settings.inputs().street,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 self.poll_ground_spacing();
                 self.poll_view_distance();
                 self.poll_car_probe();
@@ -11717,7 +11725,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         pavement_source:None,
         passage_source:None,
         setts_source:None,
-        standing_source:None,standing_pixels:None,standing_view_error:None,water_banks:std::cell::RefCell::new(native_water_banks::State::default()),
+        standing_source:None,standing_pixels:None,standing_wood:None,standing_view_error:None,water_banks:std::cell::RefCell::new(native_water_banks::State::default()),
         shop_signs_source: None,
         frames: 0,
         counter: Instant::now(),

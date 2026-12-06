@@ -14,30 +14,40 @@ use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
 };
-const WALLS: usize = 24;
+const WALLS: usize = building_close::MAX_SOURCE_WALLS;
+use sop_app::persistence::graphics::{CloseFacades,Street};
+type Interest=(f64,Ticket,u32,Arc<Source>,Arc<World>);
 mod admission;
 mod boards;
 const FLIGHTS: usize = admission::FLIGHTS;
 const JOB_BYTES: usize = 64 * 1024 * 1024;
-const METADATA_BYTES: usize = 2 * WALLS * std::mem::size_of::<usize>()
+const fn historical_metadata_bytes(walls:usize)->usize{ 2 * walls * std::mem::size_of::<usize>()
     // Current and in-flight weak selection-token envelopes; keys never pin
     // complete geometry outside the actual resident cache owner.
     + 2 * (std::mem::size_of::<Vec<Key>>() + 2 * std::mem::size_of::<usize>()
-        + WALLS * std::mem::size_of::<Key>())
+        + walls * std::mem::size_of::<Key>())
     + 49 * std::mem::size_of::<Weak<Vec<Key>>>()
     + 1024 // bounded Source/kept/planned Arc and borrowed draw-list envelopes
     + boards::CAPACITY*std::mem::size_of::<boards::Kept>()
     + sop_render::frontage_boards::METADATA_BYTES // retained/prepared actor-buffer metadata
     + 128 * 1024
     + building_close::captions::BOROUGH_BYTES
-    + WALLS
+    + walls
         * 4
         * (std::mem::size_of::<StreetSummary>()
             + 320
             + std::mem::size_of::<String>()
             + 256
             + std::mem::size_of::<&str>())
-    + WALLS * std::mem::size_of::<Vec<StreetSummary>>();
+    + walls * std::mem::size_of::<Vec<StreetSummary>>()}
+// Preserve the complete historical24-wall invoice; pay every additional
+// Source Max selection/candidate row/Arc/draw envelope before allocation.
+const METADATA_BYTES:usize=historical_metadata_bytes(WALLS)+(WALLS-24)*(
+    std::mem::size_of::<Row>()+2*std::mem::size_of::<Interest>()
+    +6*std::mem::size_of::<Arc<Complete>>()+std::mem::size_of::<Group<'static>>()
+    +4*std::mem::size_of::<usize>())
+    +2*std::mem::size_of::<Option<CloseFacades>>()+std::mem::size_of::<Option<Street>>();
+const _:()=assert!(METADATA_BYTES<JOB_BYTES);
 struct Capped<'a>(&'a TrackedAssets, &'a AtomicBool);
 impl AssetSource for Capped<'_> {
     async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
@@ -208,9 +218,11 @@ pub struct State {
     serial: u64,
     epoch: u64,
     active: bool,
+    street:Option<Street>,
+    requested:Option<CloseFacades>,
+    quality:Option<CloseFacades>,
     scene_flights: usize,
     interest_total: usize,
-    metadata: Option<TemporaryCpu>,
     scope: Arc<()>,
     dirty: Vec<Ticket>,
     backpressure: Option<&'static str>,
@@ -218,6 +230,8 @@ pub struct State {
     ambiguous: Vec<String>,
     admission_deferred: usize,
     shade_waiting: Option<Ticket>,
+    // All actual metadata buffers above drop before their retained Cache loan.
+    metadata: Option<TemporaryCpu>,
 }
 fn same(a: &Flight, b: &Flight) -> bool {
     admission::same(a, b)
@@ -332,7 +346,7 @@ impl State {
         shades.reconcile(cache, renderer)?;
         Ok(true)
     }
-    /// Ordinary Source42m/high24 interest, keep+8m, refresh on3m motion or real
+    /// Canonical Source tier interest, keep+8m, refresh on3m motion or real
     /// source residency change. No timer, per-frame geometry build or fake route.
     #[allow(clippy::too_many_arguments)]
     pub fn advance(
@@ -340,6 +354,7 @@ impl State {
         epoch: u64,
         revision: u64,
         eye: [f64; 3],
+        street:Street,
         active: bool,
         walker: Option<[f64; 2]>,
         cache: &mut Cache<PreparedTile>,
@@ -374,17 +389,33 @@ impl State {
                 "authoritative Scene/close step ownership lost"
             );
         }
+        let quality=if self.street==Some(street){self.quality.expect("accepted close input")}
+            else {let Some(q)=street.close_facades().filter(|q|q.walls<=WALLS)else{
+                self.backpressure=Some("unsupported Source close tier; accepted selection kept");return Ok(());
+            };q};
+        self.requested=Some(quality);
         if self.metadata.is_none() {
-            self.metadata = cache.reserve_temporary_cpu(METADATA_BYTES);
-            if self.metadata.is_none() {
-                self.backpressure = Some("shared close metadata budget");
-                return Ok(());
-            }
-            self.rows.try_reserve_exact(WALLS)?;
-            self.pending.try_reserve_exact(2)?;
-            self.kept.try_reserve_exact(FLIGHTS)?;
-            self.boards.try_reserve_exact(boards::CAPACITY)?;
+            let Some(memory)=cache.reserve_temporary_cpu(METADATA_BYTES)else{
+                self.backpressure=Some("shared close metadata budget; accepted selection kept");return Ok(());
+            };
+            // Every staging allocation is covered alongside old/current rows.
+            // Publish neither the input nor a partially allocated owner on refusal.
+            let staged=(||->Result<_>{
+                let mut rows=Vec::new();rows.try_reserve_exact(WALLS)?;
+                let mut pending=Vec::new();pending.try_reserve_exact(2)?;
+                let mut kept=Vec::new();kept.try_reserve_exact(FLIGHTS)?;
+                let mut boards=Vec::new();boards.try_reserve_exact(boards::CAPACITY)?;
+                ensure!(rows.capacity()<=WALLS&&pending.capacity()<=2&&kept.capacity()<=FLIGHTS&&boards.capacity()<=boards::CAPACITY,"actual close metadata capacities");
+                Ok((rows,pending,kept,boards))
+            })();
+            let Ok((rows,pending,kept,boards))=staged else{
+                self.backpressure=Some("close metadata allocation refused; accepted selection kept");return Ok(());
+            };
+            self.rows=rows;self.pending=pending;self.kept=kept;self.boards=boards;self.metadata=Some(memory);
         }
+        let quality_changed=self.quality!=Some(quality);
+        self.street=Some(street);self.quality=Some(quality);
+        let active=active&&quality.walls>0;
         if self.epoch != epoch {
             self.cancel_all();
             self.rows.clear();
@@ -400,7 +431,7 @@ impl State {
             .is_none_or(|p| (eye[0] - p[0]).hypot(eye[1] - p[1]).hypot(eye[2] - p[2]) >= 3.);
         let view_changed = self.active != active;
         self.active = active;
-        if moved || changed || view_changed || revision != self.revision {
+        if moved || changed || view_changed || quality_changed || revision != self.revision {
             self.offers_dirty = true;
             self.last_eye = Some(eye);
             self.revision = revision;
@@ -436,7 +467,7 @@ impl State {
                             && r.key.wall == w.id
                             && r.current(cache)
                     });
-                    if distance <= if old { 50. } else { 42. } {
+                    if distance <= if old { quality.keep() } else { quality.reach } {
                         self.interest_total += 1;
                         let candidate = (
                             distance - if old { 3. } else { 0. },
@@ -452,8 +483,8 @@ impl State {
                                     .then(a.2.cmp(&candidate.2))
                             })
                             .unwrap_or_else(|i| i);
-                        if at < WALLS {
-                            if interests.len() == WALLS {
+                        if at < quality.walls {
+                            if interests.len() == quality.walls {
                                 interests.pop();
                             }
                             interests.insert(at, candidate);
@@ -462,7 +493,7 @@ impl State {
                 }
             }
             interests.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-            interests.truncate(WALLS);
+            interests.truncate(quality.walls);
             for (_, ticket, wall, source, world) in interests {
                 if let Some(row) = self
                     .rows
@@ -566,7 +597,7 @@ impl State {
             }
         }
         let mut supported_boards=Vec::new();
-        for b in &self.boards {if b.distance(eye)<=50.||!physics.can_retire_board(epoch,&b.source,walker)? {supported_boards.push(b.source.clone());}}
+        for b in &self.boards {if b.distance(eye)<=quality.keep()||!physics.can_retire_board(epoch,&b.source,walker)? {supported_boards.push(b.source.clone());}}
         if self.offers_dirty {
             self.ambiguous.clear();
             let mut seen = Vec::<&str>::with_capacity(WALLS * 4);
@@ -993,11 +1024,23 @@ impl State {
         Ok(())
     }
     pub fn status(&self, cache: &Cache<PreparedTile>) -> serde_json::Value {
-        serde_json::json!({"high_m":42,"keep_m":50,"high_walls":WALLS,"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"authoritative_boards":self.boards.len(),"board_vertex_upload_bytes":self.board_upload_bytes,"boards":self.boards.iter().map(|b|serde_json::json!({"tile":b.source.key().ticket.tile,"wall":b.source.key().wall,"bay":b.source.ordinal(),"outward":b.source.outward(),"pivot":[b.source.centre()[0],b.source.centre()[1]-b.source.half()[1],b.source.centre()[2]],"cpu_reservation":b.charge.bytes(),"gpu_bytes":b.chunks.iter().map(FacadeChunk::bytes).sum::<usize>()})).collect::<Vec<_>>(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
+        serde_json::json!({"high_m":self.quality.map(|q|q.reach),"keep_m":self.quality.map(CloseFacades::keep),"high_walls":self.quality.map(|q|q.walls),"selection_quality":self.quality,"requested_quality":self.requested,"source_wall_envelope":WALLS,"draw_group_envelope":sop_render::close_facades::MAX_GROUPS,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"metadata_quote":METADATA_BYTES,"metadata_delta_from_high24":METADATA_BYTES-historical_metadata_bytes(24),"metadata_item_bytes":{"row":std::mem::size_of::<Row>(),"interest":std::mem::size_of::<Interest>(),"key":std::mem::size_of::<Key>(),"group":std::mem::size_of::<Group<'static>>()},"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"authoritative_boards":self.boards.len(),"board_vertex_upload_bytes":self.board_upload_bytes,"boards":self.boards.iter().map(|b|serde_json::json!({"tile":b.source.key().ticket.tile,"wall":b.source.key().wall,"bay":b.source.ordinal(),"outward":b.source.outward(),"pivot":[b.source.centre()[0],b.source.centre()[1]-b.source.half()[1],b.source.centre()[2]],"cpu_reservation":b.charge.bytes(),"gpu_bytes":b.chunks.iter().map(FacadeChunk::bytes).sum::<usize>()})).collect::<Vec<_>>(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {
     fn drop(&mut self) {
         self.cancel_all();
+    }
+}
+
+#[cfg(test)]
+mod quality_tests{
+    use super::*;
+    #[test]
+    fn source_max_close_metadata_pays_current_candidate_and_held_group_envelope(){
+        assert_eq!(WALLS,54);assert_eq!(FLIGHTS,16);assert_eq!(sop_render::close_facades::MAX_GROUPS,70);
+        let delta=METADATA_BYTES-historical_metadata_bytes(24);
+        assert!(delta>=(WALLS-24)*(std::mem::size_of::<Row>()+2*std::mem::size_of::<Interest>()+6*std::mem::size_of::<Arc<Complete>>()+std::mem::size_of::<Group<'static>>()+4*std::mem::size_of::<usize>()));
+        println!("closeSource54 metadata={}B deltaHigh24={}B Row={} Interest={} Key={} Group={} heldFlights={} jobs2x{}B",METADATA_BYTES,delta,std::mem::size_of::<Row>(),std::mem::size_of::<Interest>(),std::mem::size_of::<Key>(),std::mem::size_of::<Group<'static>>(),FLIGHTS,JOB_BYTES);
     }
 }

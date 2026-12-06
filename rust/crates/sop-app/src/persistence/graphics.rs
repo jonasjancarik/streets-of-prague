@@ -73,7 +73,18 @@ pub struct Street {
     pub avatars:u8,pub avatar_reach:f64,pub car_reach:f64,pub walls:u8,pub wall_reach:f64,
     pub castings:f64,pub few_reach:f64,pub tree_wood:f64,pub vr_scale:f64,
 }
+/// A validated canonical close-detail consumer input, not a new preference.
+#[derive(Clone,Copy,Debug,PartialEq,serde::Serialize)]
+pub struct CloseFacades{pub walls:usize,pub reach:f64}
+impl CloseFacades{pub const fn keep(self)->f64{self.reach+8.}}
 impl Street{
+    /// Validate only at admission/change; render/selection reads this typed row.
+    pub fn close_facades(self)->Option<CloseFacades>{
+        ["lowest","low","medium","high","ultra","max"].into_iter()
+            .any(|key|Self::from_source(key)==Some(self))
+            .then_some(CloseFacades{walls:usize::from(self.walls),reach:self.wall_reach})
+    }
+
     pub fn from_source(key:&str)->Option<Self>{
         let (avatars,avatar_reach,car_reach,walls,wall_reach,castings,few_reach,tree_wood,vr_scale)=match key{
             "lowest"=>(2,8.,12.,0,0.,0.,1.,0.5,0.45),

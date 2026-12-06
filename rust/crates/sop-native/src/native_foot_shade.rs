@@ -238,7 +238,7 @@ impl State {
             p.cancel.store(true, Ordering::Release)
         }
     }
-    /// One global Source high24 admission set. No strong geometry owner escapes
+    /// One global canonical Source tier admission set. No strong geometry owner escapes
     /// the cache; replacing the key token cancels stale asynchronous shade.
     pub fn select_close(
         &mut self,
@@ -246,7 +246,7 @@ impl State {
         cache: &mut Cache<PreparedTile>,
         renderer: &mut Renderer,
     ) -> Result<(), Error> {
-        if keys.len() > 24 {
+        if keys.len() > sop_world::building_close::MAX_SOURCE_WALLS {
             return Err(Error::Limit);
         }
         if self

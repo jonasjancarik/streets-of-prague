@@ -2,29 +2,32 @@
 
 ## Current critical path and owners
 
-1. Integration owns the compatible AA/damaged-wheel/probe-donor candidate after
-   R140 all strict/build gates pass. Seventeen executed affected cases pass;
-   four fixture failures are preserved and corrected in the next batch. Native
-   1ac48798 stalls before movement on four required ground pages; matching browser
-   40e23896 is running the full Source profile with contextual F1. Device runs
-   stay serialized. Reuse unchanged accepted geometry/lifecycle evidence.
-2. Physics owner bus_recovery returned whole Source bent-wheel toe/grip/scrub
-   and authentic heavy/Police fixtures, integrated. Its next observable behavior
-   is one authenticated completed contact-tail reconciliation into the same
-   Physical owner before the sole Rapier handoff, preserving unknown/stale guards.
-3. Presentation owner lighting_recovery returned full150m cube donor interest,
-   integrated without a fit/device claim. It prioritizes the actual cold Native
-   distance/required-page stall, then authentic Source tree-wood variants. No
-   false-ready, visibility/content cuts or timeout increases.
-4. Graphics/platform owner sedan_recovery returned fixed auxiliary lamp-map AA
-   classification and genuine Off-only recovery in the existing observer,
-   integrated. It now owns complete Source close-facade count/reach/keep behavior
-   with actual54 selection/16 retained-stairs metadata prepaid in existing global
-   budgets. Full presets/Auto stay gated by their other missing consumers.
-5. Authorized Claude map/address work and locally completed browser F1 are
-   integrated. No duplicate Claude worker is running. Configured cap8; actual
-   Codex runtime slots4 including integration. Keep private-source task-specific
-   permission boundaries and no duplicate feature ownership.
+1. Integration owns R145: real conditional level3 atlas, actual two-role Police
+   funding and default Source R2, with existing handoff/damage/AA/probe changes.
+   R142b all strict gates and eight actual affected cases pass; one App fixture
+   import is corrected pending execution. Batch fast test type checks, linked
+   affected checks and both production builds, then serialize ordinary Native
+   parked/pavement/default and full browser Source routes. Reuse unchanged cases.
+2. Gameplay owner bus_recovery returned contact-tail/default Source R2,
+   integrated. It found Native inspector escalation already implemented; browser has no
+   reachable Ujezd Metro entrance. It first delivers genuine bounded Praha
+   Source startup/arrival/topology using existing Native/shared interest and
+   lease contracts, then browser Metro/inspection through the same Police/player
+   behavior. No fabricated entrances or full-map Graph allocation.
+3. Presentation owner lighting_recovery returned full probe interest and actual
+   inactive level3 atlas ownership, integrated. Authentic Source tree-wood
+   variants and prepaid Cache/recovery are integrated. It now owns live Native
+   soft-shadow specialization through actual existing pipeline/map transactions;
+   all pass/sample roles and browser obligations remain explicit.
+4. Browser/world owner sedan_recovery returned actual two-role controller loans,
+   integrated. Whole Source close-facade54 and safe actual-art pipeline are integrated. It
+   now wires genuine fewReach into Native Metro-marker presentation, then other
+   actual fittings. Root executes compiled/all-map artwork and5208 provenance;
+   no fake whole-preset or generated-data completion.
+5. Authorized Claude map/address and local browser F1 are integrated. No duplicate
+   worker is running. Configured cap8; actual Codex runtime slots4 including
+   integration. Keep task-scoped private-source permissions and all remaining
+   feature/platform/browser scope. No fabricated live/complete capability count.
 
 Never perform Git sparse/merge/checkout operations while tracked input paths are
 junctions into another worktree. Remove only verified link entries nonrecursively
