@@ -467,6 +467,9 @@ fn actual_samples_chips_preserve_opaque_source_members_and_other_consumers(){
  let original=prefs.effective().unwrap();let next=prefs.with_samples(0).unwrap();let mut expected=original;expected.tier=Tier::Ultra;expected.samples=0;assert_eq!(next.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),original);
  for samples in [0,4]{assert_eq!(prefs.edit_samples(samples,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().samples,samples);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
  let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();for samples in [1,2,8,u32::MAX]{assert!(prefs.with_samples(samples).is_err());assert_eq!(prefs.edit_samples(samples,&mut saved),PersistenceOutcome::Failed);}assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);assert!(!saved.map.contains_key("samples"));
+ let before=prefs.effective().unwrap();for (chip,distance) in VIEW_DISTANCE_CHIPS.into_iter().enumerate(){assert_eq!(prefs.edit_view_distance(chip as u8,&mut saved),PersistenceOutcome::Stored);let mut expected=before;expected.view=f64::from(distance);assert_eq!(prefs.effective().unwrap(),expected);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),expected);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
+ let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();assert!(prefs.with_view_distance(6).is_err());assert_eq!(prefs.edit_view_distance(6,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);assert!(!saved.map.contains_key("view"));
+
 }
 
 #[test]

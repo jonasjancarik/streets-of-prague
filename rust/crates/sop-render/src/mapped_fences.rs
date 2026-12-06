@@ -107,7 +107,7 @@ impl Ready {
         q.write_buffer(&self.frame, 0, bytemuck::cast_slice(&input.values));
     }
     pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,pages:&'a std::collections::BTreeMap<Ticket,crate::pages::Page>,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
-       for part in pages.values().filter(|p|p.ready&&p.fence_source).flat_map(|p|&p.fences){if !matches!(part.kind,1|3|4)||!part.visible(matrix){continue;}pass.set_pipeline(self.pipelines[part.kind].depth_ref());pass.set_bind_group(1,&self.binds[part.kind],&[]);pass.set_vertex_buffer(0,part.vertices.slice(..));if let Some(index)=&part.indices{pass.set_index_buffer(index.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..part.count,part.base,0..1);}else{pass.draw(0..part.count,0..1);}stats.world_draws+=1;stats.triangles+=u64::from(part.count)/3;}
+       for part in pages.values().filter(|p|p.renderable()&&p.fence_source).flat_map(|p|&p.fences){if !matches!(part.kind,1|3|4)||!part.visible(matrix){continue;}pass.set_pipeline(self.pipelines[part.kind].depth_ref());pass.set_bind_group(1,&self.binds[part.kind],&[]);pass.set_vertex_buffer(0,part.vertices.slice(..));if let Some(index)=&part.indices{pass.set_index_buffer(index.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..part.count,part.base,0..1);}else{pass.draw(0..part.count,0..1);}stats.world_draws+=1;stats.triangles+=u64::from(part.count)/3;}
     }
     pub(crate) fn draw<'a>(
         &'a self,
@@ -117,7 +117,7 @@ impl Ready {
         input: Input,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
-        for page in pages.values().filter(|p| p.ready && p.fence_source) {
+        for page in pages.values().filter(|p| p.renderable() && p.fence_source) {
             for part in &page.fences {
                 let mut kind = part.kind;
                 if kind == 0 && input.street {
@@ -531,7 +531,7 @@ impl crate::Renderer {
             fence_expected: None,
             fence_source: false,
             fence_identity: None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         });
         ensure!(!page.ready, "fence expectation on committed page");
         let n = bank.map_or(0, Prepared::upload_parts);

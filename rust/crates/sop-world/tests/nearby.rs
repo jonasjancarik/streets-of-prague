@@ -29,6 +29,16 @@ fn actual_source_tile_order_preserves_ties_partial_map_and_boundaries() {
             );
             assert_eq!(scratch.retained_bytes(), bytes);
         }
+        if index.tile==250.{
+            for distance in [250,300,400,500,700,1000]{
+                let view=sop_world::streaming::StreetView::new([0.,0.],[-1.,-0.01],55.,1.5,distance,index.tile,index.origin).unwrap();
+                let mut out=sop_world::streaming::ViewTiles::default();coverage.street_view_tiles(view,&mut out).unwrap();
+                coverage.around([0.,0.],f64::from(distance),&mut scratch).unwrap();
+                assert_eq!(out.iter().collect::<Vec<_>>(),scratch.entries(),"same exact Source circle/order");assert!(out.len()<=sop_world::streaming::MAX_VIEW_SCAN);
+                for (_,id) in out.iter(){assert_eq!(view.drawn(id,false),view.in_cone(id));assert!(view.drawn(id,true));}
+                let mut foreign=view;foreign.origin[0]+=1.;assert!(coverage.street_view_tiles(foreign,&mut out).is_err());
+            }
+        }
         assert!(coverage.around([f64::NAN, 0.], 20., &mut scratch).is_err());
         assert!(scratch.entries().is_empty());
         assert!(coverage.around([0., 0.], f64::MAX, &mut scratch).is_err());

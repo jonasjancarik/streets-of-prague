@@ -209,7 +209,7 @@ impl Ready {
         page: &Page,
         input: Input,
     ) -> Option<&GpuPair> {
-        if !page.ready || !page.land_source {
+        if !page.renderable() || !page.land_source {
             return None;
         }
         let o = self.overlays.iter().find(|o| o.ticket == ticket)?;

@@ -36,6 +36,7 @@ mod native_first_person_settings;
 mod native_reduced_motion;
 mod native_settings_post;
 mod native_graphics_settings;
+mod native_view_distance;
 mod native_bin_assets;
 mod native_benches;
 #[cfg(feature="rapier-physics")]
@@ -945,6 +946,7 @@ struct App {
     settings_motion_blur: Option<bool>,
     /// Settings > Graphics: refusals and counts (owners keep the effect).
     graphics_settings: native_graphics_settings::State,
+    view_distance: native_view_distance::State,
     image_quality:sop_render::texture_resolution::ImageQuality,
     /// Platform reduce-motion request for Source "Use device setting".
     reduced_motion: Option<bool>,
@@ -3020,7 +3022,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -5269,12 +5271,12 @@ impl App {
                 self.camera
                     .context("initial atmosphere camera absent")
                     .and_then(|camera| {
-                        lighting::sky_with_policy_look(
+                        lighting::sky_with_policy_view(
                             &self.progress,
                             self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
                             self.weather.borrow().time,
                             camera,
-                            self.graphics_settings.inputs().look,
+                            self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
                         )
                     })
                     .and_then(|sky| {
@@ -6648,7 +6650,7 @@ impl App {
  "requested":self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_atmosphere_bytes()>0),
  "buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_atmosphere_buffer_bytes()),"texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_atmosphere_texture_bytes()),
  "canonical_cpu_bytes":self.sky_source.as_ref().map(|s|s.retained_cpu_bytes()),"encoded_cpu_bytes":self.sky_encoded.as_ref().map(|s|s.len()),
- "asset_version":self.sky_source.as_ref().map(|s|s.version().id()),"eye_reach":400.,"mist_haze":0.06,
+ "asset_version":self.sky_source.as_ref().map(|s|s.version().id()),"eye_reach":self.graphics_settings.inputs().view,"mist_haze":0.06,
  "state":self.sky_state.map(|s|serde_json::json!({"show_dome":s.atmosphere.show_dome,"plain_background":s.atmosphere.plain_background,
  "fog":{"color":s.atmosphere.fog.color,"near":s.atmosphere.fog.near,"far":s.atmosphere.fog.far,"enabled":s.atmosphere.fog.enabled},
  "dome":{"zenith":s.atmosphere.dome.zenith,"horizon":s.atmosphere.dome.horizon,"cloud_lit":s.atmosphere.dome.cloud_lit,"cloud_base":s.atmosphere.dome.cloud_base,"disc":s.atmosphere.dome.disc,"glow":s.atmosphere.dome.glow,"dusk":s.atmosphere.dome.dusk,"sun":s.atmosphere.dome.sun,"shade":s.atmosphere.dome.shade,"air":s.atmosphere.dome.air}}))},
@@ -8146,17 +8148,19 @@ impl App {
         let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
         let pointer_panel=self.pointer_panel();
         let mut pointer_layout=None;
+        let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
         let Some(gpu) = &mut self.gpu else {
             return;
         };
+        gpu.renderer.source_page_view(page_view);
         if self.streaming.is_some() {
             if self.options.source_atmosphere {
-                let sky = lighting::sky_with_policy_look(
+                let sky = lighting::sky_with_policy_view(
                     &self.progress,
                     render_life_size, show_sky,
                     self.weather.borrow().time,
                     self.camera.expect("refreshed actual camera"),
-                    self.graphics_settings.inputs().look,
+                    self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
                 )
                 .expect("validated source atmosphere owners");
                 self.lighting_state = Some(sky.lighting);
@@ -10509,6 +10513,7 @@ impl ApplicationHandler<Event> for App {
                         .into();
                 }
                 sample.driver_ms = elapsed(driver_clock);
+                self.sync_view_distance();
                 self.sync_stored_ground_spacing();
                 let stream_clock = self.profiler.clock();
                 if let Err(e)=self.synchronize_r1(){self.fail(event_loop,format!("R1 source admission: {e:#}"));return;}
@@ -10659,6 +10664,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 self.poll_ground_spacing();
+                self.poll_view_distance();
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
                 self.start_screen_frame();
@@ -11538,7 +11544,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         character_ready: None,
         settings_receipt: None,
         settings_motion_blur: None,
-        graphics_settings: Default::default(),image_quality,
+        graphics_settings: Default::default(),view_distance:Default::default(),image_quality,
         reduced_motion: native_reduced_motion::read(),
         eye_motion: None,
         pause_menu: native_pause_menu::Menu::default(),

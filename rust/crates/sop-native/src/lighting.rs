@@ -55,6 +55,7 @@ pub fn sky(
     )
 }
 /// Source Photo independently selects close detail and sky, but is never street/life-size.
+#[allow(dead_code,reason="Legacy camera/Photo adapter retained for existing probes")]
 pub fn sky_with_policy(
     progress: &sop_app::progress::Progress,
     street: bool,
@@ -64,7 +65,9 @@ pub fn sky_with_policy(
 ) -> Result<sop_render::atmosphere::SourceSkyFrame> {
     sky_with_policy_look(progress,street,show_sky,real_seconds,camera,true)
 }
-pub fn sky_with_policy_look(progress:&sop_app::progress::Progress,street:bool,show_sky:bool,real_seconds:f64,camera:sop_core::Camera,look:bool)->Result<sop_render::atmosphere::SourceSkyFrame>{
+#[allow(dead_code,reason="Default400m compatibility adapter retained for existing probes")]
+pub fn sky_with_policy_look(progress:&sop_app::progress::Progress,street:bool,show_sky:bool,real_seconds:f64,camera:sop_core::Camera,look:bool)->Result<sop_render::atmosphere::SourceSkyFrame>{sky_with_policy_view(progress,street,show_sky,real_seconds,camera,look,400.)}
+pub fn sky_with_policy_view(progress:&sop_app::progress::Progress,street:bool,show_sky:bool,real_seconds:f64,camera:sop_core::Camera,look:bool,distance:f64)->Result<sop_render::atmosphere::SourceSkyFrame>{
     sop_render::source_host::Input {
         clock: progress.clock.t,
         season: progress.season_day,
@@ -73,7 +76,7 @@ pub fn sky_with_policy_look(progress:&sop_app::progress::Progress,street:bool,sh
         street,
         show_sky,
     }
-    .sky_with_look(camera,look)
+    .sky_with_view(camera,look,distance)
 }
 pub fn sky_frame(
     state: &sop_render::atmosphere::SourceSkyFrame,

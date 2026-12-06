@@ -465,7 +465,7 @@ impl crate::Renderer {
             tram_identity: None,
             chunks: Vec::new(),
             stone: Vec::new(),
-            ready: false,
+            ready: false,render_enabled:None,
             water_chunks: None,
             land: Vec::new(),
             land_expected: None,

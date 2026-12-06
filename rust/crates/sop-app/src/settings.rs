@@ -10,7 +10,7 @@
 //! Graphics, Source's Display-tab graphics rows (Graphics, Custom's glow and
 //! AO, Wet streets, Water, Motion blur when driving), opened from its row.
 //! Its Graphics row opens admitted Source shadow chips; whole presets stay gated.
-use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUND_FINE_CHIPS};
+use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUND_FINE_CHIPS, VIEW_DISTANCE_CHIPS};
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
 
@@ -67,7 +67,7 @@ pub enum Row {
     Water,
     MotionBlur,
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, CarProbe, ShadowBack,
-    MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,
+    MaterialLook,CloseRelief,StreetDetail,GroundFine,StreetDistance,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,
 }
 pub const ORDER: [Row; 6] = [
     Row::CameraView,
@@ -92,7 +92,7 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
-const MATERIAL_ORDER:[Row;6]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::MaterialBack];
+const MATERIAL_ORDER:[Row;7]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::MaterialBack];
 const ROOF_ORDER:[Row;9]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::Antialiasing,Row::RoofBack];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Materials {pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8,pub roofs:bool,pub clutter:bool,pub canopy:bool,pub lights:bool}
@@ -116,6 +116,7 @@ pub enum Edit {
     Water(bool),
     Shadows(crate::persistence::graphics::ShadowEdit),
     GroundFine(u8),
+    StreetDistance(u8),
     Roof(crate::persistence::graphics::RoofEdit),
     Canopy(bool),
     LightFx(bool),
@@ -186,6 +187,7 @@ pub struct Graphics {
     pub ground_preparing:bool,
     pub filtering:Option<u8>,
     pub sharpness:Option<u8>,
+    pub street_distance:Option<u8>,
     pub samples:Option<u32>,
     pub people_simple:Option<bool>,
     pub probe:Option<bool>,
@@ -226,6 +228,7 @@ impl Default for Graphics {
             materials:Default::default(),
             ground_preparing:false,
             filtering:Some(2),
+            street_distance:None,
             sharpness:Some(3),sharpness_fixed:false,samples:Some(4),people_simple:Some(false),probe:Some(false),
             textures_requested_half:Some(false),textures_active_half:None,
             look_ready:false,
@@ -448,6 +451,7 @@ impl Panel {
             Row::LightBeams=>on_off(g.materials.lights,step).map_or(Action::Consumed,|on|Action::Edit(Edit::LightFx(on))),
             Row::CanopyLeaves=>on_off(g.materials.canopy,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Canopy(on))),
             Row::RoofClutter=>on_off(g.materials.clutter,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(on)))),
+            Row::StreetDistance=>chip(usize::from(g.street_distance.unwrap_or(2)),VIEW_DISTANCE_CHIPS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::StreetDistance(i as u8))),
             Row::GroundFine=>chip(GROUND_FINE_CHIPS.iter().position(|v|*v==g.materials.ground_fine).unwrap_or(1),GROUND_FINE_CHIPS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::GroundFine(GROUND_FINE_CHIPS[i]))),
             Row::CloseRelief=>on_off(g.materials.close_relief,step).map_or(Action::Consumed,|on|Action::Edit(Edit::CloseRelief(on))),
             Row::MaterialBack if step==0=>{self.back();Action::Consumed},
@@ -623,6 +627,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
         Row::StreetDetail=>("Hedges and grass up close",on(g.materials.street_detail)),
         Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{1=>"Fine (1 m, demanding)",2=>"Normal (2 m)",4=>"Coarse (4 m)",_=>"Custom"}),
+        Row::StreetDistance=>("View distance from the street",match g.street_distance{Some(0)=>"250 m",Some(1)=>"300 m",Some(2)=>"400 m",Some(3)=>"500 m",Some(4)=>"700 m (demanding)",Some(5)=>"1000 m (demanding)",_=>"Custom (kept)"}),
         Row::RoofControls=>("Roofs, trees and lights","ENTER"),
         Row::RoofDetail=>("Detailed roofs",on(g.materials.roofs)),
         Row::RoofClutter=>("Chimneys and roof clutter",on(g.materials.clutter)),
@@ -671,7 +676,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
 }
 /// Whether `Panel::input` can produce an edit or action for this row now.
 fn editable(row: Row, s: Snapshot) -> bool {
-    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
+    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::StreetDistance|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
         Row::CameraView => s.view_available,
         Row::FirstPerson => s.supports.first_person,
@@ -686,6 +691,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::CloseRelief=>s.supports.materials,
         Row::MaterialBack=>true,
         Row::StreetDetail=>s.supports.street_detail,
+        Row::StreetDistance=>s.graphics.street_distance.is_some()&&!s.graphics.ground_preparing,
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
         Row::MaterialLook=>s.graphics.look_ready,
         Row::RoofControls|Row::RoofBack=>true,
@@ -722,6 +728,10 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         row if matches!(row,Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::LampLevel if g.shadows.lamp_fixed=>fixed,
         Row::ShadowBack|Row::MaterialBack=>"ENTER RETURNS TO GRAPHICS",
+        Row::StreetDistance if g.refused==Some(Row::StreetDistance)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::StreetDistance if g.ground_preparing=>"PREPARING VIEW - ESC TO GO BACK",
+        Row::StreetDistance if g.street_distance.is_none()=>"AVAILABLE IN A READY STREET VIEW",
+        Row::StreetDistance=>"CHANGING THIS CHOOSES CUSTOM GRAPHICS",
         Row::GroundFine if g.ground_preparing=>"PREPARING GROUND - ESC TO GO BACK",
         Row::RoofClutter if g.ground_preparing=>"PREPARING ROOFS - ESC TO GO BACK",
         Row::RoofDetail|Row::RoofClutter if !s.supports.roof_quality=>waiting,
@@ -882,6 +892,11 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Relief up close"=>"Hloubka zblízka",
         "PREPARING GROUND - ESC TO GO BACK"=>"Příprava terénu - ESC pro návrat",
         "SOURCE TIER SPACING - ALWAYS 8 M"=>"Rozestup na rovině - vždy 8 m",
+        "View distance from the street"=>"Dohled z ulice",
+        "700 m (demanding)"=>"700 m (náročné)",
+        "1000 m (demanding)"=>"1000 m (náročné)",
+        "PREPARING VIEW - ESC TO GO BACK"=>"Příprava dohledu - ESC pro návrat",
+        "AVAILABLE IN A READY STREET VIEW"=>"Dostupné v připraveném pohledu z ulice",
         "Ground spacing"=>"Rozestup bodů terénu",
         "Coarse (4 m)"=>"Hrubá (4 m)",
         "Normal (2 m)"=>"Běžná (2 m)",

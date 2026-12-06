@@ -54,11 +54,9 @@ impl PreparedTileReplacement<'_> {
     /// accounting/receipts must retire before constructing this token. The
     /// cache/collider commits run adjacent, without presenting an interim frame.
     pub fn publish(self) {
-        self.renderer
-            .pages
-            .get_mut(&self.next)
-            .expect("checked page")
-            .ready = true;
+        let drawn=self.renderer.pages.get(&self.old).expect("checked old page").render_enabled;
+        let next=self.renderer.pages.get_mut(&self.next).expect("checked page");
+        next.render_enabled=drawn;next.ready=true;
         self.renderer.publish_ground_relief(self.next);
         self.renderer.retire_tile(self.old);
     }
@@ -107,7 +105,7 @@ mod tests {
         let page = Page {
             chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         };
         assert!(page.check_commit(0, 0).is_ok());
         assert!(page.check_commit(0, 1).is_err());

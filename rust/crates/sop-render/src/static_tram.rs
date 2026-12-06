@@ -217,7 +217,7 @@ impl Ready {
         stats: &mut crate::diagnostics::DrawStats,
     ) {
         // Each tile owns its cold-sorted Source layers and actual tile masks.
-        for (ticket, page) in pages.iter().filter(|(_, p)| p.ready && p.tram_source) {
+        for (ticket, page) in pages.iter().filter(|(_, p)| p.renderable() && p.tram_source) {
             // Source trambed, street rails, then the actual declared deck layers.
             for kind in [Kind::Trambed, Kind::Rail] {
                 for o in self.overlays.iter().filter(|o| {
@@ -583,7 +583,7 @@ impl crate::Renderer {
         let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
             chunks: Vec::new(),
             stone:Vec::new(), close:None,
-            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
             land: Vec::new(),
             land_expected: None,
             land_source: false,
