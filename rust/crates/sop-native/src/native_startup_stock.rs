@@ -231,7 +231,7 @@ impl State {
     }
     /// Actual Source Hatch constructor; the same private candidate stream must
     /// then construct Bike. Readiness is sealed before either draw.
-    pub fn prepare_source(&mut self,index:&Arc<MapIndex>,nav:&Navigation,ids:&sop_core::city_identity::CityIds,scope:(u64,[f64;2]),game:&mut Game,world:&impl Ground,random:&mut sop_core::random::SessionRandom)->Result<NativePlayerVehicle>{
+    pub fn prepare_source(&mut self,index:&Arc<MapIndex>,nav:&Navigation,scope:(u64,[f64;2]),game:&mut Game,world:&impl Ground,random:&mut sop_core::random::SessionRandom)->Result<NativePlayerVehicle>{
         let (epoch,target)=scope;
         ensure!(self.ready(index,nav,epoch,target,world)?,"startup stock is not ready");
         let pose=self.selected.as_ref().context("Source startup street absent")?.pose;
@@ -239,7 +239,6 @@ impl State {
         let (profile,paint)=sop_core::traffic::source_constructor_profile(sop_core::vehicle::FourWheelClass::Hatch,&mut||random.draw())?;
         let car=Car::from_profile(profile,pose[0],pose[1],pose[2]).context("Source startup Hatch profile")?;
         let mut player=NativePlayerVehicle::from_source_startup_with_owned_at(game,car,(self.kind==Kind::Owned).then_some(target),world).map_err(|e|anyhow::anyhow!("Source startup Hatch owner: {e:?}"))?;
-        player.publish_source_original(game,ids).map_err(|e|anyhow::anyhow!("Source Original membership: {e:?}"))?;
         player.set_source_original_paint(paint).map_err(|e|anyhow::anyhow!("Source startup Hatch paint: {e:?}"))?;
         ensure!(player.original_present()==self.omitted.is_none(),"Source startup omission differs");
         self.hatch_draws=Some([before,random.draws()]);self.hatch_paint=Some(paint.as_bytes().try_into().context("Source startup paint bytes")?);

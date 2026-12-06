@@ -281,7 +281,7 @@ impl NativePlayerVehicle {
     fn take_control_body_for_phase(
         &mut self,
         game: &mut Game,
-        vehicle: CityVehicle,
+        mut vehicle: CityVehicle,
         phase: ControlPhase,
     ) -> Result<(), Rejected> {
         let error = if self.city.is_some() || self.parked.is_some() {
@@ -297,6 +297,8 @@ impl NativePlayerVehicle {
         if let Some(error) = error {
             return Err(Rejected { error, vehicle });
         }
+        if vehicle.publish_source_loose().is_err(){return Err(Rejected{error:Error::InvalidGame,vehicle});}
+        if phase==ControlPhase::Seated{vehicle.car.remove_source_loose();}
         let (car, support, owner) = vehicle.into_parts();
         // The replacements are REAL incoming vehicle values, never placeholders.
         let original = ParkedHatch {

@@ -106,7 +106,9 @@ impl App {
             self.construct_tram_candidate(self.scene_epoch, &self.progress.clock, &mut random)?;
         let stock = self.startup_stock.as_mut().unwrap();
         self.parking.initialize_departures(self.scene_epoch,&mut random)?;
-        let mut player=stock.prepare_source(stream.index(),&stream.navigation,&ids,(u64::from(self.scene_epoch),target),&mut game,&world,&mut random)?;
+        ids.source_loose_append_room(2)?;
+        let mut player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch),target),&mut game,&world,&mut random)?;
+        player.publish_source_original(&mut game,&ids).map_err(|e|anyhow::anyhow!("Source Original membership: {e:?}"))?;
         let starter = prepare_starter(stock, &stream.navigation, &ids, &world, &mut random)?;
         let mut motion = None;
         attach_starter(&mut motion, starter, &world, stream.navigation.drive.budget(), native_motion::MotionStorage::cache(&stream.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;

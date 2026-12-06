@@ -23,6 +23,17 @@ pub(crate) enum Phase {
     Cannon,
     Fires,
 }
+/// Query the complete armed-car effect catchment before the sole solve. Fuse
+/// time is deliberately irrelevant: restored/already armed fires can explode
+/// on the very next Source step. Inert references have no swept motion.
+#[cfg(feature="rapier-physics")]
+pub(crate) fn armed_blast_relevant(origin:&Car,floor:&Support,inert:bool,car:&Car,height:Option<f64>)->bool{
+    if origin.damage<fire::BURNING||origin.burnt==Some(true)||sop_core::driving::body_contact::apart(floor.height,height){return false;}
+    let d=origin.dimensions();let sphere=(d.length*d.length/4.+d.width*d.width/4.+d.height*d.height).sqrt();
+    let swept=if inert{0.}else{(crate::native_physics::driver::contact_radius(origin)-sphere).max(0.)};
+    let reach=fire::BLAST.max(d.length/2.+fire::BLAST_IGNITION_GAP+2.)+swept+crate::native_physics::driver::contact_radius(car);
+    (car.x-origin.x).hypot(car.y-origin.y)<=reach
+}
 #[derive(Clone,Copy)]
 struct Entry {
     body: native_fires::Body,
@@ -33,7 +44,7 @@ struct Entry {
     reserved: bool,
     source_live: bool,
 }
-struct RetainedParked {owner:sop_core::traffic::ParkedCar,_memory:std::sync::Arc<sop_core::network::OwnedAllocation>}
+struct RetainedParked {owner:sop_core::traffic::ParkedCar,_memory:std::sync::Arc<sop_core::network::GraphMemory>}
 pub(crate) struct Sources {
     stamp: Option<(u32, u64, Phase)>,
     complete: bool,
@@ -45,6 +56,7 @@ pub(crate) struct Sources {
     retired_driven: Vec<bool>,
     retired_parked: Vec<RetainedParked>,
     _parked_memory: Option<GraphMemory>,
+    _dto_memory:GraphMemory,
     _memory: GraphMemory,
 }
 impl Sources {
@@ -63,7 +75,9 @@ impl Sources {
                 "Fire target and retained-object invoice",
             ));
         }
-        let memory = graph.budget().reserve_memory(bytes)?;
+        let dto_bytes=(population+1)*(std::mem::size_of::<Entry>()+std::mem::size_of::<Key>());
+        let memory = graph.budget().reserve_memory(bytes-dto_bytes)?;
+        let dto_memory=graph.budget().reserve_memory(dto_bytes)?;
         Ok(Self {
             stamp: None,
             complete: false,
@@ -72,20 +86,21 @@ impl Sources {
             retired: Vec::with_capacity(population),
             retired_driven: Vec::with_capacity(population),
             retired_parked:Vec::new(),_parked_memory:None,
+            _dto_memory:dto_memory,
             _memory: memory,
         })
     }
     /// Prepay true old/new DTO storage before any Source callback changes cars.
-    fn ensure_live_room(&mut self,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
+    pub(crate) fn ensure_live_room(&mut self,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
         let count=ids.source_loose_scope()?.limit();if count<=self.entries.capacity(){return Ok(());}
         let bytes=self.actual_bytes().checked_add((count-self.entries.capacity())*std::mem::size_of::<Entry>()+(count-self.near.capacity())*std::mem::size_of::<Key>()).ok_or(NetworkError::Limit("Source live union bytes"))?;
         if bytes>BYTES{return Err(NetworkError::Limit("Source live union family invoice"));}
-        let memory=ids.graph_budget().reserve_memory(bytes)?;
+        let memory=ids.graph_budget().reserve_memory(count*(std::mem::size_of::<Entry>()+std::mem::size_of::<Key>()))?;
         let mut entries=Vec::new();entries.try_reserve_exact(count).map_err(|_|NetworkError::Limit("Source live entries allocation"))?;
         let mut near=Vec::new();near.try_reserve_exact(count).map_err(|_|NetworkError::Limit("Source live near allocation"))?;
         entries.extend_from_slice(&self.entries);near.extend_from_slice(&self.near);
         let old_entries=std::mem::replace(&mut self.entries,entries);let old_near=std::mem::replace(&mut self.near,near);
-        let old_memory=std::mem::replace(&mut self._memory,memory);drop(old_entries);drop(old_near);drop(old_memory);Ok(())
+        let old_memory=std::mem::replace(&mut self._dto_memory,memory);drop(old_entries);drop(old_near);drop(old_memory);Ok(())
     }
     pub fn retained_body(&self,id:sop_core::city_identity::CityActorId)->Option<(&Car,&Support)>{
         self.retired.iter().find(|v|v.id()==id).map(|v|(&v.car,&v.support)).or_else(||self.retired_parked.iter().find(|p|p.owner.id()==id).map(|p|(p.owner.car(),p.owner.support())))
@@ -96,11 +111,11 @@ impl Sources {
     /// Real Source references retain the same tile owner. The existing active
     /// car payload allowance pays its escaping Box/profile storage before any
     /// tile credit can disappear; no active body/controller is constructed.
-    pub fn prepare_retired_parked(&mut self,ids:&sop_core::city_identity::CityIds,count:usize)->Result<Option<std::sync::Arc<sop_core::network::OwnedAllocation>>,NetworkError>{
+    pub fn prepare_retired_parked(&mut self,ids:&sop_core::city_identity::CityIds,count:usize)->Result<Option<std::sync::Arc<sop_core::network::GraphMemory>>,NetworkError>{
         if count==0{return Ok(None);}
         let capacity=self.retired_parked.len().checked_add(count).ok_or(NetworkError::Limit("Source retained parked count"))?;
         let budget=ids.graph_budget();
-        let owned=std::sync::Arc::new(budget.reserve_owned(0,count.checked_mul(8192+64).and_then(|n|n.checked_add(std::mem::size_of::<sop_core::network::OwnedAllocation>()+2*std::mem::size_of::<usize>())).ok_or(NetworkError::Limit("Source retained parked payload"))?)?);
+        let owned=std::sync::Arc::new(budget.reserve_memory(count.checked_mul(8192+64).and_then(|n|n.checked_add(std::mem::size_of::<sop_core::network::GraphMemory>()+2*std::mem::size_of::<usize>())).ok_or(NetworkError::Limit("Source retained parked payload"))?)?);
         if capacity>self.retired_parked.capacity(){
             let bytes=capacity.checked_mul(std::mem::size_of::<RetainedParked>()).ok_or(NetworkError::Limit("Source retained parked bytes"))?;
             if self.actual_bytes().checked_add(bytes).is_none_or(|n|n>BYTES){return Err(NetworkError::Limit("Source retained parked family invoice"));}
@@ -111,7 +126,7 @@ impl Sources {
         }
         Ok(Some(owned))
     }
-    pub fn retain_parked(&mut self,mut owner:sop_core::traffic::ParkedCar,memory:std::sync::Arc<sop_core::network::OwnedAllocation>)->Result<(),NetworkError>{
+    pub fn retain_parked(&mut self,mut owner:sop_core::traffic::ParkedCar,memory:std::sync::Arc<sop_core::network::GraphMemory>)->Result<(),NetworkError>{
         if self.retired_parked.len()==self.retired_parked.capacity()||self.retained_body(owner.id()).is_some(){return Err(NetworkError::Invalid("Source parked retention not prepaid"));}
         owner.car_mut().remove_source_loose();self.retired_parked.push(RetainedParked{owner,_memory:memory});Ok(())
     }
@@ -235,6 +250,13 @@ impl Sources {
         self.entries.push(entry);
         Ok(())
     }
+    /// Only actual non-Clone Registry/inert leases enter this path. They are
+    /// disjoint from hosted/Traffic/Motion owners; preserve their append order
+    /// without rechecking every prior DTO (public push still checks aliases).
+    fn push_unique_parked(&mut self,entry:Entry)->Result<(),NetworkError>{
+        if self.entries.len()==self.entries.capacity(){return Err(NetworkError::Limit("Fire complete Source parked union"));}
+        self.entries.push(entry);Ok(())
+    }
     #[allow(
         clippy::too_many_arguments,
         reason = "Actual linear Source body owners remain separately borrowed"
@@ -303,8 +325,8 @@ impl Sources {
                 reserved(key),
             )?;
         }
-        if let Some(parked)=parked{for p in parked.logical(){self.insert(Key::City(p.id()),p.car(),p.support(),false,reserved(CarKey::City(p.id())))?;}}
-        for i in 0..self.retired_parked.len(){let p=&self.retired_parked[i].owner;let mut entry=Self::entry(Key::City(p.id()),p.car(),p.support(),false,reserved(CarKey::City(p.id())))?;entry.source_live=false;self.push(entry)?;}
+        if let Some(parked)=parked{parked.visit_source_members(traffic.police_ids(),u64::from(epoch),&mut|p|{let entry=Self::entry(Key::City(p.id()),p.car(),p.support(),false,reserved(CarKey::City(p.id())))?;self.push_unique_parked(entry)})?;}
+        for i in 0..self.retired_parked.len(){let p=&self.retired_parked[i].owner;let ids=traffic.police_ids().parked_pool().ok_or(NetworkError::Invalid("retained parked issuer absent"))?;if !p.has_city_owner(&ids)||!ids.is_live(p.id())||p.car().source_loose().is_member(){return Err(NetworkError::Invalid("retained parked true inert lease"));}let mut entry=Self::entry(Key::City(p.id()),p.car(),p.support(),false,reserved(CarKey::City(p.id())))?;entry.source_live=false;self.push_unique_parked(entry)?;}
         for i in 0..self.retired.len() {
             let v = &self.retired[i];
             let key = CarKey::City(v.id());
@@ -605,7 +627,7 @@ impl Sources {
         traffic: &mut NativeTraffic,
         motion: &mut NativeMotion,
         callback: impl FnOnce(&mut Car) -> Result<R, NetworkError>,
-        mut parked:Option<&mut crate::native_parking_registry::Registry>,
+        parked:Option<&mut crate::native_parking_registry::Registry>,
     ) -> Result<R, NetworkError> {
         let k = car_key(key);
         let car = if host.body(k).is_some() {
@@ -617,7 +639,7 @@ impl Sources {
             } else if motion.vehicle(id).is_some() {motion.vehicle_mut(id).map(|v|&mut v.car)
             }else if let Some(v)=self.retired.iter_mut().find(|v|v.id()==id){Some(&mut v.car)
             }else if let Some(p)=self.retired_parked.iter_mut().find(|p|p.owner.id()==id){Some(p.owner.car_mut())
-            }else{parked.as_deref_mut().and_then(|p|p.mission_car_mut(id))}
+            }else{parked.and_then(|p|p.mission_car_mut(id))}
         } else {
             None
         }
@@ -737,6 +759,43 @@ mod tests {
     use super::*;
     use sop_core::{city_identity::CityIds, vehicle::{self,FourWheelClass}};
     #[test]
+    #[cfg(feature="rapier-physics")]
+    fn armed_blast_catchment_includes_immediate_fuse_neighbors_and_keeps_real_height(){
+        let profile=vehicle::profile(FourWheelClass::Sedan,None).unwrap();
+        let mut origin=Car::from_profile(profile.clone(),0.,0.,0.).unwrap();origin.damage=95.;
+        let mut car=Car::from_profile(profile,8.,0.,0.).unwrap();
+        let mut floor=Support::default();floor.height=Some(3.);
+        assert!(armed_blast_relevant(&origin,&floor,true,&car,Some(3.)));
+        assert!(!armed_blast_relevant(&origin,&floor,true,&car,Some(30.)));
+        car.x=100.;assert!(!armed_blast_relevant(&origin,&floor,true,&car,Some(3.)));
+        car.x=8.;origin.burnt=Some(true);assert!(!armed_blast_relevant(&origin,&floor,true,&car,Some(3.)));
+        origin.burnt=None;origin.damage=fire::BURNING-1.;assert!(!armed_blast_relevant(&origin,&floor,true,&car,Some(3.)));
+    }
+    #[test]
+    fn logical_parked_reference_keeps_same_lease_data_and_last_reference_credit() {
+        let graph=DriveGraph::default();
+        let ids=CityIds::new_with_parked_pool(graph.budget(),1,1,1).unwrap();
+        let pool=ids.parked_pool().unwrap();let mut room=pool.reserve_capacity(1).unwrap();
+        let mut car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,None).unwrap(),30.,0.,0.).unwrap();
+        car.damage=95.;let mut support=Support::default();support.level=Some(0);support.height=Some(0.);
+        let mut parked=sop_core::traffic::ParkedCar::from_prepared(&pool,&mut room,car,support,"#ffffff").unwrap();
+        parked.publish_source_loose().unwrap();let id=parked.id();
+        let primary=CityVehicle::from_restored_four_wheel(graph.budget(),&ids,Car::from_profile(vehicle::profile(FourWheelClass::Sedan,None).unwrap(),1.,0.,0.).unwrap(),Support::default(),"#ffffff").unwrap();
+        assert_ne!(primary.id(),id);assert!(!primary.has_city_owner(&pool));assert!(!parked.has_city_owner(&ids));
+        let baseline=graph.budget().usage().bytes;
+        let mut sources=Sources::new(&graph,1).unwrap();sources.ensure_live_room(&ids).unwrap();
+        let memory=sources.prepare_retired_parked(&ids,1).unwrap().unwrap();
+        sources.retain_parked(parked,memory).unwrap();
+        assert!(ids.is_live(id));assert_eq!(sources.retained_body(id).unwrap().0.damage,95.);
+        assert!(!sources.retained_body(id).unwrap().0.source_loose().is_member());
+        sources.retained_car_mut(id).unwrap().damage=12.;
+        assert_eq!(sources.retained_body(id).unwrap().0.damage,12.,"lookup reads the same retained object");
+        assert!(!sources.retire_unreferenced(Key::City(id),true));
+        sources.prune_source_retired(None,|key|key==Key::City(id)).unwrap();assert!(ids.is_live(id));
+        sources.prune_source_retired(None,|_|false).unwrap();assert!(!ids.is_live(id));
+        drop(sources);assert_eq!(graph.budget().usage().bytes,baseline);
+    }
+    #[test]
     fn actual_retirement_keeps_one_lease_only_for_real_source_references() {
         let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),1).unwrap();
         let mut sources=Sources::new(&graph,1).unwrap();let mut fires=native_fires::State::new(&graph,1).unwrap();
@@ -760,9 +819,13 @@ mod tests {
     fn complete_primary_reference_store_and_candidate_are_prepaid() {
         let graph=DriveGraph::default();let quoted=Sources::capacity_bytes(1024);
         assert!(quoted<=BYTES);
-        let current=Sources::new(&graph,1024).unwrap();
-        let candidate=Sources::new(&graph,1024).unwrap();
+        let mut current=Sources::new(&graph,1024).unwrap();
+        let mut candidate=Sources::new(&graph,1024).unwrap();
         assert!(current.actual_bytes()<=quoted&&candidate.actual_bytes()<=quoted);
+        let ids=CityIds::new_with_parked_pool(graph.budget(),1024,2416,1317).unwrap();
+        current.ensure_live_room(&ids).unwrap();candidate.ensure_live_room(&ids).unwrap();
+        assert_eq!(current.entries.capacity(),2342);assert!(current.actual_bytes()<=BYTES&&candidate.actual_bytes()<=BYTES);
+        eprintln!("Source accepted1317 full live union={}B current+candidate={}B",current.actual_bytes(),current.actual_bytes()+candidate.actual_bytes());
         eprintln!("Source retained-reference Entry={}B align={} live_offset={} full={}B current+candidate={}B",std::mem::size_of::<Entry>(),std::mem::align_of::<Entry>(),std::mem::offset_of!(Entry,source_live),quoted,2*quoted);
     }
     #[test]

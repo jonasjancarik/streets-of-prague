@@ -21,16 +21,18 @@ pub struct Actual<'a, B> {
     motion: &'a NativeMotion,
     retired: &'a [sop_core::traffic::CityVehicle],
     parked: Option<&'a crate::native_parking_registry::Registry>,
+    traffic:Option<&'a crate::native_traffic::NativeTraffic>,
     retained_parked:Option<&'a crate::native_fire_sources::Sources>,
     retained_provider:Option<&'a dyn crate::native_mission_fire::FireJobs>,
     scope: Option<sop_core::city_identity::SourceLooseScope>,
 }
 impl<'a, B: HostBodies> Actual<'a, B> {
     pub fn new(bodies: &'a B, motion: &'a NativeMotion) -> Self {
-        Self { bodies, motion, retired: &[], parked:None, scope:None,retained_parked:None,retained_provider:None }
+        Self { bodies, motion, retired: &[], parked:None, scope:None,traffic:None,retained_parked:None,retained_provider:None }
     }
 }
 impl<'a,B:HostBodies> Actual<'a,B>{
+    pub fn with_traffic(mut self,traffic:&'a crate::native_traffic::NativeTraffic)->Self{self.traffic=Some(traffic);self}
     pub fn with_parked_retained(mut self,source:Option<&'a crate::native_fire_sources::Sources>)->Self{self.retained_parked=source;self}
     pub fn with_retained_provider(mut self,source:Option<&'a dyn crate::native_mission_fire::FireJobs>)->Self{self.retained_provider=source;self}
     pub fn with_source_union(mut self,ids:&sop_core::city_identity::CityIds,epoch:u64,parked:Option<&'a crate::native_parking_registry::Registry>)->Result<Self,Error>{
@@ -52,7 +54,7 @@ impl<B: HostBodies> Cars for Actual<'_, B> {
     }
     fn body(&self, key: Key) -> Option<&Car> {
         self.bodies.body(key).map(|b| b.car).or_else(||self.bodies.source_storage(key).map(|b|b.0)).or_else(|| match key {
-            Key::City(id) => self.motion.vehicle(id).or_else(||self.retired.iter().find(|v|v.id()==id)).map(|v| &v.car),
+            Key::City(id) => self.motion.vehicle(id).or_else(||self.traffic.and_then(|t|t.vehicle(id))).or_else(||self.retired.iter().find(|v|v.id()==id)).map(|v| &v.car),
             Key::Foreground => None,
         }).or_else(||match key{Key::City(id)=>self.parked.and_then(|p|p.mission_body(id)).map(|b|b.car),Key::Foreground=>None}).or_else(||self.retained_provider.and_then(|p|p.retained_body(key)).map(|b|b.0)).or_else(||match key{Key::City(id)=>self.retained_parked.and_then(|s|s.retained_body(id)).map(|b|b.0),_=>None})
     }
@@ -142,10 +144,24 @@ pub fn place_car<G: Ground, B: HostBodies>(
     resources: Placement<'_>,
     random: &mut dyn FnMut() -> f64,
 ) -> Result<Option<Found<Key>>, Error> {
-    place_car_with_parked(at,class,paint,world,bodies,None,motion,resources,random)
+    place_car_inner(at,class,paint,world,bodies,None,motion,resources,random)
 }
 #[allow(clippy::too_many_arguments,reason="Same full Source parked union and existing placement transaction")]
 pub fn place_car_with_parked<G: Ground, B: HostBodies>(
+    at: [f64; 2],
+    class: sop_core::vehicle::FourWheelClass,
+    paint: Option<&str>,
+    world: &G,
+    bodies: &B,
+    parked: Option<&crate::native_parking_registry::Registry>,
+    motion: &mut NativeMotion,
+    resources: Placement<'_>,
+    random: &mut dyn FnMut() -> f64,
+) -> Result<Option<Found<Key>>, Error> {
+    if parked.is_none(){place_car(at,class,paint,world,bodies,motion,resources,random)}else{place_car_inner(at,class,paint,world,bodies,parked,motion,resources,random)}
+}
+#[allow(clippy::too_many_arguments,reason="One actual placement transaction borrows the complete parked union")]
+fn place_car_inner<G: Ground, B: HostBodies>(
     at: [f64; 2],
     class: sop_core::vehicle::FourWheelClass,
     paint: Option<&str>,
@@ -359,6 +375,7 @@ impl NativeMissionFetch {
             .marks
             .checked_add(1)
             .ok_or(Error::Limit("Fetch mark receipt"))?;
+        self.selected_parked=false;self.selected_order=None;
         self.mark = Some(found.key);
         self.last_mark = self.mark;
         self.at = Some(found.at);

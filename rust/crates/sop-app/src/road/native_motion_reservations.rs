@@ -183,7 +183,7 @@ impl NativeMotion {
             presentation::car_transform(&vehicle.car,&vehicle.support,world).map_err(|_|Error::Unready)
         })();
         let transform=match checked{Ok(t)=>t,Err(error)=>return Err(RejectedVehicle{error,vehicle})};
-        if let Err(_)=vehicle.publish_source_loose(){return Err(RejectedVehicle{error:Error::Provider,vehicle});}
+        if vehicle.publish_source_loose().is_err(){return Err(RejectedVehicle{error:Error::Provider,vehicle});}
         self.indices.insert(id,self.loose.len());
         self.loose.push(LooseVehicle{standing:Default::default(),vehicle,settled:false,held:false,transform:Some(transform),active:self.advanced,already_advanced:self.advanced});
         if self.advanced {self.active.push(id);}
@@ -271,7 +271,7 @@ impl NativeMotion {
     )]
     fn return_controlled_ordered(
         &mut self,
-        mut transfer: ControlTransfer,
+        transfer: ControlTransfer,
         original: bool,
     ) -> Result<(), RejectedTransfer> {
         let result = self.return_ready(transfer.reservation()).and_then(|()| {
@@ -291,11 +291,11 @@ impl NativeMotion {
         if let Err(error) = result {
             return Err(RejectedTransfer { error, transfer });
         }
-        if let Err(_)=transfer.vehicle_mut().publish_source_loose(){return Err(RejectedTransfer{error:Error::Provider,transfer});}
-        self.publish_return(transfer,original);
-        Ok(())
+        self.publish_return(transfer,original)
     }
-    pub(super) fn publish_return(&mut self,transfer:ControlTransfer,original:bool){
+    #[allow(clippy::result_large_err,reason="A refused loose publication returns the same linear body, lease and reservation")]
+    pub(super) fn publish_return(&mut self,mut transfer:ControlTransfer,original:bool)->Result<(),RejectedTransfer>{
+        if transfer.vehicle_mut().publish_source_loose().is_err(){return Err(RejectedTransfer{error:Error::Provider,transfer});}
         let (vehicle, reservation, state) = transfer.into_parts();
         let i = if original {
             state.source_index.expect("preflight original insertion")
@@ -317,6 +317,6 @@ impl NativeMotion {
         for (index, v) in self.loose.iter().enumerate().skip(i) {
             self.indices.insert(v.vehicle.id(),index);
         }
-        drop(reservation);
+        drop(reservation);Ok(())
     }
 }

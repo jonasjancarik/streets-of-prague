@@ -28,7 +28,7 @@ pub(crate) fn update<H: HostBodies, E: native_police::Environment, F: native_fir
     bodies: &mut native_police::Bodies<'_, H>,
     traffic: &mut NativeTraffic,
     motion: &mut NativeMotion,
-    mut parked:Option<&mut crate::native_parking_registry::Registry>,
+    parked:Option<&mut crate::native_parking_registry::Registry>,
     crowd: &mut NativeCrowd,
     environment: &E,
     fire_environment: &F,
@@ -42,6 +42,7 @@ pub(crate) fn update<H: HostBodies, E: native_police::Environment, F: native_fir
     knocked: &mut u64,
     random: &mut impl FnMut() -> f64,
 ) -> Result<bool, NetworkError> {
+    sources.ensure_live_room(traffic.police_ids())?;fires.prepare_source_union(traffic.police_ids())?;
     let active = bodies.game().driving
         && sop_core::traffic::CityVehicle::supported_fire_body(&bodies.game().car);
     let c = &bodies.game().car;
@@ -142,7 +143,7 @@ pub(crate) fn update<H: HostBodies, E: native_police::Environment, F: native_fir
         native_fire_sources::Phase::Cannon,
         bodies,
         traffic,
-        motion,parked.as_deref_mut(),
+        motion,parked,
     )?;
     let velocity = cannon.direction.map(|v| v * 3.);
     for i in 0..crowd.poses().len() {

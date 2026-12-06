@@ -132,7 +132,7 @@ impl NativeMotion {
         let id = permit.id;
         transfer.state.active = true;
         transfer.state.already_advanced = true;
-        self.publish_return(transfer, original);
+        self.publish_return(transfer, original)?;
         let insertion = self.index(id).expect("published same body");
         let active = self
             .active

@@ -972,6 +972,7 @@ impl NativeMotionBridge {
     /// The actual pre-contact callback may mutate the existing body providers;
     /// it runs once after Bags and before Cars, including across held retries.
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(not(target_arch="wasm32"),allow(dead_code,reason="Shared browser contacts preserve the immutable parked-provider API"))]
     pub fn collide_owned_with_contacts_and_trams<H:native_motion::HostBodies>(
         &mut self,motion:&mut NativeMotion,traffic:&mut NativeTraffic,host:&mut H,world:&impl Ground,
         cycles:Option<(&mut cycles::NativeCycleContacts,&mut cycles::Inputs<'_>)>,

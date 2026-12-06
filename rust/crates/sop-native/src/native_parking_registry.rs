@@ -51,6 +51,18 @@ impl Registry {
         if !self.ids.contains(id)||!self.ids.is_live(id){return None;}
         self.homes.iter_mut().flat_map(|h|h.cars.iter_mut()).find_map(|e|e.owner.as_mut().filter(|p|p.id()==id).map(|p|p.car_mut()))
     }
+    /// Actual logical owners are disjoint from active Motion/Traffic leases.
+    /// Bank row and issuer authentication precede the borrowed callback.
+    pub fn visit_source_members(&self,ids:&CityIds,epoch:u64,visit:&mut impl FnMut(&ParkedCar)->Result<(),sop_core::network::NetworkError>)->Result<(),sop_core::network::NetworkError>{
+        self.mission_ready(ids,epoch).map_err(|_|sop_core::network::NetworkError::Invalid("Source parked namespace/epoch"))?;
+        let scope=ids.source_loose_scope()?;
+        for home in &self.homes{let bank=home.bank.as_ref().ok_or(sop_core::network::NetworkError::Invalid("Source parked bank absent"))?;
+            for (row,entry) in home.cars.iter().enumerate(){if let Some(p)=&entry.owner{
+                if entry.active.is_some()||!p.has_city_owner(&self.ids)||!self.ids.is_live(p.id())||bank.logical_row(p.id())?!=Some(row)||scope.position(p.car().source_loose())?.is_none(){return Err(sop_core::network::NetworkError::Invalid("Source parked same live lease/row"));}
+                visit(p)?;
+            }}
+        }Ok(())
+    }
     pub fn mission_body(&self,id:CityActorId)->Option<crate::native_motion::Body<'_>>{
         use crate::native_motion::RestingBodies;self.resting_body(id).ok().flatten()
     }
@@ -290,10 +302,14 @@ impl Registry {
     /// The caller supplies real swept/query relevance, never camera visibility.
     #[cfg(feature="rapier-physics")]
     pub fn plan_promotions(&mut self,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget,mut relevant:impl FnMut(&ParkedCar)->Result<bool>)->Result<bool>{
+        self.plan_promotions_with_provider(motion,world,budget,|p,_|relevant(p))
+    }
+    #[cfg(feature="rapier-physics")]
+    pub fn plan_promotions_with_provider(&mut self,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget,mut relevant:impl FnMut(&ParkedCar,&Self)->Result<bool>)->Result<bool>{
         self.promotions.clear();self.demand=None;self.wait=None;for e in self.homes.iter_mut().flat_map(|h|&mut h.cars){e.selected=false;}
         let result=(||{
             for h in 0..self.homes.len(){for r in 0..self.homes[h].cars.len(){
-                let selected=self.homes[h].cars[r].owner.as_ref().map(&mut relevant).transpose()?.unwrap_or(false);
+                let selected=if let Some(p)=self.homes[h].cars[r].owner.as_ref(){relevant(p,self)?}else{false};
                 if selected&&!self.stage(h,r,motion,world,budget)?{return Ok(false);}
             }}
             // Same complete contact closure, using the existing immutable Source

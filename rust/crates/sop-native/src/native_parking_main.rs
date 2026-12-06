@@ -198,7 +198,7 @@ impl App {
                 if let Some(source)=&mut self.fire.sources{source.retire_source(v,self.fire.fires.as_deref_mut(),referenced,false)?;}else{anyhow::ensure!(!referenced,"parked Source reference storage absent");drop(v);}
                 registry.retired_active(home,row,id)?;traffic.forget_parked_active_snapshot(id);
             }}
-            registry.retire_home_with(home,&mut|p|Ok(traffic.source_parked_retirement_ready(p)?),&mut|p|{if reference(sop_core::fire::Key::City(p.id()))||self.fire.fires.as_ref().is_some_and(|f|f.contains(sop_core::fire::Key::City(p.id()))){self.fire.sources.as_deref_mut().unwrap().retain_parked(p,parked_memory.as_ref().context("parked tile retirement prepayment absent")?.clone())?;}else{drop(p);}Ok(())})?;
+            if logical_retained==0{registry.retire_home(home)?;}else{registry.retire_home_with(home,&mut|p|Ok(traffic.source_parked_retirement_ready(p)?),&mut|p|{if reference(sop_core::fire::Key::City(p.id()))||self.fire.fires.as_ref().is_some_and(|f|f.contains(sop_core::fire::Key::City(p.id()))){self.fire.sources.as_deref_mut().unwrap().retain_parked(p,parked_memory.as_ref().context("parked tile retirement prepayment absent")?.clone())?;}else{drop(p);}Ok(())})?;}
             traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
         }Ok(true)
     }

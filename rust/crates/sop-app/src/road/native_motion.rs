@@ -1217,10 +1217,10 @@ impl NativeMotion {
             if self.indices.len() >= self.limits.slots && !self.indices.contains_key(&hit.actor) {
                 return Err(Error::Provider);
             }
-            let v = traffic.take_for_shunt(hit.actor).ok_or(Error::Provider)?;
+            let mut v = traffic.take_for_shunt(hit.actor).ok_or(Error::Provider)?;
             let actual = v.id();
             let i = self.loose.len();
-            vehicle.publish_source_loose().map_err(|_|Error::Provider)?;
+            v.publish_source_loose().map_err(|_|Error::Provider)?;
             self.loose.push(LooseVehicle {
                 standing: Default::default(),
                 vehicle: v,

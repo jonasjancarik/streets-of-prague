@@ -68,6 +68,9 @@ impl SourceLoose {
 impl SourceLooseScope {
     pub fn limit(&self) -> usize { self.limit }
     pub fn position(&self, membership: &SourceLoose) -> Result<Option<u64>, NetworkError> {
+        // A genuine service/controlled car may never have belonged to loose.
+        // That is known absence, unlike an expired/foreign former namespace.
+        if self.issuer.strong_count()!=0 && membership.position.is_none() && membership.issuer.ptr_eq(&Weak::new()) {return Ok(None);}
         if !self.issuer.ptr_eq(&membership.issuer) || self.issuer.strong_count() == 0 {
             return Err(NetworkError::Invalid("foreign Source loose namespace"));
         }

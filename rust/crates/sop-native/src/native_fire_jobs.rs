@@ -30,15 +30,15 @@ pub(crate) fn borrow<'a,'p>(epoch:u64,fires:Option<&'a mut native_fires::State>,
 }
 pub(crate) fn borrow_complete<'a,'p>(epoch:u64,fires:Option<&'a mut native_fires::State>,sources:Option<&'a mut native_fire_sources::Sources>,physics:&'a RefCell<&'p mut native_physics_main::State>,offscreen:&'a dyn Fn([f64;2])->bool)->(Option<Jobs<'a,'p>>,&'a [sop_core::traffic::CityVehicle],Option<&'a native_fire_sources::Sources>){
     match (fires,sources){
-        (Some(fires),Some(sources))=>(Some(Jobs{epoch,fires,sources,physics,offscreen}),&[],None),
         (None,Some(sources))=>(None,sources.retired(),Some(sources)),
-        _=>(None,&[],None),
+        (fires,sources)=>{let (jobs,cars)=borrow(epoch,fires,sources,physics,offscreen);(jobs,cars,None)}
     }
 }
 fn invalid(_: impl std::fmt::Debug) -> Error {
     Error::Invalid("actual Fire job effects/retirement")
 }
 impl FireJobs for Jobs<'_, '_> {
+    fn prepare_source_union(&mut self,ids:&sop_core::city_identity::CityIds)->Result<(),Error>{self.sources.ensure_live_room(ids).map_err(invalid)?;self.fires.prepare_source_union(ids).map_err(invalid)}
     fn retained_body(&self,key:Key)->Option<(&Car,&Support)>{match key{Key::City(id)=>self.sources.retained_body(id),_=>None}}
     fn ignite_retired(&mut self,epoch:u64,proof:&crate::native_mission_fire::Ignition)->Result<bool,Error>{
         self.ready(epoch)?;let Key::City(id)=proof.key else{return Ok(false);};
