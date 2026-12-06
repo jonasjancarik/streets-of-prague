@@ -147,11 +147,27 @@ function context(o) {
   return {root, source, target, base, statePath, state, o, jobs, env: envFor(root, target)};
 }
 function load(c) {const r = json(path.join(c.base, 'result.json')); if (!equalSource(r.source, sourceIdentity(c.source))) throw Error('candidate source changed'); if (r.target !== c.target) throw Error('candidate target changed'); return r;}
-function save(c, r) {fs.writeFileSync(path.join(c.base, 'result.json'), JSON.stringify(r, null, 2) + '\n');}
-async function phase(c, r, row, command, args, {cwd = c.root, positive} = {}) {
+function save(c, r) {
+  const next=path.join(c.base, `result.json.next-${process.pid}`);
+  write(next,r); fs.renameSync(next,path.join(c.base,'result.json'));
+}
+export function attemptPhase(backend, attempt = '1') {
+  if (!['native', 'wasm'].includes(backend) || !/^[1-9][0-9]{0,2}$/.test(String(attempt))) throw Error('positive --attempt 1..999 required');
+  return `scenario-${backend}-attempt-${attempt}`;
+}
+function phasePath(c, name) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(name)) throw Error('safe phase name required');
+  return path.join(c.base, name + '.json');
+}
+export function publishPhase(c, r, receipt, separate = false) {
+  if (separate) write(phasePath(c, receipt.name), receipt);
+  else {r.checks.push(receipt); r.endedAt = receipt.endedAt; save(c, r);}
+}
+async function phase(c, r, row, command, args, {cwd = c.root, positive, separate = false} = {}) {
   if (!equalSource(r.source, sourceIdentity(c.source))) throw Error('source freeze changed before ' + row.name);
   const before = guardDisk(c.root), at = performance.now(), startedAt = utc();
   const stdout = path.join(c.base, row.name + '.jsonl'), stderr = path.join(c.base, row.name + '.log');
+  if ([stdout, stderr, ...(separate ? [phasePath(c, row.name)] : [])].some(fs.existsSync)) throw Error('preserve existing phase; select a new positive --attempt for a scenario retry');
   const a = fs.openSync(stdout, 'wx'), b = fs.openSync(stderr, 'wx');
   let outcome;
   try {outcome = await monitoredChild(command, args, {cwd, env: c.env, stdio: ['ignore', a, b]});}
@@ -160,10 +176,11 @@ async function phase(c, r, row, command, args, {cwd = c.root, positive} = {}) {
   const same = equalSource(r.source, sourceIdentity(c.source));
   const ok = outcome.exit === 0 && !outcome.fault && same && (!positive || positive(fs.readFileSync(stdout, 'utf8')));
   const receipt = {...row, command, args, cwd, ...outcome, startedAt, endedAt: utc(), seconds: (performance.now() - at) / 1000,
+    source: r.source, target: c.target, buildResult: path.join(c.base, 'result.json'),
     freeBefore: before, freeAfter: {bytes: after, GiB: after / 1024 ** 3}, sourceUnchanged: same, positive: ok,
     failureClassification: ok ? null : 'unclassified', stdout, stderr};
   if (ok && row.args?.includes('--message-format=json')) receipt.artifacts = artifacts(fs.readFileSync(stdout, 'utf8')).flatMap(x => [...(x.executable ? [x.executable] : []), ...(x.filenames ?? []).filter(p => p.endsWith('.wasm'))]).filter((p, i, all) => all.indexOf(p) === i).map(p => ({path: under(c.target, path.resolve(p)), sha256: hash(p)}));
-  r.checks.push(receipt); r.endedAt = receipt.endedAt; save(c, r);
+  publishPhase(c, r, receipt, separate);
   console.log(JSON.stringify(receipt));
   if (!ok) throw Error('failed phase ' + row.name + '; preserved receipt; classify cause after review');
   guardDisk(c.root);
@@ -292,7 +309,7 @@ async function scenario(c, r) {
   if (spec.backend === 'wasm' && git(qa, 'rev-parse', 'HEAD') !== r.source.commit) throw Error('QA source mismatch');
   const values = {'{root}': c.root, '{qa}': qa, '{binary}': path.join(frozen.dest, 'sop-native.exe'), '{assets}': path.join(c.root, 'public')};
   const args = spec.args.map(a => Object.entries(values).reduce((s, [key, value]) => s.replaceAll(key, value), a));
-  await phase(c, r, {name: 'scenario-' + spec.backend, scope: 'gpu-visual', subtype: 'ordinary-existing-observer', observer: script, visualReview: 'pending', failureClassification: 'unclassified'}, process.execPath, [script, ...args], {cwd: qa});
+  await phase(c, r, {name: attemptPhase(spec.backend, c.o.attempt), scope: 'gpu-visual', subtype: 'ordinary-existing-observer', observer: script, visualReview: 'pending', failureClassification: 'unclassified'}, process.execPath, [script, ...args], {cwd: qa, separate: true});
 }
 export async function main(argv) {
   const o = options([...argv]), c = context(o);
@@ -308,8 +325,9 @@ export async function main(argv) {
   if (o.action === 'scenario') return scenario(c, r);
   if (o.action === 'classify') {
     if (!['setup-observer', 'cpu-logic', 'gpu-visual'].includes(o.category) || !o.reason || !o.phase) throw Error('--phase --category setup-observer|cpu-logic|gpu-visual --reason required');
-    const row = r.checks.find(x => x.name === o.phase); if (!row) throw Error('known phase required');
-    const receipt = {phase: o.phase, category: o.category, subtype: o.subtype ?? null, reason: o.reason, reviewedAt: utc()};
+    const separate = phasePath(c, o.phase);
+    const row = r.checks.find(x => x.name === o.phase) ?? (fs.existsSync(separate) ? json(separate) : null); if (!row) throw Error('known phase required');
+    const receipt = {phase: o.phase, phaseReceipt: fs.existsSync(separate) ? separate : path.join(c.base, 'result.json'), category: o.category, subtype: o.subtype ?? null, reason: o.reason, reviewedAt: utc()};
     fs.appendFileSync(path.join(c.base, 'reviews.jsonl'), JSON.stringify(receipt) + '\n'); console.log(JSON.stringify(receipt)); return;
   }
   throw Error('action: plan|build|cases|freeze|prepare-qa|scenario|classify');

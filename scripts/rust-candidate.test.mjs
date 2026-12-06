@@ -5,7 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {test} from 'node:test';
-import {MIN_FREE, guardDisk, buildStages, matchCase, artifacts, monitoredChild, packageHashes, runtimeCommitted, frozenProfile} from './rust-candidate.mjs';
+import {MIN_FREE, guardDisk, buildStages, matchCase, artifacts, monitoredChild, packageHashes, runtimeCommitted, frozenProfile, attemptPhase, publishPhase} from './rust-candidate.mjs';
 
 test('25GiB hard boundary and identical -j1/offline command plan', () => {
   assert.deepEqual(frozenProfile('native', true), {correctnessOnly: true, optLevel: 1});
@@ -59,6 +59,26 @@ test('only exact protected user documents may drift from committed QA runtime', 
   assert.ok(runtimeCommitted([], []));
   assert.equal(runtimeCommitted(['rust/crates/sop-web/src/host.rs'], []), false);
   assert.equal(runtimeCommitted([], ['docs/other.md']), false);
+});
+test('two scenario attempts preserve failures and cannot overwrite a concurrent build result', () => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sop-phase-receipts-'));
+  const c={base:dir};
+  const stale={checks:[{name:'native-production',positive:true}]};
+  const latest={checks:[...stale.checks,{name:'wasm-production',positive:true}]};
+  const result=path.join(dir,'result.json');fs.writeFileSync(result,JSON.stringify(latest));
+  const before=fs.readFileSync(result,'utf8');
+  const a={name:attemptPhase('native',1),positive:false};
+  const b={name:attemptPhase('native',2),positive:true};
+  try {
+    publishPhase(c,stale,a,true);publishPhase(c,stale,b,true);
+    assert.equal(fs.readFileSync(result,'utf8'),before,'scenario never writes stale build snapshot');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,a.name+'.json'))),a);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,b.name+'.json'))),b);
+    assert.throws(()=>publishPhase(c,stale,a,true),/EEXIST/);
+    for(const n of [0,-1,'../2','02',1000])assert.throws(()=>attemptPhase('native',n),/positive --attempt/);
+    publishPhase(c,latest,{name:'cpu-next',endedAt:'2026-12-07T00:00:00Z'},false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(result)).checks.map(x=>x.name),['native-production','wasm-production','cpu-next']);
+  } finally {for(const p of [a.name+'.json',b.name+'.json','result.json'])fs.unlinkSync(path.join(dir,p));fs.rmdirSync(dir);}
 });
 test('actual portable wrapper File/@args path preserves literal -- before -D warnings without Cargo', {skip: process.platform !== 'win32'}, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sop-argv-spy-'));

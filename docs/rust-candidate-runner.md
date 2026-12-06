@@ -47,15 +47,17 @@ Scenarios are explicit, existing observers; Main supplies a small JSON spec and 
 ```
 
 ```powershell
-node scripts/rust-candidate.mjs scenario --batch R167 --root . --slot integration --spec .codex-attachments/r167-native.json
+node scripts/rust-candidate.mjs scenario --batch R167 --root . --slot integration --spec .codex-attachments/r167-native.json --attempt 1
 # Then the separately queued browser spec; append only the actual needed existing flags.
-node scripts/rust-candidate.mjs scenario --batch R167 --root . --slot integration --spec .codex-attachments/r167-browser.json
+node scripts/rust-candidate.mjs scenario --batch R167 --root . --slot integration --spec .codex-attachments/r167-browser.json --attempt 1
 node scripts/rust-candidate.mjs classify --batch R167 --root . --slot integration `
-  --phase scenario-native --category setup-observer --subtype fixture-path `
+  --phase scenario-native-attempt-1 --category setup-observer --subtype fixture-path `
   --reason 'Actual reviewed cause and receipt; never classify by an error-string regex'
 ```
 
 `{root}`, `{qa}`, `{binary}`, `{assets}` are exact path substitutions in individual argument strings, never shell commands. Scenario scope is `gpu-visual`, but failure cause initially remains `unclassified`; a setup/observer error is not automatically a GPU failure. Manual review categories are `setup-observer`, `cpu-logic`, `gpu-visual`, with explicit subtype/reason. Successful observer exit still leaves visual review pending and `performanceQualified=false`. Classification can be appended after source advances without altering the frozen failure.
+
+Each scenario writes exclusive `scenario-native-attempt-N` / `scenario-wasm-attempt-N` logs and a separate immutable `.json` phase receipt. Retries require a fresh positive `--attempt` (1..999, default1), preserving prior failed/setup receipts. Scenario completion **never writes `result.json`**, so an already-frozen Native correctness run may overlap the remaining Wasm CPU build without erasing its newer build rows. Build/CPU phases retain their single writer; Root still serializes GPU ownership. Classification resolves either the build row or the separate scenario receipt. The focused self-check simulates a stale scenario snapshot, a newer Wasm build row and two attempts, and proves that the build result and failed first attempt remain unchanged.
 
 ## Historical carrier quarantine
 
