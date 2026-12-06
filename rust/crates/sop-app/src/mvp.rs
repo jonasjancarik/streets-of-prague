@@ -411,6 +411,9 @@ pub enum Command {
         /// Silent native harness: repeat unchanged fixed steps, returning once.
         #[serde(default)]
         count: Option<u16>,
+        /// Opt-in diagnostic transport; never changes readiness or step counts.
+        #[serde(default)]
+        brief_when_waiting: bool,
     },
     Interact,
     Pause {
@@ -543,3 +546,19 @@ pub enum TramKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Nex
 #[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum BusKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next,Previous,Takeover,Doors}
+
+#[cfg(test)]
+mod scripted_wait_protocol_tests {
+    use super::*;
+    #[test]
+    fn scripted_wait_transport_is_explicit_and_old_requests_stay_full() {
+        for (raw,expected) in [
+            (r#"{"op":"step","dt":0.016666666666666666,"count":1}"#,false),
+            (r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_when_waiting":false}"#,false),
+            (r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_when_waiting":true}"#,true),
+        ] {
+            let Command::Step{dt,count,brief_when_waiting,..}=serde_json::from_str(raw).unwrap() else{panic!("actual Step command")};
+            assert_eq!(dt,1./60.);assert_eq!(count,Some(1));assert_eq!(brief_when_waiting,expected);
+        }
+    }
+}

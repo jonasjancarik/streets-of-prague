@@ -102,6 +102,7 @@ mod native_character_main;
 mod native_character_portraits;
 mod native_character_portraits_main;
 mod native_game_hud;
+mod native_scripted_wait;
 mod native_minimap;
 mod native_masonry_main;
 mod native_metals_main;
@@ -8817,6 +8818,7 @@ impl App {
         // A command may arrive before the next redraw after actual destruction.
         // Retire the observed device before capture/refresh or any upload.
         self.recover_observed_device_loss();
+        let brief_wait = matches!(&command,Command::Step{brief_when_waiting:true,..});
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
             value["photo"] = self.photo_status();
@@ -8947,7 +8949,7 @@ impl App {
                 })
                 .into();
         }
-        value
+        native_scripted_wait::reply(value,brief_wait)
     }
     fn scripted_steps(
         &mut self,
@@ -9404,7 +9406,7 @@ impl App {
                 }
             }
             Command::Horn { on } => self.horn_input(on),
-            Command::Step { dt, input, count } => {
+            Command::Step { dt, input, count, .. } => {
                 let count = count.unwrap_or(1);
                 if !self.options.scripted {
                     error = Some("step requires --scripted".into());
