@@ -620,7 +620,7 @@ fn fill_unknown_kerbs(q: &Queries<'_>, kerb: &mut [f32]) {
                 }
             }
             let chosen = left.filter(|&j| right == n || i - j <= right - i)
-                .or_else(|| (right < n).then_some(right));
+                .or((right < n).then_some(right));
             kerb[at] = chosen.map_or(-1., |j| kerb[2 * j + side]);
             if kerb[at] >= 0. { left = Some(i); }
         }
