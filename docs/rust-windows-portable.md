@@ -1,5 +1,12 @@
 # Portable Windows preview
 
+The current [full Native input profile](rust-native-full-package.md) reuses this
+same PE/manifest/identity flow with the finite full asset catalogue, complete
+prepared service inputs, separate original transport data, and an explicit
+country coverage boundary. `--dry-run` validates and hashes the complete plan
+before any output directory or copy. Existing preview profiles below remain
+available; historical artifacts do not imply current full-port qualification.
+
 ## Complete bus input support, 4 December
 
 An explicit custom bus launcher can now package the same canonical 13,383,676 B
