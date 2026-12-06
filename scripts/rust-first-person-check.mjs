@@ -394,7 +394,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   await reflect(r0);
   // Genuine Source image filtering, same Settings commands and existing pause.
   // Five accepted chips, or an honest busy/credit refusal with no key write.
-  let filtering=null;
+  let filtering=null,sharpness=null;
   if(g().texture_filtering&&g().material_controls?.ready!==false){
     const source=structuredClone(g().source_inputs),initial=g().texture_filtering.scale;
     await select('Quality');await act('right');
@@ -424,6 +424,30 @@ async function checkGraphics({call,held,shot,profile,state}) {
         filtering={scale:g().texture_filtering.scale,changed,refused};
         if(!refused)assert.equal(filtering.scale,initial,'five Source chips did not restore their starting value');
       }else filtering={scale:initial,changed:0,unlisted_source_scale_preserved:true};
+      // Source maxRatio changes the world canvas, never the physical UI.
+      await select('Sharpness');
+      const resolution=()=>g().resolution,ratios=[.75,1,1.5,2,3],first=resolution()?.max_ratio,startRatio=ratios.indexOf(first);
+      if(resolution()&&startRatio>=0){
+        let changed=0,refused=null;
+        if(view().sharpness_fixed){
+          const before=stored();await act('activate');assert.deepEqual(stored(),before,'fixed dpr wrote Source Sharpness');assert.equal(resolution().max_ratio,first);
+        }else{
+          for(let i=1;i<=5;i++){
+            const old=structuredClone(resolution()),before=stored(),n=g().refusals;
+            await act('activate');assert.deepEqual(freeze(state),held);
+            if(g().refusals>n){assert.equal(view().refused,'Sharpness');assert.deepEqual(stored(),before,'refused Sharpness wrote Source keys');assert.equal(resolution().max_ratio,old.max_ratio);assert.deepEqual(resolution().render_extent,old.render_extent);assert.deepEqual(resolution().current_credit,old.current_credit);refused=g().last_error;break;}
+            if(!resolution().live_ready){assert.deepEqual(stored(),before,'unavailable Sharpness wrote Source keys');refused='target owner unavailable';break;}
+            const ratio=ratios[(startRatio+i)%ratios.length],r=resolution(),effective=Math.min(r.device_ratio,ratio);
+            assert.equal(r.max_ratio,ratio);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).maxRatio,ratio,'canonical Source maxRatio not saved');
+            assert.deepEqual(r.render_extent,r.display_extent.map(n=>Math.max(1,Math.floor(n/r.device_ratio*effective))),'actual funded target ignores Source ratio');
+            assert.equal(r.current_credit[1],r.target_owned_gpu_bytes,'accepted target credit differs from owned resources');
+            if(state.pointer_ui?.layout){assert.equal(state.pointer_ui.layout.width,r.display_extent[0]);assert.equal(state.pointer_ui.layout.height,r.display_extent[1]);}
+            changed++;if(ratio===.75)await shot('settings-sharpness-075');
+          }
+        }
+        sharpness={max_ratio:resolution().max_ratio,changed,refused};
+        if(!refused)assert.equal(sharpness.max_ratio,first,'five Source Sharpness chips failed to restore starting value');
+      }
       await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
     }
   }
@@ -445,7 +469,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
-  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering}};
+  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness}};
 }
 // After a game save/load, a fresh process or GPU recovery: the same Source
 // graphics keys, read back into the same owner state and prepared again.
@@ -456,6 +480,7 @@ function retainedGraphics(s,r,profile) {
   assert.equal(g.stored.reflections,r.reflections??'lights','stored reflections not reloaded');
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
   if(!r.live)return;
+  if(r.sharpness){assert.equal(g.resolution?.max_ratio,r.sharpness.max_ratio,'accepted Source Sharpness was not restored');assert.equal(g.resolution.current_credit?.[1],g.resolution.target_owned_gpu_bytes,'recovered target credit mismatch');}
   if(r.filtering)assert.equal(g.texture_filtering?.scale,r.filtering.scale,'GPU/scene recovery did not prepare accepted Source filtering');
   if(s.shared_lighting.post.state.asked===null)assert.equal(s.shared_lighting.post.state.tier_glow,r.drawn.glow,'reload did not hand the glow to its owner');
   assert.equal(s.shared_lighting.post.state.ao_level,r.drawn.ao,'reload did not hand the AO to its owner');

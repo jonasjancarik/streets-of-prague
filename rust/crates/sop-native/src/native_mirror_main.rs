@@ -198,17 +198,8 @@ impl App {
         let Some(extent) = gpu.source_target.as_ref().map(ReadySourceTarget::extent) else {
             return Ok(());
         };
-        let scene = gpu.renderer.source_scene().context("mirror needs the installed Source scene")?;
-        match self.runtime.block_on(gpu.renderer.prepare_source_target(scene, extent)) {
-            Ok(target) => {
-                gpu.source_target = Some(target);
-                Ok(())
-            }
-            Err(error) => {
-                gpu.renderer.restore_source_mirror(old);
-                self.reflections = previous;
-                Err(error.context("Source mirror target"))
-            }
+        match gpu.replace_source_target(extent,self.streaming.as_ref().map(|s|&s.cache),&self.runtime){
+            Ok(())=>Ok(()),Err(error)=>{gpu.renderer.restore_source_mirror(old);self.reflections=previous;Err(error.context("Source mirror target"))}
         }
     }
     pub(super) fn mirror_status(&self) -> serde_json::Value {

@@ -44,6 +44,8 @@ pub struct Input {
 pub struct View {
     pub camera: sop_core::Camera,
     pub extent: [u32; 2],
+    /// Camera aspect is the physical viewport, independently of render pixels.
+    pub aspect:f32,
     pub street: bool,
     pub ground: f64,
     pub radius: f64,
@@ -54,7 +56,7 @@ impl Input {
     /// This family requests rain/snow only; mist has its own readiness contract.
     pub fn rain_snow_only(mut self)->Result<Self>{self.mist.origin(None)?;self.volume=None;Ok(self)}
     pub fn with_local_mist(mut self,v:&View,amount:f64,sky:&crate::atmosphere::SourceSkyFrame,epoch:u32,bank:Option<(u64,u32)>)->Result<Self>{
-        let camera=crate::CameraUniform::new(v.camera,v.extent[0]as f32/v.extent[1]as f32);
+        let camera=crate::CameraUniform::new(v.camera,v.aspect);
         ensure!(self.view_projection==camera.view_projection&&self.eye==camera.eye&&self.extent==v.extent&&self.values[5][3]==v.time as f32,"local mist same weather camera/extent/time");self.volume=bank.map(|(token,count)|crate::local_mist::Input::new(v,amount,sky,epoch,token,count)).transpose()?;Ok(self)}
     pub fn with_mist_origin(mut self, origin: Option<([f64; 3], f64)>) -> Result<Self> {
         self.mist.origin(origin)?;
@@ -86,7 +88,7 @@ impl Input {
         sky: &crate::atmosphere::SourceSkyFrame,
     ) -> Result<Self> {
         ensure!(
-            v.extent.into_iter().all(|n| n > 0)
+            v.aspect.is_finite()&&v.aspect>0.&&v.extent.into_iter().all(|n| n > 0)
                 && v.ground.is_finite()
                 && v.radius.is_finite()
                 && v.radius > 0.
@@ -102,7 +104,7 @@ impl Input {
             "precipitation actual conditions"
         );
         let mut values = [[0.; 4]; 12];
-        let (_, view) = v.camera.matrices(v.extent[0] as f32 / v.extent[1] as f32);
+        let (_, view) = v.camera.matrices(v.aspect);
         values[..4].copy_from_slice(&view.to_cols_array_2d().map(|r| r.map(|n| n as f32)));
         let height = v.camera.eye[1] - v.ground;
         values[4] = if v.street {
@@ -179,7 +181,7 @@ impl Input {
             "precipitation representable actual frame"
         );
         let exposed = !v.street || v.cover[3] > 0.;
-        let camera = crate::CameraUniform::new(v.camera, v.extent[0] as f32 / v.extent[1] as f32);
+        let camera = crate::CameraUniform::new(v.camera, v.aspect);
         Ok(Self {
             volume:None,
             view_projection: camera.view_projection,

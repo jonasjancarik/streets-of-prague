@@ -209,12 +209,16 @@ impl MirrorFrame {
     /// `extent`: this frame's drawing buffer (the scene target); `aspect` is
     /// rounded through f32 exactly as CameraUniform rounds it.
     pub fn new(view: ViewInput, extent: [u32; 2], ground: f64) -> Result<Self> {
+        Self::new_for_aspect(view,extent,ground,extent[0]as f32/extent[1]as f32)
+    }
+    pub fn new_for_aspect(view:ViewInput,extent:[u32;2],ground:f64,aspect:f32)->Result<Self>{
+        ensure!(aspect.is_finite()&&aspect>0.,"mirror actual viewport aspect");
         ensure!(extent[0] > 0 && extent[1] > 0, "mirror extent");
         ensure!(
             view.fov.is_finite() && view.fov > 0. && view.fov < 180. && view.near.is_finite() && view.near > 0. && view.near < FAR,
             "mirror projection"
         );
-        let aspect = extent[0] as f32 / extent[1] as f32;
+
         let projection = DMat4::perspective_rh(view.fov.to_radians(), f64::from(aspect), view.near, FAR);
         let (eye, reflected) = reflected_view(view, ground)?;
         let texture = bias() * projection * reflected;

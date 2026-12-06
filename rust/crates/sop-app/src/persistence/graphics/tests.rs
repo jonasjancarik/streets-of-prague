@@ -441,3 +441,11 @@ fn filtering_chips_keep_opaque_source_members_and_write_only_canonical_aniso(){
     let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();assert!(prefs.with_filtering(5).is_err());assert_eq!(prefs.edit_filtering(5,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);
     saved.fail=true;assert_eq!(prefs.edit_filtering(2,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.effective().unwrap().aniso,1.);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
 }
+
+#[test]
+fn sharpness_chips_keep_opaque_source_members_and_only_canonical_max_ratio(){
+ let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
+ let original=prefs.effective().unwrap();let next=prefs.with_sharpness(0).unwrap();assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),original);let mut expected=original;expected.tier=Tier::Ultra;expected.max_ratio=0.75;assert_eq!(next.effective().unwrap(),expected);
+ for(chip,ratio)in SHARPNESS_CHIPS.into_iter().enumerate(){assert_eq!(prefs.edit_sharpness(chip as u8,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().max_ratio,ratio);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
+ let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();assert!(prefs.with_sharpness(5).is_err());assert_eq!(prefs.edit_sharpness(5,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);assert!(!saved.map.contains_key("maxRatio"));
+}

@@ -175,7 +175,7 @@ impl App {
         };
         let radius = height
             * (camera.fov.to_radians() / 2.).tan()
-            * 1f64.hypot(extent.width() as f64 / extent.height() as f64)
+            * 1f64.hypot(extent.aspect64())
             + 15.;
         // Same smoothed Source camPos/height as lights and directional shadows,
         // never the TPV camera target at the avatar chest. Lamp radius adds10m.
@@ -194,7 +194,7 @@ impl App {
                 view.radius - 10.,
             ))
         });
-        let view=sop_render::precipitation::View{camera,extent:[extent.width(),extent.height()],street,ground,radius,time:state.time,cover:state.cover};
+        let view=sop_render::precipitation::View{camera,extent:[extent.width(),extent.height()],aspect:extent.aspect(),street,ground,radius,time:state.time,cover:state.cover};
         let packet=packet.with_native_roof_snow(conditions.snow)?;
         let sky=self.sky_state.as_ref().context("weather actual sky")?;
         if let Some(stream)=&self.streaming{let cold=sop_core::season::Season::at(self.progress.season_day).context("chimney actual season")?.cold;gpu.renderer.stage_chimney_smoke(stream.index(),self.scene_epoch,&view,cold.max(conditions.cover),conditions.storm,sky)?;}
