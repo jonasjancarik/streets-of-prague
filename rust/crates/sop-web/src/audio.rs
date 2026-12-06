@@ -31,6 +31,13 @@ use sop_world::{
 const HISTORY: usize = 16;
 /// Page batch bound (`audio.mjs` refuses more); extra recipes are counted.
 const BATCH: usize = 8;
+/// Complete owned NPC notice batch and both bounded collected vectors. Reserve
+/// this once from the City's already Cache-paid Graph before any Scene step.
+pub(crate) const NPC_IMPACT_BYTES: usize =
+    std::mem::size_of::<sop_physics::npc_prop_impacts::Batch>()
+    + sop_physics::npc_prop_impacts::ACTORS
+        * (std::mem::size_of::<sop_physics::npc_prop_impacts::Event>()
+            + std::mem::size_of::<sop_physics::npc_prop_impacts::Intrinsic>());
 /// Source `surfaceUnder` reads `edgesNear(x, y, 20)`.
 const TYRE_RADIUS: f64 = 20.;
 /// Tiles a 20 m Source `around` can name. Coverage refuses a query that would
@@ -727,6 +734,37 @@ impl Audio {
                 },
                 listener,
             )?;
+        }
+        Ok(())
+    }
+    /// Same Native NPC notification order: landing, actual prop notices, wall.
+    /// Physics already applied damage to the real body; this emits audio only.
+    pub fn npc_impacts(
+        &mut self,
+        batch: &sop_physics::npc_prop_impacts::Batch,
+        listener: fg::Listener,
+    ) -> Result<()> {
+        ensure!(batch.events().all(|e| e.contact.body.is_some()), "foreign NPC audio body");
+        for event in batch.intrinsic() {
+            self.impacts(sop_core::play::native_car::Impacts::from_records([event.records[0], None])
+                .map_err(|e| anyhow::anyhow!("NPC landing audio: {e:?}"))?, event.body.encoded(), listener)?;
+        }
+        for event in batch.events() {
+            let r = &event.contact;
+            let Some(n) = r.notice else { continue };
+            let body = r.body.context("actual NPC audio owner")?.encoded();
+            self.crash(fg::CrashInput {
+                a: if n.by_prop { batch.prop_key(r.row) } else { body },
+                b: (!r.rule.landing() && n.by_prop).then_some(body),
+                kind: if r.rule.standing() { fg::CrashKind::Wall }
+                    else if r.rule.is_bench() { fg::CrashKind::Timber }
+                    else { fg::CrashKind::Bin },
+                speed: n.speed, x: r.point[0], y: -r.point[2], mass: n.mass,
+            }, listener)?;
+        }
+        for event in batch.intrinsic() {
+            self.impacts(sop_core::play::native_car::Impacts::from_records([event.records[1], None])
+                .map_err(|e| anyhow::anyhow!("NPC wall audio: {e:?}"))?, event.body.encoded(), listener)?;
         }
         Ok(())
     }

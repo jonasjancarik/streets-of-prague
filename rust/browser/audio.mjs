@@ -8,7 +8,10 @@
 // PCM blocks and one-shot recipes, runs the seven recorded ambience loops
 // through a lowpass and a gain into the city bus (Source Ambience) and moves
 // those params to the targets Rust queued. Hold suspends the context, as
-// Source sound.hold does; mute only lowers the master.
+// Source sound.hold does; mute only lowers the master. The car radio's media
+// adapter (radio.mjs) plays the Rust radio owner's streams on this same
+// context into the radio bus.
+import {BrowserRadio} from './radio.mjs';
 const RATE=44100,LEAD=.08,MAX_BLOCKS=6,IN_FLIGHT=8,POOL=8,VOICES=8;
 // Planar Rust block channels (foreground_audio::CHANNELS); exact layout below.
 const CHANNELS=10;
@@ -26,7 +29,7 @@ const LIMIT={door:{encoded:2*1024*1024,seconds:8},feet:{encoded:2*1024*1024,seco
  // Native footfall loader caps.
  density:{meta:16*1024,png:8*1024*1024,cells:4194304}};
 export class BrowserAudio {
- constructor(button,{data=null,sourceDensity=false}={}){this.button=button;this.data=data;this.sourceDensity=sourceDensity;this.on=true;this.playing=true;this.voices=new Set();this.blocks=new Set();this.pool=[];this.played=0;this.dropped=0;this.generation=0;this.error=null;
+ constructor(button,{data=null,sourceDensity=false,radio={}}={}){this.button=button;this.radio=new BrowserRadio(radio);this.data=data;this.sourceDensity=sourceDensity;this.on=true;this.playing=true;this.voices=new Set();this.blocks=new Set();this.pool=[];this.played=0;this.dropped=0;this.generation=0;this.error=null;
   this.volumes=Object.fromEntries(BUSES.map(b=>[b,1]));this.anc=false;this.door=null;this.feet=null;this.loading=null;this.layout=null;this.prepare=null;this.until=0;
   this.recordings=[];this.crash={queued:[],attached:[],refused:{},loading:false,started:false};
   // Recorded loops survive a recreated context; their nodes do not.
@@ -58,6 +61,7 @@ export class BrowserAudio {
  gate(playing=this.playing){this.playing=playing;
   if(this.master&&this.audible!==this.on){this.master.gain.setTargetAtTime(this.on?.8:0,this.ctx.currentTime,.05);this.audible=this.on;}
   if(!(this.on&&playing)&&this.voices.size)this.stop();
+  if(!(this.on&&playing))this.radio.hold();
   if(this.ctx&&this.ctx.state!=='closed'){
    if(!playing&&this.ctx.state==='running'&&!this.context.suspending){this.context.suspending=true;this.context.suspends++;this.ctx.suspend().catch(()=>{}).finally(()=>{this.context.suspending=false;});}
    else if(playing)this.resume();
@@ -92,6 +96,8 @@ export class BrowserAudio {
  // context (also with sound off, at master 0) and resumes it if play runs.
  async activate(event){
   if(!event?.isTrusted)return;
+  // Inside the trusted event: a radio stream the autoplay policy refused.
+  this.radio.gesture();
   try{
    if(this.ctx?.state==='closed')this.dispose();
    if(!this.ctx){
@@ -169,8 +175,9 @@ export class BrowserAudio {
  // Host frame path (never during a held Rust borrow): prepare once per
  // context, hand decoded recordings and the density to Rust, start the
  // ambience loops, apply the latest Rust targets, then keep the block lead.
- service(game){
+ service(game,dt=0){
   const w=this.world;
+  this.radio.flush(game);
   if(this.sourceDensity)w.density.admitted=game.source_density_ready();
   if(w.detach){w.detach=false;game.audio_ambience_detach();}
   if(!this.ctx||this.ctx.state==='closed')return;
@@ -189,6 +196,7 @@ export class BrowserAudio {
    try{game.audio_density(p.meta,p.png,p.rgba);w.density.admitted=true;}catch(error){w.density.error=String(error);}}
   if(w.buffers.length===AMBIENCE.length&&w.generation!==this.generation&&!w.refused)this.startLoops(game);
   if(w.loops.length)this.applyTargets(game);
+  this.radio.service(game,this,dt,this.running());
   if(this.ctx.state==='running')this.pump(n=>game.audio_render(n));
  }
  // Source Ambience constructor: each loop through a 20 kHz lowpass (Q 0.7)
@@ -231,6 +239,10 @@ export class BrowserAudio {
    this.until+=block/RATE;this.stats.blocks++;
   }
  }
+ // Source radio controls (R, the HUD): only once the radio owner exists.
+ radioCommand(game,kind,value=0){
+  if(!this.ctx||!this.radio.page||this.radio.page!==this.generation)return null;
+  const r=JSON.parse(game.radio_command(kind,value,this.ctx.currentTime));this.radio.apply(r.e);return r;}
  // The host's output readiness for Rust (Settings > Sound status line).
  output(){if(this.error&&!this.ctx||this.prepare?.error)return 3;if(!this.ctx)return 1;return this.prepare?.ok?0:2;}
  state(){return {running:this.running(),on:this.on,door:this.door?.duration||0,feet:this.feet?.duration||0,output:this.output()};}
@@ -262,9 +274,10 @@ export class BrowserAudio {
     generation:w.generation,offsets:w.offsets,loops:w.loops.length,sequence:w.sequence,applied:w.applied,
     gains:w.loops.map(l=>l.gain.gain.value),cutoffs:w.loops.map(l=>l.lp.frequency.value),
     density:{loading:w.density.loading,admitted:w.density.admitted,pending:!!w.density.pending,error:w.density.error,provider:this.sourceDensity?'source_job':'audio_load'}},
+   radio:this.radio.status(),
    mix:{volumes:{...this.volumes},anc:this.anc,levels:this.bus?Object.fromEntries(BUSES.map(b=>[b,this.bus[b].gain.value])):null,
     shelves:this.shelf?Object.fromEntries([...NOISY].map(b=>[b,this.shelf[b].gain.value])):null,master:this.master?.gain.value??null},error:this.error};}
- dispose(){this.generation++;this.stop();this.hold();const ctx=this.ctx,w=this.world;
+ dispose(){this.radio.dispose();this.generation++;this.stop();this.hold();const ctx=this.ctx,w=this.world;
   for(const l of w.loops){try{l.source.stop();}catch{}l.source.disconnect();l.lp.disconnect();l.gain.disconnect();}
   if(w.loops.length)w.detach=true;w.loops=[];w.generation=0;w.offsets=null;w.refused=null;
   this.ctx=null;this.bus=null;this.shelf=null;this.master=null;this.duck=null;this.splitter=null;this.pool=[];this.layout=null;this.prepare=null;
