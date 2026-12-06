@@ -245,7 +245,7 @@ impl<S: Storage> Settings<S> {
         if compared!=old{return Err("stored Custom requires other unprepared consumers; current sharpness kept");}Ok(next.max_ratio)
     }
     pub fn finish_sharpness(&mut self,chip:u8,accepted:bool){
-        if self.sharpness_pending!=Some(chip){return;}self.sharpness_pending=None;self.sharpness_refused=!accepted;
+        if self.sharpness_pending!=Some(chip){return;}self.sharpness_pending=None;self.sharpness_refused = !accepted;
         if accepted{self.edit(PreferenceEdit::Sharpness(chip));}
     }
     /// Source WEATHER_DETAIL follows canonical cached Global Look.
