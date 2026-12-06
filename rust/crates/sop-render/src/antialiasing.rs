@@ -28,7 +28,8 @@ pub const PIPELINE_RECIPE_CPU_BYTES: usize = PIPELINE_CPU_DELTA + pipeline::RECI
 pub const COLD_RECIPE_CPU_BYTES: usize = (<crate::Renderer as visit::Visit>::STATIC_SLOTS
     + HEAP_PIPELINE_SLOTS)
     * PIPELINE_RECIPE_CPU_BYTES
-    + pipeline::SCRATCH_BYTES;
+    + pipeline::SCRATCH_BYTES
+    + crate::shadow_quality::portable::OWNER_CPU_BYTES;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

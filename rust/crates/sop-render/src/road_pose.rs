@@ -1,7 +1,7 @@
 //! Lossless transport for the existing immutable road pose ABIs. This changes
 //! only GPU backing on storage-less portable devices, never model or motion.
 use crate::{Renderer, capabilities::Profile};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 pub(crate) mod avatar;
 pub(crate) const WIDTH: u32 = 256;
 const ROW_BYTES: usize = WIDTH as usize * 16;
@@ -321,7 +321,24 @@ pub(crate) fn near(mut s: String, mode: Mode) -> Result<String> {
 /// The real Police appendix shares the ordinary Hatch/wheel/dent ABI. Only
 /// its four original integer beacon words need an additional lossless reader.
 pub(crate) fn police(s: String, mode: Mode, beacons: bool) -> Result<String> {
-    let mut s = near(s, mode)?;
+    // The beacon entries use only the SAME accepted model matrix and lamp row.
+    // Do not inherit body paint/environment/wheel/dent shader declarations on
+    // GLES: their actual material layout would exceed the combined image limit.
+    let mut s = if mode == Mode::UintTexture && beacons {
+        let authored = include_str!("../../../shaders/hatch.wgsl");
+        let start = authored.find("struct Camera").context("Police actual Camera ABI")?;
+        let end = authored.find("@group(1)").context("Police actual Hatch ABI")?;
+        let appendix = s.find("struct PoliceBeacon").context("Police actual beacon appendix")?;
+        ensure!(s.matches("struct PoliceBeacon").count() == 1, "Police beacon appendix identity");
+        let fog = if s.contains("var<uniform> source_atmosphere:") {
+            crate::source_shaders::fog_bindings()
+        } else { String::new() };
+        let mut out = format!("{}\n{fog}\n@group(1) @binding(0) var road_car_texture:texture_2d<u32>;\n{}", &authored[start..end], &s[appendix..]);
+        let mut fields = vec![matrix("road_car")];
+        fields.extend((4..9).map(|i| load("road_car", i)));
+        out.push_str(&typed_loader("road_car", "Hatch", 9, fields));
+        out
+    } else { near(s, mode)? };
     if mode == Mode::Storage || !beacons {
         return Ok(s);
     }
@@ -471,6 +488,26 @@ mod tests {
             for soft in [false,true]{
             let adapted=crate::shadow_quality::adapt(source.clone().into(),soft).unwrap_or_else(|e|panic!("{family} soft={soft} adaptation: {e:#}"));
             let source=crate::shadow_quality::portable::adapt_source(crate::portable_depth::posed(adapted),&wgpu::Limits::downlevel_webgl2_defaults()).unwrap_or_else(|e|panic!("{family} soft={soft} resource census: {e:#}")).into_owned();
+            if family.starts_with("Police beacon "){
+                assert!(!source.contains("@group(2)"));
+                assert!(!source.contains("source_car_environment"));
+                assert!(!source.contains("road_wheels_texture"));assert!(!source.contains("road_dents_texture"));
+                assert!(source.contains("fn road_car(index:u32)->Hatch"));
+                assert!(source.contains("fn road_police_beacon(index:u32)->PoliceBeacon"));
+                let pose=crate::police_cars::pose_layout_entries(Mode::UintTexture);
+                let atmosphere=crate::shared_atmosphere::layout_entries_portable();
+                let groups:&[wgpu::BindGroupLayoutEntry]=if family.ends_with("atmosphere"){&atmosphere}else{&[]};
+                crate::shadow_quality::portable::layout_limits(&wgpu::Limits::downlevel_webgl2_defaults(),&[&crate::camera_layout_entries(),&pose,&[],groups]).unwrap();
+                assert_eq!(pose.len(),4);assert_eq!(pose[3].binding,3);
+            }
+            if family=="Police atmosphere"{
+                let pose=crate::police_cars::pose_layout_entries(Mode::UintTexture);
+                let material=crate::car_environment::CarEnvironment::owner_layout_entries(&crate::police_cars::registration_layout_entries(),#[cfg(not(target_arch="wasm32"))]false);
+                let camera=crate::camera_layout_entries();let atmosphere=crate::shared_atmosphere::layout_entries_portable();
+                let limits=wgpu::Limits::downlevel_webgl2_defaults();
+                crate::shadow_quality::portable::layout_limits(&limits,&[&camera,&pose[..3],&material,&atmosphere]).unwrap();
+                assert!(crate::shadow_quality::portable::layout_limits(&limits,&[&camera,&pose,&material,&atmosphere]).is_err(),"unused beacon image in body layout must still refuse17");
+            }
             if family=="M013"{
                 assert!(source.contains("city_top.w+city_bottom.w"),"Source dye-presence guard must read both original words");
                 assert!(source.contains("dyed(diffuse.rgb,in.uv,city_top,city_bottom)"),"Source dye calculation must receive those same words");

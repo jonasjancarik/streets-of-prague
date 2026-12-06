@@ -195,6 +195,12 @@ fn source_apply_fog(rgba:vec4<f32>,depth:f32)->vec4<f32>{
  return vec4(mix(rgba.rgb,source_atmosphere.fog_color.rgb,smoothstep(source_atmosphere.fog_control.x,source_atmosphere.fog_control.y,depth)),rgba.a);
 }
 "#;
+/// Same Source fog block for effects with no lighting/material/image input.
+pub(crate) fn fog_bindings() -> String {
+    ATMOSPHERE_BINDINGS
+        .replace("@group(3) @binding(6) var cloud_bank:texture_2d<f32>;", "")
+        .replace("@group(3) @binding(7) var source_noise:texture_2d<f32>;", "")
+}
 /// Coherent atmosphere variants only; the baseline shader function is unchanged.
 pub fn atmosphere_shader(f: Family) -> Result<String> {
     if matches!(f, Family::Dome) {
@@ -305,7 +311,32 @@ mod tests {
         fn portable(source:&str)->Result<(),String>{
             use wgpu::naga::{self,back::glsl};
             let limits=wgpu::Limits::downlevel_webgl2_defaults();
+            let mosaic=source.contains("@fragment fn fs_tram_mosaic(");
+            if mosaic{
+                let full=crate::shared_atmosphere::layout_entries_portable();
+                let reduced=crate::shared_atmosphere::tram_layout_entries_portable();
+                assert_eq!(reduced.len(),19);
+                assert!(!reduced.iter().any(|e|e.binding==6));
+                for entry in &reduced{assert_eq!(Some(entry),full.iter().find(|e|e.binding==entry.binding));}
+                let camera=crate::camera_layout_entries();let material=crate::native_pavement::layout_entries();let mask=crate::static_tram::layout_entries();
+                crate::shadow_quality::portable::layout_limits(&limits,&[&camera,&material,&mask,&reduced]).map_err(|e|format!("actual mosaic bound layouts: {e:#}"))?;
+                assert!(crate::shadow_quality::portable::layout_limits(&limits,&[&camera,&material,&mask,&full]).is_err(),"the original17 bound images must still refuse");
+            }
+            let noise=source.matches("textureSampleLevel(source_noise,asphalt_noise_sampler,").count();
             let source=crate::shadow_quality::portable::adapt_source(source.into(),&limits).map_err(|e|format!("GLES resource preflight: {e:#}"))?;
+            if mosaic{assert!(!source.contains("cloud_bank"));}
+            if noise>0{
+                assert!(!source.contains("textureSampleLevel(source_noise,asphalt_noise_sampler,"));
+                assert!(source.matches("textureSampleLevel(source_noise,cloud_sampler,").count()>=noise);
+                // Same one-level explicit-LOD0 SourceNoise rules. The gritty
+                // image and its authored mip filtering remain a different owner.
+                let cloud=crate::shared_lighting::sampler(true);let original=crate::sky_textures::noise_sampler_descriptor();
+                assert_eq!(cloud.address_mode_u,original.address_mode_u);assert_eq!(cloud.address_mode_v,original.address_mode_v);
+                assert_eq!(cloud.mag_filter,original.mag_filter);assert_eq!(cloud.min_filter,original.min_filter);
+                assert_eq!(cloud.anisotropy_clamp,1);assert_eq!(original.anisotropy_clamp,1);
+                assert_eq!(cloud.lod_min_clamp,0.);assert_eq!(cloud.lod_max_clamp,0.);
+                assert_eq!(crate::sky_textures::NOISE_R8.len(),256*256);
+            }
             let module=naga::front::wgsl::parse_str(&source).map_err(|e|e.emit_to_string(&source))?;
             let caps=if source.contains("texture_cube_array"){naga::valid::Capabilities::CUBE_ARRAY_TEXTURES}else{naga::valid::Capabilities::empty()};
             let info=naga::valid::Validator::new(naga::valid::ValidationFlags::all(),caps).validate(&module).map_err(|e|format!("GLES adapted WGSL: {e:?}"))?;

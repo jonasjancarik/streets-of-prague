@@ -131,3 +131,47 @@ Source edge choices while paused, checks canonical keys and held state, and uses
 its existing recovery to check accepted quality. Authoritative Native/Wasm typing,
 Naga execution, full current/candidate fit and actual backend appearance remain
 Root gates; this source/parser return is not device or performance acceptance.
+
+### GLES bound-cohort correction (R158)
+
+The preserved R158 gates found three genuine portable failures: mosaic declared
+17 images, Police beacon atmosphere declared17, and water paired SourceNoise
+with two different sampler objects. The correction retains every original image,
+pose, LED/halo function and surface calculation. Vulkan/Metal/DX12 shader inputs
+remain unchanged.
+
+GLES mosaic has four material images and two mask/relief images. Its private G3
+omits only unused cloud_bank6, leaving ten images and the genuine16-image bound
+union. Binding numbers, comparison13/14 and same-view raw19 stay intact. The
+matching bind is built cold and in the acknowledged map-replacement transaction,
+then retired with its old owner. Charles setts temporarily restore full G3; the
+ordinary G3 is restored after tram drawing. Ground is absent from MIRROR, probe
+and caster passes, which keep their existing full/private/fallback bindings.
+
+Portable Police body uses its actual three pose images; the beacon bind uses all
+four existing bank owners but no unused group2 paint/environment. Complete bound
+image unions are16 for body and15 for beacon atmosphere. Source fog, camera and
+the unchanged authored beacon appendix share the actual Hatch/Beacon ABI. No
+images, actors, upload bytes or pipeline slots are added. Storage construction
+keeps its existing shared pose/material path.
+
+For GLES only, road_noise uses the existing cloud_sampler for SourceNoise, as
+dome_noise already does. This intentionally unifies binding identity: the same
+256x256 one-level R8 image is explicitly sampled at LOD0, with identical repeat
+U/V, linear min/mag and anisotropy1. Mip-filter/maximum-LOD differences cannot
+affect this image. GRIT retains its separate genuine mipmapped sampler.
+
+The universal cold recipe quote pays the two new optional atmosphere handle
+headers, including non-GLES None values. The portable retained quote additionally
+pays the19-entry mosaic layout and two19-entry current/candidate bind descriptor
+banks; map candidates quote their real Prepared/Retired headers and reduced-bind
+scratch. Native's existing retained512KiB shader allowance covers the same
+bounded descriptor scratch (the existing compile-time bound includes it).
+Police preparation's sizeof(ReadyPoliceCars) pays the added optional beacon-bind
+header in both old/current and candidate frames. GPU texel and Queue delta is0;
+existing real shadow-image and pose-bank loans remain unchanged.
+
+The existing coherent shader and road-pose validators now check actual bound
+layout unions, reject the old17-image cohorts, and still emit every entry through
+the pinned GLES writer at both resolved filter values. Source/parser review is
+complete; authoritative compiler, Naga and device/fit gates remain pending Root.

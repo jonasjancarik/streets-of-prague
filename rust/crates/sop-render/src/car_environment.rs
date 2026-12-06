@@ -193,7 +193,7 @@ impl CarEnvironment {
     pub(crate) fn entries(&self) -> [wgpu::BindGroupEntry<'_>; 3] {
         Self::entries_of(&self.uniform, &self.view, &self.sampler)
     }
-    fn owner_layout_entries(own:&[wgpu::BindGroupLayoutEntry],#[cfg(not(target_arch="wasm32"))]probe:bool)->Vec<wgpu::BindGroupLayoutEntry>{
+    pub(crate) fn owner_layout_entries(own:&[wgpu::BindGroupLayoutEntry],#[cfg(not(target_arch="wasm32"))]probe:bool)->Vec<wgpu::BindGroupLayoutEntry>{
         #[cfg(not(target_arch="wasm32"))]let extra=usize::from(probe)*3;
         #[cfg(target_arch="wasm32")]let extra=0;
         let mut all=Vec::with_capacity(own.len()+3+extra);all.extend_from_slice(own);all.extend(layout_entries());

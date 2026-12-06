@@ -451,6 +451,7 @@ impl Renderer {
                 &close_view,
                 Some(&lamp),
                 Some(&sun),
+                false,
             )?;
             let environment = self
                 .car_environment()?

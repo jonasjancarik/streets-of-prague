@@ -94,7 +94,7 @@ pub fn shader(pavement: bool) -> Result<String> {
 }
 pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?;let body=include_str!("../../../shaders/static_tram.wgsl").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];Ok(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(-.259,.966);let c=setts_surface(o,tram_normal(i.world,front));tram_keep(i.world);return c;}}"))}
 #[derive(Clone,Copy)]
-pub(crate) struct View<'a>{pub camera:[[f32;4];4],pub street:bool,pub stone:Option<&'a crate::charles_stone::Ready>}
+pub(crate) struct View<'a>{pub camera:[[f32;4];4],pub street:bool,pub stone:Option<&'a crate::charles_stone::Ready>,pub atmosphere:&'a crate::shared_atmosphere::ReadyAtmosphere}
 pub(crate) struct Ready {
     pub(crate) overlays: Vec<overlay::Overlay>,
     owner: Arc<()>,
@@ -178,6 +178,8 @@ impl Ready {
         if !part.visible(view.camera) {
             return;
         }
+        let shared=if part.kind==Kind::DeckMosaic{view.atmosphere.tram_bind.as_ref().unwrap_or(&view.atmosphere.bind)}else{&view.atmosphere.bind};
+        if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}
         p.set_pipeline(&self.pipeline[part.kind as usize * 2 + usize::from(part.top_only)]);
         p.set_bind_group(
             1,
@@ -195,7 +197,7 @@ impl Ready {
         }
         p.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
         let selected=if view.street&&view.stone.is_some(){part.charles_setts}else{0};
-        if selected>0{view.stone.unwrap().bind_setts(p,part.top_only);p.draw_indexed(0..selected,0,0..1);stats.charles_setts_draws+=1;stats.charles_setts_triangles+=u64::from(selected/3);p.set_pipeline(&self.pipeline[part.kind as usize*2+usize::from(part.top_only)]);p.set_bind_group(1,&self.asphalt,&[]);}
+        if selected>0{if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}view.stone.unwrap().bind_setts(p,part.top_only);p.draw_indexed(0..selected,0,0..1);stats.charles_setts_draws+=1;stats.charles_setts_triangles+=u64::from(selected/3);p.set_pipeline(&self.pipeline[part.kind as usize*2+usize::from(part.top_only)]);p.set_bind_group(1,if part.kind==Kind::DeckMosaic{&self.pavement}else{&self.asphalt},&[]);if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}}
         if selected<part.count{p.draw_indexed(selected..part.count, 0, 0..1);}
         stats.static_tram_draws += 1+u64::from(selected>0&&selected<part.count);
         stats.static_tram_paint_draws += u64::from(part.kind == Kind::Paint);
@@ -234,6 +236,9 @@ impl Ready {
                 self.draw_part(p, part, mask, view, stats);
             }
         }
+        // The next family expects the full ordinary G3; never leak this private
+        // mosaic layout into the rest of the accepted scene pass.
+        if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}
     }
 }
 fn mask(
@@ -371,48 +376,16 @@ impl crate::Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let a_code=shader(false)?;let b_code=shader(true)?;
+        if crate::shadow_quality::portable::needed(&self.device){
+            crate::shadow_quality::portable::layout_limits(&self.device.limits(),&[
+                &crate::camera_layout_entries(),&crate::native_pavement::layout_entries(),
+                &layout_entries(),&crate::shared_atmosphere::tram_layout_entries_portable(),
+            ])?;
+        }
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result=(||->Result<_>{
-        let entries = [
-            (
-                0,
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: std::num::NonZeroU64::new(32),
-                },
-            ),
-            (
-                1,
-                wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-            ),
-            (
-                2,
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: std::num::NonZeroU64::new(16),
-                },
-            ),
-        ]
-        .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
-            binding,
-            ty,
-            visibility: if binding == 0 {
-                wgpu::ShaderStages::VERTEX_FRAGMENT
-            } else {
-                wgpu::ShaderStages::FRAGMENT
-            },
-            count: None,
-        });
-        // The shared ground's relief/sky view (bindings 20..22).
-        let relief = crate::ground_relief::layout_entries();
-        let entries = [entries[0], entries[1], entries[2], relief[0], relief[1], relief[2]];
+        let entries = layout_entries();
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -460,7 +433,7 @@ impl crate::Renderer {
                         Some(&self.camera_layout),
                         Some(materials),
                         Some(&layout),
-                        Some(&shared.layout),
+                        Some(if mosaic{shared.tram_layout.as_ref().unwrap_or(&shared.layout)}else{&shared.layout}),
                     ],
                     immediate_size: 0,
                 });
@@ -754,4 +727,44 @@ mod tests {
             assert_eq!(s.contains("fn tram_profile"), !mosaic);
         }
     }
+}pub(crate) fn layout_entries()->[wgpu::BindGroupLayoutEntry;6]{
+    let entries = [
+            (
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(32),
+                },
+            ),
+            (
+                1,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            (
+                2,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(16),
+                },
+            ),
+        ]
+        .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+            binding,
+            ty,
+            visibility: if binding == 0 {
+                wgpu::ShaderStages::VERTEX_FRAGMENT
+            } else {
+                wgpu::ShaderStages::FRAGMENT
+            },
+            count: None,
+        });
+        // The shared ground's relief/sky view (bindings 20..22).
+        let relief = crate::ground_relief::layout_entries();
+    [entries[0], entries[1], entries[2], relief[0], relief[1], relief[2]]
 }

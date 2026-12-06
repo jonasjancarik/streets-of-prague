@@ -1,4 +1,16 @@
 //! GPU resources and draw submission only; no filesystem, windows or simulation.
+pub(crate) fn camera_layout_entries()->[wgpu::BindGroupLayoutEntry;1]{
+    [wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }]
+}
 pub mod render_resolution;
 use anyhow::{Context, Result};
 use sop_core::Camera;
@@ -435,16 +447,7 @@ impl Renderer {
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("camera layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+            entries: &camera_layout_entries(),
         });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("camera"),
