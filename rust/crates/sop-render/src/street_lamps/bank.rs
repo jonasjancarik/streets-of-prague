@@ -284,13 +284,18 @@ impl Ready {
             }
         }
     }
-    fn draw_layer<'a>(
+    fn draw_layer<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,stats:&mut DrawStats,transparent:bool,mirror:bool){self.draw_layer_with(p,stats,transparent,mirror,None);}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn draw_probe<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,stats:&mut DrawStats,transparent:bool,pipelines:[&'a wgpu::RenderPipeline;3]){self.draw_layer_with(p,stats,transparent,true,Some(pipelines));}
+    fn draw_layer_with<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
         stats: &mut DrawStats,
         transparent: bool,
         mirror: bool,
+        probe:Option<[&'a wgpu::RenderPipeline;3]>,
     ) {
+        let opaque=probe.map_or(&*self.opaque,|p|p[0]);let close=probe.map_or(&*self.close,|p|p[1]);let panes=probe.map_or(&*self.panes,|p|p[2]);
         p.set_bind_group(1, &self.bind, &[]);
         for (part, range) in self.parts.iter().zip(&self.ranges) {
             if range.is_empty() {
@@ -303,16 +308,16 @@ impl Ready {
                         continue;
                     }
                     p.set_pipeline(if transparent {
-                        &self.panes
+                        panes
                     } else {
-                        &self.close
+                        close
                     });
                     p.draw(g.start..g.start + g.count, range.clone());
                     stats.street_lamp_draws += 1;
                     stats.triangles += u64::from(g.count) * u64::from(range.end - range.start) / 3;
                 }
             } else if !transparent {
-                p.set_pipeline(&self.opaque);
+                p.set_pipeline(opaque);
                 p.draw(0..part.vertices, range.clone());
                 stats.street_lamp_draws += 1;
                 stats.triangles +=
@@ -320,7 +325,7 @@ impl Ready {
             }
         }
         if !transparent {
-            self.posts.draw(self,p,stats);
+            self.posts.draw(self,p,stats,opaque);
             if !mirror {
                 self.banners.draw(p,stats);
             }
@@ -334,7 +339,7 @@ impl Ready {
             stats.street_lamp_draws += 1;
             stats.street_lamp_cable_segments += (self.status.cable_vertices / 2) as u64;
         }
-        if transparent && self.status.on > 0.005 && self.status.glows > 0 {
+        if probe.is_none() && transparent && self.status.on > 0.005 && self.status.glows > 0 {
             p.set_pipeline(&self.glow);
             p.draw(0..6, 0..self.status.glows as u32);
             stats.street_lamp_draws += 1;
@@ -933,3 +938,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl Ready{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;3]{[&self.opaque,&self.close,&self.panes]}}

@@ -227,6 +227,7 @@ impl App {
             Edit::Filtering(chip)=>self.graphics_filtering(chip),
             Edit::Sharpness(chip)=>self.graphics_sharpness(chip),
             Edit::Textures(half)=>self.graphics_textures(half),
+            Edit::Probe(on)=>self.graphics_car_probe(on),
             Edit::PeopleShadows(simple)=>self.graphics_people_shadows(simple),
             Edit::Samples(samples)=>self.graphics_antialiasing(samples),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
@@ -551,6 +552,7 @@ impl App {
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some(),
             textures_requested_half:prefs.texture_choice(),textures_active_half:Some(self.image_quality.half()),
+            probe:prefs.effective().ok().map(|e|e.probe),
             people_simple:prefs.effective().ok().map(|e|e.people_simple),
             samples:prefs.effective().ok().and_then(|e|sop_render::antialiasing::Choice::from_source(e.samples).ok()).map(sop_render::antialiasing::Choice::source_samples),
             sharpness:sop_app::persistence::graphics::sharpness_chip(self.graphics_settings.inputs.max_ratio),
@@ -599,6 +601,7 @@ impl App {
             "source_inputs": s.inputs,
             "source_input_error": s.input_error,
             "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"roof_detail":s.inputs.roofs,"roof_clutter":s.inputs.clutter,"roof_quality_ready":self.roof_edit_available(),"canopy":s.inputs.canopy,"canopy_ready":self.canopy_edit_available(),"light_fx_ready":self.light_fx_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":self.look_edit_available(),"global_look_consumers_ready":self.look_consumers_ready(),"car_shade":self.car_shade_status()},
+            "car_probe":{"requested":s.inputs.probe,"live_ready":self.car_probe_edit_available(),"gpu":self.gpu.as_ref().map(|g|g.renderer.car_probe_status()),"browser_supported":false},
             "people_shadows":{"requested_simple":s.inputs.people_simple,"ready":self.people_shadows_edit_available(),"street_forces_full":true,"gpu_allowance_bytes":sop_render::simple_people::SHADOW_GPU_ALLOWANCE_BYTES},
             "shadow_request":s.shadows(),
             "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),

@@ -673,6 +673,8 @@ pub struct ReadyNearCityCars {
     frame: Frame,
     /// The car environment whose views the material group embeds.
     environment: Arc<()>,
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) probe_sampling:Option<Arc<crate::car_probe::Sampling>>,
 }
 impl ReadyNearCityCars {
     pub(super) fn model_identity(&self)->&ModelIdentity{&self.owner}
@@ -888,10 +890,10 @@ fn pipelines(
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-    let shader = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
+    let shader = r.create_car_shader(wgpu::ShaderModuleDescriptor {
         label: Some("source near traffic instanced hatch material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
-    },r.shadow_quality());
+    });
     [false, true].map(|glass| {
         crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("retained actual near ordinary car"),
@@ -941,6 +943,8 @@ impl Renderer {
     /// Model buffers and all prepaid vector capacities stay resident. Do not
     /// call during candidate preparation/cancellation or same-scene recovery.
     pub fn reset_city_car_scene(&mut self) {
+        #[cfg(not(target_arch="wasm32"))]
+        self.reset_car_probe();
         self.clear_car_shade();
         self.clear_light_fx_scene();
         if let Some(near) = &mut self.near_city_cars {
@@ -1034,7 +1038,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("near traffic shared existing registration atlas"),
-                    entries: &crate::car_environment::with_entries(&[
+                    entries: &self.car_environment()?.material_layout_entries(&[
                         wgpu::BindGroupLayoutEntry {
                             binding: 0,
                             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -1067,11 +1071,11 @@ impl Renderer {
             },wgpu::BindGroupEntry{binding:1,resource:external.binding()},wgpu::BindGroupEntry{binding:2,resource:dents.binding()}],
         });
         let view = texture.create_view(&Default::default());
-        let [e0, e1, e2] = environment.entries();
+
         let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one near traffic plate + car environment binding"),
             layout: &material_layout,
-            entries: &[
+            entries: &environment.binding_entries(&[
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&view),
@@ -1080,10 +1084,7 @@ impl Renderer {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
-                e0,
-                e1,
-                e2,
-            ],
+            ]),
         });
         let bodies = s
             .bodies()
@@ -1164,6 +1165,8 @@ impl Renderer {
             source,
             frame: Frame::new(),
             environment: environment.token.clone(),
+            #[cfg(not(target_arch="wasm32"))]
+            probe_sampling:environment.probe_sampling(),
         };
         ready.check(self)?;
         Ok(ready)

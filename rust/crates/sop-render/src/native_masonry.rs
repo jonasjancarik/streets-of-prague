@@ -487,3 +487,6 @@ impl crate::Renderer {
         self.native_masonry.as_ref().map_or(0,|r|crate::texture_resolution::rgba_texture_bytes(&r._texture))
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl ReadyNativeMasonry{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;1]{[&self.pipeline]}}

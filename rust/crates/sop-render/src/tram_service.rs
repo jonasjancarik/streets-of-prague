@@ -219,12 +219,15 @@ impl ReadyTrams {
         );
         Ok(())
     }
-    pub(crate) fn draw<'a>(
+    pub(crate) fn draw<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,shared:&'a wgpu::BindGroup,stats:&mut DrawStats){self.draw_with(p,shared,stats,None);}
+    pub(crate) fn draw_with<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
         shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
+        probe:Option<[&'a wgpu::RenderPipeline;3]>,
     ) {
+        let opaque=probe.map_or(&*self.opaque,|p|p[0]);let glass=probe.map_or(&*self.glass,|p|p[1]);let fleet=probe.map_or(&*self.fleet,|p|p[2]);
         if self.frame.rows.is_empty() {
             return;
         }
@@ -234,9 +237,9 @@ impl ReadyTrams {
         p.set_vertex_buffer(0, self.vertices.slice(..));
         for transparent in [false, true] {
             p.set_pipeline(if transparent {
-                &self.glass
+                glass
             } else {
-                &self.opaque
+                opaque
             });
             for (d, range) in self.frame.ranges.iter().enumerate() {
                 if range.is_empty() {
@@ -260,9 +263,9 @@ impl ReadyTrams {
                             .find(|i| i.draw == d)
                             .is_some_and(|i| i.surface == Surface::Fleet)
                         {
-                            &self.fleet
+                            fleet
                         } else {
-                            &self.opaque
+                            opaque
                         },
                     );
                 }
@@ -763,3 +766,6 @@ mod tests {
         .unwrap();
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl ReadyTrams{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;3]{[self.opaque.aa(),self.glass.aa(),self.fleet.aa()]}}

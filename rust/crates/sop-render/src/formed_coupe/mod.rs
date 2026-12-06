@@ -68,6 +68,8 @@ pub struct ReadyFormedCoupe {
     frame: Option<Frame>,
     /// The car environment whose views the material group embeds.
     environment: Arc<()>,
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) probe_sampling:Option<Arc<crate::car_probe::Sampling>>,
 }
 impl ReadyFormedCoupe {
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
@@ -381,7 +383,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("formed Coupe shared plate/weather layout"),
-                    entries: &crate::car_environment::with_entries(&[
+                    entries: &self.car_environment()?.material_layout_entries(&[
                         wgpu::BindGroupLayoutEntry {
                             binding: 0,
                             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -411,12 +413,12 @@ impl Renderer {
                     ]),
                 });
         let environment = self.car_environment()?;
-        let [e0, e1, e2] = environment.entries();
+
         let registration_view = registration.create_view(&Default::default());
         let material_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("formed Coupe genuine shared registration/weather"),
             layout: &material_layout,
-            entries: &[
+            entries: &environment.binding_entries(&[
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&registration_view),
@@ -429,10 +431,7 @@ impl Renderer {
                     binding: 2,
                     resource: weather.as_entire_binding(),
                 },
-                e0,
-                e1,
-                e2,
-            ],
+            ]),
         });
         let layout = self
             .device
@@ -446,10 +445,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = self.create_car_shader(wgpu::ShaderModuleDescriptor {
                 label: Some("source Coupe Phong/glass NativeSunHemi"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
-            },self.shadow_quality());
+            });
         let pipelines = std::array::from_fn(|glass| {
             crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("source formed Coupe material"),
@@ -528,6 +527,8 @@ impl Renderer {
             shared_registration_bytes,
             frame: None,
             environment: environment.token.clone(),
+            #[cfg(not(target_arch="wasm32"))]
+            probe_sampling:environment.probe_sampling(),
         };
         ready.check(self, s)?;
         Ok(ready)

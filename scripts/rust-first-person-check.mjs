@@ -192,7 +192,7 @@ export async function checkSettings({call,step,shot,mark,profile}) {
     return state.settings;
   }
   async function select(row) {
-    for(let i=0;i<6&&state.settings.selected!==row;i++)await act('down');
+    for(let i=0;i<9&&state.settings.selected!==row;i++)await act('down');
     assert.equal(state.settings.selected,row);
   }
   // Camera view: Source chip order From above, First person, Third person.
@@ -269,7 +269,7 @@ const GRAPHICS_KEYS=['graphics','graphicsCustom','reflections','water'];
 async function checkGraphics({call,held,shot,profile,state}) {
   const stored=()=>Object.fromEntries(GRAPHICS_KEYS.map(k=>[k,readSettings(profile,k)]));
   const g=()=>state.settings.graphics,view=()=>g().view;
-  let people=null;
+  let people=null,probe=null;
   async function act(action) {
     state=await call({op:'settings',action});
     assert(!state.error,state.error);
@@ -312,6 +312,23 @@ async function checkGraphics({call,held,shot,profile,state}) {
         }
       }
       people={simple:g().source_inputs.people_simple,refused};if(!refused)assert.equal(people.simple,initial,'people shadow chips did not restore initial choice');
+    }
+    if(g().car_probe?.live_ready){
+      await select('CarProbe');const initial=g().source_inputs.probe,initialView=state.game.view;let refused=null;
+      for(const wanted of [!initial,initial]){
+        const before=stored(),n=g().refusals;await act('activate');
+        if(g().refusals>n){assert.equal(view().refused,'CarProbe');assert.deepEqual(stored(),before,'refused car probe wrote preferences');refused=g().last_error;break;}
+        assert.equal(g().source_inputs.probe,wanted);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).probe,wanted);
+        if(wanted){
+          state=await call({op:'view',view:'eye'});const until=Date.now()+90000;
+          while(!g().car_probe.gpu?.active||g().car_probe.gpu.completed<2){assert(!g().car_probe.gpu?.uncertain,'probe has unacknowledged preparation');assert.deepEqual(freeze(state),held,'probe warmup advanced the paused game');assert(Date.now()<until,'actual two-completed-cube Source probe readiness');await new Promise(r=>setTimeout(r,30));state=await call({op:'status'});}
+          for(const camera of ['eye','third','overhead']){state=await call({op:'view',view:camera});assert.deepEqual(freeze(state),held);await shot('settings-car-probe-'+camera);}
+          state=await call({op:'view',view:initialView});assert.deepEqual(freeze(state),held);
+        }else{
+          const until=Date.now()+30000;while(g().car_probe.gpu?.active){assert(Date.now()<until,'Source probe Off publication');await new Promise(r=>setTimeout(r,30));state=await call({op:'status'});assert.deepEqual(freeze(state),held);}
+        }
+      }
+      probe={on:g().source_inputs.probe,refused};if(!refused)assert.equal(probe.on,initial,'car probe did not restore initial choice');
     }
     await act('back');
   }
@@ -525,7 +542,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
-  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people}};
+  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people,probe}};
 }
 // After a game save/load, a fresh process or GPU recovery: the same Source
 // graphics keys, read back into the same owner state and prepared again.
@@ -536,6 +553,7 @@ function retainedGraphics(s,r,profile) {
   assert.equal(g.stored.reflections,r.reflections??'lights','stored reflections not reloaded');
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
   if(!r.live)return;
+  if(r.probe){assert.equal(g.source_inputs.probe,r.probe.on,"recovery changed Source car reflection choice");if(r.probe.on)assert(g.car_probe?.gpu?.prepared,"recovery omitted requested Source probe kit");}
   if(r.people){assert.equal(g.source_inputs.people_simple,r.people.simple,'recovery changed Source people shadows');assert(g.people_shadows,'recovery omitted people shadow owner status');}
   if(r.antialiasing){assert.equal(g.antialiasing?.physical_samples,r.antialiasing.physical_samples,'GPU recovery changed accepted Source AA');assert.equal(g.antialiasing.source_samples,r.antialiasing.source_samples);}
   if(r.sharpness){assert.equal(g.resolution?.max_ratio,r.sharpness.max_ratio,'accepted Source Sharpness was not restored');assert.equal(g.resolution.current_credit?.[1],g.resolution.target_owned_gpu_bytes,'recovered target credit mismatch');}

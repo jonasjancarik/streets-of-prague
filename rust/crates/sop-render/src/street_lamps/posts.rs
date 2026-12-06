@@ -132,13 +132,14 @@ impl Posts {
         ready: &'a Ready,
         p: &mut wgpu::RenderPass<'a>,
         stats: &mut DrawStats,
+        pipeline:&'a wgpu::RenderPipeline,
     ) {
         let f = &self.frames[self.active];
         if f.len == 0 {
             return;
         }
         p.set_bind_group(1, &f.bind, &[]);
-        p.set_pipeline(&ready.opaque);
+        p.set_pipeline(pipeline);
         for (part, range) in ready.parts.iter().zip(&f.ranges) {
             if range.is_empty() {
                 continue;

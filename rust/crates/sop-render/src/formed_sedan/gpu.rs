@@ -323,7 +323,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("formed shared genuine plate/instrument/weave"),
-                    entries: &crate::car_environment::with_entries(&[
+                    entries: &self.car_environment()?.material_layout_entries(&[
                         texture_entry(0),
                         sampler_entry(1),
                         texture_entry(2),
@@ -333,7 +333,7 @@ impl Renderer {
                     ]),
                 });
         let environment = self.car_environment()?;
-        let [e0, e1, e2] = environment.entries();
+
         let plate_view = registration.create_view(&Default::default());
         let instrument_view = instrument.create_view(&Default::default());
         let weave_view = weave.create_view(&Default::default());
@@ -342,7 +342,7 @@ impl Renderer {
         let material_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("formed one complete material binding"),
             layout: &material_layout,
-            entries: &[
+            entries: &environment.binding_entries(&[
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&plate_view),
@@ -367,15 +367,12 @@ impl Renderer {
                     binding: 5,
                     resource: wgpu::BindingResource::Sampler(&weave_sampler),
                 },
-                e0,
-                e1,
-                e2,
-            ],
+            ]),
         });
-        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+        let shader = self.create_car_shader(wgpu::ShaderModuleDescriptor {
                 label: Some("source formed NativeSunHemi forward shader"),
                 source: wgpu::ShaderSource::Wgsl(source_code.into()),
-            },self.shadow_quality());
+            });
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -481,6 +478,8 @@ impl Renderer {
             camera: None,
             cockpit: None,
             environment: environment.token.clone(),
+            #[cfg(not(target_arch="wasm32"))]
+            probe_sampling:environment.probe_sampling(),
         };
         ensure!(
             ready.retained_gpu_bytes() == OWNED_GPU_BYTES-textures::GPU_BYTES+ready._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>(),

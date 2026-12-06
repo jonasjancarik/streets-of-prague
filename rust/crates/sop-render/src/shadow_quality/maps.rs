@@ -27,9 +27,13 @@ pub struct Prepared {
     lamps: Option<[wgpu::Texture; 4]>,
     bind: wgpu::BindGroup,
     shadow_bind: wgpu::BindGroup,
+    #[cfg(not(target_arch="wasm32"))]
+    probe_bind:Option<wgpu::BindGroup>,
     pub allocated_bytes: u64,
 }
 struct Retired {
+    #[cfg(not(target_arch="wasm32"))]
+    _probe_bind:Option<wgpu::BindGroup>,
     _sun: Option<wgpu::Texture>,
     _lamps: Option<[wgpu::Texture; 4]>,
     _bind: wgpu::BindGroup,
@@ -45,8 +49,12 @@ impl Publication<'_> {
     pub fn publish(self) {
         let r = self.renderer;
         let ready = self.ready;
+        #[cfg(not(target_arch="wasm32"))]
+        let old_probe=ready.probe_bind.map(|bind|std::mem::replace(&mut *r.car_probe.as_ref().unwrap().shared.lock().unwrap(),bind));
         let a = r.shared_atmosphere.as_mut().unwrap();
         let retired = Retired {
+            #[cfg(not(target_arch="wasm32"))]
+            _probe_bind:old_probe,
             _sun: ready
                 .sun
                 .map(|t| std::mem::replace(&mut a.sun_shadows.texture, t)),
@@ -173,7 +181,7 @@ impl Renderer {
                     lamps.as_ref().unwrap_or(&a.lamps.textures),
                     a._point_sampler.as_ref(),
                     &sun_view,
-                    &close,
+                    &close,None,None,
                 )?,
                 shadow_bind(
                     self,
@@ -186,11 +194,13 @@ impl Renderer {
                     lamps.as_ref().unwrap_or(&a.lamps.textures),
                     a._point_sampler.as_ref(),
                     &fallback,
-                    &fallback,
+                    &fallback,None,None,
                 )?,
             ))
         };
         let binds = build();
+        #[cfg(not(target_arch="wasm32"))]
+        let probe_bind=self.car_probe.as_ref().map(|p|shadow_bind(self,&a.layout,&a.uniform,&a._textures[0],&a._textures[1],&a.lamps,&a.sun_shadows,lamps.as_ref().unwrap_or(&a.lamps.textures),a._point_sampler.as_ref(),&sun_view,&close,Some(&p.lamp),Some(&p.sun))).transpose();
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if let Some(t) = &sun {
             let view = t.create_view(&Default::default());
@@ -255,6 +265,8 @@ impl Renderer {
             lamps,
             bind,
             shadow_bind,
+            #[cfg(not(target_arch="wasm32"))]
+            probe_bind:probe_bind?,
             allocated_bytes,
         })
     }

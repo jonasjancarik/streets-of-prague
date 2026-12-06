@@ -656,10 +656,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = self.create_car_shader(wgpu::ShaderModuleDescriptor {
                 label: Some("Source bus body/doors/captions"),
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
-            },self.shadow_quality());
+            });
         let opaque = pipeline(
             self,
             &module,

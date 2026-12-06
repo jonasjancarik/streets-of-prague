@@ -806,3 +806,6 @@ mod material_control_tests{
         }}}
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl ReadyNativeWindow{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;3]{[&self.pipeline,&self.shell_pipeline,&self.roof_pipeline]}}

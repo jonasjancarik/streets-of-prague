@@ -3,6 +3,8 @@
 //! This is independent of shadow-map sampling and physical HUD output.
 use anyhow::{Result, bail};
 mod pipeline;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) const fn probe_scratch_bytes()->usize{pipeline::SCRATCH_BYTES}
 pub(crate) use pipeline::{
     Pipeline, create, create_depth_reader, create_with_alpha, create_world, fixed, raw,
 };

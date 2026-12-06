@@ -1,0 +1,207 @@
+//! Only the existing MIRROR_LAYER colour entries, prepared at one sample from
+//! the SAME paid immutable AA recipes. No new shader source or asset bank.
+use crate::{Renderer, antialiasing::Pipeline};
+use anyhow::{Context, Result, ensure};
+pub(crate) struct Colour {
+    pub source: wgpu::RenderPipeline,
+    pub one: wgpu::RenderPipeline,
+}
+fn prepare<const N: usize>(device: &wgpu::Device, source: [&Pipeline; N]) -> Result<[Colour; N]> {
+    let mut ready: [Option<Colour>; N] = std::array::from_fn(|_| None);
+    for (slot, p) in ready.iter_mut().zip(source) {
+        *slot = Some(Colour {
+            source: p.raw_clone(),
+            one: p
+                .prepare_samples(device, 1)?
+                .context("genuine Source MIRROR colour recipe")?,
+        });
+    }
+    Ok(ready.map(|p| p.expect("every Source capture colour prepared")))
+}
+fn check<const N: usize>(
+    ready: &Option<[Colour; N]>,
+    source: Option<[&Pipeline; N]>,
+) -> Result<()> {
+    match (ready, source) {
+        (None, None) => Ok(()),
+        (Some(a), Some(b)) => {
+            ensure!(
+                a.iter().zip(b).all(|(a, b)| b.same_raw(&a.source)),
+                "Source probe material colour owner changed"
+            );
+            Ok(())
+        }
+        _ => anyhow::bail!("Source probe MIRROR family owner changed"),
+    }
+}
+pub(crate) struct Pipelines {
+    pub world: Colour,
+    pub stone: Option<[Colour; 1]>,
+    pub display: Option<[Colour; 1]>,
+    pub windows: Option<[Colour; 3]>,
+    pub masonry: Option<[Colour; 1]>,
+    pub metals: Option<[Colour; 1]>,
+    pub finish: Option<[Colour; 1]>,
+    pub paint: Option<[Colour; 1]>,
+    pub shops: Option<[Colour; 1]>,
+    pub trees: Option<[Colour; 1]>,
+    pub lamps: Option<[Colour; 3]>,
+    pub trams: Option<[Colour; 3]>,
+    pub signals: Option<[Colour; 10]>,
+}
+impl Pipelines {
+    pub fn prepare(r: &Renderer) -> Result<Self> {
+        let d = &r.device;
+        let [world] = prepare(
+            d,
+            [r.source_scene
+                .as_ref()
+                .context("Source probe scene")?
+                .probe_world_recipe()],
+        )?;
+        Ok(Self {
+            world,
+            stone: r
+                .native_stone
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            display: r
+                .native_display
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            windows: r
+                .native_windows
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            masonry: r
+                .native_masonry
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            metals: r
+                .native_metals
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            finish: r
+                .native_finish
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            paint: r
+                .native_paint
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            shops: r
+                .native_shop_signs
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            trees: r
+                .standing_trees
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            lamps: r
+                .street_lamps
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            trams: r
+                .tram_service
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+            signals: r
+                .signal_heads
+                .as_ref()
+                .map(|p| prepare(d, p.probe_recipes()))
+                .transpose()?,
+        })
+    }
+    pub fn check(&self, r: &Renderer) -> Result<()> {
+        ensure!(
+            r.source_scene
+                .as_ref()
+                .is_some_and(|p| p.probe_world_recipe().same_raw(&self.world.source)),
+            "Source probe world colour owner changed"
+        );
+        check(
+            &self.stone,
+            r.native_stone.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.display,
+            r.native_display.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.windows,
+            r.native_windows.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.masonry,
+            r.native_masonry.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.metals,
+            r.native_metals.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.finish,
+            r.native_finish.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.paint,
+            r.native_paint.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.shops,
+            r.native_shop_signs.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.trees,
+            r.standing_trees.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.lamps,
+            r.street_lamps.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.trams,
+            r.tram_service.as_ref().map(|p| p.probe_recipes()),
+        )?;
+        check(
+            &self.signals,
+            r.signal_heads.as_ref().map(|p| p.probe_recipes()),
+        )
+    }
+    pub fn visit_keys_mut(&mut self, visit: &mut dyn FnMut(&mut wgpu::RenderPipeline)) {
+        visit(&mut self.world.source);
+        fn rows<const N: usize>(
+            a: &mut Option<[Colour; N]>,
+            v: &mut dyn FnMut(&mut wgpu::RenderPipeline),
+        ) {
+            if let Some(a) = a {
+                for p in a {
+                    v(&mut p.source);
+                }
+            }
+        }
+        rows(&mut self.stone, visit);
+        rows(&mut self.display, visit);
+        rows(&mut self.windows, visit);
+        rows(&mut self.masonry, visit);
+        rows(&mut self.metals, visit);
+        rows(&mut self.finish, visit);
+        rows(&mut self.paint, visit);
+        rows(&mut self.shops, visit);
+        rows(&mut self.trees, visit);
+        rows(&mut self.lamps, visit);
+        rows(&mut self.trams, visit);
+        rows(&mut self.signals, visit);
+    }
+}

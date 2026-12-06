@@ -287,6 +287,7 @@ impl Renderer {
                 ),
             "AA depth/reflection owner replaced; current kept"
         );
+        if let Some(probe)=&self.car_probe{probe.check(self)?;ensure!(probe.queue_ready(self)?,"pending Source probe capture; AA current kept");}
         let Candidate {
             to,
             rows,
@@ -296,6 +297,7 @@ impl Renderer {
             target,
             ..
         } = candidate;
+        if let Some(probe)=&mut self.car_probe{probe.pipelines.visit_keys_mut(&mut |key|{if let Some(row)=rows.iter().find(|r|r.old==*key){*key=row.new.clone();}});}
         self.visit_mut(&mut |p| {
             if p.is_world() && !p.is_depth_reader() {
                 let row = rows
