@@ -58,6 +58,12 @@ impl State {
         &self.inputs
     }
     pub(super) const fn ground(&self)->sop_world::ground_quality::Controls{self.ground}
+    /// A canonical preset may also differ from the genuine one-pass2/8 source.
+    /// Preserve Custom's explicit descriptor, including its stored default2/8.
+    fn stored_ground_target(&self,choice:sop_app::persistence::graphics::Choice)->Option<sop_world::ground_quality::Spacing>{
+        let spacing=self.ground.spacing();
+        (choice==sop_app::persistence::graphics::Choice::Custom||spacing!=sop_world::ground_quality::Spacing::default()).then_some(spacing)
+    }
     pub(super) fn filtering(&self)->sop_render::texture_filtering::Filtering{sop_render::texture_filtering::Filtering::from_source(self.inputs.aniso).expect("accepted finite Source filtering")}
     pub(super) fn shadows(&self) -> sop_render::shadow_quality::Quality {
         shadow_request(self.inputs)
@@ -339,11 +345,11 @@ impl App {
         let receipt=if let Some(change)=pending.roof{self.audio_preferences.set_roof(change)}else{self.audio_preferences.set_ground_fine(pending.fine)};
         self.settings_receipt=Some(receipt);self.graphics_settings.read_inputs(Ok(pending.inputs));self.graphics_settings.accepted();
     }
-    /// New actual Source scene/stream owners recover the saved Custom ground
-    /// through the same candidate lane, rather than relabelling legacy pages.
+    /// New actual Source scene/stream owners restore the cached canonical or
+    /// Custom ground through the same candidate lane, never relabel old pages.
     pub(super) fn sync_stored_ground_spacing(&mut self){
         if self.graphics_settings.pending_ground.is_some()||self.graphics_settings.input_error.is_some(){return;}
-        let target=(self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Custom).then_some(self.graphics_settings.ground.spacing());
+        let target=self.graphics_settings.stored_ground_target(self.audio_preferences.graphics().choice);
         if let Some(stream)=&mut self.streaming {stream.sync_roof_clutter(self.graphics_settings.inputs.clutter);if let Err(error)=stream.sync_ground_spacing(target){self.graphics_settings.refuse(Row::GroundFine,&error);}}
     }
     fn look_consumers_ready(&self)->bool{
@@ -606,7 +612,7 @@ impl App {
             },
             "source_inputs": s.inputs,
             "source_input_error": s.input_error,
-            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"roof_detail":s.inputs.roofs,"roof_clutter":s.inputs.clutter,"roof_quality_ready":self.roof_edit_available(),"canopy":s.inputs.canopy,"canopy_ready":self.canopy_edit_available(),"light_fx_ready":self.light_fx_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":self.look_edit_available(),"global_look_consumers_ready":self.look_consumers_ready(),"car_shade":self.car_shade_status()},
+            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"roof_detail":s.inputs.roofs,"roof_clutter":s.inputs.clutter,"roof_quality_ready":self.roof_edit_available(),"canopy":s.inputs.canopy,"canopy_ready":self.canopy_edit_available(),"light_fx_ready":self.light_fx_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_restore_target":s.stored_ground_target(prefs.choice),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":self.look_edit_available(),"global_look_consumers_ready":self.look_consumers_ready(),"car_shade":self.car_shade_status()},
             "car_probe":{"requested":s.inputs.probe,"content_ready":self.car_probe_content_ready(),"edit_pending":self.probe_request.pending(),"coverage":self.streaming.as_ref().map(|s|s.probe_interest_status(self.scene_epoch)),"live_ready":self.car_probe_edit_available(),"gpu":self.gpu.as_ref().map(|g|g.renderer.car_probe_status()),"browser_supported":false},
             "people_shadows":{"requested_simple":s.inputs.people_simple,"ready":self.people_shadows_edit_available(),"street_forces_full":true,"gpu_allowance_bytes":sop_render::simple_people::SHADOW_GPU_ALLOWANCE_BYTES},
             "shadow_request":s.shadows(),
@@ -631,5 +637,44 @@ impl App {
             "refusals": s.refusals,
             "last_error": s.last_error,
         })
+    }
+}
+
+#[cfg(test)]
+mod ground_target_tests {
+    use super::*;
+    use sop_app::persistence::graphics::{Choice,Tier};
+    use sop_world::ground_quality::Spacing;
+    #[test]
+    fn cached_tier_ground_uses_real_default_or_explicit_low_spacing() {
+        let mut state=State::default();
+        for (tier,choice) in [(Tier::Lowest,Choice::Lowest),(Tier::Low,Choice::Low),(Tier::Medium,Choice::Medium),(Tier::High,Choice::High),(Tier::Ultra,Choice::Ultra)] {
+            let inputs=tier.settings();
+            state.read_inputs(Ok(inputs));
+            assert!(state.input_error.is_none());
+            let explicit=if inputs.ground_fine==2.&&inputs.ground_flat==8.{None}else{Some(Spacing{fine:inputs.ground_fine,flat:inputs.ground_flat})};
+            assert_eq!(state.stored_ground_target(choice),explicit);
+            assert_eq!(state.stored_ground_target(Choice::Custom),Some(state.ground.spacing()),"Custom keeps its existing explicit default too");
+            assert_eq!(*state.inputs(),inputs,"target selection never edits the other cached consumers");
+            // Same saved request after scene/device recreation; no state or clock
+            // is minted by deriving the immutable per-epoch target again.
+            let mut restored=State::default();restored.read_inputs(Ok(inputs));
+            assert_eq!(restored.stored_ground_target(choice),explicit);
+        }
+        state.read_inputs(Ok(AUTO_TIER.settings()));
+        assert_eq!(state.stored_ground_target(Choice::Auto),None);
+        let mut custom=AUTO_TIER.settings();custom.ground_fine=1.;state.read_inputs(Ok(custom));
+        assert_eq!(state.stored_ground_target(Choice::Custom),Some(Spacing{fine:1.,flat:8.}));
+    }
+    #[test]
+    fn invalid_ground_request_keeps_previous_cached_target_and_refusal() {
+        let mut state=State::default();state.read_inputs(Ok(Tier::Low.settings()));
+        let accepted=*state.inputs();let target=state.stored_ground_target(Choice::Low);
+        let mut bad=accepted;bad.ground_fine=f64::NAN;state.read_inputs(Ok(bad));
+        assert!(state.input_error.is_some(),"existing sync guard holds an invalid request");
+        assert_eq!(*state.inputs(),accepted);assert_eq!(state.stored_ground_target(Choice::Low),target);
+        state.read_inputs(Ok(accepted));assert!(state.input_error.is_none());
+        assert_eq!(state.stored_ground_target(Choice::Low),Some(Spacing{fine:4.,flat:8.}));
+        assert_eq!(state.stored_ground_target(Choice::Custom),Some(Spacing{fine:4.,flat:8.}));
     }
 }

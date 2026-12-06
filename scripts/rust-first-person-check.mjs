@@ -603,6 +603,7 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
 function retainedGraphics(s,r,profile) {
   for(const k of GRAPHICS_KEYS)assert.equal(readSettings(profile,k),r[k],`${k} changed during save/load`);
   const g=s.settings.graphics;
+  groundSpacingRestoreTarget(s);
   assert.equal(g.stored.choice,r.graphics??'auto','stored graphics choice not reloaded');
   assert.equal(g.stored.reflections,r.reflections??'lights','stored reflections not reloaded');
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
@@ -623,6 +624,23 @@ function retainedGraphics(s,r,profile) {
   }
 }
 
+// Inspect the actual cached request and the same Source-epoch restore target.
+// This neither edits a preference nor treats an unaccepted page as ready.
+export function groundSpacingRestoreTarget(s) {
+  const g=s.settings?.graphics,c=g?.material_controls;
+  assert(g&&c,'actual Native ground controls unavailable');
+  if(g.source_input_error!==null)return null; // previous accepted input remains held
+  const spacing={fine:c.ground_fine,flat:c.ground_flat};
+  assert.deepEqual(spacing,{fine:g.source_inputs.ground_fine,flat:g.source_inputs.ground_flat},'ground restore bypassed cached Effective');
+  const expected=g.stored.choice==='custom'||spacing.fine!==2||spacing.flat!==8?spacing:null;
+  assert.deepEqual(c.ground_restore_target,expected,'canonical tier/Custom ground restore target differs');
+  // A live default2/8 page can precede an unrelated UI edit making the stored
+  // choice Custom. Its explicit descriptor is restored on a new Source epoch;
+  // the existing one-pass default remains exactly the same spacing meanwhile.
+  if(c.ground_replacement&&!c.ground_edit_pending)assert.deepEqual(c.ground_replacement.target??{fine:2,flat:8},expected??{fine:2,flat:8},'actual Source-epoch ground target was not synchronized');
+  return expected;
+}
+
 // Optional checkpoint on the existing genuine Praha saved-Foot/TIN route.
 // Publication stays page-atomic. This observes the required current cohort;
 // it never calls a render/preference injection or changes support/clock.
@@ -635,6 +653,7 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
   s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
   const controls=()=>s.settings.graphics.material_controls;
   assert(controls().spacing_replacement_ready,'real ground replacement owner unavailable');
+  const initialRestoreTarget=groundSpacingRestoreTarget(s);
   const hasTin=controls().ground_replacement.pages.some(p=>p.required&&p.tin);
   assert.equal(hasTin,expectTin,expectTin?'actual required TIN source absent':'expected the genuine no-TIN lattice route');
   const start=controls().ground_fine,original=structuredClone(s.settings.graphics.source_inputs);
@@ -650,6 +669,7 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
         assert.equal(c.ground_replacement.target.fine,fine);assert.equal(c.ground_replacement.target.flat,8);
         assert(c.ground_replacement.pages.filter(p=>p.required).every(p=>p.target_ready&&p.current.fine===fine&&p.current.flat===8&&p.render_fine_m===(p.tin?fine:8)));
         for(const p of c.ground_replacement.pages.filter(p=>p.required&&physical.has(p.ticket.tile.join('_'))))assert.deepEqual(p.physical,physical.get(p.ticket.tile.join('_')),'render request changed physical recipe');
+        groundSpacingRestoreTarget(s);
         assert.equal(JSON.parse(custom()).ground,fine);
         const changed=structuredClone(s.settings.graphics.source_inputs);changed.tier=original.tier;changed.ground_fine=original.ground_fine;assert.deepEqual(changed,original,'ground chip changed another quality consumer');
         return;
@@ -685,7 +705,7 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
   for(const view of ['eye','third','overhead'])await shot('ground-spacing-'+changed+'-'+view,view);
   await ui.ready('settings',(_,s)=>s.settings.page==='Materials');await chooseFine(start);
   await shot('ground-spacing-restored-eye','eye');
-  const receipt={fine:start,checked_fine:changed,source_chip_order:[4,2,1],flat:8,tin:hasTin,lattice_fine:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
+  const receipt={fine:start,checked_fine:changed,initial_restore_target:initialRestoreTarget,source_chip_order:[4,2,1],flat:8,tin:hasTin,lattice_fine:8,required_pages:controls().ground_replacement.pages.filter(p=>p.required),same_physical_recipe:true,page_atomic:true,global_atomic:false,whole_presets_qualified:false};
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return receipt;
 }
