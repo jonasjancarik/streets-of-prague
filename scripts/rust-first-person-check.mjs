@@ -797,3 +797,38 @@ export async function checkLightFx({call,shot,profile}) {
  return {counts,same_authority:true,paused_recovery:true,source_lights:start,
   glint_positive:counts.some(c=>c.glints>0),audio:'Source has no LightFx audio',whole_quality_qualified:false};
 }
+
+// Same saved-Foot Settings route and published pointer rectangles. The new
+// render choice does not inject a camera, Source preference or gameplay state.
+export async function checkStreetDistance({call,shot,profile}) {
+ const sleep=ms=>new Promise(r=>setTimeout(r,ms)),ui=pointer(call),chips=[250,300,400,500,700,1000];
+ let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+ const held=freeze(s),epoch=s.physics.epoch,original=structuredClone(s.settings.graphics.source_inputs);
+ const start=original.view;assert(chips.includes(start));
+ const status=()=>s.settings.graphics.street_distance,custom=()=>readSettings(profile,'graphicsCustom');
+ await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();
+ s=await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
+ assert(s.settings.graphics.view.street_distance_ready&&s.settings.graphics.view.street_distance!==null,'real Source street camera unavailable');
+ const checked=[];
+ async function settled(distance){const until=Date.now()+90000;for(;;){s=await call({op:'status'});assert.deepEqual(freeze(s),held,'distance changed paused body or Source clock');assert.equal(s.physics.epoch,epoch);assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error??'real complete view refusal');const v=status();
+  if(!v.pending&&v.ready&&v.draw_ready){assert(v.renderer_pages[1]>=v.stream.declared_cone&&v.renderer_pages[1]<=v.renderer_pages[0],'actual uploaded/render-eligible page cohort');assert.equal(v.accepted,distance);assert.equal(v.stream.current.distance,distance);assert(v.stream.declared_cone>0&&v.stream.declared_cone<=v.stream.owner_slots);assert.equal(v.stream.error,null);assert.equal(s.shared_lighting.atmosphere.eye_reach,distance);assert.equal(s.settings.graphics.source_inputs.view,distance);assert.equal(JSON.parse(custom()).view,distance);const changed=structuredClone(s.settings.graphics.source_inputs);changed.tier=original.tier;changed.view=original.view;assert.deepEqual(changed,original,'view chip changed unrelated quality consumers');checked.push({distance,cone:v.stream.declared_cone,circle:v.stream.declared_circle,lazy_deferred:v.stream.optional_intents_deferred});return;}
+  assert(Date.now()<until,'complete same-camera Source cone did not become ready');await sleep(30);
+ }}
+ // Cover all genuine six choices using the existing Enter cycle in Source order.
+ for(let n=0;n<6;n++){const next=chips[(chips.indexOf(status().accepted)+1)%chips.length],before=custom();await ui.item('settings',5);s=await call({op:'status'});if(status().pending)assert.equal(custom(),before,'distance saved before cone upload acknowledgement');await settled(next);}
+ assert.equal(status().accepted,start);const chosen=start===1000?700:1000;
+ for(let n=0;status().accepted!==chosen;n++){assert(n<6);const next=chips[(chips.indexOf(status().accepted)+1)%6];await ui.item('settings',5);await settled(next);}
+ // Reuse the same paused recovery, with the accepted preference and CPU owners.
+ const generation=s.graphics.generation;await call({op:'gpu_destroy'});const until=Date.now()+90000;
+ for(;;){s=await call({op:'status'});if(s.graphics.ready&&s.graphics.generation>generation&&status().ready&&s.ground_ready&&s.physics.ready)break;assert(Date.now()<until,'accepted street distance recovery');await sleep(30);}
+ await settled(chosen);
+ for(const view of ['eye','third','overhead'])await shot('street-distance-'+chosen+'-'+view,view);
+ // Pictures finish overhead; return through the ordinary view control before
+ // requesting another street cone, rather than treating an empty view as ready.
+ await call({op:'view',view:'eye'});s=await call({op:'status'});
+ await ui.ready('settings',(_,s)=>s.settings.page==='Materials');
+ for(let n=0;status().accepted!==start;n++){assert(n<6);const next=chips[(chips.indexOf(status().accepted)+1)%6];await ui.item('settings',5);await settled(next);}
+ await shot('street-distance-restored-eye','eye');
+ await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+ return {start,checked,selected:chosen,source_chip_order:chips,full_cone_required:true,off_cone_lazy_adaptation:true,physical_recipe_unchanged:true,global_atomic:false,whole_presets_qualified:false};
+}

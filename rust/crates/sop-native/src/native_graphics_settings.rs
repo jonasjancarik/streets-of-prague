@@ -553,7 +553,7 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some()||self.view_distance.pending(),
-            street_distance:self.street_distance_available().then(||sop_app::persistence::graphics::view_distance_chip(self.graphics_settings.inputs.view)).flatten(),
+            street_distance:sop_app::persistence::graphics::view_distance_chip(self.graphics_settings.inputs.view),street_distance_ready:self.street_distance_available(),
             textures_requested_half:prefs.texture_choice(),textures_active_half:Some(self.image_quality.half()),
             probe:prefs.effective().ok().map(|e|e.probe),
             people_simple:prefs.effective().ok().map(|e|e.people_simple),

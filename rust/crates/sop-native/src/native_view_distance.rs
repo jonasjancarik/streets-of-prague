@@ -19,7 +19,7 @@ pub(crate) struct State {
 pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>()
     + 2 * std::mem::size_of::<Option<StreetView>>()
     + std::mem::size_of::<Option<Request>>()
-    + 2 * std::mem::size_of::<Option<u8>>();
+    + 2 * (std::mem::size_of::<Option<u8>>() + std::mem::size_of::<bool>());
 impl State {
     pub(crate) fn pending(&self) -> bool {
         self.request.is_some()
@@ -157,7 +157,9 @@ impl App {
                 .streaming
                 .as_ref()
                 .context("same Source view stream missing")?;
-            if let Some(error) = stream.view_distance_failure() {
+            if let Some(error) = stream
+                .view_distance_failure(&self.gpu.as_ref().context("view GPU not ready")?.renderer)
+            {
                 anyhow::bail!("{error}");
             }
             if stream.view_distance.candidate != Some(expected) {
@@ -185,6 +187,7 @@ impl App {
     pub(super) fn street_distance_status(&self) -> serde_json::Value {
         serde_json::json!({"accepted":self.graphics_settings.inputs().view,"requested":self.view_distance.request.map(|r|r.inputs.view),"pending":self.view_distance.pending(),"epoch":self.scene_epoch,
             "ready":self.streaming.as_ref().zip(self.gpu.as_ref()).is_some_and(|(s,g)|s.view_distance_ready(&g.renderer).unwrap_or(false)),
-            "stream":self.streaming.as_ref().map(|s|s.view_distance_status()),"browser_supported":false,"whole_presets_ready":false})
+            "draw_ready":self.streaming.as_ref().zip(self.gpu.as_ref()).is_some_and(|(s,g)|s.view_distance_draw_ready(&g.renderer).unwrap_or(false)),"renderer_pages":self.gpu.as_ref().map(|g|g.renderer.source_view_page_counts()),
+            "complete_required_packet_gpu_bytes":self.streaming.as_ref().zip(self.gpu.as_ref()).and_then(|(s,g)|s.view_distance_quote(&g.renderer)),"page_gpu_available":self.streaming.as_ref().map(|s|s.cache.gpu_limit()),"page_gpu_capacity":self.streaming.as_ref().map(|s|s.cache.gpu_capacity()),"stream":self.streaming.as_ref().map(|s|s.view_distance_status()),"browser_supported":false,"whole_presets_ready":false})
     }
 }

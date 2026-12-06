@@ -97,8 +97,8 @@ impl Page {
         Ok(())
     }
 }
-/// Exact inline Native Source membership flag for all49 possible page owners.
-pub const SOURCE_VIEW_PAGE_CPU_BYTES:usize=49*std::mem::size_of::<usize>();
+/// Field plus worst-case Page alignment for all49 possible retained owners.
+pub const SOURCE_VIEW_PAGE_CPU_BYTES:usize=49*(std::mem::size_of::<Option<bool>>()+std::mem::align_of::<Page>()-1);
 impl Renderer {
     /// SAME page owners remain installed. World/source/support readiness is never
     /// changed by this camera-only draw policy, including all secondary consumers.
@@ -327,6 +327,9 @@ impl Renderer {
         Ok(())
     }
     /// Exact current published geometry receipt; CPU-only support is not drawn.
+    /// Actual camera-selected visibility, separate from uploaded page readiness.
+    pub fn source_view_page_drawn(&self,ticket:Ticket)->bool{self.pages.get(&ticket).is_some_and(Page::renderable)}
+    pub fn source_view_page_counts(&self)->[usize;2]{[self.pages.values().filter(|p|p.ready).count(),self.pages.values().filter(|p|p.renderable()).count()]}
     pub fn source_tile_drawn(&self,ticket:Ticket)->bool{self.pages.get(&ticket).is_some_and(|p|p.ready)}
     pub fn commit_tile(&mut self, ticket: Ticket) {
         if let Some(page) = self.pages.get_mut(&ticket) {

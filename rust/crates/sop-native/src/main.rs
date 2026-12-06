@@ -6300,6 +6300,8 @@ impl App {
         self.refresh_streaks();
         self.refresh_car_environment();
         self.refresh_street_vegetation()?;
+        let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view)?;
+        if let Some(gpu)=&mut self.gpu{gpu.renderer.source_page_view(page_view);}
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");

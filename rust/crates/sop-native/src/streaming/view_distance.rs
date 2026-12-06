@@ -13,7 +13,7 @@ pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>()
     + 2 * std::mem::size_of::<ViewTiles>()
     + 49 * std::mem::size_of::<Option<TileId>>();
 impl State {
-    fn add(
+    pub(super) fn add(
         coverage: &Coverage,
         view: StreetView,
         out: &mut ViewTiles,
@@ -138,41 +138,48 @@ impl Streaming {
                 self.view_distance.error = Some("same_cache_view_demand_cpu_credit");
                 return Ok(None);
             };
-            demand.try_reserve_exact(needed - demand.len())?;
-            anyhow::ensure!(
-                demand.capacity() <= needed,
-                "Source view exact grown row capacity"
-            );
+            let mut grown = Vec::new();
+            if grown.try_reserve_exact(needed).is_err() {
+                drop(grown);
+                self.view_distance.error = Some("Source view row allocation refused");
+                return Ok(None);
+            }
+            if grown.capacity() > needed {
+                drop(grown);
+                self.view_distance.error =
+                    Some("Source view grown row allocation exceeds paid quote");
+                return Ok(None);
+            }
+            grown.append(demand);
+            *demand = grown;
             Some(credit)
         } else {
             None
         };
-        if let Some(view) = self.view_distance.current {
-            if State::add(
+        if let Some(view) = self.view_distance.current
+            && State::add(
                 &self.coverage,
                 view,
                 &mut self.view_distance.scratch,
                 demand,
             )
             .is_err()
-            {
-                self.view_distance.error =
-                    Some("complete current view/actor union exceeds existing Cache admission");
-                return Ok(memory);
-            }
+        {
+            self.view_distance.error =
+                Some("complete current view/actor union exceeds existing Cache admission");
+            return Ok(memory);
         }
-        if let Some(view) = self.view_distance.candidate {
-            if State::add(
+        if let Some(view) = self.view_distance.candidate
+            && State::add(
                 &self.coverage,
                 view,
                 &mut self.view_distance.scratch,
                 demand,
             )
             .is_err()
-            {
-                self.view_distance.error =
-                    Some("complete candidate view/actor union exceeds existing Cache admission");
-            }
+        {
+            self.view_distance.error =
+                Some("complete candidate view/actor union exceeds existing Cache admission");
         }
         // Exactly Cache::reconcile's duplicate merge and ranking, in the paid
         // Vec before its BTreeMap allocation. Complete mandatory/cone demand
@@ -218,6 +225,22 @@ impl Streaming {
                 })
             }))
     }
+    pub(crate) fn view_distance_draw_ready(&self, renderer: &Renderer) -> Result<bool> {
+        let Some(view) = self.view_distance.current else {
+            return Ok(true);
+        };
+        let mut tiles = ViewTiles::default();
+        self.coverage.street_view_tiles(view, &mut tiles)?;
+        Ok(tiles.iter().any(|(_, id)| view.in_cone(id))
+            && tiles
+                .iter()
+                .filter(|(_, id)| view.in_cone(*id))
+                .all(|(_, id)| {
+                    self.cache
+                        .resident(id)
+                        .is_some_and(|r| renderer.source_view_page_drawn(r.ticket))
+                }))
+    }
     pub(crate) fn current_view_ready(&self) -> bool {
         let Some(view) = self.view_distance.current else {
             return true;
@@ -247,9 +270,30 @@ impl Streaming {
         } else {
             0
         };
-        serde_json::json!({"current":self.view_distance.current,"candidate":self.view_distance.candidate,"declared_circle":tiles.len(),"declared_cone":required,"optional_intents_deferred":self.view_distance.deferred,"error":self.view_distance.error,"owner_slots":49,"camera_primary_adaptation":true,"worker_budget_unchanged":true,"gpu_delta":0,"metadata_bytes":CPU_BYTES})
+        serde_json::json!({"current":self.view_distance.current,"candidate":self.view_distance.candidate,"declared_circle":tiles.len(),"declared_cone":required,"optional_intents_deferred":self.view_distance.deferred,"error":self.view_distance.error,"owner_slots":49,"camera_primary_adaptation":true,"worker_budget_unchanged":true,"policy_gpu_delta":0,"metadata_bytes":CPU_BYTES})
     }
-    pub(crate) fn view_distance_failure(&self) -> Option<&str> {
+    pub(crate) fn view_distance_quote(&self, renderer: &Renderer) -> Option<usize> {
+        self.cache
+            .residents()
+            .filter(|r| r.required() && r.gpu_requested())
+            .try_fold(0usize, |sum, r| {
+                let tile = r.payload.as_ref()?;
+                sum.checked_add(r.gpu_bytes.max(page_gpu_bytes(tile, renderer)))
+            })
+    }
+    pub(crate) fn view_distance_failure(&self, renderer: &Renderer) -> Option<&str> {
+        // Capacity excludes static carves but includes all current/pending loans.
+        // Only this absolute lower-bound impossibility refuses here; transient
+        // external/Queue pressure remains explicitly pending, with actual quotes.
+        if self
+            .view_distance_quote(renderer)
+            .is_some_and(|bytes| bytes > self.cache.gpu_capacity())
+        {
+            return Some(
+                "complete required view/current packet cohort exceeds existing GPU capacity",
+            );
+        }
+
         self.view_distance.error.or_else(|| {
             let view = self
                 .view_distance
@@ -261,4 +305,39 @@ impl Streaming {
                 .map(|_| "actual required view page failed")
         })
     }
+}
+
+// The SAME complete packet byte quote used immediately before reserve_upload.
+pub(super) fn page_gpu_bytes(
+    tile: &sop_world::tile_job::PreparedTile,
+    renderer: &Renderer,
+) -> usize {
+    tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
+        + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()
+        + tile
+            .land_use
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map_or(0, |p| p.gpu_bytes())
+        + tile
+            .mapped_fences
+            .as_ref()
+            .ok()
+            .and_then(|p| p.as_deref())
+            .filter(|_| renderer.mapped_fences_ready())
+            .map_or(0, |p| p.gpu_bytes())
+        + tile
+            .static_tram
+            .as_ref()
+            .ok()
+            .and_then(|p| p.as_deref())
+            .filter(|_| renderer.static_tram_ready())
+            .map_or(0, |p| p.gpu_bytes())
+        + tile.world.landmarks.gpu_bytes()
+        + tile
+            .chimney_smoke
+            .as_ref()
+            .filter(|_| renderer.chimney_smoke_ready())
+            .map_or(0, |p| p.gpu_bytes())
 }
