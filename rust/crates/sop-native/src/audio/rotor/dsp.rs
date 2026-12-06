@@ -75,6 +75,8 @@ impl Prepared {
             alphas: [0.15, 0.3, 0.5].map(|t| 1. - (-1. / (RATE * t)).exp()),
         }
     }
+    #[allow(dead_code,reason="Shared browser preallocation includes the same retained Source tables, excluding already-paid shared noise")]
+    pub fn table_bytes_bound()->usize{2*TABLE*4+2201*std::mem::size_of::<Coeff>()+1025*8}
     pub fn pcm_bytes(&self) -> usize {
         self.noise.len() * 4
     }

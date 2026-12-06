@@ -58,6 +58,8 @@ pub(crate) mod horns;
 /// The player's horn input adapter (Source `honk(on)`, native Events::horn).
 #[path = "foreground_audio/player_horn.rs"]
 pub(crate) mod player_horn;
+#[path="foreground_audio/police.rs"]
+pub(crate) mod police;
 /// weather.rs's context rate (native `audio::CONTEXT_SAMPLE_RATE`).
 const CONTEXT_SAMPLE_RATE: u32 = 44_100;
 pub use weather::{Frame as WeatherFrame, Submit as WeatherSubmit};
@@ -182,6 +184,7 @@ pub struct Synth {
     horns: horns::Voices,
     /// The player's own Source Horn and DSP (native horn.rs).
     player_horn: horns::Player,
+    police:police::Voices,
 }
 impl Synth {
     /// Everything a Synth retains, from the actual included types (no
@@ -198,14 +201,15 @@ impl Synth {
             .and_then(|n| n.checked_add(crate::traffic_audio::Voices::retained_bytes_bound()))
             .and_then(|n| n.checked_add(horns::Voices::retained_bytes_bound()))
             .and_then(|n| n.checked_add(horns::Player::retained_bytes_bound()))
+            .and_then(|n| n.checked_add(police::Voices::retained_bytes_bound()))
             .context("browser foreground synth invoice overflow")
     }
     /// Builds the shared Source tables once: the engine graph from an
     /// independent audio seed, then (Source Sound.start order: noise, then
     /// WeatherSound) the weather patter loop from the audio random stream.
-    pub fn new(seed: u64, random: impl FnMut() -> f64) -> Result<Self> {
+    pub fn new(seed: u64, mut random: impl FnMut() -> f64) -> Result<Self> {
         let (control, mixer) = engine::Foreground::new(seed);
-        let (weather, weather_dsp) = weather::Control::new(control.noise(), random)
+        let (weather, weather_dsp) = weather::Control::new(control.noise(), &mut random)
             .map_err(|e| anyhow::anyhow!("Source weather preparation: {e:?}"))?;
         let crashes = crash::Browser::new(control.noise())
             .map_err(|e| anyhow::anyhow!("Source crash DSP preparation: {e:?}"))?;
@@ -215,6 +219,7 @@ impl Synth {
         let horns = horns::Voices::new();
         // Source Horn: its own tables, no noise and no random draw.
         let player_horn = horns::Player::new();
+        let police=police::Voices::new(control.noise(),&mut random)?;
         let mut out = Vec::new();
         out.try_reserve_exact(CHANNELS * BLOCK)?;
         out.resize(CHANNELS * BLOCK, 0.0);
@@ -241,7 +246,7 @@ impl Synth {
             weather_unrendered: 0,
             traffic,
             horns,
-            player_horn,
+            player_horn,police,
         };
         synth.set_state(synth.gate, true);
         Ok(synth)
@@ -258,7 +263,7 @@ impl Synth {
         self.weather.set_state(gate);
         self.traffic.set_state(gate);
         self.horns.set_state(gate);
-        self.player_horn.set_state(gate);
+        self.player_horn.set_state(gate);self.police.set_state(gate);
     }
     /// A Source save load or new scene: forget the old car and its graph.
     /// Crash cooldown/voice state belongs to actual lifetimes (native).
@@ -272,10 +277,12 @@ impl Synth {
         // Source toot tails belong to the context: an admitted horn finishes.
         self.horns.begin_epoch(epoch);
         // The player's Horn is the scene's car: forget and retire (native).
-        self.player_horn.begin_epoch(epoch);
+        self.player_horn.begin_epoch(epoch);self.police.begin_epoch(epoch);
     }
     /// The Source passing traffic voices (`traffic_audio::State::update`
     /// submits through this, once per render frame).
+    pub fn police(&mut self,owner:&crate::native_police::State,game:&sop_core::play::Game,id:Option<sop_core::city_identity::CityActorId>,z:f64,right:Option<EarRight>,random:impl FnMut()->f64)->Result<()>{self.police.update(owner,game,id,z,right,self.frame,random)}
+    pub fn shot(&mut self,from:[f64;3],at:[f64;2],right:Option<EarRight>,random:&mut impl FnMut()->f64){self.police.shot(from,at,right,random);}
     pub fn traffic(&mut self) -> &mut crate::traffic_audio::Voices {
         &mut self.traffic
     }
@@ -363,23 +370,24 @@ impl Synth {
             let traffic = self.traffic.frame();
             let horns = self.horns.frame();
             let player = self.player_horn.sample();
+            let(sirens,[_,rotors],gun)=self.police.sample();
             self.out[i] = engine as f32;
             self.out[BLOCK + i] = tyres as f32;
-            self.out[2 * BLOCK + i] = crash[0];
-            self.out[3 * BLOCK + i] = crash[1];
+            self.out[2 * BLOCK + i] = crash[0]+gun[0];
+            self.out[3 * BLOCK + i] = crash[1]+gun[1];
             self.out[4 * BLOCK + i] = (duck - 1.0) as f32;
             self.out[5 * BLOCK + i] = weather;
-            self.out[6 * BLOCK + i] = traffic[0];
-            self.out[7 * BLOCK + i] = traffic[1];
+            self.out[6 * BLOCK + i] = traffic[0]+rotors[0];
+            self.out[7 * BLOCK + i] = traffic[1]+rotors[1];
             // Native Voice order on the one horns bus: the Horn, then toots.
-            self.out[8 * BLOCK + i] = player + horns[0];
-            self.out[9 * BLOCK + i] = player + horns[1];
+            self.out[8 * BLOCK + i] = player + horns[0]+sirens[0];
+            self.out[9 * BLOCK + i] = player + horns[1]+sirens[1];
             self.frame += 1;
         }
         self.blocks += 1;
         self.unrendered = 0;
         self.weather_unrendered = 0;
-        self.traffic.rendered();
+        self.traffic.rendered();self.police.rendered();
         Ok(&self.out)
     }
     pub fn retained_bytes(&self) -> usize {
@@ -392,7 +400,7 @@ impl Synth {
             + self.weather.retained_bytes()
             + self.traffic.retained_bytes()
             + self.horns.retained_bytes()
-            + self.player_horn.retained_bytes()
+            + self.player_horn.retained_bytes()+self.police.retained_bytes()
     }
     fn weather_status(&self) -> serde_json::Value {
         let w = self.weather.stats();
@@ -412,7 +420,7 @@ impl Synth {
             "weather":(self.weather_status()),
             "traffic":self.traffic.status(),
             "horns":self.horns.status(),
-            "player_horn":self.player_horn.status(),
+            "player_horn":self.player_horn.status(),"police":self.police.status(),
             "channels":CHANNELS,
             "retained_bytes":self.retained_bytes()})
     }

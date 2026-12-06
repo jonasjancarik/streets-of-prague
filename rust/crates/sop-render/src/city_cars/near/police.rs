@@ -4,6 +4,17 @@ use sop_core::police::BodyKey;
 use sop_world::models::police::PreparedPolice;
 /// SAME bounded City-car union, independent of global pedestrian namespace.
 pub const MAX_INSTANCES: usize = 1024;
+/// Same Source Police cabin/SELF fit used by both hosts, including the actual
+/// bounded dent displacement. No actor, model or pose history is constructed.
+pub fn player_seat(body:&sop_world::models::near_traffic::Body,seats:&sop_world::models::avatar::AvatarDriverSeats,matrix:glam::DMat4,dents:dents::Dents)->Result<sop_world::models::avatar::AvatarSeat>{
+    ensure!(body.class==sop_core::vehicle::FourWheelClass::Police,"actual Police cabin body");
+    dents.validate()?;
+    let l=&body.cabin_layout;
+    ensure!(l.len()>10,"actual Police cabin layout");
+    let (x,y,z,top)=(l[9]-0.14,l[3]+0.205,-l[10],l[5]);
+    let seat=seats.put_at([x,y,z,top],0,false,matrix,Some(dents.seat(x,y,z,top)?))?;
+    Ok(sop_world::models::avatar::AvatarSeat{seat,door:[0.;2],elapsed:0.,duration:0.62})
+}
 #[path="police_beacons.rs"]
 mod beacons;
 pub const MAX_GPU_BYTES: u64 = 16 * 1024 * 1024;

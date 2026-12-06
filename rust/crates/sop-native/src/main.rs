@@ -1635,11 +1635,10 @@ impl App {
         if self.game.driving&&self.player_vehicle.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car){
             let paint=self.player_vehicle.city_paint().context("actual Police paint")?;
             let key=sop_core::traffic::CityVehicle::police_body_key_for(&self.game.car,paint).context("actual Police body key")?;
-            let layout=&self.police.assets.as_ref().context("actual Police cabin bank")?.bodies.get(key).cabin_layout;
+            let police_body=self.police.assets.as_ref().context("actual Police cabin bank")?.bodies.get(key);
             let pose=sop_core::presentation::car_transform(&self.game.car,&self.game.car_support,ground).map_err(|e|anyhow::anyhow!("actual Police SELF pose: {e:?}"))?;
             let dent=sop_render::near_city_cars::dents::Dents::from_car(&self.game.car);
-            let fitted=self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).context("actual Police SELF donor bounds")?.put_at([layout[9]-0.14,layout[3]+0.205,-layout[10],layout[5]],0,false,pose.render_matrix_f64(),Some(dent.seat(layout[9]-0.14,layout[3]+0.205,-layout[10],layout[5])?))?;
-            body.bus_seat=Some(sop_world::models::avatar::AvatarSeat{seat:fitted,door:[0.;2],elapsed:0.,duration:0.62});
+            body.bus_seat=Some(sop_render::police_cars::player_seat(police_body,self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).context("actual Police SELF donor bounds")?,pose.render_matrix_f64(),dent)?);
         }
         if self.game.driving&&self.player_vehicle.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_heavy_road_body(&self.game.car){
             let class=self.game.car.four_wheel().unwrap().class;let seat=self.heavy_roads.source.as_ref().and_then(|s|s.body(class)).and_then(|b|b.pages[1].driver_seat).context("actual heavy Source driver seat")?;

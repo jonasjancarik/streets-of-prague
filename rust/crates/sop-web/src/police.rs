@@ -8,6 +8,7 @@ mod assets;
 mod environment;
 pub(crate) use environment::Environment;
 mod runtime;
+pub(crate) mod take;
 #[allow(dead_code,reason="The unchanged pure Native recovery adapter retains its Native foreground wrappers")]
 #[path="../../sop-native/src/recovery.rs"]
 mod recovery;
@@ -42,6 +43,10 @@ pub(crate) struct Police{
     pub shake:f64,
     assets:Arc<Assets>,
     scope:Option<crate::traffic::Scope>,
+    pub pending_take:Option<take::Pending>,
+    pub take_support:Option<[[f64;2];2]>,
+    pub fade:sop_app::police_presentation::Fade,
+    rows:[String;4],
     _wrappers:TemporaryCpu,
 }
 impl Police{
@@ -50,7 +55,7 @@ impl Police{
         ensure!(assets.owns(index),"Police assets same actual map");
         // State and View own their real Graph permits. These distinct wrapper
         // and arrest boxes remain paid by the same Cache while a City lives.
-        let bytes=size_of::<Self>()+size_of::<crate::native_police::arrest::Scene<crate::source::footfall::ArrivalDensity>>();
+        let bytes=size_of::<Self>()+size_of::<crate::native_police::arrest::Scene<crate::source::footfall::ArrivalDensity>>()+4*128;
         let wrappers=cache.reserve_temporary_cpu(bytes).context("Police actual city/arrest wrapper ownership")?;
         let view=crate::native_police_view::View::new_source(nav.drive.budget(),traffic.police_ids().capacity())?;
         let arrest=Box::new(crate::native_police::arrest::Scene::new(index.clone(),density.arrival(index,&nav.walk)?,nav)?);
@@ -59,6 +64,18 @@ impl Police{
         let ready=crate::native_police_view::SourceReady{renderer,view:&view,ids:traffic.police_ids(),bodies:0,scene:crate::native_police_view::SourceScene::Cold(scene),epoch,sequence:None,map:index};
         let owner=Box::new(crate::native_police::State::new_source(nav,traffic,motion,assets.models.clone(),wanted,air_seed,&ready)?);
         // No fallible work follows the successful linear Wanted transfer.
-        Ok(Box::new(Self{owner,arrest,view,signals,recovery:Default::default(),shake:0.,assets:assets.clone(),scope:None,_wrappers:wrappers}))
+        Ok(Box::new(Self{owner,arrest,view,signals,recovery:Default::default(),shake:0.,assets:assets.clone(),scope:None,pending_take:None,take_support:None,fade:Default::default(),rows:std::array::from_fn(|_|String::with_capacity(128)),_wrappers:wrappers}))
+    }
+}
+
+impl Police{
+    pub fn rows(&mut self,language:sop_app::persistence::preferences::Lang)->&[String]{
+        use std::fmt::Write;let cs=language==sop_app::persistence::preferences::Lang::Cs;
+        for row in &mut self.rows{row.clear();}
+        if self.recovery.state.wasted_t>0.{self.rows[0].push_str(if cs{"ZTRACEN"}else{"WASTED"});}
+        else if self.arrest.active(){self.rows[0].push_str(if cs{"DOPADEN"}else{"BUSTED"});self.rows[1].push_str(if cs{"Policie vas odvadi na stanici."}else{"The police are taking you to the station."});}
+        else if self.owner.wanted.stars()>0{let _=write!(self.rows[0],"{} {}",if cs{"HLEDAN"}else{"WANTED"},"*****".get(..usize::from(self.owner.wanted.stars())).expect("actual Source five stars"));self.rows[1].push_str(match(cs,self.owner.wanted.seen()){(true,true)=>"Policie vas vidi.",(true,false)=>"Policie vas hleda.",(false,true)=>"The police can see you.",(false,false)=>"The police are searching for you."});}
+        else{return &[];}
+        &self.rows
     }
 }

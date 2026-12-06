@@ -49,7 +49,7 @@ impl Police{
         self.owner.crime(kind,at,cop,&environment,traffic,motion,crowd,nav,coverage,scope.dim,&mut||random.draw())?;Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="One borrowed post-solve Source phase, genuine existing owners and synchronous effects")]
-    pub(crate) fn update(&mut self,scene:&mut sop_physics::Scene,owner:&mut crate::van::Owner,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&mut crate::native_crowd::NativeCrowd,contacts:&mut crate::native_person_contacts::NativePersonContacts,bridge:&crate::native_motion_bridge::NativeMotionBridge,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,renderer:&sop_render::Renderer,world:&impl Ground,scope:crate::traffic::Scope,road:sop_core::vehicle::RoadConditions,progress:&mut Progress,random:&mut SessionRandom)->Result<bool>{
+    pub(crate) fn update(&mut self,scene:&mut sop_physics::Scene,owner:&mut crate::van::Owner,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&mut crate::native_crowd::NativeCrowd,contacts:&mut crate::native_person_contacts::NativePersonContacts,bridge:&crate::native_motion_bridge::NativeMotionBridge,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,renderer:&sop_render::Renderer,world:&impl Ground,scope:crate::traffic::Scope,road:sop_core::vehicle::RoadConditions,progress:&mut Progress,random:&mut SessionRandom,audio:&mut crate::audio::Audio)->Result<bool>{
         use native_police::arrest::Transitions as _;
         let stamp=owner.motion.source_frame_stamp().context("same Police Source motion prefix")?;
         self.scope=Some(scope);
@@ -87,6 +87,7 @@ impl Police{
                         police.shot_readiness(Some(point));return Err(NetworkError::Invalid("police shot recovery source pending"));
                     }
                     let mut returned=if fatal{permit(motion,host.controlled_key())?}else{None};
+                    audio.police_shot(shot.from,host.game(),scope.camera);
                     police.tracers.fire(shot)?;crowd.police_shot(shot,random)?;crowd.fire_scare([shot.from[0],shot.from[1]],35.,random)?;
                     if shot.hit{
                         if host.game().driving{let key=host.controlled_key();host.car_mut(key).ok_or(NetworkError::Invalid("Police actual shot controlled body"))?.damage+=6.;}

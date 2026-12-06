@@ -110,6 +110,7 @@ impl City {
         aspect: f32,
         night: bool,
         time:f64,
+        visual_time:f64,sky:&sop_render::atmosphere::SourceSkyFrame,
         weather: sop_render::formed_sedan::Weather,
         r: &mut Renderer,
         umbrella:Option<crate::umbrellas::Input<'_>>,
@@ -206,7 +207,14 @@ impl City {
                 }
                 r.update_police_air_iter(&models.air,air.entries().iter().map(|entry|sop_render::police_air::Instance{key:(u64::from(entry.key.epoch)<<32)|u64::from(entry.key.serial),state:entry.aircraft.snapshot(),street:entry.detailed}))?;
             }else{r.clear_police_air();}
-            r.update_police_effects(&models.air,&police.owner.tracers,None)?;
+            let mut spot=None;
+            if let Some(air)=police.owner.air()&&let Some(target)=air.target(){for entry in air.entries(){if let Some(point)=entry.aircraft.searchlight(target,visual_time)?{
+                ensure!(spot.is_none(),"actual Source single watching helicopter");
+                let height=if self.coverage.at(point).is_none(){0.}else if world.ready(point[0],point[1]){sop_core::support::guess(world,point[0],point[1]).1}else{continue;};
+                ensure!(height.is_finite(),"actual Police searchlight ground");let state=entry.aircraft.snapshot();
+                spot=Some(sop_render::police_air::Spot{origin:[state.point[0],state.point[1],state.z+0.75],target:[point[0],point[1],height],night:sky.lighting.dark,murk:sky.atmosphere.murk});
+            }}}
+            r.update_police_effects(&models.air,&police.owner.tracers,spot)?;
         }
         // The existing driver preparation borrows current authentic Police
         // cabin poses itself. It must follow that exact picture publication.

@@ -63,7 +63,7 @@ impl City {
         if !people::construct(&mut self.arrival,&mut self.crowd,&self.roads,&self.coverage,self.at,world,wardrobe,&mut|p|assets.person(mvp,p))?{
             self.wait=Some("actual_source_people_constructors");return Ok(false);
         }
-        if !self.stock.prepare(&mut self.roads,&self.coverage,game,owner,world,&self.ids,self.arrival.random(),scene)?{self.wait=Some("actual_source_startup_stock_support");return Ok(false);}
+        if !self.stock.prepare(&mut self.roads,&self.coverage,game,owner,world,&self.ids,self.arrival.random(),scene,roads,mvp)?{self.wait=Some("actual_source_startup_stock_support");return Ok(false);}
         self.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
         let camera=if self.stock.has_new_picture(){game.camera(world,0.)}else{camera};
         let edges = self.roads.candidates(&self.coverage, self.at)?;
@@ -138,6 +138,7 @@ impl City {
             .chain(self.contacts.support_region().map(Ok))
             .chain(self.take.support_region().map(Ok))
             .chain(self.cycle_take.support_region().map(Ok))
+            .chain(self.wanted.police().and_then(|p|p.take_support).map(Ok))
             .chain(self.witness_support.map(Ok))
             .chain(self.player_exit_support.map(Ok))
             .chain(self.wanted.police().into_iter().flat_map(|p|p.owner.support_regions()).map(|r|r.map_err(Into::into)))

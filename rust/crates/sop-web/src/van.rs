@@ -51,7 +51,7 @@ impl Request {
         match self {
             Self::None=>false,
             Self::Van=>p.class==FourWheelClass::Van&&p.variant.is_none(),
-            Self::Traffic=>p.class.ordinary(),
+            Self::Traffic=>p.class.ordinary()||p.class==FourWheelClass::Police,
             Self::Ordinary=>matches!(p.class,FourWheelClass::Hatch|FourWheelClass::Van|FourWheelClass::Suv|FourWheelClass::Estate|FourWheelClass::Pickup|FourWheelClass::Taxi),
             Self::Sedan=>p.class==FourWheelClass::Sedan&&p.variant.is_some(),
             Self::Coupe=>p.class==FourWheelClass::Coupe&&p.variant.is_some(),
@@ -67,6 +67,7 @@ pub struct Assets {
     request:Request,
     formed:[Option<Box<formed::Family>>;2],
     bus:Option<Box<bus::Family>>,
+    police:Option<Arc<crate::police::Assets>>,
     _retained: TemporaryCpu,
 }
 impl Assets {
@@ -123,11 +124,12 @@ impl Assets {
         Ok(Self {
             near,
             far,
-            gpu,request,formed,bus,
+            gpu,request,formed,bus,police:None,
             _retained: retained,
         })
     }
     pub fn request(&self)->Request{self.request}
+    pub fn bind_police(&mut self,police:&Arc<crate::police::Assets>,map:&Arc<sop_world::MapIndex>)->Result<()>{ensure!(self.request==Request::Traffic&&police.owns(map),"same actual Police road/model map");self.police=Some(police.clone());Ok(())}
     pub fn gpu_bytes(&self) -> usize {
         self.gpu
     }
@@ -194,6 +196,7 @@ pub struct Owner {
     graph: GraphBudget,
     picture: Option<ControlledMotion>,
     bus_draw:Option<bus::Picture>,
+    police_pose:Option<(sop_core::police::BodyKey,glam::DMat4,Dents)>,
     pub draw: Option<DrivenInstance>,
     pub outcome: Option<sop_app::road_player::PlayerOutcome>,
     carrier: Option<people::Carrier>,
@@ -212,9 +215,24 @@ impl Owner {
         let limits=motion::Limits::default();
         let credit=Arc::new(cache.reserve_temporary_cpu(NativeMotion::preparation_bytes(limits).map_err(player_error)?+size_of::<Self>()+256+mvp.car_paint.len()).context("traffic actual linear player/motion credit")?);
         let mut player=NativePlayerVehicle::default();player.set_source_original_paint(&mvp.car_paint).map_err(player_error)?;
-        Ok(Self{player,motion:NativeMotion::with_storage(limits,motion::MotionStorage::shared_cache(credit.clone(),limits).map_err(player_error)?).map_err(player_error)?,id:None,epoch,paint:mvp.car_paint.clone(),kind:sop_core::driving::VehicleKind::FourWheel(FourWheelClass::Hatch),appearance:None,variant:None,ids:ids.clone(),graph:graph.clone(),picture:None,bus_draw:None,draw:None,outcome:None,carrier:None,in_cab:false,_retained:credit})
+        Ok(Self{player,motion:NativeMotion::with_storage(limits,motion::MotionStorage::shared_cache(credit.clone(),limits).map_err(player_error)?).map_err(player_error)?,id:None,epoch,paint:mvp.car_paint.clone(),kind:sop_core::driving::VehicleKind::FourWheel(FourWheelClass::Hatch),appearance:None,variant:None,ids:ids.clone(),graph:graph.clone(),picture:None,bus_draw:None,police_pose:None,draw:None,outcome:None,carrier:None,in_cab:false,_retained:credit})
     }
 
+    pub(crate) fn adopt_cold_police(&mut self,game:&mut Game,mut restored:sop_app::persistence::four_wheel::Restored,world:&impl Ground,assets:&Assets,mvp:&Mvp)->Result<()>{
+        ensure!(self.player.city_id().is_none()&&!game.driving&&!game.boarding.active()&&self.motion.loose().is_empty()&&self.id.is_none(),"Police restore only in inert cold owner");
+        ensure!(restored.car.four_wheel().is_some_and(|p|p.class==FourWheelClass::Police)&&restored.car.physical.is_none()&&restored.car.external_motion.is_none(),"actual unadopted Police constructor");
+        restored.support.track(world,restored.car.x,restored.car.y);
+        ensure!(sop_core::play::native_car::ready(&restored.car,world,0.),"actual Police cold support");
+        let source=&assets.police.as_ref().context("same Police restore bank")?.models.bodies;
+        let key=sop_core::traffic::CityVehicle::police_body_key_for(&restored.car,&restored.paint).context("actual Police restore livery")?;
+        let pose=sop_core::presentation::car_transform(&restored.car,&restored.support,world).map_err(player_error)?.render_matrix_f64();
+        sop_render::police_cars::player_seat(source.get(key),mvp.driver_seats.as_ref().context("same Source SELF donor")?,pose,Dents::from_car(&restored.car))?;
+        if self.player.original_present()&&self.player.retained_transform(Key::Foreground).is_none(){self.player.prepare_original(game,world).map_err(player_error)?;}
+        let vehicle=sop_core::traffic::CityVehicle::from_restored_four_wheel(&self.graph,&self.ids,restored.car,restored.support,&restored.paint)?;
+        let transfer=self.motion.reserve_control_return(vehicle).map_err(|r|player_error(r.error))?;
+        if let Err(rejected)=self.player.adopt_restored_four_wheel(game,transfer,&self.motion,world,sop_core::crowd::Look::SOURCE_SELF){let error=self.player.retain_bus_refusal(rejected);anyhow::bail!("Police preflighted cold adoption changed: {error:?}");}
+        self.adopt_police_picture(game)?;Ok(())
+    }
     pub fn restore(
         cache: &Cache<PreparedTile>,
         assets: &Assets,
@@ -320,7 +338,7 @@ impl Owner {
             ids,
             graph,
             picture,
-            bus_draw:None,
+            bus_draw:None,police_pose:None,
             draw: None,
             outcome: None,
             carrier: None,
@@ -348,7 +366,7 @@ impl Owner {
         player.advance_presentation(game,0.).map_err(player_error)?;
         let appearance=Some(crate::body_picture::ControlledAppearance::from_owner(game,&player)?);
         ensure!(motion.scratch_bytes()+size_of::<NativeMotion>()+size_of::<Self>()+restored.paint.capacity()<=credit.bytes(),"actual retained cycle owner invoice");
-        Ok(Self{player,motion,id:Some(id),epoch,paint:restored.paint,kind:game.car.kind(),appearance,variant:None,ids:ids.clone(),graph:graph.clone(),picture:None,bus_draw:None,draw:None,outcome:None,carrier:None,in_cab:false,_retained:credit})
+        Ok(Self{player,motion,id:Some(id),epoch,paint:restored.paint,kind:game.car.kind(),appearance,variant:None,ids:ids.clone(),graph:graph.clone(),picture:None,bus_draw:None,police_pose:None,draw:None,outcome:None,carrier:None,in_cab:false,_retained:credit})
     }
     pub fn body<'a>(&'a self, game: &'a Game) -> Result<(&'a Car, &'a Support)> {
         let id=self.id.context("actual city body absent")?;
@@ -392,8 +410,16 @@ impl Owner {
     ) -> Result<()> {
         let Some(id)=self.id else{self.draw=None;self.bus_draw=None;return Ok(());};
         let Some(class)=self.class()else{self.draw=None;self.bus_draw=None;return Ok(());};
+        self.police_pose=None;
         let (car, support) = self.body(game)?;
         let transform = sop_core::presentation::car_transform(car, support, ground).map_err(player_error)?;
+        if class==FourWheelClass::Police{
+            let source=&assets.police.as_ref().context("same Police picture bank")?.models.bodies;
+            let key=sop_core::traffic::CityVehicle::police_body_key_for(car,&self.paint).context("actual owned Police body/paint")?;
+            ensure!(source.get(key).class==FourWheelClass::Police,"actual Police cabin/source body");
+            let packet=(key,transform.render_matrix_f64(),Dents::from_car(car));
+            self.police_pose=Some(packet);self.draw=None;self.bus_draw=None;return Ok(());
+        }
         if let Some(bus)=&assets.bus{
             let picture=bus.picture(id,car,transform,self.player.city_id()==Some(id),camera,game.view!=View::Overhead,night,self.view(game).cockpit,area)?;
             self.bus_draw=Some(picture);self.draw=None;return Ok(());
@@ -464,7 +490,12 @@ impl Owner {
         let (car, support) = self.body(game)?;
         let transform = sop_core::presentation::car_transform(car, support, ground).map_err(player_error)?;
         let class = car.four_wheel().context("actual owned four-wheel chassis")?.class;
-        let (body, cabin) = if let Some(bus) = assets.bus.as_deref() {
+        let (body, cabin) = if class==FourWheelClass::Police{
+            let source=&assets.police.as_ref().context("actual Police cabin assets")?.models.bodies;
+            if !r.police_cars_ready(source){return Ok(None);}
+            let key=sop_core::traffic::CityVehicle::police_body_key_for(car,&self.paint).context("same Police cabin key")?;
+            (Body::City(id),Cabin::Police(source.get(key)))
+        }else if let Some(bus) = assets.bus.as_deref() {
             let models = bus.models();
             if !r.buses_ready(models) {
                 return Ok(None);
@@ -500,6 +531,11 @@ impl Owner {
         serde_json::json!({"id":self.id,"epoch":self.epoch,"kind":self.descriptor().type_key,"class":self.class(),"variant":self.variant,"paint":self.paint,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|Some(v.vehicle().id())==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"original_paint":self.player.original_paint(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.id.is_some_and(|id|self.ids.is_live(id)),"registration":self.picture.as_ref().and_then(|p|p.registration()),"external_wheels":self.picture.as_ref().is_some_and(|p|p.external_history()),"source_bus_picture":self.bus_draw.is_some(),"source_area":self.bus_draw.as_ref().and_then(bus::Picture::packed_lamps).or_else(||self.draw.as_ref().map(DrivenInstance::packed_lamps)).map(sop_render::car_environment::frame::unpack_area)})
     }
     pub fn avatar_seat(&self,assets:&Assets,seats:&sop_world::models::avatar::AvatarDriverSeats)->Result<Option<sop_world::models::avatar::AvatarSeat>>{
+        if self.class()==Some(FourWheelClass::Police){
+            let (key,matrix,dents)=self.police_pose.context("same-frame actual Police SELF pose")?;
+            let source=&assets.police.as_ref().context("same Police SELF bank")?.models.bodies;
+            return Ok(Some(sop_render::police_cars::player_seat(source.get(key),seats,matrix,dents)?));
+        }
         if let Some(bus)=&assets.bus{return bus.seat(self.bus_draw.as_ref().context("actual same-frame Bus picture absent")?,seats);}
         self.draw.as_ref().context("actual same-frame owned road picture absent")?.seat(&assets.near,seats)
     }
@@ -922,6 +958,14 @@ impl Owner {
         ensure!(game.car.two_wheel().is_some()&&self.player.city_kind()==Some(game.car.kind()),"actual controlled cycle identity");
         let paint=self.player.city_paint().context("actual cycle Source paint")?;ensure!(paint.len()<=256,"prepaid actual cycle appearance");
         self.paint=paint.to_owned();self.kind=game.car.kind();self.variant=None;self.id=Some(id);self.picture=None;self.bus_draw=None;self.draw=None;self.appearance=Some(crate::body_picture::ControlledAppearance::from_owner(game,&self.player)?);Ok(())
+    }
+    pub fn adopt_police_picture(&mut self,game:&Game)->Result<()>{
+        let id=self.player.city_id().context("same actual Police controlled identity")?;
+        let paint=self.player.city_paint().context("same Police actual paint")?;
+        ensure!(paint.len()<=256&&self.player.source_police_taken()&&sop_core::traffic::CityVehicle::police_body_key_for(&game.car,paint).is_some(),"actual Source Police ownership/body");
+        self.paint=paint.to_owned();self.kind=game.car.kind();self.variant=None;self.id=Some(id);
+        self.picture=None;self.bus_draw=None;self.draw=None;self.police_pose=None;
+        self.appearance=Some(crate::body_picture::ControlledAppearance::from_owner(game,&self.player)?);Ok(())
     }
     pub fn adopt_picture(&mut self,game:&Game,near:&PreparedNearTraffic,picture:Option<ControlledMotion>)->Result<()> {
         let id=self.player.city_id().context("same adopted full-ID")?;

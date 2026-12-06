@@ -1,10 +1,10 @@
 // Pointer adapter only. Source thumb/pedal composition runs in shared Rust.
 export class BrowserTouch {
- constructor(root,{force=false,allowed,activate,interact,jump,view,pause,horn=()=>{}}){
-  Object.assign(this,{root,allowed,activate,interact,jump,view,pause});this.hornOut=horn;this.horns=new Set();
+ constructor(root,{force=false,allowed,activate,interact,jump,view,pause,horn=()=>{},beacon=()=>{}}){
+  Object.assign(this,{root,allowed,activate,interact,jump,view,pause,beacon});this.hornOut=horn;this.horns=new Set();
   this.x=0;this.y=0;this.pedals=new Map();this.hands=new Set();this.stick=null;this.car=false;
   try{this.stickOnly=localStorage.getItem('touchDrive')==='stick';}catch{this.stickOnly=false;}
-  root.innerHTML='<div id="thumb" role="group" aria-label="Movement stick"><div id="thumb-ring"><span id="thumb-knob"></span></div></div><div id="touch-buttons"><button data-tap="interact">Get in</button><button data-tap="jump">Jump</button><button id="touch-hand">Handbrake</button><button id="touch-horn">Horn</button><div id="touch-pedals"><button data-pedal="1">Gas</button><button data-pedal="-1">Brake / reverse</button></div><button data-tap="view">Camera</button><button data-tap="pause">Pause</button><button id="touch-mode">Driving: pedals</button></div>';
+  root.innerHTML='<div id="thumb" role="group" aria-label="Movement stick"><div id="thumb-ring"><span id="thumb-knob"></span></div></div><div id="touch-buttons"><button data-tap="interact">Get in</button><button data-tap="jump">Jump</button><button id="touch-hand">Handbrake</button><button id="touch-horn">Horn</button><button data-tap="beacon" hidden>Lights / siren</button><div id="touch-pedals"><button data-pedal="1">Gas</button><button data-pedal="-1">Brake / reverse</button></div><button data-tap="view">Camera</button><button data-tap="pause">Pause</button><button id="touch-mode">Driving: pedals</button></div>';
   this.knob=root.querySelector('#thumb-knob');this.ring=root.querySelector('#thumb-ring');
   this.pad=root.querySelector('#thumb');this.pedalArea=root.querySelector('#touch-pedals');this.hand=root.querySelector('#touch-hand');this.hornButton=root.querySelector('#touch-horn');
   const enable=()=>{root.hidden=false;document.body.classList.add('touch');};
@@ -57,5 +57,6 @@ export class BrowserTouch {
  paint(){this.root.dataset.driving=String(this.car);this.root.dataset.drive=this.stickOnly?'stick':'pedals';this.root.querySelector('[data-tap="interact"]').textContent=this.car?'Get out':'Get in';this.root.querySelector('#touch-mode').textContent=this.stickOnly?'Driving: stick':'Driving: pedals';}
  paintHolds(){for(const b of this.pedalArea.querySelectorAll('[data-pedal]'))b.classList.toggle('held',[...this.pedals.values()].includes(Number(b.dataset.pedal)));this.hand.classList.toggle('held',this.hands.size>0);this.hornButton.classList.toggle('held',this.horns.size>0);}
  sample(){if(!this.allowed())return [0,0,0,false,this.stickOnly];const p=[...this.pedals.values()];return [this.x,this.y,Number(p.includes(1))-Number(p.includes(-1)),this.hands.size>0,this.stickOnly];}
+ beacon_available(ready){this.root.querySelector('[data-tap="beacon"]').hidden=!ready;}
  status(){return {visible:!this.root.hidden,x:this.x,y:this.y,pedals:this.pedals.size,hand:this.hands.size,stick_only:this.stickOnly,driving:this.car};}
 }

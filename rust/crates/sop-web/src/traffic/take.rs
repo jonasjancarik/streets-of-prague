@@ -23,6 +23,7 @@ impl City {
         r: &sop_render::Renderer,
         random:&mut SessionRandom,
     ) -> Result<bool> {
+        if self.wanted.police_mut().is_some_and(|p|p.cancel_take()){ensure!(self.pending.is_none()&&!physics.scene.r2_pending_contacts(),"Police E cancellation before sole solve");self.held=false;self.control=None;self.wait=None;return Ok(true);}
         if self.cycle_take.active(){self.cancel_cycle_command(&physics.scene)?;return Ok(true);}
         ensure!(
             !self.held && self.pending.is_none() && !physics.scene.r2_pending_contacts(),
@@ -40,7 +41,8 @@ impl City {
             return owner.interact(game, world, roads, r);
         }
         let bags=if self.carried.carried().is_some(){&[][..]}else{self.contacts.bags()};
-        let choice=owner.player.interaction_choice(game,&owner.motion,&self.runtime.traffic,world,bags,&self.carried).map_err(|e|anyhow::anyhow!("actual Source E selection: {e:?}"))?;
+        let police=self.wanted.police().context("same ready Police E provider")?;
+        let choice=owner.player.interaction_choice_with_external(game,&owner.motion,&self.runtime.traffic,world,bags,&self.carried,police.owner.cars().iter().map(|c|&c.vehicle)).map_err(|e|anyhow::anyhow!("actual Source E selection: {e:?}"))?;
         let selected=match choice{
             sop_app::road_player::InteractionChoice::Vehicle(key)=>key,
             sop_app::road_player::InteractionChoice::Bag(action)=>{
@@ -50,6 +52,18 @@ impl City {
             }
         };
         if let Some(Key::City(id)) = selected {
+            let police=self.wanted.police().and_then(|p|p.owner.vehicle(id)).or_else(||self.runtime.traffic.vehicle(id)).or_else(||owner.motion.vehicle(id));
+            if let Some(point)=police.filter(|v|v.police_body_key().is_some()).map(|v|[v.car.x,v.car.y]){
+                if !physics.scene.r2_ridden_ids().any(|key|key==id){return Ok(false);}
+                let _=point;
+                let police=self.wanted.police_mut().context("same selected Police owner")?;
+                let vehicle=police.owner.vehicle(id).or_else(||self.runtime.traffic.vehicle(id)).or_else(||owner.motion.vehicle(id)).context("same chosen Police car")?;
+                // Retain the actual selected full key. No crew/lease/RNG/body
+                // changes occur until this exact choice is ready before solve.
+                let choice=crate::police::take::Pending::new(self.epoch,vehicle,game);
+                police.pending_take=Some(choice);
+                return Ok(true);
+            }
             if self.runtime.traffic.ordinary_driver_candidate(id) {
                 return self.take_ordinary(id, physics, mvp, game, world, roads, r);
             }

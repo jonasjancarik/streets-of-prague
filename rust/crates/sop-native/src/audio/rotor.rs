@@ -1,6 +1,9 @@
 //! Source RotorVoice backend only. Complete actual actor snapshots are caller-owned.
+#[path="rotor/controller.rs"]
 mod controller;
+#[path="rotor/dsp.rs"]
 pub(super) mod dsp;
+#[path="rotor/transport.rs"]
 mod transport;
 pub use controller::{Error, Frame, Input, Listener};
 pub use transport::{Control, Stats, Submit};
@@ -23,4 +26,5 @@ struct Plan {
     heard: u8,
 }
 #[cfg(test)]
+#[path="rotor/tests.rs"]
 mod tests;

@@ -132,12 +132,12 @@ impl City{
     pub fn graph_bytes(&self)->usize{self._graph_credit.bytes()}
     pub fn status(&self)->serde_json::Value{
         let mut v=serde_json::json!({"epoch":self.epoch,"namespace_capacity":self.ids.namespace_capacity(),"primary_capacity":self.ids.capacity(),"graph":self.graph.usage(),"graph_limit":GRAPH_BYTES,"cpu_bytes":self.bytes(),"metadata_pending":self.metadata,"ready_street_tiles":self.roads.ready_tiles(),"wait":self.wait,"error":self.error,"runtime":self.runtime.status()});
-        v["police"]=self.wanted.police().map(|p|serde_json::json!({"runtime":p.owner.status(&self.runtime.traffic),"arrest":p.arrest.status(),"frozen":p.recovery.state.frozen,"wasted":p.recovery.wasted,"wasted_in":p.recovery.state.wasted_t,"air":p.owner.air().map(|a|a.status()),"remaining":["ordinary Police ownership/cab/restore","siren/rotor/shot audio","actual global/backend fit"]})).into();
+        v["police"]=self.wanted.police().map(|p|serde_json::json!({"runtime":p.owner.status(&self.runtime.traffic),"arrest":p.arrest.status(),"frozen":p.recovery.state.frozen,"wasted":p.recovery.wasted,"wasted_in":p.recovery.state.wasted_t,"air":p.owner.air().map(|a|a.status()),"selected_E":p.pending_take.as_ref().map(|q|serde_json::json!({"epoch":q.epoch,"id":q.id,"car":q.car,"walker":q.walker})),"entry_support":p.take_support,"remaining":["actual global/backend fit","full Native five-star caller qualification"]})).into();
         v["areas"]=self.pictures.as_ref().map(|p|p.areas.status()).into();v["cycle_take"]=self.cycle_take.status();v["take"]=self.take.status();v["held"]=self.held.into();v["wanted"]=serde_json::json!({"heat":self.wanted.heat(),"stars":self.wanted.stars(),"reports":self.wanted.reports()});
         v["cycles"]=serde_json::json!(self.view.as_ref().map(|v|v.status()));
         v["startup_stock"]=self.stock.status();v["arrival"]=self.arrival.status();v["crowd"]=self.crowd.status();
         v["actors"]=serde_json::json!(self.runtime.traffic.agents().iter().map(|a|{let v=a.vehicle();serde_json::json!({"id":v.id(),"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"class":v.car.four_wheel().map(|p|p.class),"two_wheel":v.car.two_wheel().map(|_|format!("{:?}",v.car.kind())),"takeable":self.runtime.traffic.ordinary_driver_candidate(v.id()),"type":v.car.logical_key(),"rider":v.car.cycle_rider(),"courier":v.car.courier})}).collect::<Vec<_>>());
-        v["remaining"]=serde_json::json!(["Police/pursuit and scheduled/service owners", "parked-car source cohort", "wider browser map domains and quality-dependent crowd rooms"]);v
+        v["remaining"]=serde_json::json!(["scheduled/service owners", "parked-car source cohort", "wider browser map domains and quality-dependent crowd rooms"]);v
     }
 
 }

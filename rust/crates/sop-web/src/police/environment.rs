@@ -51,7 +51,7 @@ impl<G:Ground> crate::native_police::Environment for Environment<'_,'_,G>{
         let query=scene.sealed_placement((u64::from(scope.0),scope.1)).map_err(|_|NetworkError::Invalid("Police physical birth solve stamp"))?;
         match query.clear(car,matrix){
             Ok(true)=>{},Ok(false)=>return Ok(BirthReady::Blocked),
-            Err(sop_physics::Error::Support(_))=>return Ok(BirthReady::Missing([car.x,car.y])),
+            Err(sop_physics::Error::Support(tile))=>{let b=self.index.tile_bounds(tile).ok_or(NetworkError::Invalid("Police actual missing Scene page"))?;return Ok(BirthReady::Missing([(b[0]+b[2])/2.,(b[1]+b[3])/2.]));},
             Err(sop_physics::Error::Outside(_))=>return Ok(BirthReady::Blocked),
             Err(_)=>return Err(NetworkError::Invalid("Police actual sealed Scene geometry")),
         }

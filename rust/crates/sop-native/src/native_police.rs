@@ -2005,6 +2005,13 @@ impl State {
     }
     /// Pure preflight before an actual pair mutates either body. It certifies
     /// both real doorway points and the privately reserved future person.
+    /// Exact existing crew doorway readiness, before any Police.take effects.
+    pub fn player_take_support(&self,vehicle:&CityVehicle,world:&impl Ground)->Result<Option<Point>,NetworkError>{
+        if !vehicle.has_city_owner(&self.ids)||vehicle.police_body_key().is_none(){return Err(NetworkError::Invalid("actual Police.take body"));}
+        if !self.crew.iter().any(|c|c.car==vehicle.id()){return Ok(None);}
+        let car=&vehicle.car;let d=car.dimensions().width/2.+0.7;let q=[-car.h.sin()*d,car.h.cos()*d];
+        Ok([[car.x+q[0],car.y+q[1]],[car.x-q[0],car.y-q[1]]].into_iter().find(|p|!world.ready(p[0],p[1])))
+    }
     pub fn preflight_player_take(&self,vehicle:&CityVehicle,environment:&impl Environment)->Result<(),NetworkError>{
         if !vehicle.has_city_owner(&self.ids)||vehicle.police_body_key().is_none(){return Err(NetworkError::Invalid("actual Police.take body"));}
         self.preflight_crew_exit(vehicle.id(),&vehicle.car,environment,true)

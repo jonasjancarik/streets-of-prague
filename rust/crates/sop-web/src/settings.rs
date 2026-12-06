@@ -149,6 +149,7 @@ pub struct Settings<S> {
     /// The player's own horn/bell voice exists and its input is wired
     /// (`Audio::player_horn_ready`, set by the host each render frame).
     player_horn: bool,
+    police_audio:bool,
 }
 
 pub fn key(name: &str) -> Option<Key> {
@@ -207,7 +208,7 @@ impl<S: Storage> Settings<S> {
             last: None,
             traffic: None,
             horns: None,
-            player_horn: false,
+            player_horn: false,police_audio:false,
         }
     }
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
@@ -238,6 +239,9 @@ impl<S: Storage> Settings<S> {
         crate::foreground_audio::horns::fed(self.horns, self.traffic)
     }
     /// The host's player-horn readiness this render frame. Display only.
+    pub fn set_police_audio(&mut self,ready:bool){self.police_audio=ready;}
+    fn sound_supports(&self)->sound::Supports{let mut s=sound_supports(self.traffic);s.fed[3]=self.police_audio; s}
+    pub fn language(&self)->sop_app::persistence::preferences::Lang{self.prefs.lang}
     pub fn set_player_horn(&mut self, ready: bool) {
         self.player_horn = ready;
     }
@@ -366,7 +370,7 @@ impl<S: Storage> Settings<S> {
         sound::Snapshot {
             prefs: &self.prefs.audio,
             output,
-            supports: sound_supports(self.traffic),
+            supports: self.sound_supports(),
             save: self.save(),
         }
     }
@@ -378,7 +382,7 @@ impl<S: Storage> Settings<S> {
             return false;
         }
         self.sound.focus(row);
-        match sound::set(row, value, &self.prefs.audio, sound_supports(self.traffic)) {
+        match sound::set(row, value, &self.prefs.audio, self.sound_supports()) {
             Some(edit) => {
                 self.edit(edit);
                 true
@@ -419,7 +423,7 @@ impl<S: Storage> Settings<S> {
             };
         }
         if self.sound.is_open() {
-            let edit = self.sound.input(key, &self.prefs.audio, sound_supports(self.traffic));
+            let edit = self.sound.input(key, &self.prefs.audio, self.sound_supports());
             if let Some(edit) = edit {
                 self.edit(edit);
             }
@@ -527,7 +531,7 @@ impl<S: Storage> Settings<S> {
             // horn or traffic horns and bells play, its note says which
             // instead of "nothing plays".
             if let Some(note) =
-                horns_note(self.prefs.lang, self.player_horn, self.horns_fed())
+                if self.police_audio{None}else{horns_note(self.prefs.lang, self.player_horn, self.horns_fed())}
             {
                 for row in &mut items.rows {
                     if row.row == sound::Row::Mix(Bus::Horns) {
@@ -587,7 +591,7 @@ impl<S: Storage> Settings<S> {
                 "radio": self.prefs.audio.radio_on,
                 "volumes": sop_app::persistence::preferences::BUSES.map(|b| self.prefs.audio.volume(b)),
                 "selected": self.sound.is_open().then(|| self.sound.selected().id()),
-                "supports": sound_supports(self.traffic),
+                "supports": self.sound_supports(),
                 // Traffic around you: installed (fed by the last update) or
                 // unavailable (with that update's reason), and muted by the
                 // stored Source sound off or a 0 % mix (it stays installed).
@@ -601,10 +605,10 @@ impl<S: Storage> Settings<S> {
                 // still required), else `unavailable`. The group's
                 // `supports.fed` entry stays false either way.
                 "horns": {
-                    "producer": if self.horns_fed() || self.player_horn { "partial" } else { "unavailable" },
+                    "producer": if self.police_audio{"installed"}else if self.horns_fed() || self.player_horn { "partial" } else { "unavailable" },
                     "horns_and_bells": if self.horns_fed() { "installed" } else { "unavailable" },
                     "player_horn": if self.player_horn { "installed" } else { "unavailable" },
-                    "sirens": "required",
+                    "sirens": if self.police_audio{"installed"}else{"required"},
                     "last": self.horns.map_or_else(|| "NotConsumed".to_owned(), |o| format!("{o:?}")),
                     "muted": !self.prefs.audio.on || self.prefs.audio.volume(Bus::Horns) == 0.,
                 },

@@ -21,6 +21,8 @@ impl WebGame{
         let data=session.baseline.as_ref().context("Source arrival imported document")?;
         city.wanted=crate::police::Law::cold(&city.graph,data.field_value(&["heat"])?.and_then(|v|v.as_f64()).context("Source arrival heat")?)?;
         city.stock.saved();
+        let plan=sop_app::persistence::live::prepare_restore(data,&source.index)?;
+        if data.field_value(&["car","type"])?.is_some_and(|v|v.as_str()==Some("police")){city.stock.saved_police(data.clone(),&plan)?;}
         city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
         let owner=if let Some(restored)=restored{crate::van::Owner::restore_in_city(&source.cache,assets,&self.mvp,&mut game,restored,&ground,epoch,Some((&city.graph,&city.ids)))?}
             else{crate::van::Owner::traffic_startup(&source.cache,&self.mvp,epoch,&city.graph,&city.ids)?};
@@ -68,13 +70,14 @@ impl WebGame{
         let mut a=source.arrival.take().expect("checked linear Source candidate");
         let old=source.traffic.as_mut().context("old Source city")?;
         a.city.pictures=old.pictures.take();if let Some(p)=a.city.pictures.as_mut(){p.reset_scene();}
-        if let Some(gpu)=self.gpu.as_mut(){gpu.renderer.reset_city_car_scene();gpu.renderer.clear_buses();}
+        if let Some(gpu)=self.gpu.as_mut(){gpu.renderer.reset_city_car_scene();gpu.renderer.clear_buses();gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_police_air();}
         if let Some(areas)=self.car_areas.as_mut(){areas.reset_scene();}
         if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}
         if let Some(spray)=self.spray.as_mut(){spray.clear();}
         if let Some(mist)=self.mist.as_mut(){mist.clear();}
         if let Some(volume)=self.volume.as_mut(){volume.clear();}
         if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();gpu.renderer.clear_spray();}
+        a.session.constructor_choice=a.city.stock.take_choice();
         a.session.base_car=a.physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         source.cancel();source.physics=a.physics.take();source.traffic=Some(a.city);source.grounds=Some(a.grounds);
         self.session=a.session;self.game=a.game;self.detailed=a.detailed;self.post_picture.clear();

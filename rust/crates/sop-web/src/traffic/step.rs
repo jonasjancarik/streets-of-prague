@@ -60,6 +60,22 @@ impl City {
             scope.epoch == self.epoch && self.epoch == physics.epoch,
             "actual city/Scene epoch"
         );
+        if self.wanted.police().is_some_and(|p|p.pending_take.is_some()){
+            self.held=true;
+            ensure!(self.pending.is_none()&&!physics.scene.r2_pending_contacts(),"chosen Police E before sole solve");
+            let police=self.wanted.police_mut().expect("chosen Police owner");
+            let q=police.pending_take.as_ref().expect("same E receipt");
+            let owner=physics.owner.as_mut().context("same Police E player owner")?;
+            let v=police.owner.vehicle(q.id).or_else(||self.runtime.traffic.vehicle(q.id)).or_else(||owner.motion.vehicle(q.id)).context("same held Police car")?;
+            ensure!(q.epoch==self.epoch&&q.car==[v.car.x,v.car.y,v.car.h]&&q.walker==[game.walker.x,game.walker.y,game.walker.h]&&!game.driving&&!game.boarding.active(),"chosen Police E scope/pose changed before commit");
+            if let Some(p)=police.owner.player_take_support(v,world)?{police.take_support=Some([[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]]);self.wait=Some("actual_chosen_police_E_crew_support");return Ok(false);}
+            let id=q.id;let at=[v.car.x,v.car.y];
+            if !self.carjack_witness_ready(at,world)?{return Ok(false);}
+            let owner=physics.owner.as_mut().context("same actual Police E owner")?;
+            let police=self.wanted.police_mut().expect("same Police owner");
+            police.take(id,owner,&physics.scene,game,&mut self.runtime.traffic,&self.crowd,&self.roads,&self.coverage,&mvp.world.index,&self.ids,world,renderer,random)?;
+            police.cancel_take();
+        }
         let (mut scope, mut controls, road) = *self.control.get_or_insert((scope, controls, road));
         if self.cycle_take.active(){
             self.held=true;
@@ -288,7 +304,7 @@ impl City {
             if !self.pending.as_ref().unwrap().police{
                 if let Some(police)=self.wanted.police_mut(){
                     let owner=physics.owner.as_mut().context("same Police Source owner")?;
-                    if !police.update(&mut physics.scene,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.bridge,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,renderer,world,scope,road,progress,random)?{
+                    if !police.update(&mut physics.scene,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.bridge,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,renderer,world,scope,road,progress,random,audio)?{
                         self.wait=Some("actual_source_police");return Ok(false);
                     }
                 }
