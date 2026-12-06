@@ -198,12 +198,21 @@ struct Sides {
     inside: f64,
     _allocation: OwnedAllocation,
 }
-struct Segment {
-    edge: Arc<WalkEdge>,
+// Sorted by cell then original graph/point ordinal. Geometry remains in the
+// existing indexed Arc owner; all 65,536 allowed segments fit u16 ordinals.
+struct IndexedSegment {
+    cell: [i32; 2],
+    start: f64,
+    edge: u16,
+    point: u16,
+    ordinal: u16,
+}
+const _: () = assert!(std::mem::size_of::<IndexedSegment>() == 24);
+struct Segment<'a> {
+    edge: &'a Arc<WalkEdge>,
     a: [f64; 2],
     b: [f64; 2],
     start: f64,
-    length: f64,
 }
 #[derive(Clone, Copy, Default)]
 struct Room {
@@ -293,7 +302,7 @@ pub struct Crowd {
     serial: u64,
     limits: Limits,
     sides: BTreeMap<u64, Sides>,
-    segments: BTreeMap<(i32, i32), Vec<Segment>>,
+    segments: Vec<IndexedSegment>,
     indexed: Vec<Arc<WalkEdge>>,
     turn_opts: Vec<(Arc<WalkEdge>, bool)>,
     index_allocation: Option<OwnedAllocation>,
@@ -349,7 +358,7 @@ impl Crowd {
             serial: 0,
             limits,
             sides: BTreeMap::new(),
-            segments: BTreeMap::new(),
+            segments: Vec::new(),
             indexed: Vec::new(),
             turn_opts,
             index_allocation: None,
@@ -454,8 +463,8 @@ impl Crowd {
     pub fn retained_bytes(&self) -> usize {
         Self::roster_bytes(self.limits)
             + self.cache_bytes
-            + self.indexed.len() * 128
-            + self.segments.values().map(|v| v.len() * 320).sum::<usize>()
+            + self.indexed.capacity() * std::mem::size_of::<Arc<WalkEdge>>()
+            + self.segments.capacity() * std::mem::size_of::<IndexedSegment>()
             + 256
     }
     pub fn retire(&mut self, id: CityActorId) -> bool {
