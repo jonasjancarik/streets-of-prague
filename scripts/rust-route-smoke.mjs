@@ -34,7 +34,7 @@ import{auditPavedGround,checkPavedGround,checkPavedGroundCapture,waitForPavedGro
 import {auditAsphalt,checkAsphalt,checkAsphaltCapture} from './rust-asphalt-check.mjs';
 import {auditFootShade,checkFootShade,checkFootShadeCapture,waitForFootShade} from './rust-foot-shade-check.mjs';
 import {checkRadio} from './rust-smoke-radio.mjs';
-import {checkFirstPerson,retainedFirstPerson,checkGroundSpacing} from './rust-first-person-check.mjs';
+import {checkFirstPerson,retainedFirstPerson,checkGroundSpacing,checkStreetDistance} from './rust-first-person-check.mjs';
 import {checkStartScreen} from './rust-start-screen-check.mjs';
 import {checkPointerSettings} from './rust-ui-pointer-check.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
@@ -111,6 +111,9 @@ const utilityCoversCheck=process.argv.includes('--utility-covers-check');assert(
 const groundSpacingCheck=process.argv.includes('--ground-spacing-check');
 assert(!groundSpacingCheck||option('seed-profile'),'--ground-spacing-check uses the genuine saved Home Foot');
 let groundSpacingReceipt=null;
+const streetDistanceCheck=process.argv.includes('--view-distance-check');assert(!streetDistanceCheck||option('seed-profile'),'--view-distance-check requires the genuine saved Home Foot');let streetDistanceReceipt=null;
+const streetDistanceSource=streetDistanceCheck?Object.fromEntries(['src/graphics.ts','src/settings.ts','src/tiles.ts','rust/crates/sop-world/src/streaming/street_view.rs','rust/crates/sop-native/src/native_view_distance.rs','rust/crates/sop-native/src/streaming/view_distance.rs','rust/crates/sop-render/src/source_host.rs','rust/crates/sop-render/src/pages.rs','rust/crates/sop-app/src/persistence/graphics.rs','rust/crates/sop-app/src/settings.rs'].map(p=>[p,createHash('sha256').update(readFileSync(join(root,p))).digest('hex')])):undefined;
+const streetDistanceEvidence=()=>streetDistanceCheck?{...streetDistanceReceipt,source:streetDistanceSource}:undefined;
 const groundSpacingSources=groundSpacingCheck?Object.fromEntries(['src/graphics.ts','src/streetQuality.ts','src/settings.ts','src/tileWorker.ts','rust/crates/sop-app/src/settings.rs','rust/crates/sop-app/src/persistence/graphics.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-native/src/streaming/ground_spacing.rs','rust/crates/sop-world/src/ground_quality.rs','rust/crates/sop-world/src/bounded/physics/ground_render.rs'].map(p=>[p,createHash('sha256').update(readFileSync(join(root,p))).digest('hex')])):undefined;
 const groundSpacingEvidence=()=>groundSpacingCheck?{...groundSpacingReceipt,source:groundSpacingSources}:undefined;
 const pavedGroundCheck=process.argv.includes('--paved-ground-check');
@@ -162,7 +165,7 @@ const seedGraphics = process.argv.includes('--seed-graphics');
 assert(!seedGraphics || (uiOnly && firstPersonCheck && seedProfile),
   '--seed-graphics is an opt-in canonical preference input for the existing saved-foot settings route');
 const graphicsInputs = {};
-assert(!uiOnly || (fast && seedProfile && (firstPersonCheck || pointerCheck || groundSpacingCheck)
+assert(!uiOnly || (fast && seedProfile && (firstPersonCheck || pointerCheck || groundSpacingCheck || streetDistanceCheck)
   && !rapierCheck && !radioCheck && !occupiedRestoreCheck && !gamepadCheck
   && !asphaltCheck && !pavementCheck && !pavedGroundCheck && !standingCheck
   && !fencesCheck && !staticTramCheck && !footShadeCheck && !binsCheck && !weatherCheck),
@@ -777,6 +780,7 @@ try {
       s = checked.state; firstPersonReceipt = checked.receipt;
     }
     if(groundSpacingCheck){groundSpacingReceipt=await checkGroundSpacing({call,shot:capture,profile,expectTin:false});s=await call({op:'status'});}
+    if(streetDistanceCheck){streetDistanceReceipt=await checkStreetDistance({call,shot:capture,profile});s=await call({op:'status'});}
     s = await saved('hand:1');
     if (pointerCheck) {
       pointerReceipt = await checkPointerSettings({call,shot:capture,feedbackPath:join(out,'native-feedback.json')});
@@ -790,7 +794,7 @@ try {
       scope:'Focused real saved-foot controls and Source start screen; accepted driving evidence reused separately',
       performance_qualified:false,audio_output_checked:false,binary,binary_sha256:binaryHash,
       source_seed_sha256:seedHash,source_graphics:graphicsInputs,first_person_check:firstPersonReceipt,
-      pointer_ui_check:pointerReceipt,start_screen_check:startScreenReceipt,ground_spacing:groundSpacingEvidence(),
+      pointer_ui_check:pointerReceipt,start_screen_check:startScreenReceipt,ground_spacing:groundSpacingEvidence(),street_distance:streetDistanceEvidence(),
       fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed focused native controls/start screen: ${out}`);
   } else {
@@ -1032,6 +1036,7 @@ try {
   await capture('return-third', 'third');
 
   if(groundSpacingCheck){groundSpacingReceipt=await checkGroundSpacing({call,shot:capture,profile,expectTin:false});s=await call({op:'status'});}
+    if(streetDistanceCheck){streetDistanceReceipt=await checkStreetDistance({call,shot:capture,profile});s=await call({op:'status'});}
   if(firstPersonCheck) {
     const checked=await checkFirstPerson({call,step:steps,shot:capture,mark:record,profile,deviceLoss});
     s=checked.state;firstPersonReceipt=checked.receipt;
@@ -1139,7 +1144,7 @@ try {
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     photo_check:photoCheck?{...photoReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-photo-check.mjs',import.meta.url))).digest('hex')}:undefined,
-    first_person_check:firstPersonReceipt,ground_spacing:groundSpacingEvidence(),
+    first_person_check:firstPersonReceipt,ground_spacing:groundSpacingEvidence(),street_distance:streetDistanceEvidence(),
     start_screen_check:startScreenReceipt,
     pointer_ui_check:pointerCheck?{...pointerReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-ui-pointer-check.mjs',import.meta.url))).digest('hex'),sources:Object.fromEntries(['sop-native/src/native_pointer.rs','sop-native/src/main.rs','sop-native/src/native_pause_menu.rs','sop-native/src/native_audio_settings.rs','sop-native/src/native_first_person_settings.rs','sop-native/src/native_saved_games.rs','sop-native/src/native_save_transfer.rs','sop-native/src/native_controls_help.rs','sop-native/src/native_character_portraits.rs','sop-render/src/hud.rs','sop-render/src/lib.rs','sop-app/src/character.rs','sop-app/src/start.rs','sop-app/src/settings.rs'].map(p=>[p,createHash('sha256').update(readFileSync(join(root,'rust/crates',p))).digest('hex')]))}:undefined,
     gamepad_check:gamepadCheck?{...gamepadReceipt,fixed_steps:padFixed.stats,zoom_observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-overhead-zoom-check.mjs',import.meta.url))).digest('hex'),observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-gamepad-check.mjs',import.meta.url))).digest('hex')}:undefined,

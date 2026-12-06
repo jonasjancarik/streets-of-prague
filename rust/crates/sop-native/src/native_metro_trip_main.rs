@@ -355,13 +355,13 @@ impl App {
             self.camera = Some(c);
         }
         if advance_camera && let Some(camera) = self.camera {
-            let sky = crate::lighting::sky_with_policy_look(
+            let sky = crate::lighting::sky_with_policy_view(
                 &self.progress,
                 self.render_life_size(),
                 self.render_life_size(),
                 self.launched.elapsed().as_secs_f64(),
                 camera,
-                self.graphics_settings.inputs().look,
+                self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
             )?;
             self.lighting_state = Some(sky.lighting);
             self.sky_state = Some(sky);

@@ -221,7 +221,7 @@ impl Ready {
         // Source opaque ground layers precede its transparent shoreline skirts.
         for shade in [false, true] {
             for o in &self.overlays {
-                if !pages.get(&o.ticket).is_some_and(|p| p.ready) {
+                if !pages.get(&o.ticket).is_some_and(|p| p.renderable()) {
                     continue;
                 }
                 let Some(bank) = o.bank.upgrade() else {

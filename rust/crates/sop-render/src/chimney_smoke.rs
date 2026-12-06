@@ -507,7 +507,7 @@ impl Ready {
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, &self.binds[u.slot], &[]);
-        for page in pages.values().filter(|p| p.ready) {
+        for page in pages.values().filter(|p| p.renderable()) {
             let Some(chimney) = &page.chimney else {
                 continue;
             };

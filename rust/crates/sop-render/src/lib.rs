@@ -145,7 +145,7 @@ pub mod native_shop_signs;
 pub mod native_stone;
 pub mod native_windows;
 mod pages;
-pub use pages::PreparedTileReplacement;
+pub use pages::{PreparedTileReplacement,SOURCE_VIEW_PAGE_CPU_BYTES};
 pub mod tunnel_materials;
 use capabilities::{Capabilities, Profile};
 use diagnostics::{DrawStats, GpuSample, GpuTimer, SourceGpuSample, SourceGpuTimingStatus};
@@ -1406,7 +1406,7 @@ impl Renderer {
                     stats.triangles += *count as u64 / 3;
                 }
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
-                for page in self.pages.values().filter(|p| p.ready) {
+                for page in self.pages.values().filter(|p|p.renderable()) {
                     for chunk in &page.chunks {
                         stats.world_chunks += 1;
                         if !chunk
@@ -1455,7 +1455,7 @@ impl Renderer {
                     }
                 }
                 pass.set_pipeline(&self.pipeline);
-                for (chunk,is_board) in self.pages.values().filter(|p|p.ready).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).map(|c|(c,false)).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|(&p.chunk,true)))) {
+                for (chunk,is_board) in self.pages.values().filter(|p|p.renderable()).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).map(|c|(c,false)).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|(&p.chunk,true)))) {
                         stats.world_chunks += 1;
                         if !chunk
                             .visibility

@@ -9,6 +9,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 mod nearby;
+mod street_view;
+pub use street_view::{StreetView,ViewTiles,MAX_VIEW_SCAN};
 mod replacement;
 mod cpu_admission;
 mod close;

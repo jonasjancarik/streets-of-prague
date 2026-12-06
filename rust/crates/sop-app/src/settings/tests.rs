@@ -911,6 +911,10 @@ fn actual_msaa_rows_keep_source_zero_four_order_and_secondary_host_gate(){
   let items=panel.items(state);assert_eq!(items.row_count,9);assert!(items.rows[7].editable);assert_eq!(items.rows[8].row,Row::RoofBack);
  }
  state.supports.antialiasing=false;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);
+ panel.back();assert_eq!(panel.page(),Page::Materials);select(&mut panel,Row::StreetDistance);state.graphics.street_distance_ready=true;state.graphics.street_distance=Some(0);assert_eq!(panel.input(Key::Left,state),Action::Consumed);
+ for chip in 0..6{state.graphics.street_distance=Some(chip);for lang in [Lang::Cs,Lang::En]{panel.set_language(lang);for line in panel.rows(state){assert!(line.chars().count()<=WIDTH,"{lang:?}: {line}");}let items=panel.items(state);assert_eq!(items.row_count,7);assert_eq!(items.rows[5].row,Row::StreetDistance);assert_eq!(panel.pointer_item(FIRST_ROW+5),Some(5));}assert_eq!(panel.input(Key::Right,state),if chip<5{Action::Edit(Edit::StreetDistance(chip+1))}else{Action::Consumed});}
+ state.graphics.street_distance=None;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);state.graphics.street_distance=Some(2);state.graphics.street_distance_ready=false;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);state.graphics.street_distance_ready=true;state.graphics.ground_preparing=true;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);
+
 }
 
 #[test]

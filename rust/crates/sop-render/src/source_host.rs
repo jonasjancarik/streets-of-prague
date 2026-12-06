@@ -57,7 +57,10 @@ impl Input {
         }
     }
     pub fn sky(self, camera: sop_core::Camera) -> Result<crate::atmosphere::SourceSkyFrame> {self.sky_with_look(camera,true)}
-    pub fn sky_with_look(self,camera:sop_core::Camera,look:bool)->Result<crate::atmosphere::SourceSkyFrame>{
+    pub fn sky_with_look(self,camera:sop_core::Camera,look:bool)->Result<crate::atmosphere::SourceSkyFrame>{self.sky_with_view(camera,look,400.)}
+    /// Genuine accepted Source graphics.view; default/other hosts retain400m.
+    pub fn sky_with_view(self,camera:sop_core::Camera,look:bool,eye_reach:f64)->Result<crate::atmosphere::SourceSkyFrame>{
+        anyhow::ensure!([250.,300.,400.,500.,700.,1000.].contains(&eye_reach),"Source street distance unsupported");
         crate::atmosphere::source_sky(
             crate::atmosphere::SourceAtmosphereInput {
                 lighting: self.lighting(look),
@@ -69,7 +72,7 @@ impl Input {
                 } else {
                     camera.eye[1] - camera.target[1]
                 },
-                eye_reach: 400.,
+                eye_reach,
                 mist_haze: 0.06,
                 show_dome: self.show_sky,
             },

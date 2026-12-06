@@ -17,6 +17,9 @@ pub(super) struct Page {
     pub chunks: Vec<GpuChunk>,
     pub stone: Vec<crate::native_stone::GpuStoneChunk>,
     pub ready: bool,
+    /// None preserves legacy/browser readiness semantics; Some is Native Source
+    /// TileWorld drawn membership, independent of buffers/upload completion.
+    pub(super) render_enabled:Option<bool>,
     pub water_chunks:Option<std::sync::Weak<Vec<Chunk>>>,
     pub land:Vec<crate::land_use::GpuPart>,
     pub land_expected:Option<usize>,
@@ -51,8 +54,10 @@ impl GpuChunk {
     }
 }
 impl Page {
+    pub(crate) fn renderable(&self)->bool{self.ready&&self.render_enabled.unwrap_or(true)}
     pub(crate) fn empty()->Self{Self::default()}
     pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
+ // Secondary caster visibility is independent of the primary street cone.
  if !self.ready{return;}
  for c in &self.chunks {if matches!(c.role,sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay|sop_world::render_roles::Role::GroundUtility|sop_world::render_roles::Role::GroundCourtPaint|sop_world::render_roles::Role::GroundRoadPaint|sop_world::render_roles::Role::GroundTactile|sop_world::render_roles::Role::RoadLanePaint|sop_world::render_roles::Role::RoadParkingPaint|sop_world::render_roles::Role::RoadArrowPaint)||!c.visible(matrix){continue;}p.set_pipeline(kit.world(c.double_sided));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_world_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
  for c in self.stone.iter().chain(self.close.iter().flat_map(|p|&p.parts)){if !c.visible(matrix){continue;}p.set_pipeline(kit.stone(false));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_close_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
@@ -93,7 +98,12 @@ impl Page {
         Ok(())
     }
 }
+/// Field plus worst-case Page alignment for all49 possible retained owners.
+pub const SOURCE_VIEW_PAGE_CPU_BYTES:usize=49*(std::mem::size_of::<Option<bool>>()+std::mem::align_of::<Page>()-1);
 impl Renderer {
+    /// SAME page owners remain installed. World/source/support readiness is never
+    /// changed by this camera-only draw policy, including all secondary consumers.
+    pub fn source_page_view(&mut self,view:Option<sop_world::streaming::StreetView>){for (ticket,page) in &mut self.pages{page.render_enabled=view.map(|v|v.drawn(ticket.tile,page.render_enabled.unwrap_or(page.ready)));}}
     /// Portable foreground's actual retained buffers/textures and CPU HUD/cache
     /// capacities, before construction. Includes the existing hidden bitmap HUD;
     /// browser DOM input hints do not make that allocation disappear.
@@ -299,7 +309,7 @@ impl Renderer {
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         });
         page.chunks.push(GpuChunk {
             vertices,
@@ -318,6 +328,9 @@ impl Renderer {
         Ok(())
     }
     /// Exact current published geometry receipt; CPU-only support is not drawn.
+    /// Actual camera-selected visibility, separate from uploaded page readiness.
+    pub fn source_view_page_drawn(&self,ticket:Ticket)->bool{self.pages.get(&ticket).is_some_and(Page::renderable)}
+    pub fn source_view_page_counts(&self)->[usize;2]{[self.pages.values().filter(|p|p.ready).count(),self.pages.values().filter(|p|p.renderable()).count()]}
     pub fn source_tile_drawn(&self,ticket:Ticket)->bool{self.pages.get(&ticket).is_some_and(|p|p.ready)}
     pub fn commit_tile(&mut self, ticket: Ticket) {
         if let Some(page) = self.pages.get_mut(&ticket) {
@@ -437,7 +450,7 @@ impl Renderer {
             .or_insert(Page {
                 chunks: Vec::new(),
                 stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
             })
             .stone
             .push(ready);
@@ -460,7 +473,7 @@ impl Renderer {
             self.pages.entry(ticket).or_insert(Page {
                 chunks: Vec::new(),
                 stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
             });
         }
         // A requested Source relief/sky view is part of the same page.
@@ -490,7 +503,7 @@ mod tests {
         let mut p = Page {
             chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         };
         assert!(p.commit(1, 0).is_err());
         assert!(!p.ready);
@@ -502,6 +515,7 @@ mod tests {
         p.land_expected=Some(0);
         p.commit(0, 0).unwrap();
         assert!(p.ready);
+        assert!(p.renderable());p.render_enabled=Some(false);assert!(p.ready&&!p.renderable());p.render_enabled=Some(true);assert!(p.renderable());p.render_enabled=None;assert!(p.renderable());
         assert!(p.commit(0, 0).is_err());
         assert_eq!(p.bytes(), 0);
     }

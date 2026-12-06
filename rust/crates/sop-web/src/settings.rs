@@ -546,7 +546,7 @@ impl<S: Storage> Settings<S> {
             Action::Edit(Edit::Textures(half))=>{self.textures(half);Applied::default()}
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -577,6 +577,7 @@ impl<S: Storage> Settings<S> {
         let material=g.effective().ok().map_or_else(||Graphics::default().materials,|e|sop_app::settings::Materials{look:e.look,close_relief:e.close_relief,street_detail:e.street_detail,ground_fine:match e.ground_fine{1.=>1,2.=>2,4.=>4,_=>0},ground_flat:match e.ground_flat{8.=>8,_=>0},roofs:e.roofs,clutter:e.clutter,canopy:e.canopy,lights:e.lights});
         Graphics {
             materials:material,
+            street_distance:g.effective().ok().and_then(|e|sop_app::persistence::graphics::view_distance_chip(e.view)),street_distance_ready:false,
             samples:g.effective().ok().map(|e|e.samples),
             probe:g.effective().ok().map(|e|e.probe),
             people_simple:g.effective().ok().map(|e|e.people_simple),

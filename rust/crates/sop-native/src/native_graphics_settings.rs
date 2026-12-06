@@ -63,6 +63,7 @@ impl State {
         shadow_request(self.inputs)
     }
     pub(super) fn read_inputs(&mut self, request: Result<Effective, &'static str>) {
+        let request=request.and_then(|inputs|sop_app::persistence::graphics::view_distance_chip(inputs.view).map(|_|inputs).ok_or("Source street view distance unsupported"));
         let request=request.and_then(|inputs|sop_render::antialiasing::Choice::from_source(inputs.samples).map(|_|inputs).map_err(|_|"Source antialiasing request unsupported"));
         let request = request.and_then(|inputs| {
             shadow_request(inputs)
@@ -205,7 +206,7 @@ impl App {
     /// A Graphics-page edit (Glow, AO, Wet streets). Some(receipt) once the
     /// owner accepted it and the Source key was written; None when refused.
     pub(super) fn graphics_edit(&mut self, edit: Edit) -> Option<Persistence> {
-        if self.graphics_settings.pending_ground.is_some(){return None;}
+        if self.graphics_settings.pending_ground.is_some()||self.view_distance.pending(){return None;}
         match edit {
             Edit::Glow(on) => self.graphics_custom(
                 Row::Glow,
@@ -230,6 +231,7 @@ impl App {
             Edit::Probe(on)=>self.graphics_car_probe(on),
             Edit::PeopleShadows(simple)=>self.graphics_people_shadows(simple),
             Edit::Samples(samples)=>self.graphics_antialiasing(samples),
+            Edit::StreetDistance(chip)=>self.graphics_street_distance(chip),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
             Edit::StreetDetail(on)=>self.graphics_street_detail(on),
             Edit::CloseRelief(on)=>self.graphics_close_relief(on),
@@ -550,7 +552,8 @@ impl App {
         let river = shown == sop_render::source_mirror::Reflections::None
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
-            ground_preparing:self.graphics_settings.pending_ground.is_some(),
+            ground_preparing:self.graphics_settings.pending_ground.is_some()||self.view_distance.pending(),
+            street_distance:sop_app::persistence::graphics::view_distance_chip(self.graphics_settings.inputs.view),street_distance_ready:self.street_distance_available(),
             textures_requested_half:prefs.texture_choice(),textures_active_half:Some(self.image_quality.half()),
             probe:prefs.effective().ok().map(|e|e.probe),
             people_simple:prefs.effective().ok().map(|e|e.people_simple),
@@ -617,6 +620,7 @@ impl App {
             "texture_resolution":self.texture_resolution_status(),
             "antialiasing":self.antialiasing_status(),
             "resolution":self.sharpness_status(),
+            "street_distance":self.street_distance_status(),
             "texture_filtering":self.gpu.as_ref().map(|g|g.renderer.texture_filtering_status()),
             "filtering_live_ready":self.filtering_edit_available(),
             "applied": s.applied,

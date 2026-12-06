@@ -148,7 +148,7 @@ impl Ready {
         p.set_pipeline(&self.pipeline);
         for (layer,_) in sop_world::land_use::source_layers() {
             p.set_bind_group(1, &self.binds[layer + 1], &[]);
-            for page in pages.values().filter(|p| p.ready) {
+            for page in pages.values().filter(|p| p.renderable()) {
                 let start = page.land.partition_point(|c| (c.layer as usize) < layer);
                 for c in page.land[start..]
                     .iter()
@@ -493,7 +493,7 @@ impl crate::Renderer {
             land_expected: None,
             land_source: false,
             fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         });
         ensure!(!page.ready, "land expectation on committed page");
         let n = bank.map_or(0, |p| p.parts.len());

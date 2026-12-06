@@ -227,7 +227,7 @@ impl Ready {
         windows.bind_material(pass, stone);
         for tile in &self.tiles {
             if tile.geometry.strong_count() == 0
-                || !pages.get(&tile.ticket).is_some_and(|p| p.ready)
+                || !pages.get(&tile.ticket).is_some_and(|p| p.renderable())
             {
                 continue;
             }
