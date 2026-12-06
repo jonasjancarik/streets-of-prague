@@ -6,14 +6,12 @@ pub(crate) struct Colour {
     pub source: wgpu::RenderPipeline,
     pub one: wgpu::RenderPipeline,
 }
-fn prepare<const N: usize>(device: &wgpu::Device, source: [&Pipeline; N]) -> Result<[Colour; N]> {
+fn prepare<const N: usize>(device: &wgpu::Device, source: [&Pipeline; N],soft:Option<bool>) -> Result<[Colour; N]> {
     let mut ready: [Option<Colour>; N] = std::array::from_fn(|_| None);
     for (slot, p) in ready.iter_mut().zip(source) {
         *slot = Some(Colour {
             source: p.raw_clone(),
-            one: p
-                .prepare_samples(device, 1)?
-                .context("genuine Source MIRROR colour recipe")?,
+            one: if let Some(soft)=soft{p.prepare_filter(device,1,soft)?}else{p.prepare_samples(device,1)?.context("genuine Source MIRROR colour recipe")?},
         });
     }
     Ok(ready.map(|p| p.expect("every Source capture colour prepared")))
@@ -36,6 +34,8 @@ fn check<const N: usize>(
 }
 // Extra two temporary Option<Colour> rows during exact single-sample preparation.
 pub(crate) const CUE_SCRATCH_BYTES:usize=2*std::mem::size_of::<Option<Colour>>();
+// The largest real capture family is the twelve signal colour entries.
+pub(crate) const FILTER_SCRATCH_BYTES:usize=std::mem::size_of::<[Option<Colour>;12]>()+crate::antialiasing::probe_scratch_bytes();
 pub(crate) struct Pipelines {
     pub world: Colour,
     pub stone: Option<[Colour; 1]>,
@@ -52,76 +52,77 @@ pub(crate) struct Pipelines {
     pub signals: Option<[Colour; 12]>,
 }
 impl Pipelines {
-    pub fn prepare(r: &Renderer) -> Result<Self> {
+    pub fn prepare(r: &Renderer) -> Result<Self> {Self::prepare_filter(r,None)}
+    pub(crate) fn prepare_filter(r:&Renderer,soft:Option<bool>)->Result<Self>{
         let d = &r.device;
         let [world] = prepare(
             d,
             [r.source_scene
                 .as_ref()
                 .context("Source probe scene")?
-                .probe_world_recipe()],
+                .probe_world_recipe()],soft,
         )?;
         Ok(Self {
             world,
             stone: r
                 .native_stone
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             display: r
                 .native_display
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             windows: r
                 .native_windows
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             masonry: r
                 .native_masonry
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             metals: r
                 .native_metals
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             finish: r
                 .native_finish
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             paint: r
                 .native_paint
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             shops: r
                 .native_shop_signs
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             trees: r
                 .standing_trees
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             lamps: r
                 .street_lamps
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             trams: r
                 .tram_service
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
             signals: r
                 .signal_heads
                 .as_ref()
-                .map(|p| prepare(d, p.probe_recipes()))
+                .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
         })
     }

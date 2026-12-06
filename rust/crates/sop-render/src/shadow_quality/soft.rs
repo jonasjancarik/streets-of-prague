@@ -1,4 +1,4 @@
-//! Cold installed-shader adapter; immutable authored shader files stay intact.
+//! Installed-shader adapter; immutable authored shader files stay intact.
 //! Reads only the accepted WGSL entry/position declarations. The real fragment
 //! builtin is passed through private invocation state, also in reflected passes.
 use anyhow::{Context, Result, ensure};
@@ -7,6 +7,8 @@ pub(super) const MAX_SOURCE_BYTES: usize = 128 * 1024;
 const MAX_ENTRIES: usize = 64;
 const MAX_SYMBOLS: usize = 32;
 const FILTER: &str = include_str!("soft.wgsl");
+const MAX_ADAPTED_BYTES:usize=MAX_SOURCE_BYTES+2*MAX_ENTRIES*256+2*FILTER.len()+crate::sun_shadows::WGSL.len()+256;
+const _:()=assert!(MAX_SOURCE_BYTES+2*MAX_ADAPTED_BYTES+MAX_SYMBOLS*256+(2*MAX_ENTRIES+1)*std::mem::size_of::<(usize,String)>()<super::SHADER_CPU_BYTES);
 #[derive(Clone, Copy)]
 struct Token<'a> {
     text: &'a str,
@@ -127,12 +129,38 @@ fn symbols(source: &str) -> Result<[Symbol<'_>; MAX_SYMBOLS]> {
     }
     Ok(out)
 }
+/// Native-only pipeline specialization; not a runtime pixel branch.
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) const OVERRIDE:&str="SOURCE_SUN_SOFT_FILTER";
+pub(crate) fn declare<'a>(source:Cow<'a,str>,soft:bool)->Result<Cow<'a,str>> {
+    #[cfg(target_arch="wasm32")]
+    {let _=soft;Ok(source)}
+    #[cfg(not(target_arch="wasm32"))]
+    {
+        if source.contains("override SOURCE_SUN_SOFT_FILTER:"){return Ok(source);}
+        ensure!(source.len()<=MAX_ADAPTED_BYTES,"Source filter shader byte envelope");
+        let prefix=if soft{"override SOURCE_SUN_SOFT_FILTER:bool=true;\n"}else{"override SOURCE_SUN_SOFT_FILTER:bool=false;\n"};
+        let mut out=String::new();out.try_reserve_exact(source.len()+prefix.len())?;out.push_str(prefix);out.push_str(&source);Ok(Cow::Owned(out))
+    }
+}
+/// The pinned GLES writer cannot mix raw loads and comparisons on one image.
+/// Preserve its genuine default High helper, rather than inserting unreachable
+/// unsupported code into that backend's module. Full GLES soft support is open.
+pub(crate) fn adapt_for_device<'a>(source:Cow<'a,str>,soft:bool,device:&wgpu::Device)->Result<Cow<'a,str>> {
+    #[cfg(not(target_arch="wasm32"))]
+    if device.adapter_info().backend==wgpu::Backend::Gl {
+        super::validate_filter_backend(device.adapter_info().backend,soft)?;
+        return declare(source,false);
+    }
+    let _=device;
+    adapt(source,soft)
+}
 pub(crate) fn adapt<'a>(source: Cow<'a, str>, soft: bool) -> Result<Cow<'a, str>> {
-    if !soft
+    if (cfg!(target_arch="wasm32") && !soft)
         || !source.contains("fn source_sun_visibility(")
         || !source.contains("source_sun_depth:texture_depth_2d")
     {
-        return Ok(source);
+        return declare(source,soft);
     }
     ensure!(
         source.len() <= MAX_SOURCE_BYTES,
@@ -245,13 +273,18 @@ pub(crate) fn adapt<'a>(source: Cow<'a, str>, soft: bool) -> Result<Cow<'a, str>
             .find("\n}")
             .context("Source sun filter end")?
         + 2;
-    edits.push((helper, FILTER.to_owned()));
+    #[cfg(target_arch="wasm32")]
+    let filter=FILTER.to_owned();
+    #[cfg(not(target_arch="wasm32"))]
+    let filter=format!("{}\n{}\nfn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{{if(SOURCE_SUN_SOFT_FILTER){{return source_sun_visibility_soft(world,normal);}}return source_sun_visibility_high(world,normal);}}",source[helper..end].replacen("fn source_sun_visibility(","fn source_sun_visibility_high(",1),FILTER.replacen("fn source_sun_visibility(","fn source_sun_visibility_soft(",1));
+    let filter_bytes=filter.len();
+    edits.push((helper, filter));
     // The helper replacement precedes fragment entries in every assembled Source
     // shader. Copy once into exact funded capacity; no repeated String growth.
     edits.sort_unstable_by_key(|e| e.0);
     let extra: usize = edits.iter().map(|(_, s)| s.len()).sum();
     ensure!(
-        extra <= 2 * MAX_ENTRIES * 256 + FILTER.len(),
+        extra <= 2 * MAX_ENTRIES * 256 + filter_bytes,
         "Source shader inserted bytes bound"
     );
     let size = source
@@ -272,5 +305,5 @@ pub(crate) fn adapt<'a>(source: Cow<'a, str>, soft: bool) -> Result<Cow<'a, str>
         copied = if at == helper { end } else { at };
     }
     result.push_str(&source[copied..]);
-    Ok(Cow::Owned(result))
+    declare(Cow::Owned(result),soft)
 }

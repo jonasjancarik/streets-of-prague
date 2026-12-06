@@ -88,7 +88,7 @@ impl Ready {
             ],
             immediate_size: 0,
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(device,wgpu::ShaderModuleDescriptor {
             label: Some("Source black alpha contact shade"),
             source: wgpu::ShaderSource::Wgsl(shader().into()),
         });

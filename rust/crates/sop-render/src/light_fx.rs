@@ -205,9 +205,7 @@ impl crate::Renderer {
                 bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
                 immediate_size: 0,
             });
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create(&self.device,wgpu::ShaderModuleDescriptor {
                 label: Some("Source LightFx beams/search/glints"),
                 source: wgpu::ShaderSource::Wgsl(shader().into()),
             });

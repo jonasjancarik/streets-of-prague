@@ -150,7 +150,9 @@ impl Recipe {
             cache: d.cache.cloned(),
         })
     }
-    fn prepare(&self, device: &wgpu::Device, samples: u32) -> wgpu::RenderPipeline {
+    fn prepare(&self, device: &wgpu::Device, samples: u32, soft:Option<bool>) -> wgpu::RenderPipeline {
+        let values=soft.map(|on|[(crate::shadow_quality::FILTER_OVERRIDE,if on{1.}else{0.})]);
+        let constants=values.as_ref().map_or(&[][..],|v|&v[..]);
         let buffers: [_; BUFFERS] = std::array::from_fn(|i| {
             self.buffers[i].map(|b| {
                 let first = usize::from(b.first);
@@ -171,7 +173,7 @@ impl Recipe {
                 module: &self.vertex,
                 entry_point: self.vertex_entry.get(),
                 compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[],
+                    constants,
                     zero_initialize_workgroup_memory: self.vertex_zero,
                 },
                 buffers: &buffers[..usize::from(self.buffer_count)],
@@ -180,7 +182,7 @@ impl Recipe {
                 module,
                 entry_point: self.fragment_entry.get(),
                 compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[],
+                    constants,
                     zero_initialize_workgroup_memory: self.fragment_zero,
                 },
                 targets: &self.targets[..usize::from(self.target_count)],
@@ -204,6 +206,7 @@ pub(crate) struct Pipeline {
     world: bool,
     depth_reader: bool,
     samples: u32,
+    soft: Option<bool>,
     #[cfg(not(target_arch = "wasm32"))]
     // Keep Renderer and every async kit return small. Cloned installed handles
     // share one immutable descriptor owner instead of copying its fixed arrays.
@@ -269,6 +272,7 @@ fn create_kind(
             world,
             depth_reader: false,
             samples: d.multisample.count,
+            soft: None,
             #[cfg(not(target_arch = "wasm32"))]
             recipe: if world {
                 Recipe::capture(d, alpha).map(Arc::new)
@@ -310,9 +314,15 @@ impl Pipeline {
             self.recipe
                 .as_ref()
                 .context("installed Source colour pipeline has no compatible AA recipe")?
-                .prepare(device, samples),
+                .prepare(device, samples,self.soft),
         ))
     }
+    pub(crate) fn prepare_filter(&self,device:&wgpu::Device,samples:u32,soft:bool)->Result<wgpu::RenderPipeline>{
+        ensure!(self.world&&matches!(samples,1|4),"actual Source filter colour/sample role");
+        Ok(self.recipe.as_ref().context("installed Source colour pipeline has no filter recipe")?.prepare(device,samples,Some(soft)))
+    }
+    pub(crate) fn filter_recorded(&self)->bool{!self.world||self.recipe.is_some()}
+    pub(crate) fn publish_filter(&mut self,candidate:wgpu::RenderPipeline,soft:bool){self.raw=candidate;self.soft=Some(soft);}
     pub(crate) fn prepare_depth_variant(
         &self,
         device: &wgpu::Device,
@@ -336,12 +346,13 @@ impl Pipeline {
         recipe.layout = layout;
         recipe.vertex = module.clone();
         recipe.fragment = Some(module);
-        let raw = recipe.prepare(device, samples);
+        let raw = recipe.prepare(device, samples,self.soft);
         Ok(Self {
             raw,
             world: true,
             depth_reader: true,
             samples,
+            soft:self.soft,
             // This independently specialized descriptor is paid in AA_CPU_BYTES
             // before preparation; the installed recipe remains immutable/alive.
             recipe: Some(Arc::new(recipe)),

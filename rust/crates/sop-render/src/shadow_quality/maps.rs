@@ -30,6 +30,8 @@ pub struct Prepared {
     shadow_bind: wgpu::BindGroup,
     #[cfg(not(target_arch="wasm32"))]
     probe_bind:Option<wgpu::BindGroup>,
+    #[cfg(not(target_arch="wasm32"))]
+    filter:Option<super::filter::Candidate>,
     pub allocated_bytes: u64,
 }
 struct Retired {
@@ -53,6 +55,8 @@ impl Publication<'_> {
         let ready = self.ready;
         #[cfg(not(target_arch="wasm32"))]
         let old_probe=ready.probe_bind.map(|bind|std::mem::replace(&mut *r.car_probe.as_ref().unwrap().shared.lock().unwrap(),bind));
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(filter)=ready.filter{filter.publish(r);}
         let a = r.shared_atmosphere.as_mut().unwrap();
         let retired = Retired {
             #[cfg(not(target_arch="wasm32"))]
@@ -81,16 +85,20 @@ impl Publication<'_> {
 }
 const _: () = assert!(std::mem::size_of::<Prepared>() + std::mem::size_of::<Retired>() < 16 * 1024);
 impl Renderer {
+    pub fn shadow_filter_swap_ready(&self)->bool {
+        #[cfg(not(target_arch="wasm32"))]
+        {super::filter::quote(self,!self.shadow_quality.soft).is_ok()}
+        #[cfg(target_arch="wasm32")]
+        {false}
+    }
     pub fn shadow_replacement_bytes(&self, q: Quality) -> Result<u64> {
         q.validate()?;
         ensure!(
             !cfg!(target_arch = "wasm32"),
             "live shadow maps await browser admission"
         );
-        ensure!(
-            q.soft == self.shadow_quality.soft,
-            "Source shadow filter change requires cold renderer preparation"
-        );
+        #[cfg(not(target_arch="wasm32"))]
+        super::filter::quote(self,q.soft)?;
         let a = self
             .shared_atmosphere
             .as_ref()
@@ -115,7 +123,15 @@ impl Renderer {
         }+if a.lamps.close.allocated()!=(q.lamp_level>=3){q.close_texture_bytes()}else{0})
     }
     /// Caller must own the same-cache old+candidate GPU credit before this method.
-    pub async fn prepare_shadow_maps(&self, q: Quality) -> Result<Prepared> {
+    pub fn shadow_replacement_cpu_bytes(&self,q:Quality)->Result<usize>{
+        q.validate()?;
+        let bytes=std::mem::size_of::<Prepared>()+std::mem::size_of::<Retired>();
+        #[cfg(not(target_arch="wasm32"))]
+        let bytes=bytes+super::filter::quote(self,q.soft)?;
+        Ok(bytes)
+    }
+    pub async fn prepare_shadow_maps<T>(&self, q: Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu) -> Result<Prepared> {
+        ensure!(cache.owns_temporary_cpu(cpu)&&cpu.bytes()>=self.shadow_replacement_cpu_bytes(q)?,"same-cache complete shadow candidate CPU quote");
         let allocated_bytes = self.shadow_replacement_bytes(q)?;
         let a = self.shared_atmosphere.as_ref().unwrap();
         let size = q
@@ -123,6 +139,8 @@ impl Renderer {
             .min(self.device.limits().max_texture_dimension_2d);
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        #[cfg(not(target_arch="wasm32"))]
+        let filter=super::filter::Candidate::prepare(self,q.soft);
         let sun = (size != a.sun_shadows.size).then(|| {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Source staged directional map"),
@@ -272,6 +290,8 @@ impl Renderer {
             shadow_bind,
             #[cfg(not(target_arch="wasm32"))]
             probe_bind:probe_bind?,
+            #[cfg(not(target_arch="wasm32"))]
+            filter:filter?,
             allocated_bytes,
         })
     }
@@ -287,6 +307,8 @@ impl Renderer {
                 && ready.previous == self.shadow_quality,
             "Source shadow candidate owner/filter retired"
         );
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(filter)=&ready.filter{filter.check(self)?;}
         Ok(Publication {
             renderer: self,
             ready,
