@@ -111,7 +111,7 @@ mod tests {
             + 36 * 4
             + MAX_INSTANCES * 5 * 80
             + 2*80
-            + [Detail::Overhead,Detail::Fitted].into_iter().map(|detail|{let m=source.mesh(Key{kind:Kind::Bike,courier:None,detail});3*m.vertices().len()*40+(0..3).map(|p|source.bike_part_indices(detail,p).len()*4).sum::<usize>()}).sum::<usize>();
+            + [Detail::Overhead,Detail::Fitted].into_iter().map(|detail|{let m=source.mesh(Key{kind:Kind::Bike,courier:None,detail});(0..3).map(|p|source.bike_part_indices(detail,p).len()*4).sum::<usize>()}).sum::<usize>();
         assert!(gpu < 16*1024*1024,"complete actual source+wheel GPU bank fits unchanged16MiB");
     }
     #[test]
@@ -144,7 +144,10 @@ mod tests {
         for _ in 0..BODY_KEYS{packets.rotate_left(1);let(status,ranges)=frame.prepare(&packets).unwrap();assert_eq!((status.frames,status.wheel_parts),(BODY_KEYS,2*BODY_KEYS));for p in &packets{let k=BODY_KEYS+slot(p.key)*3;assert_eq!(ranges[k].len(),1);assert_eq!(ranges[k+1].len(),1);assert_eq!(ranges[k+2].len(),1);}}
         assert_eq!(crate::city_cars::tests::ALLOCS.replace(None),Some(0));assert_eq!(frame.cpu_bytes(),capacity);
         let baseline=source.meshes().iter().chain(source.parcel_meshes()).map(|m|m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+24*40+36*4+MAX_INSTANCES*5*80;
-        let split=source.meshes().iter().chain(source.parcel_meshes()).map(|m|3*m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+2*RIDDEN_CAPACITY*80;
+        let split=source.meshes().iter().chain(source.parcel_meshes()).map(|m|m.indices().len()*4).sum::<usize>()+2*RIDDEN_CAPACITY*80;
+        let removed_duplicates=source.meshes().iter().chain(source.parcel_meshes()).map(|m|3*m.vertices().len()*40).sum::<usize>();
+        assert_eq!(removed_duplicates,7_613_760,"same20 authentic keys; only repeated immutable vertex allocations removed");
+        assert_eq!(ridden_gpu_bytes(&source,&parts),baseline+split,"complete retained base vertices, all part indices and pose banks");
         let upload=source.meshes().iter().chain(source.parcel_meshes()).map(|m|(m.vertices().len()*40).max(m.indices().len()*4)).max().unwrap();
         eprintln!("actual20page ridden GPU current={} upload={} total={} partitionCPU={} frameCPU={}",baseline+split,upload,baseline+split+upload,wheels.retained_bytes(),frame.cpu_bytes());assert!(baseline+split+upload<16*1024*1024);
         assert!(Frame::new(&parts).prepare(&packets).is_err());
@@ -513,7 +516,7 @@ pub struct ReadyCityCycles {
 /// Source Arcs are charged once by the prepared-asset owner.
 pub const RIDDEN_CPU_CAPACITY_BYTES:usize=size_of::<ReadyCityCycles>()+MAX_INSTANCES*8+(MAX_INSTANCES+2*RIDDEN_CAPACITY)*(size_of::<Tagged>()+size_of::<Packed>())+MAX_INSTANCES*4*size_of::<Packed>()+DRAW_KEYS*size_of::<Mesh>();
 pub fn ridden_gpu_bytes(source:&PreparedCycles,parts:&PreparedParts)->usize{
-    source.meshes().iter().chain(source.parcel_meshes()).map(|m|4*m.vertices().len()*40+2*m.indices().len()*4).sum::<usize>()+parts.crank_vertices().len()*40+parts.crank_indices().len()*4+(MAX_INSTANCES*5+2*RIDDEN_CAPACITY)*POSE_BYTES
+    source.meshes().iter().chain(source.parcel_meshes()).map(|m|m.vertices().len()*40+2*m.indices().len()*4).sum::<usize>()+parts.crank_vertices().len()*40+parts.crank_indices().len()*4+(MAX_INSTANCES*5+2*RIDDEN_CAPACITY)*POSE_BYTES
 }
 impl ReadyCityCycles {
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
@@ -526,11 +529,10 @@ impl ReadyCityCycles {
             + self.cranks.size()
             + self.crank.vertices.size()
             + self.crank.indices.size()
-            + self
-                .meshes
-                .iter()
-                .map(|m| m.vertices.size() + m.indices.size())
-                .sum::<u64>()
+            // Every split draw aliases its own key's immutable base vertex
+            // buffer. Count each allocation once, retaining ALL part indices.
+            + self.meshes.iter().take(BODY_KEYS).map(|m|m.vertices.size()).sum::<u64>()
+            + self.meshes.iter().map(|m|m.indices.size()).sum::<u64>()
     }
     pub fn retained_cpu_bytes(&self) -> usize {
         size_of::<Self>() - size_of::<Frame>()
@@ -825,7 +827,7 @@ impl Renderer {
             + box_vertices.len() * 40
             + parts.crank_indices().len() * 4
             + MAX_INSTANCES * 5 * 80;
-        let extra=if external_bike{source.meshes().iter().chain(source.parcel_meshes()).take(if ridden.is_some(){BODY_KEYS}else{2}).map(|m|3*m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+2*if ridden.is_some(){RIDDEN_CAPACITY}else{1}*80}else{0};
+        let extra=if external_bike{source.meshes().iter().chain(source.parcel_meshes()).take(if ridden.is_some(){BODY_KEYS}else{2}).map(|m|m.indices().len()*4).sum::<usize>()+2*if ridden.is_some(){RIDDEN_CAPACITY}else{1}*80}else{0};
         // The current bank and the largest mapped/upload resource coexist.
         // Budget that overlap before creating any new GPU buffer.
         let upload=source.meshes().iter().chain(source.parcel_meshes()).map(|m|(m.vertices().len()*40).max(m.indices().len()*4)).max().unwrap_or(0);
@@ -852,7 +854,20 @@ impl Renderer {
         };
         let mut meshes=Vec::with_capacity(DRAW_KEYS);
         for m in source.meshes().iter().chain(source.parcel_meshes()){meshes.push(mesh(m.vertices(),m.indices()));}
-        if external_bike{for m in source.meshes().iter().chain(source.parcel_meshes()).take(if ridden.is_some(){BODY_KEYS}else{2}){let key=m.key();for p in 0..3{let indices=if let Some(r)=ridden{r.indices(key,p).context("actual Bike variant partition absent")?}else{source.bike_part_indices(key.detail,p)};meshes.push(mesh(m.vertices(),indices));}}}
+        ensure!(meshes.len()==BODY_KEYS,"complete immutable cycle-key base buffers");
+        if external_bike{for (slot,m) in source.meshes().iter().chain(source.parcel_meshes()).take(if ridden.is_some(){BODY_KEYS}else{2}).enumerate(){
+            // Same genuine key and unchanged attribute bits. These VERTEX-only
+            // buffers are never morph/CopyDst writers; only instance matrices
+            // and the independent part indices differ between these draws.
+            ensure!(meshes[slot].vertices.usage()==wgpu::BufferUsages::VERTEX,"immutable cycle-key vertices have no morph/CopyDst writer");
+            let vertices=meshes[slot].vertices.clone();let key=m.key();
+            for p in 0..3{
+                let indices=if let Some(r)=ridden{r.indices(key,p).context("actual Bike variant partition absent")?}else{source.bike_part_indices(key.detail,p)};
+                let indices_buffer=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("actual source cycle split triangles"),contents:bytemuck::cast_slice(indices),usage:wgpu::BufferUsages::INDEX});
+                meshes.push(Mesh{vertices:vertices.clone(),indices:indices_buffer,count:indices.len()as u32});
+                ensure!(meshes.last().unwrap().vertices==meshes[slot].vertices,"same immutable cycle-key GPU vertex owner");
+            }
+        }}
         let crank = mesh(&box_vertices, parts.crank_indices());
         let buffer = |count, label| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -941,6 +956,10 @@ impl Renderer {
             _empty_layout: empty_layout,
             frame: Frame::new_ridden(parts,ridden.is_some()),
         };
+        ensure!(
+            ready.buffer_bytes()==(payload+extra)as u64,
+            "actual unique cycle buffers match prepaid resident quote"
+        );
         ensure!(
             ready.buffer_bytes() <= 16 * 1024 * 1024,
             "cycle GPU bank budget"
