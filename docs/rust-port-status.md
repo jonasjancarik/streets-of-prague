@@ -1,5 +1,29 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R156–R158 on 6 December
+
+Native R156 (`fa39a43f`, frozen `78219f30`) reaches rendered TPV/overhead play
+for 800 fixed steps, with required ground and signs ready. Its ordinary route
+then refuses the eighth required physics tile: 135,732,092 shape bytes exceed
+the historical 125 MiB allowance. That failed receipt remains failed. The
+integrated native full-city profile funds 192 MiB shapes, 19 MiB records and
+a 2 GiB CPU cache; browser and historical fixture profiles remain unchanged.
+Actual streaming, walking and driving with the new profile remain required.
+
+R155d builds and 13 affected cases passed. Its browser first frame succeeds,
+then quadratic unknown-kerb filling exhausts the existing crowd work limit.
+The integrated linear fill preserves Source order and the original error;
+the next browser gameplay route must qualify it. No performance claim is made.
+
+The current batch also contains global avatar/coarse-role selection, portable
+soft shadows, prepaid owned role headers and bounded close-context ray reuse.
+Actual Praha `2_17` geometry and labels now pass with no missing artwork;
+full-city `0_36` execution is pending the context-query fix. R158 declaration
+checks found an XR constructor call and an oversized diagnostic JSON macro;
+their owners are returning fixes together with the connected browser Metro
+feature. Foundation-only Native compilation passes. All remaining donors,
+visual families, platform, browser and release gates stay open.
+
 ## Current integration, R154/R155 on 6 December
 
 R154 source559f5260 passes every batched strict/build gate and12 executed
