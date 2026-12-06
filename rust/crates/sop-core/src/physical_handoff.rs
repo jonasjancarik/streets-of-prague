@@ -90,9 +90,10 @@ impl Physics {
     }
     /// Apply already committed Source contact/heading deltas to temporary
     /// scalars, without touching the old owner, allocating or integrating.
-    pub(super) fn absorbed_motion(&self, car: &Car) -> Option<Motion> {
+    pub(super) fn absorbed_motion(&self, car: &Car) -> Option<Motion> {self.absorbed_source_motion(car,false)}
+    fn absorbed_source_motion(&self,car:&Car,committed_contact:bool)->Option<Motion>{
         let (dx, dy) = (car.x - self.wrote[0], car.y - self.wrote[1]);
-        if crate::interaction::distance(dx, dy) > 4.
+        if (!committed_contact && crate::interaction::distance(dx, dy) > 4.)
             || !(self.p.x + self.v.x + self.q.w).is_finite()
         {
             return None;
@@ -134,6 +135,9 @@ impl Physics {
         let s = self
             .absorbed_motion(car)
             .ok_or(HandoffError::Unreconciled)?;
+        self.motion_handoff(car,&s)
+    }
+    fn motion_handoff(&self,car:&Car,s:&Motion)->Result<Handoff,HandoffError>{
         let out = Handoff {
             origin: (s.p - s.r * self.cg).to_array(),
             axes: [
@@ -156,6 +160,18 @@ impl Physics {
         };
         out.validate(car)?;
         Ok(out)
+    }
+    /// Only the shared host's completed, authenticated contact batch may use
+    /// this path. Unknown handoff corrections retain the ordinary4m refusal.
+    fn source_contact_motion(&self,car:&Car)->Result<Motion,HandoffError>{
+        let profile=car.four_wheel().ok_or(HandoffError::RequiresFourWheel)?;
+        if profile.physical_spec!=self.spec||profile.axles!=self.axles||car.external_motion.is_some()
+            ||![car.x,car.y,car.h,car.vx,car.vy,car.w,self.mass].into_iter()
+                .chain(self.p.to_array()).chain(self.v.to_array()).chain(self.q.to_array())
+                .chain(self.omega.to_array()).chain(self.inertia.to_array()).chain(self.wrote).all(f64::is_finite)
+            ||self.mass<=0.||self.inertia.min_element()<=0.{return Err(HandoffError::Invalid);}
+        let motion=self.absorbed_source_motion(car,true).ok_or(HandoffError::Unreconciled)?;
+        self.motion_handoff(car,&motion)?;Ok(motion)
     }
     /// Allocate the normal Source body representation without planting it on
     /// terrain. The caller retains the old authority until this returns ready.
@@ -190,6 +206,26 @@ impl Physics {
     pub fn publish_handoff(&mut self, car: &mut Car) {
         let (x, y) = (car.x, car.y);
         self.publish(car, 0., x, y);
+    }
+}
+
+impl Car{
+    /// Read-only preflight for the shared authenticated completed-contact tail.
+    /// No public handoff/unknown-correction guard is relaxed by this operation.
+    pub fn validate_source_contact_correction(&self)->Result<bool,HandoffError>{
+        self.physical.as_ref().map(|p|p.source_contact_motion(self)).transpose().map(|m|m.is_some())
+    }
+    /// The caller first validates the WHOLE completed contact union and retains
+    /// exclusive actual owners through commit. The same Box is restored on all
+    /// paths; no pose, wheel state, time or solver update is performed here.
+    pub fn commit_source_contact_correction(&mut self)->Result<bool,HandoffError>{
+        let Some(mut physical)=self.physical.take() else{return Ok(false);};
+        let motion=physical.source_contact_motion(self);
+        if let Ok(ref s)=motion{
+            physical.p=s.p;physical.v=s.v;physical.q=s.q;physical.omega=s.omega;physical.r=s.r;
+            physical.wrote=[self.x,self.y,self.h,self.vx,self.vy,self.w];
+        }
+        self.physical=Some(physical);motion.map(|_|true)
     }
 }
 
@@ -281,6 +317,18 @@ mod tests {
             let bent=old.handoff(&car).unwrap();assert_eq!(bent.bent_by,Some(1));assert!(bent.wheel_damage.iter().any(|w|w.toe!=0.&&w.grip<1.&&w.scrub>0.));
             let returned=Physics::from_handoff(&car,&bent).unwrap();assert_eq!(returned.wheel_damage(),old.wheel_damage());assert_eq!(returned.bent_by(),old.bent_by());
             let mut invalid=bent;invalid.wheel_damage[0].grip=f64::NAN;assert!(Physics::from_handoff(&car,&invalid).is_err());
+            car.physical=Some(Box::new(returned));
+            car.x+=6.;car.vx+=0.7;car.w+=0.03;
+            let pointer=std::ptr::from_ref(car.physical.as_deref().unwrap());
+            assert_eq!(car.physical.as_ref().unwrap().handoff(&car).unwrap_err(),HandoffError::Unreconciled);
+            let pose=(car.x,car.y,car.h,car.vx,car.vy,car.w,car.origin,car.axes);
+            assert!(car.validate_source_contact_correction().unwrap());assert!(car.commit_source_contact_correction().unwrap());
+            assert_eq!(std::ptr::from_ref(car.physical.as_deref().unwrap()),pointer);
+            assert_eq!((car.x,car.y,car.h,car.vx,car.vy,car.w,car.origin,car.axes),pose);
+            let committed=car.physical.as_ref().unwrap().handoff(&car).unwrap();
+            car.vx=f64::NAN;assert!(car.validate_source_contact_correction().is_err());assert!(car.commit_source_contact_correction().is_err());
+            assert_eq!(std::ptr::from_ref(car.physical.as_deref().unwrap()),pointer);car.vx=pose.3;
+            let same=car.physical.as_ref().unwrap().handoff(&car).unwrap();assert_eq!(same.origin,committed.origin);assert_eq!(same.linear_velocity,committed.linear_velocity);
             eprintln!(
                 "police hot handoff {style:?}: Physics={} Handoff={} Controls={}",
                 std::mem::size_of::<Physics>(),
