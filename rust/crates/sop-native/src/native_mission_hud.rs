@@ -35,6 +35,7 @@ impl Note {
             | Event::WreckDone { paid, .. }
             | Event::GetawayDone { paid, .. }
             | Event::AmbulanceDone { paid }
+            | Event::TramDone { paid }
             | Event::FireDone { paid } => Some(Self::Done { paid }),
             _ => None,
         }
@@ -102,6 +103,7 @@ struct Cache {
     to: Name,
     sights: [Name; 3],
     tour_index: Option<usize>,
+    tram:Option<(u8,bool)>,
     offer: Option<i64>,
     minutes: Option<u64>,
     step: Option<usize>,
@@ -193,6 +195,7 @@ impl State {
             MissionState::Offer => {
                 let family = k.family.ok_or(Error::Invalid)?;
                 self.scratch[0].push_str(match family {
+                    Family::Tram=>text(k.lang,"Tram control - job offer","Tramvajový dispečink - nabídka práce"),
                     Family::Ambulance=>text(k.lang,"Ambulance control - job offer","Dispečink záchranky - nabídka práce"),
                     Family::Fire=>text(k.lang,"Fire control - job offer","Hasičský dispečink - nabídka práce"),
                     Family::Getaway=>text(k.lang,"Venca from the Regulars - job offer","Venca od Štamgastů - nabídka práce"),
@@ -232,6 +235,8 @@ impl State {
                             k.from
                         )
                     }
+                } else if family==Family::Tram {
+                    if cs{write!(self.text,"Když už sedíš v kabině: obsluž dalších 5 zastávek. Na každé zastav a otevři dveře.")}else{write!(self.text,"Since you’re in the cab anyway: serve the next 5 stops. Stop at each one and open the doors.")}
                 } else if family == Family::Courier {
                     let minutes = k.minutes.ok_or(Error::Invalid)?;
                     if cs {
@@ -291,6 +296,7 @@ impl State {
             MissionState::On => {
                 let family = k.family.ok_or(Error::Invalid)?;
                 let title = match family {
+                    Family::Tram=>text(k.lang,"Tram shift","Tramvajová směna"),
                     Family::Taxi => text(k.lang, "Taxi fare", "Taxikaření"),
                     Family::Ambulance=>text(k.lang,"Patient run","Převoz pacienta"),
                     Family::Fire=>text(k.lang,"Fire call","Výjezd k požáru"),
@@ -333,8 +339,13 @@ impl State {
                         .expect("String write"),
                         _ => return Err(Error::Invalid),
                     }
-                } else if step==0 && match family {Family::Wreck|Family::Fire=>k.steps==2,Family::Getaway=>k.steps==4,Family::Taxi|Family::Ambulance|Family::Courier|Family::Fetch=>k.steps==3,Family::Tour=>false} {
+                } else if step==0 && match family {Family::Tram|Family::Wreck|Family::Fire=>k.steps==2,Family::Getaway=>k.steps==4,Family::Taxi|Family::Ambulance|Family::Courier|Family::Fetch=>k.steps==3,Family::Tour=>false} {
                     self.text.push_str(title);
+                } else if family==Family::Tram {
+                    let (served,open)=k.tram.ok_or(Error::Invalid)?;
+                    if open{write!(self.text,"{} ({served} {} 5)",text(k.lang,"Wait for everyone to get on and off","Počkej, až všichni nastoupí a vystoupí"),text(k.lang,"of","z")).expect("String write");}
+                    else if k.from.len>0{if cs{write!(self.text,"Zastav u zastávky {} a otevři dveře ({served} z 5)",k.from)}else{write!(self.text,"Stop at {} and open the doors ({served} of 5)",k.from)}.expect("String write");}
+                    else{write!(self.text,"{} ({served} {} 5)",text(k.lang,"Drive on to the next stop","Pokračuj k další zastávce"),text(k.lang,"of","z")).expect("String write");}
                 } else if family==Family::Getaway {
                     let phase=step-usize::from(k.steps==4);
                     match phase {
@@ -402,7 +413,7 @@ impl State {
                             Family::Ambulance=>text(k.lang,"Pick up the patient at ","Naber pacienta: "),
                             Family::Courier =>
                                 text(k.lang, "Pick up the parcel at ", "Vyzvedni balík: "),
-                            Family::Tour | Family::Fetch | Family::Wreck | Family::Getaway => return Err(Error::Invalid),
+                            Family::Tram | Family::Tour | Family::Fetch | Family::Wreck | Family::Getaway => return Err(Error::Invalid),
                         },
                         k.from
                     )
@@ -418,7 +429,7 @@ impl State {
                             Family::Ambulance=>text(k.lang,"Take the patient to ","Odvez pacienta: "),
                             Family::Courier =>
                                 text(k.lang, "Bring the parcel to ", "Doruč balík: "),
-                            Family::Tour | Family::Fetch | Family::Wreck | Family::Getaway => return Err(Error::Invalid),
+                            Family::Tram | Family::Tour | Family::Fetch | Family::Wreck | Family::Getaway => return Err(Error::Invalid),
                         },
                         k.to
                     )
@@ -490,7 +501,7 @@ impl Cache {
             return Err(Error::Invalid);
         }
         if i.fetch_marked
-            && (i.plan.is_none_or(|p| !matches!(p.family(), Family::Fetch | Family::Wreck)) || s.state != MissionState::On)
+            && (i.plan.is_none_or(|p| !matches!(p.family(), Family::Fetch | Family::Wreck | Family::Fire)) || s.state != MissionState::On)
         {
             return Err(Error::Invalid);
         }
@@ -523,7 +534,10 @@ impl Cache {
             } else {
                 None
             };
-        let (from, to, pay) = if s.state == MissionState::Idle {
+        let tram=i.plan.and_then(Plan::tram);
+        let (from, to, pay) = if let Some(tram)=tram {
+            (Name::new(tram.target().map_or("",|p|place_name(i.lang,&p.name)))?,empty,money(s.pay)?)
+        } else if s.state == MissionState::Idle {
             (empty, empty, 0)
         } else {
             let p = i.plan.ok_or(Error::Invalid)?;
@@ -538,7 +552,7 @@ impl Cache {
             )
         };
         let is_tour = family == Some(Family::Tour);
-        let job_steps = if is_tour { 5 } else if family == Some(Family::Wreck) { 1 } else if family==Some(Family::Getaway){3}else{ 2 };
+        let job_steps = if is_tour { 5 } else if matches!(family,Some(Family::Tram|Family::Fire|Family::Wreck)) { 1 } else if family==Some(Family::Getaway){3}else{ 2 };
         if s.state == MissionState::On
             && (s.steps != job_steps && s.steps != job_steps + 1
                 || s.step.is_none_or(|step| step >= s.steps))
@@ -618,6 +632,7 @@ impl Cache {
             to,
             sights,
             tour_index,
+            tram:tram.map(|t|(t.served,t.open.is_some())),
             offer,
             minutes,
             step: s.step,

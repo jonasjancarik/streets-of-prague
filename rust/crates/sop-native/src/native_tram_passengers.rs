@@ -1,6 +1,6 @@
 //! passengers.ts: real stop/door policy over NativeCrowd, not a person mover.
 use crate::native_crowd::NativeCrowd;
-use anyhow::{Result, ensure};
+use anyhow::{Context,Result, ensure};
 use sop_core::{
     city_identity::CityActorId,
     crowd::{State as PersonState, Wardrobe},
@@ -11,6 +11,7 @@ use sop_core::{
 use std::{collections::BTreeMap, mem::size_of, sync::Arc};
 #[derive(Clone, Copy)]
 struct Stop {
+    name_key:u32,
     route: usize,
     halt: usize,
     part: Part,
@@ -54,7 +55,9 @@ impl Passengers {
                     continue;
                 }
                 grid.entry(key(part)).or_default().push(stops.len());
-                stops.push(Stop { route, halt, part });
+                let name_key=stops.iter().find(|s|lines[s.route].halts[s.halt].name==h.name)
+                    .map_or_else(||u32::try_from(stops.len()).map_err(anyhow::Error::from),|s|Ok(s.name_key))?;
+                stops.push(Stop { name_key,route, halt, part });
             }
         }
         Ok(Self {
@@ -84,6 +87,11 @@ impl Passengers {
                 .map(|v| v.capacity() * size_of::<usize>())
                 .sum::<usize>()
             + self.boarding.capacity() * size_of::<CityActorId>()
+    }
+    pub fn mission_stop<'a>(&self,service:&'a Service,index:usize)->Result<sop_core::tram_mission::Stop<'a>>{
+        let stop=self.stops.get(index).context("actual tram mission stop")?;
+        let name=&service.lines().get(stop.route).context("actual tram mission line")?.halts.get(stop.halt).context("actual tram mission halt")?.name;
+        Ok(sop_core::tram_mission::Stop{key:stop.name_key,name,point:[stop.part.x,stop.part.y]})
     }
     fn near(&self, p: Part, r: f64) -> impl Iterator<Item = usize> + '_ {
         // Explicit Source i/j bucket order, then original insertion order.
