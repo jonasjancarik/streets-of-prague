@@ -17,7 +17,7 @@ let contextLost=false,contextLosses=0,contextRestores=0,pendingRecovery=false;
 let padLabel='';
 let xrPreparing=false;
 let stepping=false;
-const metro=new MetroUI(()=>game,{allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped,changed:()=>{keys.clear();touch?.clear();previous=undefined;},failure:error=>fail(error)});
+const metro=new MetroUI(()=>game,{allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!sourceRestoring&&!help?.shown(),changed:()=>{keys.clear();touch?.clear();previous=undefined;},failure:error=>fail(error)});
 addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||!game)return;if(metro.key(e.code,e.repeat)){e.preventDefault();e.stopImmediatePropagation();}},true);
 const fingers=new Map();let spread=0;
 function clearCamera(){drag=null;fingers.clear();spread=0;}
@@ -77,7 +77,7 @@ const mapBox=document.querySelector('#map'),mapCanvas=document.querySelector('#m
 let mapShown=false,mapWasPaused=false,mapView=null,mapRevision=null,mapSegments=null,navPaint=0,navNotice='';
 const mapKeys={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',Enter:'confirm',KeyE:'confirm',Space:'confirm',KeyK:'stop',Equal:'zoom_in',NumpadAdd:'zoom_in',Minus:'zoom_out',NumpadSubtract:'zoom_out',Escape:'close'};
 const mapPadKeys={Escape:'close',Enter:'confirm',KeyE:'confirm',ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',KeyF:'zoom_in',ShiftLeft:'zoom_out'};
-function mapBusy(){return !game||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||sourceRestoring||xr.active||xr.busy;}
+function mapBusy(){return !game||game.metro_active()||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||sourceRestoring||xr.active||xr.busy;}
 function openMap(){
  if(help?.shown()||mapShown||settingsShown||mapBusy())return false;
  const nav=JSON.parse(game.navigation_state());

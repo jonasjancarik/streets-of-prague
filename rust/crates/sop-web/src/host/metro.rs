@@ -8,7 +8,7 @@ impl WebGame{
         let Some(source)=self.source.as_mut()else{return Ok(false)};
         let Some(city)=source.traffic.as_ref()else{return Ok(false)};
         if city.held||!city.ready(){return Ok(false);}
-        let Some(metro)=source.metro.as_mut()else{return Ok(source.metro_pending())};
+        let Some(metro)=source.metro.as_mut()else{return Ok(false)};
         if metro.trip.active(){return Ok(true);}
         let Some((station,_,_))=metro.nearest_entry([self.game.walker.x,self.game.walker.y]).filter(|(_,_,d)|*d<5.)else{return Ok(false)};
         if source.physics.as_ref().is_none_or(|p|!p.credit_ready()||p.scene.r2_pending_contacts()){return Ok(true);}

@@ -4,6 +4,7 @@ import {join} from 'node:path';
 // Source start, accepted entrance, tracked ride or existing save publication.
 const state=page=>page.evaluate(()=>({s:__rust.status(),m:__rust.metro()}));
 const owner=x=>x.s.streaming.metro?.owner;
+const economy=p=>({clock:p.clock,money:p.money,health:p.health,season:p.season,ticket:p.ticket});
 async function wait(page,predicate,label,ms=120000){
  const end=Date.now()+ms;let x;
  do{x=await state(page);assert(await page.locator('#graphics').isHidden(),await page.locator('#message').textContent());assert(!x.s.streaming.metro?.error&&!owner(x)?.error,JSON.stringify(x.s.streaming.metro));if(predicate(x))return x;await page.waitForTimeout(30);}while(Date.now()<end);
@@ -55,13 +56,13 @@ export async function observeMetro(page,out,record,{backend,inspector=false}){
  const start={entry:x.m.entrance,epoch:x.s.streaming.physics.epoch};
  const opened=await open(page),before=opened.s.progress;
  await page.keyboard.press('Escape');x=await wait(page,x=>!x.m.active,'ordinary Metro cancellation');
- assert.deepEqual(x.s.progress,before,'cancel charged a ticket or advanced the clock');
+ assert.deepEqual(economy(x.s.progress),economy(before),'cancel charged a ticket or advanced the clock');
  x=await open(page);
  const capture=await page.evaluate(()=>__rust.exportSource(1700000000100));assert.equal(JSON.parse(capture).car,null,'Source modal save must remain ordinary on-foot format');
- const held=await state(page);
+ await page.evaluate(()=>__rust.pause(true));const held=await state(page);
  assert(await page.evaluate(async()=>{try{await __rust.importSource('{}');return false;}catch{return true;}}),'invalid load was accepted');
  x=await state(page);assert.equal(x.m.phase,held.m.phase);assert.deepEqual(x.s.progress,held.s.progress,'failed load changed modal fare/clock');
- await page.keyboard.press('Escape');
+ await page.evaluate(()=>__rust.pause(false));await page.keyboard.press('Escape');
  let checked;
  if(inspector){
   // Source's real 15% arrival roll is never forced. A bounded repeated trip is

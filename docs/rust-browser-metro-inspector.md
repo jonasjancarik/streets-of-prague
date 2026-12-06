@@ -106,7 +106,15 @@ Declaration receipt: `.codex-attachments/metro-metadata/six-wasm-pass.json` and
 `*-release.args/log`, based on actual Root Web fingerprint
 `46dd318bd43fe25d`, compiler1.100.1,125 exact third-party artifacts SHA-pinned
 before/after, with all Core/World/App/Physics/Render/Web rebuilt in this lane.
-The largest complete scratch was145,241,391B (<150MiB). The initial stale debug
+The largest complete scratch was145,283,269B (<150MiB). The initial stale debug
 web_sys feature diagnostics and the actual local fixes are retained separately.
 Native wrapper declarations/tests, actual Naga/GLES emission tests and both
 backend/device/global-fit/journey gates remain Root's combined checks.
+
+Final private reconciliation includes Root81dc (global770, kerb work and Native
+memory profile). The boxed Scene retains the exact existing Shared contract;
+its missing explicit profile initializer was returned independently as27db6b60.
+All six own strict Wasm units pass after that reconciliation. XR preparation
+also passes the actual accepted shadow request and GL2 backend to the new cold
+quote. Native/service gameplay and the existing shared128/125MiB browser Scene
+profile are not raised by this feature.
