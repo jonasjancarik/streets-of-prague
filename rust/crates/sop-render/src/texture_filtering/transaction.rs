@@ -32,6 +32,7 @@ struct PreparedFiltering {
     shops: Option<wgpu::BindGroup>,
     trees: Option<wgpu::BindGroup>,
     vegetation: Option<wgpu::BindGroup>,
+    ironwork:Option<wgpu::BindGroup>,
     fences: Option<Vec<wgpu::BindGroup>>,
     charles: Option<[wgpu::BindGroup; 2]>,
     passages: Option<[wgpu::BindGroup; 10]>,
@@ -279,6 +280,7 @@ impl Renderer {
         if let Some(x) = &self.standing_trees {
             next.trees = Some(x.stage_filtering(d, q));
         }
+        if let Some(x)=&self.street_ironwork{next.ironwork=Some(x.stage_filtering(d,q));}
         if let Some(x) = &self.street_vegetation {
             next.vegetation = Some(x.stage_filtering(d, q));
         }
@@ -372,6 +374,7 @@ impl Renderer {
         if let (Some(x), Some(value)) = (&mut self.standing_trees, next.trees) {
             x.publish_filtering(value);
         }
+        if let(Some(x),Some(value))=(&mut self.street_ironwork,next.ironwork){x.publish_filtering(value);}
         if let (Some(x), Some(value)) = (&mut self.street_vegetation, next.vegetation) {
             x.publish_filtering(value);
         }
