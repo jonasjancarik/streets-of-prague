@@ -1,5 +1,26 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R145 on 6 December
+
+The larger Source candidate now also includes authentic tree-wood detail and
+all six close-facade count/reach/keep consumers. The original tree physics bank
+is unchanged; four exact additional variants and cold/current/recovery loans
+stay inside existing global envelopes. Close selection uses Source0/8/12/24/36/54
+with its original ordering/hysteresis;54 selected +16 retained stairs derive the
+paid70-group envelope without Scene/body/stair growth. Full presets/Auto stay
+closed until every genuine consumer is ready. Actual all-map art generation,
+Home wall5208 classification and device fit remain open.
+
+R143 all four strict gates pass, including the feature-disabled foundation.
+Fast Core/App/Physics/World test-target types pass. Broader old Render and Native
+include-source carriers fail after private API changes; failed receipts remain
+R144/R144b. Park those unrelated carriers rather than expand precision/corpus
+work. Actual Render library and Native binary unit targets remain in the batch.
+Public plaster and precipitation fixture API corrections retain their checks.
+Native parked/pavement uses the genuine default Source R2 launch, so its same
+ordinary scenario also qualifies the implicit startup policy. No actual first
+frame/ground/patrol success is inferred from source or type checks.
+
 ## Current integration, R143 on 6 December
 
 Eight actual R142b affected cases pass: genuine Source handoff, cold/live saved

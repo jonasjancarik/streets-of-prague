@@ -2,24 +2,28 @@
 
 ## Current critical path and owners
 
-1. Integration owns R143: real conditional level3 atlas, actual two-role Police
+1. Integration owns R145: real conditional level3 atlas, actual two-role Police
    funding and default Source R2, with existing handoff/damage/AA/probe changes.
    R142b all strict gates and eight actual affected cases pass; one App fixture
    import is corrected pending execution. Batch fast test type checks, linked
    affected checks and both production builds, then serialize ordinary Native
    parked/pavement/default and full browser Source routes. Reuse unchanged cases.
 2. Gameplay owner bus_recovery returned contact-tail/default Source R2,
-   integrated. It now preflights and completes genuine Metro inspector evasion,
-   call/owed/arrest/escalation through existing Police/player contracts, including
-   UI/save/shared host wiring and one existing ordinary interaction scenario.
+   integrated. It found Native inspector escalation already implemented; browser has no
+   reachable Ujezd Metro entrance. It first delivers genuine bounded Praha
+   Source startup/arrival/topology using existing Native/shared interest and
+   lease contracts, then browser Metro/inspection through the same Police/player
+   behavior. No fabricated entrances or full-map Graph allocation.
 3. Presentation owner lighting_recovery returned full probe interest and actual
-   inactive level3 atlas ownership, integrated. It now owns authentic Source
-   tree-wood variants, same placement/physics/pose ABI and prepaid Cache/GPU
-   ownership through recovery. No complete presets/Auto or device-fit claim.
+   inactive level3 atlas ownership, integrated. Authentic Source tree-wood
+   variants and prepaid Cache/recovery are integrated. It now owns live Native
+   soft-shadow specialization through actual existing pipeline/map transactions;
+   all pass/sample roles and browser obligations remain explicit.
 4. Browser/world owner sedan_recovery returned actual two-role controller loans,
-   integrated. It resumes Source close-facade54 count/reach/keep and actual art
-   inventory/generation, preserving pinned profiles and coarse fallback. Current
-   e871 is incomplete; missing Home3528 art and5208 Source ownership need truth.
+   integrated. Whole Source close-facade54 and safe actual-art pipeline are integrated. It
+   now wires genuine fewReach into Native Metro-marker presentation, then other
+   actual fittings. Root executes compiled/all-map artwork and5208 provenance;
+   no fake whole-preset or generated-data completion.
 5. Authorized Claude map/address and local browser F1 are integrated. No duplicate
    worker is running. Configured cap8; actual Codex runtime slots4 including
    integration. Keep task-scoped private-source permissions and all remaining
