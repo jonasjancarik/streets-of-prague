@@ -181,7 +181,8 @@ impl App {
             .gpu
             .as_ref()
             .map(|g| (g.config.width, g.config.height))?;
-        if extent != (layout.width, layout.height)
+        let actual_window=self.window.as_ref()?.inner_size();
+        if extent!=(actual_window.width,actual_window.height)||extent != (layout.width, layout.height)
             || !x.is_finite()
             || !y.is_finite()
             || x < 0.

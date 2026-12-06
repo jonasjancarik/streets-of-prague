@@ -497,7 +497,11 @@ impl PostFrame {
         extent: [u32; 2],
         exposure: f64,
     ) -> Result<Self> {
+        Self::new_for_aspect(settings,scene,projection,view,extent,exposure,extent[0] as f64/extent[1] as f64)
+    }
+    pub fn new_for_aspect(settings:PostSettings,scene:&PostScene,projection:DMat4,view:DMat4,extent:[u32;2],exposure:f64,aspect:f64)->Result<Self>{
         settings.validate()?;
+        ensure!(aspect.is_finite()&&aspect>0.,"post actual viewport aspect");
         ensure!(extent[0] > 0 && extent[1] > 0, "post extent must be nonzero");
         ensure!(
             scene.blur.is_finite() && (0. ..=1.).contains(&scene.blur),
@@ -510,7 +514,7 @@ impl PostFrame {
             .then(|| AmbientUniform::frame(settings.ao_level, projection, extent))
             .transpose()?;
         let bloom = BloomState::new(scene.night, scene.wet, exposure)?;
-        let aspect = extent[0] as f64 / extent[1] as f64;
+
         let [bw, bh] = bloom_extents(extent)[0];
         let mut u = PostUniform {
             proj: projection.as_mat4().to_cols_array_2d(),

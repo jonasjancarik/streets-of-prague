@@ -1,4 +1,5 @@
 //! GPU resources and draw submission only; no filesystem, windows or simulation.
+pub mod render_resolution;
 use anyhow::{Context, Result};
 use sop_core::Camera;
 use sop_world::{Mesh, Vertex};

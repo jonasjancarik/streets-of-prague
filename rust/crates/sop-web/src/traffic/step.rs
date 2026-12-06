@@ -452,6 +452,7 @@ impl City {
                 offscreen: &mut offscreen,
                 profile: shared::Profile::NativeKnownActors,
             };
+            let mut people_error = None;
             let rest = self.bridge.finish_population_polling(
                 &mut self.runtime.traffic,
                 &mut owner.motion,
@@ -462,14 +463,14 @@ impl City {
                 &mut || random.draw(),
                 admission,
                 &mut ready,
-                |_,draw,_|people::scatter(&mut self.crowd,&self.roads,&self.coverage,field,self.at,world,scope.camera,scope.radius,scope.wardrobe,true,draw,&mut|p|assets.person(mvp,p)).map_err(|_|sop_core::network::NetworkError::Invalid("actual Source pedestrian life")),
+                |_,draw,_|people::scatter(&mut self.crowd,&self.roads,&self.coverage,field,self.at,world,scope.camera,scope.radius,scope.wardrobe,true,draw,&mut|p|assets.person(mvp,p)).map_err(|error|{people_error=Some(error);sop_core::network::NetworkError::Invalid("actual Source pedestrian life")}),
                 None,
                 &mut |v| {
                     drop(v);
                     Ok(())
                 },
                 |_,_,_,_,_|Ok(true),
-            )?;
+            ).map_err(|error|people_error.map_or_else(||anyhow::Error::from(error),|error|error.context("actual Source pedestrian life")))?;
             if let Some(population) = rest {
                 pending.population = Some(population);
                 self.wait = Some("actual_source_population");

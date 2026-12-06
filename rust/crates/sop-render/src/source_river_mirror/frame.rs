@@ -129,7 +129,10 @@ pub struct RiverFrame {
 impl RiverFrame {
     /// `drawing`: the scene target's extent (Source getDrawingBufferSize).
     pub fn new(view: ViewInput, drawing: [u32; 2], plane: f64, medium: bool) -> Result<Self> {
-        let mut mirror = MirrorFrame::new(view, drawing, plane)?;
+        Self::new_for_aspect(view,drawing,plane,medium,drawing[0]as f32/drawing[1]as f32)
+    }
+    pub fn new_for_aspect(view:ViewInput,drawing:[u32;2],plane:f64,medium:bool,aspect:f32)->Result<Self>{
+        let mut mirror = MirrorFrame::new_for_aspect(view, drawing, plane,aspect)?;
         let extent = river_extent(drawing, medium);
         ensure!(extent[0] <= SINK && extent[1] <= SINK, "river extent exceeds its sink");
         mirror.extent = extent;

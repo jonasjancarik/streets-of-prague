@@ -86,7 +86,7 @@ impl State {
         self.last_error = None;
         self.applied = self.applied.saturating_add(1);
     }
-    fn refuse(&mut self, row: Row, error: &anyhow::Error) {
+    pub(super) fn refuse(&mut self, row: Row, error: &anyhow::Error) {
         tracing::warn!(?row, error = %format!("{error:#}"), "graphics setting refused; previous kept");
         self.refused = Some(row);
         self.last_error = Some(format!("{error:#}"));
@@ -224,6 +224,7 @@ impl App {
             Edit::Canopy(on)=>self.graphics_canopy(on),
             Edit::LightFx(on)=>self.graphics_light_fx(on),
             Edit::Filtering(chip)=>self.graphics_filtering(chip),
+            Edit::Sharpness(chip)=>self.graphics_sharpness(chip),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
             Edit::StreetDetail(on)=>self.graphics_street_detail(on),
             Edit::CloseRelief(on)=>self.graphics_close_relief(on),
@@ -275,7 +276,7 @@ impl App {
         let request = self.audio_preferences.graphics().effective();
         if request.as_ref().is_ok_and(|inputs| {
             self.gpu.as_ref().is_some_and(|g| {
-                g.renderer.texture_filtering().scale()!=inputs.aniso || g.renderer.shadow_quality() != {
+                g.resolution.max_ratio()!=inputs.max_ratio || g.renderer.texture_filtering().scale()!=inputs.aniso || g.renderer.shadow_quality() != {
                     let mut q = shadow_request(*inputs);
                     q.lamp_level = self.options.lamp_shadows.unwrap_or(q.lamp_level);
                     q
@@ -395,6 +396,34 @@ impl App {
         match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_street_detail(on);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
             Err(error)=>{self.graphics_settings.refuse(Row::StreetDetail,&error);None}}
     }
+    pub(super) fn sharpness_edit_available(&self)->bool{
+        self.options.source_atmosphere&&self.game.paused&&!self.initializing&&!self.suspended&&!self.menu_loading
+        &&self.menu_candidate.is_none()&&self.pending_restore.is_none()&&self.cold_startup.is_none()
+        &&self.graphics_settings.pending_ground.is_none()&&self.streaming.is_some()
+        &&self.window.as_ref().is_some_and(|w|{let s=w.inner_size();s.width>0&&s.height>0})
+        &&self.gpu.as_ref().is_some_and(|g|g.source_target.is_some()&&g.target_credit.is_some()&&g.target_failed_credit.is_none())
+    }
+    fn graphics_sharpness(&mut self,chip:u8)->Option<Persistence>{
+        let request=(||->Result<Effective>{
+            anyhow::ensure!(self.sharpness_edit_available(),"actual Source target owner is busy or unavailable");
+            anyhow::ensure!(self.options.dpr.is_none_or(|r|r==0.),"world pixel ratio is fixed for this run");
+            let next=self.audio_preferences.graphics().with_sharpness(chip).map_err(anyhow::Error::msg)?.effective().map_err(anyhow::Error::msg)?;
+            let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.max_ratio=old.max_ratio;
+            anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current sharpness kept");
+            let resolution=sop_render::render_resolution::Resolution::new(next.max_ratio,self.options.dpr)?;
+            let gpu=self.gpu.as_mut().context("actual Source target unavailable")?;
+            let window=self.window.as_ref().context("actual Sharpness window unavailable")?;
+            gpu.resize_resolution(window.inner_size(),&self.runtime,self.streaming.as_ref().map(|s|&s.cache),window.scale_factor(),resolution)?;Ok(next)
+        })();
+        match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_sharpness(chip);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
+            Err(error)=>{self.graphics_settings.refuse(Row::Sharpness,&error);None}}
+    }
+    pub(super) fn sharpness_status(&self)->serde_json::Value{
+        let gpu=self.gpu.as_ref();serde_json::json!({"max_ratio":self.graphics_settings.inputs.max_ratio,"fixed_ratio":self.options.dpr,"device_ratio":gpu.map(|g|g.device_ratio),
+        "display_extent":gpu.map(|g|[g.config.width,g.config.height]),"viewport_matches_window":gpu.zip(self.window.as_ref()).is_some_and(|(g,w)|{let s=w.inner_size();s.width==g.config.width&&s.height==g.config.height}),"render_extent":gpu.and_then(|g|g.source_target.as_ref()).map(|t|[t.extent().width(),t.extent().height()]),
+        "current_credit":gpu.and_then(|g|g.target_credit.as_ref()).map(|c|c.bytes()),"unacknowledged_credit":gpu.and_then(|g|g.target_failed_credit.as_ref()).map(|c|c.bytes()),
+        "target_owned_gpu_bytes":gpu.and_then(|g|g.source_target.as_ref()).map(|t|t.resource_bytes()),"live_ready":self.sharpness_edit_available()})
+    }
     pub(super) fn filtering_edit_available(&self)->bool{
         self.shadow_edit_available()&&self.graphics_settings.pending_ground.is_none()
             &&self.streaming.as_ref().is_some_and(|s|s.filtering_quiescent())
@@ -506,6 +535,8 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some(),
+            sharpness:sop_app::persistence::graphics::sharpness_chip(self.graphics_settings.inputs.max_ratio),
+            sharpness_fixed:self.options.dpr.is_some_and(|r|r!=0.),
             filtering:sop_app::persistence::graphics::filtering_chip(renderer.map_or(self.graphics_settings.inputs.aniso,|r|r.texture_filtering().scale())),
             look_ready:self.look_edit_available(),
             materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:sop_app::persistence::graphics::ground_fine_chip(c.ground_fine).unwrap_or(0),ground_flat:if c.ground_flat==8.{8}else{0},roofs:self.graphics_settings.inputs.roofs,clutter:self.graphics_settings.inputs.clutter,canopy:self.graphics_settings.inputs.canopy,lights:self.graphics_settings.inputs.lights}},
@@ -561,6 +592,7 @@ impl App {
             "whole_preset_ready": false,
             "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],
             "input_cpu_bytes": INPUT_CPU_BYTES,
+            "resolution":self.sharpness_status(),
             "texture_filtering":self.gpu.as_ref().map(|g|g.renderer.texture_filtering_status()),
             "filtering_live_ready":self.filtering_edit_available(),
             "applied": s.applied,

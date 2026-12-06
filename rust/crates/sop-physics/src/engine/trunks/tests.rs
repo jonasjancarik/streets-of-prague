@@ -69,6 +69,10 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     }
     for row in r2["ridden_bikes"].as_array().unwrap(){let kind=match row["readback"]["kind"].as_str().unwrap(){"bike"=>sop_core::two_wheel::Kind::Bike,"moto"=>sop_core::two_wheel::Kind::Moto,_=>panic!("actual source two-wheel")};add(&row["readback"],sop_core::driving::Car::from_two_wheel(kind,0.,0.,0.).unwrap().dimensions());}
     let roots=bodies.len();assert_eq!(roots,if old{8}else if parking{206}else{5});
+    // Production indexes this same fixed scratch, including empty slots. Keep
+    // its actual sort/read work in the capture rather than a shorter Vec-only
+    // carrier, while retaining every captured root and its conservative sweep.
+    bodies.resize(34+super::super::ridden::CAPACITY,None);
     let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
@@ -816,7 +820,11 @@ fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
         assert!(65_995_872 + 2 * (VERTICES * 48 + TRIANGLES * 256 + 4096) <= 63 * 1024 * 1024);
         assert!(65_995_872 + 4 * SHAPE_BYTES <= 94 * 1024 * 1024);
     }
-    assert!(Trunks::records_bytes() < 16 * 1024);
+    // Frozen R110 records plus exactly two inline node arrays/work counters.
+    // The existing Scene record reservation sees the complete new size before
+    // Trunks::prepare allocates; no vertices, shapes or per-frame Vec added.
+    assert_eq!(std::mem::size_of::<UpperNode>(), 64);
+    assert_eq!(Trunks::records_bytes(), 10_984 + 2*(UPPER_NODES*64+std::mem::size_of::<usize>()));
 }
 #[test]
 fn actual_ujezd_startup_pair_accepts_authored_upper_wood_fitting(){
@@ -830,7 +838,7 @@ fn actual_ujezd_startup_pair_accepts_authored_upper_wood_fitting(){
     let templates=[Template::prepare(&models,4).unwrap(),Template::prepare(&models,5).unwrap()];
     let trees=&tile.world.standing.as_ref().unwrap().instances;
     let broadleaf=trees.count()-trees.big-trees.shrubs-trees.conifers;
-    let mut reversed=0;
+    let mut reversed=0;let mut checked=[false;2];
     for (i,&matrix) in trees.matrices.iter().enumerate(){
         let unit=f64::from(matrix[5]);
         let crown=DVec3::new(f64::from(matrix[0]),f64::from(matrix[1]),f64::from(matrix[2])).length();
@@ -848,8 +856,48 @@ fn actual_ujezd_startup_pair_accepts_authored_upper_wood_fitting(){
             let join=f64::from(matrix[13])+0.2*unit;
             assert!(bounds.min.y<=join && join<=bounds.max.y,"Source join omitted for actual row {i}");
         }
+        let kind=usize::from(i>=broadleaf);
+        if !checked[kind] {
+            checked[kind]=true;
+            let template=&templates[kind];
+            let fit=WoodFit { matrix:DMat4::from_cols_array(&matrix.map(f64::from)),stem,rise:scale,outline:trees.outlines[i] };
+            for node in &template.upper_nodes {
+                if node.branches.min.x==f64::INFINITY {continue;}
+                let bounds=fit.node_bounds(node,template);
+                let first=template.wood_indices.start+usize::from(node.first)*3;
+                let end=first+usize::from(node.count)*3;
+                for tri in models.indices()[first..end].as_chunks::<3>().0 {
+                    let v=tri.map(|id|models.vertices()[id as usize]);
+                    if !v.iter().all(|v|v.part[0]>0.5)||!v.iter().any(|v|v.part[1]<0.) {continue;}
+                    for p in v.map(|v|wood_point(v,&fit.matrix,stem,scale,&fit.outline)) {
+                        assert!(bounds.min.cmple(p).all()&&p.cmple(bounds.max).all(),"real Source fitted wood escaped node at row{i}: {p:?} vs {:?}/{:?}",bounds.min,bounds.max);
+                    }
+                }
+            }
+            // Genuine authored upper faces supply touching and displaced
+            // query boxes. Compare the hierarchy with the former full exact
+            // scan: no geometry/tangency may disappear through pruning.
+            for tri in models.indices()[template.wood_indices.clone()].as_chunks::<3>().0.iter().step_by(97) {
+                let v=tri.map(|id|models.vertices()[id as usize]);
+                if !v.iter().all(|v|v.part[0]>0.5)||!v.iter().any(|v|v.part[1]<0.) {continue;}
+                let p=v.map(|v|wood_point(v,&fit.matrix,stem,scale,&fit.outline));
+                let centre=(p[0]+p[1]+p[2])/3.;
+                for centre in [centre,centre+DVec3::new(0.7,-0.4,0.2)] {
+                    let body=Bounds {min:centre-DVec3::splat(0.01),max:centre+DVec3::splat(0.01)};
+                    let brute=models.indices()[template.wood_indices.clone()].as_chunks::<3>().0.iter().any(|tri|{
+                        let v=tri.map(|id|models.vertices()[id as usize]);
+                        v.iter().all(|v|v.part[0]>0.5)&&v.iter().any(|v|v.part[1]<0.)&&triangle_box(v.map(|v|wood_point(v,&fit.matrix,stem,scale,&fit.outline)),body).unwrap()
+                    });
+                    let mut work=0;
+                    let indexed=upper_contact(&models,template,matrix,year,fit.outline,body,&mut work).unwrap();
+                    assert_eq!(indexed,brute,"actual Source upper contact differs at row{i}");
+                }
+            }
+        }
     }
     assert!(reversed>0,"actual initial source contains a legitimate reversed upper fitting");
+    assert!(checked.into_iter().any(|v|v),"actual canonical upper fits exercised");
+    eprintln!("actual upper hierarchy: records={}B (delta={}B), cold construction={} reads/merges; no vertices/shapes allocated",Trunks::records_bytes(),2*(UPPER_NODES*64+std::mem::size_of::<usize>()),templates.iter().map(|t|t.construction_work).sum::<usize>());
 }
 #[test]
 fn actual_row4_small_broadleaf_snaps_once_releases_only_itself_and_keeps_source_pose() {

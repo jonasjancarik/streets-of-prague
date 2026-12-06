@@ -80,7 +80,7 @@ impl Input {
                 && (0. ..=1.).contains(&amount),
             "mist actual bank/frame"
         );
-        let (projection, view) = v.camera.matrices(v.extent[0] as f32 / v.extent[1] as f32);
+        let (projection, view) = v.camera.matrices(v.aspect);
         let p = projection.to_cols_array_2d();
         let mut frame = [[0.; 4]; 8];
         frame[..4].copy_from_slice(&view.to_cols_array_2d().map(|r| r.map(|n| n as f32)));

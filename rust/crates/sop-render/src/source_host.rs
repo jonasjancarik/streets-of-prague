@@ -87,7 +87,7 @@ pub fn facade_frame(
     facade_frame_with_look(sky,camera,extent,wet,true)
 }
 pub fn facade_frame_with_look(sky:&crate::atmosphere::SourceSkyFrame,camera:sop_core::Camera,extent:SourceExtent,wet:f32,look:bool)->Result<SourceFramePacket>{
-    let aspect = extent.width() as f32 / extent.height() as f32;
+    let aspect = extent.aspect();
     let (projection, view) = camera.matrices(aspect);
     let view = AtmosphereView::new(
         CameraUniform::new(camera, aspect),
