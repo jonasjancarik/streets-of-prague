@@ -32,3 +32,36 @@ this Physics source and isolated output. No Cargo, codegen/link or GPU ran in
 this lane. The normal Native tracing filter now admits the narrow
 `sop_physics::standing` error target; previous standing-stage errors were hidden
 by its crate-only filter. Any remaining refusal reports its actual stage/work.
+
+R113 executed the corrected captured-profile carrier and still reached the real
+65,537 refusal at52_60 row54. The 1.3m all-axis replay padding remains intentionally
+more conservative than the recorded per-body sweeps; it is unchanged. The next
+change removes repeated canonical wood scans, rather than weakening that input.
+
+The identical lower-stem overlap proof now runs first. Once it requires a tree,
+the upper proof cannot change that same full-wood collider decision. Upper-only
+candidates use a cold127-node binary hierarchy per canonical model. Nodes split
+the original contiguous triangle ranges (1,080/1,456 triangles), so no triangle
+ordinal map, copied vertices or reordered Source candidates are necessary.
+Leaves contain at most23 original triangles and retain the same exact SAT test.
+
+Node bounds enclose the complete signed piecewise Source height fit, including
+its breakpoint, the convex outline/radial widening interval, the actual stem
+junction endpoints and conservative transform roundoff. Thus the triangles
+between the fitted vertices remain covered as well. The existing actual Ujezd
+fit case now checks every node against its real fitted geometry and compares
+indexed hits with the former full exact scan on genuine upper faces.
+
+On the actual64-bit layout, each node is64B. Two inline127-node arrays and two
+construction counters add16,272B: Trunks records grow from10,984 to27,256B.
+The existing Scene record-limit check reserves that full size before the sole
+Box allocation. Its existing Box header remains in Scene's own layout; there is
+no additional allocation, shape or per-frame heap storage. New construction
+reads/merges are metered too (5,561+7,065=12,626 for the authenticated models),
+once on cold bank creation, under the same65,536 work guard. Runtime traversal
+charges node reads, transformed bound corners/junctions and exact leaf work.
+
+Production and test strict metadata pass in the isolated matching Source graph.
+The R113 failure remains preserved. Execution of the updated dense carrier and
+the strengthened existing Ujezd case is pending Root's coherent CPU batch;
+this lane has not run Cargo, a linked carrier, GPU or a performance measurement.

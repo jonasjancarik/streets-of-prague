@@ -23,6 +23,66 @@ const VERTICES: usize = 45;
 const TRIANGLES: usize = 64;
 const SOURCE_RADIUS: f64 = 0.086;
 const WOOD_COUNTS: [(usize, usize); 2] = [(840, 1080), (1140, 1456)];
+// Six binary levels over the original canonical index order. Leaves contain
+// at most23 triangles; no copied vertices, per-frame allocation or new shape.
+const UPPER_NODES: usize = 127;
+const UPPER_LEAVES: usize = 63;
+#[derive(Clone, Copy)]
+struct UpperNode {
+    branches: Bounds,
+    junction: u64,
+    first: u16,
+    count: u16,
+}
+impl UpperNode {
+    const EMPTY: Self = Self {
+        branches: Bounds { min: DVec3::splat(f64::INFINITY), max: DVec3::splat(f64::NEG_INFINITY) },
+        junction: 0, first: 0, count: 0,
+    };
+}
+struct WoodFit {
+    matrix: DMat4,
+    stem: f64,
+    rise: f64,
+    outline: [f32; 8],
+}
+impl WoodFit {
+    fn node_bounds(&self, node: &UpperNode, template: &Template) -> Bounds {
+        let min = node.branches.min;
+        let max = node.branches.max;
+        let fit = |y: f64| if y < 0.2 { 0.2 - (0.2 - y) * self.rise } else { y };
+        // The circular outline interpolation and radial smoothstep are convex
+        // combinations. Include1, both signed extrema and roundoff; multiplying
+        // all endpoint pairs also covers nodes wholly on one side of the axis.
+        let lower = self.outline.into_iter().map(f64::from).fold(1., f64::min);
+        let upper = self.outline.into_iter().map(f64::from).fold(1., f64::max);
+        let pad = 64. * f64::EPSILON * (lower.abs() + upper.abs() + 1.);
+        let interval = |a: f64, b: f64| {
+            let p = [a*(lower-pad), a*(upper+pad), b*(lower-pad), b*(upper+pad)];
+            [p.into_iter().fold(f64::INFINITY, f64::min), p.into_iter().fold(f64::NEG_INFINITY, f64::max)]
+        };
+        let xs = interval(min.x, max.x);
+        let zs = interval(min.z, max.z);
+        // The signed lower-crown fit can reverse. Include its breakpoint, not
+        // just the fitted extrema of a nonlinear source interval.
+        let ys = [fit(min.y), fit(max.y), fit(0.2_f64.clamp(min.y, max.y))];
+        let ys = [ys.into_iter().fold(f64::INFINITY, f64::min), ys.into_iter().fold(f64::NEG_INFINITY, f64::max)];
+        let corners = xs.into_iter().flat_map(|x| ys.into_iter().flat_map(move |y| zs.into_iter().map(move |z| self.matrix.transform_point3(DVec3::new(x,y,z)))));
+        let mut out = Bounds::points(corners);
+        let mut mask = node.junction;
+        while mask != 0 {
+            let v = template.vertices[mask.trailing_zeros() as usize];
+            mask &= mask - 1;
+            // Authenticated lower-stem radius<SOURCE_RADIUS<.15: its actual
+            // outline widening is exactly1, including mixed junction faces.
+            let y = (-self.stem-0.01)*(1.-v.rise) + (0.2-1.5*self.rise)*v.rise;
+            let p = self.matrix.transform_point3(DVec3::new(v.position[0],y,v.position[2]));
+            out.min = out.min.min(p); out.max = out.max.max(p);
+        }
+        // Conservatively cover world transform roundoff and exact tangencies.
+        out.expand(128. * f64::EPSILON * (out.min.abs().max(out.max.abs()).max_element()+1.))
+    }
+}
 fn wood_shape_bytes(kind: usize) -> usize {
     if kind>=2{return root_proxy::SHAPE_BYTES;}
     let (v, t) = WOOD_COUNTS[kind];
@@ -124,9 +184,24 @@ fn upper_contact(
     {
         return Err(Error::Invalid);
     }
+    upper_node_contact(source, template, 0, &WoodFit { matrix:m, stem, rise, outline }, body, work)
+}
+fn upper_node_contact(source: &PreparedTrees, template: &Template, at: usize, fit: &WoodFit, body: Bounds, work: &mut usize) -> Result<bool, Error> {
+    let node = &template.upper_nodes[at];
+    *work += 1;
+    if *work > 65536 { return Err(Error::Limit); }
+    if node.branches.min.x == f64::INFINITY { return Ok(false); }
+    *work += 8 + node.junction.count_ones() as usize;
+    if *work > 65536 { return Err(Error::Limit); }
+    if !body.overlaps(fit.node_bounds(node, template)) { return Ok(false); }
+    if at < UPPER_LEAVES {
+        return Ok(upper_node_contact(source,template,at*2+1,fit,body,work)? || upper_node_contact(source,template,at*2+2,fit,body,work)?);
+    }
+    let first = template.wood_indices.start + usize::from(node.first)*3;
+    let end = first + usize::from(node.count)*3;
     for tri in source
         .indices()
-        .get(template.wood_indices.clone())
+        .get(first..end)
         .ok_or(Error::Invalid)?
         .as_chunks::<3>()
         .0
@@ -143,7 +218,7 @@ fn upper_contact(
         if *work > 65536 {
             return Err(Error::Limit);
         }
-        if triangle_box(v.map(|v| wood_point(v, &m, stem, rise, &outline)), body)? {
+        if triangle_box(v.map(|v| wood_point(v, &fit.matrix, fit.stem, fit.rise, &fit.outline)), body)? {
             return Ok(true);
         }
     }
@@ -356,6 +431,25 @@ fn required_tree(
         return Ok(TreeNeed::Unused);
     }
     let mut needed = false;
+    if near {
+        if collapsed || i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {
+            return Ok(TreeNeed::Unsupported);
+        }
+        *work += VERTICES;
+        if *work > 65536 { return Err(Error::Limit); }
+        let (points, _) = templates[kind].positions(matrix, *trees.yearly.get(i).ok_or(Error::Invalid)?)?;
+        let bounds = Bounds::points(points);
+        let mut scan = bodies;
+        while let Some(body) = scan.next(work)? {
+            if !body.horizontal(x, z, radius) || body.max.y < bounds.min.y { continue; }
+            *work += 1;
+            if *work > 65536 { return Err(Error::Limit); }
+            needed |= body.overlaps(bounds.expand(0.05));
+        }
+        // Both proofs request the SAME full-wood collider. No upper triangle
+        // needs testing after the unchanged lower-stem proof already succeeds.
+        if needed { return Ok(TreeNeed::Required(kind)); }
+    }
     if possible_upper {
         *work += 8 + templates[kind].junction.count_ones() as usize;
         if *work > 65536 {
@@ -388,30 +482,6 @@ fn required_tree(
             }
         }
     }
-    if !near && !needed {
-        return Ok(TreeNeed::Unused);
-    }
-    if collapsed || i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {
-        return Ok(TreeNeed::Unsupported);
-    }
-    let year = *trees.yearly.get(i).ok_or(Error::Invalid)?;
-    *work += VERTICES;
-    if *work > 65536 {
-        return Err(Error::Limit);
-    }
-    let (points, _) = templates[kind].positions(matrix, year)?;
-    let bounds = Bounds::points(points);
-    let mut scan = bodies;
-    while let Some(body) = scan.next(work)? {
-        if !body.horizontal(x, z, radius) || body.max.y < bounds.min.y { continue; }
-        *work += 1;
-        if *work > 65536 {
-            return Err(Error::Limit);
-        }
-        // Actual upper wood joins this SAME full-wood collider;
-        // height alone cannot make empty crown space solid.
-        needed |= body.overlaps(bounds.expand(0.05));
-    }
     if !needed {
         return Ok(TreeNeed::Unused);
     }
@@ -435,6 +505,8 @@ struct Template {
     wood_vertices: std::ops::Range<u32>,
     wood_indices: std::ops::Range<usize>,
     wood_extent: [f64; 2],
+    upper_nodes: [UpperNode; UPPER_NODES],
+    construction_work: usize,
 }
 impl Template {
     fn prepare(source: &PreparedTrees, part: usize) -> Result<Self, Error> {
@@ -449,6 +521,8 @@ impl Template {
             wood_vertices: 0..0,
             wood_indices: 0..0,
             wood_extent: [0.; 2],
+            upper_nodes: [UpperNode::EMPTY; UPPER_NODES],
+            construction_work: 0,
         };
         let (mut vertices, mut triangles) = (0, 0);
         let mut ids = [u32::MAX; VERTICES];
@@ -548,7 +622,44 @@ impl Template {
         {
             return Err(Error::ForeignSource);
         }
+        let count = u16::try_from(out.wood_indices.len()/3).map_err(|_|Error::ForeignSource)?;
+        out.prepare_upper_node(source, &ids, 0, 0, count)?;
         Ok(out)
+    }
+    fn prepare_upper_node(&mut self, source: &PreparedTrees, ids: &[u32; VERTICES], at: usize, first: u16, count: u16) -> Result<(), Error> {
+        self.construction_work += 1;
+        let mut node = UpperNode { first, count, ..UpperNode::EMPTY };
+        if at < UPPER_LEAVES {
+            let left = count/2;
+            self.prepare_upper_node(source,ids,at*2+1,first,left)?;
+            self.prepare_upper_node(source,ids,at*2+2,first+left,count-left)?;
+            for child in [&self.upper_nodes[at*2+1], &self.upper_nodes[at*2+2]] {
+                self.construction_work += 1;
+                node.branches.min=node.branches.min.min(child.branches.min);
+                node.branches.max=node.branches.max.max(child.branches.max);
+                node.junction |= child.junction;
+            }
+        } else {
+            let start=self.wood_indices.start+usize::from(first)*3;
+            let end=start+usize::from(count)*3;
+            for tri in source.indices()[start..end].as_chunks::<3>().0 {
+                self.construction_work += 4; // Actual triangle and three source vertex reads.
+                let vertices=tri.map(|id|source.vertices()[id as usize]);
+                if !vertices.iter().all(|v|v.part[0]>0.5) || !vertices.iter().any(|v|v.part[1]<0.) {continue;}
+                for (&id,v) in tri.iter().zip(vertices) {
+                    if v.part[1]<0. {
+                        let p=DVec3::from_array(v.position.map(f64::from));
+                        node.branches.min=node.branches.min.min(p);node.branches.max=node.branches.max.max(p);
+                    } else {
+                        let index=ids.iter().position(|&i|{self.construction_work+=1;i==id}).ok_or(Error::ForeignSource)?;
+                        node.junction |= 1<<index;
+                    }
+                }
+            }
+        }
+        if self.construction_work > 65536 { return Err(Error::Limit); }
+        self.upper_nodes[at]=node;
+        Ok(())
     }
     /// Conservative X/Z envelope of ALL authored wood, including the junction.
     /// Source fitting changes Y only; outline widening stays within max(abs).
@@ -1280,7 +1391,10 @@ impl Scene {
             );
         }
         let mut selected: [Option<Candidate>; CAPACITY] = [None; CAPACITY];
-        let (mut count, mut work) = (0, 0);
+        // The entire retained node arrays are paid by records_bytes above;
+        // also meter their one-time source reads/merges before this frame's
+        // ordinary query work. An existing bank never repeats construction.
+        let (mut count, mut work) = (0, cold.as_ref().map_or(0, |t|t.templates.iter().map(|t|t.construction_work).sum()));
         let body_query=body_query(&mut bodies,&mut work).inspect_err(|error|{
             tracing::error!(target:"sop_physics::standing",?error,work,"standing body index refused");
         })?;
