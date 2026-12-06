@@ -7,7 +7,14 @@ const STACK_ALLOWANCE: usize = 64 * 1024;
 const MAX_POINTS: usize = 16;
 const AREA_EPS: f64 = 1e-14;
 const HEIGHT_EPS: f64 = 1e-8;
-fn capacity_limit(stage: &'static str) -> Error { Error::ProjectionLimit{stage,work:0,bytes:0,face:0} }
+fn capacity_limit(stage: &'static str) -> Error {
+    Error::ProjectionLimit {
+        stage,
+        work: 0,
+        bytes: 0,
+        face: 0,
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -33,6 +40,9 @@ pub struct Prepared {
     pub max_quantized_width: f64,
     pub max_quantized_ulp: f64,
     pub plane_crossings: usize,
+    pub streamed_faces: usize,
+    pub streamed_candidates: usize,
+    pub max_streamed_candidates: usize,
 }
 impl Prepared {
     /// Lossless final-f32 index compaction for retained surface projections.
@@ -258,79 +268,117 @@ fn cells(
     }
     push(current, first)?;
     let mut crossings = 0;
-    for (ci, t) in candidates.iter().enumerate() {
-        next.clear();
-        let [a, b, c] = t.points;
-        let sign = cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]]).signum();
-        for &cell in current.iter() {
-            let mut inside = cell;
-            for i in 0..3 {
-                if inside.len < 3 {
-                    break;
-                }
-                let (yes, no) = split(inside, t.points[i], t.points[(i + 1) % 3], sign, meter)?;
-                push(next, no)?;
-                inside = yes;
+    for ci in 0..candidates.len() {
+        crossings += overlay_candidate(ci, candidates, current, next, resolve_crossings, meter)?;
+    }
+    finish_cells(
+        current,
+        input_ulp,
+        close_quantization,
+        crossings,
+        first.area().abs(),
+    )
+}
+fn overlay_candidate(
+    ci: usize,
+    candidates: &[GroundTriangle],
+    current: &mut Vec<Cell>,
+    next: &mut Vec<Cell>,
+    resolve_crossings: bool,
+    meter: &mut Meter<'_>,
+) -> Result<usize> {
+    let t = &candidates[ci];
+    let mut crossings = 0;
+    next.clear();
+    let [a, b, c] = t.points;
+    let sign = cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]]).signum();
+    for &cell in current.iter() {
+        let mut inside = cell;
+        for i in 0..3 {
+            if inside.len < 3 {
+                break;
             }
-            if inside.len < 3 || inside.area().abs() <= AREA_EPS {
+            let (yes, no) = split(inside, t.points[i], t.points[(i + 1) % 3], sign, meter)?;
+            push(next, no)?;
+            inside = yes;
+        }
+        if inside.len < 3 || inside.area().abs() <= AREA_EPS {
+            continue;
+        }
+        if let Some(old) = inside.winner {
+            let mut lower = true;
+            let mut higher = true;
+            for &p in &inside.points[..inside.len] {
+                meter.tick(1)?;
+                let delta = plane(t, p) - plane(&candidates[old], p);
+                if !delta.is_finite() {
+                    return Err(Error::Invalid);
+                }
+                lower &= delta <= HEIGHT_EPS;
+                higher &= delta >= -HEIGHT_EPS;
+            }
+            if !lower && !higher {
+                if !resolve_crossings {
+                    let mut range = [f64::INFINITY, f64::NEG_INFINITY];
+                    for &p in &inside.points[..inside.len] {
+                        meter.tick(1)?;
+                        let delta = plane(t, p) - plane(&candidates[old], p);
+                        range[0] = range[0].min(delta);
+                        range[1] = range[1].max(delta);
+                    }
+                    return Err(Error::AmbiguousDetail {
+                        stage: "plane crossing",
+                        face: 0,
+                        orders: [candidates[old].order, t.order],
+                        range,
+                    });
+                }
+                // Split real final render planes at their equal-height
+                // line; select the genuine visible upper plane on each side.
+                let mut above = Cell::empty(Some(ci));
+                let mut below = Cell::empty(Some(old));
+                for i in 0..inside.len {
+                    meter.tick(4)?;
+                    let p = inside.points[i];
+                    let q = inside.points[(i + 1) % inside.len];
+                    let dp = plane(t, p) - plane(&candidates[old], p);
+                    let dq = plane(t, q) - plane(&candidates[old], q);
+                    if dp >= 0. {
+                        above.push(p)?
+                    }
+                    if dp <= 0. {
+                        below.push(p)?
+                    }
+                    if (dp < 0. && dq > 0.) || (dp > 0. && dq < 0.) {
+                        let f = dp / (dp - dq);
+                        let r = std::array::from_fn(|k| p[k] + (q[k] - p[k]) * f);
+                        above.push(r)?;
+                        below.push(r)?;
+                    }
+                }
+                push(next, above)?;
+                push(next, below)?;
+                crossings += 1;
                 continue;
             }
-            if let Some(old) = inside.winner {
-                let mut lower = true;
-                let mut higher = true;
-                for &p in &inside.points[..inside.len] {
-                    meter.tick(1)?;
-                    let delta = plane(t, p) - plane(&candidates[old], p);
-                    if !delta.is_finite() {
-                        return Err(Error::Invalid);
-                    }
-                    lower &= delta <= HEIGHT_EPS;
-                    higher &= delta >= -HEIGHT_EPS;
-                }
-                if !lower && !higher {
-                    if !resolve_crossings {
-                        let mut range=[f64::INFINITY,f64::NEG_INFINITY];
-                        for &p in &inside.points[..inside.len] { meter.tick(1)?;let delta=plane(t,p)-plane(&candidates[old],p);range[0]=range[0].min(delta);range[1]=range[1].max(delta); }
-                        return Err(Error::AmbiguousDetail{stage:"plane crossing",face:0,orders:[candidates[old].order,t.order],range});
-                    }
-                    // Split real final render planes at their equal-height
-                    // line; select the genuine visible upper plane on each side.
-                    let mut above = Cell::empty(Some(ci));
-                    let mut below = Cell::empty(Some(old));
-                    for i in 0..inside.len {
-                        meter.tick(4)?;
-                        let p = inside.points[i];
-                        let q = inside.points[(i + 1) % inside.len];
-                        let dp = plane(t, p) - plane(&candidates[old], p);
-                        let dq = plane(t, q) - plane(&candidates[old], q);
-                        if dp >= 0. {
-                            above.push(p)?
-                        }
-                        if dp <= 0. {
-                            below.push(p)?
-                        }
-                        if (dp < 0. && dq > 0.) || (dp > 0. && dq < 0.) {
-                            let f = dp / (dp - dq);
-                            let r = std::array::from_fn(|k| p[k] + (q[k] - p[k]) * f);
-                            above.push(r)?;
-                            below.push(r)?;
-                        }
-                    }
-                    push(next, above)?;
-                    push(next, below)?;
-                    crossings += 1;
-                    continue;
-                }
-                if higher && !lower {
-                    inside.winner = Some(ci)
-                }
-            } else {
+            if higher && !lower {
                 inside.winner = Some(ci)
             }
-            push(next, inside)?;
+        } else {
+            inside.winner = Some(ci)
         }
-        std::mem::swap(current, next);
+        push(next, inside)?;
     }
+    std::mem::swap(current, next);
+    Ok(crossings)
+}
+fn finish_cells(
+    current: &mut Vec<Cell>,
+    input_ulp: f64,
+    close_quantization: bool,
+    crossings: usize,
+    source_area: f64,
+) -> Result<Slivers> {
     let mut skipped = Slivers {
         crossings,
         ..Default::default()
@@ -396,10 +444,15 @@ fn cells(
             span,
         });
     }
-    let expected = first.area().abs();
+    let expected = source_area;
     let actual = current.iter().map(|c| c.area().abs()).sum::<f64>();
     if (expected - actual).abs() > 1e-9 * (1. + expected) {
-        return Err(Error::AmbiguousDetail{stage:"cell partition area",face:0,orders:[0,0],range:[expected,actual]});
+        return Err(Error::AmbiguousDetail {
+            stage: "cell partition area",
+            face: 0,
+            orders: [0, 0],
+            range: [expected, actual],
+        });
     }
     current.retain(|c| c.winner.is_some());
     Ok(skipped)
@@ -422,6 +475,47 @@ struct Stats {
     max_candidates: usize,
     covered_area: f64,
     skipped: Slivers,
+    streamed_faces: usize,
+    streamed_candidates: usize,
+    max_streamed_candidates: usize,
+}
+fn emit_cells(
+    current: &[Cell],
+    candidates: &[GroundTriangle],
+    meter: &mut Meter<'_>,
+    vertices: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+    bounds: &mut [[f32; 3]; 2],
+) -> Result<()> {
+    for cell in current.iter() {
+        let ground = &candidates[cell.winner.ok_or(Error::MissingGround)?];
+        for i in 1..cell.len - 1 {
+            meter.tick(3)?;
+            if vertices
+                .len()
+                .checked_add(3)
+                .is_none_or(|n| n > meter.limits.output_vertices)
+            {
+                return Err(capacity_limit("output vertices"));
+            }
+            for p in [cell.points[0], cell.points[i], cell.points[i + 1]] {
+                let position = [p[0] as f32, plane(ground, p) as f32, p[1] as f32];
+                if position.iter().any(|v| !v.is_finite()) {
+                    return Err(Error::Invalid);
+                }
+                for k in 0..3 {
+                    bounds[0][k] = bounds[0][k].min(position[k]);
+                    bounds[1][k] = bounds[1][k].max(position[k]);
+                }
+                indices.push(vertices.len() as u32);
+                vertices.push(Vertex {
+                    position,
+                    alpha: p[2] as f32,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 #[allow(clippy::too_many_arguments)]
 fn project_piece(
@@ -432,6 +526,7 @@ fn project_piece(
     combined_quantization: bool,
     source_ulp: f64,
     candidates: &mut Vec<GroundTriangle>,
+    winners: &mut Vec<GroundTriangle>,
     current: &mut Vec<Cell>,
     next: &mut Vec<Cell>,
     meter: &mut Meter<'_>,
@@ -449,7 +544,22 @@ fn project_piece(
         Ok(()) => {}
         Err(Error::LocalCandidates) => {
             if depth == 8 {
-                return Err(capacity_limit("candidate dyadic depth"));
+                return project_streamed(
+                    index,
+                    t,
+                    resolve_crossings,
+                    combined_quantization,
+                    source_ulp,
+                    candidates,
+                    winners,
+                    current,
+                    next,
+                    meter,
+                    vertices,
+                    indices,
+                    bounds,
+                    stats,
+                );
             }
             // Exact dyadic subdivision of the original source XY/alpha plane.
             let edge = (0..3)
@@ -472,6 +582,7 @@ fn project_piece(
                 combined_quantization,
                 source_ulp,
                 candidates,
+                winners,
                 current,
                 next,
                 meter,
@@ -488,6 +599,7 @@ fn project_piece(
                 combined_quantization,
                 source_ulp,
                 candidates,
+                winners,
                 current,
                 next,
                 meter,
@@ -529,35 +641,121 @@ fn project_piece(
     stats.skipped.max_width = stats.skipped.max_width.max(skipped.max_width);
     stats.skipped.max_ulp = stats.skipped.max_ulp.max(skipped.max_ulp);
     stats.covered_area += current.iter().map(|c| c.area().abs()).sum::<f64>();
-    for cell in current.iter() {
-        let ground = &candidates[cell.winner.ok_or(Error::MissingGround)?];
-        for i in 1..cell.len - 1 {
-            meter.tick(3)?;
-            if vertices
-                .len()
-                .checked_add(3)
-                .is_none_or(|n| n > meter.limits.output_vertices)
-            {
-                return Err(capacity_limit("output vertices"));
-            }
-            for p in [cell.points[0], cell.points[i], cell.points[i + 1]] {
-                let position = [p[0] as f32, plane(ground, p) as f32, p[1] as f32];
-                if position.iter().any(|v| !v.is_finite()) {
-                    return Err(Error::Invalid);
-                }
-                for k in 0..3 {
-                    bounds[0][k] = bounds[0][k].min(position[k]);
-                    bounds[1][k] = bounds[1][k].max(position[k]);
-                }
-                indices.push(vertices.len() as u32);
-                vertices.push(Vertex {
-                    position,
-                    alpha: p[2] as f32,
-                });
-            }
+    emit_cells(current, candidates, meter, vertices, indices, bounds)?;
+    Ok(())
+}
+// The existing64KiB stack reservation also covers this overflow-only stamp
+// array and the live clipping records; no extra uncharged scratch allocation.
+const _: () = assert!(
+    std::mem::size_of::<[usize; MAX_CELLS + 1]>()
+        + 3 * std::mem::size_of::<Cell>()
+        + 3 * std::mem::size_of::<GroundTriangle>()
+        < STACK_ALLOWANCE / 2
+);
+fn winner_slot(
+    current: &[Cell],
+    stamps: &mut [usize; MAX_CELLS + 1],
+    serial: usize,
+    meter: &mut Meter<'_>,
+) -> Result<usize> {
+    for cell in current {
+        meter.tick(1)?;
+        if let Some(winner) = cell.winner {
+            stamps[winner] = serial;
         }
     }
-    Ok(())
+    for (i, stamp) in stamps.iter().enumerate() {
+        meter.tick(1)?;
+        if *stamp != serial {
+            return Ok(i);
+        }
+    }
+    Err(Error::Invalid)
+}
+#[allow(clippy::too_many_arguments)]
+fn project_streamed(
+    index: &GroundIndex<'_>,
+    source: [[f64; 4]; 3],
+    resolve_crossings: bool,
+    close_quantization: bool,
+    source_ulp: f64,
+    candidates: &mut Vec<GroundTriangle>,
+    winners: &mut Vec<GroundTriangle>,
+    current: &mut Vec<Cell>,
+    next: &mut Vec<Cell>,
+    meter: &mut Meter<'_>,
+    vertices: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+    bounds: &mut [[f32; 3]; 2],
+    stats: &mut Stats,
+) -> Result<()> {
+    const WINNERS: usize = MAX_CELLS + 1;
+    current.clear();
+    let mut first = Cell::empty(None);
+    for p in source {
+        first.push([p[0], p[2], p[3]])?;
+    }
+    push(current, first)?;
+    // These are scratch slot stamps, not new surface owners. A slot can only
+    // be reused once no current cell references it. No unset slot is queried.
+    let mut stamps = [0_usize; WINNERS];
+    let mut serial = 0_usize;
+    let mut after = None;
+    let mut count = 0_usize;
+    let mut crossings = 0;
+    let mut input_ulp = source_ulp;
+    loop {
+        let more = index.query_page_meter(source, after, candidates, meter)?;
+        if more && candidates.is_empty() {
+            return Err(Error::Invalid);
+        }
+        if winners.is_empty() {
+            let seed = *candidates.first().ok_or(Error::MissingGround)?;
+            meter.reserve(winners, WINNERS)?;
+            meter.tick(WINNERS as u64 * 10)?;
+            winners.resize(WINNERS, seed);
+        }
+        stats.max_candidates = stats.max_candidates.max(candidates.len());
+        for candidate in candidates.iter() {
+            serial = serial.checked_add(1).ok_or(Error::Limit)?;
+            count += 1;
+            let slot = winner_slot(current, &mut stamps, serial, meter)?;
+            meter.tick(10)?;
+            winners[slot] = *candidate;
+            for p in candidate.points {
+                meter.tick(2)?;
+                input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
+            }
+            crossings += overlay_candidate(slot, winners, current, next, resolve_crossings, meter)?;
+        }
+        after = candidates.last().map(|t| t.order);
+        if !more {
+            break;
+        }
+    }
+    stats.subfaces += 1;
+    if stats.subfaces > 32768 {
+        return Err(capacity_limit("projected subfaces"));
+    }
+    let skipped = finish_cells(
+        current,
+        input_ulp,
+        close_quantization,
+        crossings,
+        first.area().abs(),
+    )?;
+    stats.streamed_faces += 1;
+    stats.streamed_candidates += count;
+    stats.max_streamed_candidates = stats.max_streamed_candidates.max(count);
+    stats.skipped.crossings += skipped.crossings;
+    stats.skipped.cells += skipped.cells;
+    stats.skipped.area += skipped.area;
+    stats.skipped.collapsed += skipped.collapsed;
+    stats.skipped.collapsed_area += skipped.collapsed_area;
+    stats.skipped.max_width = stats.skipped.max_width.max(skipped.max_width);
+    stats.skipped.max_ulp = stats.skipped.max_ulp.max(skipped.max_ulp);
+    stats.covered_area += current.iter().map(|c| c.area().abs()).sum::<f64>();
+    emit_cells(current, winners, meter, vertices, indices, bounds)
 }
 /// All-or-none output: callers publish only this successful whole receipt.
 pub fn prepare(
@@ -616,6 +814,9 @@ pub fn prepare(
             max_quantized_width: 0.,
             max_quantized_ulp: 0.,
             plane_crossings: 0,
+            streamed_faces: 0,
+            streamed_candidates: 0,
+            max_streamed_candidates: 0,
         });
     }
     let mut vertices = Vec::new();
@@ -626,6 +827,7 @@ pub fn prepare(
     meter.reserve(&mut current, MAX_CELLS)?;
     let mut next = Vec::new();
     meter.reserve(&mut next, MAX_CELLS)?;
+    let mut winners = Vec::new();
     let mut candidates = Vec::new();
     meter.reserve(&mut candidates, limits.local_candidates)?;
     let mut index_limits = limits;
@@ -698,6 +900,7 @@ pub fn prepare(
                 .map(ulp)
                 .fold(0., f64::max),
             &mut candidates,
+            &mut winners,
             &mut current,
             &mut next,
             &mut meter,
@@ -707,11 +910,35 @@ pub fn prepare(
             &mut stats,
         )
         .map_err(|e| {
-            if let Error::AmbiguousDetail{stage,orders,range,..}=e { return Error::AmbiguousDetail{stage,face:count,orders,range}; }
-            if let Error::ProjectionLimit{stage,..}=e { return Error::ProjectionLimit{stage,work:meter.work,bytes:meter.bytes,face:count}; }
+            if let Error::AmbiguousDetail {
+                stage,
+                orders,
+                range,
+                ..
+            } = e
+            {
+                return Error::AmbiguousDetail {
+                    stage,
+                    face: count,
+                    orders,
+                    range,
+                };
+            }
+            if let Error::ProjectionLimit { stage, .. } = e {
+                return Error::ProjectionLimit {
+                    stage,
+                    work: meter.work,
+                    bytes: meter.bytes,
+                    face: count,
+                };
+            }
             if e == Error::Limit {
                 Error::ProjectionLimit {
-                    stage: if meter.work>meter.limits.work { "projection work" } else { "project face" },
+                    stage: if meter.work > meter.limits.work {
+                        "projection work"
+                    } else {
+                        "project face"
+                    },
                     work: meter.work,
                     bytes: meter.bytes,
                     face: count,
@@ -724,10 +951,23 @@ pub fn prepare(
     if (source_area - stats.covered_area - stats.skipped.area - stats.skipped.collapsed_area).abs()
         > 1e-9 * (1. + source_area)
     {
-        return Err(Error::AmbiguousDetail{stage:"whole projected area",face:count,orders:[0,0],range:[source_area,stats.covered_area+stats.skipped.area+stats.skipped.collapsed_area]});
+        return Err(Error::AmbiguousDetail {
+            stage: "whole projected area",
+            face: count,
+            orders: [0, 0],
+            range: [
+                source_area,
+                stats.covered_area + stats.skipped.area + stats.skipped.collapsed_area,
+            ],
+        });
     }
     if stats.skipped.area > source_area * 1e-5 {
-        return Err(Error::AmbiguousDetail{stage:"quantized area fraction",face:count,orders:[0,0],range:[source_area*1e-5,stats.skipped.area]});
+        return Err(Error::AmbiguousDetail {
+            stage: "quantized area fraction",
+            face: count,
+            orders: [0, 0],
+            range: [source_area * 1e-5, stats.skipped.area],
+        });
     }
     let bounds = (!vertices.is_empty()).then_some(bounds);
     Ok(Prepared {
@@ -749,6 +989,9 @@ pub fn prepare(
         max_quantized_width: stats.skipped.max_width,
         max_quantized_ulp: stats.skipped.max_ulp,
         plane_crossings: stats.skipped.crossings,
+        streamed_faces: stats.streamed_faces,
+        streamed_candidates: stats.streamed_candidates,
+        max_streamed_candidates: stats.max_streamed_candidates,
     })
 }
 #[cfg(test)]
@@ -801,7 +1044,10 @@ mod tests {
                 false,
                 &mut meter
             ),
-            Err(Error::AmbiguousDetail {stage:"plane crossing",..})
+            Err(Error::AmbiguousDetail {
+                stage: "plane crossing",
+                ..
+            })
         ));
         let planes = [tri(1.), crossing];
         let split = cells(source, &planes, &mut a, &mut b, 0., true, false, &mut meter).unwrap();
@@ -813,6 +1059,67 @@ mod tests {
                 assert!((h - plane(&planes[0], p).max(plane(&planes[1], p))).abs() < 1e-12);
             }
         }
+        // Same overlay and emission, now across the actual32-row page boundary.
+        // Reusing a dead winner slot must retain the exact current upper plane,
+        // tie/order policy, Source XY/alpha and cell partition.
+        let many: Vec<_> = (0..41)
+            .map(|i| {
+                let mut p = tri(f64::from(i % 7));
+                p.order = i;
+                p.points[1][1] += f64::from(i % 3);
+                p
+            })
+            .collect();
+        let mut expected = Vec::with_capacity(MAX_CELLS);
+        let mut scratch = Vec::with_capacity(MAX_CELLS);
+        let reference = cells(
+            source,
+            &many,
+            &mut expected,
+            &mut scratch,
+            0.,
+            true,
+            false,
+            &mut meter,
+        )
+        .unwrap();
+        let mut winners = Vec::new();
+        meter.reserve(&mut winners, MAX_CELLS + 1).unwrap();
+        winners.resize(MAX_CELLS + 1, many[0]);
+        a.clear();
+        let mut first = Cell::empty(None);
+        for p in source {
+            first.push([p[0], p[2], p[3]]).unwrap();
+        }
+        push(&mut a, first).unwrap();
+        let mut stamps = [0; MAX_CELLS + 1];
+        let mut serial = 0;
+        let mut crossings = 0;
+        for page in many.chunks(limits.local_candidates) {
+            for candidate in page {
+                serial += 1;
+                let slot = winner_slot(&a, &mut stamps, serial, &mut meter).unwrap();
+                winners[slot] = *candidate;
+                crossings +=
+                    overlay_candidate(slot, &winners, &mut a, &mut b, true, &mut meter).unwrap();
+            }
+        }
+        let streamed = finish_cells(&mut a, 0., false, crossings, first.area().abs()).unwrap();
+        assert_eq!(streamed, reference);
+        assert_eq!(a.len(), expected.len());
+        for (actual, expected) in a.iter().zip(&expected) {
+            assert_eq!(actual.len, expected.len);
+            assert_eq!(actual.points, expected.points);
+            let a = winners[actual.winner.unwrap()];
+            let b = many[expected.winner.unwrap()];
+            assert_eq!(a.order, b.order);
+            assert_eq!(a.points, b.points);
+        }
+        let mut stamps = [1; MAX_CELLS + 1];
+        assert_eq!(
+            winner_slot(&a, &mut stamps, 1, &mut meter),
+            Err(Error::Invalid)
+        );
         meter.limits.work = meter.work;
         assert_eq!(
             cells(
