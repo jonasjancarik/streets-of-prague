@@ -233,7 +233,10 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     drop(pair_wanted);drop(pair);drop(pair_credit);
     // The pair is no longer admitted. Return the auxiliary IR before the
     // original single-lamp collision/detachment lifecycle continues.
+    let pair_shape=scene.chunks.iter().find(|c|c.ticket==pair_ticket).unwrap().bytes;
     scene.retire(1,pair_ticket).unwrap();
+    let shape_before=shape_before.checked_sub(pair_shape).unwrap();
+    assert_eq!(scene.status().shape_reservation_bytes,shape_before+128,"only the exact retired auxiliary IR leaves the standing-lamp invoice");
     let contact_peer = scene.backend.world.insert(
         RigidBodyBuilder::dynamic().translation(Vector::from_array(lamp.root())),
         ColliderBuilder::ball(0.5).mass(1.),
