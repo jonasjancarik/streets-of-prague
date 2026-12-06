@@ -39,6 +39,7 @@ pub mod street_lamps;
 pub mod sun_shadows;
 pub mod shadow_quality;
 pub mod texture_filtering;
+pub mod texture_resolution;
 pub mod lamp_shadows;
 pub mod shared_lighting;
 pub mod sky_admission;
@@ -190,6 +191,7 @@ pub struct Renderer {
     signal_heads: Option<signal_heads::ReadySignalHeads>,
     lighting_owner: std::sync::Arc<()>,
     device_loss: device_loss::DeviceLossState,
+    image_state:texture_resolution::ImageState,
     shared_lighting: Option<shared_lighting::ReadyLighting>,
     shared_atmosphere: Option<shared_atmosphere::ReadyAtmosphere>,
     shadow_quality: shadow_quality::Quality,
@@ -505,6 +507,7 @@ impl Renderer {
             native_wires: None,
             lighting_owner,
             device_loss,
+            image_state:Default::default(),
             shared_lighting: None,
             shared_atmosphere: None,
             shadow_quality: Default::default(),
@@ -590,7 +593,7 @@ impl Renderer {
             &self.queue,
             &self.lighting_owner,
             &self.device_loss,
-            base,
+            self.picture(base.rgba_upload(),[building_plaster_base::WIDTH;2],true)?,
             self.adapter
                 .get_texture_format_features(building_plaster_mips::FORMAT),
             self.adapter.get_downlevel_capabilities().flags,
@@ -678,7 +681,7 @@ impl Renderer {
     pub fn retained_native_stone_texture_bytes(&self) -> u64 {
         self.native_stone
             .as_ref()
-            .map_or(0, |_| building_plaster_base::MIP_BYTES)
+            .map_or(0, |r|r.texture_bytes())
     }
     pub fn device_loss(&self) -> &device_loss::DeviceLossState {
         &self.device_loss
@@ -757,6 +760,7 @@ impl Renderer {
             tunnel_materials::TextureChain::decode_webp(wall_webp, max_dimension)?,
             tunnel_materials::TextureChain::decode_webp(soffit_webp, max_dimension)?,
         ];
+        let pictures=[self.picture(&chains[0].levels[0].rgba,[chains[0].levels[0].width,chains[0].levels[0].height],true)?,self.picture(&chains[1].levels[0].rgba,[chains[1].levels[0].width,chains[1].levels[0].height],true)?];
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let materials = tunnel_materials::TunnelMaterials::new(
             &self.device,
@@ -765,6 +769,7 @@ impl Renderer {
             self.format,
             &chains,
             self.texture_filtering,
+            pictures,
         );
         if let Some(error) = scope.pop().await {
             anyhow::bail!("tunnel material preparation: {error}");

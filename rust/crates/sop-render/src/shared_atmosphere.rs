@@ -311,11 +311,11 @@ pub struct ReadyAtmosphere {
     pub(crate) _point_sampler: Option<wgpu::Sampler>,
 }
 impl ReadyAtmosphere {
-    pub const fn bytes(&self) -> AtmosphereBytes {
+    pub fn bytes(&self) -> AtmosphereBytes {
         AtmosphereBytes { sun_shadows:self.sun_shadows.size as u64*self.sun_shadows.size as u64*4+4,
-            lamps:crate::shadow_quality::lamp_texture_bytes(self.lamps.size),..AtmosphereBytes::SOURCE }
+            lamps:crate::shadow_quality::lamp_texture_bytes(self.lamps.size),bank:u64::from(self._textures[0].width())*u64::from(self._textures[0].height())*4,..AtmosphereBytes::SOURCE }
     }
-    pub const fn preparation_upload_bytes(&self) -> u64 {
+    pub fn preparation_upload_bytes(&self) -> u64 {
         self.bytes().total()
     }
     pub(super) fn check(&self, owner: &Arc<()>, light: &Arc<()>) -> Result<()> {
@@ -347,6 +347,7 @@ impl Renderer {
             .as_ref()
             .context("prepare/install source lighting before atmosphere")?;
         let (_, _, _, light_token) = light.atmosphere_resources();
+        let bank_picture=self.picture(canonical.bank_rgba(),[BANK_WIDTH,BANK_HEIGHT],false)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = self
@@ -398,14 +399,7 @@ impl Renderer {
             );
             texture
         };
-        let bank = texture(
-            "canonical source cloud bank",
-            BANK_WIDTH,
-            BANK_HEIGHT,
-            wgpu::TextureFormat::Rgba8Unorm,
-            canonical.bank_rgba(),
-            BANK_WIDTH * 4,
-        );
+        let bank = bank_picture.prepare_base(wgpu::TextureFormat::Rgba8Unorm);
         let noise = texture(
             "source NOISE lattice",
             256,

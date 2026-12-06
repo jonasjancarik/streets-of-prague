@@ -178,7 +178,7 @@ struct Finish {
     bind: wgpu::BindGroup,
 }
 impl TunnelMaterials {
-    pub(crate) fn new(device:&wgpu::Device,queue:&wgpu::Queue,camera:&wgpu::BindGroupLayout,format:wgpu::TextureFormat,chains:&[TextureChain;2],filtering:crate::texture_filtering::Filtering)->Self {
+    pub(crate) fn new(device:&wgpu::Device,queue:&wgpu::Queue,camera:&wgpu::BindGroupLayout,format:wgpu::TextureFormat,chains:&[TextureChain;2],filtering:crate::texture_filtering::Filtering,pictures:[crate::texture_resolution::Picture<'_>;2])->Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shared tunnel finish layout"),
             entries: &[
@@ -201,9 +201,14 @@ impl TunnelMaterials {
             ],
         });
         let sampler = device.create_sampler(&filtering.sampler(sampler_descriptor()));
+        let mut pictures=pictures.into_iter();
         let finishes = std::array::from_fn(|i| {
+            let picture=pictures.next().expect("two checked Source tunnel pictures");
+            let base=&chains[i].levels[0];
+            let texture=if picture.quote.size==[base.width,base.height]{
             let chain = &chains[i];
             let base = &chain.levels[0];
+            picture.full_chain();
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(if i == 0 {
                     "shared tunnel wall"
@@ -243,6 +248,8 @@ impl TunnelMaterials {
                     },
                 );
             }
+            texture
+            }else{picture.prepare_mips(TEXTURE_FORMAT)};
             let view = texture.create_view(&Default::default());
             let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("retained tunnel finish"),

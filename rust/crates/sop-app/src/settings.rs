@@ -14,12 +14,12 @@ use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUN
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
 
-pub const ROWS: usize = 13;
+pub const ROWS: usize = 14;
 /// Widest page line (Graphics): 3 + GRAPHICS_LABEL + 1 + "Plné zrcadlení (náročné)".
 pub const WIDTH: usize = 64;
 /// Widest main-page line.
 pub const MAIN_WIDTH: usize = 48;
-const ITEMS: u8 = 7;
+const ITEMS: u8 = 8;
 const FIRST_ROW: usize = 3;
 const MESSAGE_ROW: usize = FIRST_ROW + ITEMS as usize;
 /// Widest main label: Czech "Rozmazání pohybem při jízdě" (27).
@@ -65,7 +65,7 @@ pub enum Row {
     Water,
     MotionBlur,
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, ShadowBack,
-    MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,RoofBack,
+    MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,RoofBack,
 }
 pub const ORDER: [Row; 6] = [
     Row::CameraView,
@@ -91,7 +91,7 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
 const MATERIAL_ORDER:[Row;6]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::MaterialBack];
-const ROOF_ORDER:[Row;7]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::RoofBack];
+const ROOF_ORDER:[Row;8]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::RoofBack];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Materials {pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8,pub roofs:bool,pub clutter:bool,pub canopy:bool,pub lights:bool}
 impl Default for Materials{fn default()->Self{Self{look:true,close_relief:true,street_detail:true,ground_fine:2,ground_flat:8,roofs:true,clutter:true,canopy:true,lights:true}}}
@@ -119,6 +119,7 @@ pub enum Edit {
     LightFx(bool),
     Filtering(u8),
     Sharpness(u8),
+    Textures(bool),
     Look(bool),
     CloseRelief(bool),
     StreetDetail(bool),
@@ -149,6 +150,7 @@ pub struct Supports {
     pub light_fx:bool,
     pub filtering:bool,
     pub sharpness:bool,
+    pub textures:bool,
     pub first_person: bool,
     /// The host draws a driving motion-blur pass that reads the preference.
     pub motion_blur: bool,
@@ -176,6 +178,8 @@ pub struct Graphics {
     pub ground_preparing:bool,
     pub filtering:Option<u8>,
     pub sharpness:Option<u8>,
+    pub textures_requested_half:Option<bool>,
+    pub textures_active_half:Option<bool>,
     pub sharpness_fixed:bool,
     /// All actual Source Look consumers, including fine leaves and car shade.
     pub look_ready:bool,
@@ -212,6 +216,7 @@ impl Default for Graphics {
             ground_preparing:false,
             filtering:Some(2),
             sharpness:Some(3),sharpness_fixed:false,
+            textures_requested_half:Some(false),textures_active_half:None,
             look_ready:false,
             auto_tier: Tier::High,
             glow: true,
@@ -423,6 +428,7 @@ impl Panel {
             Row::RoofControls if step==0=>{self.page=Page::Roofs;self.selected=0;self.cache=None;Action::Consumed},
             Row::RoofBack if step==0=>{self.page=Page::Materials;self.selected=4;self.cache=None;Action::Consumed},
             Row::RoofDetail=>on_off(g.materials.roofs,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(on)))),
+            Row::TextureResolution=>chip(usize::from(!g.textures_requested_half.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Textures(i==0))),
             Row::Sharpness=>chip(usize::from(g.sharpness.unwrap_or(3)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Sharpness(i as u8))),
             Row::TextureFiltering=>chip(usize::from(g.filtering.unwrap_or(2)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Filtering(i as u8))),
             Row::LightBeams=>on_off(g.materials.lights,step).map_or(Action::Consumed,|on|Action::Edit(Edit::LightFx(on))),
@@ -608,6 +614,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::RoofClutter=>("Chimneys and roof clutter",on(g.materials.clutter)),
         Row::CanopyLeaves=>("Leaves on tree crowns",on(g.materials.canopy)),
         Row::LightBeams=>("Light beams and glints",on(g.materials.lights)),
+        Row::TextureResolution=>("Texture resolution (from the next start)",match g.textures_requested_half{Some(true)=>"Half",Some(false)=>"Full",None=>"Custom (kept)"}),
         Row::Sharpness=>("Sharpness",match g.sharpness{Some(0)=>"Up to 0.75×",Some(1)=>"Up to 1×",Some(2)=>"Up to 1.5×",Some(3)=>"Up to 2×",Some(4)=>"Up to 3× (demanding)",_=>"Custom (kept)"}),
         Row::TextureFiltering=>("Texture filtering",match g.filtering{Some(0)=>"Off",Some(1)=>"Half",Some(2)=>"As made",Some(3)=>"Double",Some(4)=>"Most (16×)",_=>"Custom (kept)"}),
         Row::RoofBack=>("Back","ENTER"),
@@ -665,6 +672,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
         Row::MaterialLook=>s.graphics.look_ready,
         Row::RoofControls|Row::RoofBack=>true,
+        Row::TextureResolution=>s.supports.textures&&!s.graphics.ground_preparing,
         Row::Sharpness=>s.supports.sharpness&&!s.graphics.sharpness_fixed&&!s.graphics.ground_preparing,
         Row::TextureFiltering=>s.supports.filtering&&!s.graphics.ground_preparing,
         Row::LightBeams=>s.supports.light_fx&&!s.graphics.ground_preparing,
@@ -698,6 +706,9 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::RoofDetail|Row::RoofClutter if !s.supports.roof_quality=>waiting,
         Row::CanopyLeaves if !s.supports.canopy=>waiting,
         Row::LightBeams if !s.supports.light_fx=>waiting,
+        Row::TextureResolution if g.refused==Some(Row::TextureResolution)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::TextureResolution if !s.supports.textures=>waiting,
+        Row::TextureResolution=>"APPLIES THE NEXT TIME THE GAME STARTS",
         Row::Sharpness if g.sharpness_fixed=>fixed,
         Row::Sharpness if !s.supports.sharpness=>waiting,
         Row::Sharpness=>custom,
@@ -761,6 +772,9 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Roofs, trees and lights"=>"Střechy, stromy a světla",
         "Leaves on tree crowns"=>"Listí v korunách stromů",
         "Light beams and glints"=>"Kužely světla a odlesky",
+        "Texture resolution (from the next start)"=>"Rozlišení textur (od příštího spuštění)",
+        "APPLIES THE NEXT TIME THE GAME STARTS"=>"PROJEVÍ SE PŘI PŘÍŠTÍM SPUŠTĚNÍ HRY",
+        "Full"=>"Plné",
         "Sharpness"=>"Ostrost",
         "Up to 0.75×"=>"Nejvýše 0,75×",
         "Up to 1×"=>"Nejvýše 1×",

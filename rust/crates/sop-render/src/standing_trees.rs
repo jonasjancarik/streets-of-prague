@@ -152,26 +152,12 @@ impl crate::Renderer {
         ensure!(bytes == GPU_RETAINED_BYTES && bytes <= 16 * 1024 * 1024, "standing retained GPU cap/invoice");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let leaves_picture=self.picture(&pixels.leaves,[1536,512],true)?;
+        let bark_picture=self.picture(&pixels.bark,[512,512],true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let leaves = crate::native_asphalt::image::prepare_image(
-            &self.device,
-            &self.queue,
-            &pixels.leaves,
-            1536,
-            512,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            4,
-        );
-        let bark = crate::native_asphalt::image::prepare_image(
-            &self.device,
-            &self.queue,
-            &pixels.bark,
-            512,
-            512,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            4,
-        );
+        let leaves = leaves_picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);
+        let bark = bark_picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);
         let entries = [
             (
                 0,
@@ -445,7 +431,7 @@ impl crate::Renderer {
         self.standing_trees.as_ref().map_or((0, 0), |r| {
             (
                 r.frame.cpu_bytes(),
-                assets::GPU_BYTES
+                r._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>()
                     + (r.source.vertices().len() * 108
                         + r.source.indices().len() * 4
                         + frame::MAX_PACKED * 128
@@ -459,6 +445,6 @@ impl crate::Renderer {
         })
     }
     pub(crate) fn retained_standing_tree_texture_bytes(&self) -> u64 {
-        self.standing_trees.as_ref().map_or(0, |_| assets::GPU_BYTES)
+        self.standing_trees.as_ref().map_or(0, |r|r._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum())
     }
 }

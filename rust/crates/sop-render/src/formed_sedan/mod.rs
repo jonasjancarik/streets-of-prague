@@ -259,7 +259,7 @@ impl ReadyFormedSedan {
         self.vertices.size() + self.indices.size() + self.poses.buffer_bytes() + self.weather.size()
     }
     pub fn texture_bytes(&self) -> u64 {
-        textures::GPU_BYTES+self.poses.texture_bytes()
+        self._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>()+self.poses.texture_bytes()
     }
     pub fn pose_texture_bytes(&self)->u64{self.poses.texture_bytes()}
     pub fn retained_gpu_bytes(&self) -> u64 {

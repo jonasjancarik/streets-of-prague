@@ -237,6 +237,10 @@ impl crate::Renderer {
         )?;
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let image=&source.chains[5].levels[0];
+        let fence_picture=self.picture(&image.rgba,[image.width,image.height],true)?;
+        let half_fence=fence_picture.quote.size!=[image.width,image.height];
+        let mut fence_picture=Some(fence_picture);
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let uniform = |bytes| wgpu::BindingType::Buffer {
@@ -311,6 +315,8 @@ impl crate::Renderer {
         });
         for (kind, chain) in source.chains.iter().enumerate() {
             let image = &chain.levels[0];
+            let texture = if kind==5&&half_fence{fence_picture.take().expect("one authenticated fine-fence photograph").prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb)}else{
+            if kind==5{fence_picture.take().expect("one unchanged fine-fence chain").full_chain();}
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("authentic fence/hedge atlas"),
                 size: wgpu::Extent3d {
@@ -346,6 +352,8 @@ impl crate::Renderer {
                     },
                 );
             }
+            texture
+            };
             let view = texture.create_view(&Default::default());
             let repeat_t = kind == 1 || kind == 6;
             let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
@@ -488,6 +496,7 @@ impl crate::Renderer {
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let texture_bytes=textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum();
         self.mapped_fences = Some(Ready {
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),
@@ -497,7 +506,7 @@ impl crate::Renderer {
             frame,
             _textures: textures,
             _materials: materials,
-            texture_bytes: source.gpu_bytes,
+            texture_bytes,
         });
         Ok(())
     }

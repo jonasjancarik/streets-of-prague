@@ -1,7 +1,7 @@
 use super::*;
 
 const NATIVE: Supports = Supports {
-    roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,
+    roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,
     first_person: true,
     motion_blur: true,
     minimap: true,
@@ -12,7 +12,7 @@ const NATIVE: Supports = Supports {
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
-    roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,
+    roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,
     first_person: false,
     motion_blur: false,
     minimap: false,
@@ -845,8 +845,8 @@ fn ground_spacing_uses_source_chips_and_serializes_actual_pending_replacement(){
 fn roofs_use_real_source_rows_and_same_bounded_pointer_commands(){
  let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports.materials=true;s.supports.roof_quality=true;s.supports.canopy=true;
  p.input(Key::Right,s);select(&mut p,Row::RoofControls);assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert_eq!(p.page(),Page::Roofs);
- let items=p.items(s);assert_eq!(items.row_count,7);assert_eq!(items.rows[0].row,Row::RoofDetail);assert_eq!(items.rows[1].row,Row::RoofClutter);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(false))));
- p.rows(s);assert_eq!(p.pointer_item(FIRST_ROW+7),None);p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(false))));
+ let items=p.items(s);assert_eq!(items.row_count,8);assert_eq!(items.rows[0].row,Row::RoofDetail);assert_eq!(items.rows[1].row,Row::RoofClutter);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(false))));
+ p.rows(s);assert_eq!(p.pointer_item(FIRST_ROW+8),None);p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(false))));
  s.supports.roof_quality=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Canopy(false)));s.supports.canopy=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);s.supports.light_fx=true;p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::LightFx(false)));s.supports.light_fx=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert!(p.back());assert_eq!(p.page(),Page::Materials);
 }
 
@@ -866,4 +866,12 @@ fn sharpness_source_chips_keep_same_pointer_focus_and_fixed_unavailable_gates(){
  assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Sharpness(4)));s.graphics.sharpness=Some(4);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Sharpness(0)));p.rows(s);assert_eq!(p.pointer_item(FIRST_ROW+5),Some(5));
  for lang in [Lang::Cs,Lang::En]{p.set_language(lang);assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));assert!(p.items(s).rows[5].editable);}
  s.graphics.sharpness_fixed=true;assert_eq!(p.input(Key::Activate,s),Action::Consumed);s.graphics.sharpness_fixed=false;s.supports.sharpness=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+}
+
+#[test]
+fn next_start_texture_row_uses_published_pointer_and_keeps_active_policy_separate(){
+ let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports.materials=true;s.supports.textures=true;s.graphics.textures_active_half=Some(false);p.input(Key::Right,s);select(&mut p,Row::RoofControls);p.input(Key::Activate,s);select(&mut p,Row::TextureResolution);
+ assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Textures(true)));s.graphics.textures_requested_half=Some(true);assert_eq!(p.input(Key::Left,s),Action::Consumed);assert_eq!(p.input(Key::Right,s),Action::Edit(Edit::Textures(false)));assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Textures(false)));assert_eq!(s.graphics.textures_active_half,Some(false));
+ for lang in [Lang::Cs,Lang::En]{p.set_language(lang);assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));assert_eq!(p.pointer_item(FIRST_ROW+6),Some(6));assert!(p.items(s).rows[6].editable);}
+ s.supports.textures=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);s.supports.textures=true;s.graphics.ground_preparing=true;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
 }

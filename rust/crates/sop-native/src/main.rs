@@ -929,6 +929,7 @@ struct App {
     settings_motion_blur: Option<bool>,
     /// Settings > Graphics: refusals and counts (owners keep the effect).
     graphics_settings: native_graphics_settings::State,
+    image_quality:sop_render::texture_resolution::ImageQuality,
     /// Platform reduce-motion request for Source "Use device setting".
     reduced_motion: Option<bool>,
     /// Walking-camera gate consumed by the latest on-foot Eye frame (observer).
@@ -2997,7 +2998,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -3051,6 +3052,7 @@ impl App {
                 light_fx:self.light_fx_edit_available(),
                 filtering:self.filtering_edit_available(),
                 sharpness:self.sharpness_edit_available(),
+                textures:self.texture_setting_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5192,6 +5194,8 @@ impl App {
         let umbrella_capacity=self.options.crowd.then(||self.source_crowd_settings().capacity());
         let shadow_quality=self.effective_shadow_quality();
         let texture_filtering=self.graphics_settings.filtering();
+        let image_quality=self.image_quality;
+        let picture_rows=if image_quality.half(){match self.streaming.as_ref().map(|s|sop_render::texture_resolution::Rows::reserve(&s.cache)).transpose(){Ok(rows)=>rows,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source picture row admission: {error:#}")));return;}}}else{None};
         let material_controls=self.graphics_settings.ground();
         // Owned accepted descriptor: the Send task must not borrow the App.
         // Keep roof/clutter/canopy from the same candidate snapshot.
@@ -5373,6 +5377,7 @@ impl App {
                 }
                 renderer.configure_shadow_quality(shadow_quality)?;
                 renderer.configure_texture_filtering(texture_filtering)?;
+                renderer.configure_image_quality(image_quality,picture_rows)?;
                 if streamed {
                     renderer.prepare_streaming().await?;
                     let uniform = initial_lighting
@@ -11172,6 +11177,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             view_flags: Default::default(),
         },
     );
+    let image_quality=sop_render::texture_resolution::ImageQuality::from_half(audio_preferences.graphics().textures_at_start());
     let audio_clock = sop_app::sound::SourceContextClock::new(audio_preferences.audio().on);
     tracing::info!(
         at_millis = civil_now.at_millis,
@@ -11271,7 +11277,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         character_ready: None,
         settings_receipt: None,
         settings_motion_blur: None,
-        graphics_settings: Default::default(),
+        graphics_settings: Default::default(),image_quality,
         reduced_motion: native_reduced_motion::read(),
         eye_motion: None,
         pause_menu: native_pause_menu::Menu::default(),

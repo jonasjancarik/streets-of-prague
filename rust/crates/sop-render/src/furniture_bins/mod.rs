@@ -313,7 +313,7 @@ impl ReadyBins {
         self.frame.status
     }
     pub fn retained_gpu_bytes(&self) -> u64 {
-        self.buffer_bytes() + textures::GPU_BYTES
+        self.buffer_bytes() + crate::texture_resolution::rgba_texture_bytes(&self._texture)
     }
     fn buffer_bytes(&self) -> u64 {
         self.vertices.iter().map(wgpu::Buffer::size).sum::<u64>()
@@ -438,7 +438,7 @@ impl Renderer {
     pub fn retained_furniture_bin_texture_bytes(&self) -> u64 {
         self.furniture_bins
             .as_ref()
-            .map_or(0, |_| textures::GPU_BYTES)
+            .map_or(0, |r|crate::texture_resolution::rgba_texture_bytes(&r._texture))
     }
     pub fn retained_furniture_bin_cpu_bytes(&self) -> usize {
         self.furniture_bins

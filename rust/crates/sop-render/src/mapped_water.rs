@@ -273,7 +273,7 @@ impl crate::Renderer {
     pub fn mapped_water_texture_bytes(&self) -> u64 {
         self.mapped_water
             .as_ref()
-            .map_or(0, |_| assets::GPU_BYTES as u64)
+            .map_or(0, |r|crate::texture_resolution::rgba_texture_bytes(&r._atlas))
     }
     pub fn mapped_water_buffer_bytes(&self) -> u64 {
         self.mapped_water.as_ref().map_or(0, |r| {
@@ -309,6 +309,7 @@ impl crate::Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let code=shader()?;
+        let bank_picture=self.picture(source.pixels(),[assets::WIDTH,assets::HEIGHT],false)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let river = crate::source_river_mirror::sink_layout_entries();
@@ -368,39 +369,7 @@ impl crate::Renderer {
             bytemuck::cast_slice(&[0f32; 20]),
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         )?;
-        let atlas = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("canonical Source RiverBanks RGBA sRGB, no mips"),
-            size: wgpu::Extent3d {
-                width: assets::WIDTH,
-                height: assets::HEIGHT,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &atlas,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            source.pixels(),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(assets::WIDTH * 4),
-                rows_per_image: Some(assets::HEIGHT),
-            },
-            wgpu::Extent3d {
-                width: assets::WIDTH,
-                height: assets::HEIGHT,
-                depth_or_array_layers: 1,
-            },
-        );
+        let atlas = bank_picture.prepare_base(wgpu::TextureFormat::Rgba8UnormSrgb);
         let view = atlas.create_view(&Default::default());
         let river = crate::source_river_mirror::RiverSink::new(&self.device);
         let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {

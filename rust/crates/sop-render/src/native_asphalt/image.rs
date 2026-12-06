@@ -96,7 +96,7 @@ pub(crate) fn upload_rgb_rows(
     Ok(())
 }
 
-fn prepare_with_upload(
+pub(crate) fn prepare_with_upload(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     width: u32,

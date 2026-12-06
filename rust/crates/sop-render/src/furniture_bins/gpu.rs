@@ -84,21 +84,10 @@ impl Renderer {
                 .get_texture_format_features(wgpu::TextureFormat::Rgba8UnormSrgb),
             self.adapter.get_downlevel_capabilities().flags,
         )?;
+        let picture=self.picture(&a.upload,[512,512],true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("cold canonical bin atlas mips"),
-            });
-        let texture = crate::formed_sedan::upload_mips(
-            self,
-            &mut encoder,
-            &a.upload,
-            512,
-            512,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-        );
+        let texture = picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);
         let pose_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -272,7 +261,7 @@ impl Renderer {
         ];
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let submission = self.queue.submit([encoder.finish()]);
+        let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
         self.device.poll(wgpu::PollType::Wait {
@@ -307,7 +296,7 @@ impl Renderer {
             frame: Frame::new(),
         };
         ensure!(
-            ready.retained_gpu_bytes() == OWNED_GPU_BYTES,
+            ready.retained_gpu_bytes() == OWNED_GPU_BYTES-textures::GPU_BYTES+crate::texture_resolution::rgba_texture_bytes(&ready._texture),
             "bin exact logical GPU bytes"
         );
         ready.check(self)?;

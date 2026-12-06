@@ -442,8 +442,9 @@ impl ReadyNativeStone {
             _samplers: samplers,
         })
     }
+    pub(crate) fn texture_bytes(&self)->u64{crate::texture_resolution::rgba_texture_bytes(self._plaster.texture())}
     pub fn retained_bytes(&self) -> u64 {
-        super::building_plaster_base::MIP_BYTES + UNIFORM_BYTES
+        crate::texture_resolution::rgba_texture_bytes(self._plaster.texture()) + UNIFORM_BYTES
     }
     pub const fn sample_count(&self) -> u32 {
         self.samples

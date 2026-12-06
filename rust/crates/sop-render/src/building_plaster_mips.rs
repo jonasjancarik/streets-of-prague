@@ -1,7 +1,7 @@
 //! Standalone pre-Ready resource preparation; no family installation/coarse hiding.
 //! Identical GPU mip passes on Native and opt-in portable Source materials.
 use super::building_plaster_base::{
-    BASE_BYTES, CanonicalPlasterBase, LEVELS, MIP_BYTES, SOURCE_VERSION, WIDTH,
+    BASE_BYTES, LEVELS, MIP_BYTES, SOURCE_VERSION, WIDTH,
 };
 use super::device_loss::DeviceLossState;
 use anyhow::{Result, ensure};
@@ -162,9 +162,7 @@ impl ReadyPlaster {
     pub const fn source_version(&self) -> &'static str {
         SOURCE_VERSION
     }
-    pub const fn plan(&self) -> PreparationPlan {
-        PLAN
-    }
+    pub fn plan(&self)->PreparationPlan{PreparationPlan{retained_texture_bytes:crate::texture_resolution::rgba_texture_bytes(&self.texture),uploaded_base_bytes:u64::from(self.texture.width())*u64::from(self.texture.height())*4,passes:self.mip_count()-1,..PLAN}}
     pub(crate) fn check_owner(&self, owner: &Arc<()>) -> Result<()> {
         self.device_loss.check_owner(owner)
     }
@@ -179,57 +177,41 @@ pub(crate) async fn prepare(
     queue: &wgpu::Queue,
     owner: &Arc<()>,
     device_loss: &DeviceLossState,
-    base: &CanonicalPlasterBase,
+    picture:crate::texture_resolution::Picture<'_>,
     format: wgpu::TextureFormatFeatures,
     downlevel: wgpu::DownlevelFlags,
 ) -> Result<ReadyPlaster> {
     validate_limits(&device.limits())?;
     validate_format(format, downlevel)?;
-    prepare_ordered(device, queue, owner, device_loss, base).await
+    prepare_ordered(device, queue, owner, device_loss, picture).await
 }
 async fn prepare_ordered(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     owner: &Arc<()>,
     device_loss: &DeviceLossState,
-    base: &CanonicalPlasterBase,
+    picture:crate::texture_resolution::Picture<'_>,
 ) -> Result<ReadyPlaster> {
     device_loss.poll_and_check(device, owner)?;
+    let [width,height]=picture.quote.size;
+    let levels=picture.quote.levels;
     let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("canonical source plaster GPU mips"),
         size: wgpu::Extent3d {
-            width: WIDTH,
-            height: WIDTH,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: LEVELS,
+        mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: FORMAT,
         usage: USAGES,
         view_formats: &[],
     });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        base.rgba_upload(),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(WIDTH * 4),
-            rows_per_image: Some(WIDTH),
-        },
-        wgpu::Extent3d {
-            width: WIDTH,
-            height: WIDTH,
-            depth_or_array_layers: 1,
-        },
-    );
+    picture.upload(&texture);
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("literal source plaster mip group0"),
         entries: &layout_entries(),
@@ -276,10 +258,10 @@ async fn prepare_ordered(
         mapped_at_creation: false,
     });
     let sources: [wgpu::TextureView; 9] = std::array::from_fn(|i| {
-        texture.create_view(&source_view(i as u32).expect("fixed source plan"))
+        texture.create_view(&source_view((i as u32).min(levels-2)).expect("fixed source plan"))
     });
     let destinations: [wgpu::TextureView; 9] = std::array::from_fn(|i| {
-        texture.create_view(&destination_view(i as u32 + 1).expect("fixed destination plan"))
+        texture.create_view(&destination_view((i as u32+1).min(levels-1)).expect("fixed destination plan"))
     });
     let binds: [wgpu::BindGroup; 9] = std::array::from_fn(|i| {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -311,7 +293,7 @@ async fn prepare_ordered(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("source nine ordered mip preparation passes"),
     });
-    for i in 0..9 {
+    for i in 0..(levels-1) as usize {
         let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("literal previous-to-next mip"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
