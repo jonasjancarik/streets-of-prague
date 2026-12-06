@@ -22,11 +22,11 @@ export const LIMITS = Object.freeze({
 
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
-const REPO = /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})$/;
+const REPO = /^https:\/\/(github\.com|gitlab\.com)\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$/;
 const SEGMENT = /^[A-Za-z0-9_.+-]+$/;
-const REPO_TEXT = 'a canonical https://github.com/OWNER/REPO URL';
+const REPO_TEXT = 'a canonical HTTPS github.com or gitlab.com OWNER/REPO URL';
 const HEX64_TEXT = 'exactly 64 lowercase hex characters';
 
 const fail = (message) => {
@@ -87,7 +87,7 @@ export function createPinnedNoticeRecord(input, options = {}) {
   record(input, 'input');
 
   const repository = text(own(input, 'repository'), REPO, 'repository', REPO_TEXT);
-  const [, owner, repo] = REPO.exec(repository);
+  const [, host, owner, repo] = REPO.exec(repository);
   if (/^\.+$/.test(owner) || /^\.+$/.test(repo) || /\.git$/i.test(repo)) fail(`repository must be ${REPO_TEXT}`);
   const commit = text(own(input, 'commit'), HEX40, 'commit', 'exactly 40 lowercase hex characters');
 
@@ -135,7 +135,8 @@ export function createPinnedNoticeRecord(input, options = {}) {
       path,
       bytes: bytes.byteLength,
       sha256: createHash('sha256').update(bytes).digest('hex'),
-      url: `https://raw.githubusercontent.com/${owner}/${repo}/${commit}/${path}`,
+      url: host === 'github.com' ? `https://raw.githubusercontent.com/${owner}/${repo}/${commit}/${path}`
+        : `https://gitlab.com/${owner}/${repo}/-/raw/${commit}/${path}`,
     };
   });
 

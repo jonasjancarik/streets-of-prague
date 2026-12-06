@@ -1,0 +1,139 @@
+// Exact reviewed upstream supplements. Collection is offline; neither a licence
+// expression nor an unpinned URL can introduce replacement notice text.
+import {createHash} from 'node:crypto';
+import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
+import {basename,dirname,join} from 'node:path';
+import {gunzipSync} from 'node:zlib';
+import {createPinnedNoticeRecord} from './pinned-notice-record.mjs';
+
+export const SUPPLEMENT_PINS=Object.freeze({
+  'dasp-sample':'a9ff2ab3d61b6cffc5fbd861136c60c6b08eba2cc56f33b28c59aea96bf91314',
+  gilrs:'99f04ff4ef98f8b5b97a4044e1e288d278ebc29761eb242500a7aa7df7a9eef5',
+  'gl-generator':'bc0c1572e79c13fb4938a9eb04ea0cd9f23a20b763286400abf9fa465c4ef6b4',
+  'khronos-api':'f97b70dce41a0dc6049292400ff49766bdb73e9df055e11ffb97cbba262f618b',
+  'meshopt-rs':'ae85c19418d5648a575c977f450258accc69bcce3dffdbf71ddac6ee1ba11c6c',
+  parry:'e9ffccdca614167fc4fe0c10cd2711403a920ccbf1009a40ae722a14a849b12c',
+  profiling:'fe122557744b19d57f4ccf576f2856e482e2e15b22f735d70125704cbb7dd053',
+  rapier:'8c6c73f9422a212f6d1aa3a2de3f29f3164e30c35b4f4e317149dd7651f58e03',
+  rspirv:'dc410745b3bb954b9361569c898e889c56730da185a6e0f0b087d9065da3d3dc',
+  rstar:'9c3dc3985899fac6457fea5088e8870f23d2661886a23ad886a8e6549fbce105',
+  symphonia:'dbd465f1f40f1c56f8d3ca5a1f83c1f80d2df03d9cf7f8b5349003bd45abf0b0',
+  'zune-core':'59eea17141c0dd2bd88976e4ff94395ba423a3a58c81c1bb2e44f5df37c10ae8',
+  'zune-jpeg':'c0dd6752aceb1edc0fe5e2ac7c7e1c48943206408ad9c388f552c685dd01ed22',
+});
+export const SUPPLEMENT_DIAGNOSTIC='Installed crate text is absent; exact archive-authenticated pinned upstream supplement is included. This is not a pristine-source or legal-compliance claim.';
+export const SUPPLEMENT_GAP='Pinned upstream supplements preserve installed-text gaps and archive VCS dirty/unknown state; corresponding source, source-file/vendored notices and exact linked contents remain separate review.';
+const check=(v,m)=>{if(!v)throw Error(m);};
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const identity=p=>`${p.name}@${p.version}`;
+const lf=b=>Buffer.from(new TextDecoder('utf-8',{fatal:true}).decode(b).replaceAll('\r\n','\n'));
+export function readNoticeFile(path,cap=1<<20){
+  const stat=lstatSync(path);check(!stat.isSymbolicLink()&&stat.isFile()&&stat.size<=cap,'Upstream notice input is not a bounded regular file');
+  const b=readFileSync(path);check(b.length===stat.size&&b.length<=cap,'Upstream notice input changed');return b;
+}
+function safePath(path){check(typeof path==='string'&&path.length<=512&&path.split('/').every(p=>/^[A-Za-z0-9_.+-]+$/.test(p)&&p!=='.'&&p!=='..'&&!p.endsWith('.')),'Unsafe upstream notice path');return path;}
+function checkedRecord(id,bytes){
+  check(Object.hasOwn(SUPPLEMENT_PINS,id)&&sha(lf(bytes))===SUPPLEMENT_PINS[id],'Pinned upstream record authentication differs');
+  const r=JSON.parse(bytes);check(r.schema==='sop-upstream-notice-supplement/1','Upstream notice record schema');return r;
+}
+// Reuses the same pure builder which created the original pinned records. The
+// archive VCS bytes are copied verbatim; absent dirty/path fields stay unknown.
+export function supplementProof(id,recordBytes,texts,vcs,locked){
+  const r=checkedRecord(id,recordBytes);
+  const files=r.files.map(f=>{safePath(f.path);const bytes=texts.get(f.path);check(Buffer.isBuffer(bytes),'Missing upstream notice text');return {path:f.path,bytes};});
+  const packages=r.packages.map(p=>{
+    check(locked.get(identity(p))===p.lockedArchiveSha256,'Upstream package differs from exact Cargo.lock');
+    const bytes=vcs.get(identity(p));check(Buffer.isBuffer(bytes)&&bytes.length<=8192,'Missing/bounded archive VCS proof');
+    return {name:p.name,version:p.version,lockedArchiveSha256:p.lockedArchiveSha256,actualArchiveSha256:p.lockedArchiveSha256,vcsInfo:JSON.parse(bytes)};
+  });
+  const proof=createPinnedNoticeRecord({repository:r.repository,commit:r.commit,packages,files});
+  const expectedPackages=r.packages.map(p=>({...p,pathInVcs:p.pathInVcs??null,vcsDirty:p.vcsDirty??null}));
+  check(JSON.stringify(proof.packages)===JSON.stringify(expectedPackages),'Archive VCS/path/dirty proof differs');
+  check(JSON.stringify(proof.files)===JSON.stringify(r.files),'Upstream verbatim text size/hash/URL differs');
+  return {repository:r.repository,commit:r.commit,packages:proof.packages,files:proof.files};
+}
+
+// No extraction to disk. Only the exact crate's regular VCS member may escape.
+// The published compressed archive is hashed BEFORE bounded decompression.
+export function archiveVcs(archive,pkg,checksum){
+  check(archive.length<=16<<20&&sha(archive)===checksum,'Published crate archive checksum differs');
+  const tar=gunzipSync(archive,{maxOutputLength:32<<20});
+  const wanted=`${pkg.name}-${pkg.version}/.cargo_vcs_info.json`;
+  let found=null,entries=0;
+  const string=b=>b.toString('utf8').replace(/\0.*$/s,'');
+  for(let offset=0;offset+512<=tar.length;){
+    const h=tar.subarray(offset,offset+512);if(h.every(v=>v===0))break;
+    check(++entries<=32768,'Crate archive member cap');
+    const octal=b=>{const s=string(b).trim();check(/^[0-7]+$/.test(s),'Invalid archive octal field');return Number.parseInt(s,8);};
+    const size=octal(h.subarray(124,136));check(Number.isSafeInteger(size)&&size<=32<<20,'Crate archive member size cap');
+    let sum=0;for(let i=0;i<512;i++)sum+=i>=148&&i<156?32:h[i];
+    check(octal(h.subarray(148,156))===sum,'Crate archive header checksum differs');
+    const prefix=string(h.subarray(345,500)),name=(prefix?prefix+'/':'')+string(h.subarray(0,100));
+    const end=offset+512+size;check(end<=tar.length,'Truncated crate archive');
+    if(name===wanted){check(!found&&(h[156]===0||h[156]===48)&&size<=8192,'Archive VCS member is duplicated, linked or oversized');found=Buffer.from(tar.subarray(offset+512,end));}
+    offset+=512+Math.ceil(size/512)*512;
+  }
+  check(found,'Published archive VCS member absent');return found;
+}
+function cachedArchive(pkg){
+  const root=dirname(pkg.manifest_path);check(!lstatSync(root).isSymbolicLink(),'Linked registry crate root refused');
+  const canonical=realpathSync(root),registry=dirname(canonical);
+  check(basename(canonical)===`${pkg.name}-${pkg.version}`&&/^index\.crates\.io-[a-f0-9]{16}$/.test(basename(registry))&&basename(dirname(registry))==='src','Expected canonical crates.io source cache');
+  const cache=join(dirname(dirname(registry)),'cache'),index=join(cache,basename(registry));
+  for(const path of [registry,dirname(registry),cache,index])check(!lstatSync(path).isSymbolicLink()&&lstatSync(path).isDirectory(),'Linked registry cache directory refused');
+  return join(index,`${pkg.name}-${pkg.version}.crate`);
+}
+
+export function collectSupplements(packages,locked,workspaceRoot,supplementRoot=workspaceRoot){
+  // An isolated staged collector may supply only newly reviewed records. The
+  // canonical build workspace's existing bytes always win; no mismatching
+  // current record can be bypassed by a fallback copy.
+  const bases=[...new Set([workspaceRoot,supplementRoot])].map(p=>join(p,'third_party')).filter(existsSync),rows=[],byPackage=new Map();
+  for(const base of bases)check(!lstatSync(base).isSymbolicLink(),'Linked upstream notice root refused');
+  const selected=new Map(packages.filter(p=>p.source==='registry+https://github.com/rust-lang/crates.io-index').map(p=>[identity(p),p]));
+  for(const id of Object.keys(SUPPLEMENT_PINS)){
+    const dir=bases.map(base=>join(base,id)).find(existsSync);if(!dir)continue;
+    check(!lstatSync(dir).isSymbolicLink()&&lstatSync(dir).isDirectory(),'Linked upstream notice directory refused');
+    const record=readNoticeFile(join(dir,'PROVENANCE.json'));const r=checkedRecord(id,record);
+    if(!r.packages.some(p=>selected.has(identity(p))))continue;
+    const texts=new Map(r.files.map(f=>[safePath(f.path),readNoticeFile(join(dir,f.path))]));
+    const vcs=new Map();
+    for(const p of r.packages){
+      const pkg=selected.get(identity(p));
+      // Current exact lock may include a nonreachable sibling in a shared
+      // record. It is not silently made reachable or replaced with a fake pkg.
+      check(pkg,'Shared upstream record requires its actual resolved package metadata');
+      const b=readNoticeFile(cachedArchive(pkg),16<<20);
+      vcs.set(identity(p),archiveVcs(b,p,locked.get(identity(p))));
+    }
+    const proof=supplementProof(id,record,texts,vcs,locked);
+    const files=[{relative:'PROVENANCE.json',data:record},...r.files.map(f=>({relative:f.path,data:texts.get(f.path)})),
+      ...r.packages.map(p=>({relative:`archives/${p.name}-${p.version}.cargo-vcs.json`,data:vcs.get(identity(p))}))];
+    for(const p of r.packages){check(!byPackage.has(identity(p)),'Duplicate upstream package supplement');byPackage.set(identity(p),id);}
+    rows.push({id,proof,files});
+  }
+  return {rows,byPackage};
+}
+
+export function importSupplements(rows,map,locked){
+  check(Array.isArray(rows)&&rows.length>0&&rows.length<=Object.keys(SUPPLEMENT_PINS).length,'Upstream supplement count cap');
+  const byPackage=new Map(),files=[],seen=new Set();
+  for(const s of rows){
+    check(s&&Object.keys(s).sort().join('|')==='commit|files|id|repository'&&!seen.has(s.id),'Upstream supplement fields/duplicate');seen.add(s.id);
+    const prefix=`upstream/${s.id}/`,recordBytes=map.get(prefix+'PROVENANCE.json');
+    check(Buffer.isBuffer(recordBytes),'Copied upstream record absent');const r=checkedRecord(s.id,recordBytes);
+    const paths=['PROVENANCE.json',...r.files.map(f=>f.path),...r.packages.map(p=>`archives/${p.name}-${p.version}.cargo-vcs.json`)];
+    check(Array.isArray(s.files)&&s.files.length===paths.length,'Upstream supplement file count differs');
+    for(let i=0;i<paths.length;i++){
+      const f=s.files[i],path=prefix+paths[i];
+      check(f&&Object.keys(f).sort().join('|')==='bytes|path|sha256'&&f.path===path,'Upstream supplement file paths differ');
+      const b=map.get(path);check(Buffer.isBuffer(b)&&b.length<=1<<20&&f.bytes===b.length&&f.sha256===sha(b),'Copied upstream proof/text size/hash differs');files.push(f);
+    }
+    const texts=new Map(r.files.map(f=>[f.path,map.get(prefix+f.path)]));
+    const vcs=new Map(r.packages.map(p=>[identity(p),map.get(prefix+`archives/${p.name}-${p.version}.cargo-vcs.json`)]));
+    const proof=supplementProof(s.id,recordBytes,texts,vcs,locked);
+    check(s.repository===proof.repository&&s.commit===proof.commit,'Upstream supplement identity differs');
+    for(const p of proof.packages){check(!byPackage.has(identity(p)),'Duplicate upstream package proof');byPackage.set(identity(p),s.id);}
+  }
+  return {byPackage,files};
+}
