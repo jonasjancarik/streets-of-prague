@@ -655,7 +655,7 @@ impl App {
         Ok(())
     }
     pub(super) fn refresh_police_view(&mut self, dt: f64) -> Result<()> {
-        let claims=self.cycle_visuals.as_ref().and_then(crate::native_cycle_view::CycleView::avatar_selection);
+        let claims=self.current_service_claims().or_else(||self.options.stream.then_some(sop_core::presentation::avatar_claims::Selection{keys:[None;48],foreground:false}));
         if self.population_picture_held()? {
             if let (Some(owner),Some(view),Some(gpu),Some(camera),Some(mvp))=(&self.police.owner,&self.police.view,&mut self.gpu,self.camera,&self.mvp)
                 && gpu.renderer.police_cars_ready(&owner.assets().bodies)

@@ -298,7 +298,9 @@ impl App {
         if self.population_picture_held()?||self.city_continuation.is_some(){
             if let(Some(owner),Some(view),Some(mvp),Some(gpu))=(&self.medical.owner,&self.medical.view,&self.mvp,&mut self.gpu)&&gpu.renderer.ambulances_ready(&owner.assets().body)&&(0..2).all(|m|gpu.renderer.medical_people_ready(m,&owner.assets().medics[m].source,1024)){view.replay(owner.assets(),&mvp.avatar,&mvp.world.index,self.scene_epoch,&mut gpu.renderer)?;}return Ok(());
         }
-        let claims=self.cycle_visuals.as_ref().and_then(crate::native_cycle_view::CycleView::avatar_selection);
+        let actual_claims=self.current_service_claims();
+        let claims=actual_claims.or_else(||self.options.stream.then_some(sop_core::presentation::avatar_claims::Selection{keys:[None;48],foreground:false}));
+        if let Some(stream)=&self.streaming&&!native_service_packets::Packets::prepare_room(&mut self.service_packets,&stream.navigation.drive,actual_claims.as_ref(),self.options.stream)?{return Ok(());}
         let (
             Some(owner),
             Some(view),
@@ -423,6 +425,7 @@ impl App {
         Ok(ready)
     }
     pub(crate) fn prepare_medical(&mut self) -> Result<()> {
+        let actual_claims=self.current_service_claims();
         if !self.options.ambulances {
             return Ok(());
         }
@@ -548,7 +551,7 @@ impl App {
         if self.medical.owner.is_none()
             && let Some(traffic) = &self.city_traffic
         {
-            if self.service_packets.as_ref().is_none_or(|p|!p.owns(&stream.navigation.drive)){self.service_packets=Some(native_service_packets::Packets::new(&stream.navigation.drive)?);}
+            if !native_service_packets::Packets::prepare_room(&mut self.service_packets,&stream.navigation.drive,actual_claims.as_ref(),self.options.stream)?{return Ok(());}
             let owner = native_medical::State::new(&stream.navigation, traffic, assets)?;
             let view = native_medical_view::View::new_owned(
                 stream.navigation.drive.budget(),
