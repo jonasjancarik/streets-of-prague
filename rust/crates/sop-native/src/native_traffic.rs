@@ -2182,6 +2182,7 @@ mod r2_mover_tests {
             drop((saved,keys,leases,ids));drop(bank);assert_eq!(budget.usage().bytes,before);
             let ids=CityIds::new_with_crowd_pool(&budget,1024,2416).unwrap();
             let traffic=NativeTraffic::new(&graph,ids.clone(),Limits::default()).unwrap();
+            assert!(!traffic.police_birth_pending(),"cold Traffic owns no sealed Police publication to release");
             assert!(traffic.wrapper_retained_bytes()<=NativeTraffic::wrapper_preparation_bytes(Limits::default()).unwrap());
             assert!(traffic.scratch_bytes()>traffic.wrapper_retained_bytes(),"Graph-owned indices and full-namespace people remain separately paid");
             assert_eq!(traffic.r2_movers.keys.len(),1024);assert_eq!(traffic.ids.namespace_capacity(),3440);

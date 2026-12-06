@@ -2,6 +2,8 @@
 //! already-solved frame waits for authentic Scene geometry. No second solve.
 use super::*;
 impl State{
+    #[cfg(any(target_arch="wasm32",test))]
+    pub(crate) fn source_births_pending(&self)->bool{self.cars.iter().any(|c|c.source_birth.is_some())}
     #[cfg(any(target_arch="wasm32",feature="rapier-physics"))]
     pub(crate) fn birth_regions(&self)->impl Iterator<Item=Result<[[f64;2];2],NetworkError>>+'_ {
         self.source_storage.iter().filter_map(|s|s.staged_patrol.as_ref().map(|p|&p.vehicle().car))

@@ -8,6 +8,10 @@ impl Staged{pub fn vehicle(&self)->&CityVehicle{self.actual.vehicle()}pub fn veh
 pub(crate) enum Construction{Ready(Staged),Blocked{candidate:SpawnCandidate,gate:AdmissionGate}}
 pub(crate) struct PublishError{pub error:NetworkError,pub staged:Staged}
 impl NativeTraffic{
+    /// An actual post-solve publication may need the NEXT real Scene sequence;
+    /// an empty cold owner has no birth boundary to release.
+    #[cfg(any(target_arch="wasm32",test))]
+    pub(crate) fn police_birth_pending(&self)->bool{self.police_birth.is_some()}
     #[cfg(target_arch="wasm32")]
     pub(crate) fn police_birth_region(&self)->Result<Option<[[f64;2];2]>,NetworkError>{self.police_birth.as_ref().and_then(|b|self.vehicle(b.id)).map(|v|sop_core::play::native_car::readiness_region(&v.car,0.).map_err(|_|NetworkError::Invalid("Police actual patrol birth bounds"))).transpose()}
     pub(crate) fn police_birth_scope(&self,id:CityActorId)->Option<(u64,u64)>{self.police_birth.as_ref().filter(|birth|birth.id==id).map(|birth|(birth.credit.epoch,birth.credit.sequence))}

@@ -2510,6 +2510,7 @@ mod arrival_retirement_tests {
         // this is not a GPU, five-star policy or map-route qualification.
         let mut state=State::new_inner(&nav,&traffic,&motion,assets,16.,&mut wanted,true,Some(123)).unwrap();
         assert!(wanted.is_none());assert_eq!(state.response_stars,5);
+        assert!(!state.source_births_pending());
 
         #[cfg(not(target_arch="wasm32"))]{
         assert_eq!(state.retired_logical.capacity(),0,"absent full-Source retirement bodies have no cold payload");
@@ -2529,6 +2530,20 @@ mod arrival_retirement_tests {
         }
         assert_eq!((state.cars.len(),state.officers.len(),ids.active()),(17,17,34));
         #[cfg(feature="rapier-physics")]{
+            // Same actual leased car, exercising the release consumer's held
+            // scope; this private CPU case does not certify a Scene birth.
+            struct Missing;
+            impl Ground for Missing{fn height(&self,_:f64,_:f64)->f64{panic!("missing support must not fabricate a floor")}fn solid(&self,_:f64,_:f64)->bool{false}fn ready(&self,_:f64,_:f64)->bool{false}}
+            let first=&mut state.cars[0];let id=first.vehicle.id();let pose=(first.vehicle.car.x,first.vehicle.car.y,first.vehicle.car.h,first.vehicle.car.damage);
+            first.source_birth=Some((1,7));first.held=true;
+            assert!(state.source_births_pending());
+            assert!(state.release_source_births(&Pavement,2,8).is_err());
+            assert!(state.release_source_births(&Pavement,1,7).is_err());
+            assert_eq!(state.release_source_births(&Missing,1,8).unwrap(),Some([pose.0,pose.1]));
+            assert!(state.source_births_pending()&&state.cars[0].held);
+            assert_eq!(state.release_source_births(&Pavement,1,8).unwrap(),None);
+            assert!(!state.source_births_pending()&&!state.cars[0].held);
+            assert_eq!(state.cars[0].vehicle.id(),id);assert_eq!((state.cars[0].vehicle.car.x,state.cars[0].vehicle.car.y,state.cars[0].vehicle.car.h,state.cars[0].vehicle.car.damage),pose);
             let cars:Vec<_>=state.cars.iter().map(|c|c.vehicle.id()).collect();
             for &id in &cars{assert_eq!(state.r2_car_admission_limit(id).unwrap(),1024);}
             let historical=State::new(&nav,&traffic,&motion,state.assets.clone(),0.).unwrap();
