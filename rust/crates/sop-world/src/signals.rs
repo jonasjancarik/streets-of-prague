@@ -131,8 +131,14 @@ pub struct Source {
     preparation: usize,
 }
 impl Source {
+    /// Existing raw/parse/maximum typed-output overlap, certified before any
+    /// decoder allocation. The retained Catalogue has its own Graph allocation.
+    pub fn preparation_bound(bytes:&[u8])->Result<usize>{
+        preflight(bytes)?.checked_add(Limits::default().bytes).ok_or_else(||anyhow::anyhow!("signal preparation bound overflow"))
+    }
     pub fn decode(index_owner: Arc<MapIndex>, bytes: &[u8], budget: &GraphBudget) -> Result<Self> {
-        let overlap = preflight(bytes)?;
+        let bound=Self::preparation_bound(bytes)?;
+        let overlap=bound.checked_sub(Limits::default().bytes).ok_or_else(||anyhow::anyhow!("signal preparation bound changed"))?;
         let raw: Raw = serde_json::from_slice(bytes)?;
         ensure!(raw.junctions.len() <= 4096, "signal junction count");
         let mut d = Definitions::default();
@@ -181,7 +187,7 @@ impl Source {
         let preparation = overlap
             .checked_add(catalogue.retained_bytes())
             .ok_or_else(|| anyhow::anyhow!("signal preparation overflow"))?;
-        ensure!(preparation <= MAX_PREP, "signal decode/output overlap cap");
+        ensure!(preparation <= bound && bound <= MAX_PREP, "signal decode/output prepaid overlap cap");
         Ok(Self {
             index: index_owner,
             budget: budget.clone(),

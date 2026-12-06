@@ -1,5 +1,7 @@
 //! Opt-in Source streaming owner. An exported cold job owns its loan and fetch
 //! cancellation; no WebGame borrow survives its IO or CPU preparation.
+pub(crate) mod geography;
+pub(crate) mod support;
 #[path="source/actor.rs"] mod actor;
 pub(crate) use actor::Upload as ActorUpload;
 use anyhow::{Context, Result, ensure};
@@ -252,6 +254,8 @@ struct GpuWait {
 pub(crate) struct State {
     pub cache: Cache<PreparedTile>,
     pub index: Arc<MapIndex>,
+    pub initial_point:[f64;2],
+    pub(crate) order:Option<Arc<support::Order>>,
     pub coverage: Arc<Coverage>,
     pub(crate) sources: Arc<TileSources>,
     scene: Arc<()>,
@@ -337,7 +341,7 @@ impl Drop for State {
 }
 impl State {
     pub fn asset_base(&self)->&str{&self.base}
-    pub fn enable_weather_volume(&mut self)->Result<()>{ensure!(self.weather_grounds.is_none(),"weather projection owner already installed");self.weather_grounds=Some(weather_grounds::State::new(&self.cache,&self.index)?);Ok(())}
+    pub fn enable_weather_volume(&mut self)->Result<()>{ensure!(self.weather_grounds.is_none(),"weather projection owner already installed");self.weather_grounds=Some(weather_grounds::State::new(&self.cache,&self.index,self.order.as_ref())?);Ok(())}
     pub fn weather_volume_interest(&mut self,bounds:Option<[[f64;2];2]>){self.volume_interest=bounds;}
     pub(crate) fn density_error(&self)->Option<&String>{self.density_error.as_ref()}
     pub async fn load(
@@ -346,8 +350,10 @@ impl State {
         materials:bool,
         foreground:sop_app::mvp::ForegroundRequest,
         physics_requested:bool,
+        start:Option<&str>,
     ) -> Result<(Self, sop_app::mvp::Mvp)> {
         ensure!(base.len()<=2048,"Source data URL exceeds bounded host metadata");
+        ensure!(start.is_none_or(|s|s.len()<=80),"Source start coordinate length");
         let mut cache = Cache::new(Budget {
             tiles: 9,
             jobs: 1,
@@ -362,13 +368,11 @@ impl State {
             signal: None,
         };
         let index = Arc::new(MapIndex::decode(&data.read("index.json").await?)?);
-        ensure!(
-            index.area == "ujezd",
-            "Source browser foundation requires actual Ujezd data"
-        );
+        let initial_point=geography::start(&index,start)?;
         let coverage = Arc::new(Coverage::new(&index));
+        let order=support::Order::prepare(&cache,&index)?;
         let id = coverage
-            .at([2.7, -184.])
+            .at(initial_point)
             .context("actual initial Source home")?;
         let sources = Arc::new(TileSources::fetch(&data).await?);
         let mut physics=if physics_requested{Some(crate::rapier::State::new(&cache,index.clone(),1)?)}else{None};
@@ -415,6 +419,8 @@ impl State {
             // uniform image (the atlas itself is in the material GPU charge).
             + if materials { sop_render::ground_relief::CPU_ALLOWANCE_BYTES+sop_render::source_post::GLOW_CPU_RETAINED_BYTES+crate::post::CPU_BYTES } else { 0 }
             + METADATA
+            + std::mem::size_of::<Option<Arc<support::Order>>>()
+            + std::mem::size_of::<[f64;2]>() // accepted start retained by this Source owner
             + std::mem::size_of::<Option<SourceResult>>()
             + std::mem::size_of::<SourceJob>()
             + std::mem::size_of::<sop_render::render_resolution::Resolution>()
@@ -456,6 +462,8 @@ impl State {
             Self {
                 cache,
                 index,
+                initial_point,
+                order,
                 coverage,
                 sources,
                 scene: Arc::new(()),
@@ -757,11 +765,15 @@ impl State {
         city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
         city.view=Some(Box::new(assets.view(mvp,&city.graph)?));
         let source=crate::browser::FetchAssets(self.base.clone());
+        let signal_bound=sop_world::signals::Source::preparation_bound(&assets.signals)?;
+        let signal_bytes=signal_bound.checked_add(std::mem::size_of::<sop_world::signals::Source>()+2*std::mem::size_of::<usize>()).context("actual signal decode/wrapper cold quote")?;
+        let signal_cold=self.cache.reserve_temporary_cpu(signal_bytes).context("actual selected-map signal decode cold prepayment")?;
         let signals=Arc::new(sop_world::signals::Source::decode(self.index.clone(),&assets.signals,&city.graph)?);
-        city.runtime.traffic.install_signals(signals,&self.index)?;
+        ensure!(signals.preparation_bytes()<=signal_bound,"actual signal decode within prepaid bound");
+        city.runtime.traffic.install_signals(signals,&self.index)?;drop(signal_cold);
         city.pictures=Some(crate::traffic::picture::Pictures::prepare(&self.cache,&self.index,&source).await?);
         physics.owner=Some(Box::new(crate::van::Owner::traffic_startup(&self.cache,mvp,epoch,&city.graph,&city.ids)?));
-        let grounds=grounds::State::new(&self.cache,&self.index,epoch)?;
+        let grounds=grounds::State::new(&self.cache,&self.index,epoch,self.order.as_ref())?;
         self.traffic=Some(city);self.grounds=Some(grounds);Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="Actual retained city, camera policy and one session constructor cursor")]
@@ -805,17 +817,17 @@ impl State {
         if self.physics.as_ref().is_some_and(|p|!p.credit_ready()){return Ok(());}
         let p=eye.unwrap_or(if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]});
         self.roofs.plan(&self.index,&self.coverage,p,self.weather_requested)?;
-        if let Some(weather)=self.weather_grounds.as_mut(){weather.plan(&self.index,&self.coverage,self.physics.as_ref().map(|p|p.epoch),if self.arrival.is_none(){self.volume_interest}else{None})?;}
+        if let Some(weather)=self.weather_grounds.as_mut(){weather.plan(&self.cache,&self.index,&self.coverage,self.physics.as_ref().map(|p|p.epoch),if self.arrival.is_none(){self.volume_interest}else{None})?;}
         if let Some((Key::WeatherGround(key),cancel))=&self.active&&self.weather_grounds.as_ref().is_none_or(|w|!w.current(*key)){cancel.stop();}
         if let Some(city)=self.traffic.as_mut(){
             if !city.held{city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};}
             if let Some(owner)=self.physics.as_ref().and_then(|p|p.owner.as_ref()){
-                self.grounds.as_mut().context("actual traffic ground owner")?.plan(&self.index,&self.coverage,city.regions(&owner.motion))?;
+                self.grounds.as_mut().context("actual traffic ground owner")?.plan(&self.cache,&self.index,&self.coverage,city.regions(&owner.motion))?;
             }
         }
         if let Some(a)=self.arrival.as_mut(){
             let owner=a.owner.as_ref().or_else(||a.physics.as_ref().and_then(|p|p.owner.as_ref())).context("candidate actual body owner")?;
-            a.grounds.plan(&self.index,&self.coverage,a.city.regions(&owner.motion))?;
+            a.grounds.plan(&self.cache,&self.index,&self.coverage,a.city.regions(&owner.motion))?;
         }
         if let Some((Key::Roof(key),cancel))=&self.active&& !self.roofs.current(*key){cancel.stop();}
         let mut demand = Vec::with_capacity(32);
@@ -1443,7 +1455,7 @@ impl State {
         // Bound each macro expansion independently; the snapshot schema and
         // values stay identical. The CPU ledger below is unchanged.
         let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
-        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":material_decode_bytes().ok(),"material_cold_limit_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"police_pose_capacity":self.police_people_capacity,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","area":self.index.area,"initial_point":self.initial_point,"precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":material_decode_bytes().ok(),"material_cold_limit_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"police_pose_capacity":self.police_people_capacity,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
         let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
             "resident_tickets":resident_tickets,"remaining_native_parity":true});
@@ -1479,6 +1491,7 @@ impl State {
         let mut named = 0usize;
         let own = [
             ("shared", self._retained.bytes()),
+            ("source_tile_order",self.order.as_ref().map_or(0,|o|o.bytes())),
             ("materials", self.material.as_ref().map_or(0, |m| m._permit.bytes())),
             ("physics_scene", self.physics.as_ref().map_or(0, |p| p.cpu_reservation())),
             ("job_loan", self.active_loan),

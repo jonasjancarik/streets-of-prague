@@ -7,7 +7,7 @@ export async function saveOccupied(page){return page.evaluate(slot=>__rust.saveS
 export async function observeSourceSaves(page,carRaw,braked,exited){
  const validator=await sourceValidator();assert(validator.upgrade(JSON.parse(carRaw)),'actual Source validator rejected browser occupied save');
  const footRaw=await page.evaluate(slot=>__rust.saveSlot(slot,1700000000002),FOOT),foot=JSON.parse(footRaw);
- assert(validator.upgrade(foot));assert.equal(foot.v,2);assert.equal(foot.car,null);assert.equal(foot.area,'ujezd');
+ assert(validator.upgrade(foot));assert.equal(foot.v,2);assert.equal(foot.car,null);assert.equal(foot.area,braked.streaming?.area||'ujezd');
  assert.equal(await page.evaluate(slot=>localStorage.getItem('save:'+slot),FOOT),footRaw,'canonical same-origin Source slot differs');
  const moved=await page.evaluate(()=>__rust.step(60,{throttle:1,steer:.25}));assert(moved.game.distance_walked>exited.game.distance_walked+.5);
  await page.evaluate(slot=>__rust.loadSlot(slot),FOOT);const restoredFoot=await page.evaluate(()=>__rust.status());
@@ -22,7 +22,7 @@ export async function observeSourceSaves(page,carRaw,braked,exited){
  await page.evaluate(raw=>__rust.importSource(raw),JSON.stringify(augmented));
  assert.deepEqual(JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000004))).opaque,augmented.opaque);
  const rejection=await page.evaluate(async({footRaw,bad})=>{const before=JSON.stringify(__rust.status()),errors=[];
-  for(const changed of [{...JSON.parse(footRaw),v:999},{...JSON.parse(footRaw),area:'praha'}]){let error;try{await __rust.importSource(JSON.stringify(changed));}catch(e){error=String(e);}if(!error)throw Error('unsupported save was accepted');errors.push(error);if(JSON.stringify(__rust.status())!==before)throw Error('failed import changed live state');}
+  for(const changed of [{...JSON.parse(footRaw),v:999},{...JSON.parse(footRaw),area:JSON.parse(footRaw).area==='praha'?'ujezd':'praha'}]){let error;try{await __rust.importSource(JSON.stringify(changed));}catch(e){error=String(e);}if(!error)throw Error('unsupported save was accepted');errors.push(error);if(JSON.stringify(__rust.status())!==before)throw Error('failed import changed live state');}
   localStorage.setItem('save:'+bad,'corrupt-original');let protectedError;try{__rust.saveSlot(bad,1700000000005);}catch(e){protectedError=String(e);}if(!protectedError||localStorage.getItem('save:'+bad)!=='corrupt-original')throw Error('unreadable original slot was overwritten');
   return {newer_and_other_area_unchanged:true,corrupt_slot_preserved:true,errors};
  },{footRaw,bad:BAD});

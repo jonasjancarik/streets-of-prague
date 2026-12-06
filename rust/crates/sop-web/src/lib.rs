@@ -45,6 +45,10 @@ mod police;
 // constructors remain gated by the real paid model/Scene/city adapters.
 #[cfg(target_arch="wasm32")]
 mod navigation{pub(crate) use crate::traffic::roads::{KnownRoads,Roads as Navigation};}
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_police_metadata.rs"]
+#[allow(dead_code,reason="The unchanged shared metadata owner retains Native diagnostic/wrapper entry points")]
+mod native_police_metadata;
 // Source directions: the shared Native Satnav, route query, walking query,
 // lane assist, route values and map street picture over the same City roads.
 #[cfg(target_arch="wasm32")]

@@ -553,6 +553,16 @@ impl DriveGraph {
             _lease: receipt,
         })
     }
+    /// A receipt can leave local topology only after every external actor,
+    /// Way and learned Network snapshot has released its real edge Arc.
+    /// The three internal Arcs are by_id, outgoing and insertion-order edges;
+    /// refs counts every occurrence in every currently owned batch.
+    pub fn batch_unborrowed(&self, batch: &DriveBatch) -> bool {
+        Arc::ptr_eq(&self.owner, &batch.owner) && batch.edges.iter().all(|edge| {
+            self.by_id.get(&edge.raw.id).is_some_and(|e| Arc::ptr_eq(e, edge))
+                && Arc::strong_count(edge) == edge.refs() as usize + 3
+        })
+    }
     pub fn release(
         &mut self,
         batch: DriveBatch,
@@ -783,6 +793,23 @@ impl WalkGraph {
             _lease: receipt,
         })
     }
+    /// Same retirement proof for walking edges. The caller supplies all live
+    /// receipts of this graph so the original fresh-occurrence Arcs are counted
+    /// exactly; missing/foreign receipts can only prevent retirement.
+    pub fn batch_unborrowed<'a>(&self, batch: &WalkBatch, receipts: impl Clone + Iterator<Item=&'a WalkBatch>) -> bool {
+        Arc::ptr_eq(&self.owner, &batch.owner) && batch.edges.iter().all(|edge| {
+            if !self.by_id.get(&edge.raw.id).is_some_and(|e| Arc::ptr_eq(e, edge)) { return false; }
+            let mut occurrences=0usize;
+            let mut fresh=0usize;
+            for receipt in receipts.clone() {
+                if !Arc::ptr_eq(&self.owner, &receipt.owner) { return false; }
+                occurrences += receipt.edges.iter().filter(|e| Arc::ptr_eq(e, edge)).count();
+                fresh += receipt.fresh.iter().filter(|e| Arc::ptr_eq(e, edge)).count();
+            }
+            // by_id + insertion order + the two endpoint adjacency entries.
+            occurrences == edge.refs() as usize && Arc::strong_count(edge) == occurrences + fresh + 4
+        })
+    }
     pub fn release(
         &mut self,
         batch: WalkBatch,
@@ -903,5 +930,33 @@ impl DriveGraph {
             }
         }
         Ok(best)
+    }
+}
+
+#[cfg(test)]
+mod local_receipt_tests {
+    use super::*;
+    fn raw()->RawStreetEdge{serde_json::from_str(r#"{"id":"a","u":"u","v":"v","hw":"residential","pts":[[0,0],[12,0]],"width":6}"#).unwrap()}
+    #[test]
+    fn local_receipt_retirement_waits_for_real_route_leases_and_all_fresh_owners(){
+        let mut drive=DriveGraph::default();
+        let first=drive.add_batch(vec![raw(),raw()]).unwrap();
+        let other=drive.add_batch(vec![raw()]).unwrap();
+        assert!(drive.batch_unborrowed(&first));
+        let held=first.edges()[0].clone();
+        assert!(!drive.batch_unborrowed(&first));assert!(!drive.batch_unborrowed(&other));
+        drop(held);assert!(drive.batch_unborrowed(&first));
+        let foreign=DriveGraph::default();assert!(!foreign.batch_unborrowed(&first));
+        drop(drive.release(first).unwrap());assert_eq!(drive.edges().len(),1);
+        assert!(drive.batch_unborrowed(&other));drop(drive.release(other).unwrap());assert!(drive.edges().is_empty());
+        let mut walk=WalkGraph::default();
+        let first=walk.add_batch(vec![raw(),raw()]).unwrap();
+        let other=walk.add_batch(vec![raw()]).unwrap();
+        assert!(!walk.batch_unborrowed(&first,[&first].into_iter()),"incomplete occurrence witness refuses");
+        assert!(walk.batch_unborrowed(&first,[&first,&other].into_iter()));
+        let held=other.edges()[0].clone();assert!(!walk.batch_unborrowed(&first,[&first,&other].into_iter()));
+        drop(held);let foreign=WalkGraph::default();assert!(!foreign.batch_unborrowed(&first,[&first,&other].into_iter()));
+        drop(walk.release(first).unwrap());assert_eq!(walk.edges().len(),1);
+        assert!(walk.batch_unborrowed(&other,[&other].into_iter()));drop(walk.release(other).unwrap());assert!(walk.edges().is_empty());
     }
 }

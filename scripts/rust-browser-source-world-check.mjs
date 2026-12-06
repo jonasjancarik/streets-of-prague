@@ -115,6 +115,29 @@ export async function observeSourceWorld(page,out,record){
  const life=lifecycle();life.audit(first);
  assert.equal(first.streaming?.profile,'source_ground_streaming');
  assert(first.game.driving,'Source boundary route starts after genuine E boarding');
+ if(first.streaming.area==='praha'){
+  // The actual Praha startup/arrival prerequisite. The established Ujezd
+  // boundary/Bus route below retains its own qualification and coordinates.
+  const before=await page.evaluate(()=>({state:__rust.status(),raw:__rust.exportSource(1700000000008)}));
+  assert.equal(JSON.parse(before.raw).area,'praha');
+  await page.evaluate(raw=>__rust.importSource(raw),before.raw);
+  let state=await page.evaluate(()=>__rust.status());life.audit(state);
+  assert.equal(state.streaming.physics.epoch,before.state.streaming.physics.epoch+1);
+  assert.equal(state.streaming.physics.scene.steps,0);
+  assert(Math.hypot(state.game.car.x-before.state.game.car.x,state.game.car.y-before.state.game.car.y)<.003,'Praha geographic Source save round trip');
+  const after=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000008))),saved=JSON.parse(before.raw);
+  for(const field of ['at','area','v','clock','money','health','heat','car','jobs','rep','weather','street'])assert.deepEqual(after[field],saved[field],'Praha Source field '+field);
+  await page.evaluate(()=>__rust.pause(true));
+  for(const view of ['eye','third','overhead']){
+   state=record('source-praha-'+view,await page.evaluate(async view=>{__rust.view(view);return __rust.step(1);},view));life.audit(state);
+   assert.equal(state.progress.clock,before.state.progress.clock,'paused Praha view advanced Source clock');
+   await page.screenshot({path:join(out,'source-praha-'+view+'.png')});
+  }
+  await page.evaluate(()=>{__rust.view('third');__rust.pause(false);});
+  const {audit,...minimap_lifecycle}=life;
+  return{source_praha_startup_and_saved_arrival:true,station_trip_qualified:false,ordinary_boundary:null,minimap_lifecycle,retained:state.streaming,cpu_ledger:state.cpu_ledger,device_appearance_review_required:true};
+ }
+
  let state=first,entry=null;
  if(first.streaming.traffic?.startup_stock?.ready){
   const stock=first.streaming.traffic.startup_stock,plan=preflightPeople(resolve(import.meta.dirname,'..'),stock.foot,stock.target,[first.game.car.x,first.game.car.y,first.game.car.h]).drive_route;

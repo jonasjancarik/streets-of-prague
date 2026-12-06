@@ -10,11 +10,12 @@ import {pathToFileURL} from 'node:url';
 const city=s=>s.streaming?.traffic;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-184],constructorAt=at,driveFrom=null){
+export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-184],constructorAt=at,driveFrom=null,area='ujezd'){
+ assert(['ujezd','praha'].includes(area));
  assert(at.length===2&&constructorAt.length===2&&[...at,...constructorAt].every(Number.isFinite));
  const begun=performance.now(),read=(p,cap)=>{const file=process.env.SOP_TEST_UJEZD_DATA&&p.startsWith('public/data/ujezd_now/')?join(process.env.SOP_TEST_UJEZD_DATA,p.slice('public/data/ujezd_now/'.length)):join(root,p);assert(statSync(file).size<=cap);return readFileSync(file);},hash=b=>createHash('sha256').update(b).digest('hex');
- const indexRaw=read('public/data/ujezd_now/index.json',1024*1024),metaRaw=read('public/data/ujezd_now/footfall.json',16384),pngRaw=read('public/data/ujezd_now/footfall.png',8*1024*1024),index=JSON.parse(indexRaw),meta=JSON.parse(metaRaw);
- assert.equal(index.area,'ujezd');assert.deepEqual(meta.box,[-index.origin[0],-index.origin[1],index.size[0]-index.origin[0],index.size[1]-index.origin[1]].map(n=>Math.round(n*100)/100));
+ const indexRaw=read('public/data/'+area+'_now/index.json',area==='praha'?2*1024*1024:1024*1024),metaRaw=read('public/data/'+area+'_now/footfall.json',16384),pngRaw=read('public/data/'+area+'_now/footfall.png',8*1024*1024),index=JSON.parse(indexRaw),meta=JSON.parse(metaRaw);
+ assert.equal(index.area,area);assert.deepEqual(meta.box,[-index.origin[0],-index.origin[1],index.size[0]-index.origin[0],index.size[1]-index.origin[1]].map(n=>Math.round(n*100)/100));
  assert.equal(pngRaw[24],8);assert.equal(pngRaw[25],0);assert(pngRaw.readUInt32BE(16)*pngRaw.readUInt32BE(20)<=4194304);
  const tools=resolve(process.env.SOP_NODE_TOOLS??root),require=createRequire(join(tools,'package.json')),ts=require('typescript');
  const {PNG}=require(join(dirname(require.resolve('playwright-core/package.json')),'lib/utilsBundle.js')),png=PNG.sync.read(pngRaw);
@@ -24,7 +25,7 @@ export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-
  const source=readFileSync(join(root,'src/tiles.ts'),'utf8'),method=source.slice(source.indexOf('  around(x: number'),source.indexOf('  // Shared by rendering and the parking halo.'));
  assert(method.startsWith('  around('));const js=ts.transpileModule('export class Around {'+method+'}',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,exports={};vm.runInNewContext(js,{exports,Math});
  const around=new exports.Around();Object.assign(around,{T:index.tile,ox:index.origin[0],oy:index.origin[1],has:(i,j)=>index.tiles.some(t=>t[0]===i&&t[1]===j)});
- const row=k=>{const b=read('public/data/ujezd_now/tiles/'+k+'.json',512*1024);return{key:k,sha256:hash(b),tile:JSON.parse(b)};};
+ const row=k=>{const b=read('public/data/'+area+'_now/tiles/'+k+'.json',512*1024);return{key:k,sha256:hash(b),tile:JSON.parse(b)};};
  const keys=Array.from(around.around(...at,330)),rows=keys.map(row),constructorRows=Array.from(around.around(...constructorAt,380)).map(row),constructorGraph=new WalkGraph(),drive=new DriveGraph();
  constructorRows.forEach(r=>{constructorGraph.add(r.tile.walk);drive.add(r.tile.drive);});
  const main=readFileSync(join(root,'src/main.ts'),'utf8'),stockAt=main.indexOf('  const streetNear ='),stockEnd=main.indexOf('\n  };',stockAt);assert(stockAt>=0&&stockEnd>stockAt);
@@ -45,7 +46,7 @@ export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-
  }
  const graph=new WalkGraph(),edges=rows.flatMap(r=>graph.add(r.tile.walk)),draw=edges.reduce((sum,e)=>{const p=e.pts[e.pts.length>>1];if(Math.hypot(p[0]-at[0],p[1]-at[1])>=330)return sum;return sum+e.path.length*field.pull(e);},0),wanted=Math.round(Math.min(1200,40+draw));
  assert(Number.isFinite(draw)&&wanted>=40&&wanted<=1200&&keys.length<=25);assert.equal(new Footfall(null).at(...at),.036);
- return{drive_route:driveRoute,profile:'actual_ujezd_Source_people_input',at,constructed_room:2400,maximum_usual:1200,wanted,draw,walk_occurrences:edges.length,constructor_edges:constructorGraph.edges.length,constructor_at:constructorAt,constructor_rows:constructorRows.map(r=>({key:r.key,sha256:r.sha256})),startup_street:{edge:selected.edge.id,pose:[q.x+Math.sin(q.ang)*(side-2.3),q.y-Math.cos(q.ang)*(side-2.3),q.ang],foot_target:[q.x+Math.sin(q.ang)*side,q.y-Math.cos(q.ang)*side]},metadata_rows:rows.map(({key,sha256,tile})=>({key,sha256,walk:tile.walk.length})),footfall:{meta_sha256:hash(metaRaw),png_sha256:hash(pngRaw),size:meta.size,pixels:share.length},source_sha256:Object.fromEntries(['src/footfall.ts','src/tiles.ts','src/network.ts','src/main.ts'].map(p=>[p,hash(readFileSync(join(root,p),'utf8').replaceAll('\r\n','\n'))])),cpu_ms:performance.now()-begun};
+ return{drive_route:driveRoute,profile:'actual_'+area+'_Source_people_input',at,constructed_room:2400,maximum_usual:1200,wanted,draw,walk_occurrences:edges.length,constructor_edges:constructorGraph.edges.length,constructor_at:constructorAt,constructor_rows:constructorRows.map(r=>({key:r.key,sha256:r.sha256})),startup_street:{edge:selected.edge.id,pose:[q.x+Math.sin(q.ang)*(side-2.3),q.y-Math.cos(q.ang)*(side-2.3),q.ang],foot_target:[q.x+Math.sin(q.ang)*side,q.y-Math.cos(q.ang)*side]},metadata_rows:rows.map(({key,sha256,tile})=>({key,sha256,walk:tile.walk.length})),footfall:{meta_sha256:hash(metaRaw),png_sha256:hash(pngRaw),size:meta.size,pixels:share.length},source_sha256:Object.fromEntries(['src/footfall.ts','src/tiles.ts','src/network.ts','src/main.ts'].map(p=>[p,hash(readFileSync(join(root,p),'utf8').replaceAll('\r\n','\n'))])),cpu_ms:performance.now()-begun};
 }
 async function advance(page,n,input={}){const s=await page.evaluate(({n,input})=>__rust.step(n,input),{n,input});await wait(12);return s;}
 // Return along the ordinary just-traversed start approach; the endpoint is
