@@ -1,6 +1,55 @@
 # Rust engine port: remaining-stage ledger
 
-## Current playable integration, R118 on 6 December
+## Current playable integration, R119 on 6 December
+
+Whole Native Police65fdd276 is now integrated in661952fb with the complete
+next-start Half/Full texture-resolution sliceffa089e7 and compiler correction
+2a6d4e74. R2 activates the full five-star shared owner, contacts/birth readiness,
+ordinary E/cab/restore, arrest/service transitions, audio and funded pictures.
+The no-R2 historical API stays available. Native feature/default/cfg(test)
+declarations pass in its owner tree; actual full-family GPU fit and five-star
+response/lifecycle remain unqualified. The owner fixed the real distinction
+between preserved Source generation and restarted Scene physical sequence.
+
+Root94db86a1/fa7c4cf9 separates genuine collision-only Source publication from
+camera-driven GPU uploads and defers incidental optional-render overlap while
+mandatory Source preparation holds the solve. Actual near-eye/actor pages and
+charged render replacements remain protected. The integrated texture/admission
+changes pass Native strict compilation. R119 now runs one combined strict,
+affected-test-artifact and Native/Wasm production batch; no new live result yet.
+The existing settings route can opt into bounded canonical graphics preference
+inputs for cold Half, with the genuine Source save unchanged. No new framework.
+
+R119 all six strict/common-build/production rows pass. Six actual Cache
+replacement cases and five affected settings/image/shader/physical-clock cases
+pass, including the formerly failed GL2 Air fallback. The opaque-texture test
+fails on an expectation that omitted Source's Ultra-default normalization;
+6da32095 corrects the expected complete object while preserving unsupported and
+opaque values. Its original failure stays failed until the corrected case runs.
+
+Nativeca1c26a4/source661 passes the actual cold Half saved-foot settings route
+1796535201119-5864: active Half, real cloud1380x805, next-start toggle/restore,
+canonical preferences and GPU recreation retain that captured policy. Eye, TPV
+and overhead captures are reviewed; labels, avatar and tested materials read
+correctly. This bounded material/settings receipt does not qualify every image
+family or world geometry. Rough coarse riverbank/walkway geometry visible in
+the standing route remains a separate Stage4 presentation gap.
+
+The full Native road route1796534831366-23644 still fails before its first
+accepted step. CPU-only residency is now25 collision/10 coarse pages, but
+traffic_sign_posts_wait remains true: the sign consumer demands standing-art
+GPU prepayment for distant Collision-only donors before physical posts. Actual
+sign art owns34,602,984B/six pages; page credit is72,720,500B after complete
+Police loans. The Native owner separates those physical/art readiness paths,
+retaining actual draw suppression and selected detached-part payment. No
+failure is relabeled, no cap/actor count changes and no performance claim.
+
+An actual additional Claude Opus high worker runs in its own
+codex/rust-native-navigation-indicators worktree on the missing Source automatic
+turn-indicator feature. Private task source is authorized; file tools only,
+no shell/MCP/build/GPU. The four Codex slots including integration are unchanged.
+Presentation continues genuine StreetIronwork; browser loading retains its own
+Scene-shape-credit/repayment owner. All remaining stage/platform scopes stay open.
 
 Native7a080c70/source05a passes the real saved-foot first-person/settings route
 1796529932996-24268: all five Sharpness changes, all five filtering changes,
@@ -20,9 +69,9 @@ Whole shared Core/Web Police88888c8f is integrated. R118b Native feature/default
 and Wasm strict checks, the common affected-test build and Native production
 build pass. Four actual Police rules/storage/save/placement cases pass; the real
 GL2 fallback shader case fails on the Air declaration's authored separator.
-Fix111cb91d is reviewed and queued for the next integration batch, not relabeled
-as a passing test. Full Native activation remains with the same Police owner;
-historical Native16-car/8-officer/up-to-three-star activation is not full parity.
+Fix111cb91d is integrated, not relabeled as a passing test; its actual affected
+shader rerun is in R119. Full Native activation is now integrated as described
+above; the older historical Native runtime was not full parity.
 
 Frozen Native71c813a2/source12a5 fails the existing ordinary
 departure/pavement/parked lifecycle before its first accepted step in

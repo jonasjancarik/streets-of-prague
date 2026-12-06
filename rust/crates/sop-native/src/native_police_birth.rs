@@ -2,7 +2,7 @@
 //! already-solved frame waits for authentic Scene geometry. No second solve.
 use super::*;
 impl State{
-    #[cfg(target_arch="wasm32")]
+    #[cfg(any(target_arch="wasm32",feature="rapier-physics"))]
     pub(crate) fn birth_regions(&self)->impl Iterator<Item=Result<[[f64;2];2],NetworkError>>+'_ {
         self.source_storage.iter().filter_map(|s|s.staged_patrol.as_ref().map(|p|&p.vehicle().car))
             .chain(self.source_storage.iter().filter_map(|s|s.staged_block.as_ref()).flat_map(|b|b.vehicles()).map(|v|&v.car))
@@ -37,7 +37,8 @@ impl State{
     #[allow(clippy::too_many_arguments,reason="Borrow the same Source frame/providers/pictures and linear chosen constructor")]
     pub(super) fn stage_source_patrol<E:Environment,H:HostBodies>(&mut self,frame:&Frame<'_,E,H>,traffic:&mut NativeTraffic,motion:&native_motion::NativeMotion,pictures:&impl Pictures,candidate:SpawnCandidate,random:&mut impl FnMut()->f64)->Result<(),NetworkError>{
         use crate::native_traffic::police_birth::Construction;
-        match traffic.stage_source_police(&frame.navigation.drive,candidate,(u64::from(frame.epoch),frame.stamp),&mut||pictures.preflight(&self.assets,1).is_ok(),random)?{
+        let physical=frame.environment.birth_frame((frame.epoch,frame.stamp))?;
+        match traffic.stage_source_police(&frame.navigation.drive,candidate,physical.scope(),&mut||pictures.preflight(&self.assets,1).is_ok(),random)?{
             Construction::Blocked{candidate,gate}=>{
                 self.pending=Some(candidate);
                 self.hold=Some(match gate{sop_core::traffic::AdmissionGate::BodySelectionUnavailable=>NetworkError::Invalid("Police genuine patrol pictures unavailable"),_=>NetworkError::Limit("Police patrol actual constructor resources")});

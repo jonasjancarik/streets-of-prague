@@ -1,6 +1,23 @@
 # Rust parallel implementation
 
-## Current critical path and owners, R118 on 6 December
+## Current critical path and owners, R119 on 6 December
+
+R119 source661952fb combines complete Native Police65fdd276, next-start
+Half/Full texturesffa089e7/2a6d4e74, native collision/render admission94db/fa7,
+and the real Air fallback correction111. One combined strict/common affected
+test/Native+Wasm production batch is running. Root's prior Native71c failure at
+step0 remains failed; no affected live acceptance is inferred from compilation.
+Native feature compilation of the integrated texture/admission changes passes.
+
+Police is now integrated; its owner retains real integration failures and the
+next unfinished living-city preflight. Presentation owns genuine StreetIronwork
+in codex/rust-native-street-ironwork-20261206. Browser loading owns the unused
+Scene-shape-credit loan with all mutation/solve gates and result-drop repayment
+in codex/rust-browser-capture-credit. An additional actual Claude Opus high
+file-only worker owns Source automatic navigation indicators in
+codex/rust-native-navigation-indicators. No extra Codex slot is implied; no
+worker builds or GPU runs compete with integration. The numbered R118 details
+below preserve the prior failure/acceptance context, rather than current claims.
 
 1. Integration: frozen Native71c813a2/source12a5 combines the final dense-query
    correction, Tram shift, Sharpness, navigation and shared Core/Web Police.

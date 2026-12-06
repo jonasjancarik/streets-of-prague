@@ -26,19 +26,20 @@ export function policeUniforms(s,draw=false){
   if(draw){
     let total=0;const ids=new Set();
     for(let role=0;role<2;role++){
-      assert.equal(roles[role].capacity,8);total+=roles[role].visible;
-      for(const id of roles[role].ids.slice(0,roles[role].visible)){
+      const full=p.runtime.profile==='source_police_full_primary_capacity';assert.equal(roles[role].capacity,full?1024:8);total+=roles[role].visible;
+      const actual=full?p.full_source_officers?.ids?.[role]:roles[role].ids.slice(0,roles[role].visible);assert(Array.isArray(actual),'complete full-ID officer picture receipt missing');assert.equal(actual.length,roles[role].visible);
+      for(const id of actual){
         assert(!ids.has(id),'officer drawn by duplicate role banks');ids.add(id);
         const row=rows.find(o=>o.id.generation*2**32+o.id.slot+3===id);
         assert(row,'drawn police lease is not a current officer');assert.equal(row.role,role);row.drawn=true;
       }
     }
-    assert(total<=8,'role banks expanded the logical officer population');
+    assert(total<=officers.length,'role banks invented officers beyond the real owner');if(p.runtime.profile!=='source_police_full_primary_capacity')assert(total<=8);
   }
   return rows;
 }
 export function police(s){const p=s.police;assert(p?.requested&&p.initialized&&p.assets_ready&&p.gpu_ready,'actual police resources unavailable');
-  assert.equal(p.error,null);assert.equal(p.gpu_error,null);assert(['native_known_one_star_police','native_known_two_star_police','native_known_three_star_police'].includes(p.runtime?.profile));assert.equal(p.runtime.fault,null);assert.equal(p.arrest.fault,null);
+  assert.equal(p.error,null);assert.equal(p.gpu_error,null);assert(['native_known_one_star_police','native_known_two_star_police','native_known_three_star_police','source_police_full_primary_capacity'].includes(p.runtime?.profile));assert.equal(p.runtime.fault,null);assert.equal(p.arrest.fault,null);
   assert(p.runtime.stars<=(p.runtime.max_supported_stars??1),'unsupported police response tier');return p;}
 function pinnedOwner(s,id){const p=police(s),rows=[
   ...p.runtime.patrols.map(row=>({row,owner:'patrol'})),...p.runtime.cars.map(row=>({row,owner:'chase'})),
@@ -230,7 +231,7 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
   }
   assert(body,'ordinary entry could not catch the moving Original Hatch');const initialBody=body;
   if(c.takePolice&&s.startup_stock?.hatch_constructor_draws){s=await shot('source-original-hatch-eye','eye');assert.equal(s.cockpit.refusal,null);assert.equal(s.cockpit.body,'OriginalHatch');assert(s.cockpit.hide_self&&s.cockpit.hide_own_glazing&&s.game.car.variant?.name);assert.equal(s.player_vehicle.paint,s.startup_stock.hatch_paint);const paint=s.startup_stock.hatch_paint;const linear=[1,3,5].map(i=>{const v=parseInt(paint.slice(i,i+2),16)/255;return v<.04045?v/12.92:((v+.055)/1.055)**2.4;});assert(linear.every((v,i)=>Math.abs(v-s.hatch_pose.paint[i])<1e-6),'Original picture does not use actual Source paint');s=await call({op:'view',view:'third'});}
-  assert([1,2,3].includes(responseStars)&&(!stopAfterCrime||twoStars));let wait=0;const until=Date.now()+60000;while(!s.police?.initialized||!s.police.gpu_ready||!s.police.runtime.patrols.length){assert(Date.now()<until&&wait<3600,`genuine patrol admission unavailable: ${JSON.stringify(s.police)}`);assert(!s.police.error&&!s.police.gpu_error);s=await step({handbrake:true},6);wait+=6;await sleep(10);}
+  assert([1,2,3,4,5].includes(responseStars)&&(!stopAfterCrime||twoStars));let wait=0;const until=Date.now()+60000;while(!s.police?.initialized||!s.police.gpu_ready||!s.police.runtime.patrols.length){assert(Date.now()<until&&wait<3600,`genuine patrol admission unavailable: ${JSON.stringify(s.police)}`);assert(!s.police.error&&!s.police.gpu_error);s=await step({handbrake:true},6);wait+=6;await sleep(10);}
   const first=structuredClone(police(s).runtime.patrols[0]),id=first.id,rows=[],routes=[];assert(Number.isSafeInteger(id.slot)&&Number.isSafeInteger(id.generation));mark('police-natural-patrol-pinned',s);pin=patrolPin(first);pin.read(s);trackPin=true;
   let way,wayOwnership=null,segment=1,goal=null,queries=0,steps=0,stalled=0,hitCopNotice=null,best=[s.game.car.x,s.game.car.y],aligned=false,localApproach=false;const backoffs=[],alignments=[];
   async function reverseJam(){
@@ -266,7 +267,7 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
   }
   const chaseUntil=Date.now()+180000;
   try{while(police(s).runtime.stars<responseStars){assert(Date.now()<chaseUntil&&steps<18000,'bounded genuine crime approach exhausted');assert.equal(originalHatch(s),body);let target=pin.read(s);
-    if(responseStars===3&&pin.owner==='loose'){
+    if(responseStars>=3&&pin.owner==='loose'){
       // A detached chassis cannot produce another actual Source HitCop. Select
       // only a current Traffic/Police authority, retaining every prior full-ID handoff.
       const p=police(s).runtime,eligible=[...p.patrols,...p.cars.filter(v=>v.crew&&!v.calm&&!v.wrecked)];
@@ -282,7 +283,7 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
       // A moving law target can reverse the authentic route after the first
       // handoff. Do the same ordinary lane maneuver before forward pursuit
       // leaves its7m local corridor; never widen that corridor or move a body.
-      if(responseStars===3){const handoff=incomingDirection(s,way,incoming);
+      if(responseStars>=3){const handoff=incomingDirection(s,way,incoming);
         if(handoff.direction===-1){assert(alignments.length<3,'bounded tier-three road realignments exhausted');
           for(let n=0;n<240&&speed(s)>.1;n++){s=await step({handbrake:true},1);steps++;}
           assert(speed(s)<.1,'ordinary route-handoff stop incomplete');

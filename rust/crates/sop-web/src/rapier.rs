@@ -14,8 +14,29 @@ use sop_world::{
 };
 use std::sync::Arc;
 pub const SCENE_BYTES: usize = sop_physics::R2_OWNER_RECORD_BYTES + sop_physics::R2_SHAPE_BYTES;
+mod credit;
+use credit::SceneCredit;
+pub(super) use credit::WorkerCredit;
+/// No mutable dereference: every external Scene preparation, allocation and
+/// mutation must pass the same explicit funding hold. Readonly pictures keep
+/// borrowing the actual unchanged Scene while a required worker owns slack.
+pub(crate) struct SceneAccess {
+    inner:Box<Scene>,
+    credit:Arc<std::sync::Mutex<SceneCredit>>,
+}
+impl std::ops::Deref for SceneAccess {
+    type Target=Scene;
+    fn deref(&self)->&Scene {&self.inner}
+}
+impl SceneAccess {
+    fn funded(&self)->bool { let c=self.credit.lock().expect("exclusive Scene credit"); c.charge.bytes()==c.full }
+    pub(crate) fn checked_mut(&mut self)->Result<&mut Scene> {
+        ensure!(self.funded(),"Source Scene awaits returned capturing-worker shape credit");
+        Ok(&mut self.inner)
+    }
+}
 pub struct State {
-    pub scene: Box<Scene>,
+    pub(crate) scene: SceneAccess,
     pub epoch: u64,
     pub owner:Option<Box<crate::van::Owner>>,
     pub(crate) input: Inputs,
@@ -25,7 +46,6 @@ pub struct State {
     // Not every support refusal originates in the Scene's footprint pin bank.
     support_wait: Option<TileId>,
     pub wait: Option<&'static str>,
-    _charge: TemporaryCpu,
 }
 fn error(e: Error) -> anyhow::Error {
     anyhow::anyhow!("Source Rapier authority: {e:?}")
@@ -51,7 +71,9 @@ impl State {
         let host = Inputs::heap_capacity_bytes()
             + std::mem::size_of::<Self>()
             + 18 * std::mem::size_of::<TileId>()
-            + 6 * std::mem::size_of::<usize>();
+            + 6 * std::mem::size_of::<usize>()
+            + std::mem::size_of::<std::sync::Mutex<SceneCredit>>()
+            + 2 * std::mem::size_of::<usize>();
         let mut charge = cache
             .reserve_temporary_cpu(SCENE_BYTES + host + ASSET_COLD)
             .context("Source Rapier cold Scene/host CPU reservation")?;
@@ -64,8 +86,9 @@ impl State {
         charge.shrink_to(SCENE_BYTES + host + assets.source_bytes() + assets.owned_bytes())?;
         let mut scene = boxed_scene(epoch, index, assets)?;
         scene.configure_r2_budget().map_err(error)?;
+        let full_charge=charge.bytes();
         Ok(Self {
-            scene,
+            scene:SceneAccess {inner:scene,credit:Arc::new(std::sync::Mutex::new(SceneCredit{charge,full:full_charge}))},
             epoch,
             owner:None,
             input: Inputs::default(),
@@ -73,9 +96,25 @@ impl State {
             birth_required:Vec::with_capacity(9),
             support_wait: None,
             wait: Some("source_colliders"),
-            _charge: charge,
         })
     }
+    pub fn credit_ready(&self)->bool { self.scene.funded() }
+    /// Only unused SHAPE allowance is eligible. The complete owner/backend
+    /// record bank, host, actual assets and every currently retained shape
+    /// stay paid. An unfinished solve/event/birth cannot enter this boundary.
+    pub fn lend_worker_credit(&mut self, target:&mut TemporaryCpu, bytes:usize)->Result<bool> {
+        if !self.credit_ready() || !self.scene.external_stop_epoch_ready(self.epoch).map_err(error)? {return Ok(false);}
+        let shape=self.scene.status().shape_reservation_bytes;
+        let available=sop_physics::R2_SHAPE_BYTES.checked_sub(shape).context("Source actual shapes exceed prepaid category")?;
+        if bytes==0||bytes>available {return Ok(false);}
+        // Validate the transfer first. No Scene borrow can escape this call;
+        // same-cache exclusive tokens then publish the hold before returning.
+        self.scene.credit.lock().expect("exclusive Scene credit").charge.move_bytes_to(target,bytes)?;
+        self.wait=Some("capturing_worker_shape_credit");
+        Ok(true)
+    }
+    pub(super) fn worker_credit(&self,permit:TemporaryCpu)->WorkerCredit {WorkerCredit::new(permit,(!self.credit_ready()).then(||self.scene.credit.clone()))}
+    pub fn borrowed_credit(&self)->usize {let c=self.scene.credit.lock().expect("exclusive Scene credit");c.full-c.charge.bytes()}
     pub fn demands(&self) -> impl Iterator<Item = Demand> + '_ {
         self.required
             .iter()
@@ -137,7 +176,8 @@ impl State {
                 .is_none_or(|p| !self.scene.matches_source(ticket, p))
     }
     pub fn ready(&mut self, game: &Game, ground: &impl Ground) -> Result<bool> {
-        if let Some(owner)=self.owner.as_mut(){let ready=owner.ready(&mut self.scene,game,ground,&self.input)?;self.wait=if ready{None}else{Some("saved_van_real_support")};return Ok(ready);}
+        if !self.credit_ready(){self.wait=Some("capturing_worker_shape_credit");return Ok(false);}
+        if let Some(owner)=self.owner.as_mut(){let ready=owner.ready(self.scene.checked_mut()?,game,ground,&self.input)?;self.wait=if ready{None}else{Some("saved_van_real_support")};return Ok(ready);}
         if !game.step_ready_with_options(ground, 1. / 60., PlayOptions::default()) {
             self.wait = Some("source_ground");
             return Ok(false);
@@ -147,7 +187,7 @@ impl State {
             .render_matrix_f64()
             .to_cols_array_2d();
         match self
-            .scene
+            .scene.checked_mut()?
             .prepare_r2(self.epoch, &game.car, matrix, &self.input)
         {
             Ok(()) => {
@@ -170,12 +210,13 @@ impl State {
         controls: Controls,
         road: sop_core::vehicle::RoadConditions,
     ) -> Result<bool> {
-        if let Some(owner)=self.owner.as_mut(){return owner.step(&mut self.scene,game,ground,&self.input,controls,road);}
+        if !self.credit_ready(){self.wait=Some("capturing_worker_shape_credit");return Ok(false);}
+        if let Some(owner)=self.owner.as_mut(){return owner.step(self.scene.checked_mut()?,game,ground,&self.input,controls,road);}
         let options = PlayOptions {
             road_conditions: road,
             ..Default::default()
         };
-        let scene = &mut self.scene;
+        let scene = self.scene.checked_mut()?;
         let input = &self.input;
         let epoch = self.epoch;
         let ran = game.tick_with_car_step(
@@ -208,7 +249,7 @@ impl State {
         Ok(ran)
     }
     pub fn retire(&mut self, ticket: Ticket) -> Result<()> {
-        self.scene.retire(self.epoch, ticket).map_err(error)
+        self.scene.checked_mut()?.retire(self.epoch, ticket).map_err(error)
     }
     #[allow(clippy::too_many_arguments, reason="Restore validates the same cache, map, coverage, game, support and actual optional source body assets before publication")]
     pub fn reset(
@@ -278,11 +319,11 @@ impl State {
                 .context("Source restore collider construction credit")?;
             let cooked = cook(tile, || false)?;
             self
-                .scene
+                .scene.checked_mut()?
                 .expect(self.epoch, resident.ticket)
                 .map_err(error)?;
             self
-                .scene
+                .scene.checked_mut()?
                 .install(self.epoch, resident.ticket, cooked)
                 .map_err(error)?;
         }
@@ -297,10 +338,10 @@ impl State {
     }
     /// This Scene's same-cache CPU loan (for the browser CPU ledger).
     pub fn cpu_reservation(&self) -> usize {
-        self._charge.bytes()
+        self.scene.credit.lock().expect("exclusive Scene credit").charge.bytes()
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"support_wait_tile":self.support_wait,"cpu_reservation":self._charge.bytes(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
+        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"support_wait_tile":self.support_wait,"cpu_reservation":self.cpu_reservation(),"worker_borrowed_shape_bytes":self.borrowed_credit(),"worker_credit_ready":self.credit_ready(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
     }
 }
 pub fn cold_bytes(

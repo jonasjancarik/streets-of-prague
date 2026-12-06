@@ -11,19 +11,20 @@ import {nearestFrontDoor} from './rust-courier-smoke.mjs';
 const key=id=>`${id?.generation}:${id?.slot}`;
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 export function threeStar(s){
- const p=police(s);assert.equal(p.runtime.profile,'native_known_three_star_police');assert.equal(p.runtime.max_supported_stars,3);
+ const p=police(s);assert(['native_known_three_star_police','source_police_full_primary_capacity'].includes(p.runtime.profile));assert(p.runtime.max_supported_stars>=3);
  assert(!p.tracks_error&&!p.metadata_error,'required real Source response data failed');return p;
 }
-export async function observeTierThree(c){
+export async function observeTierThree(c,{stars=3}={}){
+ assert([3,5].includes(stars));const full=stars===5;const label=full?'police-five-star':'police-three-star';
  const {call,mark,shot,recover,data,index}=c;
- const setup=await observePolice(c,{twoStars:true,responseStars:3,stopAfterCrime:true,trafficBackoff:true});
- let s=setup.s;assert.equal(threeStar(s).runtime.stars,3);assert(s.police.runtime.heat>=9&&s.police.runtime.heat<16);
+ const setup=await observePolice(c,{twoStars:true,responseStars:stars,stopAfterCrime:true,trafficBackoff:true});
+ let s=setup.s;assert.equal(threeStar(s).runtime.stars,stars);assert(s.police.runtime.heat>=stars**2);if(full){assert.equal(s.police.runtime.profile,'source_police_full_primary_capacity');assert.equal(s.police.runtime.max_supported_stars,5);}else{assert(s.police.runtime.heat<16);}
  const blockMembers=new Map(),shots=new Map(),mass=new Map(),airKeys=new Set(),routes=[];let ticks=0,way=null,segment=1,wayRevision=null,block=null;
  function read(v){const p=threeStar(v),r=v.physics?.r2;assert(!p.arrest.active,'armed response was replaced by a closer genuine arrest');
   const b=p.runtime.response_setup?.block;if(b){block=b;assert(b.cars.length>=2&&b.cars.length<=4);for(const id of b.cars)blockMembers.set(`${v.physics.epoch}/${key(id)}`,structuredClone(b.key));}
   for(const row of r?.nearby_four_wheel??[]){if(row.class!=='police')continue;const m=row.readback,k=`${m.owner}/${key(row.id)}`;assert.equal(m.owner,v.physics.epoch);assert.equal(m.sequence,v.physics.scene.steps);assert.equal(m.wheel_count,4);
    assert(m.mass===1500||m.mass===2400&&blockMembers.has(k),'finite mass lacks actual same-ID Source block proof');mass.set(k,{id:row.id,mass:m.mass,sequence:m.sequence});}
-  for(const e of p.runtime.events){if(e.kind==='shot'){assert(p.runtime.officers.some(o=>key(o.id)===key(e.person)));shots.set(`${p.runtime.stamp}/${key(e.person)}`,structuredClone(e));}}
+  for(const e of p.runtime.events){if(e.kind==='shot'||e.kind==='car_shot'){const id=e.kind==='shot'?e.person:e.car;assert(e.kind==='shot'?p.runtime.officers.some(o=>key(o.id)===key(id)):p.runtime.cars.some(c=>key(c.id)===key(id)));shots.set(`${p.runtime.stamp}/${e.kind}/${key(id)}`,structuredClone(e));}}
   const a=p.air;if(a){assert(a.watching<=1);const seen=new Set();for(const e of a.aircraft){const k=`${e.key.epoch}/${e.key.serial}`;assert(!seen.has(k));seen.add(k);airKeys.add(k);assert([e.state.point,e.state.velocity,[e.state.z,e.state.heading,e.state.pitch,e.state.roll,e.state.blades,e.state.fan]].flat().every(Number.isFinite));}}
  }
  const step=async(input,count=1)=>{s=await c.step(input,count);ticks+=count;read(s);return s;};
@@ -51,14 +52,15 @@ export async function observeTierThree(c){
  for(let n=0;n<300&&speed(s)>.1;n++)await step({handbrake:true});
  assert(Math.hypot(s.game.car.x-block.spot.point[0],s.game.car.y-block.spot.point[1])<28,'actual block officers are outside genuine gun range');
  assert([...mass.values()].some(p=>p.mass===2400),'real parked roadblock was not admitted by the same finite body');
- const uniforms=[];for(const view of['third','eye','overhead']){const p=await shot('police-three-star-response-'+view,view);s=p;read(p);uniforms.push(...policeUniforms(p,true));assert(p.police.air_render?.gpu_bytes>0&&p.police.air_render.keys.length>0,'actual prepared aircraft draw owner missing');}
+ const uniforms=[];for(const view of['third','eye','overhead']){const p=await shot(label+'-response-'+view,view);s=p;read(p);uniforms.push(...policeUniforms(p,true));assert(p.police.air_render?.gpu_bytes>0&&p.police.air_render.keys.length>0,'actual prepared aircraft draw owner missing');}
  s=await recover(s);read(s);
+ if(full)assert([...shots.values()].some(e=>e.kind==='car_shot'),'five-star Source car shooting did not occur at the actual response');
  const {wasted,health,money}=recoveryStart;let injured=s.progress.health<health;
  while(ticks<22000&&s.recovery.wasted===wasted){await step({handbrake:true});injured||=s.progress.health<health;}
  assert(injured&&shots.size>0&&s.recovery.wasted===wasted+1,'real armed officers did not cause exactly one Source wasted transition');assert.equal(s.police.runtime.heat,0);assert(!s.game.driving);mark('police-three-star-shot-wasted',s);
  // Recovery is the existing Source hospital flow, not a second movement owner.
  while(ticks<24000&&(s.recovery.wasted_in>0||s.recovery.hospital||s.restoring||s.progress.health<100)){s=await c.step({},1);ticks++;if(s.police.initialized)threeStar(s);else assert(!s.police.error&&!s.police.gpu_error);}
  assert.equal(s.progress.health,100);assert.equal(s.recovery.wasted,wasted+1);assert.equal(s.progress.money,money);assert.equal(s.police.heat,0);assert(!s.game.driving);
- await shot('police-three-star-hospital-third','third');await shot('police-three-star-hospital-eye','eye');mark('police-three-star-hospital',s);
- return{completed:true,expected_money:s.progress.money,ordinary_three_star:true,setup:{notice:setup.notice,contact:setup.hit_cop,approach_steps:setup.approach_steps},ticks,routes,block,block_members:[...blockMembers],finite_mass:[...mass.values()],air_keys:[...airKeys],shots:[...shots.values()],uniforms,source_wasted:s.recovery.wasted,audio_output_checked:false,visual_review_required:true};
+ await shot(label+'-hospital-third','third');await shot(label+'-hospital-eye','eye');mark('police-three-star-hospital',s);
+ return{completed:true,expected_money:s.progress.money,ordinary_three_star:!full,ordinary_five_star:full,response_stars:stars,setup:{notice:setup.notice,contact:setup.hit_cop,approach_steps:setup.approach_steps},ticks,routes,block,block_members:[...blockMembers],finite_mass:[...mass.values()],air_keys:[...airKeys],shots:[...shots.values()],uniforms,source_wasted:s.recovery.wasted,audio_output_checked:false,visual_review_required:true};
 }

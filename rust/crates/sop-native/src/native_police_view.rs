@@ -48,11 +48,11 @@ impl native_police::Pictures for Ready<'_> {
 }
 /// A full-Source caller must borrow the actual model-bound, prepaid room.
 /// Historical Native Ready retains its sixteen/eight admission unchanged.
-#[cfg(target_arch="wasm32")]
-pub enum SourceScene<'a,'s>{Cold(&'a crate::native_physics::Scene),Sealed(&'a std::cell::RefCell<&'s mut crate::native_physics::Scene>)}
-#[cfg(target_arch="wasm32")]
+#[cfg(any(target_arch="wasm32",feature="rapier-physics"))]
+pub enum SourceScene<'a,'s>{Cold(&'a crate::native_physics::Scene),#[cfg(target_arch="wasm32")]Sealed(&'a std::cell::RefCell<&'s mut crate::native_physics::Scene>),#[cfg(not(target_arch="wasm32"))]Native(&'a std::cell::RefCell<&'s mut crate::native_physics_main::State>)}
+#[cfg(any(target_arch="wasm32",feature="rapier-physics"))]
 pub struct SourceReady<'a,'s>{pub renderer:&'a Renderer,pub view:&'a View,pub ids:&'a sop_core::city_identity::CityIds,pub bodies:usize,pub scene:SourceScene<'a,'s>,pub epoch:u64,pub sequence:Option<u64>,pub map:&'a std::sync::Arc<sop_world::MapIndex>}
-#[cfg(target_arch="wasm32")]
+#[cfg(any(target_arch="wasm32",feature="rapier-physics"))]
 impl native_police::Pictures for SourceReady<'_,'_>{
     fn preflight(&self,assets:&Assets,additional:usize)->Result<(),NetworkError>{
         if additional>self.ids.capacity()||self.bodies>=police_cars::MAX_INSTANCES{return Err(NetworkError::Limit("Source Police actual picture obligations"));}
@@ -66,7 +66,10 @@ impl native_police::Pictures for SourceReady<'_,'_>{
         };
         let actual_phase=match &self.scene{
             SourceScene::Cold(scene)=>check(scene),
+            #[cfg(target_arch="wasm32")]
             SourceScene::Sealed(scene)=>scene.try_borrow().is_ok_and(|scene|check(&scene)),
+            #[cfg(not(target_arch="wasm32"))]
+            SourceScene::Native(state)=>state.try_borrow().is_ok_and(|state|state.police_scene().is_some_and(check)),
         };
         if primary!=police_cars::MAX_INSTANCES||!self.ids.same_pool(ids)||self.view.people.capacity()!=primary
             ||!actual_phase
@@ -92,7 +95,7 @@ impl View {
     pub fn new(budget: &GraphBudget) -> Result<Self> {
         Self::new_capacity(budget,native_police::MAX_OFFICERS)
     }
-    #[cfg(target_arch="wasm32")]
+    #[cfg(any(target_arch="wasm32",feature="rapier-physics"))]
     pub fn new_source(budget:&GraphBudget,primary:usize)->Result<Self>{
         ensure!(primary==police_cars::MAX_INSTANCES,"full Source Police actual primary picture scope");
         Self::new_capacity(budget,primary)
@@ -380,3 +383,13 @@ impl View {
 }
 
 fn flash(time:f64)->[f32;2]{let p=(time*1.4)%1.;let on=|q:f64|f32::from((0. ..0.5).contains(&q)&&q%0.25<0.13);[on(p),on(p-0.5)]}
+
+/// One Native caller chooses its actual historical or authenticated full room.
+#[cfg(not(target_arch="wasm32"))]
+pub enum NativeReady<'a,'s>{Historical(Ready<'a>,std::marker::PhantomData<&'s ()>),#[cfg(feature="rapier-physics")]Full(SourceReady<'a,'s>)}
+#[cfg(not(target_arch="wasm32"))]
+impl native_police::Pictures for NativeReady<'_,'_>{
+ fn preflight(&self,a:&Assets,n:usize)->Result<(),NetworkError>{match self{Self::Historical(p,_)=>p.preflight(a,n),#[cfg(feature="rapier-physics")]Self::Full(p)=>p.preflight(a,n)}}
+ fn source_room(&self,a:&Assets,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{match self{Self::Historical(p,_)=>p.source_room(a,ids),#[cfg(feature="rapier-physics")]Self::Full(p)=>p.source_room(a,ids)}}
+ fn air(&self,a:&Assets,n:usize)->bool{match self{Self::Historical(p,_)=>p.air(a,n),#[cfg(feature="rapier-physics")]Self::Full(p)=>p.air(a,n)}}
+}

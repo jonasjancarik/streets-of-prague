@@ -640,6 +640,7 @@ fn gpu_bytes_mode(source:&PreparedPoliceAir,capacity:usize,mode:crate::road_pose
 }
 impl Renderer{
     pub fn police_air_gpu_bytes(&self,source:&PreparedPoliceAir,capacity:usize)->Result<u64>{gpu_bytes_mode(source,capacity,crate::road_pose::Mode::for_renderer(self))}
+    pub fn police_air_queue_bytes(&self,source:&PreparedPoliceAir,capacity:usize)->Result<u64>{self.police_air_gpu_bytes(source,capacity)?.checked_sub(std::mem::size_of_val(source.vertices())as u64).context("actual aircraft mutable packet invoice")}
 }
 
 #[cfg(test)]

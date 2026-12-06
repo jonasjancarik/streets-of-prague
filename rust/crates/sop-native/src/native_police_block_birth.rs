@@ -8,7 +8,7 @@ pub(in super::super) struct BlockBirth {
     _memory:sop_core::network::GraphMemory,
 }
 impl BlockBirth {
-    #[cfg(target_arch="wasm32")]
+    #[cfg(any(target_arch="wasm32",feature="rapier-physics"))]
     pub(in super::super) fn vehicles(&self)->impl Iterator<Item=&CityVehicle>{self.cars.iter().flatten().map(|c|&c.vehicle)}
 }
 impl State {

@@ -167,6 +167,15 @@ fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowled
     state.run_r2(3, &mut game.car, None, &inputs, Default::default()).unwrap();
     assert_eq!(state.scene.as_ref().unwrap().steps(), 1);
     assert!(state.scene.as_ref().unwrap().r2_pending_contacts());
+    // A stopped reset can retain Source generation99 while the new Scene is
+    // on actual sole solve1. Births must use that solve, without consuming it.
+    let scene=state.police_scene().unwrap();
+    let physical=crate::native_police::source_birth_clearance::frame(scene,r1.index(),Some((3,99)),(3,99)).unwrap();
+    assert_eq!(physical.scope(),(3,1));assert_eq!(physical.marker(),(3,1));
+    assert!(crate::native_police::source_birth_clearance::frame(scene,r1.index(),Some((3,98)),(3,99)).is_err());
+    let foreign=Arc::new((**r1.index()).clone());
+    assert!(crate::native_police::source_birth_clearance::frame(scene,&foreign,Some((3,99)),(3,99)).is_err());
+    assert_eq!(scene.steps(),1);assert_eq!(scene.r2_contacts_stamp().unwrap(),(3,1));
 
     // Both scripted readiness waits and the realtime frame's discarded
     // remaining steps must keep this already-solved Source continuation.
