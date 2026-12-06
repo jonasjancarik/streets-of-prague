@@ -23,6 +23,14 @@ pub(super) struct Pending {
     updated: bool,
 }
 impl City {
+    /// The sole solve has finished, but no Source prelude/iterator/contact or
+    /// population batch has begun. Genuine streets needed by that prelude may
+    /// publish here; all later continuation phases keep their topology sealed.
+    pub(super) fn post_solve_metadata_barrier(&self) -> bool {
+        self.wait == Some("actual_post_solve_source_streets")
+            && self.pending.as_ref().is_some_and(|p|
+                !p.started && p.population.is_none() && !p.contacts && !p.vehicle_contacts)
+    }
     #[allow(
         clippy::too_many_arguments,
         reason = "Actual Scene, Source body owners, immutable picture receipts and the sole shared session cursor"
