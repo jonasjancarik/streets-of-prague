@@ -59,6 +59,10 @@ pub(crate) mod air;
 #[path="native_police_response.rs"]mod response;
 #[path="native_police_source_capacity.rs"]mod source_capacity;
 #[path="native_police_birth.rs"]mod birth;
+#[cfg(feature="rapier-physics")]
+#[path="native_police_source_birth.rs"]pub(crate) mod source_birth_clearance;
+#[path="native_police_take_choice.rs"]mod take_choice;
+pub use take_choice::TakeChoice;
 #[path="native_police_target.rs"]mod target;
 pub use target::target_body;
 struct AirPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty}
@@ -79,8 +83,13 @@ pub trait Pictures {
 }
 /// Actual map visibility and complete local collision coverage. A missing
 /// rectangle must refuse, never turn a missing collision cell into empty space.
+/// Actual pending sole-solve receipt, separate from the retained Source generation.
+#[derive(Clone,Copy)]
+pub struct BirthFrame{epoch:u32,sequence:u64}
+impl BirthFrame{pub(crate) fn scope(self)->(u64,u64){(u64::from(self.epoch),self.sequence)}pub(crate) fn marker(self)->(u32,u64){(self.epoch,self.sequence)}}
 pub trait Environment {
     type World: Ground;
+    fn birth_frame(&self,_source:(u32,u64))->Result<BirthFrame,NetworkError>{Err(NetworkError::Invalid("full Source Police sealed birth frame unavailable"))}
     fn world(&self) -> &Self::World;
     fn air_height(&self,_point:Point)->Result<Option<f64>,NetworkError>{Ok(None)}
     /// Full-mode births query the SAME sealed sole-solve Scene and all actual
@@ -439,7 +448,7 @@ impl State {
         status["tracers"]=serde_json::json!({"active":self.tracers.len(),"pictures":self.tracers.pictures().collect::<Vec<_>>()});
         status["officer_callback"]=self.officer_credit.as_ref().map(|p|serde_json::json!({"epoch":p.epoch,"stamp":p.stamp,"index":p.index,"target_car":p.target_key.map(|k|format!("{k:?}")),"shot":p.shot.map(|(person,shot)|serde_json::json!({"person":person,"shot":shot}))})).unwrap_or(serde_json::Value::Null);
         #[cfg(feature="rapier-physics")]
-        {status["r2_motion"]=self.r2_movers.map(|(owner,sequence,ids)|serde_json::json!({"owner":owner,"sequence":sequence,"ids":ids,"next_controls":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"controls":c.r2_controls,"legacy_solver":c.vehicle.car.physical.is_some()})).collect::<Vec<_>>()})).unwrap_or(serde_json::Value::Null);status["r2_contacts"]=serde_json::json!({"witness":self.r2_people.status(),"pending_retirements":self.r2_retired,"skin_source_vertex_limit":16384,"skin_actor_limit":MAX_OFFICERS,"skin":self.officers.iter().filter_map(|o|o.r2_bounds.as_ref().map(|b|serde_json::json!({"id":o.id(),"scans":b.scans,"vertices":b.vertices}))).collect::<Vec<_>>()});if self.r2_people.prepared(){status["missing"].as_array_mut().unwrap().retain(|v|v!="R2_external_police");}}
+        {status["r2_motion"]=self.r2_movers.map(|(owner,sequence,ids)|serde_json::json!({"owner":owner,"sequence":sequence,"ids":ids,"next_controls":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"controls":c.r2_controls,"legacy_solver":c.vehicle.car.physical.is_some()})).collect::<Vec<_>>()})).unwrap_or(serde_json::Value::Null);status["r2_contacts"]=serde_json::json!({"witness":self.r2_people.status(),"pending_retirements":self.r2_retired,"skin_source_vertex_limit":16384,"skin_actor_limit":MAX_OFFICERS,"skin":self.officers.iter().filter_map(|o|o.r2_bounds.as_ref().map(|b|serde_json::json!({"id":o.id(),"scans":b.scans,"vertices":b.vertices}))).collect::<Vec<_>>()});if self.r2_people_prepared(){status["missing"].as_array_mut().unwrap().retain(|v|v!="R2_external_police");}}
         #[cfg(feature="rapier-physics")]
         if let Some(source)=&self.source_storage{
             status["r2_motion"]=source.mover_stamp.map(|(owner,sequence)|serde_json::json!({"owner":owner,"sequence":sequence,"ids":source.movers,"next_controls":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"controls":c.r2_controls,"legacy_solver":c.vehicle.car.physical.is_some()})).collect::<Vec<_>>()})).unwrap_or(serde_json::Value::Null);
@@ -520,6 +529,10 @@ impl State {
         self.r2_movers = Some((epoch, sequence, historical));
         Ok(())
     }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn r2_people_status(&self)->serde_json::Value{self.source_storage.as_ref().map_or_else(||self.r2_people.status(),|s|s.people.status())}
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn r2_people_prepared(&self)->bool{self.source_storage.as_ref().map_or_else(||self.r2_people.prepared(),|s|s.people.prepared())}
     #[cfg(feature="rapier-physics")]
     pub(crate) fn r2_person_contains(&self,id:CityActorId)->bool{self.source_storage.as_ref().map_or_else(||self.r2_people.contains(id),|s|s.people.contains(id))}
     #[cfg(feature="rapier-physics")]
@@ -1611,13 +1624,14 @@ impl State {
             let p = [candidate.car().x, candidate.car().y];
             let mut support = Support::default();
             support.track(frame.environment.world(), p[0], p[1]);
-            if self.full_source(){
+            let physical_birth=if self.full_source(){
                 match frame.environment.source_birth(candidate.car(),&support,None,(frame.epoch,frame.stamp),BirthPeers{traffic,motion,bodies:&*frame.bodies,police:&self.cars,staged:&[]})?{
                     BirthReady::Missing(point)=>{self.response_demand=Some(point);self.pending_chaser=Some((candidate,remaining));self.hold=Some(NetworkError::Invalid("Police actual sealed birth geometry pending"));return Ok(false);},
                     BirthReady::Blocked=>{drop(candidate);self.hold=None;self.response_demand=None;return Ok(false);},
                     BirthReady::Ready=>{},
                 }
-            }
+                Some(frame.environment.birth_frame((frame.epoch,frame.stamp))?.marker())
+            }else{None};
             let mut vehicle = candidate.adopt(&frame.navigation.drive, &self.ids, support)?;
             if sample(random)? < police::response(self.wanted.stars())?.ram {
                 vehicle
@@ -1627,7 +1641,7 @@ impl State {
             }
             self.reserve_crew(vehicle.id())?;
             self.enlist(vehicle, frame.environment.world())?;
-            if self.full_source(){let c=self.cars.last_mut().unwrap();c.source_birth=Some((frame.epoch,frame.stamp));c.held=true;}
+            if self.full_source(){let c=self.cars.last_mut().unwrap();c.source_birth=physical_birth;c.held=true;}
             return Ok(true);
         }
         Ok(false)
@@ -2008,7 +2022,6 @@ impl State {
     /// Pure preflight before an actual pair mutates either body. It certifies
     /// both real doorway points and the privately reserved future person.
     /// Exact existing crew doorway readiness, before any Police.take effects.
-    #[cfg(target_arch="wasm32")]
     pub fn player_take_support(&self,vehicle:&CityVehicle,world:&impl Ground)->Result<Option<Point>,NetworkError>{
         if !vehicle.has_city_owner(&self.ids)||vehicle.police_body_key().is_none(){return Err(NetworkError::Invalid("actual Police.take body"));}
         if !self.crew.iter().any(|c|c.car==vehicle.id()){return Ok(None);}

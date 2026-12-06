@@ -159,7 +159,7 @@ impl Resume {
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
         ensure!(
-            self.plan.vitals.heat == 0. || self.police_admitted&&(0. ..if self.police_r2{sop_core::police::THREE_STAR_HEAT_LIMIT}else{sop_core::police::TWO_STAR_HEAT_LIMIT}).contains(&self.plan.vitals.heat),
+            self.plan.vitals.heat == 0. || self.police_admitted&&if self.police_r2{(0. ..=40.).contains(&self.plan.vitals.heat)}else{(0. ..sop_core::police::TWO_STAR_HEAT_LIMIT).contains(&self.plan.vitals.heat)},
             "saved heat requires the actual supported police backend; original retained"
         );
         if self.cycle.is_none()
