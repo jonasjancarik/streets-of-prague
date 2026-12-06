@@ -1,7 +1,6 @@
 //! Complete source display9 branch, within the explicit Native atmosphere profile.
 //! Opaque Lambert + emissive interiors/reflection and shared mapped shadow0 lamps.
 //! Scene reflections and full Source shadow tiers remain separate.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNativeDisplay; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{

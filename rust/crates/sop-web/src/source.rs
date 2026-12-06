@@ -211,7 +211,7 @@ fn material_bound(shadow: sop_render::shadow_quality::Quality) -> Result<usize> 
     use sop_render::shared_atmosphere::AtmosphereBytes;
     shadow.validate()?;
     let source = AtmosphereBytes::SOURCE;
-    let actual = AtmosphereBytes { lamps: shadow.lamp_texture_bytes(), sun_shadows: shadow.sun_texture_bytes() + 4, ..source };
+    let actual = AtmosphereBytes { lamps: shadow.lamp_texture_bytes(), sun_shadows: shadow.sun_texture_bytes() + 4,lamp_close:shadow.close_texture_bytes(), ..source };
     let bound = sop_render::source_material_assets::Prepared::gpu_bound()
         .checked_sub(source.total())
         .and_then(|n| n.checked_add(actual.total()))
@@ -428,6 +428,7 @@ impl State {
             + std::mem::size_of::<Option<SourceResult>>()
             + std::mem::size_of::<SourceJob>()
             + std::mem::size_of::<sop_render::render_resolution::Resolution>()
+            +std::mem::size_of::<sop_render::shadow_quality::Quality>() /* accepted recovery request */
             + sop_render::texture_resolution::POLICY_CPU_BYTES + crate::textures::PAGE_CPU_BYTES
             + std::mem::size_of::<Option<crate::settings::Settings<crate::host::WebStorage>>>()
             + std::mem::size_of::<Option<Box<crate::controls_help::State>>>()
@@ -755,6 +756,17 @@ impl State {
     pub fn actor_frame_cpu_bytes(&self)->usize{self.actor_frame_cpu.load(Ordering::Acquire)}
     /// Static material preparation finished. TargetCredit separately retains
     /// target resources and their current/candidate/acknowledgement ownership.
+    /// Called only after candidate ACK and before exclusive renderer publication.
+    /// Both old material and candidate loans remain paid through that boundary.
+    pub fn shadow_publication<'a>(&'a mut self,candidate:&'a mut TemporaryGpu,previous:sop_render::shadow_quality::Quality,wanted:sop_render::shadow_quality::Quality)->Result<sop_world::streaming::GpuTransfer<'a>>{
+        ensure!(self.material_shadow==Some(previous),"Source shadow material descriptor changed during preparation");
+        let old=material_bound(previous)?.checked_add(self.relief_gpu).context("Source old shadow material invoice")?;
+        let next=material_bound(wanted)?.checked_add(self.relief_gpu).context("Source next shadow material invoice")?;
+        let loan=self.material_gpu.as_mut().context("Source current material owner absent")?;
+        ensure!(loan.bytes()==old,"Source current shadow/material loan has an unrecognized owner/phase");
+        loan.prepare_transfer(candidate,next)
+    }
+    pub fn shadow_published(&mut self,q:sop_render::shadow_quality::Quality){self.material_shadow=Some(q);}
     pub fn material_ready(&mut self,target_bytes:usize)->Result<()>{
         let shadow=self.material_shadow.context("Source material shadow request absent")?;
         let retained=material_bound(shadow)?.checked_add(target_bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
@@ -768,6 +780,7 @@ impl State {
         let shadow=self.material_shadow.context("Source material shadow request absent")?;
         let [sun,lamp]=renderer.shadow_map_sizes().context("Source atmosphere not prepared")?;
         ensure!((sun,lamp)==(shadow.sun_size,shadow.lamp_size),"Source atmosphere maps {sun}/{lamp} differ from the paid request {}/{}",shadow.sun_size,shadow.lamp_size);
+        ensure!(renderer.shadow_close_texture_bytes()==Some(shadow.close_texture_bytes()),"Source posed lamp texture differs from the paid request");
         Ok(())
     }
     pub async fn enable_traffic(&mut self,mvp:&sop_app::mvp::Mvp,game:&Game,assets:&crate::traffic::assets::Assets)->Result<()>{

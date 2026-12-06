@@ -3,14 +3,17 @@ use anyhow::{Context, Result, bail, ensure};
 use sop_app::mvp::Mvp;
 use sop_render::{Renderer, capabilities::Profile};
 pub(super) struct Cold {
-    streamed:bool,quality:sop_render::texture_resolution::ImageQuality,rows:Option<sop_render::texture_resolution::Rows>,
+    streamed:bool,quality:sop_render::texture_resolution::ImageQuality,shadow:sop_render::shadow_quality::Quality,recipe_cpu:Option<sop_world::streaming::TemporaryCpu>,rows:Option<sop_render::texture_resolution::Rows>,
 }
 impl Cold{
-    pub fn new(streamed:bool,quality:sop_render::texture_resolution::ImageQuality,cache:Option<&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>)->Result<Self>{
+    pub fn new(streamed:bool,quality:sop_render::texture_resolution::ImageQuality,cache:Option<&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>,shadow:sop_render::shadow_quality::Quality,gl:bool)->Result<Self>{
         ensure!(streamed==cache.is_some(),"actual Source image/Cache cold owner");
         ensure!(cache.is_some()||!quality.half(),"Half images require the existing Source Cache");
+        shadow.validate()?;
+        let recipe_cpu=cache.map(|cache|cache.reserve_temporary_cpu(sop_render::antialiasing::COLD_RECIPE_CPU_BYTES
+            +if gl{sop_render::shadow_quality::PORTABLE_BINDING_CPU_BYTES}else{0}).context("Source retained pipeline recipe/alias metadata CPU credit")).transpose()?;
         let rows=if quality.half(){Some(sop_render::texture_resolution::Rows::reserve(cache.context("same Source image row Cache")?)?)}else{None};
-        Ok(Self{streamed,quality,rows})
+        Ok(Self{streamed,quality,rows,shadow,recipe_cpu})
     }
 }
 pub(super) struct Materials<'a>{
@@ -27,10 +30,14 @@ pub(super) struct BrowserGpu {
     pub target_credit:Option<sop_render::render_resolution::TargetCredit>,
     pub target_failed_credit:Option<sop_render::render_resolution::TargetCredit>,
     pub device_ratio:f64,
+    pub shadow_failed:Option<crate::shadows::Credit>,
+    // Renderer and all recipe/module/layout references drop BEFORE this loan.
+    _recipe_cpu:Option<sop_world::streaming::TemporaryCpu>,
 }
 impl BrowserGpu {
+    pub(super) fn shadow_recipe_cpu_bytes(&self)->usize{self._recipe_cpu.as_ref().map_or(0,|p|p.bytes())}
     pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,cold:Cold,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Self> {
-        let Cold{streamed,quality,rows}=cold;
+        let Cold{streamed,quality,rows,shadow,recipe_cpu}=cold;
         let backends = match backend {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
             "webgl2" => wgpu::Backends::GL,
@@ -40,15 +47,14 @@ impl BrowserGpu {
         descriptor.backends = backends;
         let instance = wgpu::Instance::new(descriptor);
         let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
-        let mut renderer = Renderer::new(
-            &instance,
-            Some(&surface),
-            &sop_world::Mesh::default(),
-            if materials{if owned.is_some(){Profile::PortableSourceRoad}else{Profile::PortableSource}}else{Profile::Portable},
-        )
-        .await?;
+        let mut renderer=if materials{
+            Renderer::new_with_shadow_quality(&instance,Some(&surface),&sop_world::Mesh::default(),if owned.is_some(){Profile::PortableSourceRoad}else{Profile::PortableSource},shadow).await?
+        }else{
+            Renderer::new(&instance,Some(&surface),&sop_world::Mesh::default(),Profile::Portable).await?
+        };
         // Same Native cold point: before the first eligible image upload.
         renderer.configure_image_quality(quality,rows)?;
+        if materials{renderer.configure_shadow_quality(shadow)?;}
         // The plain streamed host starts with an empty renderer mesh. Its
         // double-sided and authentic tunnel pipelines precede page readiness;
         // the HDR material path prepares its own complete source pipeline set.
@@ -107,7 +113,7 @@ impl BrowserGpu {
             renderer,
             config,
             depth,
-            target:None,target_credit:None,target_failed_credit:None,device_ratio:1.,
+            target:None,target_credit:None,target_failed_credit:None,device_ratio:1.,shadow_failed:None,_recipe_cpu:recipe_cpu,
         })
     }
     pub async fn prepare_materials(&mut self,request:Materials<'_>)->Result<()> {

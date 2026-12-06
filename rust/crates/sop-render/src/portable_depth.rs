@@ -66,12 +66,19 @@ pub(crate) fn create(
     device: &wgpu::Device,
     mut desc: wgpu::ShaderModuleDescriptor<'_>,
 ) -> wgpu::ShaderModule {
-    #[cfg(not(target_arch="wasm32"))]
     {desc.source=match desc.source{wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(crate::shadow_quality::declare(source,false).unwrap_or_else(|error|Cow::Owned(format!("// Source filter declaration refused: {error:#}\nSOURCE_FILTER_DECLARATION_REFUSED")))),other=>other};}
     if is_gl(device) {
         desc.source = match desc.source {
             wgpu::ShaderSource::Wgsl(source) => wgpu::ShaderSource::Wgsl(posed(source)),
             other => other,
+        };
+    }
+    if crate::shadow_quality::portable::needed(device){
+        desc.source=match desc.source{
+            wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(
+                crate::shadow_quality::portable::adapt(source,device).unwrap_or_else(|error|
+                    Cow::Owned(format!("// Source GLES resource census refused: {error:#}\nSOURCE_GLES_RESOURCES_REFUSED")))),
+            other=>other,
         };
     }
     device.create_shader_module(desc)

@@ -343,6 +343,8 @@ impl Renderer {
             .atmospheric()
             .context("atmosphere preparation requires coherent sky frame packet")?;
         validate_limits(&self.device.limits())?;
+        let raw_alias=crate::shadow_quality::portable::needed(&self.device);
+        if raw_alias{crate::shadow_quality::portable::limits(&self.device.limits())?;}
         validate_formats(
             self.adapter
                 .get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm),
@@ -357,11 +359,12 @@ impl Renderer {
         let bank_picture=self.picture(canonical.bank_rgba(),[BANK_WIDTH,BANK_HEIGHT],false)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let entries=layout_entries_portable();
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("source lighting+fog+dome retained group3"),
-                entries: &layout_entries(),
+                entries: &entries[..if raw_alias{20}else{19}],
             });
         let uniform = self
             .device
@@ -447,6 +450,7 @@ impl Renderer {
             _textures: [bank, noise],lamps,sun_shadows,_point_sampler:point_sampler,
         })
     }
+    pub fn shadow_close_texture_bytes(&self)->Option<u64>{self.shared_atmosphere.as_ref().map(|a|{let s=a.lamps.close.texture.size();u64::from(s.width)*u64::from(s.height)*u64::from(s.depth_or_array_layers)*4})}
     pub fn shadow_map_sizes(&self)->Option<[u32;2]>{self.shared_atmosphere.as_ref().map(|a|[a.sun_shadows.size,a.lamps.size])}
     pub fn install_atmosphere(&mut self, ready: ReadyAtmosphere) -> Result<()> {
         let generation = self.next_source_generation()?;
@@ -488,10 +492,7 @@ pub(crate) fn shadow_bind(r:&Renderer,layout:&wgpu::BindGroupLayout,uniform:&wgp
  let (light_buffer,light_textures,samplers,_)=light.atmosphere_resources();
  let views=[light_textures[0].create_view(&Default::default()),light_textures[1].create_view(&Default::default()),bank.create_view(&Default::default()),noise.create_view(&Default::default())];
  let lamp_views=lamp_textures.each_ref().map(|t|t.create_view(&Default::default()));
- Ok(r.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("source complete atmosphere group3 with Source lamps"),
-            layout,
-            entries: &[
+ let entries=[
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: light_buffer.as_entire_binding(),
@@ -532,6 +533,12 @@ pub(crate) fn shadow_bind(r:&Renderer,layout:&wgpu::BindGroupLayout,uniform:&wgp
                 wgpu::BindGroupEntry{binding:14,resource:wgpu::BindingResource::Sampler(&sun_shadows.sampler)},
                 wgpu::BindGroupEntry{binding:17,resource:wgpu::BindingResource::TextureView(close_view)},
                 wgpu::BindGroupEntry{binding:18,resource:wgpu::BindingResource::Sampler(point_sampler.unwrap_or(&sun_shadows.sampler))},
-            ],
-        }))
+                // The raw and comparison bindings ALWAYS reference this SAME
+                // accepted/candidate/fallback/private-probe view.
+                wgpu::BindGroupEntry{binding:19,resource:wgpu::BindingResource::TextureView(sun_view)},
+            ];
+ Ok(r.device.create_bind_group(&wgpu::BindGroupDescriptor{
+     label:Some("source complete atmosphere group3 with Source lamps"),layout,
+     entries:&entries[..if crate::shadow_quality::portable::needed(&r.device){20}else{19}],
+ }))
 }

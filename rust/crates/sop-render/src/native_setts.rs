@@ -1,5 +1,4 @@
 //! Source surveyed setts mosaic, sharing actual GRIT/weather/light owners.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 pub mod assets;
 mod filtering;

@@ -1,5 +1,4 @@
 //! Source opaque brass6, iron8, metalFrame15 on authentic retained geometry.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNativeMetals; pipeline);
 use crate::{
     native_display::ReadyNativeDisplay, native_stone::ReadyNativeStone,

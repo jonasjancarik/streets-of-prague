@@ -152,6 +152,7 @@ pub struct Settings<S> {
     ambient_ready:bool,ambient_asked:Option<u8>,ambient_pending:Option<u8>,ambient_refused:bool,
     post_asked:Option<bool>,
     textures_ready:bool,textures_active_half:Option<bool>,textures_refused:bool,
+    shadow_ready:bool,shadow_quality:sop_render::shadow_quality::Quality,shadow_pending:Option<sop_app::persistence::graphics::ShadowEdit>,shadow_refused:Option<Row>,
     sharpness_ready:bool,sharpness_fixed:bool,sharpness_pending:Option<u8>,sharpness_refused:bool,
     last: Option<PersistenceOutcome>,
     /// The last passing-traffic update the host ran (None before the first):
@@ -229,6 +230,7 @@ impl<S: Storage> Settings<S> {
             sound,
             game: false,
             reduced_motion: None,
+            shadow_ready:false,shadow_quality:Default::default(),shadow_pending:None,shadow_refused:None,
             glow_ready:false,post_asked:None,textures_ready:false,textures_active_half:None,textures_refused:false,sharpness_ready:false,sharpness_fixed:false,sharpness_pending:None,sharpness_refused:false,motion_ready:false,blur_asked_off:false,ambient_ready:false,ambient_asked:None,ambient_pending:None,ambient_refused:false,
             last: None,
             traffic: None,
@@ -316,6 +318,26 @@ impl<S: Storage> Settings<S> {
         self.textures_refused = !accepted;if accepted{self.edit(PreferenceEdit::Textures(half));}
     }
     pub fn set_sharpness_ready(&mut self,ready:bool,fixed:bool){self.sharpness_ready=ready;self.sharpness_fixed=fixed;}
+    pub fn set_shadow_ready(&mut self,ready:bool,q:sop_render::shadow_quality::Quality){self.shadow_ready=ready;self.shadow_quality=q;}
+    pub fn pending_shadow(&self)->Option<sop_app::persistence::graphics::ShadowEdit>{self.shadow_pending}
+    pub fn shadow_input(&self,edit:sop_app::persistence::graphics::ShadowEdit)->Result<sop_render::shadow_quality::Quality,&'static str>{
+        let old=self.prefs.graphics.effective()?;let next=self.prefs.graphics.with_shadow(edit).effective()?;
+        let mut compared=next;compared.tier=old.tier;compared.shadow_size=old.shadow_size;
+        compared.shadow_blur=old.shadow_blur;compared.sun_every_frame=old.sun_every_frame;
+        compared.lamp_map=old.lamp_map;compared.cars=old.cars;compared.soft_shadows=old.soft_shadows;
+        if compared!=old{return Err("stored Custom requires other unprepared consumers; current shadows kept");}
+        Ok(crate::shadows::quality(next))
+    }
+    pub fn finish_shadow(&mut self,edit:sop_app::persistence::graphics::ShadowEdit,accepted:bool){
+        if self.shadow_pending!=Some(edit){return;}self.shadow_pending=None;
+        self.shadow_refused=if accepted{None}else{Some(match edit{
+            sop_app::persistence::graphics::ShadowEdit::SunSize(_)=>Row::SunSize,
+            sop_app::persistence::graphics::ShadowEdit::Edges{..}=>Row::ShadowEdges,
+            sop_app::persistence::graphics::ShadowEdit::EveryFrame(_)=>Row::SunUpdates,
+            sop_app::persistence::graphics::ShadowEdit::LampSize(_)=>Row::LampSize,
+            sop_app::persistence::graphics::ShadowEdit::LampLevel(_)=>Row::LampLevel})};
+        if accepted{self.edit(PreferenceEdit::Shadows(edit));}
+    }
     pub fn pending_sharpness(&self)->Option<u8>{self.sharpness_pending}
     pub fn sharpness_ratio(&self,chip:u8)->Result<f64,&'static str>{
         let old=self.prefs.graphics.effective()?;let next=self.prefs.graphics.with_sharpness(chip)?.effective()?;
@@ -329,10 +351,10 @@ impl<S: Storage> Settings<S> {
     /// Source WEATHER_DETAIL follows canonical cached Global Look.
     pub fn weather_detail(&self)->bool{self.prefs.graphics.look()}
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
-    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.sharpness=self.sharpness_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();s.textures=self.textures_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();
+    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.shadows=self.shadow_ready&&self.shadow_pending.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.shadow_pending.is_none()&&self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.sharpness=self.shadow_pending.is_none()&&self.sharpness_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();s.textures=self.shadow_pending.is_none()&&self.textures_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();
         // People and Moving cars: only the actual quiescent City (shared
         // Crowd/Traffic predicates) and no other graphics change preparing.
-        let population=self.population.is_some()&&self.population_gate.is_none()&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();
+        let population=self.shadow_pending.is_none()&&self.population.is_some()&&self.population_gate.is_none()&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();
         s.traffic_density=population;s.crowd_density=population;s}
     /// The host's passing-traffic outcome of this render frame. Display
     /// support only: never stored, never an edit.
@@ -613,13 +635,14 @@ impl<S: Storage> Settings<S> {
                 else{self.ambient_pending=Some(level);}
                 Applied::default()
             }
+            Action::Edit(Edit::Shadows(edit))=>{self.shadow_refused=None;self.shadow_pending=Some(edit);Applied::default()}
             Action::Edit(Edit::Sharpness(chip))=>{self.sharpness_refused=false;self.sharpness_pending=Some(chip);Applied::default()}
             Action::Edit(Edit::Textures(half))=>{self.textures(half);Applied::default()}
             // The host owns the actual City transaction and the caught write.
             Action::Edit(Edit::Population(edit))=>Applied{population:Some(edit),..Applied::default()},
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -655,6 +678,10 @@ impl<S: Storage> Settings<S> {
                 Some(p)=>sop_app::settings::Population{crowd_bits:Some(p.crowd().factor().to_bits()),traffic_bits:Some(p.traffic().to_bits()),room:p.room() as u8,crowd_fixed:false},
                 None=>sop_app::settings::Population{crowd_bits:g.effective().ok().map(|e|e.crowd.to_bits()),traffic_bits:g.effective().ok().map(|e|e.traffic.to_bits()),room:2,crowd_fixed:false},
             },
+            shadows:sop_app::settings::Shadows{sun_size:self.shadow_quality.sun_size,
+                edges:if self.shadow_quality.soft&&self.shadow_quality.sun_blur==2.{2}else if !self.shadow_quality.soft&&self.shadow_quality.sun_blur==1.{0}else if !self.shadow_quality.soft&&self.shadow_quality.sun_blur==2.{1}else{3},
+                every_frame:self.shadow_quality.sun_every_frame,lamp_size:self.shadow_quality.lamp_size,
+                lamp_level:self.shadow_quality.lamp_level,lamp_fixed:false},
             materials:material,
             street_distance:g.effective().ok().and_then(|e|sop_app::persistence::graphics::view_distance_chip(e.view)),street_distance_ready:false,
             samples:g.effective().ok().map(|e|e.samples),
@@ -664,14 +691,14 @@ impl<S: Storage> Settings<S> {
             textures_requested_half:g.texture_choice(),
             textures_active_half:self.textures_active_half,
             sharpness_fixed:self.sharpness_fixed,
-            ground_preparing:self.sharpness_pending.is_some()||self.ambient_pending.is_some(),
+            ground_preparing:self.sharpness_pending.is_some()||self.ambient_pending.is_some()||self.shadow_pending.is_some(),
             sharpness:g.effective().ok().and_then(|e|sop_app::persistence::graphics::sharpness_chip(e.max_ratio)),
             auto_tier: AUTO_TIER,
             glow: self.glow(),
             glow_fixed:self.post_asked.is_some(),
             post_ready:self.glow_ready,post_on:self.glow()||self.ambient()>0,
             ambient: self.ambient(),ambient_ready:self.ambient_ready,ambient_fixed:self.ambient_asked.is_some(),
-            refused:self.textures_refused.then_some(Row::TextureResolution).or(self.sharpness_refused.then_some(Row::Sharpness)).or(self.ambient_refused.then_some(Row::Ambient)).or(self.population_refused),
+            refused:self.shadow_refused.or(self.textures_refused.then_some(Row::TextureResolution).or(self.sharpness_refused.then_some(Row::Sharpness)).or(self.ambient_refused.then_some(Row::Ambient))).or(self.population_refused),
             reflections: g.reflections,
             water: g.water(),
             ..Graphics::default()
@@ -713,6 +740,7 @@ impl<S: Storage> Settings<S> {
             .panel
             .items(self.snapshot(view, view_available, minimap));
         if self.ambient_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI STÍNOVÁNÍ"}else{"PREPARING SHADING"};}
+        if self.shadow_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI STÍNY"}else{"PREPARING SHADOWS"};}
         if self.sharpness_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI OSTROST"}else{"PREPARING SHARPNESS"};}
         let entry=self.population_entry_active();
         if entry{items.message=sop_app::settings::text(self.prefs.lang,"ENTER ACCEPTS NUMBER - ESC CANCELS");}
@@ -751,7 +779,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Roofs => "Roofs",
                 sop_app::settings::Page::Population=>"Population",
             } },
-            "graphics": self.graphics(),"ambient_pending":self.ambient_pending,"sharpness_pending":self.sharpness_pending,
+            "graphics": self.graphics(),"shadow_pending":self.shadow_pending.is_some(),"ambient_pending":self.ambient_pending,"sharpness_pending":self.sharpness_pending,
             "population_entry":self.panel.population_entry_active(),
             "population":{"accepted":self.population.map(crate::traffic::Population::status),"edit_gate":self.population_gate,"refused":self.population_refused,"presets":"gated"},
             "lang": self.prefs.lang.as_str(),

@@ -292,7 +292,6 @@ pub struct Renderer {
     ambulance_service:Option<ambulance_service::ReadyAmbulances>,
     native_wires: Option<native_wires::ReadyNativeWires>,
 }
-#[cfg(not(target_arch="wasm32"))]
 crate::antialiasing::visit::fields!(Renderer; navigation_route, navigation_indicators, furniture_bins, furniture_benches, signal_heads, street_lamps, source_scene, source_streaks, light_fx, native_stone, native_display, native_windows, native_masonry, native_metals, native_finish, foot_shade, car_shade, native_asphalt, native_pavement, native_passages, native_landmarks, charles_arches, charles_statues, charles_stone, native_setts, standing_trees, land_use, mapped_fences, street_vegetation, street_ironwork, castle_horizon, static_tram, mapped_water, precipitation, umbrellas, spray, chimney_smoke, native_paint, native_shop_signs, city_avatars, police_people, fire_people, medical_people, refuse_people, near_city_cars, police_cars, formed_sedan, formed_coupe, near_city_drivers, city_cycles, simple_people, ground_bags, stop_signs, road_signs, metro_markers, metro_ride, tram_service, funicular, ferry_service, police_air, river_boats, bus_service, heavy_road, refuse_bins, fire_service, fire_gear, fire_particles, ambulance_service, native_wires);
 
 /// Shared camera prefix remains compatible with the world/actor shaders.
@@ -355,6 +354,21 @@ impl Renderer {
         mesh: &Mesh,
         profile: Profile,
     ) -> Result<Self> {
+        Self::new_configured(instance,surface,mesh,profile,None).await
+    }
+    /// Captured Source cold request; no asset/target allocation precedes its
+    /// real adapter/format/descriptor admission. Default Native API is unchanged.
+    pub async fn new_with_shadow_quality(instance:&wgpu::Instance,surface:Option<&wgpu::Surface<'_>>,mesh:&Mesh,profile:Profile,q:shadow_quality::Quality)->Result<Self>{
+        q.validate()?;
+        Self::new_configured(instance,surface,mesh,profile,Some(q)).await
+    }
+    async fn new_configured(
+        instance: &wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+        mesh: &Mesh,
+        profile: Profile,
+        shadows:Option<shadow_quality::Quality>,
+    ) -> Result<Self> {
         anyhow::ensure!(
             mesh.double_sided.is_empty() && mesh.visibility.is_empty() && mesh.materials.is_empty(),
             "resident mesh has streamed material ranges; install it through prepared spatial pages"
@@ -377,7 +391,11 @@ impl Renderer {
             enabled_features=?capabilities.enabled_features(),
             "GPU capability profile"
         );
-        let mut descriptor=capabilities.device_descriptor();
+        let mut descriptor=if let Some(q)=shadows{
+            let flags=adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float);
+            anyhow::ensure!(flags.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING),"Source shadow depth attachment/read format unsupported");
+            capabilities.device_descriptor_for_shadows(q)?
+        }else{capabilities.device_descriptor()};
         if profile==Profile::PortableSourceRoad{
             if !road_pose::Mode::storage_available(&adapter.limits())||!adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE){
                 road_pose::validate_adapter(&adapter)?;

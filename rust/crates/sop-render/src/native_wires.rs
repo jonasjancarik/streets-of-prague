@@ -1,5 +1,4 @@
 //! Renderer/device/scene ownership around the retained standing-wire bank.
-#[cfg(not(target_arch="wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNativeWires; bank; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 use crate::{Renderer, diagnostics::DrawStats, source_scene::SourceProfile, tram_wires};
 use anyhow::{Context, Result, ensure};

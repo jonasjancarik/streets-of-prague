@@ -1,4 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; cable_pipeline, opaque, close, panes, glow, pool, banners; owner,samples=>{owner.samples=samples;});
 #[path="filtering.rs"]
 mod filtering;
