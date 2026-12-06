@@ -29,7 +29,7 @@ The exact retained GPU allocation is 2,425,920 B: 18 HDR layers (2,359,296),
 one depth face (65,536), camera/facade/signal buffers (480), sampling uniform
 (48), lamp-off uniform (480) and previous-sun uniform (80). Its worst recurring
 Queue batch is 1,088 B; the same Cache reserves 2,427,008 B before allocation.
-On a capable adapter the 1×1×18 off binding separately consumes a fixed 240 B retained/Queue carve. Unsupported adapters keep the original Off shaders/layouts and allocate no dummy cube. A saved On request is explicitly refused.
+On a capable adapter the 1×1×18 off binding separately consumes a fixed 240 B retained/Queue carve. Its48B Queue slot also pays a single namespace-disable write after an outstanding full batch; repeated pending frames do not write again. Unsupported adapters keep the original Off shaders/layouts and allocate no dummy cube. A saved On request is explicitly refused.
 CPU quotes use the actual typed sampling/capture owners, Arc counters,
 twenty-eight handle pairs, 18 views, two frame packets and preparation scratch;
 status exposes the resulting retained/cold amounts. One added bounded shader

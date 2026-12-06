@@ -39,6 +39,10 @@ impl App {
                     .as_ref()
                     .context("Source probe Cache unavailable")?;
                 let gpu = self.gpu.as_mut().context("Source probe GPU unavailable")?;
+                ensure!(
+                    gpu.renderer.car_probe_supported(),
+                    "this Native graphics adapter cannot prepare the Source car reflection probe; previous choice kept"
+                );
                 if !gpu.renderer.car_probe_ready() {
                     // Same current Cache, before any candidate resource exists.
                     let credit = sop_render::car_probe::Reservation::reserve(&stream.cache)?;

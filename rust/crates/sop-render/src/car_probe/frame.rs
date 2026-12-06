@@ -34,6 +34,15 @@ pub struct Input {
     pub(crate) on: bool,
 }
 impl Input {
+    /// A disable command needs no terrain/camera proof. Its position is never
+    /// consumed: State handles Off before any capture/projection operation.
+    pub const fn off(epoch: u64) -> Self {
+        Self {
+            at: [0.; 3],
+            epoch,
+            on: false,
+        }
+    }
     pub fn from_source(point: [f64; 2], ground: f64, epoch: u64, on: bool) -> Result<Self> {
         ensure!(
             point.into_iter().chain([ground]).all(f64::is_finite),
@@ -131,6 +140,9 @@ impl State {
             self.uniform.fade[0] = 0.;
         }
         Ok(Some(face))
+    }
+    pub fn is_reset(&self) -> bool {
+        self.epoch.is_none()
     }
     pub fn completed(&self) -> u64 {
         self.done

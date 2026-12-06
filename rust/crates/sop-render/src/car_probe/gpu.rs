@@ -235,7 +235,7 @@ pub(crate) struct Advance {
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Status {
-    pub supported:bool,
+    pub supported: bool,
     pub prepared: bool,
     pub completed: u64,
     pub face: u32,
@@ -366,14 +366,6 @@ impl Renderer {
     /// Owned same-Cache reservations precede every allocation. On an uncertain
     /// ACK, the failed reservation remains with this GPU until real teardown.
     pub async fn prepare_car_probe(&mut self, reservation: Reservation) -> Result<()> {
-        let held = reservation.clone();
-        let result = self.prepare_car_probe_inner(reservation).await;
-        if result.is_err() && self.car_probe_failed.is_none() {
-            self.car_probe_failed = Some(held);
-        }
-        result
-    }
-    async fn prepare_car_probe_inner(&mut self, reservation: Reservation) -> Result<()> {
         ensure!(
             self.car_probe_failed.is_none(),
             "previous Source probe acknowledgement requires GPU recovery"
@@ -564,7 +556,7 @@ impl Renderer {
         let ready = self.car_probe.as_ref();
         let state = ready.map(|r| *r.state.lock().unwrap());
         Status {
-            supported:self.car_probe_supported(),
+            supported: self.car_probe_supported(),
             prepared: ready.is_some(),
             completed: state.map_or(0, |s| s.completed()),
             face: state.map_or(0, |s| s.next_face()),

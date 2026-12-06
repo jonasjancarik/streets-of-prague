@@ -5480,6 +5480,7 @@ impl App {
                     &instance, Some(&surface),
                     if resident_pages { &empty_mesh } else { mesh }, profile,
                 ).await?;
+                anyhow::ensure!(probe_credit.is_none()||renderer.car_probe_supported(),"saved Source car reflection probe requires CubeArray/HDR capabilities on this Native adapter; request not silently disabled");
                 if resident_pages {
                     let tile = if let Some(mvp) = &mvp {
                         let first = mvp.world.index.tiles.first()

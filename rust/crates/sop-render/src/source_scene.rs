@@ -2585,8 +2585,14 @@ impl Renderer {
  fn encode_car_probe(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,packet:&SourceFramePacket,origin:[f64;3],kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<Option<crate::car_probe::Advance>>{
   let Some(probe)=&self.car_probe else{ensure!(!packet.car_probe.is_some_and(|i|i.on),"Source car probe requested before genuine preparation");return Ok(None);};
   probe.check(self)?;
-  if !probe.queue_ready(self)?{return Ok(None);}
   let mut next=*probe.state.lock().unwrap();
+  if !probe.queue_ready(self)?{
+   // One namespace-disable write may follow the outstanding full batch. Its
+   //48B is prepaid by the fixed off-binding Queue carve, whose upload was ACKed
+   //before full preparation. Further pending frames cannot write again.
+   if next.is_reset()&&next.uniform!=*probe.uploaded.lock().unwrap(){return Ok(Some(crate::car_probe::Advance{next,camera:None,families:None,lamp:Default::default(),sun:crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]}}));}
+   return Ok(None);
+  }
   let camera=match packet.car_probe{Some(input)=>next.next(input,origin)?,None=>{
    if next.uniform==*probe.uploaded.lock().unwrap(){return Ok(None);}None
   }};

@@ -6,6 +6,7 @@ use sop_render::{CameraUniform,source_scene::{SourceExtent,SourceFramePacket}};
 impl App{
  pub(super) fn sun_shadow_packet(&self,packet:SourceFramePacket,extent:SourceExtent)->Result<SourceFramePacket>{
   if let Some(stream)=&self.streaming{stream.clear_sun_shadow_interest();}
+  let packet=if !self.graphics_settings.inputs().probe{packet.with_car_probe(sop_render::car_probe::Input::off(u64::from(self.scene_epoch)))}else{packet};
   if !self.options.source_atmosphere{return Ok(packet);}
   let (Some(view),Some(camera),Some(lighting),Some(mvp))=(self.street_lamps.view,self.camera,self.lighting_state,&self.mvp)else{return Ok(packet);};
   let terrain=|x:f64,y:f64|self.streaming.as_ref().and_then(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).find_map(|p|p.world.lamp_terrain(x,y))).or_else(||mvp.world.lamp_terrain(x,y));
