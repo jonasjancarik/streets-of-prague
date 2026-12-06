@@ -33,9 +33,14 @@ const LIMITS: SearchLimits = SearchLimits {
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one bounded synchronous reply retains WalkingWay inline without another heap owner"
+// WalkingWay's Vec fields are pointer-sized: the variant gap only crosses
+// clippy's threshold on 64-bit Native layouts, not on wasm32 (shared via #[path]).
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "one bounded synchronous reply retains WalkingWay inline without another heap owner"
+    )
 )]
 pub enum Reply {
     Ready {

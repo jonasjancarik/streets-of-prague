@@ -939,13 +939,6 @@ impl Owner {
         people::apply(game, ground, 1. / 60., &mut self.carrier, &mut contacts)?;
         Ok(contacts.events)
     }
-    pub fn foreground(
-        &self,
-        game: &Game,
-        ground: &impl Ground,
-    ) -> Result<sop_core::presentation::ForegroundFrame> {
-        Ok(self.body_frame(game,ground,false)?.frame)
-    }
 }
 
 impl Owner {
