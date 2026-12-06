@@ -1001,7 +1001,7 @@ mod tests {
         }
         let seven = format!(
             "[{}]",
-            vec![r#"{"lon":"14","lat":"50","display_name":"x"}"#; 7].join(",")
+            [r#"{"lon":"14","lat":"50","display_name":"x"}"#; 7].join(",")
         );
         assert!(decode_addresses(seven.as_bytes()).is_err(), "never truncated to six");
         assert!(decode_addresses(&vec![b' '; HTTP_BODY + 1]).is_err());

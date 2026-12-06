@@ -272,7 +272,7 @@ impl Renderer {
         pass.set_bind_group(1, &source.empty, &[]);
         pass.set_bind_group(2, &source.empty, &[]);
         if let Some(p) = &self.city_avatars {
-            p.draw_sun_shadow(pass, d, true, false);
+            p.draw_sun_shadow(pass, d, true);
         }
         for p in self
             .police_people
@@ -331,7 +331,7 @@ impl Renderer {
         pass.set_bind_group(1, &source.empty, &[]);
         pass.set_bind_group(2, &source.empty, &[]);
         if let Some(p) = &self.simple_people {
-            p.draw_sun_shadow(pass, d, true);
+            p.draw_sun_shadow(pass, d, true, false);
         }
         Ok(())
     }
