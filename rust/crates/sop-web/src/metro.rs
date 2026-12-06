@@ -66,6 +66,16 @@ pub(crate) struct State{
     credit:TemporaryCpu,
 }
 impl State{
+    /// Actual current World placements, preserving Source entrance insertion
+    /// ties. This read-only view creates no route, position or actor.
+    pub fn nearest_entry(&self,point:[f64;2])->Option<(usize,[f64;2],f64)>{
+        let mut nearest=None;let mut gap=f64::INFINITY;
+        for (i,row) in self.markers.placements().rows().iter().enumerate(){
+            if row.gone||!row.placed||row.height.is_none(){continue;}
+            let d=(row.point[0]-point[0]).hypot(row.point[1]-point[1]);
+            if d<gap{gap=d;nearest=Some((self.assets.source.catalogue.entrances()[i].station,row.point,d));}
+        }nearest
+    }
     pub fn publish(payload:network::AssetPayload,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,epoch:u64,mut cold:TemporaryCpu)->Result<Box<Self>>{
         ensure!(cache.owns_temporary_cpu(&cold),"Metro same Cache source publication");
         let bytes=size_of::<Self>()

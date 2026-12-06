@@ -10,13 +10,8 @@ impl WebGame{
         if city.held||!city.ready(){return Ok(false);}
         let Some(metro)=source.metro.as_mut()else{return Ok(source.metro_pending())};
         if metro.trip.active(){return Ok(true);}
-        let mut station=None;let mut gap=5.;
-        for (i,row) in metro.markers.placements().rows().iter().enumerate(){
-            if row.gone||!row.placed{continue;}
-            let d=(row.point[0]-self.game.walker.x).hypot(row.point[1]-self.game.walker.y);
-            if d<gap{gap=d;station=Some(metro.assets.source.catalogue.entrances()[i].station);}
-        }
-        let Some(station)=station else{return Ok(false)};
+        let Some((station,_,gap))=metro.nearest_entry([self.game.walker.x,self.game.walker.y]).filter(|(_,_,d)|*d<5.)else{return Ok(false)};
+        let _=gap;
         metro.opening=Some(station);
         let Some(prepared)=metro.trip.prepared.as_ref()else{metro.trip.hold=Some("The metro is preparing");return Ok(true)};
         let Some(gpu)=self.gpu.as_ref()else{return Ok(true)};
@@ -70,8 +65,9 @@ impl WebGame{
         let Some(metro)=source.metro.as_mut()else{return serde_json::to_string(&serde_json::json!({"active":false,"preparing":source.metro_pending(),"inspector":inspector})).map_err(js_error)};
         let lang=self.settings.as_ref().map_or(sop_app::persistence::preferences::Lang::En,|s|s.language());
         let active=metro.active();let phase=metro.trip.phase();let hold=metro.trip.hold;
+        let entrance=metro.nearest_entry([self.game.walker.x,self.game.walker.y]).map(|(station,point,distance)|serde_json::json!({"station":station,"name":metro.assets.source.catalogue.stations()[station].name,"point":point,"distance":distance,"epoch":metro.epoch}));
         let rows=metro.trip.rows(lang).map_err(js_error)?;
-        serde_json::to_string(&serde_json::json!({"active":active,"rows":rows,"phase":phase,"hold":hold,"inspector":inspector,"czech":lang==sop_app::persistence::preferences::Lang::Cs,"fine":sop_core::money::FINE})).map_err(js_error)
+        serde_json::to_string(&serde_json::json!({"active":active,"rows":rows,"phase":phase,"hold":hold,"entrance":entrance,"inspector":inspector,"czech":lang==sop_app::persistence::preferences::Lang::Cs,"fine":sop_core::money::FINE})).map_err(js_error)
     }
     pub fn metro_input(&mut self,key:&str,repeat:bool)->Result<bool,JsValue>{self.metro_action(key,repeat).map_err(js_error)}
     pub fn inspector_pay(&mut self)->Result<bool,JsValue>{self.pay_inspector().map_err(js_error)}

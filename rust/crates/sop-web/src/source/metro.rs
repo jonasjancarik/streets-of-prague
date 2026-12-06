@@ -21,7 +21,7 @@ impl State{
         if metro.pending.is_some()||metro.error.is_some(){return Ok(None);}
         if !self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire)){return Ok(None);}
         if let Some(model)=metro.markers.source().filter(|_|metro.marker_credit.is_none()){
-            let quote=sop_render::metro_markers::preparation_bytes(model,&renderer.device.limits())?;
+            let quote=renderer.metro_marker_preparation_bytes(model)?;
             let scratch=quote.candidate_cpu.checked_add(cold_headers()+2*sop_render::shadow_quality::SHADER_CPU_BYTES).context("Metro marker cold CPU")?;
             let Some(permit)=self.cache.reserve_temporary_cpu(scratch)else{self.cold_wait=true;return Ok(None)};
             let Some(cpu)=self.cache.reserve_temporary_cpu(quote.candidate_cpu)else{self.cold_wait=true;return Ok(None)};
@@ -97,7 +97,7 @@ impl State{
             Ok(metro::Finished::Markers{ready,mut upload,mut retained})=>{
                 let r=renderer.context("Metro actual marker publication renderer")?;
                 let model=metro.markers.source().context("Metro actual marker model")?;
-                let quote=sop_render::metro_markers::preparation_bytes(model,&r.device.limits())?;
+                let quote=r.metro_marker_preparation_bytes(model)?;
                 let bytes=usize::try_from(quote.resident_gpu+quote.recurring_queue_gpu)?;
                 let transfer=retained.gpu.prepare_transfer(upload.gpu_credit()?,bytes)?;
                 r.install_metro_markers(ready,model)?;transfer.publish();drop(upload);

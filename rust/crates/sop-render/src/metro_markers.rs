@@ -215,12 +215,14 @@ pub struct PreparationPlan {
     pub temporary_uniform_bytes: u64,
 }
 pub fn plan(source: &PreparedMetroMarkers, limits: &wgpu::Limits) -> Result<PreparationPlan> {
+    plan_with_entries(source,limits,&crate::shared_atmosphere::layout_entries())
+}
+fn plan_with_entries(source:&PreparedMetroMarkers,limits:&wgpu::Limits,shared:&[wgpu::BindGroupLayoutEntry])->Result<PreparationPlan>{
     let storage=limits.max_storage_buffers_per_shader_stage!=0;
     let pose_fits=if storage{limits.max_storage_buffer_binding_size>=size_of::<GpuData>() as u64}else{limits.max_uniform_buffer_binding_size>=size_of::<GpuData>() as u32};
     // Validate the ACTUAL installed coherent layout, including shadow/lamp
     // buffers absent from this family's WGSL entry-point usage. WGPU counts
     // visible layout entries per stage, not only referenced shader globals.
-    let shared=crate::shared_atmosphere::layout_entries();
     let mut uniforms=0;let mut textures=0;let mut samplers=0;
     for stage in [wgpu::ShaderStages::VERTEX,wgpu::ShaderStages::FRAGMENT]{
         let visible=|entry:&&wgpu::BindGroupLayoutEntry|entry.visibility.contains(stage);
@@ -266,7 +268,7 @@ pub fn plan(source: &PreparedMetroMarkers, limits: &wgpu::Limits) -> Result<Prep
 }
 use crate::metro_prepare::{Preparation,Scene};
 /// No Renderer/WebGame borrow survives this actual cold transaction.
-pub struct MetroMarkersRequest { context:Preparation, source:PreparedMetroMarkers }
+pub struct MetroMarkersRequest { context:Preparation, source:PreparedMetroMarkers, plan:PreparationPlan }
 #[derive(Clone,Copy,Debug)]
 pub struct PreparationBytes {
     pub candidate_cpu:usize,
@@ -276,14 +278,17 @@ pub struct PreparationBytes {
 }
 pub fn preparation_bytes(source:&PreparedMetroMarkers,limits:&wgpu::Limits)->Result<PreparationBytes>{
     let plan=plan(source,limits)?;
-    Ok(PreparationBytes{
+    Ok(quoted_bytes(source,plan))
+}
+fn quoted_bytes(source:&PreparedMetroMarkers,plan:PreparationPlan)->PreparationBytes{
+    PreparationBytes{
         candidate_cpu:size_of::<MetroMarkersRequest>()+size_of::<ReadyMetroMarkers>()+MAX_VISIBLE*size_of::<Tagged>(),
         resident_gpu:plan.retained_buffers+plan.retained_textures,
         initial_queue_gpu:plan.uploaded_base_bytes+source.vertices().len() as u64*48+source.indices().len() as u64*4+32,
         // An accepted picture can restore all eight retained station prints.
         // Each has two exact RGBA8 images; widths already have 256B row alignment.
         recurring_queue_gpu:(8*2*256*656*4+size_of::<GpuData>()+32) as u64,
-    })
+    }
 }
 pub struct ReadyMetroMarkers {
     owner: ModelIdentity,
@@ -480,9 +485,8 @@ fn pipeline(
 }
 impl MetroMarkersRequest {
     pub async fn run(self)->Result<ReadyMetroMarkers>{
-        let Self{context,source}=self;let s=&source;
+        let Self{context,source,plan}=self;let s=&source;
         context.loss.poll_and_check(&context.device,&context.lighting)?;
-        let plan=plan(s,&context.device.limits())?;
         let scene=context.scene.clone();let shared=context.shared.as_ref();
         let storage=context.device.limits().max_storage_buffers_per_shader_stage!=0;
         let legacy_code = shader_for_storage(None,storage)?;
@@ -696,15 +700,31 @@ impl MetroMarkersRequest {
     }
 }
 impl Renderer {
+    fn metro_marker_plan(&self,s:&PreparedMetroMarkers)->Result<PreparationPlan>{
+        let limits=self.device.limits();
+        match self.source_scene.as_ref().map(|s|s.profile()){
+            None=>plan_with_entries(s,&limits,&[]),
+            Some(SourceProfile::BaseLightingNoPost)=>plan_with_entries(s,&limits,&crate::shared_lighting::layout_entries()),
+            Some(SourceProfile::BaseLightingAtmosphereNoPost)=>{
+                #[cfg(target_arch="wasm32")]
+                let portable=self.device.as_webgpu().is_none();
+                #[cfg(not(target_arch="wasm32"))]
+                let portable=self.device.adapter_info().backend==wgpu::Backend::Gl;
+                if portable{plan_with_entries(s,&limits,&crate::shared_atmosphere::layout_entries_portable())}
+                else{plan_with_entries(s,&limits,&crate::shared_atmosphere::layout_entries())}
+            }
+        }
+    }
+    pub fn metro_marker_preparation_bytes(&self,s:&PreparedMetroMarkers)->Result<PreparationBytes>{Ok(quoted_bytes(s,self.metro_marker_plan(s)?))}
     pub fn clear_metro_markers(&mut self) {
         if let Some(bank) = &mut self.metro_markers {
             bank.frame.status = Status::default();
         }
     }
     pub fn request_metro_markers(&self,s:&PreparedMetroMarkers)->Result<MetroMarkersRequest>{
-        preparation_bytes(s,&self.device.limits())?;
+        let plan=self.metro_marker_plan(s)?;
         crate::building_plaster_mips::validate_format(self.adapter.get_texture_format_features(mips::FORMAT),self.adapter.get_downlevel_capabilities().flags)?;
-        Ok(MetroMarkersRequest{context:Preparation::new(self)?,source:s.clone()})
+        Ok(MetroMarkersRequest{context:Preparation::new(self)?,source:s.clone(),plan})
     }
     pub async fn prepare_metro_markers(&self,s:&PreparedMetroMarkers)->Result<ReadyMetroMarkers>{
         let ready=self.request_metro_markers(s)?.run().await?;ready.check(self)?;Ok(ready)
