@@ -885,3 +885,12 @@ fn browser_sharpness_is_reachable_without_unlocking_other_materials_or_presets()
  select(&mut p,Row::Sharpness);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Sharpness(4)));
  s.graphics.sharpness_fixed=true;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
 }
+
+#[test]
+fn browser_next_start_textures_are_reachable_without_material_or_sharpness_support(){
+ let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports.materials=false;s.supports.shadows=false;s.supports.sharpness=false;s.supports.textures=true;s.graphics.textures_active_half=Some(false);
+ p.input(Key::Activate,s);assert_eq!(p.page(),Page::Materials);assert!(!p.items(s).rows[0].editable);
+ select(&mut p,Row::RoofControls);p.input(Key::Activate,s);select(&mut p,Row::TextureResolution);
+ assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Textures(true)));assert_eq!(s.graphics.textures_active_half,Some(false));
+ s.supports.textures=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+}

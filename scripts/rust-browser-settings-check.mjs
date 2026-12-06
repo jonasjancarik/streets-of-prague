@@ -11,7 +11,7 @@ const STORED=['playerView','motionBlur','minimap','crashSlowMo','firstPersonOpti
 const LEVEL={auto:'Auto (high)',ultra:'Ultra',high:'High',medium:'Medium',low:'Low',lowest:'Lowest',custom:'Custom'};
 const WET={none:'No reflections',lights:'Lights reflect',mirror:'Full mirror (demanding)'};
 const near=(a,b,what)=>assert(Math.abs(a-b)<1e-9,`${what}: ${a} != ${b}`);
-export async function observeSettings(page,out,record){
+export async function observeSettings(page,out,record,options={}){
  await page.evaluate(async ()=>{__rust.pause(false);__rust.view('third');await __rust.step(1);});
  const settings=()=>page.evaluate(()=>__rust.settings.state());
  const status=()=>page.evaluate(()=>__rust.status());
@@ -23,7 +23,7 @@ export async function observeSettings(page,out,record){
  assert.equal(minimap,!!st.streaming&&st.minimap.capable,'minimap row must follow the actual streamed streets and renderer capability');
  assert(!s.open,'Settings open during play');assert.equal(s.handling,'physical');
  const glow=!!st.post?.ready&&!st.post.fixed,motion=!!st.post?.motion_blur_supported,ambient=!!st.post?.ambient_supported,originalAmbient=st.post?.ambient_level??0;
- assert.deepEqual(s.supports,{roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:!!st.resolution?.live_ready,textures:false,first_person:true,motion_blur:motion,minimap,glow,ambient,reflections:false,water:false,shadows:false,materials:false,street_detail:false},'browser claims an owner it lacks');
+ assert.deepEqual(s.supports,{roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:!!st.resolution?.live_ready,textures:!!st.texture_resolution?.live_ready,first_person:true,motion_blur:motion,minimap,glow,ambient,reflections:false,water:false,shadows:false,materials:false,street_detail:false},'browser claims an owner it lacks');
  if(minimap){
   // Source minimap.update with minimapOn(): drawn from the actual streamed streets.
   st=await page.evaluate(()=>__rust.step(30));
@@ -135,7 +135,7 @@ export async function observeSettings(page,out,record){
    for(const wanted of [!original,original]){await page.keyboard.press('Enter');s=await settings();assert.equal(s.motion_blur,wanted);assert.equal(await page.evaluate(()=>localStorage.getItem('motionBlur')),wanted?'on':'off');}
    await page.keyboard.press('ArrowDown');continue;
   }
-  if(row.row==='Quality'&&st.resolution?.live_ready){
+  if(row.row==='Quality'&&(st.resolution?.live_ready||st.texture_resolution?.live_ready)){
    assert(row.selected&&row.editable);assert(!s.supports.materials&&!s.supports.shadows,'Sharpness must not unlock complete presets or materials');
    await page.keyboard.press('ArrowDown');continue;
   }
@@ -166,10 +166,11 @@ export async function observeSettings(page,out,record){
  await page.keyboard.press('Escape');assert(!(await status()).game.paused);
  const resumed=record('settings-resumed',await page.evaluate(()=>__rust.step(1)));assert(!resumed.game.paused);
  const applied=await firstPersonApplied(page,out,record);
- const kept=await reloadAndRecover(page,out,record,minimap,fp.values);
+ const textures=options.textures?await nextStartTextures(page,out,record):null;
+ const kept=await reloadAndRecover(page,out,record,minimap,fp.values,textures);
  if(ambient)await restoreAmbient(page,settings,originalAmbient);
  await restoreFirstPerson(page,settings,fpStored);
- return {passed:true,source_glow:glow,motion_blur:motion,ambient_shading:ambient,stored_view:await page.evaluate(()=>localStorage.getItem('playerView')),lang:s.lang,first_person:{page:fp.receipt,applied,kept},minimap:map,
+ return {passed:true,textures:kept.textures??null,source_glow:glow,motion_blur:motion,ambient_shading:ambient,stored_view:await page.evaluate(()=>localStorage.getItem('playerView')),lang:s.lang,first_person:{page:fp.receipt,applied,kept},minimap:map,
   scope:'Real browser keyboard/pointer/select Settings through shared Rust rows: Escape pause/open/back/close, Camera view with Source playerView, First-person controls with Source firstPersonOptions applied to the on-foot eye lens and look, Minimap with Source minimap drawn from streamed streets (where supported), reload and device recovery; genuine prepared Source glow on/off and Source preference, other gated rows unchanged. Controller/screen reader/physical touch/device acceptance remain unqualified here.'};
 }
 // Settings > First-person controls: keyboard rows, slider and select.
@@ -265,13 +266,23 @@ async function firstPersonApplied(page,out,record){
  return {fov:eye.camera.fov,look_first:0.15,look_third:0.1,walked_m:moved,gait_strength:walked.first_person.gait.strength,walking_motion:false};
 }
 // A fresh page reads the same Source keys; GPU recovery keeps CPU owners.
-async function reloadAndRecover(page,out,record,minimap,values){
+async function reloadAndRecover(page,out,record,minimap,values,textures){
  await page.reload({waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust&&__rust.status().frames>0,null,{timeout:120000});
  let st=record('settings-reloaded',await page.evaluate(()=>{__rust.view('eye');return __rust.step(2);}));
  assert.deepEqual({fov:st.settings.first_person.fov,sensitivity:st.settings.first_person.sensitivity,motion:st.settings.first_person.motion},{fov:values.fov,sensitivity:values.sensitivity,motion:values.motion});
  assert.equal(st.camera.fov,values.fov,'stored Field of view not applied after reload');
  if(minimap){st=await page.evaluate(()=>__rust.step(30));assert(st.minimap.enabled&&st.minimap.picture.render.visible,'stored minimap not drawn after reload');}
+ let textureImages=null;
+ if(textures){
+  const t=st.texture_resolution;assert.equal(t.active,textures.requested?'Half':'Full');assert.equal(t.page_policy,t.active);assert.equal(t.next_start,false);
+  assert.deepEqual(t.images.cloud_size,textures.requested?[1380,805]:[2760,1610]);assert.equal(t.row_cpu_bytes,textures.requested?5520:0);
+  textureImages=t.images;
+  // Ordinary next-start choice changes again; recovery must keep THIS page's
+  // captured policy despite its now-different requested preference.
+  await nextStartTextures(page,out,record,textures.original_requested??textures.original_active);
+  st=await page.evaluate(()=>__rust.status());assert.deepEqual(st.texture_resolution.images,textureImages);
+ }
  const post=st.post?.ready?{glow:st.post.glow,target:st.post.target_texture_bytes,custom:await page.evaluate(()=>localStorage.getItem('graphicsCustom')),ambient:st.post.ambient_ready,level:st.post.ambient_level,motion:st.post.motion_blur_supported,stored_motion:await page.evaluate(()=>localStorage.getItem('motionBlur'))}:null;
  if(post){assert.equal(post.target,bloomBytes(...(st.resolution?.render_extent??[st.width,st.height]))+(post.ambient?Math.max(1,Math.round((st.resolution?.render_extent?.[0]??st.width)*.5))*Math.max(1,Math.round((st.resolution?.render_extent?.[1]??st.height)*.5)):0));assert.equal(st.post.renderer.motion_blur,!!st.post.motion_blur_supported);if(post.ambient)assert(st.post.renderer.ambient);else assert.equal(st.post.renderer.ambient,null);}
  const environment=carEnvironment(st);
@@ -282,6 +293,7 @@ async function reloadAndRecover(page,out,record,minimap,values){
  await page.evaluate(async()=>await __rust.recoverGraphics());
  st=record('settings-recovered',await page.evaluate(()=>__rust.step(1)));
  assert(st.graphics.ready&&st.graphics.generation===generation+1);
+ if(textures){assert.deepEqual(st.texture_resolution.images,textureImages,'GPU recovery reread next-start preference');assert.equal(st.texture_resolution.active,textures.requested?'Half':'Full');assert.equal(st.texture_resolution.page_policy,st.texture_resolution.active);}
  if(environment){const next=carEnvironment(st);assert.deepEqual(next.word,environment.word,'accepted car area lost on GPU recovery');assert.deepEqual(next.control,environment.control);assert.equal(next.foreground_cpu,environment.foreground_cpu);}
  assert.equal(st.camera.fov,values.fov,'Field of view lost on device recovery');
  if(post){assert(st.post.ready);assert.equal(st.post.ambient_ready,post.ambient);assert.equal(st.post.ambient_level,post.level);assert.equal(st.source_materials.draws.post_ambient,Number(post.level>0));assert.equal(st.post.motion_blur_supported,post.motion);assert.equal(await page.evaluate(()=>localStorage.getItem('motionBlur')),post.stored_motion);assert.equal(st.post.glow,post.glow);assert.equal(st.post.target_texture_bytes,post.target);
@@ -290,7 +302,7 @@ async function reloadAndRecover(page,out,record,minimap,values){
  if(minimap){const p=st.minimap.picture;assert(p.render.visible&&p.render.segments===p.state.segments&&p.render.rebuilds>=1,'minimap masks not rebuilt from the retained picture');}
  await page.screenshot({path:join(out,'settings-recovered.png')});
  await page.evaluate(async ()=>{__rust.pause(false);__rust.view('third');await __rust.step(1);});
- return {reload_fov:values.fov,recovered_generation:st.graphics.generation,minimap_redrawn:minimap,source_glow:post};
+ return {textures:textures?{requested_cold:textures.requested,images:textureImages,recovery_kept_captured:true,requested_restored:true}:null,reload_fov:values.fov,recovered_generation:st.graphics.generation,minimap_redrawn:minimap,source_glow:post};
 }
 // Leave Source defaults for later observers, through the same ordinary page.
 async function restoreFirstPerson(page,settings,fpStored){
@@ -368,7 +380,7 @@ export async function observeSharpness(page,out,record){
  await focus('Quality');await page.keyboard.press('Enter');assert.equal((await state()).items.page,'Materials');
  await focus('RoofControls');await page.keyboard.press('Enter');assert.equal((await state()).items.page,'Roofs');
  await focus('Sharpness');let s=await state();assert(s.items.rows.find(r=>r.row==='Sharpness').editable);
- for(const row of s.items.rows.filter(r=>!['Sharpness','RoofBack'].includes(r.row)))assert(!row.editable,row.row+' was unlocked with Sharpness');
+ for(const row of s.items.rows.filter(r=>!['Sharpness','TextureResolution','RoofBack'].includes(r.row)))assert(!row.editable,row.row+' was unlocked with Sharpness');
  const held=(await status()).game,clock=(await status()).progress.clock;
  const source=await page.evaluate(()=>__rust.exportSource(1700000000031));
  const opaque=await page.evaluate(()=>{try{return JSON.parse(localStorage.getItem('graphicsCustom'));}catch{return null;}});
@@ -399,4 +411,29 @@ export async function observeSharpness(page,out,record){
  await page.setViewportSize(size);await resized();
  for(let n=0;n<4&&(await state()).open;n++)await page.keyboard.press('Escape');
  return record('settings-sharpness',{pictures,scaled:(await status()).resolution,sourceSaveUnchanged:true});
+}
+
+// Reuses observeSettings' existing one reload/recovery continuation. The live
+// action itself may only store Source next-start intent, never resize a bank.
+async function nextStartTextures(page,out,record,desired){
+ const state=()=>page.evaluate(()=>__rust.settings.state());const status=()=>page.evaluate(()=>__rust.status());
+ let st=await status();const active=st.texture_resolution;assert(active?.live_ready,'actual Source image owner absent');
+ const original_active=active.active==='Half',original_requested=active.requested_half,wanted=desired??!original_active;
+ await page.evaluate(()=>__rust.settings.open());await page.locator('#settings-tab-main').click();
+ const focus=async row=>{for(let n=0;n<32;n++){const s=await state();if(s.items.rows.find(r=>r.selected)?.row===row)return;await page.keyboard.press('ArrowDown');}throw Error('Settings row not reachable: '+row);};
+ await focus('Graphics');await page.keyboard.press('Enter');await focus('Quality');await page.keyboard.press('Enter');
+ await focus('RoofControls');await page.keyboard.press('Enter');await focus('TextureResolution');
+ let s=await state();assert(s.items.rows.find(r=>r.row==='TextureResolution').editable);
+ st=await status();const held=st.game,source=await page.evaluate(()=>__rust.exportSource(1700000000041));
+ const before=await page.evaluate(()=>{try{return JSON.parse(localStorage.getItem('graphicsCustom'));}catch{return null;}});
+ if(s.graphics.textures_requested_half!==wanted)await page.locator('#settings-rows [aria-selected=true]').click();
+ s=await state();st=await status();assert.equal(s.graphics.textures_requested_half,wanted,'next-start choice refused');
+ assert.equal(st.texture_resolution.active,active.active);assert.deepEqual(st.texture_resolution.images,active.images);assert.equal(st.texture_resolution.row_cpu_bytes,active.row_cpu_bytes);
+ assert.equal(st.texture_resolution.next_start,wanted!==original_active);assert.deepEqual(st.game,held);
+ const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('graphicsCustom')));assert.equal(saved.textures,wanted?'half':'full');
+ if(before)for(const [key,value]of Object.entries(before))if(key!=='textures')assert.deepEqual(saved[key],value,'opaque Custom changed: '+key);
+ assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000041)),source,'next-start texture choice changed the Source save');
+ await page.screenshot({path:join(out,'settings-textures-request-'+(wanted?'half':'full')+'.png')});
+ for(let n=0;n<4&&(await state()).open;n++)await page.keyboard.press('Escape');
+ return record('settings-textures-request',{original_active,original_requested,requested:wanted,live_images_unchanged:active.images});
 }
