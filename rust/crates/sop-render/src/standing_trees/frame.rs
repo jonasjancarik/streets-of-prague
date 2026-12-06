@@ -16,6 +16,8 @@ pub struct Input {
     pub camera: sop_core::Camera,
     pub aspect: f32,
     pub detail: bool,
+    /// Cached Source STREET_QUALITY.treeWood: .5/.75/1.
+    pub wood_detail: f32,
     /// Source CANOPY_LEAVES, separate from the street-model view.
     pub canopy: bool,
     pub directional: bool,
@@ -39,6 +41,8 @@ pub struct Status {
     pub tiles: usize,
     pub unavailable: usize,
     pub detail: bool,
+    /// Cached Source STREET_QUALITY.treeWood: .5/.75/1.
+    pub wood_detail: f32,
     pub canopy: bool,
     pub canopy_shown: bool,
     pub rebuilds: u64,
@@ -130,6 +134,7 @@ impl Frame {
                     .all(f32::is_finite),
             "standing actual frame inputs"
         );
+        ensure!([0.5,0.75,1.].contains(&input.wood_detail), "standing Source treeWood value");
         for v in [input.bare, input.wet, input.snow, input.storm] {
             ensure!((0. ..=1.).contains(&v), "standing weather range");
         }
@@ -285,12 +290,14 @@ impl Frame {
         if let Some(cut) = input.cut {
             self.uniform[12..].copy_from_slice(&cut);
         }
+        self.status.wood_detail=input.wood_detail;
         if !changed {
             self.status.upload_bytes = 64;
             return Ok(false);
         }
         let mut status = Status {
             detail: input.detail,
+            wood_detail: input.wood_detail,
             canopy: input.canopy,
             canopy_shown: input.canopy && !input.detail,
             tiles: count,
@@ -472,6 +479,7 @@ mod tests {
             },
             aspect: 1.5,
             detail: true,
+            wood_detail: 1.,
             canopy: true,
             directional: true,
             season: [0., 0., 0., 0.],
@@ -490,6 +498,9 @@ mod tests {
         assert!(!frame.prepare(input, &mut |v| v(&world))?);
         assert_eq!(frame.status.rebuilds, rebuilds);
         assert_eq!(frame.status.upload_bytes, 64);
+        let original=bytemuck::cast_slice::<Packed,u8>(&frame.packed).to_vec();
+        let ranges=frame.ranges.clone();
+        for wood in [0.5,0.75,1.] {input.wood_detail=wood;assert!(!frame.prepare(input,&mut |v|v(&world))?);assert_eq!(frame.status.wood_detail,wood);assert_eq!(frame.ranges,ranges);assert_eq!(bytemuck::cast_slice::<Packed,u8>(&frame.packed),original);assert_eq!(frame.status.rebuilds,rebuilds);}
         assert_eq!(
             Arc::strong_count(&world),
             owners,

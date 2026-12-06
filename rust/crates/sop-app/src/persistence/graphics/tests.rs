@@ -48,6 +48,12 @@ fn member(custom: &str, key: &str) -> String {
 /// TIERS/extras/STREET_TIERS.groundFine.
 #[test]
 fn custom_from_is_source_json_stringify() {
+    for (street,wood) in [("lowest",0.5),("low",0.5),("medium",0.75),("high",1.),("ultra",1.),("max",1.)] {
+        let raw=format!(r#"{{"street":"{street}","future":{{"keep":7}}}}"#);
+        let stored=store(&[("graphics","custom"),("graphicsCustom",&raw)]);
+        let p=GraphicsPrefs::load(&stored);assert_eq!(p.effective().unwrap().street.tree_wood,wood);
+        assert_eq!(member(p.custom().unwrap(),"future"),r#"{"keep":7}"#);assert!(stored.log.is_empty());
+    }
     assert_eq!(
         custom_from(Tier::Ultra),
         r#"{"look":true,"maxRatio":2,"samples":4,"shadowSize":4096,"shadowBlur":2,"sunEveryFrame":false,"roofs":true,"clutter":true,"crowd":1,"traffic":1,"cars":3,"lights":true,"lampMap":2048,"people":"full","view":500,"aniso":2,"textures":"full","post":true,"ao":0,"probe":true,"canopy":true,"streetDetail":true,"closeRelief":true,"softShadows":true,"street":"ultra","ground":2,"above":false}"#
