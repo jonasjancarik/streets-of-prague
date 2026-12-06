@@ -955,8 +955,32 @@ mod tests {
             let wgpu::naga::TypeInner::Struct{ref members,span}=module.types[data.ty].inner else{panic!("actual Metro draw struct")};
             assert_eq!(span,6272);assert_eq!(members[2].offset,128);
             assert!(matches!(module.types[members[2].ty].inner,wgpu::naga::TypeInner::Array{stride:48,..}));
-            let uniforms=module.global_variables.iter().filter(|(_,v)|v.space==wgpu::naga::AddressSpace::Uniform).count();
-            assert_eq!(uniforms,match p{None=>3,Some(SourceProfile::BaseLightingNoPost)=>4,Some(SourceProfile::BaseLightingAtmosphereNoPost)=>5});
+            // The complete installed G3 includes lamp and shadow uniforms, not
+            // only the original light/atmosphere pair. Check every group against
+            // the actual layout, separately from per-stage device-limit checks.
+            let shared=match p{
+                None=>Vec::new(),
+                Some(SourceProfile::BaseLightingNoPost)=>crate::shared_lighting::layout_entries().to_vec(),
+                Some(SourceProfile::BaseLightingAtmosphereNoPost)=>crate::shared_atmosphere::layout_entries().to_vec(),
+            };
+            let shared_counts=shared.iter().fold([0usize;3],|mut counts,e|{
+                match e.ty{
+                    wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,..}=>counts[0]+=1,
+                    wgpu::BindingType::Texture{..}=>counts[1]+=1,
+                    wgpu::BindingType::Sampler(_)=>counts[2]+=1,
+                    _=>panic!("unexpected actual Metro coherent binding"),
+                }counts
+            });
+            let expected=[[1,0,0],[1,0,0],[1,3,2],shared_counts];
+            let mut actual=[[0usize;3];4];
+            for (_,variable) in module.global_variables.iter(){
+                let binding=variable.binding.as_ref().expect("actual Metro resource binding");
+                let group=usize::try_from(binding.group).unwrap();assert!(group<actual.len());
+                let kind=if variable.space==wgpu::naga::AddressSpace::Uniform{0}else{match module.types[variable.ty].inner{wgpu::naga::TypeInner::Image{..}=>1,wgpu::naga::TypeInner::Sampler{..}=>2,_=>panic!("unexpected actual Metro resource kind")}};
+                actual[group][kind]+=1;
+                if group==3{assert!(shared.iter().any(|e|e.binding==binding.binding),"Metro global absent from the installed coherent layout");}
+            }
+            assert_eq!(actual,expected,"actual Metro camera/draw/material/coherent resource census");
             let options=wgpu::naga::back::glsl::Options{version:wgpu::naga::back::glsl::Version::Embedded{version:300,is_webgl:true},..Default::default()};
             for entry in &module.entry_points{
                 let (active,active_info)=wgpu::naga::back::pipeline_constants::process_overrides(&module,&info,Some((entry.stage,&entry.name)),&Default::default()).unwrap();
