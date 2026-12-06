@@ -236,6 +236,12 @@ impl Leg {
     }
 }
 impl AvatarCorrections {
+    // Existing constructor's exact3/2 Vecs coexist before becoming inline
+    // arrays. Four bounded64B bone-name format slots cover its literal names
+    // and ordinary failure context; none survives in the controller.
+    pub(super) const PREPARATION_HEAP_BYTES:usize=3*std::mem::size_of::<GazeJoint>()
+        +2*std::mem::size_of::<Leg>()+4*64;
+
     pub fn new(source: &AvatarSource) -> Result<Self> {
         let node = |name: &str| -> Result<usize> {
             let index = source

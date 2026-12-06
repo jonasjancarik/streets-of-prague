@@ -222,3 +222,56 @@ Ujezd case now also routes between real connected source endpoints and checks
 scratch/Way refund. Lane checks remain five Rust parser passes and diff review;
 coherent compilation, CPU execution and ordinary browser in-car/pursuit/recovery
 acceptance belong to Root. No Cargo, link, GPU or second private metadata pass.
+
+
+## R140 first patrol: quote the actual guaranteed uniform controllers
+
+The preserved R140 browser receipt1796567463286-24776 reaches Scene1 with
+Graph33,317,125/33,554,432B (237,307B free). Police's route Network is already
+prepared (236,352B routing owner including its8,192B wrapper), stamp1 is accepted,
+and there are no Police cars/officers yet. The next ordinary patrol calls
+capacity before its constructor/RNG. SourceStorage previously reserved the
+historical256KiB controller maximum for EACH of the two guaranteed uniform
+roles. That first-role allocation cannot fit the remaining Graph room. This is
+a later constructor obligation, not evidence that an old Network leaked.
+
+PreparedAvatar now exposes a typed preconstruction quote from its actual rig.
+The eleven evaluator Vecs pay n times2*AvatarLocal + DMat4 +2*[f64;3] +
+2*[f64;4] +2*bool +2*f64. The same constructor uses exact-sized collect/clone/vec
+allocations; actual retained capacities are checked against that quote before
+publishing a controller. Both actual uniform GLBs have82nodes:
+
+- male-adult-10.glb:1,045,884B,
+  SHA256ff416bd1bdb35058b07d0a5e60803acd85cb42a4c5fb632143cb87eb47ee8f4a.
+- female-adult-05.glb:1,122,744B,
+  SHA2561389b65afc5c0f2e734e673a66fea878725d2dc1f37552e6505cfcce5afa569f.
+
+Their evaluator heaps are82*418=34,276B each. The construction quote additionally
+pays the existing3GazeJoint/2Leg temporary Vec payloads and four bounded64B bone
+name/error-format slots; corrections then retain inline arrays. The existing
+256KiB controller validation ceiling and64MiB prepared-avatar ceiling remain.
+Historical callers still use their original reservations. This source/type
+calculation is not an executed Wasm sizing or full-profile fit claim.
+
+SourceStorage first pays a temporary GraphMemory staging Vec/header, then ALL
+missing controller heap/construction loans for BOTH roles before either actual
+constructor. Existing role slots/controller-credit slots were separately paid
+by reserve. Failure before or during construction drops any new controllers
+before their still-owned loans, restores both role lengths and retains existing
+controllers; it consumes no actor lease, ordinal or RNG. Success moves the loans
+into the existing lifetime owner. The small construction allowance stays paid
+until controller retirement, rather than borrowing future destruction credit.
+State's field order drops cars/officers/controller pools before SourceStorage.
+The same existing status reports both typed controller quotes.
+
+The existing Native filter
+native_police::arrival_retirement_tests::actual_full_source_storage_keeps_transient_officers_and_refunds_return_room
+now first permits exactly one role but refuses the two-role transaction, checks
+both pools/credits/ordinal/leases unchanged, then admits both within the captured
+237,307B envelope before running its original17-car/officer/arrival/refund path.
+World test target avatar_prepared, filter
+complete_cpu_bundle_bounds_and_separates_uploaded_pixels_from_retained_actor_resources
+checks the quote against the actual constructed controller before/after pixel
+release. Lane validation is Rust parser-only and diff/source review. Coherent
+compilation, both CPU filters and actual full browser first-frame/pursuit/recovery
+remain Root's combined acceptance gates; no Cargo/link/GPU ran in this lane.

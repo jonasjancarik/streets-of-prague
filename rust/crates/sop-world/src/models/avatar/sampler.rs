@@ -125,6 +125,16 @@ impl AvatarClips {
     }
 }
 impl AvatarEvaluator {
+    /// All eleven evaluator Vecs are created with the real rig node count:
+    /// rest/local, global, two position/rotation banks, masks and weights.
+    /// Exact-size collect/clone/vec construction keeps every capacity at n.
+    pub(super) fn heap_bytes_for_nodes(n:usize)->Result<usize>{
+        let per=2*std::mem::size_of::<AvatarLocal>()+std::mem::size_of::<DMat4>()
+            +2*std::mem::size_of::<[f64;3]>()+2*std::mem::size_of::<[f64;4]>()
+            +2*std::mem::size_of::<bool>()+2*std::mem::size_of::<f64>();
+        n.checked_mul(per).ok_or_else(||anyhow::anyhow!("actual avatar evaluator node invoice"))
+    }
+
     /// Reusable Source-role scratch. No actor action/time is advanced and no
     /// source random draw occurs. Reset every mutable mixer field before a
     /// different full identity supplies its complete current action snapshot.

@@ -17,6 +17,9 @@ pub struct AvatarAppearance {
     /// is separate from immutable palette/material readiness.
     pub outfit: i8,
 }
+/// Exact same-rig owned controller payload and its bounded construction peak.
+#[derive(Clone,Copy,Debug,serde::Serialize)]
+pub struct ControllerQuote{pub retained_bytes:usize,pub construction_bytes:usize}
 pub struct PreparedAvatar {
     pub source: AvatarSource,
     pub clips: AvatarClips,
@@ -30,6 +33,19 @@ impl PreparedAvatar {
     /// Existing authenticated controller ceiling, exposed so a host can
     /// acquire its actual memory credit before creating an evaluator.
     pub const CONTROLLER_BYTES:usize=CONTROLLER_RESERVE;
+    /// Before constructing either guaranteed uniform role, pay the actual rig's
+    /// vectors rather than the unrelated256KiB maximum. The original maximum
+    /// and source/model/clip validation remain in controller constructors.
+    pub fn controller_quote(&self)->Result<ControllerQuote>{
+        let retained_bytes=std::mem::size_of::<AvatarController>()
+            .checked_add(AvatarEvaluator::heap_bytes_for_nodes(self.source.rig.nodes.len())?)
+            .ok_or_else(||anyhow::anyhow!("actual avatar controller retained invoice"))?;
+        let construction_bytes=retained_bytes.checked_add(super::AvatarCorrections::PREPARATION_HEAP_BYTES)
+            .ok_or_else(||anyhow::anyhow!("actual avatar controller construction invoice"))?;
+        ensure!(construction_bytes<=CONTROLLER_RESERVE,"actual avatar controller qualified ceiling");
+        Ok(ControllerQuote{retained_bytes,construction_bytes})
+    }
+
     pub fn prepare(
         choice: AvatarChoice,
         glb: &[u8],
