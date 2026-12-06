@@ -1,6 +1,7 @@
 use super::*;
 
 const NATIVE: Supports = Supports {
+    people_shadows:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: true,
     motion_blur: true,
@@ -12,6 +13,7 @@ const NATIVE: Supports = Supports {
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
+    people_shadows:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: false,
     motion_blur: false,
@@ -909,4 +911,12 @@ fn actual_msaa_rows_keep_source_zero_four_order_and_secondary_host_gate(){
   let items=panel.items(state);assert_eq!(items.row_count,9);assert!(items.rows[7].editable);assert_eq!(items.rows[8].row,Row::RoofBack);
  }
  state.supports.antialiasing=false;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);
+}
+
+#[test]
+fn source_people_shadow_chips_keep_street_policy_and_secondary_host_gate(){
+ let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports.shadows=true;s.supports.people_shadows=true;p.input(Key::Activate,s);select(&mut p,Row::PeopleShadows);
+ assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::PeopleShadows(true)));s.graphics.people_simple=Some(true);assert_eq!(p.input(Key::Left,s),Action::Edit(Edit::PeopleShadows(false)));assert_eq!(p.input(Key::Right,s),Action::Consumed);
+ for lang in [Lang::Cs,Lang::En]{p.set_language(lang);for line in p.rows(s){assert!(line.chars().count()<=WIDTH,"{lang:?}: {line}");}let items=p.items(s);assert!(items.rows[5].editable);assert_eq!(items.rows[5].row,Row::PeopleShadows);assert_eq!(p.pointer_item(FIRST_ROW+5),Some(5));}
+ s.supports.people_shadows=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);s.supports.people_shadows=true;s.graphics.ground_preparing=true;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
 }

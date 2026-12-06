@@ -19,6 +19,6 @@ impl App{
   let mut samples=[0.;9];let mut k=0;for x in [-1.,0.,1.]{for z in [-1.,0.,1.]{let px=view.point[0]+x*hx*-uz+z*hz*ux;let pz= -view.point[1]+x*hx*ux+z*hz*uz;let Some(h)=terrain(px,-pz)else{if let Some(stream)=&self.streaming{stream.set_sun_shadow_interest(self.scene_epoch,&mvp.world.index,sop_render::sun_shadows::Interest::receiver(view.point,view.height,camera.fov,aspect,up))?;}return Ok(packet);};samples[k]=h-ground;k+=1;}}
   let mut input=sop_render::sun_shadows::Input::from_source(CameraUniform::new(camera,aspect as f32),[view.point[0],ground,-view.point[1]],view.height,camera.fov,aspect,up,lighting.offset,samples,self.launched.elapsed().as_secs_f64()*1000.,u64::from(self.scene_epoch)).context("actual Source directional shadow fit")?;
   if let Some(stream)=&self.streaming{stream.set_sun_shadow_interest(self.scene_epoch,&mvp.world.index,input.interest)?;input.coverage_ready=stream.sun_shadow_status(self.scene_epoch).coverage_ready;}
-  packet.with_sun_shadows(input)
+  packet.with_people_shadows(self.graphics_settings.inputs().people_simple).with_sun_shadows(input)
  }
 }

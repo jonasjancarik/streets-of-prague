@@ -40,7 +40,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
-        roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,antialiasing:false,
+        roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,antialiasing:false,people_shadows:false,
         first_person: true,
         motion_blur: false,
         minimap,
@@ -546,7 +546,7 @@ impl<S: Storage> Settings<S> {
             Action::Edit(Edit::Textures(half))=>{self.textures(half);Applied::default()}
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -578,6 +578,7 @@ impl<S: Storage> Settings<S> {
         Graphics {
             materials:material,
             samples:g.effective().ok().map(|e|e.samples),
+            people_simple:g.effective().ok().map(|e|e.people_simple),
             choice: g.choice,
             textures_requested_half:g.texture_choice(),
             textures_active_half:self.textures_active_half,

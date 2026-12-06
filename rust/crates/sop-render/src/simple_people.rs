@@ -14,6 +14,24 @@ pub use sop_world::models::avatar::AvatarLook as Look;
 use sop_world::models::{BakedSample, Model, ModelIdentity, figure_parts::PreparedFigureParts};
 use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
+#[cfg(not(target_arch="wasm32"))]
+mod shadows;
+#[cfg(not(target_arch="wasm32"))]
+pub const SHADOW_CPU_BYTES:usize=2*size_of::<Option<shadows::Proxy>>()
+    +size_of::<sop_world::models::figure_parts::ShadowShape>()
+    +size_of::<(wgpu::ShaderModule,wgpu::PipelineLayout)>()
+    +size_of::<wgpu::RenderPipelineDescriptor<'static>>()
+    +size_of::<wgpu::VertexBufferLayout<'static>>()
+    +size_of::<wgpu::util::BufferInitDescriptor<'static>>()
+    +size_of::<wgpu::PipelineLayoutDescriptor<'static>>()
+    +2*size_of::<Option<&'static wgpu::BindGroupLayout>>();
+/// Same static World envelope: current, candidate and complete immutable upload.
+#[cfg(not(target_arch="wasm32"))]
+pub const SHADOW_GPU_ALLOWANCE_BYTES:u64=3*120;
+#[cfg(target_arch="wasm32")]
+pub const SHADOW_GPU_ALLOWANCE_BYTES:u64=0;
+#[cfg(not(target_arch="wasm32"))]
+pub fn shadow_shader()->&'static str{shadows::WGSL}
 pub const MAX_INSTANCES: usize = 1024;
 /// Source max constructor room +callback pictures +mounted/self/inspector stream.
 pub const MAX_SOURCE_INSTANCES: usize = sop_core::crowd::population::PEOPLE
@@ -218,6 +236,8 @@ struct Scene {
     samples: u32,
 }
 pub struct ReadySimplePeople {
+    #[cfg(not(target_arch="wasm32"))]
+    shadow:Option<shadows::Proxy>,
     owner: ModelIdentity,
     renderer: Arc<()>,
     generation: u64,
@@ -240,6 +260,14 @@ pub struct ReadySimplePeople {
 pub const CPU_CAPACITY_BYTES:usize=size_of::<ReadySimplePeople>()+MAX_INSTANCES*(8+size_of::<Packed>());
 pub fn source_gpu_bytes(parts:&PreparedFigureParts)->usize{parts.parts().len()*4+MAX_INSTANCES*INSTANCE_BYTES}
 impl ReadySimplePeople {
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn simple_shadow_ready(&self)->bool{self.shadow.is_some()}
+    fn shadow_buffer_bytes(&self)->u64{
+        #[cfg(not(target_arch="wasm32"))]
+        {self.shadow.as_ref().map_or(0,|p|p.vertices.size()+p.indices.size())}
+        #[cfg(target_arch="wasm32")]
+        {0}
+    }
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
     pub(crate) fn queue_bytes(&self)->u64{self.instances.size()}
     pub fn owns(&self, m: &Model) -> bool {
@@ -310,10 +338,15 @@ impl ReadySimplePeople {
         p: &mut wgpu::RenderPass<'a>,
         stats: &mut DrawStats,
         source: bool,
+        simple: bool,
     ) {
         if self.frame.status.visible == 0 {
             return;
         }
+        #[cfg(not(target_arch="wasm32"))]
+        if source&&simple {self.shadow.as_ref().expect("checked Source FigureKit stand-in").draw(self,p,stats);return;}
+        #[cfg(target_arch="wasm32")]
+        let _=simple;
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if source {
             self.source.as_ref().unwrap()
         } else {
@@ -403,6 +436,13 @@ fn pipeline(
         })
 }
 impl Renderer {
+    /// Actual Native stand-in owner; detailed character kits are independent.
+    pub fn people_shadows_ready(&self)->bool{
+        #[cfg(not(target_arch="wasm32"))]
+        {self.simple_people.as_ref().is_some_and(|p|p.simple_shadow_ready()&&p.check(self).is_ok())}
+        #[cfg(target_arch="wasm32")]
+        {false}
+    }
     pub async fn prepare_simple_people(
         &self,
         model: &Model,
@@ -486,6 +526,10 @@ impl Renderer {
             .as_ref()
             .map(|s| shader(Some(s.profile)))
             .transpose()?;
+        #[cfg(not(target_arch="wasm32"))]
+        let shadow_shape=scene.as_ref().map(|_|parts.shadow_shape(model)).transpose()?;
+        #[cfg(not(target_arch="wasm32"))]
+        ensure!(shadow_shape.is_none()||self.device.limits().max_vertex_buffer_array_stride>=12,"Source FigureKit stand-in vertex limits");
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let part_buffer = self
@@ -574,6 +618,8 @@ impl Renderer {
             entries: &[],
         });
         let legacy = pipeline(self, legacy_code, &layout, &empty_layout, None, 1);
+        #[cfg(not(target_arch="wasm32"))]
+        let shadow=shadow_shape.as_ref().map(|s|shadows::Proxy::new(self,&layout,s));
         let source = source_code.map(|code| {
             pipeline(
                 self,
@@ -599,6 +645,8 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let ready = ReadySimplePeople {
+            #[cfg(not(target_arch="wasm32"))]
+            shadow,
             owner: model.identity(),
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
@@ -664,6 +712,7 @@ impl Renderer {
         self.simple_people.as_ref().map_or(0, |b| {
             b.parts.size()
                 + b.instances.size()
+                + b.shadow_buffer_bytes()
                 + if self.actors.first().is_some_and(|a| a.indices == b.indices) {
                     0
                 } else {

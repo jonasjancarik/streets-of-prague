@@ -269,6 +269,7 @@ const GRAPHICS_KEYS=['graphics','graphicsCustom','reflections','water'];
 async function checkGraphics({call,held,shot,profile,state}) {
   const stored=()=>Object.fromEntries(GRAPHICS_KEYS.map(k=>[k,readSettings(profile,k)]));
   const g=()=>state.settings.graphics,view=()=>g().view;
+  let people=null;
   async function act(action) {
     state=await call({op:'settings',action});
     assert(!state.error,state.error);
@@ -292,7 +293,27 @@ async function checkGraphics({call,held,shot,profile,state}) {
   await act('activate');
   assert.deepEqual(stored(),before,'opening shadow controls wrote a preference');
   if(g().shadow_live_map_swap_ready){
-    assert.equal(state.settings.page,'Shadows');await act('back');
+    assert.equal(state.settings.page,'Shadows');
+    if(g().people_shadows?.ready){
+      await select('PeopleShadows');const initial=g().source_inputs.people_simple,initialView=state.game.view;let refused=null;
+      for(let i=0;i<2;i++){
+        const before=stored(),n=g().refusals;await act('activate');
+        if(g().refusals>n){assert.equal(view().refused,'PeopleShadows');assert.deepEqual(stored(),before,'refused people shadows wrote preferences');refused=g().last_error;break;}
+        const simple=g().source_inputs.people_simple;assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).people,simple?'simple':'full');
+        if(simple){
+          for(const camera of ['overhead','eye','third']){
+            state=await call({op:'view',view:camera});const until=Date.now()+90000;
+            while(!state.sun_shadows?.gpu?.active||!state.sun_shadows.gpu.coverage_ready||state.sun_shadows.gpu.people_simple!==(camera==='overhead')){
+              assert.deepEqual(freeze(state),held,'people shadow view advanced the paused game');assert(Date.now()<until,'actual people sun-map policy/coverage readiness');await new Promise(r=>setTimeout(r,30));state=await call({op:'status'});
+            }
+            assert.equal(g().source_inputs.people_simple,true,'street override rewrote Source preference');await shot('settings-people-simple-'+camera);
+          }
+          state=await call({op:'view',view:initialView});assert.deepEqual(freeze(state),held);
+        }
+      }
+      people={simple:g().source_inputs.people_simple,refused};if(!refused)assert.equal(people.simple,initial,'people shadow chips did not restore initial choice');
+    }
+    await act('back');
   }
   assert.equal(state.settings.page,'Graphics');
   await select('Water');
@@ -504,7 +525,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
-  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing}};
+  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people}};
 }
 // After a game save/load, a fresh process or GPU recovery: the same Source
 // graphics keys, read back into the same owner state and prepared again.
@@ -515,6 +536,7 @@ function retainedGraphics(s,r,profile) {
   assert.equal(g.stored.reflections,r.reflections??'lights','stored reflections not reloaded');
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
   if(!r.live)return;
+  if(r.people){assert.equal(g.source_inputs.people_simple,r.people.simple,'recovery changed Source people shadows');assert(g.people_shadows,'recovery omitted people shadow owner status');}
   if(r.antialiasing){assert.equal(g.antialiasing?.physical_samples,r.antialiasing.physical_samples,'GPU recovery changed accepted Source AA');assert.equal(g.antialiasing.source_samples,r.antialiasing.source_samples);}
   if(r.sharpness){assert.equal(g.resolution?.max_ratio,r.sharpness.max_ratio,'accepted Source Sharpness was not restored');assert.equal(g.resolution.current_credit?.[1],g.resolution.target_owned_gpu_bytes,'recovered target credit mismatch');}
   if(r.textures){assert.equal(g.texture_resolution?.active,r.textures.active,'same-process recovery changed captured texture policy');assert.equal(g.texture_resolution?.requested_half,r.textures.requested_half);assert.deepEqual(g.texture_resolution?.images?.cloud_size,r.textures.images?.cloud_size,'recovery changed actual cloud texture dimensions');}

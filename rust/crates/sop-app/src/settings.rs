@@ -66,7 +66,7 @@ pub enum Row {
     WetStreets,
     Water,
     MotionBlur,
-    SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, ShadowBack,
+    SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, ShadowBack,
     MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,
 }
 pub const ORDER: [Row; 6] = [
@@ -85,7 +85,7 @@ pub const GRAPHICS_ORDER: [Row; 6] = [
     Row::Water,
     Row::MotionBlur,
 ];
-const SHADOW_ORDER:[Row;6]=[Row::SunSize,Row::ShadowEdges,Row::SunUpdates,Row::LampLevel,Row::LampSize,Row::ShadowBack];
+const SHADOW_ORDER:[Row;7]=[Row::SunSize,Row::ShadowEdges,Row::SunUpdates,Row::LampLevel,Row::LampSize,Row::PeopleShadows,Row::ShadowBack];
 const SUN_SIZES:[u32;5]=[512,1024,2048,4096,8192];
 const SUN_NAMES:[&str;5]=["Very coarse (512)","Coarse (1024)","Normal (2048)","Sharp (4096)","Sharpest (8192, demanding)"];
 const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
@@ -122,6 +122,7 @@ pub enum Edit {
     Filtering(u8),
     Sharpness(u8),
     Samples(u32),
+    PeopleShadows(bool),
     Textures(bool),
     Look(bool),
     CloseRelief(bool),
@@ -155,6 +156,7 @@ pub struct Supports {
     pub sharpness:bool,
     pub textures:bool,
     pub antialiasing:bool,
+    pub people_shadows:bool,
     pub first_person: bool,
     /// The host draws a driving motion-blur pass that reads the preference.
     pub motion_blur: bool,
@@ -183,6 +185,7 @@ pub struct Graphics {
     pub filtering:Option<u8>,
     pub sharpness:Option<u8>,
     pub samples:Option<u32>,
+    pub people_simple:Option<bool>,
     pub textures_requested_half:Option<bool>,
     pub textures_active_half:Option<bool>,
     pub sharpness_fixed:bool,
@@ -220,7 +223,7 @@ impl Default for Graphics {
             materials:Default::default(),
             ground_preparing:false,
             filtering:Some(2),
-            sharpness:Some(3),sharpness_fixed:false,samples:Some(4),
+            sharpness:Some(3),sharpness_fixed:false,samples:Some(4),people_simple:Some(false),
             textures_requested_half:Some(false),textures_active_half:None,
             look_ready:false,
             auto_tier: Tier::High,
@@ -433,6 +436,7 @@ impl Panel {
             Row::RoofControls if step==0=>{self.page=Page::Roofs;self.selected=0;self.cache=None;Action::Consumed},
             Row::RoofBack if step==0=>{self.page=Page::Materials;self.selected=4;self.cache=None;Action::Consumed},
             Row::RoofDetail=>on_off(g.materials.roofs,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(on)))),
+            Row::PeopleShadows=>chip(usize::from(g.people_simple.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::PeopleShadows(i==1))),
             Row::Antialiasing=>chip(usize::from(g.samples.unwrap_or(4)==4),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Samples(if i==0{0}else{4}))),
             Row::TextureResolution=>chip(usize::from(!g.textures_requested_half.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Textures(i==0))),
             Row::Sharpness=>chip(usize::from(g.sharpness.unwrap_or(3)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Sharpness(i as u8))),
@@ -620,6 +624,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::RoofClutter=>("Chimneys and roof clutter",on(g.materials.clutter)),
         Row::CanopyLeaves=>("Leaves on tree crowns",on(g.materials.canopy)),
         Row::LightBeams=>("Light beams and glints",on(g.materials.lights)),
+        Row::PeopleShadows=>("People’s shadows",if g.people_simple==Some(true){"Simple"}else if g.people_simple==Some(false){"Their own shape"}else{"Custom (kept)"}),
         Row::Antialiasing=>("Smooth edges (MSAA)",match g.samples{Some(0)=>"Off",Some(4)=>"4×",_=>"Custom (kept)"}),
         Row::TextureResolution=>("Texture resolution (from the next start)",match g.textures_requested_half{Some(true)=>"Half",Some(false)=>"Full",None=>"Custom (kept)"}),
         Row::Sharpness=>("Sharpness",match g.sharpness{Some(0)=>"Up to 0.75×",Some(1)=>"Up to 1×",Some(2)=>"Up to 1.5×",Some(3)=>"Up to 2×",Some(4)=>"Up to 3× (demanding)",_=>"Custom (kept)"}),
@@ -679,6 +684,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
         Row::MaterialLook=>s.graphics.look_ready,
         Row::RoofControls|Row::RoofBack=>true,
+        Row::PeopleShadows=>s.supports.people_shadows&&!s.graphics.ground_preparing,
         Row::Antialiasing=>s.supports.antialiasing&&!s.graphics.ground_preparing,
         Row::TextureResolution=>s.supports.textures&&!s.graphics.ground_preparing,
         Row::Sharpness=>s.supports.sharpness&&!s.graphics.sharpness_fixed&&!s.graphics.ground_preparing,
@@ -715,6 +721,9 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::RoofDetail|Row::RoofClutter if !s.supports.roof_quality=>waiting,
         Row::CanopyLeaves if !s.supports.canopy=>waiting,
         Row::LightBeams if !s.supports.light_fx=>waiting,
+        Row::PeopleShadows if g.refused==Some(Row::PeopleShadows)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::PeopleShadows if !s.supports.people_shadows=>waiting,
+        Row::PeopleShadows=>"STREET VIEWS ALWAYS USE THEIR OWN SHAPE",
         Row::Antialiasing if g.refused==Some(Row::Antialiasing)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::Antialiasing if !s.supports.antialiasing=>waiting,
         Row::Antialiasing=>custom,
@@ -769,6 +778,10 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
     }
     match en {
         // Source settings.ts labels, exactly as cs.ts translates them.
+        "People’s shadows"=>"Stíny lidí",
+        "Their own shape"=>"Podle postavy",
+        "Simple"=>"Jednoduché",
+        "STREET VIEWS ALWAYS USE THEIR OWN SHAPE"=>"Pohledy z ulice vždy použijí tvar postavy",
         "Camera view" => "Pohled kamery",
         "From above" => "Shora",
         "First person" => "Z první osoby",
