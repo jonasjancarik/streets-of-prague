@@ -51,7 +51,7 @@ pub(crate) fn create_with_quality(
 )->wgpu::ShaderModule {
     desc.source=match desc.source {
         wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(
-            match crate::shadow_quality::adapt(source,quality.soft) {
+            match crate::shadow_quality::adapt_for_device(source,quality.soft,device) {
                 Ok(source)=>source,
                 Err(error)=>Cow::Owned(format!("// Source Ultra preparation refused: {error:#}\n@fragment fn source_ultra_refused()->@location(0) vec4<f32>{{return SOURCE_ULTRA_PREPARATION_REFUSED;}}")),
             }),
@@ -66,6 +66,8 @@ pub(crate) fn create(
     device: &wgpu::Device,
     mut desc: wgpu::ShaderModuleDescriptor<'_>,
 ) -> wgpu::ShaderModule {
+    #[cfg(not(target_arch="wasm32"))]
+    {desc.source=match desc.source{wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(crate::shadow_quality::declare(source,false).unwrap_or_else(|error|Cow::Owned(format!("// Source filter declaration refused: {error:#}\nSOURCE_FILTER_DECLARATION_REFUSED")))),other=>other};}
     if is_gl(device) {
         desc.source = match desc.source {
             wgpu::ShaderSource::Wgsl(source) => wgpu::ShaderSource::Wgsl(posed(source)),

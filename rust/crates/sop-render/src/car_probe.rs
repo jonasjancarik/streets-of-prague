@@ -11,6 +11,10 @@ mod gpu;
 #[cfg(not(target_arch = "wasm32"))]
 mod recipes;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use recipes::Pipelines as FilterPipelines;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) const fn filter_scratch_bytes()->usize{recipes::FILTER_SCRATCH_BYTES}
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use gpu::{Advance, Ready, Sampling, validate_adapter};
 #[cfg(not(target_arch = "wasm32"))]
 pub use gpu::{CacheHandoff, Reservation, Status};

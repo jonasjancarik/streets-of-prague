@@ -289,7 +289,7 @@ const GRAPHICS_KEYS=['graphics','graphicsCustom','reflections','water'];
 async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   const stored=()=>Object.fromEntries(GRAPHICS_KEYS.map(k=>[k,readSettings(profile,k)]));
   const g=()=>state.settings.graphics,view=()=>g().view;
-  let people=null,probe=null;
+  let people=null,probe=null,shadowFilter=null;
   async function act(action) {
     state=await call({op:'settings',action});
     assert(!state.error,state.error);
@@ -315,6 +315,19 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   assert.deepEqual(stored(),before,'opening shadow controls wrote a preference');
   if(g().shadow_live_map_swap_ready){
     assert.equal(state.settings.page,'Shadows');
+    if(g().shadow_live_filter_swap_ready&&[0,1,2].includes(view().shadows.edges)){
+      await select('ShadowEdges');const initial=view().shadows.edges;let refused=null;const observed=[];
+      for(let i=1;i<=3;i++){
+        const before=stored(),quality=structuredClone(g().current_shadow_quality),n=g().refusals;await act('activate');
+        if(g().refusals>n){assert.equal(view().refused,'ShadowEdges');assert.deepEqual(stored(),before,'refused Source filter wrote preferences');assert.deepEqual(g().current_shadow_quality,quality,'refused filter changed accepted resources');refused=g().last_error;break;}
+        const edge=(initial+i)%3,soft=edge===2,blur=edge===0?1:2;
+        assert.equal(view().shadows.edges,edge);assert(g().shadow_resource_ready);assert.equal(g().source_inputs.soft_shadows,soft);assert.equal(g().current_shadow_quality.soft,soft);assert.equal(g().current_shadow_quality.sun_blur,blur);
+        const custom=JSON.parse(readSettings(profile,'graphicsCustom'));assert.equal(custom.softShadows,soft);assert.equal(custom.shadowBlur,blur);observed.push({edge,soft,blur});
+        if(soft){const originalView=state.game.view;for(const camera of ['eye','third','overhead']){state=await call({op:'view',view:camera});assert.deepEqual(freeze(state),held);await shot('settings-shadow-soft-'+camera);}state=await call({op:'view',view:originalView});assert.deepEqual(freeze(state),held);}else await shot('settings-shadow-edges-'+edge);
+      }
+      if(!refused)assert.equal(view().shadows.edges,initial,'Source shadow edge cycle did not restore choice');
+      shadowFilter={soft:g().source_inputs.soft_shadows,blur:g().source_inputs.shadow_blur,observed,refused};
+    }
     if(g().people_shadows?.ready){
       await select('PeopleShadows');const initial=g().source_inputs.people_simple,initialView=state.game.view;let refused=null;const coverage=[];
       for(let i=0;i<2;i++){
@@ -583,7 +596,7 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
-  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people,probe}};
+  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people,probe,shadowFilter}};
 }
 // After a game save/load, a fresh process or GPU recovery: the same Source
 // graphics keys, read back into the same owner state and prepared again.
@@ -594,6 +607,7 @@ function retainedGraphics(s,r,profile) {
   assert.equal(g.stored.reflections,r.reflections??'lights','stored reflections not reloaded');
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
   if(!r.live)return;
+  if(r.shadowFilter){assert.equal(g.source_inputs.soft_shadows,r.shadowFilter.soft);assert.equal(g.current_shadow_quality.soft,r.shadowFilter.soft);assert.equal(g.current_shadow_quality.sun_blur,r.shadowFilter.blur);assert(g.shadow_resource_ready,"recovery omitted accepted Source filter");}
   if(r.probe){assert.equal(g.source_inputs.probe,r.probe.on,"recovery changed Source car reflection choice");if(r.probe.on)assert(g.car_probe?.gpu?.prepared,"recovery omitted requested Source probe kit");}
   if(r.people){assert.equal(g.source_inputs.people_simple,r.people.simple,'recovery changed Source people shadows');assert(g.people_shadows,'recovery omitted people shadow owner status');}
   if(r.antialiasing){assert.equal(g.antialiasing?.physical_samples,r.antialiasing.physical_samples,'GPU recovery changed accepted Source AA');assert.equal(g.antialiasing.source_samples,r.antialiasing.source_samples);}

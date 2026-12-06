@@ -1,4 +1,4 @@
-//! Immutable Source graphics.ts shadow request. Admission/cold preparation only.
+//! Immutable Source graphics.ts shadow request, cold and staged live preparation.
 //! No preference owner, clock, actor or per-frame manager.
 use anyhow::{Result, ensure};
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
@@ -60,17 +60,30 @@ pub const fn lamp_texture_bytes(size: u32) -> u64 {
         * 8
 }
 /// Bounded cold parse/entry-point inspection plus source/candidate strings.
-/// Only Ultra uses it; no retained pixel data or extra GPU resource.
+/// Native prepares both compile-time filter specializations; browser keeps its
+/// separate cold gate. No retained pixel data or extra texture/buffer resource.
 pub const SHADER_CPU_BYTES: usize = 512 * 1024;
 mod soft;
 mod maps;
+#[cfg(not(target_arch="wasm32"))]
+mod filter;
 pub use maps::{Prepared as PreparedShadowMaps,Publication as ShadowPublication,unacknowledged};
+pub(crate) use soft::adapt_for_device;
+#[cfg(test)]
 pub(crate) use soft::adapt;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) use soft::declare;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) use soft::OVERRIDE as FILTER_OVERRIDE;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) fn validate_filter_backend(backend:wgpu::Backend,soft:bool)->Result<()>{ensure!(!soft||backend!=wgpu::Backend::Gl,"Native GLES Source soft shadows require raw-depth/comparison coexistence; previous kept");Ok(())}
 impl crate::Renderer {
     /// Before dependent Source kits: the same request is retained on this owner
     /// for all subsequent shader preparations and renderer-only recovery.
     pub fn configure_shadow_quality(&mut self, quality: Quality) -> Result<()> {
         quality.validate()?;
+        #[cfg(not(target_arch="wasm32"))]
+        validate_filter_backend(self.device.adapter_info().backend,quality.soft)?;
         ensure!(
             self.shared_atmosphere.is_none() && self.source_scene.is_none(),
             "shadow filter must be selected before preparing Source material kits"
@@ -87,6 +100,8 @@ impl crate::Renderer {
 mod resource_tests{
  #[test]
  fn inactive_posed_lamp_atlas_keeps_real_d2_binding_and_exact_level3_invoice(){
+  #[cfg(not(target_arch="wasm32"))]
+  {assert!(super::validate_filter_backend(wgpu::Backend::Gl,false).is_ok());assert!(super::validate_filter_backend(wgpu::Backend::Gl,true).is_err());for backend in [wgpu::Backend::Vulkan,wgpu::Backend::Metal,wgpu::Backend::Dx12]{assert!(super::validate_filter_backend(backend,true).is_ok());}}
   use crate::lamp_shadows::close;let mut q=super::Quality::default();
   let off=close::extent(false);assert_eq!([off.width,off.height,off.depth_or_array_layers],[1,1,1]);
   let full=close::extent(true);assert_eq!([full.width,full.height,full.depth_or_array_layers],[6144,2048,1]);

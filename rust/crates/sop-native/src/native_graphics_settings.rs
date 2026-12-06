@@ -499,9 +499,10 @@ impl App {
         let gpu=self.gpu.as_mut().unwrap();let stream=self.streaming.as_mut().unwrap();
         let retained=usize::try_from(q.gpu_allowance_bytes())?;
         let actual=usize::try_from(gpu.renderer.shadow_replacement_bytes(q)?)?;
+        let cpu=stream.cache.reserve_temporary_cpu(gpu.renderer.shadow_replacement_cpu_bytes(q)?).context("same-cache complete shadow pipeline candidate CPU credit refused")?;
         let needed=actual.max(retained.saturating_sub(stream.shadow_gpu.bytes()));
         let mut candidate=stream.cache.reserve_temporary_gpu(needed).ok_or_else(||anyhow::anyhow!("same-cache shadow current/candidate GPU credit refused"))?;
-        let prepared=match self.runtime.block_on(gpu.renderer.prepare_shadow_maps(q)){
+        let prepared=match self.runtime.block_on(gpu.renderer.prepare_shadow_maps(q,&stream.cache,&cpu)){
             Ok(ready)=>ready,
             Err(error)=>{
                 if sop_render::shadow_quality::unacknowledged(&error){
@@ -615,7 +616,7 @@ impl App {
             "current_shadow_quality":self.gpu.as_ref().map(|g|g.renderer.shadow_quality()),
             "shadow_level_override":self.options.lamp_shadows,
             "shadow_live_map_swap_ready":self.shadow_edit_available(),
-            "shadow_live_filter_swap_ready":false,
+            "shadow_live_filter_swap_ready":self.shadow_edit_available()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_filter_swap_ready()),
             "shadow_gpu_credit":self.streaming.as_ref().map(|s|serde_json::json!({"current":s.shadow_gpu.bytes(),"unacknowledged":s.shadow_failed_gpu.as_ref().map_or(0,|p|p.bytes()),"world_capacity":s.cache.gpu_capacity(),"world_pages":s.cache.counts().gpu_bytes,"external":s.cache.counts().external_gpu_bytes})),
             "whole_preset_ready": false,
             "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],

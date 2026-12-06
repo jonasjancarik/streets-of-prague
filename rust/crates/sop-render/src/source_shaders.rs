@@ -307,6 +307,17 @@ mod tests {
             let module=wgpu::naga::front::wgsl::parse_str(source).map_err(|e|e.emit_to_string(source))?;
             let caps=if source.contains("BEGIN_NATIVE_CAR_PROBE"){wgpu::naga::valid::Capabilities::CUBE_ARRAY_TEXTURES}else{wgpu::naga::valid::Capabilities::empty()};
             let info=wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),caps).validate(&module).map_err(|e|format!("{e:?}"))?;
+            #[cfg(not(target_arch="wasm32"))]
+            if source.contains("override SOURCE_SUN_SOFT_FILTER:"){
+                for soft in [0.,1.]{
+                    let mut constants=wgpu::naga::back::PipelineConstants::default();constants.insert(crate::shadow_quality::FILTER_OVERRIDE.into(),soft);
+                    for entry in &module.entry_points{
+                        let (specialized,_)=wgpu::naga::back::pipeline_constants::process_overrides(&module,&info,Some((entry.stage,&entry.name)),&constants).map_err(|error|format!("{:?}/{} soft={soft} specialization: {error:?}",entry.stage,entry.name))?;
+                        if !specialized.overrides.is_empty(){return Err(format!("{} retained runtime filter override",entry.name));}
+                        wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),caps).validate(&specialized).map_err(|error|format!("{} soft={soft} specialized: {error:?}",entry.name))?;
+                    }
+                }
+            }
             // Count the actual active globals of EACH entry; declaring an unused
             // helper does not consume that entry's texture/sampler budget.
             for(i,entry)in module.entry_points.iter().enumerate(){
@@ -346,7 +357,10 @@ mod tests {
             for soft in [false,true] {
                 match crate::shadow_quality::adapt(source.clone().into(),soft){
                     Ok(installed)=>{if let Err(error)=validate(&installed){errors.push(format!("Source {family:?} soft={soft}: {error}"));}
-                        if !soft{assert_eq!(installed,source);}},
+                        #[cfg(target_arch="wasm32")]
+                        if !soft{assert_eq!(installed,source);}
+                        #[cfg(not(target_arch="wasm32"))]
+                        assert!(installed.contains(if soft{"override SOURCE_SUN_SOFT_FILTER:bool=true;"}else{"override SOURCE_SUN_SOFT_FILTER:bool=false;"}));},
                     Err(error)=>errors.push(format!("Source {family:?} soft={soft}: {error:#}")),
                 }
             }
