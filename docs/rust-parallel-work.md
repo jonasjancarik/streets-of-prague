@@ -1,18 +1,21 @@
 # Rust parallel implementation
 
-## Current critical path and owners, R125 on 6 December
+## Current critical path and owners, R126 on 6 December
 
-1. Presentation owns the cold AA stack overflow: compact pipeline wrappers with
-   paid immutable heap recipes, genuine candidate overlap, then the existing
-   ordinary route. The ninth Settings row fix is integrated, affected rerun pending.
-2. Integration owns the browser search type check and coherent next candidate;
-   reuse three passing R125 cases and unchanged earlier ownership/lifecycle proof.
-3. Gameplay owns complete mission membership, real Fire catchment promotion and
-   same-owner retained references in rust-parked-mission-membership.
-4. Browser owns on-demand complete Police pose-picture growth within the existing
-   bound, then full-profile admission and actual moving/search acceptance.
-5. Claude Opus high returned complete authorized browser address search; Root
-   reviewed and integrated it. Use its same task lane for affected fixes.
+1. Integration owns b8aa's combined builds and affected ownership/data cases,
+   then serialized Native parked/pavement/mission and full-profile browser routes.
+   All three strict gates pass. Sign priority, full mission union/Fire promotion,
+   people shadows and browser Police/target memory sequencing are integrated.
+2. World owner bus_recovery traces the confirmed riverbank/walkway geometry defect
+   in rust-riverbank-ground-waves, then returns the smallest shared geometry fix.
+3. Presentation owner lighting_recovery implements the genuine Native scene-probe
+   consumer in its own worktree. CubeArray support/refusal, real Mirror content,
+   Source cadence/warmup and current/candidate/Queue funding are explicit.
+4. Platform owner sedan_recovery implements a real clean/remapped release plan
+   and command in rust-native-clean-release-recipe; actual release/device gates
+   remain separate. Completed browser GPU-fit worktree/evidence is preserved.
+5. Claude Opus high returned complete authorized browser address search, now
+   integrated and Wasm-strict checked. No Claude worker is currently running.
 
 Never perform Git sparse/merge/checkout operations while tracked input paths are
 junctions into another worktree. Remove only verified link entries nonrecursively
@@ -20,7 +23,7 @@ before Git, retaining their targets; prefer finite literal compile-input copies.
 Preserve immutable binaries and failed receipts. Batch compatible complete returns
 and affected checks; no repeated full lifecycle for each layout/helper correction.
 
-## Current critical path and owners, R124 on 6 December
+## Checkpoint critical path and owners, R124 on 6 December
 
 1. Integration owns the exact Native parking-buffer priority-cycle correction,
    one practical candidate and serialized ordinary parked/pavement/retirement
@@ -47,7 +50,7 @@ rust-qualification-r1234e; legacy rust-native-qualification-e2b is unchanged.
 
 
 
-## Current critical path and owners, R122 on 6 December
+## Checkpoint critical path and owners, R122 on 6 December
 
 1. Integration: R121 all strict/builds and13 actual affected cases pass. The live
    Nativea678 route now passes parking initialization but holds after one step on
@@ -73,7 +76,7 @@ local/ignored data were removed; branches remain. Active worktrees, bank/cache
 paths, evidence and local work are preserved. No force-removal or branch deletion.
 Codex concurrency remains four including integration; Claude runs separately.
 
-## Current critical path and owners, R121 on 6 December
+## Checkpoint critical path and owners, R121 on 6 December
 
 1. Integration owns the combined parking/Camera-origin/Castle/indicator/browser
    texture candidate, one coherent build batch, then serialized affected native
@@ -101,7 +104,7 @@ worker runs separately when assigned. Reuse unchanged acceptance, retain all
 failed receipts, and keep GPU/device measurements serialized. Generated-output
 compression verifies unchanged hashes; no worktree, evidence or binary cleanup.
 
-## Current critical path and owners, R119 on 6 December
+## Checkpoint critical path and owners, R119 on 6 December
 
 R119 source661952fb combines complete Native Police65fdd276, next-start
 Half/Full texturesffa089e7/2a6d4e74, native collision/render admission94db/fa7,
@@ -156,7 +159,7 @@ immutable binaries and failed receipts remain preserved. All remaining stages,
 individual visual capabilities and secondary browser/platform scope remain.
 Older sections below are historical snapshots.
 
-## Current critical path and owners, R116 on 6 December
+## Checkpoint critical path and owners, R116 on 6 December
 
 1. Integration (`codex/rust-engine-completion`): complete the native departure/
    parked-car route and browser out-and-back route with radio, weather, saves and
@@ -209,7 +212,7 @@ one combined candidate, unchanged evidence reuse and serialized device runs.
 All stages4–10, all visual capabilities and secondary browser/platform scope stay.
 Older sections below are historical snapshots, not current worker assignments.
 
-## Current critical path and owners, R107 on 6 December
+## Checkpoint critical path and owners, R107 on 6 December
 
 1. Integration: Native09d6b3c5 departure/parked lifecycle after genuine first-step,
    boarding/recovery progress; matching browser NPC-notice ACK correction then
@@ -231,7 +234,7 @@ rejected by automatic approval review, so local work continues without an
 Anthropic worker. Collect substantial compatible returns, build once and run
 affected scenarios; no per-helper full lifecycle or precision corpus expansion.
 
-## Current critical path and owners, 6 December
+## Checkpoint critical path and owners, 6 December
 
 1. Integration: R10656527a8c combines parked-owner/contact activation, feedback,
    volume weather and facade/shade geometry. Feature/default/Wasm strict and
@@ -257,7 +260,7 @@ returns into one candidate and reuse unchanged evidence. GPU/device runs remain
 serialized. Current Codex tool concurrency is4 including Root, despite future
 configuration8; Claude is separate. All Stage4–10/browser/platform features stay.
 
-## Current critical path and owners, 5 December at 23:47 CET
+## Checkpoint critical path and owners, 5 December at 23:47 CET
 
 1. Vehicles: complete Source viewRadius()+12/cutaway eligibility before under-car
    queries, census-paid logical light/shade/ordinal/spray inputs and unchanged
@@ -282,7 +285,7 @@ configuration8; Claude is separate. All Stage4–10/browser/platform features st
    reuse unchanged accepted lifecycles and notice fixtures. Physical-only Rapier,
    native TPV/wgpu, all remaining features and required browser/platform scope stay.
 
-## Current critical path and owners, 5 December at 23:16 CET
+## Checkpoint critical path and owners, 5 December at 23:16 CET
 
 1. Vehicles (`sedan_recovery`, codex/rust-parking-picture-union): finish whole
    prepaid logical-picture/history/far staging growth for the genuine accepted
@@ -313,7 +316,7 @@ checks. GPU/device/performance runs remain serialized; reuse unchanged evidence.
 Native TPV/wgpu, Physical-only RapierR1/R2, all remaining features, Source saves
 and required secondary browser/platform scope remain. No scope cuts or new corpus.
 
-## Current critical path and owners, 5 December at 21:12 CET
+## Checkpoint critical path and owners, 5 December at 21:12 CET
 
 1. Integration owns Root264944ec's combined native/browser candidate: Scene-order
    and CPU-support/GPU-residency correction, authentic browser pedestrians/atomic
@@ -348,7 +351,7 @@ compatible Source saves and every Stage4–10/browser/platform feature remain.
 Batch compatible builds/checks, reuse unchanged evidence, serialize GPU/performance
 and preserve failed receipts. No new corpus or per-helper lifecycle ceremony.
 
-## Current critical path and owners, 5 December at 18:52 CET
+## Checkpoint critical path and owners, 5 December at 18:52 CET
 
 1. Integration: frozen8a82986d combined parking/Traffic/passing-audio/LightFx/roof/fine1/canopy/M013/camera candidate. Strict Native feature/default and Wasm production pass, common test graph compiled once, affected ownership/save/geometry/shader checks pass except named failures below. One current4m/storage Native candidate and matching package continue; actual accepted parking census and selected main/shadow/reflection union, ordinary parked entry/drive/save/reset and night/affected recovery routes follow. Reuse unchanged evidence.
 
@@ -391,7 +394,7 @@ Essential save/data/money/order/collision/crash/ownership checks remain. Keep
 compatible slices batched and device/performance runs serialized. Actual Codex
 concurrency remains4 including integration; configured8 is for future sessions.
 
-## Current critical path, 5 December at 10:17 CET
+## Checkpoint critical path, 5 December at 10:17 CET
 
 1. Integration owns R72b: one combined Native/browser check/build for held-spray
    recovery, sheds, surface sheen, foreground audio and browser admission. Next
@@ -447,7 +450,7 @@ Keep larger compatible runnable batches, focused checks, actual-data preflight,
 unchanged evidence reuse and serialized GPU/device work. The configured future
 Codex limit8 still exposes4 actual session slots. All remaining scope persists.
 
-## Current critical path and owners, 5 December08:04 CET
+## Checkpoint critical path and owners, 5 December08:04 CET
 
 1. **Presentation:** remove genuine duplicate lamp matrix storage within the
    unchanged8MiB family. Next observable behavior: saved-Foot physics becomes
@@ -498,7 +501,7 @@ Both private follow-ons actually launched06:03/06:04 after their previous code r
 The configured future Codex limit is8; this session still exposes4 actual slots. Two additional Claude processes run independently under the user's private-task authorization. Tracker workstreams/capabilities are not a live process count. Keep end-to-end returns, focused development checks and larger compatible integration batches; do not build a new observer/corpus project.
 
 
-## Current critical path, 5 December03:35 CET
+## Checkpoint critical path, 5 December03:35 CET
 
 1. **Integration:** combine the real GL2 shader repair with integrated Native carrier/Coupe fixes, then one required Native/Wasm build. Reuse unchanged stone and56 App results; next observable behavior is fresh saved-Foot restore and ordinary start/graphics on that candidate.
 2. **Rendering/input owner:** exact GL-only lamp depth receiver compatibility first; native ordinary pointer actions using published HUD layout next. Next acceptance is actual GL2 road shader/device operation, preserving Native fast paths.
@@ -508,7 +511,7 @@ The configured future Codex limit is8; this session still exposes4 actual slots.
 Private Claude Opus-high repository work is authorized. Its two latest graphics/car-environment returns are integrated; its reported quota resets5December04:30CET. Resume useful independent end-to-end work at the actual reset. Configured future Codex concurrency is8; this session exposes4 actual slots (integration plus three owners), not8 running workers. No source/credential sharing expansion beyond authorized task data. Keep complete feature scope, batch coherent checks, preserve failed receipts and immutable binaries, and serialize GPU/device/performance runs.
 
 
-## Current critical path, 5 December02:12 CET
+## Checkpoint critical path, 5 December02:12 CET
 
 1. Main: d07d9c89 combined build passes; actual2400roster/walk/save/recovery succeeds but menu class-history lifetime crashes. Fix sharedRenderer committed-namespace reset + nativepublication hook, integrate complete readyBus/Minibus with the same browserimport hook and paid phase gate, build once and rerun affected ordinary routes. No stage closure or clean performance claim.
 2. World bus_recovery owns complete authenticated dynamic country/negative/anywhere. Actual13existingpositive+oneexistingnegative producer/height outputs pass in a tiny2.85MB carrier; no corpus expansion. Finish32M scoped prepaid generation/cancel/read/Nav/cold boot adapters and realnegative walk. Sourceanywhere autosave/manualsave is disabled, namedarea negatives keep normal Source saves.

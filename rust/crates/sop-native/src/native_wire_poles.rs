@@ -164,19 +164,9 @@ impl State {
                 }
                 continue;
             };
-            // An authenticated empty standing set contributes no physical post
-            // and has no static/actor picture ownership to transfer. Its CPU
-            // support tile can remain collision-only while optional art waits.
-            if !receipt.geometry.standing.is_empty() && !renderer.wire_tile_current(ticket) {
-                if physics.wire_pole_source_interest(tile.world.bounds) {
-                    *self
-                        .source_wait
-                        .iter_mut()
-                        .find(|t| t.is_none())
-                        .context("Source post pending upload home capacity")? = Some(ticket);
-                }
-                continue;
-            }
+            // Physical admission uses this authenticated CPU recipe. The
+            // prepaid actor bank draws a standing pole while its optional
+            // static page is absent, using the same authored vertices.
             ensure!(
                 sources.len() < 128
                     && receipt.owns_world(&tile.world)
@@ -191,7 +181,7 @@ impl State {
         }
         ensure!(
             !self.waiting_source(),
-            "Source post authenticated neighbor-height/static upload preparation pending"
+            "Source post authenticated neighbor-height preparation pending"
         );
         let mut wanted: Vec<Arc<Pole>> = Vec::with_capacity(ACTORS);
         let mut additions = Vec::with_capacity(ACTORS);

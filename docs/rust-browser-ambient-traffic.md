@@ -191,3 +191,47 @@ The graph was sop-web/3b91854205d2e2aa, fingerprint 5ee9ffce7b7272e7; all
 121 third-party artifact hashes were unchanged. Own metadata output totalled
 141,984,069 B (below 150 MiB). The still-required ordinary full DPR2
 cold/moving/recovery device route and executed Rust tests belong to Root. No new GPU acceptance or performance claim is made here.
+
+
+### Required page admission and immutable cycle vertex ownership
+
+R126's actual full DPR2 create receipt `1796554198424-25464` got through
+actor admission, then refused the first required page in restore_pages. This
+path also runs during cold startup; the former generic recovery error lost the
+actual ticket/part/loan facts when the unpublished State dropped. The bounded
+error now includes actual page resident/largest-write/window/available bytes,
+normal material and facade family totals, vertex/index counts, named actor,
+material, presentation and Queue loans, and actual target extent/resource/credit.
+The diagnostic changes no admission or readiness policy.
+
+The cycle constructor independently contained four uploads of exactly the same
+immutable vertices for each genuine key: the base, then the body/front/rear
+index partitions. Those GPU buffers have VERTEX usage only, with no CopyDst,
+storage/morph writer or per-frame vertex update. The split draws now clone that
+key's already-created buffer handle, preserving every real part index buffer,
+original vertex/attribute bit, instance matrix, draw order, material, wheel,
+Parcel colour and ownership receipt. No sharing occurs between different keys
+or old/current/candidate banks. Main, sun and reflected draws use the same
+unchanged Mesh handles and instance ranges.
+
+The authenticated cycles-v1 bank has SHA-256
+`b645170e8b12ca5f40234c7b7ea37d3f44c44547a56b84b8535a21e9d699a272`
+(decoded `954745dfe595ebb0bf1d2e48f7a81ff31a8177a0652410d21c031923e9abb682`).
+Its 50,720 base vertices plus 12,728 authentic Parcel vertices give 63,448.
+Removing only three duplicate 40-byte allocations per vertex saves exactly
+7,613,760 B. All 225,672 base indices and the complete 225,672 partition
+indices remain. The full ridden bank's resident quote is now 4,760,560 B,
+including all original pose/crank banks; previously it was 12,374,320 B.
+The largest immutable upload remains 287,360 B. Recurring pose Queue bytes
+are unchanged. Current/replacement/upload guards use the actual unique-buffer
+amount before allocation, and construction checks same-buffer identity and
+exact resident-quote equality. Per-key GPU coordinator count/header is unchanged.
+
+The existing all_genuine_box_variants_keep_two_real_wheels_and_bounded_no_alloc_frames
+case retains its actual20-key/parts/identity/transform/no-allocation checks and
+adds the exact saving plus complete retained quote. Parser and bounded actual
+bank arithmetic passed. The earlier Web-only diagnostic declaration/Clippy
+check passed with all127 artifact hashes verified; a later attempt to pin the
+active R128 graph refused a changed Physics SHA and was not used. Cycle-sharing
+Rust declarations/executed tests are pending Root's coherent batch. No full512MiB
+fit, first-frame, moving-route, recovery or FPS acceptance is claimed here.

@@ -188,6 +188,7 @@ impl NativeCrowd {
             .unwrap();
         *self.core.people_mut()[i].support_mut() = support;
         self.held[i] = false;
+        self.indices[id.slot() as usize] = i as u32;
         self.waiting_spawn = None;
         self.prepared = false;
         Ok(Some(id))

@@ -208,7 +208,10 @@ impl Actors {
         let mut visible = 0;
         let f = &self.frames[self.active];
         for (i, s) in f.slots[..f.len].iter().enumerate() {
-            if !s.detached {
+            // A live physical pole must stay visible when optional static
+            // residency retires. Its existing actor vertices are identical;
+            // the authenticated static ticket takes over when available.
+            if !s.detached && s.static_ticket.is_some() {
                 continue;
             }
             let Some(source) = s.source.upgrade() else {
