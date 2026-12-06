@@ -28,18 +28,26 @@ pub(crate) fn borrow<'a,'p>(epoch:u64,fires:Option<&'a mut native_fires::State>,
         _=>(None,&[]),
     }
 }
+pub(crate) fn borrow_complete<'a,'p>(epoch:u64,fires:Option<&'a mut native_fires::State>,sources:Option<&'a mut native_fire_sources::Sources>,physics:&'a RefCell<&'p mut native_physics_main::State>,offscreen:&'a dyn Fn([f64;2])->bool)->(Option<Jobs<'a,'p>>,&'a [sop_core::traffic::CityVehicle],Option<&'a native_fire_sources::Sources>){
+    match (fires,sources){
+        (None,Some(sources))=>(None,sources.retired(),Some(sources)),
+        (fires,sources)=>{let (jobs,cars)=borrow(epoch,fires,sources,physics,offscreen);(jobs,cars,None)}
+    }
+}
 fn invalid(_: impl std::fmt::Debug) -> Error {
     Error::Invalid("actual Fire job effects/retirement")
 }
 impl FireJobs for Jobs<'_, '_> {
+    fn prepare_source_union(&mut self,ids:&sop_core::city_identity::CityIds)->Result<(),Error>{self.sources.ensure_live_room(ids).map_err(invalid)?;self.fires.prepare_source_union(ids).map_err(invalid)}
+    fn retained_body(&self,key:Key)->Option<(&Car,&Support)>{match key{Key::City(id)=>self.sources.retained_body(id),_=>None}}
     fn ignite_retired(&mut self,epoch:u64,proof:&crate::native_mission_fire::Ignition)->Result<bool,Error>{
         self.ready(epoch)?;let Key::City(id)=proof.key else{return Ok(false);};
-        let Some(v)=self.sources.retired_mut().iter_mut().find(|v|v.id()==id)else{return Ok(false);};
-        proof.validate(&v.car)?;
+        let support=self.sources.retained_body(id).map(|b|b.1.clone());let Some(car)=self.sources.retained_car_mut(id)else{return Ok(false);};
+        proof.validate(car)?;
         if !self.fires.contains(sop_core::fire::Key::City(id)){self.fires.preflight_new_check().map_err(invalid)?;}
-        native_fire_sources::Sources::checked_body(sop_core::fire::Key::City(id),&v.car,&v.support).map_err(invalid)?;
-        if proof.raise{v.car.damage=v.car.damage.max(95.);}
-        let body=native_fire_sources::Sources::checked_body(sop_core::fire::Key::City(id),&v.car,&v.support).map_err(invalid)?;
+        native_fire_sources::Sources::checked_body(sop_core::fire::Key::City(id),car,support.as_ref().unwrap()).map_err(invalid)?;
+        if proof.raise{car.damage=car.damage.max(95.);}
+        let body=native_fire_sources::Sources::checked_body(sop_core::fire::Key::City(id),car,support.as_ref().unwrap()).map_err(invalid)?;
         self.fires.check(body).map_err(invalid)?;Ok(true)
     }
 

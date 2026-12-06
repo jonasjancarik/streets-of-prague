@@ -53,16 +53,39 @@ pub fn existing<'a, K: Copy + Eq>(
     spot: [f64; 2],
     cars: impl IntoIterator<Item = Existing<'a, K>>,
 ) -> Result<Option<Found<K>>, Error> {
+    select(None, me, mine, spot, cars)
+}
+/// Complete authenticated Source car union; no contact/draw-room truncation.
+pub fn existing_complete<'a, K: Copy + Eq>(
+    scope: &crate::city_identity::SourceLooseScope,
+    me: [f64; 2],
+    mine: Option<K>,
+    spot: [f64; 2],
+    cars: impl IntoIterator<Item = Existing<'a, K>>,
+) -> Result<Option<Found<K>>, Error> {
+    select(Some(scope), me, mine, spot, cars)
+}
+fn select<'a, K: Copy + Eq>(
+    scope: Option<&crate::city_identity::SourceLooseScope>,
+    me: [f64; 2],
+    mine: Option<K>,
+    spot: [f64; 2],
+    cars: impl IntoIterator<Item = Existing<'a, K>>,
+) -> Result<Option<Found<K>>, Error> {
     if !point(me) || !point(spot) {
         return Err(Error::Invalid("Fetch carNear position"));
     }
     let mut best = None;
     let mut best_d = f64::INFINITY;
+    let mut best_position = u64::MAX;
     for (n, item) in cars.into_iter().enumerate() {
-        if n >= MAX_LOOSE {
+        if n >= scope.map_or(MAX_LOOSE, |s| s.limit()) {
             return Err(Error::Limit("complete Fetch loose membership"));
         }
         let c = item.car;
+        let position = if let Some(scope) = scope {
+            match scope.position(c.source_loose()).map_err(|_|Error::Invalid("mission Source loose namespace"))? { Some(p)=>p, None=>continue }
+        } else { 0 };
         if !point([c.x, c.y]) || !c.damage.is_finite() {
             return Err(Error::Invalid("Fetch actual loose body"));
         }
@@ -80,7 +103,8 @@ pub fn existing<'a, K: Copy + Eq>(
         {
             continue;
         }
-        if d < best_d {
+        if d < best_d || d == best_d && position < best_position {
+            best_position = position;
             best_d = d;
             best = Some(Found {
                 key: item.key,
@@ -112,6 +136,31 @@ pub fn delivered(car: &Car, is_current: bool, spot: [f64; 2]) -> Result<bool, Er
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn complete_parked_union_exceeds_legacy_room_and_uses_actual_append_ties() {
+        let budget=crate::network::GraphBudget::new(Default::default());
+        let ids=crate::city_identity::CityIds::new_with_parked_pool(&budget,1024,2416,1317).unwrap();
+        let scope=ids.source_loose_scope().unwrap();
+        assert_eq!(scope.limit(),2342,"Crowd is not car membership");
+        let mut cars:Vec<_>=(0..1317).map(|_|Car::new(500.,0.,0.)).collect();
+        cars[0].x=30.;cars[1316].x=30.;
+        for car in &mut cars{car.append_source_loose(&ids).unwrap();}
+        let choose=|cars:&[Car]|existing_complete(&scope,[0.,0.],None,[30.,0.],cars.iter().enumerate().rev().map(|(key,car)|Existing{key,car})).unwrap().unwrap().key;
+        assert_eq!(choose(&cars),0,"storage order is not Source append order");
+        assert!(matches!(existing([0.,0.],None,[30.,0.],cars.iter().enumerate().map(|(key,car)|Existing{key,car})),Err(Error::Limit(_))));
+        let before=serde_json::to_value(&cars[0]).unwrap();
+        cars[0].remove_source_loose();
+        assert_eq!(choose(&cars),1316,"actual take removes Source membership");
+        cars[0].reappend_source_loose().unwrap();
+        assert_eq!(choose(&cars),1316,"actual exit appends after the old peer");
+        assert_eq!(serde_json::to_value(&cars[0]).unwrap(),before,"Source saves omit transient membership");
+        let fire=crate::fire_mission::existing_complete(&scope,[0.,0.],None,[30.,0.],|_|false,cars.iter().enumerate().map(|(key,car)|Existing{key,car})).unwrap();
+        assert!(fire.is_none(),"Fire retains genuine >35m player exclusion");
+        let fire=crate::fire_mission::existing_complete(&scope,[-10.,0.],None,[30.,0.],|_|false,cars.iter().enumerate().map(|(key,car)|Existing{key,car})).unwrap().unwrap();
+        assert_eq!(fire.key,1316);
+        let foreign=crate::city_identity::CityIds::new(&budget,1).unwrap().source_loose_scope().unwrap();
+        assert!(existing_complete(&foreign,[0.,0.],None,[30.,0.],[Existing{key:0,car:&cars[0]}]).is_err());
+    }
     #[test]
     fn original_hatch_reuse_is_source_nearest_stable_and_never_admission_filtered() {
         let mut a = Car::new(0., 0., 0.);

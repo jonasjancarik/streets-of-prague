@@ -44,7 +44,9 @@ pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,epoch:u32,physical:
         let k=key(v.id());if reference(k)||referenced(mission,Key::City(v.id()))||fires.as_ref().is_some_and(|f|f.contains(k)){sources.as_deref().context("Source referenced retirement storage absent")?.preflight_retire_actual(v.id())?;retained+=1;}
         count+=1;
     }
-    if let Some(r)=registry.as_deref(){count+=r.preflight_source_logical_life(at,offscreen,&mut|id|reference(key(id))||referenced(mission,Key::City(id))||fires.as_ref().is_some_and(|f|f.contains(key(id))),&mut|p|Ok(traffic.source_parked_retirement_ready(p)?))?;}
+    let mut retained_parked=0;
+    if let Some(r)=registry.as_deref(){count+=r.preflight_source_logical_life(at,offscreen,&mut|p|{if reference(key(p.id()))||referenced(mission,Key::City(p.id()))||fires.as_ref().is_some_and(|f|f.contains(key(p.id()))){retained_parked+=1;}Ok(traffic.source_parked_retirement_ready(p)?)})?;}
+    let parked_memory=if retained_parked>0{sources.as_deref_mut().context("actual retained parked Source store")?.prepare_retired_parked(traffic.police_ids(),retained_parked)?}else{None};
     traffic.source_loose_retirement_room(count)?;
     if retained>0{sources.as_deref().unwrap().preflight_retire_count(retained)?;}
     let mut original_standing=motion.source_original_standing();
@@ -68,7 +70,7 @@ pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,epoch:u32,physical:
         let r=reference(key(id))||referenced(mission,Key::City(id));
         if let Some(s)=sources.as_deref_mut(){let driven=s.driven(key(id));s.retire_source(v,fires.as_deref_mut(),r,driven)?;}else{ensure!(!r&&!fires.as_ref().is_some_and(|f|f.contains(key(id))),"Source retirement references without storage");drop(v);}
     }
-    if let Some(r)=registry{r.source_logical_life(at,offscreen,&mut|id|reference(key(id))||referenced(mission,Key::City(id))||fires.as_ref().is_some_and(|f|f.contains(key(id))),&mut|p|{traffic.mark_source_parked_retired(p)?;retire_scene(physics,physical,Some(p.id()))})?;}
+    if let Some(r)=registry{r.source_logical_life(at,offscreen,&mut|p|{traffic.mark_source_parked_retired(p)?;retire_scene(physics,physical,Some(p.id()))},&mut|p|{if reference(key(p.id()))||referenced(mission,Key::City(p.id()))||fires.as_ref().is_some_and(|f|f.contains(key(p.id()))){sources.as_deref_mut().unwrap().retain_parked(p,parked_memory.as_ref().context("parked retention prepayment absent")?.clone())?;}else{drop(p);}Ok(())})?;}
     motion.set_source_original_standing(original_standing);
     motion.source_loose_life_complete(life.sequence()).map_err(|e|anyhow::anyhow!("Source loose life completion: {e:?}"))?;
     Ok(original)

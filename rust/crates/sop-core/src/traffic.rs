@@ -390,6 +390,15 @@ impl CityVehicleOwner {
     }
 }
 impl CityVehicle {
+    /// Successful Source loose publication, retaining a genuine existing
+    /// membership through parked activation/handback and GetIn cancellation.
+    pub fn publish_source_loose(&mut self)->Result<(),NetworkError>{
+        let ids=self.identity.owner();
+        if self.car.source_loose().is_member(){
+            ids.source_loose_scope()?.position(self.car.source_loose())?;
+            Ok(())
+        }else{self.car.append_source_loose(ids)}
+    }
     /// Genuine same-issuer tile-car lease; survives take/return without manufacturing another owner.
     pub fn source_parked_origin(&self)->bool{self.identity.parked_origin()}
     /// Only a same-lease settled handback records this suspended R2 readback.

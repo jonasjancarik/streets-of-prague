@@ -26,6 +26,27 @@ pub fn existing<'a, K: Copy + Eq>(
     me: [f64; 2],
     mine: Option<K>,
     spot: [f64; 2],
+    blazing: impl FnMut(K) -> bool,
+    cars: impl IntoIterator<Item = Existing<'a, K>>,
+) -> Result<Option<Found<K>>, Error> {
+    select(None, me, mine, spot, blazing, cars)
+}
+/// Complete authenticated Source car union; no contact/draw-room truncation.
+pub fn existing_complete<'a, K: Copy + Eq>(
+    scope: &crate::city_identity::SourceLooseScope,
+    me: [f64; 2],
+    mine: Option<K>,
+    spot: [f64; 2],
+    blazing: impl FnMut(K) -> bool,
+    cars: impl IntoIterator<Item = Existing<'a, K>>,
+) -> Result<Option<Found<K>>, Error> {
+    select(Some(scope), me, mine, spot, blazing, cars)
+}
+fn select<'a, K: Copy + Eq>(
+    scope: Option<&crate::city_identity::SourceLooseScope>,
+    me: [f64; 2],
+    mine: Option<K>,
+    spot: [f64; 2],
     mut blazing: impl FnMut(K) -> bool,
     cars: impl IntoIterator<Item = Existing<'a, K>>,
 ) -> Result<Option<Found<K>>, Error> {
@@ -34,11 +55,15 @@ pub fn existing<'a, K: Copy + Eq>(
     }
     let mut best = None;
     let mut best_distance = f64::INFINITY;
+    let mut best_position = u64::MAX;
     for (i, item) in cars.into_iter().enumerate() {
-        if i >= crate::fetch_mission::MAX_LOOSE {
+        if i >= scope.map_or(crate::fetch_mission::MAX_LOOSE, |s| s.limit()) {
             return Err(Error::Limit("complete Fire job parked membership"));
         }
         let c = item.car;
+        let position = if let Some(scope) = scope {
+            match scope.position(c.source_loose()).map_err(|_|Error::Invalid("mission Source loose namespace"))? { Some(p)=>p, None=>continue }
+        } else { 0 };
         if ![c.x, c.y, c.damage].into_iter().all(f64::is_finite) {
             return Err(Error::Invalid("Fire job actual parked body"));
         }
@@ -53,7 +78,8 @@ pub fn existing<'a, K: Copy + Eq>(
         {
             continue;
         }
-        if d < best_distance {
+        if d < best_distance || d == best_distance && position < best_position {
+            best_position = position;
             best_distance = d;
             best = Some(Found {
                 key: item.key,

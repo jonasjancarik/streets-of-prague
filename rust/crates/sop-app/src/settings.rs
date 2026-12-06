@@ -14,12 +14,14 @@ use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUN
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
 
-pub const ROWS: usize = 14;
+pub const ROWS: usize = FIRST_ROW + ITEMS as usize + 3;
 /// Widest page line (Graphics): 3 + GRAPHICS_LABEL + 1 + "Plné zrcadlení (náročné)".
 pub const WIDTH: usize = 64;
 /// Widest main-page line.
 pub const MAIN_WIDTH: usize = 48;
-const ITEMS: u8 = 8;
+// Every data row has its own slot; the note and two hints follow the largest
+// page. In particular RoofBack must never share storage with the row note.
+const ITEMS: u8 = 9;
 const FIRST_ROW: usize = 3;
 const MESSAGE_ROW: usize = FIRST_ROW + ITEMS as usize;
 /// Widest main label: Czech "Rozmazání pohybem při jízdě" (27).

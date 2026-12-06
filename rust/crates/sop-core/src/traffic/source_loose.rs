@@ -13,6 +13,7 @@ impl CityVehicle {
         budget: &GraphBudget,
         ids: &CityIds,
     ) -> Result<SourceLooseReservation, NetworkError> {
+        ids.source_loose_append_room(1)?;
         let allocation = budget.reserve_owned(0, 8192 + 64)?;
         let capacity = ids.reserve_capacity(1)?;
         let mut paint = String::new();

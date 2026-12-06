@@ -51,11 +51,11 @@ export function payout(s,before,plan,ratios,damage){assert.equal(ratios.length,2
 }
 // Reuse the qualified Source-polyline local cursor, including tiny junction
 // cusps, with original-Hatch identity and single-step timed boundaries.
-async function drive({call,step,mark,recordRoute,onStep},{run,stage,goal,stopDistance,endpointGap}){
+async function drive({call,step,mark,recordRoute,onStep},{run,stage,goal,stopDistance,endpointGap,witness=originalHatch}){
   let s=await call({op:'status'}),way,segment=1,cursor,best=0,stalled=0,steps=0,queries=0,direction=0,stopping=false;
-  const body=originalHatch(s),until=Date.now()+180000,rows=[],wait={polls:0,steps:0,wall_ms:0};
+  const body=witness(s),until=Date.now()+180000,rows=[],wait={polls:0,steps:0,wall_ms:0};
   const complete=()=>{const m=mission(s);return m.state!=='on'||m.run!==run||m.step!==stage;};
-  const guard=()=>{assert(Date.now()<until&&steps<36000,'bounded Fetch road approach exhausted');assert.equal(originalHatch(s),body);
+  const guard=()=>{assert(Date.now()<until&&steps<36000,'bounded Fetch road approach exhausted');assert.equal(witness(s),body);
     assert(!s.game.paused&&!complete(),'actual Fetch ended before its ordinary road arrival');};
   async function advance(input,count){const before=s;s=await step(input,count);steps+=count;onStep(before,s,count);}
   await call({op:'view',view:'third'});
@@ -92,7 +92,14 @@ async function drive({call,step,mark,recordRoute,onStep},{run,stage,goal,stopDis
     return{stage,goal,steps,queries,wait,rows,point:[s.game.car.x,s.game.car.y]};
   }finally{mark(`fetch-road-${stage}`,{...s,courier_route:{stage,segment,best,stalled,cursor,steps,queries,last_way:way?{...routeSummary(way),points:way.points,stations:way.stations}:null}});}
 }
-export async function observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap}){
+const sameKey=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function ownedMissionCar(s,key,{occupied=true}={}){
+  const id=key?.City,p=s.player_vehicle;assert(id&&p?.controlled&&sameKey(p.id,id),'actual selected parked lease not controlled');
+  assert.equal(p.kind,s.game.car.class);if(occupied)assert(s.game.driving&&!s.game.boarding.play&&p.phase==='Seated','selected car is not fully seated');
+  const rigid=s.physics?.r2?.owned_four_wheel;assert(rigid&&sameKey(rigid.id,id)&&rigid.body_handle,'selected car lacks actual sole R2 body');
+  return JSON.stringify(key);
+}
+export async function observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap,parkedUnion=false}){
   let s=await call({op:'status'}),m=mission(s);const body=originalHatch(s);assert.equal(m.state,'idle');assert.equal(m.progress.fetch_done,0);
   const before={money:s.progress.money,progress:structuredClone(m.progress),projection:structuredClone(projection(s))};
   const command=async action=>{const r=await call({op:'mission',action});assert.equal(r.mission_consumed,true,`ordinary ${action} refused`);return r;};
@@ -101,54 +108,61 @@ export async function observeFetch({call,step,shot,mark,recordRoute,recordWalkRo
   const plan=structuredClone(m.plan);sourcePlan(plan,me);mark('fetch-source-pinned-offer',s);await shot('fetch-offer','third');
   s=await command('job');m=mission(s);assert(m.state==='on'&&m.step===0&&m.steps===3&&m.dialog.active);const run=m.run;
   for(let n=1;n<=2;n++){const clock=s.progress.clock;s=await shot(`fetch-brief-${n}`,'third');assert(s.progress.clock>clock&&!s.game.paused&&mission(s).dialog.active);s=await command('next');}
-  s=await step({},1);assert.equal(mission(s).step,1);
+
+  let selectedKey=null;
+  const targetBody=v=>{const b=v.taxi_mission.marked_car;assert(b&&sameKey(b.key,selectedKey),"actual marked Source car lookup unavailable");return b;};
+  const witness=(v,options={})=>parkedUnion&&v.player_vehicle?.controlled?ownedMissionCar(v,selectedKey,options):originalHatch(v,options);
   const ratios=[],boundaries={},holds={steps:0,elapsed:0,first:null,last:null};
-  const guard=v=>{assert.equal(originalHatch(v,{occupied:false}),body);const q=mission(v);assert(q.id==='fetch'&&q.state==='on'&&q.run===run&&q.step===1,'Source Fetch ended during ordinary walk/entry');
-    if(q.fetch.mark!==null)assert.equal(q.fetch.mark,'Foreground','Source marked another genuine car; do not filter/retarget');};
-  const onStep=(a,b,count)=>{const x=mission(a),y=mission(b);assert.equal(originalHatch(b,{occupied:false}),body);
+  const guard=v=>{if(!parkedUnion||!v.player_vehicle.controlled)assert.equal(originalHatch(v,{occupied:false}),body);else witness(v,{occupied:false});const q=mission(v);assert(q.id==='fetch'&&q.state==='on'&&q.run===run&&q.step===1,'Source Fetch ended during ordinary walk/entry');
+    if(q.fetch.mark!==null){if(parkedUnion){assert(selectedKey&&sameKey(q.fetch.mark,selectedKey));targetBody(v);}else assert.equal(q.fetch.mark,'Foreground','Source marked another genuine car; do not filter/retarget');}};
+  const onStep=(a,b,count)=>{const x=mission(a),y=mission(b);if(!parkedUnion||!b.player_vehicle.controlled)assert.equal(originalHatch(b,{occupied:false}),body);else witness(b,{occupied:false});
     if(x.state==='on'&&x.run===run&&x.fetch.hold==='spawn_posts_unavailable'&&y.state==='on'&&y.step===x.step){
       assert(x.step===1&&finite(x.left)&&finite(y.left));const elapsed=b.progress.clock-a.progress.clock;
       assert(elapsed>0&&Math.abs(elapsed-count/60)<1e-6&&Math.abs(x.left-y.left-elapsed)<1e-6,'unsupported spawn froze/extended Source time');
       holds.steps+=count;holds.elapsed+=elapsed;holds.first??={clock:a.progress.clock,left:x.left};holds.last={clock:b.progress.clock,left:y.left};
     }
-    if(y.fetch.mark!==null)assert.equal(y.fetch.mark,'Foreground','closer actual car was selected; no native admission filtering');
-    if(!x.fetch.mark&&y.fetch.mark){assert.equal(count,1);assert.equal(x.step,1);assert.equal(y.step,1);assert.equal(y.cargo,null);
-      assert(!b.game.driving);assert(Math.hypot(b.game.walker.x-b.game.car.x,b.game.walker.y-b.game.car.y)>25);assert(gap(b,[plan.from.x,plan.from.y])<45);
-      boundaries.mark={clock:b.progress.clock,key:y.fetch.mark,point:[b.game.car.x,b.game.car.y],walker:[b.game.walker.x,b.game.walker.y]};}
-    if(!x.cargo&&y.cargo){assert.equal(count,1);assert.equal(y.cargo,'Foreground');assert.equal(x.step,1);assert.equal(y.step,2);assert(b.game.driving);
+    if(y.fetch.mark!==null){if(parkedUnion){selectedKey??=structuredClone(y.fetch.mark);assert(sameKey(y.fetch.mark,selectedKey));}else assert.equal(y.fetch.mark,'Foreground','closer actual car was selected; no native admission filtering');}
+    if(!x.fetch.mark&&y.fetch.mark){assert.equal(count,1);assert(x.step===1||parkedUnion&&x.step===0);assert.equal(y.step,1);assert.equal(y.cargo,null);
+      const c=parkedUnion?targetBody(b).car:b.game.car,me=b.game.driving?[b.game.car.x,b.game.car.y]:[b.game.walker.x,b.game.walker.y];
+      if(parkedUnion){assert(y.fetch.selected_parked&&y.fetch.selected_order>0&&targetBody(b).logical_parked,'this route must select a genuine logical Registry owner');}else assert(!b.game.driving);
+      assert(Math.hypot(me[0]-c.x,me[1]-c.y)>25);assert(Math.hypot(c.x-plan.from.x,c.y-plan.from.y)<45);
+      boundaries.mark={clock:b.progress.clock,key:y.fetch.mark,point:[c.x,c.y],walker:[b.game.walker.x,b.game.walker.y],logical_parked:parkedUnion,order:y.fetch.selected_order};}
+    if(!x.cargo&&y.cargo){assert.equal(count,1);assert(sameKey(y.cargo,parkedUnion?selectedKey:'Foreground'));assert.equal(x.step,1);assert.equal(y.step,2);assert(b.game.driving);
       ratios.push(Math.max(0,x.left-1/60)/plan.pickup_limit);boundaries.pickup={clock:b.progress.clock,key:y.cargo,point:[b.game.car.x,b.game.car.y]};}
-    if(y.progress.fetch_done===before.progress.fetch_done+1&&x.progress.fetch_done===before.progress.fetch_done){assert.equal(count,1);assert.equal(x.step,2);assert.equal(x.cargo,'Foreground');
+    if(y.progress.fetch_done===before.progress.fetch_done+1&&x.progress.fetch_done===before.progress.fetch_done){assert.equal(count,1);assert.equal(x.step,2);assert(sameKey(x.cargo,parkedUnion?selectedKey:'Foreground'));
       assert(gap(b,[plan.to.x,plan.to.y])<=15&&speed(b)<=1.2&&b.game.driving);ratios.push(Math.max(0,x.left-1/60)/plan.dropoff_limit);
       boundaries.delivery={clock:b.progress.clock,key:x.cargo,damage:b.game.car.damage,point:[b.game.car.x,b.game.car.y]};}
   };
   const advance=async(input,count=1)=>{const a=await call({op:'status'}),b=await step(input,count);onStep(a,b,count);return b;};
+  s=await advance({},1);assert.equal(mission(s).step,1);
   const context={call,step:advance,shot,mark,recordRoute,recordWalkRoute};
   // drive() itself reports each step, so use the raw step there exactly once.
   const approach=await drive({...context,step,onStep},{run,stage:1,goal:[plan.from.x,plan.from.y],stopDistance:35,endpointGap:30});
   s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await advance({},1);
   assert(!s.game.driving&&!s.game.boarding.play,'actual timed exit blocked');guard(s);
-  const parked={point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,body,damage:s.game.car.damage};assert(parked.damage<30,'actual Hatch no longer Source-eligible');
+  const parked={point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,body,damage:s.game.car.damage};if(!parkedUnion)assert(parked.damage<30,'actual Hatch no longer Source-eligible');
   const detour=await leaveParkedConnector(context,{goal:[plan.from.x,plan.from.y],guard});
-  const outgoing=await walkSourceRoute(context,{goal:[plan.from.x,plan.from.y],label:'fetch-mark-existing-hatch',endpointGap:4,guard,
-    qualifyWay:qualifyMarkExcursion,arrived:v=>mission(v).fetch.mark==='Foreground'});
+  const outgoing=parkedUnion&&mission(await call({op:'status'})).fetch.mark!==null?{performed:false,reason:'actual Source mark already published'}:await walkSourceRoute(context,{goal:[plan.from.x,plan.from.y],label:'fetch-mark-existing-hatch',endpointGap:4,guard,
+    qualifyWay:parkedUnion?undefined:qualifyMarkExcursion,arrived:v=>mission(v).fetch.mark!==null});
   assert(boundaries.mark,'actual Source mark publication absent');
-  s=await call({op:'status'});const door=nearestFrontDoor(s);
-  const returning=await walkSourceRoute(context,{goal:door,label:'fetch-return-marked-hatch',endpointGap:.4,guard,arrived:v=>originalCarGap(v)<=1.8});
+  s=await call({op:'status'});const selectedCar=parkedUnion?targetBody(s).car:null,door=nearestFrontDoor(s,selectedCar);
+  const returning=await walkSourceRoute(context,{goal:door,label:'fetch-return-marked-hatch',endpointGap:.4,guard,arrived:v=>originalCarGap(v,parkedUnion?targetBody(v).car:null)<=1.8});
   await call({op:'view',view:'eye'});s=await advance({},1);guard(s);
-  const matrix=s.hatch_pose?.model,eye=s.camera.eye,w=s.game.walker;assert(matrix?.length===4&&matrix.flat().every(finite));
+  const matrix=s.hatch_pose?.model,eye=s.camera.eye,w=s.game.walker;if(!parkedUnion)assert(matrix?.length===4&&matrix.flat().every(finite));
   // Actual retained rigid model, model-space body center height .7m. No mix of
   // absolute world Y and relative pedestrian Eye height.
-  const target=[matrix[3][0]+matrix[1][0]*.7,matrix[3][1]+matrix[1][1]*.7,matrix[3][2]+matrix[1][2]*.7];
+  const marked=parkedUnion?targetBody(s):null;
+  const target=parkedUnion?[marked.car.x,marked.support.height+marked.car.interaction_geometry.height*.5,-marked.car.y]:[matrix[3][0]+matrix[1][0]*.7,matrix[3][1]+matrix[1][1]*.7,matrix[3][2]+matrix[1][2]*.7];
   const pitch=Math.atan2(target[1]-eye[1],Math.hypot(target[0]-eye[0],target[2]-eye[2]));assert(pitch>=-.8&&pitch<=.2);
   s=await shot('fetch-real-marked-hatch-pedestrian-eye','eye',{yaw:wrap(Math.atan2(-target[2]-w.y,target[0]-w.x)-w.h),pitch});guard(s);
   await shot('fetch-real-marked-hatch-top','overhead');s=await call({op:'interact'});
   for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await advance({},1);
-  originalHatch(s);assert(boundaries.pickup);assert.equal(mission(s).cargo,'Foreground');
-  const delivery=await drive({...context,step,onStep},{run,stage:2,goal:[plan.to.x,plan.to.y],stopDistance:12,endpointGap:10});
-  s=await call({op:'status'});assert(boundaries.delivery);assert.equal(originalHatch(s),body);
+  witness(s);assert(boundaries.pickup);assert(sameKey(mission(s).cargo,parkedUnion?selectedKey:'Foreground'));
+  const delivery=await drive({...context,step,onStep},{run,stage:2,goal:[plan.to.x,plan.to.y],stopDistance:12,endpointGap:10,witness});
+  s=await call({op:'status'});assert(boundaries.delivery);assert.equal(witness(s),parkedUnion?JSON.stringify(selectedKey):body);
   const reward=payout(s,before,plan,ratios,boundaries.delivery.damage);mark('fetch-real-damage-adjusted-payout',s);
   await shot('fetch-delivered-same-hatch-third','third');await shot('fetch-delivered-same-hatch-top','overhead');
-  return{completed:true,run,plan,before,body,approach,parked,detour,outgoing,returning,delivery,boundaries,spawn_holds:holds,
+  return{completed:true,run,plan,before,body,selected_key:selectedKey,logical_parked:parkedUnion,selected_source_order:boundaries.mark?.order,approach,parked,detour,outgoing,returning,delivery,boundaries,spawn_holds:holds,
     spawning_qualified:false,source_existing_car_only:true,body_retained_after_delivery:true,...reward};
 }
 export async function selfTest(){parkedTest();const p={recipe:'fetch',from:{name:'A',x:300,y:0},to:{name:'B',x:1300,y:0},pay:560,bonus:220,pickup_limit:231,dropoff_limit:277};sourcePlan(p,[0,0]);

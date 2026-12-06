@@ -1,5 +1,7 @@
 //! Source dev.ts lookup semantics, adapted to selecting the existing Native map.
-//! No actor, route, HTTP, input clock or world readiness authority lives here.
+//! No actor, route, HTTP transport, input clock or world readiness authority
+//! lives here: the address request is built and its answer decoded here, but
+//! each host owns its own transport (Native reqwest, browser fetch).
 use anyhow::{Result, ensure};
 use serde::de::{MapAccess, Visitor};
 use std::{fmt, mem::size_of};
@@ -8,6 +10,152 @@ pub const NAME_LIMIT: usize = 16_384;
 pub const LABEL_LIMIT: usize = 256;
 pub const QUERY_LIMIT: usize = 256;
 pub const LOCAL_HITS: usize = 8;
+/// Source dev.ts online address lookup (OpenStreetMap Nominatim).
+pub const ADDRESS_ENDPOINT: &str = "https://nominatim.openstreetmap.org/search";
+pub const ADDRESS_ATTRIBUTION: &str = "© OpenStreetMap contributors / Nominatim";
+/// Source `fetch(url, { headers: { 'Accept-Language': 'cs' } })`.
+pub const ADDRESS_LANGUAGE: &str = "cs";
+/// Source `limit=6`; a longer answer is refused, never truncated.
+pub const ADDRESS_HITS: usize = 6;
+/// Encoded answer bound (Native's existing 64 KiB reply limit).
+pub const ADDRESS_BODY: usize = 64 * 1024;
+/// One request's prepaid stage: the encoded answer, the transient serde rows
+/// (at most one per 37 encoded bytes, each with its strings, plus Vec growth),
+/// the decoded hits and the request URL all fit well inside it.
+pub const ADDRESS_STAGE: usize = 1024 * 1024;
+/// At most one request per second and one in flight (Native `Rate`).
+pub const ADDRESS_INTERVAL_MS: u64 = 1000;
+/// Source dev.ts `bounded=${anywhere ? 0 : 1}`: an explicit choice of the
+/// caller, never implied by an area. The viewbox is always the caller's
+/// actual map bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// Only inside the open map's own bounds (`bounded=1`).
+    Map,
+    /// Anywhere, nearby places first (`bounded=0`, the Source dev server).
+    #[allow(
+        dead_code,
+        reason = "Source dev-server `anywhere` lookup; no Native or browser mode offers it yet"
+    )]
+    Anywhere,
+}
+/// One decoded Source address row: its first three display-name parts and its
+/// longitude/latitude.
+pub struct Address {
+    pub label: Box<str>,
+    pub point: [f64; 2],
+}
+/// application/x-www-form-urlencoded, byte for byte as Native's URL query
+/// serializer (and the browser's URLSearchParams) write it.
+fn form(out: &mut String, value: &str) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for b in value.bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
+                out.push(char::from(b))
+            }
+            b' ' => out.push('+'),
+            _ => {
+                out.push('%');
+                out.push(char::from(HEX[usize::from(b >> 4)]));
+                out.push(char::from(HEX[usize::from(b & 15)]));
+            }
+        }
+    }
+}
+/// The Source/Native address request: the same keys in the same order
+/// (`format`, `limit`, `bounded`, `viewbox` west,north,east,south, `q`),
+/// appended to an already validated endpoint's query.
+pub fn address_url(
+    endpoint: &str,
+    [west, south, east, north]: [f64; 4],
+    query: &str,
+    reach: Reach,
+) -> Result<String> {
+    ensure!(
+        query.len() <= QUERY_LIMIT
+            && !query.chars().any(char::is_control)
+            && [west, south, east, north].iter().all(|v| v.is_finite()),
+        "geocoding request bound"
+    );
+    ensure!(
+        endpoint.len() <= 512
+            && (endpoint.starts_with("https://") || endpoint.starts_with("http://"))
+            && !endpoint.contains('#'),
+        "geocoding endpoint must be HTTP(S), without a fragment"
+    );
+    let mut url = String::with_capacity(endpoint.len() + 96 + 3 * query.len());
+    url.push_str(endpoint);
+    match endpoint.find('?') {
+        None => url.push('?'),
+        Some(at) if at + 1 == endpoint.len() => {}
+        Some(_) => url.push('&'),
+    }
+    let viewbox = format!("{west},{north},{east},{south}");
+    let bounded = match reach {
+        Reach::Map => "1",
+        Reach::Anywhere => "0",
+    };
+    let limit = ADDRESS_HITS.to_string();
+    for (i, (key, value)) in [
+        ("format", "jsonv2"),
+        ("limit", limit.as_str()),
+        ("bounded", bounded),
+        ("viewbox", viewbox.as_str()),
+        ("q", query),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i > 0 {
+            url.push('&');
+        }
+        url.push_str(key);
+        url.push('=');
+        form(&mut url, value);
+    }
+    Ok(url)
+}
+#[derive(serde::Deserialize)]
+struct Row {
+    lon: String,
+    lat: String,
+    display_name: String,
+}
+/// Native's answer rules: a JSON array of at most six rows, each with string
+/// `lon`/`lat`/`display_name`, finite in-range coordinates and a bounded,
+/// control-free label of its first three comma parts. Anything else is an
+/// error of the whole answer (never a partial or substituted list).
+pub fn decode_addresses(raw: &[u8]) -> Result<Vec<Address>> {
+    ensure!(raw.len() <= ADDRESS_BODY, "geocoding encoded bound");
+    let rows: Vec<Row> = serde_json::from_slice(raw)?;
+    ensure!(rows.len() <= ADDRESS_HITS, "geocoding result count");
+    let mut hits = Vec::with_capacity(rows.len());
+    for row in rows {
+        let point = [row.lon.parse::<f64>()?, row.lat.parse::<f64>()?];
+        ensure!(
+            point.iter().all(|v| v.is_finite())
+                && (-180. ..=180.).contains(&point[0])
+                && (-90. ..=90.).contains(&point[1]),
+            "geocoding coordinate range"
+        );
+        let label = row
+            .display_name
+            .split(',')
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(",");
+        ensure!(
+            label.len() <= LABEL_LIMIT && !label.chars().any(char::is_control),
+            "geocoding label bound/controls"
+        );
+        hits.push(Address {
+            label: label.into_boxed_str(),
+            point,
+        });
+    }
+    Ok(hits)
+}
 pub struct Name {
     pub label: Box<str>,
     key: Box<str>,
@@ -195,6 +343,22 @@ fn pair(q: &str, places: usize) -> Option<[f64; 2]> {
     };
     Some(if a >= b { [a, b] } else { [b, a] })
 }
+/// Source `new URL(q).searchParams.get(key)` (first value): Native's URL
+/// parser; the browser host (wasm32) uses the page's own URL, as Source does.
+#[cfg(not(target_arch = "wasm32"))]
+fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String> + use<>> {
+    let url = reqwest::Url::parse(q).ok()?;
+    Some(move |key: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
+    })
+}
+#[cfg(target_arch = "wasm32")]
+fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String> + use<>> {
+    let params = web_sys::Url::new(q).ok()?.search_params();
+    Some(move |key: &str| params.get(key))
+}
 /// Source latitude,longitude ordering; returned longitude,latitude is explicit.
 pub fn coordinates(q: &str) -> Option<[f64; 2]> {
     let mut query = q.trim().to_owned();
@@ -210,24 +374,15 @@ pub fn coordinates(q: &str) -> Option<[f64; 2]> {
     let geo = if let Some(p) = at {
         p
     } else if query.starts_with("http:") || query.starts_with("https:") {
-        let url = reqwest::Url::parse(&query).ok()?;
-        let x = url
-            .query_pairs()
-            .find(|(k, _)| k == "x")
-            .and_then(|(_, v)| v.parse::<f64>().ok());
-        let y = url
-            .query_pairs()
-            .find(|(k, _)| k == "y")
-            .and_then(|(_, v)| v.parse::<f64>().ok());
+        let get = link_params(&query)?;
+        let x = get("x").and_then(|v| v.parse::<f64>().ok());
+        let y = get("y").and_then(|v| v.parse::<f64>().ok());
         if let Some((x, y)) = x.zip(y) {
             [y, x]
         } else {
-            query = url
-                .query_pairs()
-                .find(|(k, _)| k == "query")
-                .or_else(|| url.query_pairs().find(|(k, _)| k == "q"))
-                .or_else(|| url.query_pairs().find(|(k, _)| k == "viewpoint"))
-                .map(|(_, v)| v.into_owned())?;
+            query = get("query")
+                .or_else(|| get("q"))
+                .or_else(|| get("viewpoint"))?;
             pair(&query, 3)?
         }
     } else {

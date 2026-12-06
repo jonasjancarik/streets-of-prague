@@ -277,7 +277,7 @@ async fn read_address(work: &native_map_search::AddressWork) -> Result<Vec<u8>> 
         .build()?;
     let mut response = client
         .get(work.url())
-        .header(reqwest::header::ACCEPT_LANGUAGE, "cs")
+        .header(reqwest::header::ACCEPT_LANGUAGE, native_map_search::ACCEPT_LANGUAGE)
         .send()
         .await?
         .error_for_status()?;

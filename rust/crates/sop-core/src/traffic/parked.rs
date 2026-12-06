@@ -22,6 +22,11 @@ pub struct ParkedRejection {
     _activation: ParkedActivation,
 }
 impl ParkedCar {
+    pub fn publish_source_loose(&mut self)->Result<(),NetworkError>{
+        if self.car.source_loose().is_member(){
+            self.ids.source_loose_scope()?.position(self.car.source_loose())?;Ok(())
+        }else{self.car.append_source_loose(&self.ids)}
+    }
     /// No new randomness/descriptor repair: only the genuine already-prepared
     /// ordinary constructor or bare Moto, before its actual actor allocation.
     pub fn validate(car: &Car, support: &Support, paint: &str) -> Result<(), NetworkError> {
@@ -67,6 +72,7 @@ impl ParkedCar {
     pub fn car(&self) -> &Car {
         &self.car
     }
+    pub fn car_mut(&mut self)->&mut Car{&mut self.car}
     pub fn support(&self) -> &Support {
         &self.support
     }

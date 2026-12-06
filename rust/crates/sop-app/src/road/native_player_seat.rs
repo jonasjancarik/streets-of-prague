@@ -95,6 +95,7 @@ pub(super) fn prepare_exit(game: &Game, world: &impl Ground) -> Result<ExitPlace
 }
 pub(super) fn prepare_exit_at(game:&Game,world:&impl Ground,at:Option<[f64;2]>)->Result<ExitPlacement,Error>{
     let c = &game.car;
+    if !c.source_loose().append_ready(){return Err(Error::Reservation);}
     let car_support = tracked(c, &game.car_support, world)?;
     let mut support = game.walker_support.clone();
     if !support.restore_surface(

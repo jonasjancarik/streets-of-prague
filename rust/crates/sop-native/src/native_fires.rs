@@ -152,6 +152,19 @@ impl State {
                     + std::mem::size_of::<Key>()
                     + std::mem::size_of::<(Body, bool)>())
     }
+    /// Same accepted namespace union; no actor/contact or Source policy cap.
+    /// Existing pending steps retain indices/owned DTOs, never Vec references.
+    pub fn prepare_source_union(&mut self,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
+        let count=ids.source_loose_scope()?.limit();if count<=self.entries.capacity(){return Ok(());}
+        let bytes=Self::capacity_bytes(count-1);if bytes>RUNTIME_BYTES{return Err(NetworkError::Limit("fire full Source union invoice"));}
+        let memory=ids.graph_budget().reserve_memory(bytes)?;
+        let mut entries=Vec::new();entries.try_reserve_exact(count).map_err(|_|NetworkError::Limit("fire Source entries allocation"))?;
+        let mut blamed=Vec::new();blamed.try_reserve_exact(count).map_err(|_|NetworkError::Limit("fire Source blamed allocation"))?;
+        let mut added=Vec::new();added.try_reserve_exact(count).map_err(|_|NetworkError::Limit("fire Source added allocation"))?;
+        entries.append(&mut self.entries);blamed.append(&mut self.blamed);added.append(&mut self.added);
+        let old_entries=std::mem::replace(&mut self.entries,entries);let old_blamed=std::mem::replace(&mut self.blamed,blamed);let old_added=std::mem::replace(&mut self.added,added);
+        let old_memory=std::mem::replace(&mut self._memory,memory);drop(old_entries);drop(old_blamed);drop(old_added);drop(old_memory);Ok(())
+    }
     pub fn new(graph: &DriveGraph, population: usize) -> Result<Self, NetworkError> {
         let budget = graph.budget();
         if population == 0 || population > 1024 {

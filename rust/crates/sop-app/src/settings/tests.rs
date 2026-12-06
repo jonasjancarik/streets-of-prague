@@ -901,6 +901,12 @@ fn actual_msaa_rows_keep_source_zero_four_order_and_secondary_host_gate(){
  panel.input(Key::Right,state);select(&mut panel,Row::RoofControls);panel.input(Key::Activate,state);select(&mut panel,Row::Antialiasing);
  assert_eq!(panel.input(Key::Activate,state),Action::Edit(Edit::Samples(0)));
  state.graphics.samples=Some(0);assert_eq!(panel.input(Key::Left,state),Action::Consumed);assert_eq!(panel.input(Key::Right,state),Action::Edit(Edit::Samples(4)));
- for lang in [Lang::Cs,Lang::En]{panel.set_language(lang);assert!(panel.rows(state).iter().all(|l|l.chars().count()<=WIDTH));assert_eq!(panel.pointer_item(FIRST_ROW+7),Some(7));assert!(panel.items(state).rows[7].editable);}
+ for lang in [Lang::Cs,Lang::En]{
+  panel.set_language(lang);let lines=panel.rows(state);assert_eq!(lines.len(),ROWS);
+  for(line,text)in lines.iter().enumerate(){assert!(text.chars().count()<=WIDTH,"{lang:?} row {line}: {text:?}");}
+  assert_eq!(lines[MESSAGE_ROW],text(lang,"CHANGING THIS CHOOSES CUSTOM GRAPHICS"));
+  assert_eq!(panel.pointer_item(FIRST_ROW+7),Some(7));assert_eq!(panel.pointer_item(FIRST_ROW+8),Some(8));
+  let items=panel.items(state);assert_eq!(items.row_count,9);assert!(items.rows[7].editable);assert_eq!(items.rows[8].row,Row::RoofBack);
+ }
  state.supports.antialiasing=false;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);
 }

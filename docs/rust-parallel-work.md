@@ -1,5 +1,25 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R125 on 6 December
+
+1. Presentation owns the cold AA stack overflow: compact pipeline wrappers with
+   paid immutable heap recipes, genuine candidate overlap, then the existing
+   ordinary route. The ninth Settings row fix is integrated, affected rerun pending.
+2. Integration owns the browser search type check and coherent next candidate;
+   reuse three passing R125 cases and unchanged earlier ownership/lifecycle proof.
+3. Gameplay owns complete mission membership, real Fire catchment promotion and
+   same-owner retained references in rust-parked-mission-membership.
+4. Browser owns on-demand complete Police pose-picture growth within the existing
+   bound, then full-profile admission and actual moving/search acceptance.
+5. Claude Opus high returned complete authorized browser address search; Root
+   reviewed and integrated it. Use its same task lane for affected fixes.
+
+Never perform Git sparse/merge/checkout operations while tracked input paths are
+junctions into another worktree. Remove only verified link entries nonrecursively
+before Git, retaining their targets; prefer finite literal compile-input copies.
+Preserve immutable binaries and failed receipts. Batch compatible complete returns
+and affected checks; no repeated full lifecycle for each layout/helper correction.
+
 ## Current critical path and owners, R124 on 6 December
 
 1. Integration owns the exact Native parking-buffer priority-cycle correction,
