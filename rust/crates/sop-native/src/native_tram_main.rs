@@ -146,6 +146,8 @@ impl Default for State {
     }
 }
 impl State {
+    pub fn driving(&self)->bool{self.owner.as_ref().is_some_and(|o|o.driving())}
+    pub fn mission(&self,epoch:u32)->Result<Option<sop_core::tram_mission::Observation<'_>>>{self.owner.as_ref().map(|o|o.mission(epoch)).transpose().map(Option::flatten)}
     pub(crate) fn frame_pending(&self)->bool{self.frame.is_some()}
     pub fn active(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.active())

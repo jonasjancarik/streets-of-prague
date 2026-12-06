@@ -38,6 +38,7 @@ enum Request<'a> {
     Exchange,
 }
 pub struct Frame<'a, G, B> {
+    pub tram:Option<sop_core::tram_mission::Observation<'a>>,
     pub epoch: u64,
     pub ground: &'a G,
     pub graph: &'a WalkGraph,
@@ -72,6 +73,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 struct Cargo<'a,'j, G, B> {
+    tram:Option<sop_core::tram_mission::Observation<'a>>,
     epoch: u64,
     ground: &'a G,
     budget: &'a sop_core::network::GraphBudget,
@@ -87,6 +89,7 @@ struct Cargo<'a,'j, G, B> {
     motion: &'a mut NativeMotion,
 }
 impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
+    fn tram(&self)->Option<sop_core::tram_mission::Observation<'_>>{self.tram}
     fn wanted_ready(&self)->bool{self.bodies.mission_stars().is_some()}
     fn police_lost(&self)->Result<bool,mission::Error>{self.bodies.mission_stars().map(|s|s==0).ok_or(mission::Error::Unready("actual wanted owner"))}
     fn request_wanted(&mut self,stars:u8)->Result<(),mission::Error>{
@@ -418,13 +421,14 @@ fn run_impl<G: Ground, B: HostBodies>(
     let(result,wanted,ignition,cleanup,mut jobs)={
     let game = frame.bodies.game();
     let air=frame.bodies.player_air();
+    if let Some(tram)=frame.tram{tram.validate().map_err(Error::Mission)?;if tram.epoch!=frame.epoch||air.is_some()||game.driving||game.boarding.active(){return Err(Error::Mission(mission::Error::Invalid("foreign actual tram mission context")));}}
     if air.is_some_and(|(key,p)|u64::from(key.epoch())!=frame.epoch||!p.into_iter().all(f64::is_finite)||game.driving||game.boarding.active()){return Err(Error::Mission(mission::Error::Invalid("foreign actual aircraft mission context")));}
     let foot = navigation.map(|n| runtime::Foot {
         navigation: n.navigation,
         coverage: n.coverage,
         game,
     });
-    let me = if let Some((_,point))=air{point}else if game.driving {
+    let me = if let Some(tram)=frame.tram{tram.point}else if let Some((_,point))=air{point}else if game.driving {
         [game.car.x, game.car.y]
     } else {
         [game.walker.x, game.walker.y]
@@ -433,7 +437,7 @@ fn run_impl<G: Ground, B: HostBodies>(
         key: frame.bodies.controlled_key(),
         car: &game.car,
     });
-    let vehicle = game
+    let vehicle = frame.tram.map(|_|mission::Vehicle::Tram).or_else(||game
         .driving
         .then(|| game.car.four_wheel())
         .flatten()
@@ -442,7 +446,7 @@ fn run_impl<G: Ground, B: HostBodies>(
             FourWheelClass::Ambulance if sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)&&matches!(frame.bodies.controlled_key(),Key::City(_))=>Some(mission::Vehicle::Ambulance),
             FourWheelClass::Fire if sop_core::traffic::CityVehicle::supported_fire_body(&game.car)&&matches!(frame.bodies.controlled_key(),Key::City(_))=>Some(mission::Vehicle::Fire),
             _=>None,
-        });
+        }));
     let protected_ejections = if frame.traffic.initialized()
         && frame.traffic.fault().is_none()
         && frame.motion.fatal().is_none()
@@ -462,6 +466,7 @@ fn run_impl<G: Ground, B: HostBodies>(
         figures: frame.figures,
     };
     let mut cargo = Cargo {
+        tram:frame.tram,
         epoch: frame.epoch,
         ground: frame.ground,
         budget: frame.graph.budget(),
