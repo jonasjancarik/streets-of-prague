@@ -175,6 +175,14 @@ impl Network {
         let replan=look.as_ref().is_none_or(|l|l.generation!=search.generation||l.left-dt<0.||(l.point[0]-car[0]).hypot(l.point[1]-car[1])<14.);
         let checked=search.checked||look.as_ref().is_some_and(|l|l.generation==search.generation&&l.left-dt>=0.&&l.node.is_none()&&(l.point[0]-car[0]).hypot(l.point[1]-car[1])<14.);
         let mut name_memory=if replan&&(checked||!first)&&!self.nodes.is_empty(){Some(search.budget.reserve_memory(Search::name_bytes(self.maximum_node_len)?)?)}else{None};
+        // Strict Dijkstra comparisons expand each actual directed link at most
+        // once for a successful relaxation. Two start entries cover a same-node
+        // start too. Fund this complete real cohort BEFORE old-Look mutation/RNG.
+        let mut search_room=if replan&&(checked||!first){
+            Some(Scratch::new_search(drive.budget(),SearchLimits{nodes:6002,heap_entries:12004,bytes:3*1024*1024,..Default::default()},
+                self.nodes.len().checked_add(2).ok_or(NetworkError::Limit("police search nodes"))?,
+                self.edges.len().checked_mul(2).and_then(|n|n.checked_add(2)).ok_or(NetworkError::Limit("police search heap"))?,self.maximum_node_len)?)
+        }else{None};
         if let Some(l) = look {
             if l.generation != search.generation {
                 *look = None
@@ -205,15 +213,7 @@ impl Network {
                 )
             } else if let Some(st) = self.nearest(search.point, 60., false, None, near)? {
                 let far = 360f64.min(70. + search.elapsed * 9.);
-                let mut scratch = Scratch::new(
-                    drive.budget(),
-                    SearchLimits {
-                        nodes: 6002,
-                        heap_entries: 12004,
-                        bytes: 3 * 1024 * 1024,
-                        ..Default::default()
-                    },
-                )?;
+                let mut scratch=search_room.take().ok_or(NetworkError::Invalid("police search room absent"))?;
                 let mut heap = Heap::default();
                 let mut costs: HashMap<Arc<str>, f64> = HashMap::new();
                 let edge = &self.edges[st.edge];
@@ -337,10 +337,16 @@ mod retained_tests{
         let mut search=Search::new_source(&budget).unwrap();search.update([2.,0.],None,0.,true).unwrap();let mut look=None;
         network.lookout(&drive,&walk,&mut search,&mut look,[2.,0.],0.,false,&[],0,&mut near,&mut||0.25).unwrap();
         let previous=look.as_ref().unwrap();let point=previous.point;let left=previous.left;let generation=previous.generation;let name=previous.node.as_ref().unwrap().clone();
-        let hold=budget.reserve_memory(budget.limits().bytes-budget.usage().bytes).unwrap();let mut draws=0;
-        assert!(matches!(network.lookout(&drive,&walk,&mut search,&mut look,point,0.01,false,&[],0,&mut near,&mut||{draws+=1;0.25}),Err(NetworkError::Limit("retained graph budget"))));
-        let retained=look.as_ref().unwrap();assert_eq!(retained.left,left);assert_eq!(retained.generation,generation);assert!(Arc::ptr_eq(retained.node.as_ref().unwrap(),&name));assert_eq!(draws,0);assert!(search.been.is_empty());
-        drop(hold);network.lookout(&drive,&walk,&mut search,&mut look,point,0.01,false,&[],0,&mut near,&mut||0.25).unwrap();assert_eq!(search.been.len(),1);
+        for allowance in [0,Search::name_bytes(network.maximum_node_len).unwrap()]{
+            // The second pass permits the exact escaping-name loan but refuses
+            // the complete actual search room. Both failures precede mutation.
+            let paid=budget.usage().bytes;
+            let hold=budget.reserve_memory(budget.limits().bytes-paid-allowance).unwrap();let mut draws=0;
+            assert!(matches!(network.lookout(&drive,&walk,&mut search,&mut look,point,0.01,false,&[],0,&mut near,&mut||{draws+=1;0.25}),Err(NetworkError::Limit("retained graph budget"))));
+            let retained=look.as_ref().unwrap();assert_eq!(retained.left,left);assert_eq!(retained.generation,generation);assert!(Arc::ptr_eq(retained.node.as_ref().unwrap(),&name));assert_eq!(draws,0);assert!(search.been.is_empty());
+            drop(hold);assert_eq!(budget.usage().bytes,paid,"no failed name/search credit escapes");
+        }
+        network.lookout(&drive,&walk,&mut search,&mut look,point,0.01,false,&[],0,&mut near,&mut||0.25).unwrap();assert_eq!(search.been.len(),1);
     }
     #[test]
     fn source_search_pays_real_names_and_releases_them_after_same_search_reset(){

@@ -747,7 +747,7 @@ impl Network {
             route_plan: 20_002,
             route_transitions: 0,
         };
-        let mut scratch = Scratch::new(budget, limits)?;
+        let mut scratch = Scratch::new_actual(budget, limits)?;
         let ea = &self.edges[a.edge];
         let eb = &self.edges[b.edge];
         let same = a.edge == b.edge;
@@ -757,6 +757,7 @@ impl Network {
         };
         let mut pieces: Vec<(usize, f64, f64)> = Vec::new();
         if same || twin {
+            scratch.stage(4*std::mem::size_of::<(usize,f64,f64)>())?;
             pieces.push((
                 a.edge,
                 a.s,
@@ -837,24 +838,26 @@ impl Network {
                 }
             }
             let Some(end) = end else { return Ok(None) };
-            let mut first = end.clone();
+            let mut first = end.as_ref();
             let mut chain = Vec::new();
-            while let Some(link) = states.get(first.as_ref()).and_then(|s| s.prev.as_ref()) {
+            while let Some(link) = states.get(first).and_then(|s| s.prev.as_ref()) {
                 if chain.len() >= limits.route_plan {
                     return Err(NetworkError::Limit("police route backtrace"));
                 }
                 let raw = self.edges[link.edge].owner.raw();
-                first = Arc::from(if link.back {
+                first = if link.back {
                     raw.v.as_str()
                 } else {
                     raw.u.as_str()
-                });
+                };
+                scratch.stage(4*std::mem::size_of::<Link>())?;
                 chain.push(link.clone());
             }
+            scratch.stage(4*std::mem::size_of::<(usize,f64,f64)>())?;
             pieces.push((
                 a.edge,
                 a.s,
-                if first.as_ref() == ea.owner.raw().u {
+                if first == ea.owner.raw().u {
                     0.
                 } else {
                     ea.line().length()
@@ -862,12 +865,14 @@ impl Network {
             ));
             for link in chain.iter().rev() {
                 let line = self.edges[link.edge].line();
+                scratch.stage(4*std::mem::size_of::<(usize,f64,f64)>())?;
                 pieces.push((
                     link.edge,
                     if link.back { line.length() } else { 0. },
                     if link.back { 0. } else { line.length() },
                 ));
             }
+            scratch.stage(4*std::mem::size_of::<(usize,f64,f64)>())?;
             pieces.push((
                 b.edge,
                 if end.as_ref() == eb.owner.raw().u {
@@ -878,11 +883,21 @@ impl Network {
                 b.s,
             ));
         }
+        scratch.output(1)?;
         let mut pts = vec![from];
         let mut spans = Vec::new();
         let mut owners = Vec::new();
         for (i, s0, s1) in pieces {
             let edge = &self.edges[i];
+            // Same strict slice inequalities/order as slice_path, counted before
+            // allocating its real temporary or growing the result. Account the
+            // additional read pass in the existing query-work meter.
+            self.charge(edge.line().pts().len())?;
+            let more_count=2+edge.line().cum().iter().filter(|&&s|if s1>=s0{s>s0&&s<s1}else{s<s0&&s>s1}).count();
+            if pts.len().checked_add(more_count).is_none_or(|n|n>=limits.line_points){return Err(NetworkError::Limit("police route points"));}
+            scratch.slice(more_count)?;
+            scratch.output(pts.len()+more_count+1)?;
+            scratch.stage(4*(std::mem::size_of::<Owner>()+std::mem::size_of::<(usize,usize)>()))?;
             let more = slice_path(edge.line(), s0, s1);
             if pts
                 .len()
@@ -899,10 +914,13 @@ impl Network {
         }
         pts.push(to);
         let line = Polyline::new(pts)?;
-        let foot = spans
+        let foot:Vec<(f64,f64)> = spans
             .into_iter()
             .map(|(i, j)| (line.cum()[i], line.cum()[j]))
             .collect();
+        let actual=std::mem::size_of::<Way>()+line.retained_bytes()-std::mem::size_of::<Polyline>()
+            +foot.capacity()*std::mem::size_of::<(f64,f64)>()+owners.capacity()*std::mem::size_of::<Owner>();
+        scratch.validate_output(&line,&[],owners.len(),actual)?;
         let allocation = scratch.finish(&line, &[], owners.len())?;
         Ok(Some(Way {
             line,

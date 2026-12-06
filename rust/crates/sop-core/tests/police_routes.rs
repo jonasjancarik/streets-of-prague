@@ -39,7 +39,7 @@ fn edge(id: &str, u: &str, v: &str, a: Point, b: Point, hw: &str) -> RawStreetEd
 }
 #[test]
 fn emergency_routes_keep_source_raw_mid_reverse_and_path_cost_with_real_leases() {
-    let budget = GraphBudget::new(GraphLimits::default());
+    let budget = GraphBudget::new(GraphLimits{bytes:512*1024,..Default::default()});
     let mut d = DriveGraph::with_budget(budget.clone());
     let mut w = WalkGraph::with_budget(budget.clone());
     let receipt = d
@@ -80,6 +80,10 @@ fn emergency_routes_keep_source_raw_mid_reverse_and_path_cost_with_real_leases()
     let (a, b) = route.foot()[0];
     assert!((b - a - 100.).abs() < 1e-10);
     assert!(route.valid(&d, &w));
+    let paid=budget.usage().bytes;
+    let hold=budget.reserve_memory(budget.limits().bytes-paid).unwrap();
+    assert!(matches!(n.route(&d,&w,[0.,0.],[100.,200.],Some([0,0]),&mut near),Err(NetworkError::Limit("retained graph budget"))));
+    drop(hold);assert_eq!(budget.usage().bytes,paid);assert!(route.valid(&d,&w));assert_eq!(route.line().pts().last(),Some(&[100.,200.]));
     let own_bytes = budget.usage().bytes;
     assert!(own_bytes > baseline);
     let foreign_d = DriveGraph::with_budget(budget.clone());
@@ -415,7 +419,14 @@ fn actual_ujezd_network_two_snapshots_fit_captured_browser_headroom(){
     println!("actual Ujezd Network: quote={quote}, old+new={}, captured wasm room=525503",2*quote);
     // The test can also run on64-bit hosts; wasm exact type sizes are smaller.
     if cfg!(target_pointer_width="32"){assert!(2*quote<=525_503,"actual old/new Network must fit the captured remaining room");}
-    drop((first,second,near));
+    drop(second);
+    let (a,b)=drive.edges().iter().find_map(|a|drive.edges().iter().find(|b|a.serial()!=b.serial()&&a.raw().v==b.raw().u).map(|b|(a,b))).expect("actual connected drive pair");
+    let from=a.raw().pts[0];let to=*b.raw().pts.last().unwrap();
+    let paid=budget.usage().bytes;
+    let way=first.route(&drive,&walk,from,to,None,&mut near).unwrap().expect("actual connected Source route");
+    assert_eq!(way.line().pts().first(),Some(&from));assert_eq!(way.line().pts().last(),Some(&to));assert!(way.valid(&drive,&walk));
+    drop(way);assert_eq!(budget.usage().bytes,paid,"actual route scratch and escaping Way refund completely");
+    drop((first,near));
     for (d,w) in receipts{drive.release(d).unwrap();walk.release(w).unwrap();}
     assert_eq!(budget.usage().bytes,0);
 }

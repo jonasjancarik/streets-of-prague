@@ -170,3 +170,55 @@ in-car and recovery acceptance remain Root's combined gates.
 The separate pursuit route/lookout Scratch maximum reservations still require
 actual-obligation funding as the immediate follow-on. This Network change does
 not claim that those later route/search paths or maximum Police activity fit.
+
+## Pursuit/search follow-on: actual obligations, same semantic limits
+
+Network preparation alone did not fund a pursuit route: Police's old
+Scratch::new reserved12MiB twice plus maximum path, backtrace and slice banks,
+exceeding30MiB. Lost-sight lookout also reserved the default maximum path output
+although it returns only the independently prepaid Look name. Those paths now use
+two narrow additions to the existing Scratch owner; other walking/driving callers
+keep the historical constructor and quote unchanged.
+
+Police route Scratch retains the existing4KiB header/small-allocation margin and
+atomically grows the SAME Lease before actual allocation. Node/hash and heap work
+retain their original semantic byte meter and twice-live peak allowance. Traced
+links/pieces and owner/span Vecs pay four slots per append (geometric capacity
+plus old/new realloc); the largest actual slice temporary is paid separately.
+The output pays its exact point count before growth, with the existing96B/point
+construction/retained allowance. Counting a slice uses the identical strict
+Source inequalities and is charged to the existing query-work meter. Backtrace
+node text now borrows the same immutable raw node name instead of repeatedly
+allocating a temporary Arc. All source endpoints, midlines, reverse/twin rules,
+path/foot costs, tie/iteration order and semantic search/output limits remain.
+
+The existing Lease acquires the checked point/byte delta as one ordinary atomic
+budget transaction, transfers those counters once and drops the zeroed delta.
+Failure rolls back partial acquisition and leaves the original lease unchanged.
+New actual staging/output counters publish only after that admission. Final Way
+payload/header/vector capacities and its prepaid point/byte escrow are validated
+while all buffers and scratch still live; only then does the original finish
+retain the escaping output credit. Refusal drops real payloads with their
+still-owned scratch; it cannot replace an earlier accepted Way.
+
+Lost-sight strict Dijkstra pays the whole actual immutable Network cohort before
+any old-Look mutation or RNG. Each successful relaxation comes from one directed
+link; two initial entries also cover a coincident start node. The same244 real
+Ujezd nodes,762 directed links, two starts and maximum11B node name quote233,252B
+(including the twice-live search allowance and4KiB margin), with no nonexistent
+path output. The original6002-node/12004-heap/3MiB semantic limits still guard
+operations. The selected Look name keeps its separate exact retained credit.
+This bound is a source/data proof, not an executed browser fit claim.
+
+Affected existing checks: emergency_routes_keep_source_raw_mid_reverse_and_path_cost_with_real_leases
+now uses a512KiB graph to exercise genuine reverse/mixed routes and simultaneous
+Ways, plus failed funding without changing/refunding an accepted Way. The existing
+active_look_credit_refusal_precedes_timer_visited_and_rng_mutation exercises both
+name-prepay and complete-search-prepay failure. New unit coverage in the existing
+routing module is actual_police_scratch_grows_before_allocation_and_refunds_failed_delta
+(including point-counter rollback on byte refusal, unchanged historical maximum
+constructor, actual heap/output and final refund). The existing ignored actual
+Ujezd case now also routes between real connected source endpoints and checks
+scratch/Way refund. Lane checks remain five Rust parser passes and diff review;
+coherent compilation, CPU execution and ordinary browser in-car/pursuit/recovery
+acceptance belong to Root. No Cargo, link, GPU or second private metadata pass.
