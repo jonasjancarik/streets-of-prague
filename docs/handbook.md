@@ -41,6 +41,11 @@ separator for the [Stage 1 tile diagnostic](rust-stage1.md). Browser execution a
 full-city native performance remain separate milestones. The [Stage 3 qualification](rust-stage3.md)
 documents reproducible native timing, capability selection, measured MVP headroom
 and remaining pacing/coverage limits. Physical is the only handling mode.
+Streamed Source play (`--stream` after Cargo's separator) selects Rapier R2 before
+loading its world and actors. The normal Native build includes `rapier-physics`; `--no-default-features` keeps the declared
+foundation/demo build available but cannot run streamed Source play. Explicit
+`--rapier-r1 --source-atmosphere` retains historical R1 qualification. Runtime and
+full-city acceptance remain tracked separately.
 The [remaining-stage ledger](rust-port-status.md) tracks the full port and the
 in-progress `--stream` path, including its current geometry and acceptance limits.
 
