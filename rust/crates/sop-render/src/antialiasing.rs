@@ -6,7 +6,7 @@ mod pipeline;
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) const fn probe_scratch_bytes()->usize{pipeline::SCRATCH_BYTES}
 pub(crate) use pipeline::{
-    Pipeline, create, create_depth_reader, create_with_alpha, create_world, fixed, raw,
+    Pipeline, create, create_fixed, create_depth_reader, create_with_alpha, create_world, fixed, raw,
 };
 #[cfg(not(target_arch = "wasm32"))]
 mod transaction;

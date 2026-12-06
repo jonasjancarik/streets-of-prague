@@ -529,7 +529,9 @@ impl Renderer {
                 label: Some("Source authored pool occlusion0..3"),
                 source: wgpu::ShaderSource::Wgsl(pool_shader().into()),
             },self.shadow_quality());
-        let pool = crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
+        // Same one-sample low/high/open/near maps through AA edits/recovery.
+        // This RGBA16F auxiliary pass is not the primary Source colour target.
+        let pool = crate::antialiasing::create_fixed(&self.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("Source additive RGBA16F pools"),
                 layout: Some(&pool_pl),
                 vertex: wgpu::VertexState {

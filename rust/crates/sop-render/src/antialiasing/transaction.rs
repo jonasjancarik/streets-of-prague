@@ -77,7 +77,7 @@ impl Renderer {
         self.visit(&mut |p| {
             if p.is_world() {
                 slots += 1;
-                valid &= p.samples() == current.sample_count();
+                valid &= p.compatible_samples(current.sample_count());
             }
         });
         ensure!(
