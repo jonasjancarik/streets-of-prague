@@ -19,7 +19,7 @@ impl Settings {
     /// Source sizes the constructor room from saved Custom even under a preset.
     pub fn new(factor: f64, saved_custom: Option<f64>) -> Result<Self, Error> {
         if !factor.is_finite()
-            || !(0.25..=MAX_FACTOR as f64).contains(&factor)
+            || !(0. ..=MAX_FACTOR as f64).contains(&factor)
             || saved_custom.is_some_and(|v| !v.is_finite() || v < 0.)
         {
             return Err(Error::Invalid("Source crowd factor"));
@@ -29,6 +29,11 @@ impl Settings {
             .ceil()
             .clamp(2., MAX_FACTOR as f64)) as usize;
         Ok(Self { factor, room })
+    }
+    /// Live Source density changes retain the process-start constructor room.
+    pub fn with_factor(self, factor: f64) -> Result<Self, Error> {
+        if !factor.is_finite() || !(0. ..=MAX_FACTOR as f64).contains(&factor) { return Err(Error::Invalid("Source crowd factor")); }
+        Ok(Self { factor, ..self })
     }
     pub fn factor(self) -> f64 {
         self.factor
@@ -121,7 +126,7 @@ impl Pass {
                         return Err(Error::Invalid("Source scatter retirement cursor"));
                     };
                     let p = a.person();
-                    if p.state == State::Walk && !kept(a.id())
+                    if p.state == State::Walk && !p.kept && !kept(a.id())
                         && (!self.only_far || offscreen([p.x, p.y])) {
                         *done += 1;
                         return Ok(Action::Retire(a.id()));
@@ -134,7 +139,7 @@ impl Pass {
                     };
                     *next += 1;
                     let p = a.person();
-                    if kept(a.id()) || (self.only_far || p.state == State::Hold)
+                    if p.kept || kept(a.id()) || (self.only_far || p.state == State::Hold)
                         && (p.x - self.centre[0]).hypot(p.y - self.centre[1]) < LIFE_RADIUS {
                         continue;
                     }
@@ -293,5 +298,10 @@ mod tests {
         assert_eq!(custom.wanted(1954.397668, 40.).unwrap(), 10650);
         assert_eq!(default.wanted(0., 4.).unwrap(), 4);
         assert!(default.wanted(f64::NAN, 40.).is_err());
+        let zero=default.with_factor(0.).unwrap();assert_eq!(zero.room(),default.room());assert_eq!(zero.wanted(1954.397668,40.).unwrap(),150);assert_eq!(zero.wanted(0.,40.).unwrap(),40);
+        assert_eq!(zero.with_factor(10.).unwrap().wanted(1954.397668,40.).unwrap(),2250);
+        for saved in 0..=10{let s=Settings::new(1.,Some(f64::from(saved))).unwrap();let room=(saved as usize).clamp(2,10);assert_eq!((s.room(),s.constructor_count(),s.capacity()),(room,1200*room,1200*room+16));assert_eq!(s.with_factor(0.).unwrap().capacity(),s.capacity());}
+        for factor in [f64::NAN,f64::INFINITY,-0.1,10.1]{assert!(default.with_factor(factor).is_err());}
+
     }
 }

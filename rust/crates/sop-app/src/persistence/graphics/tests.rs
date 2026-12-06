@@ -526,3 +526,17 @@ fn large_source_models_keep_exact_street_near_hysteresis_and_reject_invalid_dist
         assert!(!q.few_near(true,1.,-50.));let mut invalid=q;invalid.few_reach=f64::NAN;assert!(!invalid.few_near(false,0.,50.));
     }
 }
+
+#[test]
+fn actual_population_factors_preserve_opaque_source_members_and_constructor_intent(){
+ let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
+ let original=prefs.effective().unwrap();assert_eq!(prefs.saved_crowd_at_start().unwrap(),Some(1.));
+ for kind in [PopulationKind::Crowd,PopulationKind::Traffic]{for hundredths in POPULATION_CHIPS.into_iter().chain([0,10,170,1000]){
+  let edit=PopulationEdit{kind,hundredths};let mut expected=prefs.effective().unwrap();expected.tier=Tier::Ultra;match kind{PopulationKind::Crowd=>expected.crowd=edit.factor(),PopulationKind::Traffic=>expected.traffic=edit.factor()}
+  let before=prefs.effective().unwrap();let writes=saved.log.len();assert_eq!(prefs.with_population(edit).unwrap().effective().unwrap(),expected);assert_eq!(prefs.effective().unwrap(),before);assert_eq!(saved.log.len(),writes);
+  assert_eq!(prefs.edit_population(edit,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap(),expected);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),expected);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
+ }}
+ assert_eq!(prefs.saved_crowd_at_start().unwrap(),Some(10.));assert_eq!(original.crowd,1.);assert!(!saved.map.contains_key("crowd"));assert!(!saved.map.contains_key("traffic"));
+ let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();for hundredths in [1,26,1001,u16::MAX]{let edit=PopulationEdit{kind:PopulationKind::Crowd,hundredths};assert!(prefs.with_population(edit).is_err());assert_eq!(prefs.edit_population(edit,&mut saved),PersistenceOutcome::Failed);}assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);
+ let opaque=GraphicsPrefs::load(&store(&[("graphics","high"),("graphicsCustom",r#"{"crowd":"future","future":{"keep":7}}"#)]));assert!(opaque.saved_crowd_at_start().is_err());assert_eq!(member(opaque.custom().unwrap(),"crowd"),r#""future""#);
+}

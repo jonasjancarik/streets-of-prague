@@ -1,6 +1,7 @@
 use super::*;
 
 const NATIVE: Supports = Supports {
+    crowd_density:true,traffic_density:true,
     people_shadows:false,probe:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: true,
@@ -13,6 +14,7 @@ const NATIVE: Supports = Supports {
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
+    crowd_density:false,traffic_density:false,
     people_shadows:false,probe:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: false,
@@ -934,4 +936,19 @@ fn actual_car_probe_row_uses_source_chips_and_secondary_host_gate(){
  s.graphics.probe_preparing=true;assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Probe(false)),"Off cancels unpublished On");
  for lang in [Lang::Cs,Lang::En]{p.set_language(lang);for line in p.rows(s){assert!(line.chars().count()<=WIDTH,"{lang:?}: {line}");}}
 
+}
+
+#[test]
+fn actual_population_rows_keep_source_chips_other_and_paused_host_gate(){
+ use crate::persistence::graphics::{PopulationEdit,PopulationKind,POPULATION_CHIPS};
+ let mut p=Panel::default();p.open();p.page=Page::Population;p.selected=0;
+ let mut snapshot=snap();
+ for (i,hundredths) in POPULATION_CHIPS.into_iter().enumerate(){snapshot.graphics.population.crowd_bits=Some((f64::from(hundredths)/100.).to_bits());if i<5{assert_eq!(p.input(Key::Right,snapshot),Action::Edit(Edit::Population(PopulationEdit{kind:PopulationKind::Crowd,hundredths:POPULATION_CHIPS[i+1]})));}}
+ assert_eq!(p.input(Key::Right,snapshot),Action::Consumed);assert!(p.population_entry_active());
+ assert!(p.population_text("0"));assert_eq!(p.input(Key::Activate,snapshot),Action::Edit(Edit::Population(PopulationEdit{kind:PopulationKind::Crowd,hundredths:0})));assert!(!p.population_entry_active());
+ snapshot.graphics.population.crowd_bits=Some(0_f64.to_bits());p.input(Key::Activate,snapshot);p.population_text("1.76");assert_eq!(p.input(Key::Activate,snapshot),Action::Edit(Edit::Population(PopulationEdit{kind:PopulationKind::Crowd,hundredths:180})));
+ p.input(Key::Activate,snapshot);p.population_text("100");assert_eq!(p.input(Key::Activate,snapshot),Action::Edit(Edit::Population(PopulationEdit{kind:PopulationKind::Crowd,hundredths:1000})));
+ p.input(Key::Activate,snapshot);p.population_text("4");assert!(p.back());assert!(!p.population_entry_active());assert_eq!(p.page(),Page::Population);
+ let blocked=Snapshot{supports:BROWSER,..snapshot};assert_eq!(p.input(Key::Activate,blocked),Action::Consumed);assert!(!p.population_entry_active());
+ for lang in [Lang::En,Lang::Cs]{p.set_language(lang);assert!(p.rows(snapshot).iter().all(|l|l.chars().count()<=WIDTH));snapshot.graphics.population.crowd_bits=Some(10_f64.to_bits());assert!(snapshot.graphics.population.restart_needed());assert!(p.rows(snapshot).iter().all(|l|l.chars().count()<=WIDTH));}
 }

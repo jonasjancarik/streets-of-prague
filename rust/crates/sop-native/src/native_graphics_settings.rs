@@ -54,6 +54,7 @@ impl Default for State {
 impl State {
     /// Immutable Source controls for the connected consumers. Unsupported
     /// opaque Custom requests keep the previously admitted controls.
+    pub(super) fn population_busy(&self)->bool{self.pending_ground.is_some()}
     pub(super) const fn inputs(&self) -> &Effective {
         &self.inputs
     }
@@ -230,6 +231,7 @@ impl App {
                     ao: Some(level),
                 },
             ),
+            Edit::Population(edit)=>self.graphics_population(edit),
             Edit::Roof(change)=>self.graphics_roof(change),
             Edit::Canopy(on)=>self.graphics_canopy(on),
             Edit::LightFx(on)=>self.graphics_light_fx(on),
@@ -561,6 +563,7 @@ impl App {
         let river = shown == sop_render::source_mirror::Reflections::None
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
+            population:sop_app::settings::Population{crowd_bits:Some(self.population_quality.crowd.factor().to_bits()),traffic_bits:Some(self.population_quality.traffic.to_bits()),room:self.population_quality.crowd.room() as u8,crowd_fixed:self.population_quality.crowd_override},
             ground_preparing:self.graphics_settings.pending_ground.is_some()||self.view_distance.pending()||self.probe_request.pending(),probe_preparing:self.probe_request.pending(),
             street_distance:sop_app::persistence::graphics::view_distance_chip(self.graphics_settings.inputs.view),street_distance_ready:self.street_distance_available(),
             textures_requested_half:prefs.texture_choice(),textures_active_half:Some(self.image_quality.half()),
@@ -614,6 +617,7 @@ impl App {
             "source_input_error": s.input_error,
             "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"roof_detail":s.inputs.roofs,"roof_clutter":s.inputs.clutter,"roof_quality_ready":self.roof_edit_available(),"canopy":s.inputs.canopy,"canopy_ready":self.canopy_edit_available(),"light_fx_ready":self.light_fx_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_restore_target":s.stored_ground_target(prefs.choice),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":self.look_edit_available(),"global_look_consumers_ready":self.look_consumers_ready(),"car_shade":self.car_shade_status()},
             "car_probe":{"requested":s.inputs.probe,"content_ready":self.car_probe_content_ready(),"edit_pending":self.probe_request.pending(),"coverage":self.streaming.as_ref().map(|s|s.probe_interest_status(self.scene_epoch)),"live_ready":self.car_probe_edit_available(),"gpu":self.gpu.as_ref().map(|g|g.renderer.car_probe_status()),"browser_supported":false},
+            "population":{"crowd_ready":self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Crowd),"traffic_ready":self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Traffic),"crowd_factor":self.population_quality.crowd.factor(),"traffic_factor":self.population_quality.traffic,"constructor_room":self.population_quality.crowd.room(),"logical_capacity":self.population_quality.crowd.capacity(),"simple_capacity":self.population_quality.crowd.capacity()+64+2,"crowd_fixed":self.population_quality.crowd_override,"random_draws":self.random.draws(),"simple_gpu_credit":self.gpu.as_ref().and_then(|g|g.simple_people_credit.as_ref()).map(|p|p.bytes()),"simple_queue_ready":self.gpu.as_ref().map(|g|g.renderer.source_simple_queue_ready()),"browser_supported":false},
             "people_shadows":{"requested_simple":s.inputs.people_simple,"ready":self.people_shadows_edit_available(),"street_forces_full":true,"gpu_allowance_bytes":sop_render::simple_people::SHADOW_GPU_ALLOWANCE_BYTES},
             "shadow_request":s.shadows(),
             "posed_lamp_resource_extent":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_close_extent()),

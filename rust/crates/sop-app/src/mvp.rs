@@ -478,6 +478,10 @@ pub enum FirstPersonSettingsAction {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsAction {
+    /// Ordinary numeric entry events, only while the real Other field is focused.
+    Digit(u8),
+    Decimal,
+    Erase,
     Back,
     Up,
     Down,

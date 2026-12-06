@@ -85,6 +85,15 @@ mod tests {
     }
     #[test]
     fn same_cache_picture_candidate_refunds_failure_and_retains_live_owner() {
+        // Source simple bank owns its actual retained + recurring Queue + cold
+        // parts overlap; failed admission refunds only unused candidate loans.
+        {
+            let cache=sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget{tiles:1,jobs:1,cpu_bytes:64*1024,gpu_bytes:1295}).unwrap();
+            let current=crate::native_simple_people_gpu::Credit::reserve(&cache,1,2).unwrap();
+            assert_eq!(cache.counts().external_gpu_bytes,648);
+            let cpu=cache.counts().cpu_bytes;assert!(crate::native_simple_people_gpu::Credit::reserve(&cache,1,2).is_err());
+            assert_eq!(cache.counts().external_gpu_bytes,648);assert_eq!(cache.counts().cpu_bytes,cpu);drop(current);assert_eq!(cache.counts().external_gpu_bytes,0);
+        }
         let cpu = 1024 + std::mem::size_of::<CityPeopleCredit>();
         let temporary = 128 + std::mem::size_of::<sop_render::avatar::ReadyAvatar>();
         let gpu = 1024;

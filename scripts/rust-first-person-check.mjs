@@ -578,6 +578,32 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
       await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
     }
   }
+  // Genuine population scalars: ordinary chips/Other, with the current
+  // Source roster retained while paused. Natural life/retirement runs later.
+  let population=null;
+  if(g().population){
+    const start=structuredClone(g().population),chips=[.25,.5,.75,1,1.5,2],observed=[];
+    await select('Quality');await act('right');assert.equal(state.settings.page,'Materials');
+    await select('PopulationControls');await act('activate');assert.equal(state.settings.page,'Population');
+    const witness=()=>({draws:g().population.random_draws,room:g().population.constructor_room,capacity:g().population.logical_capacity,
+      crowd:state.crowd?.state&&{active:state.crowd.state.active,steps:state.crowd.state.steps,poses:state.crowd.state.poses,wanted:state.crowd.state.source?.wanted,constructed:state.crowd.state.source?.constructed,namespace:state.crowd.state.source?.namespace_capacity},
+      traffic:state.traffic?.state&&{active:state.traffic.state.active,steps:state.traffic.state.steps,wanted:state.traffic.state.wanted},trafficPoses:state.traffic?.poses});
+    for(const [row,key,ready,kind] of [['CrowdDensity','crowd_factor','crowd_ready','crowd'],['TrafficDensity','traffic_factor','traffic_ready','traffic']]){
+      await select(row);const initial=start[key],beforeWitness=structuredClone(witness());
+      if(!g().population[ready]||!chips.includes(initial)){const before=stored();await act('activate');assert.deepEqual(stored(),before,'held population wrote Source keys');observed.push({kind,held:true});continue;}
+      async function choose(to){for(let i=0;i<7&&g().population[key]!==to;i++){const value=g().population[key],at=chips.indexOf(value),target=chips.indexOf(to),n=g().refusals,before=stored();await act(at<0||target<at?'left':'right');if(g().refusals>n){assert.deepEqual(stored(),before,'refused population wrote keys');return false;}}assert.equal(g().population[key],to);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom'))[kind],to);assert.equal(g().source_inputs[kind],to);assert.deepEqual(witness(),beforeWitness,'paused scalar edit changed Source roster/room/RNG');return true;}
+      let refused=false;for(const value of [.25,1,2]){if(!await choose(value)){refused=true;break;}}
+      if(!refused){
+        await act('right'); // Double -> genuine Other input, without a write.
+        const before=stored();await act({digit:0});assert.deepEqual(stored(),before,'typing Other committed before Enter');await act('activate');assert.equal(g().population[key],0);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom'))[kind],0);assert.deepEqual(witness(),beforeWitness);
+        await act('activate');await act({digit:1});await act({digit:0});await act('activate');assert.equal(g().population[key],10);assert.equal(g().population.constructor_room,start.constructor_room,'Other resized immutable process room');assert.deepEqual(witness(),beforeWitness);
+        await shot('settings-population-'+kind+'-other');await choose(initial);
+      }
+      observed.push({kind,factor:g().population[key],refused});
+    }
+    population={room:g().population.constructor_room,capacity:g().population.logical_capacity,simple_gpu_credit:g().population.simple_gpu_credit,observed};
+    await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
+  }
   // Motion blur when driving: Source 'motionBlur', same post owner.
   const blurStored=readSettings(profile,'motionBlur');
   await select('MotionBlur');
@@ -596,7 +622,7 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
-  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people,probe,shadowFilter}};
+  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures,antialiasing,people,probe,shadowFilter,population}};
 }
 // After a game save/load, a fresh process or GPU recovery: the same Source
 // graphics keys, read back into the same owner state and prepared again.
