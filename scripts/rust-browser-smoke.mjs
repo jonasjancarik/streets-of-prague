@@ -1,3 +1,4 @@
+import {observeMetro} from './rust-browser-metro-check.mjs';
 import {observeHelp} from './rust-browser-help-check.mjs';
 // Actual browser correctness, not a frame-time benchmark or an XR receipt.
 import assert from 'node:assert/strict';
@@ -18,7 +19,7 @@ import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 import {observeNavigation} from './rust-browser-navigation-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
 const helpLanguage=args.find(a=>a.startsWith('--lang='))?.slice(7);assert(!helpLanguage||['en','cs'].includes(helpLanguage),'--lang=en or cs');
-assert(args.every(a=>a==='--help-check'||a.startsWith('--lang=')||a==='--loose-life-check'||a==='--traffic'||a==='--navigation'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||a==='--population'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
+assert(args.every(a=>a==='--metro'||a==='--metro-inspector'||a==='--help-check'||a.startsWith('--lang=')||a==='--loose-life-check'||a==='--traffic'||a==='--navigation'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||a==='--population'||/^--(?:assets|port|owned|mist|area|start)=.+$/.test(a)));
 
 assert(!args.includes('--textures')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'next-start textures use actual Source image/Settings owners');
 assert(!args.includes('--sharpness')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'Sharpness uses actual Source target/Settings owners');
@@ -39,7 +40,11 @@ assert(!args.includes('--materials')||!args.includes('--xr'),'off-axis Source ma
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 assert(!args.includes('--radio')||['--audio','--source-world'].every(a=>args.includes(a)),'car radio needs the started Source sound graph');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
-const area=opt('area')||'ujezd',linkedStart=opt('start');assert(['ujezd','praha'].includes(area),'actual Source browser area');assert(area==='ujezd'||args.includes('--traffic'),'Praha prerequisite uses actual complete Source traffic');
+const metroCheck=args.includes('--metro');
+assert(!args.includes('--metro-inspector')||metroCheck,'inspector extends the actual Metro trip');
+assert(!metroCheck||['--traffic','--source-saves','--recovery'].every(a=>args.includes(a)),'Metro uses actual Source Crowd/Police/save/recovery owners');
+const area=opt('area')||(metroCheck?'praha':'ujezd'),linkedStart=opt('start')||(metroCheck?'14.40939590476323,50.090805001610875':undefined);
+assert(!metroCheck||area==='praha','actual Ujezd catalogue has no Metro entrances');assert(['ujezd','praha'].includes(area),'actual Source browser area');assert(area==='ujezd'||args.includes('--traffic'),'Praha prerequisite uses actual complete Source traffic');
 const mistMode=opt('mist');assert(!mistMode||mistMode==='volume','actual Source mist mode');assert(!mistMode||args.includes('--precipitation'),'volume mist uses the existing real weather route');
 const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe','bus','minibus'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
 assert(!ordinary||!args.includes('--owned-van'),'select one saved road scenario');
@@ -51,6 +56,7 @@ const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/keyboard-help.mjs','scripts/rust-browser-help-check.mjs','rust/browser/audio.mjs','rust/browser/radio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
+if(metroCheck)pinned.push('scripts/rust-browser-metro-check.mjs','rust/browser/metro.mjs','rust/crates/sop-web/src/metro.rs','rust/crates/sop-web/src/metro/network.rs','rust/crates/sop-web/src/source/metro.rs','rust/crates/sop-web/src/host/metro.rs','rust/crates/sop-world/src/metro_network.rs','rust/crates/sop-native/src/native_metro_trip.rs','rust/crates/sop-native/src/native_inspector.rs','rust/crates/sop-render/src/metro_markers.rs','rust/crates/sop-render/src/metro_ride.rs');
 if(args.includes('--loose-life-check'))pinned.push('rust/crates/sop-web/src/traffic/life.rs','rust/crates/sop-web/src/detailed.rs','rust/crates/sop-app/src/road/native_motion_loose_life.rs','rust/crates/sop-app/src/road/native_player_retirement.rs');
 if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
 if(args.includes('--navigation'))pinned.push('scripts/rust-browser-navigation-check.mjs','rust/crates/sop-web/src/directions.rs','rust/crates/sop-web/src/minimap.rs','rust/crates/sop-web/src/traffic/roads/police_navigation.rs','rust/crates/sop-native/src/native_satnav.rs','rust/crates/sop-native/src/native_mission_route.rs','rust/crates/sop-native/src/native_mission_walk.rs','rust/crates/sop-native/src/native_navigation_line.rs','rust/crates/sop-native/src/native_minimap.rs','rust/crates/sop-native/src/native_lane_assist.rs','rust/crates/sop-core/src/satnav.rs','rust/crates/sop-core/src/indicators.rs','rust/crates/sop-core/src/lane_assist.rs','rust/crates/sop-render/src/navigation_route.rs','rust/crates/sop-render/src/navigation_indicators.rs','rust/crates/sop-render/src/navigation_indicators.wgsl','rust/shaders/navigation_route.wgsl','src/prague.json','rust/crates/sop-web/src/place_search.rs','rust/crates/sop-native/src/native_map_search/data.rs','rust/crates/sop-native/src/native_map_search.rs','src/dev.ts');
@@ -484,6 +490,7 @@ try{
   assert(first.streaming.footfall.ready&&first.audio.world.density.ready,'Crowd and ambience share the admitted Source raster before audio starts');
   result.pedestrian_cold={constructed:p.constructed,wanted:p.wanted,source_footfall:first.streaming.footfall,no_audio_gesture:true};
  }
+ if(metroCheck){result.metro=await observeMetro(page,out,record,{backend,inspector:args.includes('--metro-inspector')});}else{
  const pad=async(buttons=0,triggers=[0,0])=>page.evaluate(({buttons,triggers})=>{globalThis.__padProbe={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},(_,i)=>({pressed:!!(buttons&(1<<i)),value:i===6?triggers[0]:i===7?triggers[1]:Number(!!(buttons&(1<<i)))}))};},{buttons,triggers});
  if(args.includes('--gamepad')){
   // Substitute only the device's ordinary input readings, never Game/world state.
@@ -668,6 +675,7 @@ try{
  if(args.includes('--population'))result.population=await observePopulation(page,out,record);
  if(args.includes('--settings'))result.settings=await observeSettings(page,out,record,{textures:args.includes('--textures')});
  if(args.includes('--xr'))result.xr=await observeXR(page,out,record);
+ }
  for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);
  // TileSources::fetch and passages::fetch explicitly use read_optional. Missing
  // passage overlays keep coarse collision blocked; they do not supply fake cuts.

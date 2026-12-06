@@ -104,7 +104,10 @@ impl State{
     pub fn reset_scene(&mut self,epoch:u64)->Result<()>{
         self.reusable=self.trip.prepared.take().or(self.reusable.take());
         self.trip.reset_scene(u32::try_from(epoch).context("Metro actual scene epoch range")?);
-        self.markers.reset_scene()?;self.epoch=epoch;self.opening=None;self.error=None;Ok(())
+        self.markers.reset_scene()?;self.epoch=epoch;self.opening=None;self.error=None;
+        // A superseded SourceJob still owns its actual payload/loans until its
+        // cancellation/ACK completes; only this old publication key is revoked.
+        self.pending=None;self.network=None;self.interest=None;Ok(())
     }
     pub fn regions(&self)->Result<impl Iterator<Item=Result<[[f64;2];2]>>+'_>{
         let mut rows=[None;6];let mut n=0;

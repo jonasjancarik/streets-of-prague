@@ -29,7 +29,8 @@ uses the same uniform block. Limits come from the complete installed per-stage
 layouts, including shadow/lamp entries unused by the raw Metro shader. Current
 19-entry atmosphere needs6 uniform buffers,13 sampled textures and7 samplers
 at most per stage; production derives these counts rather than freezing them.
-The upcoming20-entry shadow alias is therefore included on integration.
+The installed20-entry GLES shadow alias needs14 sampled textures, with no
+new sampler/image allocation; production selects the actual backend layout.
 
 The canonical zlib reader borrows the existing encoded slice as BufRead. It
 keeps exact output length, extra-byte, total-input and SHA checks while removing
@@ -64,3 +65,20 @@ Inspector, marker and trip integrity cases, the ordinary Praha approach/trip/
 inspection/save/recovery observer, and both actual browser backends. Fatal
 ordinary contact/cycle damage still bypassing Recovery::hurt_live is an explicit
 required follow-on after Metro; shared shot recovery is already connected.
+
+The existing browser runner now accepts `--metro` (and optionally
+`--metro-inspector`) with the genuine shared Source profile. The default Metro
+start is the actual Malostranská entrance projection
+`--area=praha --start=14.40939590476323,50.090805001610875`. Source chooses its
+normal stock edge/foot start; the observer walks to the actual accepted marker,
+refusing a blocked approach. It uses ordinary E, ticket keys and station rows,
+checks same-Scene trip/arrival, Source-format modal save and failed-load atomicity,
+then bank recovery and genuine saved arrival. Optional inspection repeats at most
+24 actual no-ticket trips and fails as inconclusive if no real15% check occurs;
+no roll/person/geometry is injected. Archetypal call/owed/arrest rules remain
+covered by existing shared Inspector/Police cases; device escalation is still an
+explicit qualification gate.
+
+Example Root-owned practical run (add `--webgl2` for the other backend):
+
+`node scripts/rust-browser-smoke.mjs --metro --traffic --source-world --materials --detailed --rapier --source-saves --recovery --assets=<actual-public>`

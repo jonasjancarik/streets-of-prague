@@ -881,6 +881,12 @@ mod tests {
         assert!(plan.retained_textures < 26 * 1024 * 1024);
         let mut gl2=wgpu::Limits{max_storage_buffers_per_shader_stage:0,max_uniform_buffer_binding_size:6272,max_uniform_buffers_per_shader_stage:6,..Default::default()};
         assert_eq!(super::plan(&source,&gl2).unwrap().retained_buffers,plan.retained_buffers);
+        let shared=crate::shared_atmosphere::layout_entries_portable();
+        gl2.max_sampled_textures_per_shader_stage=14;
+        assert!(super::plan_with_entries(&source,&gl2,&shared).is_ok());
+        gl2.max_sampled_textures_per_shader_stage=13;
+        assert!(super::plan_with_entries(&source,&gl2,&shared).is_err());
+        gl2.max_sampled_textures_per_shader_stage=16;
         gl2.max_uniform_buffers_per_shader_stage=5;assert!(super::plan(&source,&gl2).is_err());
         gl2.max_uniform_buffers_per_shader_stage=6;gl2.max_uniform_buffer_binding_size=6271;assert!(super::plan(&source,&gl2).is_err());
         let camera = Camera {
@@ -959,6 +965,22 @@ mod tests {
                 let unchecked=wgpu::naga::proc::BoundsCheckPolicy::Unchecked;
                 let reflection=wgpu::naga::back::glsl::Writer::new(&mut output,&active,&active_info,&options,&pipeline,wgpu::naga::proc::BoundsCheckPolicies{index:unchecked,buffer:unchecked,image_load:unchecked,binding_array:unchecked}).unwrap().write().unwrap();
                 assert!(output.starts_with("#version 300 es"));assert!(reflection.texture_mapping.len()<=16);
+            }
+            for soft in [false,true] {
+                let selected=crate::shadow_quality::adapt(portable.clone().into(),soft).unwrap();
+                let selected=crate::portable_depth::posed(selected);
+                let selected=crate::shadow_quality::portable::adapt_source(selected,&wgpu::Limits::downlevel_webgl2_defaults()).unwrap();
+                let module=wgpu::naga::front::wgsl::parse_str(&selected).unwrap_or_else(|e|panic!("{}",e.emit_to_string(&selected)));
+                let info=wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap();
+            let options=wgpu::naga::back::glsl::Options{version:wgpu::naga::back::glsl::Version::Embedded{version:300,is_webgl:true},..Default::default()};
+            for entry in &module.entry_points{
+                let (active,active_info)=wgpu::naga::back::pipeline_constants::process_overrides(&module,&info,Some((entry.stage,&entry.name)),&Default::default()).unwrap();
+                let pipeline=wgpu::naga::back::glsl::PipelineOptions{shader_stage:entry.stage,entry_point:entry.name.clone(),multiview:None};
+                let mut output=String::new();
+                let unchecked=wgpu::naga::proc::BoundsCheckPolicy::Unchecked;
+                let reflection=wgpu::naga::back::glsl::Writer::new(&mut output,&active,&active_info,&options,&pipeline,wgpu::naga::proc::BoundsCheckPolicies{index:unchecked,buffer:unchecked,image_load:unchecked,binding_array:unchecked}).unwrap().write().unwrap();
+                assert!(output.starts_with("#version 300 es"));assert!(reflection.texture_mapping.len()<=16);
+            }
             }
         }
         assert_eq!(size_of::<Packed>(), 48);
