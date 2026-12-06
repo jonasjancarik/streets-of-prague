@@ -17,12 +17,15 @@ pub const GPU_RETAINED: u64 = assets::GPU_BYTES
     + sop_world::street_ironwork::GEOMETRY_BYTES as u64
     + 2 * POSE_BYTES as u64
     + FRAME_BYTES;
+/// Both ordered image mip commands own their noFlip16 buffer until ACK.
+pub const MIP_TEMPORARY_BYTES: usize = 2 * crate::building_plaster_mips::NO_FLIP_BYTES as usize;
 pub const GPU_ALLOWANCE: usize = 2 * GPU_RETAINED as usize
     + assets::BASE_BYTES
     + sop_world::street_ironwork::GEOMETRY_BYTES
     + POSE_BYTES
-    + FRAME_BYTES as usize;
-const _: () = assert!(GPU_RETAINED == 4_588_164 && GPU_ALLOWANCE == 12_616_256);
+    + FRAME_BYTES as usize
+    + MIP_TEMPORARY_BYTES;
+const _: () = assert!(GPU_RETAINED == 4_588_164 && GPU_ALLOWANCE == 12_616_288);
 pub const CPU_RETAINED_BYTES: usize = size_of::<Ready>();
 pub const CPU_RENDER_BYTES: usize = size_of::<sop_world::street_ironwork::Geometry>()
     + size_of::<Frame>()
