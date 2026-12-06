@@ -77,3 +77,37 @@ to the next coherent Root batch; none is claimed by this return:
 The ordinary full-profile browser cold/moving/recovery route remains the actual
 acceptance gate. This change does not claim that every possible maximum Police
 population or a current-plus-restore-candidate city fits the 32 MiB Graph budget.
+
+## First Scene admission: pending births are not cold initialization
+
+R135b `rust-browser-smoke/1796561737654-27076/result.json` got past the cold
+Graph constructor refusal, then failed `Police next actual sole solve:
+ForeignSource` before its first frame. City, player-owner and actual Scene epochs
+were all1; Scene had0 steps, R2 was null and owner.live was false. Police had no
+cars/officers or published births. This was the initial admission phase, not a
+foreign map or stale epoch.
+
+`City::prepare` requested `Scene::r2_next_sequence` unconditionally to release a
+previous post-solve Police birth, before its later `owner.ready` installed the
+first actual R2 bodies. The strict getter correctly refused the absent R2
+authority. It is unchanged. Read-only predicates now inspect the existing Traffic
+birth record and Police Chase birth markers; the release/getter block runs only
+if either has a real pending birth. With none, the original Plan, support checks,
+owner.ready/body installation and first actual contact-stamp path run normally.
+A genuine pending birth on an uninitialized Scene still fails the getter; wrong
+epoch/sequence or missing support still refuse/hold through the original release
+methods. There is no provisional sequence, Scene, readback, solve or time/RNG
+advance added. Native scheduling and its existing sequence wrapper are unchanged.
+
+Affected existing cases (declarations/execution remain Root's combined gates):
+
+* `real_home_two_chassis_share_one_step_keys_support_and_wheels` now asserts the
+  real cold query bootstrap cannot mint a sequence, while actual body/R2
+  installation can. Its existing cold no-Original path checks the same ordering.
+* `source_car_seal_bank_is_heap_paid_and_transactional_on_one_mib_stack` checks
+  cold Traffic owns no sealed birth record.
+* `actual_full_source_storage_keeps_transient_officers_and_refunds_return_room`
+  checks the empty owner's predicate and the existing actual leased car's release
+  consumer: wrong epoch/sequence refuse, missing ground retains its birth/held
+  state, and ready release preserves its full ID/pose/damage. This private CPU
+  consumer case does not certify a physical birth's producer or Scene receipt.

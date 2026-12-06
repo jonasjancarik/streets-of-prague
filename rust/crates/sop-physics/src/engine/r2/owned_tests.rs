@@ -130,6 +130,7 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
     scene.r2_person_query_cold_car(1, None, &hatch, hs.height).unwrap();
     assert!(scene.r2.is_none());
     assert_eq!(scene.steps(), 0, "query bootstrap must not create/step a body");
+    assert!(matches!(scene.r2_next_sequence(),Err(Error::ForeignSource)),"cold query ownership cannot mint a future sole-solve stamp");
     assert!(scene.cold_road_bodies_absent(1).unwrap());
     assert!(scene.cold_road_bodies_absent(2).is_err());
     let mut vs = Support::default();
@@ -171,6 +172,7 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
         }
         assert_eq!(scene.prepare_r2_trunks_pair(1,Some(&trees),&hatch,hm,&input,Some((&van.car,vm))).unwrap(),None);
         scene.prepare_r2(1, &hatch, hm, &input).unwrap();
+        assert_eq!(scene.r2_next_sequence().unwrap(),scene.steps()+1,"the actual installed body now supplies the next solve sequence");
         assert!(!scene.cold_road_bodies_absent(1).unwrap(),"step zero cannot authorize replacement after actual body adoption");
         scene
             .prepare_r2_owned(1, id, &van.car, vm, &hatch, hm)
@@ -321,8 +323,10 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
         cold.expect(1,ticket).unwrap();
         cold.install(1,ticket,Cooked::prepare(tile.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();
         cold.set_r2_walker_support(Some(([1.,-179.],[0.,0.]))).unwrap();
+        assert!(matches!(cold.r2_next_sequence(),Err(Error::ForeignSource)));
         cold.prepare_r2_support_original(None,None).unwrap();
         cold.prepare_r2_original(1,None,&input).unwrap();
+        assert_eq!((cold.steps(),cold.r2_next_sequence().unwrap()),(0,1));
         assert!(cold.r2_body().is_none());
         let bodies=cold.backend.world.bodies.len();
         cold.run_r2_without_original(1,None,&input,Default::default(),&mut Vec::new()).unwrap();

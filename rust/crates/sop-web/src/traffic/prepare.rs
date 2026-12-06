@@ -26,10 +26,16 @@ impl City {
         );
         self.crowd.prepare_source_support(world)?;
         self.people_support=None;
-        let next=physics.scene.r2_next_sequence().map_err(|e|anyhow::anyhow!("Police next actual sole solve: {e:?}"))?;
-        let waiting=self.runtime.traffic.release_police_birth(world,self.epoch,next)?;
-        let waiting=if waiting.is_some(){waiting}else if let Some(p)=self.wanted.police_mut(){p.owner.release_source_births(world,u32::try_from(self.epoch)?,next)?}else{None};
-        if let Some(point)=waiting{if let Some(p)=self.wanted.police_mut(){p.owner.shot_readiness(Some(point));}self.wait=Some("actual_police_first_physical_support");return Ok(false);}
+        // Cold Scene has no R2 authority yet: owner.ready below installs the
+        // real first bodies, then the contact bank gets its genuine stamp.
+        // Only a published post-solve birth needs the previous-frame release;
+        // it must still fail if that same Scene has lost its R2 provenance.
+        if self.runtime.traffic.police_birth_pending()||self.wanted.police().is_some_and(|p|p.owner.source_births_pending()){
+            let next=physics.scene.r2_next_sequence().map_err(|e|anyhow::anyhow!("Police pending birth next actual sole solve: {e:?}"))?;
+            let waiting=self.runtime.traffic.release_police_birth(world,self.epoch,next)?;
+            let waiting=if waiting.is_some(){waiting}else if let Some(p)=self.wanted.police_mut(){p.owner.release_source_births(world,u32::try_from(self.epoch)?,next)?}else{None};
+            if let Some(point)=waiting{if let Some(p)=self.wanted.police_mut(){p.owner.shot_readiness(Some(point));}self.wait=Some("actual_police_first_physical_support");return Ok(false);}
+        }
         let owner = physics
             .owner
             .as_mut()
