@@ -566,15 +566,16 @@ pub fn prepare(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
     limits.validate()?;
-    // Close facade foot shadows share the same genuine intersecting render
-    // planes as tram decals. Split at their real equal-height line; retain
-    // legacy offline-facade refusal when no actual close bank participates.
+    // Every GroundIndex candidate is authentic visible ground_level0. Legacy
+    // facade shade can cross the same base/overlay planes as close/tram shade;
+    // split their exact equal-height line and keep the real visible upper plane.
+    // Other levels never enter this index; no height epsilon or area guard moves.
     let close_projection = source
         .close
         .as_ref()
         .and_then(|b| b.upgrade())
         .is_some_and(|b| !b.is_empty());
-    let resolve_crossings = source.tram.is_some() || close_projection;
+    let bounded_projection = source.tram.is_some() || close_projection;
     let mut meter = Meter {
         limits,
         work: source.work,
@@ -628,7 +629,7 @@ pub fn prepare(
     meter.reserve(&mut candidates, limits.local_candidates)?;
     let mut index_limits = limits;
     index_limits.bytes = limits.bytes.checked_sub(meter.bytes).ok_or(Error::Limit)?;
-    let source_bounds = if resolve_crossings {
+    let source_bounds = if bounded_projection {
         let mut b = [
             f32::INFINITY,
             f32::INFINITY,
@@ -689,7 +690,7 @@ pub fn prepare(
             &index,
             t.map(|p| p.map(f64::from)),
             0,
-            resolve_crossings,
+            true,
             close_projection,
             t.iter()
                 .flat_map(|p| [p[0], p[2]])
