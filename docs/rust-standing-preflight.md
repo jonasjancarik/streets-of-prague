@@ -98,3 +98,19 @@ Both readers remain PARTIAL conservative1.3m Inputs. In particular18 inferred
 needs in the1680 reader are not live16-slot fit proof. Exact ordinary gameplay,
 actual query-plus-cook admission and any later readiness blocker remain open;
 the Native owner will execute/analyse the frozen route under Main's GPU lease.
+
+## R167 follow-through: mandatory parking wire lane
+
+Native03663132/sourcec057ebf3 reached graphics/ground ready but remained at step0;
+receipt1796599802164-3120 records2066 real readiness yields. This does not qualify
+live passage through the earlier1333/1680 standing points. Parking home54_61/gen48
+needs wire height donor54_62/gen29; both authentic CPU Worlds are already held.
+The optional joined54_59/gen32→50 replacement has no Scene/capture/upload and waits
+for primary GPU admission, retaining the one Cache job and385875968B worker loan.
+CPU headroom467918531B already fits the wire quote, but start_wire_job also requires
+Cache pending_jobs==0. The quote now reports this actual lane exclusion, allowing
+only the existing protected joined-optional cancel/drop path to yield first.
+The existing parking-home requeue guard prevents immediately reacquiring it.
+Accepted CPU/GPU/Scene owners, all Source content and every budget stay unchanged.
+The existing real candidate/permit case covers a pending replacement with ample
+actual headroom; live workers/capture/Scene/charged/Queue owners remain protected.

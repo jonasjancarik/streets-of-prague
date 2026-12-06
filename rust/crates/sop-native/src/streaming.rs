@@ -247,7 +247,10 @@ impl Streaming {
         if demands.iter().any(|d|self.cache.resident(d.tile).is_none_or(|r|r.payload.is_none())){return Ok(Some((self.r1_worker_budget().bytes(),true)));}
         let Some(plan)=self.wires.plan_for_parking(&self.cache,home)?else{return Ok(None);};
         let bytes=plan.temporary_bytes().checked_add(if self.source.inner.dynamic_country().is_some(){sop_world::countryside::memory::WORKING_BYTES}else{0}).ok_or_else(||anyhow::anyhow!("mandatory wire actual worker invoice"))?;
-        Ok(Some((bytes,false)))
+        // start_wire_job cannot enter while ANY Cache job owns its lane,
+        // including a joined private replacement waiting for optional GPU.
+        // Account that real exclusion even when the CPU byte quote already fits.
+        Ok(Some((bytes,self.cache.counts().pending_jobs!=0)))
     }
     pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))

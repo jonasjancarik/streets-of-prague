@@ -181,6 +181,12 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     }
     for flag in 0..3{let pending=retained.pending.as_mut().unwrap();match flag{0=>pending.scene_expected=true,1=>pending.charged=true,_=>pending.key.scene=true};assert!(!retained.preempt_for_required_cpu(true),"Scene/charged ownership cannot be preempted");let pending=retained.pending.as_mut().unwrap();pending.scene_expected=false;pending.charged=false;pending.key.scene=capture;}
 
+    // R167: a real joined replacement still counts as a Cache job. Wire
+    // admission excludes that lane even with enough bytes for its work.
+    assert_eq!(cache.counts().pending_jobs,1);
+    let ample=cache.cpu_headroom();let wire_bytes=64*1024*1024;
+    assert!(ample>=wire_bytes);
+    assert_eq!(retained.preempt_for_parking(Some((wire_bytes,cache.counts().pending_jobs!=0)),ample),!capture,"actual mandatory wire lane wins without a fabricated byte deficit");
     assert!(!retained.preempt_for_parking(None,0));
     assert!(!retained.preempt_for_parking(Some((256*1024*1024,false)),256*1024*1024));
     assert_eq!(retained.preempt_for_parking(Some((256*1024*1024,false)),168_539_454),!capture,"only real non-Scene non-capture joined candidates may yield wire credit");
