@@ -649,6 +649,15 @@ impl Renderer {
             .is_some_and(|p| p.check(self).is_ok() && source.owns(&p.asset))
     }
     /// Only a current accepted actual body picture authorizes its light pools.
+    /// Readonly: this exact City ID is published and a published body row sits
+    /// at exactly `model` (Source CarPool.matrixOf consumers).
+    pub fn ambulance_body_drawn(&self, id: CityActorId, model: [[f32; 4]; 4]) -> Result<bool> {
+        let Some(p) = &self.ambulance_service else {
+            return Ok(false);
+        };
+        p.check(self)?;
+        Ok(p.ids.contains(&id.encoded()) && p.rows.iter().any(|r| r.model == model))
+    }
     pub fn ambulance_light_picture(&self, id: CityActorId) -> Result<bool> {
         let Some(p) = &self.ambulance_service else {
             return Ok(false);

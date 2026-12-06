@@ -159,6 +159,9 @@ impl<'a> BodyContext<'a> {
     pub fn extract(&self, world: &impl Ground, night: bool) -> Result<BodyFrame> {
         let extract_held=if self.owner.original_paint().is_some()&&sop_core::vehicle::matches_car(self.hatch){presentation::try_extract_with_source_hatch_poses}else{presentation::try_extract_with_body_poses};
         let Some(id) = self.owner.city_id() else {
+            // Only a direct car_transform success is the driven body's actual
+            // pose; a held/retired fallback is never published as authenticated.
+            let mut controlled = None;
             let frame = if self.original_omitted {
                 presentation::try_extract_without_hatch(self.game, None, world)
                     .map_err(|e| anyhow::anyhow!("Source omitted original foreground: {e:?}"))?
@@ -175,7 +178,13 @@ impl<'a> BodyContext<'a> {
                 frame.actors[1].visible=false;frame
             } else {
                 match presentation::try_extract(self.game, world) {
-                    Ok(frame) => frame,
+                    Ok(frame) => {
+                        // actors[1] is the exact car_transform the Hatch draws.
+                        if self.game.driving {
+                            controlled = Some(frame.actors[1].transform);
+                        }
+                        frame
+                    }
                     Err(presentation::ExtractError::Unready) if self.held.is_some() => {
                         extract_held(
                             self.game,
@@ -196,6 +205,7 @@ impl<'a> BodyContext<'a> {
                 cycle: None,
                 city_four_wheel: None,
                 bus_seat:None,no_source_driver:false,
+                controlled,
             });
         };
         let pose = if self.original_omitted {
@@ -233,13 +243,16 @@ impl<'a> BodyContext<'a> {
         ) }
         .map_err(|e| anyhow::anyhow!("explicit foreground pose: {e:?}"))?;
         if !self.original_present{frame.actors[1].visible=false;}
+        // The one controlled-body car_transform of this extraction: the same
+        // value city_four_wheel.transform and the mounted SELF frame carry.
+        let controlled = self.game.driving.then_some(active);
         let c = &self.game.car;
         if sop_core::traffic::CityVehicle::supported_ambulance_body(c)||sop_core::traffic::CityVehicle::supported_fire_body(c) {
             frame.actors[0].visible &= !self.game.driving;
-            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:true});
+            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:true,controlled});
         }
         if sop_core::traffic::CityVehicle::supported_bus_body(c)||sop_core::traffic::CityVehicle::supported_police_body(c)||sop_core::traffic::CityVehicle::supported_heavy_road_body(c) {
-            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:false});
+            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:false,controlled});
         }
         if supported_four_wheel(c) {
             let role = match self.game.boarding.play {
@@ -279,6 +292,7 @@ impl<'a> BodyContext<'a> {
                         },
                     role,
                 }),
+                controlled,
             });
         }
         // Cycle SELF is emitted by its detailed controller or actual Look/VAT bank.
@@ -306,6 +320,7 @@ impl<'a> BodyContext<'a> {
             cycle: Some(mounted),
             city_four_wheel: None,
             bus_seat:None,no_source_driver:false,
+            controlled,
         })
     }
 }
@@ -407,6 +422,9 @@ pub struct BodyFrame {
     pub cycle: Option<MountedSelf>,
     pub city_four_wheel: Option<ControlledFourWheel>,
     pub bus_seat:Option<sop_world::models::avatar::AvatarSeat>,
+    /// The driven body's authenticated car_transform from this extraction
+    /// (None when not driving, or when only a held/retired pose was drawn).
+    pub controlled: Option<Transform>,
 }
 fn supported_four_wheel(c: &Car) -> bool {sop_core::traffic::CityVehicle::supported_player_four_wheel(c)}
 

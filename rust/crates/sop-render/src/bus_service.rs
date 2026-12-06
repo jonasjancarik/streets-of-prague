@@ -825,6 +825,12 @@ impl Renderer {
         self.bus_service.as_ref()?.frame.input.iter()
             .find(|row| row.id == id && row.surface < 2).map(|row| row.dents)
     }
+    /// Readonly: the last successfully published body row's model for this
+    /// exact City ID (what is drawn), for Source CarPool.matrixOf consumers.
+    pub fn bus_body_model(&self, id: u64) -> Option<[[f64; 4]; 4]> {
+        let b = self.bus_service.as_ref().filter(|b| b.check(self).is_ok())?;
+        b.frame.input.iter().find(|row| row.id == id && row.surface < 2).map(|row| row.model)
+    }
     pub fn buses_status(&self) -> Option<Status> {
         self.bus_service
             .as_ref()

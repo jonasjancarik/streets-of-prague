@@ -71,6 +71,7 @@ pub struct DrawStats {
     pub mist_draws:u64,pub mist_sheets:u64,
     pub local_mist_draws:u64,pub local_mist_banks:u64,
     pub navigation_route_draws: u64,
+    pub navigation_indicator_draws: u64,
     pub navigation_map_draws:u64,
     pub metro_ride_draws:u64,
     pub metro_train_instances:u64,

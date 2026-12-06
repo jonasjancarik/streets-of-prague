@@ -189,6 +189,10 @@ impl Gpu {
             samples,
         }
     }
+    /// The ribbon is shown this frame (Source mesh.visible).
+    pub(crate) fn visible(&self) -> bool {
+        self.visible
+    }
     pub fn update(
         &mut self,
         queue: &wgpu::Queue,
@@ -271,6 +275,8 @@ impl crate::Renderer {
         geometry: Option<Geometry<'_>>,
         frame: Option<Frame>,
     ) -> Result<()> {
+        // The frame's own indicator publication follows; never a stale one.
+        self.hide_navigation_indicators();
         if self.navigation_route.is_none() && geometry.is_none() {
             return Ok(());
         }

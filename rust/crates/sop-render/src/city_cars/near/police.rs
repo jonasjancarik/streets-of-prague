@@ -626,6 +626,15 @@ impl Renderer {
             r.frame.inputs.clear();
         }
     }
+    /// Readonly: this exact City ID is published in the current Police body
+    /// frame at exactly `model` (Source CarPool.matrixOf). No gameplay state.
+    pub fn police_body_drawn(&self, id: CityActorId, model: [[f32; 4]; 4]) -> Result<bool> {
+        let Some(p) = &self.police_cars else {
+            return Ok(false);
+        };
+        p.check(self)?;
+        Ok(p.frame.inputs.iter().any(|i| i.id == id && i.pose.model == model))
+    }
     pub fn police_light_picture(&self, id: CityActorId) -> Result<bool> {
         let Some(p) = &self.police_cars else {
             return Ok(false);
