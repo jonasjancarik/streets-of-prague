@@ -189,7 +189,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     ));
     assert_eq!(scene.status().shape_reservation_bytes, shape_before + 128);
     let contact_peer = scene.backend.world.insert(
-        RigidBodyBuilder::dynamic().translation(Vector::from_array(lamp.centre())),
+        RigidBodyBuilder::dynamic().translation(Vector::from_array(lamp.root())),
         ColliderBuilder::ball(0.5).mass(1.),
     ).0;
     scene.backend.world.bodies[contact_peer].sleep();

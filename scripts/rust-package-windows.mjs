@@ -23,6 +23,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import {nativeBuildIdentity,nativeBuildVersion} from './rust-native-build-identity.mjs';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { lockChecksums, checkedFeatureProof, collectionCommand, renderNoticeIndex } from './rust-windows-notices.mjs';
@@ -999,6 +1000,8 @@ export function build(opts) {
 
   // Inputs, all read before anything is written.
   const exe = readRegular(binary);
+  const buildIdentity=nativeBuildIdentity(exe);
+  if(opts.sourceCommit&&buildIdentity?.commit&&opts.sourceCommit.toLowerCase()!==buildIdentity.commit)fail('claimed source commit differs from supplied executable build record');
   const pe = peInfo(exe);
   if (pe.machine !== 'x64') fail(`binary is ${pe.machine}, expected x64`);
   const peProblems = importProblems(pe);
@@ -1117,9 +1120,10 @@ export function build(opts) {
       path: BINARY,
       sha256: binaryFile.sha256,
       bytes: binaryFile.bytes,
-      sourceCommit: opts.sourceCommit ?? null,
+      sourceCommit: opts.sourceCommit?.toLowerCase() ?? buildIdentity?.commit ?? null,
       sourceCommitVerified: false,
-      version: 'unversioned: sop-native has no --version; identify it by sha256',
+      buildIdentity,
+      version: nativeBuildVersion(buildIdentity),
       pe,
       sourcePaths,
     },
@@ -1148,7 +1152,7 @@ export function build(opts) {
       ...(preparations.some(p=>p.kind==='formed-coupe')?[COUPE_GAP]:[]),
       ...(!sourcePaths.clean ? ['Developer binary contains host source locations in diagnostic strings; use a remapped build for release.'] : []),
       ...(dependency ? dependencyGaps(dependency.identity) : ['Third-party Rust crate licence aggregation remains release work.']),
-      'Corresponding source is not bundled; binary.sourceCommit is as supplied, not verified against the binary.',
+      'Corresponding source is not bundled; embedded build identity is self-reported, not reproducible-build verification.',
       'GPU driver DLLs (Direct3D 12/Vulkan) come from the system; optional runtime-loaded DLLs are not shipped.',
     ],
     files: files.sort((a, b) => (a.path < b.path ? -1 : 1)),
@@ -1245,6 +1249,13 @@ export function verify(dir) {
   if (!has(BINARY)) problems.push(`missing ${BINARY}`);
   else {
     const exe = readRegular(join(root, BINARY));
+    const identity=nativeBuildIdentity(exe);
+    if(identity||Object.hasOwn(manifest.binary,'buildIdentity')){
+      if(!sameJson(identity,manifest.binary.buildIdentity))problems.push('embedded build identity differs from supplied executable');
+      if(identity?.commit&&identity.commit!==manifest.binary.sourceCommit)problems.push('source commit differs from embedded self-reported build identity');
+      if(manifest.binary.version!==nativeBuildVersion(identity))problems.push('version label differs from executable build identity');
+    }
+    if(manifest.binary.sourceCommitVerified===true)problems.push('source commit has no reproducible-build verification');
     if (sha256(exe) !== manifest.binary?.sha256) problems.push('binary identity differs from manifest');
     const pe = peInfo(exe);
     if (pe.machine!=='x64') problems.push('binary is not x64');
@@ -1331,6 +1342,7 @@ export function verify(dir) {
     files: listed.size,
     bytes: [...listed.values()].reduce((n, f) => n + f.bytes, 0),
     binarySha256: manifest.binary.sha256,
+    ...(Object.hasOwn(manifest.binary,'buildIdentity')?{binaryBuildIdentity:manifest.binary.buildIdentity}:{}),
     data: { area: manifest.data.area, built: manifest.data.built, tiles: manifest.data.tiles, indexSha256: manifest.data.indexSha256 },
     launchers: spec.launchers.map((l) => l.file),
     preparations: preparations.map((p) => ({ name: p.name, target: p.target, ...(p.tiles ? { tiles: p.tiles.map((t) => t.tile) } : { sha256: p.sha256 }) })),

@@ -1,5 +1,6 @@
 //! Source street grass/litter. Immutable actual CPU recipes are host-owned;
 //! candidates stay private until Queue acknowledgement; no shadow casters.
+mod filtering;
 pub mod assets;
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
@@ -354,7 +355,7 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let noise = self.device.create_sampler(&wgpu::SamplerDescriptor {

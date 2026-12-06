@@ -99,11 +99,11 @@ impl SourceJob {
                     Ok(Finished::TrafficMetadata(metadata))
                 }
                 Work::TrafficGround=>{
-                    ensure!(held==RECIPE.bytes(),"traffic donor exact shared worker recipe");
+                    ensure!(held==GROUND_RECIPE.bytes(),"traffic donor exact shared worker recipe");
                     let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()?).await?;
                     bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
                     ensure!(!cancelled(),"traffic donor cancelled");
-                    let tile=bytes.with_source_ground().with_worker_budget(RECIPE)
+                    let tile=bytes.with_source_ground().with_worker_budget(GROUND_RECIPE)
                         .build_with_sources_and_coverage_and_bins_and_physics(index,Some(sources),&[],None,false,cancelled)?;
                     check_shell(&tile,&tile.world.index)?;
                     ensure!(tile.world.source_roof_readiness().is_ready(),"traffic donor actual canonical roof receipt");
@@ -116,11 +116,11 @@ impl SourceJob {
                     Ok(Finished::TrafficGround{world,input})
                 }
                 Work::WeatherGround=>{
-                    ensure!(held==RECIPE.bytes(),"weather projection exact shared worker recipe");
+                    ensure!(held==GROUND_RECIPE.bytes(),"weather projection exact shared worker recipe");
                     let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()?).await?;
                     bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
                     ensure!(!cancelled(),"weather projection cancelled");
-                    let tile=bytes.with_source_ground().with_worker_budget(RECIPE)
+                    let tile=bytes.with_source_ground().with_worker_budget(GROUND_RECIPE)
                         .build_with_sources_and_coverage_and_bins_and_physics(index,Some(sources),&[],None,false,cancelled)?;
                     check_shell(&tile,&tile.world.index)?;
                     let input=tile.source_digest;
@@ -131,11 +131,11 @@ impl SourceJob {
                     Ok(Finished::WeatherGround{projection,input})
                 }
                 Work::Roof=>{
-                    ensure!(held==RECIPE.bytes(),"roof donor exact worker recipe");
+                    ensure!(held==GROUND_RECIPE.bytes(),"roof donor exact worker recipe");
                     let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()?).await?;
                     bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
                     ensure!(!cancelled(),"roof donor cancelled");
-                    let tile=bytes.with_source_ground().with_worker_budget(RECIPE)
+                    let tile=bytes.with_source_ground().with_worker_budget(GROUND_RECIPE)
                         .build_with_sources_and_coverage_and_bins_and_physics(index,Some(sources),&[],None,false,cancelled)?;
                     check_shell(&tile,&tile.world.index)?;
                     let tail=held.checked_sub(tile.cpu_budget_bytes).context("roof packet exceeds worker credit")?;

@@ -19,6 +19,11 @@ impl std::ops::Deref for Plan {type Target=crate::native_physics::driver::Plan;f
 impl std::ops::DerefMut for Plan {fn deref_mut(&mut self)->&mut Self::Target{&mut self.0}}
 use crate::native_physics::driver::{ContactCandidate as Candidate,AdmissionSupport};
 fn support_error(v:&CityVehicle,support:&mut Option<AdmissionSupport>)->&'static str{*support=AdmissionSupport::new(v).ok();"actual_ridden_vehicle_support"}
+pub fn consumer_support(v:&CityVehicle,reason:&str,support:&mut Option<AdmissionSupport>)->anyhow::Result<()>{
+    if matches!(reason,"actual_legacy_consumer_support"|"actual_legacy_consumer_swept_support"){
+        *support=Some(AdmissionSupport::legacy_consumer(v).map_err(|e|anyhow::anyhow!("actual consumer support envelope: {e:?}"))?);
+    }Ok(())
+}
 fn sources<'a>(traffic:Option<&'a NativeTraffic>,motion:Option<&'a NativeMotion>,police:Option<&'a crate::native_police::State>,medical:Option<&'a crate::native_medical::State>,fire:Option<&'a crate::native_fire::State>)->impl Iterator<Item=Candidate<'a>>{
     traffic.into_iter().flat_map(|t|t.agents().iter().map(|a|Candidate{vehicle:a.vehicle(),intent:Some(Intent::Traffic(a.motion_intent())),loose:false}))
         .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|v|Candidate{vehicle:v.vehicle(),intent:if v.vehicle().source_parked_origin(){Some(Intent::Parked)}else{None},loose:true})))
@@ -27,7 +32,7 @@ fn sources<'a>(traffic:Option<&'a NativeTraffic>,motion:Option<&'a NativeMotion>
         .chain(fire.into_iter().flat_map(|f|f.rigs().iter().map(|r|Candidate{vehicle:&r.vehicle,intent:Some(Intent::Fire(r.controls)),loose:false})))
 }
 pub fn support_current(proof:AdmissionSupport,traffic:Option<&NativeTraffic>,motion:Option<&NativeMotion>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>)->bool{
-    sources(traffic,motion,police,medical,fire).find(|c|c.vehicle.id()==proof.id).is_some_and(|c|crate::native_physics::ridden::admitted(&c.vehicle.car)&&proof.matches(c.vehicle))
+    sources(traffic,motion,police,medical,fire).find(|c|c.vehicle.id()==proof.id).is_some_and(|c|(proof.cpu_only()||crate::native_physics::ridden::admitted(&c.vehicle.car))&&proof.matches(c.vehicle))
 }
 fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],candidate:Candidate<'_>,kept:bool,contact:bool,world:&impl Ground,support:&mut Option<AdmissionSupport>)->Result<(),&'static str>{
     let v=candidate.vehicle;let car=&v.car;let id=v.id();

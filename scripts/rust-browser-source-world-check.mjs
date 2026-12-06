@@ -33,6 +33,7 @@ function lifecycle(){
   const a=state.audio;
   if(l&&a){assert.equal(l.owners.foreground_audio,a.synth?.cpu_charge??0,'ledger foreground audio loan');assert.equal(l.owners.tyre_query,a.tyre?.cpu_charge??0,'ledger tyre query loan');assert.equal(l.owners.ambience_density,a.ledger?.density??0,'ledger ambience density loan');if(a.ledger)assert.equal(l.owners.foreground_audio+l.owners.tyre_query+l.owners.ambience_density,a.ledger.total,'all audio loans counted once');}
   if(a?.synth){assert(!a.synth_error,'foreground audio failed on the route: '+a.synth_error);life.audio=true;}
+  if(l&&state.radio){assert.equal(l.owners.car_radio,state.radio.cpu_charge??0,'ledger car radio actual loan');assert(state.radio.retained_bytes<=(state.radio.cpu_charge??0),'radio retained storage exceeds its paid owner');}
   // GPU: pages + every same-cache loan within the cap; the bus caption arrays
   // owe no Queue copy only while no caption slot was ever filled.
   const s=state.streaming;

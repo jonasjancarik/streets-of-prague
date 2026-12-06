@@ -1,5 +1,6 @@
 //! Retained actual standing StopSign families. Placement and post/falling-body
 //! ownership stay with native world/gameplay; this bank does no I/O or glyphs.
+mod filtering;
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -643,7 +644,7 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let pose_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {

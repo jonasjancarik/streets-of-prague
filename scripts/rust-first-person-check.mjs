@@ -392,6 +392,41 @@ async function checkGraphics({call,held,shot,profile,state}) {
   if(await reflect('mirror'))await shot('settings-graphics-mirror');
   if(await reflect('none'))await shot('settings-graphics-no-reflections');
   await reflect(r0);
+  // Genuine Source image filtering, same Settings commands and existing pause.
+  // Five accepted chips, or an honest busy/credit refusal with no key write.
+  let filtering=null;
+  if(g().texture_filtering&&g().material_controls?.ready!==false){
+    const source=structuredClone(g().source_inputs),initial=g().texture_filtering.scale;
+    await select('Quality');await act('right');
+    if(state.settings.page==='Materials'){
+      await select('RoofControls');await act('activate');await select('TextureFiltering');
+      const chips=[0,.5,1,2,16],start=chips.indexOf(initial);
+      if(start>=0){
+        const until=Date.now()+90000;
+        while(!g().filtering_live_ready){state=await call({op:'status'});assert.deepEqual(freeze(state),held);assert(Date.now()<until,'bounded image-owner filtering readiness');await new Promise(r=>setTimeout(r,30));}
+        let changed=0,refused=null;
+        for(let i=1;i<=5;i++){
+          while(!g().filtering_live_ready){state=await call({op:'status'});assert.deepEqual(freeze(state),held);assert(Date.now()<until,'bounded image-owner filtering readiness');await new Promise(r=>setTimeout(r,30));}
+          const before=stored(),old={...g().texture_filtering},n=g().refusals;
+          await act('activate');
+          if(g().refusals===n&&g().texture_filtering.revision===old.revision&&!g().filtering_live_ready){assert.deepEqual(stored(),before,'busy image owner wrote Source keys');assert(Date.now()<until,'bounded image-owner filtering readiness');i--;continue;}
+          if(g().refusals>n){assert.equal(view().refused,'TextureFiltering');assert.deepEqual(stored(),before,'refused filtering wrote Source keys');assert.deepEqual(g().texture_filtering,old,'refused filtering changed accepted bindings');refused=g().last_error;break;}
+          const scale=chips[(start+i)%chips.length],actual=g().texture_filtering;
+          assert.equal(actual.scale,scale,'chip did not reach actual material owner');assert.equal(actual.revision,old.revision+1);
+          assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).aniso,scale,'Source aniso not persisted');
+          assert.equal(actual.authored4,scale===0?1:Math.min(16,Math.max(1,Math.round(4*scale))));
+          assert.equal(actual.authored8,scale===0?1:Math.min(16,Math.max(1,Math.round(8*scale))));
+          const next=structuredClone(g().source_inputs);next.tier=source.tier;next.aniso=source.aniso;assert.deepEqual(next,source,'filtering changed another Source consumer');changed++;
+          if(scale===16)await shot('settings-texture-filtering-most');
+        }
+        // A refusal after an accepted chip retains that actual accepted state;
+        // no observer preference injection or unprepared rollback is allowed.
+        filtering={scale:g().texture_filtering.scale,changed,refused};
+        if(!refused)assert.equal(filtering.scale,initial,'five Source chips did not restore their starting value');
+      }else filtering={scale:initial,changed:0,unlisted_source_scale_preserved:true};
+      await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
+    }
+  }
   // Motion blur when driving: Source 'motionBlur', same post owner.
   const blurStored=readSettings(profile,'motionBlur');
   await select('MotionBlur');
@@ -410,7 +445,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
-  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn}};
+  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering}};
 }
 // After a game save/load, a fresh process or GPU recovery: the same Source
 // graphics keys, read back into the same owner state and prepared again.
@@ -421,6 +456,7 @@ function retainedGraphics(s,r,profile) {
   assert.equal(g.stored.reflections,r.reflections??'lights','stored reflections not reloaded');
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
   if(!r.live)return;
+  if(r.filtering)assert.equal(g.texture_filtering?.scale,r.filtering.scale,'GPU/scene recovery did not prepare accepted Source filtering');
   if(s.shared_lighting.post.state.asked===null)assert.equal(s.shared_lighting.post.state.tier_glow,r.drawn.glow,'reload did not hand the glow to its owner');
   assert.equal(s.shared_lighting.post.state.ao_level,r.drawn.ao,'reload did not hand the AO to its owner');
   if(s.shared_lighting.post.state.ao_asked===null&&r.drawn.ao>0)assert(s.shared_lighting.post.ambient.renderer_ready&&s.shared_lighting.post.ambient.target_ready,'reload/recovery did not prepare the chosen AO');

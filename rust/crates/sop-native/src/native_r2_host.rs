@@ -49,15 +49,7 @@ pub fn tram_shoves(physics:&mut State,trams:Option<&crate::native_tram_service::
     }Ok(())
 }
 
-/// A Source arrest/recovery prefix already consumed for this one fixed step.
-/// Streaming retries retain its controls without replaying timers or actions.
-#[derive(Clone, Copy)]
-pub(super) struct Prefix {
-    pub epoch: u32,
-    pub dt: f64,
-    pub controls: Controls,
-    pub support:Option<crate::native_physics::driver::AdmissionSupport>,
-}
+pub(super) use crate::native_city_continuation::Prefix;
 
 /// Whole actual playable tile owners, not sparse probes pretending to certify
 /// an unready interior. Cold Source side preparation queries only these boxes.
@@ -219,9 +211,15 @@ impl App {
         // location after returning to driving.
         let centres=[at,owned.map_or(at,|(_,c,_)|[c.x,c.y]),if self.game.driving{at}else{[self.game.walker.x,self.game.walker.y]}];
         let me=self.player_air.current().map_or(centres[2],|(_,s)|s.point);
-        if let Some(proof)=self.r2_prefix.and_then(|p|p.support){ensure!(crate::native_ridden_host::support_current(proof,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref()),"R2 held finite admission body changed");}
-        if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=None;}
-        let mut admission_support=None;
+        if let Some(proof)=self.r2_prefix.and_then(|p|p.support){
+            let current=(proof.cpu_only()&&self.player_vehicle.city_id()==Some(proof.id)&&proof.matches_car(proof.id,&self.game.car,self.game.car_support.level))||crate::native_ridden_host::support_current(proof,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref());
+            if proof.cpu_only()&&!current{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=None;}}
+            else{ensure!(current,"R2 held finite admission body changed");}
+        }
+        // A satisfied CPU query request still owns its accepted floors until
+        // the whole preflight/Source prefix finishes, not merely this guard.
+        if let Some(prefix)=self.r2_prefix.as_mut()&&prefix.support.is_some_and(|p|!p.cpu_only()){prefix.support=None;}
+        let mut admission_support=self.r2_prefix.and_then(|p|p.support).filter(|p|p.cpu_only());
         let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids(),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support){Ok(p)=>p,Err(reason)=>{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason)}};
         let vehicle=|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id)));
         let car_proxy_relevant=|car:&sop_core::driving::Car,height:Option<f64>|->Result<bool>{
@@ -260,7 +258,7 @@ impl App {
                 if Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||near(v.car.x, v.car.y, v.car.speed())) {
                     if !ridden_plan.contains(v.id())&&!car_proxy_relevant(&v.car,v.support.height)?{continue;}
                     let held=traffic.actor_held(v.id());
-                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
+                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{crate::native_ridden_host::consumer_support(v,reason,&mut admission_support)?;if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
                     if ridden_plan.contains(v.id()){continue;}
                     let pose = if held { traffic.poses().iter().find(|p|p.id==v.id()).map(|p|p.transform)
                         .or_else(||self.city_motion.as_ref().and_then(|(_,b)|b.traffic_cycle_poses().iter().find(|p|p.id==v.id())).map(|p|p.transform))
@@ -285,7 +283,7 @@ impl App {
             for a in motion.loose() {
                 let v = a.vehicle();
                 if Some(v.id())!=owned_id && !ridden_plan.contains(v.id()) && near(v.car.x, v.car.y, v.car.speed()) && car_proxy_relevant(&v.car,v.support.height)? {
-                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&v.car,a.held(),&world).map_err(|e|anyhow::anyhow!("R2 loose consumer: {e:?}"))?{hold!(reason);}
+                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&v.car,a.held(),&world).map_err(|e|anyhow::anyhow!("R2 loose consumer: {e:?}"))?{crate::native_ridden_host::consumer_support(v,reason,&mut admission_support)?;if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
                     let pose = if a.held() {
                         a.retained_transform()
                             .context("R2 held loose pose unavailable")?
@@ -309,7 +307,10 @@ impl App {
         }
         if let Some(id) = self.player_vehicle.city_id()
             && Some(id)!=owned_id && near(self.game.car.x, self.game.car.y, self.game.car.speed()) && car_proxy_relevant(&self.game.car,self.game.car_support.height)? {
-                if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&self.game.car,self.game.car_held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 hosted consumer: {e:?}"))?{hold!(reason);}
+                if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&self.game.car,self.game.car_held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 hosted consumer: {e:?}"))?{
+                    if matches!(reason,"actual_legacy_consumer_support"|"actual_legacy_consumer_swept_support"){admission_support=Some(crate::native_physics::driver::AdmissionSupport::legacy_consumer_car(id,&self.game.car,self.game.car_support.level).map_err(|e|anyhow::anyhow!("actual hosted support envelope: {e:?}"))?);}
+                    if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);
+                }
                 let pose = car_transform(&self.game.car, &self.game.car_support, &world)
                     .map_err(|e| anyhow::anyhow!("R2 hosted primitive: {e:?}"))?;
                 input
@@ -376,9 +377,9 @@ impl App {
             else{road_peers+=1;}
         }
         ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=crate::native_physics::actors::contact_capacity::POLICE_CARS&&medical_peers<=crate::native_physics::actors::contact_capacity::MEDICAL_CARS&&fire_peers<=crate::native_physics::actors::contact_capacity::FIRE_CARS,"R2 local road/police/medical/fire peer envelope: road={road_peers}, police={police_peers}, medical={medical_peers}, fire={fire_peers}");
-        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),&ridden_plan)?{hold!(reason);}
-        if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world)?{hold!(reason);}
-        if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world)?{hold!(reason);}
+        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),&ridden_plan,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+        if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+        if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(refuse)=self.refuse.owner.as_deref_mut()&&let Some(reason)=refuse.append_r2(&mut input,&self.physics,epoch,&near,&world)?{hold!(reason);}
         if let Some(crowd) = &self.city_crowd {
             let mut civilian_proxies=0;

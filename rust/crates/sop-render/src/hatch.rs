@@ -1,4 +1,5 @@
 //! Fixed formed hatch: source compact motion/appearance and readiness-owned GPU data.
+mod filtering;
 use anyhow::{Result, ensure};
 use sop_world::models::HatchFittings;
 use std::f64::consts::TAU;
@@ -646,7 +647,7 @@ impl Renderer {
             );
         }
         let view = texture.create_view(&Default::default());
-        let sampler = self.device.create_sampler(&registration_sampler());
+        let sampler = self.device.create_sampler(&self.texture_filtering.sampler(registration_sampler()));
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("retained formed hatch"),
             layout: &layout,

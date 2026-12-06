@@ -1,5 +1,6 @@
 //! Authenticated Source traffic/direction art and original 44-byte vertices.
 //! Tile geometry is independent of the selected local rigid-post union.
+pub(crate) mod filtering;
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -373,7 +374,7 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: if self
+            anisotropy_clamp: self.texture_filtering.authored(if self
                 .adapter
                 .get_downlevel_capabilities()
                 .flags
@@ -382,7 +383,7 @@ impl Renderer {
                 8
             } else {
                 1
-            },
+            }),
             ..Default::default()
         });
         let pipeline_layout = self

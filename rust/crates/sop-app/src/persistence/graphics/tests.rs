@@ -431,3 +431,13 @@ fn roof_source_preview_and_commit_preserve_other_consumers_and_opaque_fields(){
  let before=prefs.effective().unwrap();let next=prefs.with_light_fx(false);let mut expected=before;expected.lights=false;assert_eq!(next.effective().unwrap(),expected);assert_eq!(prefs.effective().unwrap(),before);assert_eq!(prefs.edit_light_fx(false,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":[1,2]}"#);assert!(!GraphicsPrefs::load(&saved).effective().unwrap().lights);
  let loaded=GraphicsPrefs::load(&saved);assert!(!loaded.effective().unwrap().roofs&&!loaded.effective().unwrap().clutter);assert_eq!(loaded.effective().unwrap().ground_flat,8.);
 }
+
+#[test]
+fn filtering_chips_keep_opaque_source_members_and_write_only_canonical_aniso(){
+    let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
+    let original=prefs.effective().unwrap();let next=prefs.with_filtering(1).unwrap();assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),original);
+    let mut expected=original;expected.tier=Tier::Ultra;expected.aniso=0.5;assert_eq!(next.effective().unwrap(),expected);
+    for (chip,scale)in FILTERING_CHIPS.into_iter().enumerate(){assert_eq!(prefs.edit_filtering(chip as u8,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().aniso,scale);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
+    let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();assert!(prefs.with_filtering(5).is_err());assert_eq!(prefs.edit_filtering(5,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);
+    saved.fail=true;assert_eq!(prefs.edit_filtering(2,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.effective().unwrap().aniso,1.);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
+}

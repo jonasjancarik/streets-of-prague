@@ -63,6 +63,7 @@ pub(super) fn return_far(
     }
     Ok(())
 }
+#[allow(clippy::too_many_arguments,reason="Existing responder/skin/Scene inputs plus the same prefix's authenticated missing-support output")]
 pub(super) fn append(
     police: &mut native_police_main::State,
     world: &GroundView<'_>,
@@ -71,6 +72,7 @@ pub(super) fn append(
     people: &PeoplePrimitives,
     renderer: Option<&sop_render::Renderer>,
     finite: &crate::native_ridden_host::Plan,
+    support:&mut Option<crate::native_physics::driver::AdmissionSupport>,
 ) -> Result<Option<&'static str>> {
     if let Some(owner) = police.owner.as_mut() {
         if (owner
@@ -101,6 +103,7 @@ pub(super) fn append(
                 crate::native_physics::actors::legacy_car_consumer(&v.car, chase.held, world)
                     .map_err(|e| anyhow::anyhow!("R2 chase consumer: {e:?}"))?
             {
+                crate::native_ridden_host::consumer_support(v,reason,support)?;
                 return Ok(Some(reason));
             }
             let pose = if chase.held {

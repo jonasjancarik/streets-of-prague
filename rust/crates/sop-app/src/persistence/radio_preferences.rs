@@ -255,6 +255,10 @@ impl RadioPreferences {
     pub fn listener_count(&self) -> usize {
         self.listeners.len()
     }
+    /// The actual audio-context owner ended; it must not receive later edits.
+    pub fn unregister(&mut self, listener: ListenerId) {
+        self.listeners.retain(|id| *id != listener);
+    }
     pub fn blocked_units(&self) -> impl ExactSizeIterator<Item = &[u16]> {
         self.blocked.iter().map(|b| b.units.as_slice())
     }

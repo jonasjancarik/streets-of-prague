@@ -10,8 +10,11 @@
 //! reflections remain gated; their stored values stay opaque.
 //! Sound (Source's Sound tab: Sound, Car radio, Noise cancelling, Mixer) is a
 //! sibling page of the main rows, as Source keeps it on its own tab, with the
-//! shared sop_app::sound_settings rows; Car radio stays read-only until a
-//! browser radio owner exists. Source `settingsTab` chooses which page opens.
+//! shared sop_app::sound_settings rows. Car radio is editable while the
+//! browser radio owner (`crate::radio`, the shared Source controller) exists:
+//! its choice goes to that owner as Source `sound.setRadio` -> `radio.set`,
+//! which stores the intent itself; before sound starts the row keeps its
+//! stored value read-only. Source `settingsTab` chooses which page opens.
 //! Game (Source's Game tab) holds Source's Weather row (shared
 //! sop_app::weather_settings): Changing or a kind, applied by the host to the
 //! one Core Weather. It is saved with the game, never as a preference.
@@ -35,7 +38,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
-        roof_quality:false,canopy:false,light_fx:false,
+        roof_quality:false,canopy:false,light_fx:false,filtering:false,
         first_person: true,
         motion_blur: false,
         minimap,
@@ -47,7 +50,8 @@ pub fn supports(minimap: bool) -> Supports {
     }
 }
 
-/// What the browser can sound (Settings > Sound): no car radio owner yet; a
+/// What the browser can sound (Settings > Sound): the car radio while its
+/// owner exists (`radio`, also the Car radio bus producer); a
 /// producer on Engine, Tyres, City and birds, Rain and wind, and Bangs.
 /// Traffic around you only while the last passing update actually fed it
 /// (`traffic_audio::fed`). Horns and sirens is NOT complete: traffic horns
@@ -55,15 +59,16 @@ pub fn supports(minimap: bool) -> Supports {
 /// bell (`player_horn`, while the synth exists), shown by the row's partial
 /// note and `status().sound.horns`, but there is no siren voice, so the
 /// whole group stays unfed here. Trams have no browser producer.
-pub fn sound_supports(traffic: Option<crate::traffic_audio::Outcome>) -> sound::Supports {
+pub fn sound_supports(traffic: Option<crate::traffic_audio::Outcome>, radio: bool) -> sound::Supports {
     let traffic = crate::traffic_audio::fed(traffic);
     let fed = |b: Bus| match b {
         Bus::Engine | Bus::Tyres | Bus::City | Bus::Weather | Bus::Bangs => true,
         Bus::Traffic => traffic,
-        Bus::Horns | Bus::Trams | Bus::Radio => false,
+        Bus::Radio => radio,
+        Bus::Horns | Bus::Trams => false,
     };
     sound::Supports {
-        radio: false,
+        radio,
         fed: sop_app::persistence::preferences::BUSES.map(fed),
     }
 }
@@ -150,6 +155,11 @@ pub struct Settings<S> {
     /// (`Audio::player_horn_ready`, set by the host each render frame).
     player_horn: bool,
     police_audio:bool,
+    /// Some(a station is tuned) while the browser radio owner exists: Source
+    /// `sound.radioOn` reads the Radio then, else the stored intent.
+    radio: Option<bool>,
+    /// A Car radio choice for the owner (Source setRadio -> radio.set).
+    radio_request: Option<bool>,
 }
 
 pub fn key(name: &str) -> Option<Key> {
@@ -209,6 +219,8 @@ impl<S: Storage> Settings<S> {
             traffic: None,
             horns: None,
             player_horn: false,police_audio:false,
+            radio: None,
+            radio_request: None,
         }
     }
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
@@ -240,10 +252,42 @@ impl<S: Storage> Settings<S> {
     }
     /// The host's player-horn readiness this render frame. Display only.
     pub fn set_police_audio(&mut self,ready:bool){self.police_audio=ready;}
-    fn sound_supports(&self)->sound::Supports{let mut s=sound_supports(self.traffic);s.fed[3]=self.police_audio; s}
     pub fn language(&self)->sop_app::persistence::preferences::Lang{self.prefs.lang}
     pub fn set_player_horn(&mut self, ready: bool) {
         self.player_horn = ready;
+    }
+    /// The browser radio owner's state (`crate::radio::Radio::tuned`): the
+    /// Car radio row shows and edits it while Some; None (no owner, or it
+    /// went with its audio context) reads the stored Source intent again.
+    pub fn set_radio_owner(&mut self, tuned: Option<bool>) {
+        match tuned {
+            Some(on) => self.prefs.audio.radio_on = on,
+            None if self.radio.is_some() => {
+                self.prefs.audio.radio_on = sop_app::persistence::preferences::radio_intent(&self.store);
+            }
+            None => {}
+        }
+        self.radio = tuned;
+    }
+    /// The Car radio choice the owner must apply, once.
+    pub fn take_radio_request(&mut self) -> Option<bool> {
+        self.radio_request.take()
+    }
+    /// The owner's own caught `radio` intent write, for the page's save line.
+    pub fn observe_radio_save(&mut self, outcome: Option<PersistenceOutcome>) {
+        if outcome.is_some() {
+            self.last = outcome;
+        }
+    }
+    fn supports_sound(&self) -> sound::Supports {
+        let mut supports=sound_supports(self.traffic,self.radio.is_some());supports.fed[3]=self.police_audio;supports
+    }
+    /// A Sound edit: Car radio goes to the radio owner while it exists.
+    fn sound_edit(&mut self, edit: PreferenceEdit) {
+        match edit {
+            PreferenceEdit::Radio(on) if self.radio.is_some() => self.radio_request = Some(on),
+            edit => self.edit(edit),
+        }
     }
     /// Same shared start rule as native: only a stored choice replaces TPV.
     pub fn startup_view(&self) -> Option<View> {
@@ -370,7 +414,7 @@ impl<S: Storage> Settings<S> {
         sound::Snapshot {
             prefs: &self.prefs.audio,
             output,
-            supports: self.sound_supports(),
+            supports: self.supports_sound(),
             save: self.save(),
         }
     }
@@ -382,9 +426,9 @@ impl<S: Storage> Settings<S> {
             return false;
         }
         self.sound.focus(row);
-        match sound::set(row, value, &self.prefs.audio, self.sound_supports()) {
+        match sound::set(row, value, &self.prefs.audio, self.supports_sound()) {
             Some(edit) => {
-                self.edit(edit);
+                self.sound_edit(edit);
                 true
             }
             None => false,
@@ -423,9 +467,10 @@ impl<S: Storage> Settings<S> {
             };
         }
         if self.sound.is_open() {
-            let edit = self.sound.input(key, &self.prefs.audio, self.sound_supports());
+            let supports = self.supports_sound();
+            let edit = self.sound.input(key, &self.prefs.audio, supports);
             if let Some(edit) = edit {
-                self.edit(edit);
+                self.sound_edit(edit);
             }
             return Applied {
                 audio: edit.is_some(),
@@ -474,7 +519,7 @@ impl<S: Storage> Settings<S> {
             }
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -591,7 +636,9 @@ impl<S: Storage> Settings<S> {
                 "radio": self.prefs.audio.radio_on,
                 "volumes": sop_app::persistence::preferences::BUSES.map(|b| self.prefs.audio.volume(b)),
                 "selected": self.sound.is_open().then(|| self.sound.selected().id()),
-                "supports": self.sound_supports(),
+                "supports": self.supports_sound(),
+                // The browser radio owner (shared Source controller) exists.
+                "radio_owner": if self.radio.is_some() { "installed" } else { "awaiting_sound_start" },
                 // Traffic around you: installed (fed by the last update) or
                 // unavailable (with that update's reason), and muted by the
                 // stored Source sound off or a 0 % mix (it stays installed).

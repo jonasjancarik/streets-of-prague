@@ -1,5 +1,6 @@
 //! Authored static landmark atlases. World-space source vertices, original UVs
 //! and normals share the established camera, cutaway, Lambert light and fog.
+pub(crate) mod filtering;
 use anyhow::{Context, Result, ensure};
 use sop_world::{bounded::World, landmarks::Replacement, streaming::Ticket};
 use std::{
@@ -277,7 +278,7 @@ impl crate::Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let empty = self

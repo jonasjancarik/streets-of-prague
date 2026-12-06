@@ -124,7 +124,8 @@ impl App {
         let mut status=self.physics.status();
         status["actor_anchor"]=serde_json::json!(if self.player_vehicle.original_present(){"original_vehicle"}else if self.player_vehicle.city_id().is_some(){"owned_city_vehicle"}else{"walker"});
         #[cfg(feature="rapier-physics")]
-        {status["held_source_prefix"]=self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch).into();}
+        {status["held_source_prefix"]=self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch).into();
+        status["source_consumer_support"]=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support.filter(|s|s.cpu_only()).map(|s|serde_json::json!({"epoch":p.epoch,"id":s.id,"region":s.region,"cpu_only":true}))).into();}
         status["io"]=self.streaming.as_ref().map(|s|s.physics_io_status()).into();
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2{status["r2_people"]=self.city_crowd.as_ref().map(|c|c.rigid_contacts.status()).into();status["r2_external_people"]=serde_json::json!({"officers":self.police.owner.as_ref().map(|p|p.r2_people.status()),"inspector":self.police.inspector.as_ref().map(|i|i.r2_people.status())});}

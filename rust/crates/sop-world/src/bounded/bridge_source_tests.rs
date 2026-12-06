@@ -238,7 +238,7 @@ fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
         crate::streaming::TileId(2, 2),
     ))
     .unwrap()
-    .build(index)
+    .build(index.clone())
     .unwrap();
     let kerbs =
         crate::physics_source::kerbs::Prepared::prepare(&full.world.tiles[0].metadata, || false)
@@ -259,6 +259,42 @@ fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
     let packet=full.cpu_budget_bytes;let world=Arc::clone(&full.world);let weak=Arc::downgrade(&world);drop(full);
     super::weather_projection::check_actual_world(Arc::try_unwrap(world).ok().expect("actual weather World has no packet aliases"),packet);
     assert!(weak.upgrade().is_none(),"weather projection retained a heavy World");
+    drop(ordinary);
+    // The failed moving browser route needs a genuine0_1 support donor. Compare
+    // its complete ordinary producer (and the existing2_2 fixture) with the
+    // non-capturing recipe: only the absent IR reservation may differ.
+    let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    for id in [crate::streaming::TileId(0,1),crate::streaming::TileId(2,2)] {
+        let mut reference=None;
+        for recipe in [crate::tile_job::physics_budget::WorkerBudget::Generated,
+            crate::tile_job::physics_budget::WorkerBudget::SourceGround] {
+            let mut input=ready(TileBytes::fetch(&files,&index,id)).unwrap();
+            ready(input.fetch_shell(&files,&index,crate::building_shell::Request::Requested));
+            let packet=input.with_source_ground().with_worker_budget(recipe)
+                .build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,false,||false).unwrap();
+            assert!(packet.physics.as_ref().unwrap().is_none(),"support donor allocated an IR Collector");
+            assert!(packet.world.source_roof_readiness().is_ready(),"actual donor roofs incomplete");
+            let b=packet.world.tiles[0].metadata.r#box;
+            let mut probes=Vec::new();
+            for row in 1..8 {for column in 1..8 {
+                let x=b[0]+(b[2]-b[0])*column as f64/8.;
+                let y=b[1]+(b[3]-b[1])*row as f64/8.;
+                probes.push((packet.world.ground(x,y).to_bits(),packet.world.cell_at(x,y,0,0.)));
+            }}
+            let picture=packet.chunks.iter().map(|c|(c.material,c.role,
+                crate::asset_hash::sha256(bytemuck::cast_slice(&c.vertices)),
+                crate::asset_hash::sha256(bytemuck::cast_slice(&c.indices)))).collect::<Vec<_>>();
+            let receipt=(probes,picture,packet.source_digest,
+                crate::asset_hash::sha256(&packet.world.cells),packet.cpu_budget_bytes);
+            if let Some(old)=&reference {assert_eq!(old,&receipt,"support recipe changed canonical data or omitted geometry");}
+            else {reference=Some(receipt);}
+            eprintln!("actual support donor {id:?}: recipe={recipe:?} cold={} retained={}",recipe.bytes(),packet.cpu_budget_bytes);
+        }
+        let refused=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+            .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::SourceGround)
+            .build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false);
+        assert!(refused.err().unwrap().to_string().contains("without an IR Collector"));
+    }
 }
 
 #[test]

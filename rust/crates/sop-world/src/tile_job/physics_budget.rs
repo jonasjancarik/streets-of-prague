@@ -4,12 +4,18 @@ use super::*;
 use std::io::Read;
 pub const WORKER_BYTES: usize = 384 * 1024 * 1024;
 pub const CAPTURE_BYTES: usize = 336 * 1024 * 1024;
+/// Existing capture proof: 48 MiB inputs + 64 MiB IR/growth + 32 MiB
+/// stairs + 64 MiB other meshes + 128 MiB publication. A non-capturing
+/// support donor has NO IR Collector; every other category stays intact.
+const IR_GROWTH_BYTES: usize = 64 * 1024 * 1024;
 /// Same geometry recipe plus the unchanged Source pavement scratch. Offline
 /// facade buffers use the separately qualified maximum recipe instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerBudget {
     Maximum,
     Generated,
+    /// Same complete Source producer, only for non-capturing support donors.
+    SourceGround,
 }
 impl WorkerBudget {
     pub const fn for_facade_cache(cache: bool) -> Self {
@@ -23,6 +29,13 @@ impl WorkerBudget {
         match self {
             Self::Maximum => WORKER_BYTES,
             Self::Generated => CAPTURE_BYTES + crate::pavement_laying::SCRATCH_BYTES,
+            Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES + crate::pavement_laying::SCRATCH_BYTES,
+        }
+    }
+    pub(crate) const fn source_phase_bytes(self) -> usize {
+        match self {
+            Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES,
+            Self::Maximum | Self::Generated => CAPTURE_BYTES,
         }
     }
 }

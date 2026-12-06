@@ -1,5 +1,46 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R111 on 6 December
+
+1. Integration (`codex/rust-engine-completion`): complete the native departure/
+   parked-car route and browser out-and-back route with radio, weather, saves and
+   recovery. Browser18279636 already walks, boards and drives across2_1→2_2;
+   its return stops on a real donor reservation. Native04ad3b44 passes that
+   former support blocker and reaches730 steps before a standing-contact query
+   limit. Matching browser1e3eb80d completes its bounded radio check, then its
+   strict CPU audit exposes a missing named radio owner;2fb6509d fixes attribution.
+   Whole filtering52a8ac94 and identity9f12272c are integrated. Hold the next
+   production batch for the actual contact correction; reuse unchanged evidence.
+2. World (`bus_recovery`, `codex/rust-browser-police`): return full five-star
+   Police with sole Wanted authority, genuine all-peer birth/support, complete
+   model/Scene consumers and arrest/recovery wiring. Private until integrated;
+   existing bounded Police evidence does not qualify this full system.
+3. Vehicles (`sedan_recovery`): whole actual embedded identity, exact-executable
+   packaging and explicit bounded hosted version notice9f12272c returned from
+   `codex/rust-native-update-notice`. Next: the genuine missing Source Tram-shift
+   job, using the existing manual tram/mission/ordinary HUD/save contracts, is
+   queued behind the actual730-step standing-contact blocker. The owner fixes
+   conservative two-dimensional candidate queries in the existing paid scratch.
+   Complete authenticated CPU consumer support22aae4de is integrated. Radio38928b93
+   is integrated; nine shared policy/rule tests and twelve media/UI tests pass.
+   Actual bounded browser radio controls/media/save check passes with local
+   station fixtures; complete moving route and platform acceptance remain open.
+4. Presentation (`lighting_recovery`,
+   `codex/rust-native-texture-filtering-20261206`): return complete Source filtering
+   through actual sampler consumers and recovery is integrated. Real2_2 still
+   refuses overlay cells at face280/490 candidates aftere637e832; both failed
+   receipts stay and the plane reference passes. The owner diagnoses complete
+   arrangement complexity before another coherent return. Source Sharpness/
+   maxRatio is the actual next setting; half textures is a separate next-start
+   preference, not an invented render-half control. No limit waiver/content cut.
+
+Four actual Codex slots include integration; no Claude worker currently runs.
+The authorized horn/bell task already returned1ba04469 and was integrated, so
+do not duplicate it. Keep larger playable slices, focused development checks,
+one combined candidate, unchanged evidence reuse and serialized device runs.
+All stages4–10, all visual capabilities and secondary browser/platform scope stay.
+Older sections below are historical snapshots, not current worker assignments.
+
 ## Current critical path and owners, R107 on 6 December
 
 1. Integration: Native09d6b3c5 departure/parked lifecycle after genuine first-step,

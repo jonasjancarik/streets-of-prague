@@ -21,6 +21,9 @@ pub struct State {
     pub(crate) input: Inputs,
     required: Vec<TileId>,
     birth_required:Vec<TileId>,
+    // Preserve the actual Scene refusal until its next successful preflight.
+    // Not every support refusal originates in the Scene's footprint pin bank.
+    support_wait: Option<TileId>,
     pub wait: Option<&'static str>,
     _charge: TemporaryCpu,
 }
@@ -68,6 +71,7 @@ impl State {
             input: Inputs::default(),
             required: Vec::with_capacity(9),
             birth_required:Vec::with_capacity(9),
+            support_wait: None,
             wait: Some("source_colliders"),
             _charge: charge,
         })
@@ -80,6 +84,10 @@ impl State {
                 required: true,
                 priority: 0,
             })
+            .chain(self.support_wait.into_iter().map(|tile| Demand {
+                cpu_required: false, gpu_requested: true,
+                tile, required: true, priority: 0,
+            }))
             .chain(self.scene.support_demands())
             .chain(self.birth_required.iter().map(|&tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false}))
     }
@@ -102,7 +110,7 @@ impl State {
     /// page/cook lane. This cannot certify placement from a Ground-only donor.
     pub fn plan_police_sources(&mut self,coverage:&Coverage,regions:impl Iterator<Item=Result<[[f64;2];2]>>)->Result<()>{
         let mut union=[None;9];let mut count=0;
-        for tile in self.required.iter().copied().chain(self.scene.support_demands().map(|d|d.tile)){
+        for tile in self.required.iter().copied().chain(self.support_wait).chain(self.scene.support_demands().map(|d|d.tile)){
             if union.contains(&Some(tile)){continue;}
             ensure!(count<union.len(),"complete current player/finite Source IR union exceeds existing room9: {union:?}, next={tile:?}");
             union[count]=Some(tile);count+=1;
@@ -119,6 +127,7 @@ impl State {
 
     pub fn needs(&self, ticket: Ticket, tile: &PreparedTile) -> bool {
         (self.required.contains(&ticket.tile)||self.birth_required.contains(&ticket.tile)
+            || self.support_wait == Some(ticket.tile)
             || self.scene.support_demands().any(|d| d.tile == ticket.tile))
             && tile
                 .physics
@@ -142,10 +151,12 @@ impl State {
             .prepare_r2(self.epoch, &game.car, matrix, &self.input)
         {
             Ok(()) => {
+                self.support_wait = None;
                 self.wait = None;
                 Ok(true)
             }
-            Err(Error::Support(_)) => {
+            Err(Error::Support(tile)) => {
+                self.support_wait = Some(tile);
                 self.wait = Some("source_colliders");
                 Ok(false)
             }
@@ -289,7 +300,7 @@ impl State {
         self._charge.bytes()
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"cpu_reservation":self._charge.bytes(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
+        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"support_wait_tile":self.support_wait,"cpu_reservation":self._charge.bytes(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
     }
 }
 pub fn cold_bytes(

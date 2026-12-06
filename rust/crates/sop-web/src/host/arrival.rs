@@ -67,6 +67,8 @@ impl WebGame{
         let source=self.source.as_mut().context("Source arrival owner")?;
         let a=source.arrival.as_ref().context("Source load requires a prepared arrival")?;
         ensure!(a.ready&&a.request.raw==raw&&source.physics.as_ref().is_some_and(|p|p.epoch==a.previous_epoch),"Source arrival current document/scene/readiness");
+        // Source car.radio of the arriving car, checked before any commit.
+        let radio_saved=crate::native_saves_radio::read(source.arrival.as_ref().and_then(|a|a.session.baseline.as_ref()).context("arriving Source document")?)?;
         let mut a=source.arrival.take().expect("checked linear Source candidate");
         let old=source.traffic.as_mut().context("old Source city")?;
         a.city.pictures=old.pictures.take();if let Some(p)=a.city.pictures.as_mut(){p.reset_scene();}
@@ -86,6 +88,6 @@ impl WebGame{
         let crate::source::arrival::Request{raw,loan}=a.request;drop(raw);source.arrival_credit=Some(loan);
         self.horn_gameplay.release();self.accumulator=0.;self.pad.focus_lost();self.haptic_impact=0.;self.jump_pending=false;self.touch=Default::default();self.eye.reset();self.cockpit.reset();
         if let Some(x)=self.xr_graphics.as_mut(){self.game.view=View::Eye;x.seat_turn=0.;x.driving=self.game.driving;x.foot_heading=self.game.walker.h-x.head_heading;x.anchor_heading=if x.driving{self.game.car.h-x.head_heading}else{x.foot_heading};}
-        self.audio.begin_epoch();source.weather_reset()?;self.audio_throttle=0.;if let Some(map)=self.minimap.as_mut(){map.reset_scene();}Ok(())
+        self.audio.begin_epoch();self.radio_scene(radio_saved);let source=self.source.as_mut().context("Source arrival owner")?;source.weather_reset()?;self.audio_throttle=0.;if let Some(map)=self.minimap.as_mut(){map.reset_scene();}Ok(())
     }
 }

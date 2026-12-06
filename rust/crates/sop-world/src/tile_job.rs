@@ -492,6 +492,9 @@ impl TileBytes {
         ensure!(!cancelled(), "tile preparation cancelled");
         let worker_bytes=self.worker_budget.bytes().min(allowance);
         self.check_worker_profile()?;
+        ensure!(self.worker_budget != physics_budget::WorkerBudget::SourceGround
+            || self.source_ground_requested && !capture_physics && self.ground_spacing.is_none(),
+            "support worker requires ordinary Source ground without an IR Collector");
         let source_digest = self.source_digest();
         let decoded_metadata = unpack(&self.metadata)?;
         let mut metadata_budget = decoded_metadata
@@ -780,7 +783,7 @@ impl TileBytes {
             facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),
             facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024,
         ]);
-        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([physics_budget::CAPTURE_BYTES,self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
+        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([self.worker_budget.source_phase_bytes(),self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,

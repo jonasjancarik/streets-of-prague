@@ -76,6 +76,19 @@ pub struct State {
     _memory: GraphMemory,
 }
 impl State {
+    /// Borrow the SAME manual tram/passenger owner for the mission's Source
+    /// phase. No body lookup, passenger mutation, timer or RNG is performed.
+    pub fn mission(&self,epoch:u32)->Result<Option<sop_core::tram_mission::Observation<'_>>>{
+        let Some(id)=self.ride.vehicle.filter(|id|self.service.driven(*id))else{return Ok(None);};
+        ensure!(epoch==self.epoch,"actual tram mission epoch");
+        let vehicle=self.service.actor(id).context("actual driven mission tram")?;
+        let manual=vehicle.manual.as_ref().context("actual manual mission tram")?;
+        let p=self.seat()?.context("actual driven mission seat")?.part;
+        let at=self.passengers.at.map(|n|self.passengers.mission_stop(&self.service,n)).transpose()?.map(|s|s.key);
+        let next=self.passengers.next.map(|(n,_)|self.passengers.mission_stop(&self.service,n)).transpose()?;
+        let result=sop_core::tram_mission::Observation{epoch:u64::from(epoch),scope:&self.scope,vehicle:id,point:[p.x,p.y],doors:manual.doors,at,next,on:self.passengers.on,off:self.passengers.off};
+        result.validate()?;Ok(Some(result))
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         epoch: u32,

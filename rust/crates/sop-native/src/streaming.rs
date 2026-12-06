@@ -51,7 +51,7 @@ const POLE_NATIVE_BYTES:usize=0;
 /// Ground relief/sky-view atlas slots: the 49 resident pages, the one R1
 /// replacement page that coexists with its old page, and one spare.
 pub(crate) const GROUND_RELIEF_CAPACITY:u32=51;
-const CPU_ADMISSION_BYTES:usize=sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
+const CPU_ADMISSION_BYTES:usize=sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -70,8 +70,11 @@ pub struct StreamView {
     pub support_target: Option<[f64;2]>,
 }
 #[derive(Clone,Copy,PartialEq)]
-enum SupportRegion { Rider([[f64;2];2]), SourceCrowd([[f64;2];2]) }
-impl SupportRegion { fn bounds(self)->[[f64;2];2]{match self{Self::Rider(b)|Self::SourceCrowd(b)=>b}} }
+enum SupportRegion { Rider([[f64;2];2]), SourceCrowd([[f64;2];2]), SourceConsumer([[f64;2];2]) }
+// One discriminant plus the same aligned four f64 values as the old two-way
+// owner; adding the CPU query role does not grow this prepaid inline storage.
+const _:()=assert!(std::mem::size_of::<SupportRegion>()==5*std::mem::size_of::<f64>());
+impl SupportRegion { fn bounds(self)->[[f64;2];2]{match self{Self::Rider(b)|Self::SourceCrowd(b)|Self::SourceConsumer(b)=>b}} }
 pub struct Streaming {
     pub(crate) shadow_gpu:sop_world::streaming::TemporaryGpu,
     pub(crate) car_shade_gpu:Option<sop_world::streaming::TemporaryGpu>,
@@ -252,6 +255,9 @@ impl Streaming {
         self.constructor_replacement.as_ref()
     }
     pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {self.set_support_region(bounds.map(SupportRegion::Rider));}
+    pub(crate) fn set_consumer_support(&mut self,bounds:[[f64;2];2]){self.set_support_region(Some(SupportRegion::SourceConsumer(bounds)));}
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn consumer_support(&self)->Option<[[f64;2];2]>{match self.rider_support{Some(SupportRegion::SourceConsumer(bounds))=>Some(bounds),_=>None}}
     pub(crate) fn set_source_crowd_support(&mut self,bounds:[[f64;2];2]) {self.set_support_region(Some(SupportRegion::SourceCrowd(bounds)));}
     fn set_support_region(&mut self,region:Option<SupportRegion>){if self.rider_support!=region{self.rider_support=region;self.last_demand=None;}}
     pub fn navigation_route_status(&self) -> serde_json::Value {
@@ -665,7 +671,7 @@ impl Streaming {
         })
     }
     pub(crate) fn street_detail_admission_ready(&self,bytes:usize)->bool{
-        if self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some_and(|region|match region{SupportRegion::Rider(b)=>!self.ready_region(b),SupportRegion::SourceCrowd(b)=>!self.source_crowd_region_ready(b)}){return false;}
+        if self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some_and(|region|match region{SupportRegion::Rider(b)=>!self.ready_region(b),SupportRegion::SourceCrowd(b)|SupportRegion::SourceConsumer(b)=>!self.source_crowd_region_ready(b)}){return false;}
         let worker=self.r1_worker_budget().bytes().saturating_sub(self.worker_pool.idle_bytes()+self.worker_pool.lent_bytes());
         bytes.checked_add(worker).is_some_and(|need|need<=self.cache.cpu_limit().saturating_sub(self.cache.counts().cpu_bytes))
     }
@@ -684,6 +690,10 @@ impl Streaming {
             );
         }
     }
+    /// GPU candidates prepared under an earlier material request must publish
+    /// or retire before an image-sampler transaction can start. CPU-only jobs
+    /// are compatible: their later GPU preparation reads the accepted request.
+    pub(super) fn filtering_quiescent(&self)->bool{self.uploads.is_empty()&&!self.upgrades.active()}
     pub(super) fn optional_source_jobs(&self) -> usize {
         self.close
             .pending_jobs()
@@ -851,7 +861,7 @@ impl Streaming {
                 }
             }
             if let Some(region)=self.rider_support {
-                if let SupportRegion::SourceCrowd(bounds)=region {
+                if let SupportRegion::SourceCrowd(bounds)|SupportRegion::SourceConsumer(bounds)=region {
                     for tile in self.coverage.source_support(bounds)? {
                         if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.cpu_required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{ cpu_required: true, gpu_requested: false,tile,priority:0,required:false});}
                     }
@@ -1193,7 +1203,9 @@ impl Streaming {
             .collect()
     }
     pub fn device_reset(&mut self) {
-        // Called only after the old renderer/device retired and a new one published.
+        // Called after the old renderer retires, BEFORE replacement admission,
+        // and idempotently at publication (including the initial renderer).
+        // CPU geometry, collision and source jobs keep their existing owners.
         self.shadow_failed_gpu=None;
         self.uploads.clear();
         self.wires.gpu_reset();

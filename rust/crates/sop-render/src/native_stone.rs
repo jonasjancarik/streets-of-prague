@@ -1,6 +1,7 @@
 //! Representative live native stone2–4. Other facade kinds remain actual
 //! complete FlatLit geometry. This consumes the existing coherent HDR/atmosphere
 //! profile; it does not choose a backend or admit whole building/postFX parity.
+mod filtering;
 use super::{CameraUniform, shared_lighting::LightingUniform};
 use super::{
     building_plaster_mips::ReadyPlaster, building_stone_frame::StoneTransforms,
@@ -220,6 +221,24 @@ impl ReadyNativeStone {
         samples: u32,
         shadow_quality:crate::shadow_quality::Quality,
     ) -> Result<Self> {
+        Self::prepare_with_samples_shadow_and_filtering(adapter,device,queue,owner,loss,camera_layout,shared_layout,shared_token,plaster,initial,samples,shadow_quality,Default::default()).await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn prepare_with_samples_shadow_and_filtering(
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        owner: &Arc<()>,
+        loss: &DeviceLossState,
+        camera_layout: &wgpu::BindGroupLayout,
+        shared_layout: &wgpu::BindGroupLayout,
+        shared_token: &Arc<()>,
+        plaster: ReadyPlaster,
+        initial: &NativeStoneFrame,
+        samples: u32,
+        shadow_quality:crate::shadow_quality::Quality,
+        filtering:crate::texture_filtering::Filtering,
+    ) -> Result<Self> {
         super::source_scene::validate_multisample_formats(
             adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float),
             adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float),
@@ -264,8 +283,8 @@ impl ReadyNativeStone {
             entries: &[uniform(0, 320, wgpu::ShaderStages::VERTEX_FRAGMENT)],
         });
         let samplers = [
-            device.create_sampler(&super::building_plaster_mips::material_sampler()),
-            device.create_sampler(&noise_sampler()),
+            device.create_sampler(&filtering.sampler(super::building_plaster_mips::material_sampler())),
+            device.create_sampler(&filtering.sampler(noise_sampler())),
         ];
         let view = plaster.texture().create_view(&Default::default());
         let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -455,6 +474,7 @@ impl ReadyNativeStone {
         pass.set_bind_group(1, &self.material, &[]);
         pass.set_bind_group(2, &self.transform, &[]);
     }
+    pub(crate) fn filtering_noise(&self)->&wgpu::Sampler{&self._samplers[1]}
     pub(crate) fn plaster_view(&self) -> wgpu::TextureView {
         self._plaster.texture().create_view(&Default::default())
     }

@@ -1,4 +1,5 @@
 //! Source bridgeStoneMap; same shared GRIT/weather, no geometry or physical owner.
+mod filtering;
 use crate::{Renderer, source_scene::SCENE_FORMAT};
 use anyhow::{Context, Result, ensure};
 use sop_world::{Vertex, bridge_stone::Skin};
@@ -256,7 +257,7 @@ impl Renderer {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                anisotropy_clamp: 4,
+                anisotropy_clamp: self.texture_filtering.authored(4),
                 ..Default::default()
             });
             let noise = self.device.create_sampler(&wgpu::SamplerDescriptor {

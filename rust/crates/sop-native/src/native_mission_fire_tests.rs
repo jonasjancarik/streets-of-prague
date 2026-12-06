@@ -239,7 +239,7 @@ fn fire_cleanup_preserves_existing_and_visible_cars_then_transfers_only_one_made
             made,
             ..Default::default()
         };
-        let mut cargo = Cargo {
+        let mut cargo = Cargo {tram:None,
             epoch: 7,
             ground: &World,
             budget: graph.budget(),
