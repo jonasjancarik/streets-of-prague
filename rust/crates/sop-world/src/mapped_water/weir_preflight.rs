@@ -251,7 +251,7 @@ fn actual_cold_half_weir_pair_4_0() -> Result<()> {
     // Executed unmodified TS buildBuildings plus tileWorker Float32/base lift:
     // ordered position/normal/color/drapeUv words cover triangle winding and
     // every original44B attribute, rather than only an aggregate face census.
-    assert_eq!(crate::asset_hash::hex(crate::asset_hash::sha256(bytemuck::cast_slice(manes))),"564b4f05ff7aee002b6d394149b3c6b9c1913cc8f9df05cbaf5a1f1aff2749eb","actual Source Mánes ordered world-space triangles/attributes");
+    assert_eq!(crate::asset_hash::sha256(bytemuck::cast_slice(manes)),[0x56,0x4b,0x4f,0x05,0xff,0x7a,0xee,0x00,0x2b,0x6d,0x39,0x41,0x49,0xb3,0xc6,0xb9,0xc1,0x91,0x3c,0xc8,0xf9,0xdf,0x05,0xcb,0xaf,0x5a,0x1f,0x1a,0xff,0x27,0x49,0xeb],"actual Source Mánes ordered world-space triangles/attributes");
     assert_eq!(manes.as_chunks::<3>().0.iter().filter(|tri|tri.iter().all(|v|v.normal[1]>0.99)).count(),17);
     assert_eq!(manes.as_chunks::<3>().0.iter().filter(|tri|tri.iter().all(|v|v.normal[1]==0.)).count(),38);
     assert_eq!(manes.iter().map(|v|v.position[1]).fold(f32::INFINITY,f32::min).to_bits(),(base as f32).to_bits());
