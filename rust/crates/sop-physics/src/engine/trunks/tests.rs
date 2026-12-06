@@ -53,7 +53,7 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     let raw=std::fs::read(path).unwrap();assert!(raw.len()<=16*1024*1024);
     let record:serde_json::Value=serde_json::from_slice(&raw).unwrap();let last=record.get("last").unwrap_or(&record);
     let steps=last["physics"]["scene"]["steps"].as_u64().unwrap();
-    let old=steps==16890;let parking=steps==730;let standing=steps==1333;assert!(old||parking||standing||steps==5034);
+    let old=steps==16890;let parking=steps==730;let standing=steps==1333;let cook_hold=steps==1680;assert!(old||parking||standing||cook_hold||steps==5034);
     let r2=&last["physics"]["r2"];
     let mut bodies=Vec::new();
     let mut add=|value:&serde_json::Value,d:sop_core::vehicle::Dimensions|{
@@ -73,13 +73,14 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         add(&row["readback"],dims);
     }
     for row in r2["ridden_bikes"].as_array().unwrap(){let kind=match row["readback"]["kind"].as_str().unwrap(){"bike"=>sop_core::two_wheel::Kind::Bike,"moto"=>sop_core::two_wheel::Kind::Moto,_=>panic!("actual source two-wheel")};add(&row["readback"],sop_core::driving::Car::from_two_wheel(kind,0.,0.,0.).unwrap().dimensions());}
-    let roots=bodies.len();assert_eq!(roots,if old{8}else if parking{206}else if standing{266}else{5});
-    if standing{eprintln!("R163 captured PARTIAL Inputs: Original+247 four-wheel+18 ridden; detached non-home prop/complete actor input state absent. This is query evidence, not exact live preflight replay.");}
+    let roots=bodies.len();assert_eq!(roots,if old{8}else if parking{206}else if standing{266}else if cook_hold{306}else{5});
+    if standing||cook_hold{eprintln!("R163/R165 captured PARTIAL Inputs: {roots} Original/road/ridden bodies; detached non-home prop/complete actor input state absent. This is query evidence, not exact live preflight replay or cook-fit proof.");}
     // Same complete fixed1058-slot dense storage as production; only actual
     // captured bodies populate its checked prefix. Every installed Source tree
     // is still visited; this does not reconstruct uncaptured actor/prop Inputs.
     let mut bodies=body_scratch(bodies);
-    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    // Read the same authenticated existing data without linking/copying it into a worker checkout.
+    let files=Files(std::env::var_os("SOP_FUNI_STANDING_DATA").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let source=PreparedTrees::prepare().unwrap();let templates=[Template::prepare(&source,4).unwrap(),Template::prepare(&source,5).unwrap()];
@@ -98,7 +99,7 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         }
         eprintln!("captured standing tile{pair:?}: rows={}, work={}, cumulative={work}, row_cost_bins(<=32,<=64,<=256,>256)={bins:?}",standing.instances.count(),work-before);
     }
-    assert_eq!(total,if old{2726}else if parking{1595}else if standing{1991}else{974});assert!(work<=65536);
+    assert_eq!(total,if old{2726}else if parking{1595}else if standing{1991}else if cook_hold{1595}else{974});assert!(work<=65536);
     eprintln!("actual captured standing reader: {total} source rows,{roots} actual body roots with conservative Source-class dimensions/1.3m sweeps, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",Trunks::records_bytes());
 }
 #[test]
@@ -113,16 +114,23 @@ fn standing_body_rows_cover_brute_force_bounds_without_far_axis_work() {
     // Same existing 1024-car union, true long-body extents, negative row
     // boundaries and empty rows. The index may return conservative extras;
     // it must retain every actual touching body, including exact tangencies.
-    let bodies:Vec<_>=(0..1024).map(|i|{
+    let mut bodies:Vec<_>=(0..1024).map(|i|{
         let x=(i%32) as f64*7.-112.;let z=(i/32) as f64*40.-640.;
         let half=DVec3::new(if i%7==0{14.}else{2.5},1.6,if i%11==0{18.}else{1.5});
         let c=DVec3::new(x,0.,z);Some(Bounds{min:c-half,max:c+half})
     }).collect();
+    // Cached integral keys and both fallback directions are the same actual
+    // f64 row predicate. No global coordinate bound or geometry clamp is added.
+    for key in [f64::from(i16::MIN),f64::from(i16::MIN)-128.,f64::from(i16::MAX)+128.]{let centre=DVec3::new(0.,0.,(key+0.5)*BODY_ROW);bodies.push(Some(Bounds{min:centre-DVec3::splat(1.),max:centre+DVec3::splat(1.)}));}
     let original=bodies.clone();let mut bodies=body_scratch(bodies);let mut work=0;
     let query=body_query(&mut bodies,&mut work).unwrap();
-    for clip in [[-110.,-642.,-109.5,-640.],[-98.,-32.,-96.,0.],[-1.,-1.,1.,1.],[-126.,-658.,-126.,-658.],[110.,600.,125.,620.]] {
-        let mut scan=query.candidates(clip,&mut work).unwrap();let mut found=Vec::new();
+    assert!(query.rows.iter().any(|r|r.key==i16::MIN));
+    let mut key_work=0;for row in query.rows{assert_eq!(row_key(*row,query.bodies,&mut key_work),body_row(&query.bodies[usize::from(row.first)]));}
+    let far_low=(f64::from(i16::MIN)-128.+0.5)*BODY_ROW;let far_high=(f64::from(i16::MAX)+128.+0.5)*BODY_ROW;
+    for clip in [[-110.,-642.,-109.5,-640.],[-98.,-32.,-96.,0.],[-1.,-1.,1.,1.],[-126.,-658.,-126.,-658.],[110.,600.,125.,620.],[-1.,far_low-1.,1.,far_low+1.],[-1.,far_high-1.,1.,far_high+1.],[-1000.,-1.,-999.,1.],[999.,-1.,1000.,1.]] {
+        let mut scan=query.candidates(clip,&mut work).unwrap();let padded=scan.clip;let mut found=Vec::new();
         while let Some(b)=scan.next(&mut work).unwrap(){found.push([b.min.to_array(),b.max.to_array()]);}
+        let ordered:Vec<_>=query.bodies.iter().filter(|b|b.min.x<=padded[2]&&b.max.x>=padded[0]&&b.min.z<=padded[3]&&b.max.z>=padded[1]).map(|b|[b.min.to_array(),b.max.to_array()]).collect();assert_eq!(found,ordered,"same complete candidate order, including conservative padding");
         for b in original.iter().flatten().filter(|b|b.min.x<=clip[2]&&b.max.x>=clip[0]&&b.min.z<=clip[3]&&b.max.z>=clip[1]){
             assert!(found.contains(&[b.min.to_array(),b.max.to_array()]),"no missing exact 2D overlap");
         }

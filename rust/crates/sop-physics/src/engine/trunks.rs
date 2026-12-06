@@ -241,7 +241,13 @@ impl Refusal {
     fn sweep(&mut self, value:f64){if !value.is_finite()||value>self.max_sweep{self.max_sweep=value;}}
 }
 #[derive(Clone, Copy, Default)]
-struct BodyRow { first: u16, end: u16 }
+struct BodyRow { first: u16, end: u16, key:i16 }
+// A cached key is the EXACT integral f64 body_row value, never a quantized
+// coordinate. Sentinel/out-of-range rows keep the original f64 computation.
+fn row_key(row:BodyRow,bodies:&[Bounds],work:&mut usize)->f64{
+    *work+=1; // One actual row/key read.
+    if row.key==i16::MIN{*work+=1;body_row(&bodies[usize::from(row.first)])}else{f64::from(row.key)}
+}
 struct BodyScratch {
     bodies: [Bounds; BODY_CAPACITY],
     rows: [BodyRow; BODY_CAPACITY],
@@ -292,7 +298,10 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
         *work += 2; // Actual bounds read plus row-key comparison.
         let key=body_row(b);
         if key!=previous {
-            scratch.rows[count]=BodyRow {first:u16::try_from(i).map_err(|_|Error::Limit)?,end:0};count+=1;previous=key;
+            *work+=2; // The two actual checked cache-range comparisons, once per row.
+            let above=key>f64::from(i16::MIN);let below=key<=f64::from(i16::MAX);
+            let cached=if above&&below{key as i16}else{i16::MIN};
+            scratch.rows[count]=BodyRow {first:u16::try_from(i).map_err(|_|Error::Limit)?,end:0,key:cached};count+=1;previous=key;
         }
         scratch.rows[count-1].end=u16::try_from(i+1).map_err(|_|Error::Limit)?;
     }
@@ -324,17 +333,25 @@ impl<'a> BodyCandidates<'a> {
                 continue;
             }
             if self.cursor == self.rows.len() {return Ok(None);}
-            *work += 2; // Actual row span AND its first-body row-key read.
-            if *work > 65536 {return Err(Error::Limit);}
             let row=self.rows[self.cursor];self.cursor+=1;
+            let key=row_key(row,self.bodies,work);
+            if *work > 65536 {return Err(Error::Limit);}
             // Occupied rows are ordered. This exact upper guard replaces a
             // second global binary search, including when the window is empty.
-            if body_row(&self.bodies[usize::from(row.first)])>self.upper_row {
+            if key>self.upper_row {
                 self.cursor=self.rows.len();return Ok(None);
             }
             let first=usize::from(row.first);let bodies=&self.bodies[first..usize::from(row.end)];
             let start = bodies.partition_point(|b| {*work+=1;centre_x(b)<self.lower});
-            let end = bodies.partition_point(|b| {*work+=1;centre_x(b)<=self.upper});
+            if *work>65536{return Err(Error::Limit);}
+            // Nothing can lie in the closed interval after an empty lower
+            // suffix. Otherwise read its actual first centre once; most remote
+            // trees miss here without repeating the complete upper search.
+            if start==bodies.len(){continue;}
+            *work+=1;let first_centre=centre_x(&bodies[start]);
+            if *work>65536{return Err(Error::Limit);}
+            if first_centre>self.upper{continue;}
+            let end = start+bodies[start..].partition_point(|b| {*work+=1;centre_x(b)<=self.upper});
             if *work > 65536 {return Err(Error::Limit);}
             self.at=first+start;self.until=first+end;
         }
@@ -349,8 +366,7 @@ impl BodyQuery<'_> {
         let lower_row=((bottom-self.half_z-pad)/BODY_ROW).floor();
         let upper_row=((top+self.half_z+pad)/BODY_ROW).floor();
         let start=self.rows.partition_point(|r| {
-            *work+=2; // Row-span read AND actual first-body bounds read.
-            body_row(&self.bodies[usize::from(r.first)])<lower_row
+            row_key(*r,self.bodies,work)<lower_row
         });
         if *work>65536 {return Err(Error::Limit);}
         Ok(BodyCandidates {bodies:self.bodies,rows:&self.rows[start..],cursor:0,at:0,until:0,
@@ -1529,16 +1545,11 @@ impl Scene {
             if self.trunks.is_none() {
                 self.trunks = cold.take();
             }
-            self.trunks.as_mut().unwrap().wait = Some(if work_hold {
-                "canonical_wood_cook_work_capacity"
-            } else {
-                "scene_trunk_shape_capacity"
-            });
-            return Ok(selected
-                .iter()
-                .flatten()
-                .next()
-                .map(|c| (c.ticket.tile, c.ordinal)));
+            let wait=if work_hold{"canonical_wood_cook_work_capacity"}else{"scene_trunk_shape_capacity"};
+            let first=selected.iter().flatten().next().map(|c|(c.ticket.tile,c.ordinal));
+            let bank=self.trunks.as_mut().unwrap();
+            if bank.wait!=Some(wait){tracing::error!(target:"sop_physics::standing",wait,work,cold_work,body_count=refusal.bodies,needed,?first,current,old_bytes,candidate_bytes,new_bytes,peak,"standing complete query/cook admission held");}
+            bank.wait=Some(wait);return Ok(first);
         }
         if self.trunks.is_none() {
             self.trunks = cold.take();
