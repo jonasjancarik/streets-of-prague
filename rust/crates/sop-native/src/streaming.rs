@@ -1203,7 +1203,9 @@ impl Streaming {
             .collect()
     }
     pub fn device_reset(&mut self) {
-        // Called only after the old renderer/device retired and a new one published.
+        // Called after the old renderer retires, BEFORE replacement admission,
+        // and idempotently at publication (including the initial renderer).
+        // CPU geometry, collision and source jobs keep their existing owners.
         self.shadow_failed_gpu=None;
         self.uploads.clear();
         self.wires.gpu_reset();

@@ -5091,6 +5091,9 @@ impl App {
         self.last_device_fault = Some(fault);
         let retired=native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted");
         drop(retired);
+        // The dead renderer's pages no longer own GPU resources. Release their
+        // ledger charges before admitting the replacement's cold M013 uploads.
+        if let Some(stream) = &mut self.streaming { stream.device_reset(); }
         self.initialize();
         true
     }
@@ -8900,6 +8903,7 @@ impl App {
                 "callback":loss.as_ref().map(|l|serde_json::json!({"reason":format!("{:?}",l.reason),"message":l.message}))}));
             if loss.is_none(){self.retired_device_loss=Some((generation,observer,gpu.renderer.queue.clone()));}
             drop(gpu);
+            if let Some(stream) = &mut self.streaming { stream.device_reset(); }
             self.initialize();
             return serde_json::json!({"destroy_requested":true,"generation":generation});
         }
