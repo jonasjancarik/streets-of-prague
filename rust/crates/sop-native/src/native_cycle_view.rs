@@ -1092,6 +1092,8 @@ impl CycleView {
     #[cfg(not(target_arch="wasm32"))]
     pub fn natural_inspector_selected(&self)->Option<bool>{self.natural.as_ref().map(|n|n.inspector_selected())}
     #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn natural_budget_matches(&self,budget:&sop_core::network::GraphBudget)->bool{self.natural.as_ref().is_some_and(|n|n.same_budget(budget))}
+    #[cfg(not(target_arch="wasm32"))]
     pub fn natural_status(&self)->Option<serde_json::Value>{self.natural.as_ref().map(|n|n.status())}
     #[cfg(not(target_arch="wasm32"))]
     pub fn natural_umbrella_hand(&self,id:CityActorId,revision:sop_core::crowd::PoseRevision)->Result<Option<[f64;3]>>{self.natural.as_ref().map(|n|n.hand(&self.detailed.prepared,id,revision)).transpose().map(Option::flatten)}
