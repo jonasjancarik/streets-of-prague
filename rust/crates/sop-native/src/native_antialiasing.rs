@@ -17,7 +17,8 @@ impl Credit {
 pub(super) const CPU_BYTES: usize = std::mem::size_of::<Option<Credit>>()
     + std::mem::size_of::<crate::native_render_targets::CacheHandoff>()
     + std::mem::size_of::<String>()
-    + 3 * sop_app::settings::WIDTH;
+    + 4 * sop_app::settings::WIDTH
+    + std::mem::size_of::<sop_app::settings::Item>();
 impl Gpu {
     pub(super) fn replace_antialiasing<T>(
         &mut self,
