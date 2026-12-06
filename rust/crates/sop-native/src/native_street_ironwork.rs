@@ -495,8 +495,10 @@ impl GpuCredit {
             .reserve_temporary_gpu(render::GPU_RETAINED as usize)
             .context("ironwork full candidate resident GPU credit")?;
         let queue = cache
-            .reserve_temporary_gpu(render::assets::BASE_BYTES + source::GEOMETRY_BYTES)
-            .context("ironwork complete image/geometry Queue credit")?;
+            .reserve_temporary_gpu(
+                render::assets::BASE_BYTES + source::GEOMETRY_BYTES + render::MIP_TEMPORARY_BYTES,
+            )
+            .context("ironwork complete image/geometry Queue and temporary mip GPU credit")?;
         Ok(Self {
             _cpu: cpu,
             _gpu: gpu,
