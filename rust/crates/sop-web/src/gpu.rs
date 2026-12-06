@@ -36,7 +36,7 @@ pub(super) struct BrowserGpu {
 }
 impl BrowserGpu {
     pub(super) fn shadow_recipe_cpu_bytes(&self)->usize{self._recipe_cpu.as_ref().map_or(0,|p|p.bytes())}
-    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,cold:Cold,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Self> {
+    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,cold:Cold,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Box<Self>> {
         let Cold{streamed,quality,rows,shadow,recipe_cpu}=cold;
         let backends = match backend {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
@@ -108,13 +108,16 @@ impl BrowserGpu {
         surface.configure(&renderer.device, &config);
         let depth = (!materials).then(||renderer.texture(width,height,true).create_view(&Default::default()));
 
-        Ok(Self {
+        // The host already retains this owner in a Box. Return that same
+        // allocation rather than carrying another complete Renderer through
+        // every enclosing async result on the bounded Wasm stack.
+        Ok(Box::new(Self {
             surface,
             renderer,
             config,
             depth,
             target:None,target_credit:None,target_failed_credit:None,device_ratio:1.,shadow_failed:None,_recipe_cpu:recipe_cpu,
-        })
+        }))
     }
     pub async fn prepare_materials(&mut self,request:Materials<'_>)->Result<()> {
         let Materials{pixels,mvp,input,camera,ambient,volume,resolution}=request;

@@ -4,7 +4,7 @@
 use super::*;
 use glam::{DMat4,DQuat,DVec3};
 pub(super) struct Graphics {
-    pub(super) gpu:crate::gpu::BrowserGpu,
+    pub(super) gpu:Box<crate::gpu::BrowserGpu>,
     pub(super) eye_frames:u64,
     view:View,
     origin:DVec3,

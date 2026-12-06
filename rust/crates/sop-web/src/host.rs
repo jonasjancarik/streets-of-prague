@@ -996,7 +996,7 @@ impl WebGame {
     ) -> Result<(), JsValue> {
         // GLES dispatches completion callbacks while polling. This read-only
         // poll must precede the gate; held frames cannot rely on advance().
-        if let Some(gpu)=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()){
+        if let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){
             gpu.renderer.poll_device_loss().map_err(js_error)?;
         }
         if let Some(source)=self.source.as_mut(){
@@ -1004,7 +1004,7 @@ impl WebGame {
             source.begin_actor_frame().map_err(js_error)?;
         }
         let result=self.advance(dt, throttle, steer, brake, run, strafe);
-        if let Some(source)=self.source.as_ref()&&let Some(gpu)=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()){source.submit_actor_frame(&gpu.renderer.queue);}
+        if let Some(source)=self.source.as_ref()&&let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){source.submit_actor_frame(&gpu.renderer.queue);}
         result.map_err(js_error)
     }
 
@@ -1022,7 +1022,7 @@ impl WebGame {
     /// Read-only completion polling for the accelerated ordinary-control host.
     /// JS yields between calls; no mutable Rust host borrow crosses that await.
     pub fn actor_queue_ready(&self)->Result<bool,JsValue>{
-        let gpu=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()).ok_or_else(||js_error("graphics recovery in progress"))?;
+        let gpu=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()).ok_or_else(||js_error("graphics recovery in progress"))?;
         gpu.renderer.poll_device_loss().map_err(js_error)?;
         Ok(self.source.as_ref().is_none_or(|s|s.actor_frame_ready()))
     }
@@ -1030,7 +1030,7 @@ impl WebGame {
     pub fn graphics_lost(&self) -> bool {
         if self.gpu.as_ref().is_some_and(|g|g.shadow_failed.is_some()){return true;}
         self.destroyed_by_host
-            || self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref())
+            || self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref())
                 .is_none_or(|g| g.renderer.device_loss().is_lost())
     }
     pub fn destroy_device(&mut self) -> Result<(), JsValue> {
@@ -1122,7 +1122,7 @@ impl WebGame {
         // The retained minimap picture is redrawn into the new renderer's
         // masks on the next frame; only the capability is re-read here.
         self.minimap_capable = next.renderer.minimap_status().is_some();
-        self.gpu = Some(Box::new(next));
+        self.gpu = Some(next);
         self.graphics_generation += 1;
         self.unavailable_frames = 0;
         self.destroyed_by_host = false;
@@ -1503,7 +1503,7 @@ impl WebGame {
         let mist=if materials{Some(crate::mist::State::new(&source.as_ref().context("Source mist actual Cache")?.cache)?)}else{None};
         let minimap_capable = gpu.renderer.minimap_status().is_some();
         Ok(Self {
-            gpu: Some(Box::new(gpu)),
+            gpu: Some(gpu),
             canvas,
             graphics_generation: 1,
             destroyed_by_host: false,
@@ -1701,7 +1701,7 @@ impl WebGame {
         self.source.is_some()&&!self.graphics_lost()&&self.xr_graphics.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.image_quality()==self.image_quality&&(!self.image_quality.half()||g.renderer.picture_status().paid_row_bytes==sop_render::texture_resolution::ROW_BYTES))
     }
     fn texture_resolution_status(&self)->serde_json::Value{
-        let gpu=self.gpu.as_deref().or_else(||self.xr_graphics.as_ref().map(|x|&x.gpu));let requested=self.settings.as_ref().and_then(|s|s.requested_half());
+        let gpu=self.gpu.as_deref().or_else(||self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()));let requested=self.settings.as_ref().and_then(|s|s.requested_half());
         serde_json::json!({"live_ready":self.texture_setting_available(),"source_scope":self.source.is_some(),"active":self.image_quality,"page_policy":crate::textures::captured(),"requested_half":requested,
             "next_start":self.source.is_some()&&requested.is_some_and(|half|half!=self.image_quality.half()),"row_cpu_bytes":gpu.map_or(0,|g|g.renderer.picture_status().paid_row_bytes),"images":gpu.map(|g|g.renderer.picture_status())})
     }
@@ -1800,12 +1800,12 @@ impl WebGame {
             "invalid controls"
         );
         ensure!(!self.destroyed_by_host, "graphics device was destroyed");
-        self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref())
+        self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref())
             .context("graphics recovery in progress")?
             .renderer
             .poll_device_loss()?;
         if let Some(source)=self.source.as_mut(){
-            let gpu=self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_deref_mut()).context("Source renderer unavailable")?;
+            let gpu=self.xr_graphics.as_mut().map(|x|x.gpu.as_mut()).or(self.gpu.as_deref_mut()).context("Source renderer unavailable")?;
             // Retarget the convenience Mvp owner before its birth page retires.
             let p=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
             if let Some(id)=source.coverage.at(p) && source.cache.playable(id) {
@@ -2061,7 +2061,7 @@ impl WebGame {
         let (frame,bodies) = if let Some(owner)=owner.as_ref(){let b=owner.body_frame(&self.game,&ground,false)?;(b.frame,Some(b))}else{(sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?,None)};
         let immersive=self.xr_graphics.is_some();
-        let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_deref_mut()).context("graphics recovery in progress")?;
+        let gpu = self.xr_graphics.as_mut().map(|x|x.gpu.as_mut()).or(self.gpu.as_deref_mut()).context("graphics recovery in progress")?;
         for actor in frame.actors {
             if self.detailed.is_some() && (actor.model==ModelId::Hatchback||self.game.view!=View::Overhead){continue;}
             let a = actor.animation;
