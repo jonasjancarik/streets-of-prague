@@ -98,6 +98,9 @@ pub(crate) struct State {
     required_credit_wait: Option<Ticket>,
 }
 impl State {
+    pub(crate) fn render_pin(&self)->Option<Ticket>{
+        self.pending.as_ref().filter(|p|p.charged).map(|p|p.key.replacement.old())
+    }
     fn requires_cpu_room(&self,cache:&Cache<PreparedTile>)->bool {
         self.required_credit_wait.is_some_and(|ticket|
             cache.resident(ticket.tile).is_some_and(|r|
@@ -378,17 +381,15 @@ impl Streaming {
             {
                 self.release_upgrade_gpu(&mut pending, renderer)?;
             }
-            // Recreate old visible pages first after a device reset; the
-            // candidate cannot replace a CPU-only old entry.
+            // Visible pages retain the old image until their replacement is
+            // ready. Distant collision-only worlds need no GPU transaction.
             let old = pending.key.replacement.old();
             let next = pending.key.replacement.next();
-            if self
-                .cache
-                .resident(old.tile)
-                .is_none_or(|r| !matches!(r.readiness, Readiness::Coarse | Readiness::Fine))
-            {
-                return Ok(true);
-            }
+            let render=match self.cache.resident(old.tile){
+                Some(r) if matches!(r.readiness,Readiness::Coarse|Readiness::Fine)=>true,
+                Some(r) if r.readiness==Readiness::Collision&&!r.gpu_requested()&&r.gpu_bytes==0=>false,
+                _=>return Ok(true),
+            };
             let budget = self.r1_worker_budget();
             let candidate = pending.candidate.as_mut().unwrap();
             let next_room = {
@@ -420,6 +421,9 @@ impl Streaming {
                 }
             }
             let candidate = pending.candidate.as_mut().unwrap();
+            let normal = candidate.tile.chunks.len();
+            let typed = candidate.tile.facade_chunks.len();
+            if render {
             if !pending.charged {
                 candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.world.landmarks.gpu_bytes()+candidate.tile.chimney_smoke.as_ref().filter(|_|renderer.chimney_smoke_ready()).map_or(0,|p|p.gpu_bytes());
                 if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
@@ -430,8 +434,6 @@ impl Streaming {
                 pending.gpu_bytes = candidate.gpu_bytes;
                 pending.charged = true;
             }
-            let normal = candidate.tile.chunks.len();
-            let typed = candidate.tile.facade_chunks.len();
             let land=candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref);
             renderer.expect_tile_land_use(next,land)?;
             if candidate.tile.world.tiles[0].metadata.areas.get("water").is_some_and(|p|!p.is_empty()){renderer.expect_water_ground_owner(next,&candidate.tile.chunks)?;}
@@ -481,6 +483,10 @@ impl Streaming {
                 *bytes_left = bytes_left.saturating_sub(bytes);
             }
             renderer.check_tile_replacement(old, next, normal, typed)?;
+            } else {
+                ensure!(!pending.charged&&pending.uploaded==0&&pending.gpu_owner.is_none(),"collision-only replacement still owns a render candidate");
+                candidate.gpu_bytes=0;
+            }
             self.cache.check_reserved_replacement(
                 &pending.key.replacement,
                 candidate.tile.cpu_budget_bytes,
@@ -531,7 +537,7 @@ impl Streaming {
                 _=>{},
             }
             match (&prior.shelters,&candidate.tile.world.shelters){(Some(old),Some(new))=>new.transfer_runtime(old)?,(Some(_),None)=>anyhow::bail!("shelter runtime owner omitted"),_=>{}}
-            let page = renderer.prepare_tile_replacement(old, next, normal, typed)?;
+            let page = if render{Some(renderer.prepare_tile_replacement(old, next, normal, typed)?)}else{None};
             let mut cache = self.cache.prepare_reserved_replacement(
                 &pending.key.replacement,
                 candidate.tile.cpu_budget_bytes,
@@ -548,7 +554,7 @@ impl Streaming {
             )?;
             // All three tokens are exclusive and infallible. No event/tick/
             // present can observe their internal order at this frame boundary.
-            page.publish();
+            if let Some(page)=page{page.publish();}
             if let Some(scene)=scene{scene.publish();}
             cache.publish(candidate.tile);
             let mut protected = false;
@@ -651,7 +657,9 @@ impl Streaming {
             let landmark_needed=renderer.native_landmarks_ready()&&self.landmark_assets.is_some()&&(!p.world.landmarks.attempted||!self.landmark_neighbors_current(p))&&self.sources.as_ref().is_some_and(|sources|sources.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|e.home==Some(r.ticket.tile))));
             let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile))
                 ||renderer.native_landmarks_ready()&&self.landmark_ground_required(r.ticket.tile);
-            if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing,self.roof_clutter)){continue;}
+            let usable=matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
+                ||r.readiness==Readiness::Collision&&!r.gpu_requested()&&r.gpu_bytes==0;
+            if !usable||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing,self.roof_clutter)){continue;}
             let capture=scene||matches!(&p.physics,Ok(Some(_)));
             let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
             let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(r.ticket.tile))));

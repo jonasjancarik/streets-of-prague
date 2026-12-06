@@ -857,9 +857,17 @@ impl Streaming {
             }
             if let Some(p)=physics.as_deref() {
                 for needed in p.demands() {
-                    if let Some(old)=demand.iter_mut().find(|d|d.tile==needed.tile){old.required=true;old.priority=old.priority.min(needed.priority);}else{demand.push(*needed);}
+                    // Rapier needs the authenticated CPU world, not a GPU page
+                    // for every distant actor in its constructor/support set.
+                    if let Some(old)=demand.iter_mut().find(|d|d.tile==needed.tile){old.cpu_required=true;old.priority=old.priority.min(needed.priority);}else{demand.push(sop_world::streaming::Demand{cpu_required:true,gpu_requested:false,required:false,..*needed});}
                 }
             }
+            // An in-flight render replacement owns OLD and candidate bytes
+            // together until its queue acknowledgement/publication. Do not
+            // render-retire OLD while that transaction still owns its charge.
+            if let Some(ticket)=self.upgrades.render_pin()
+                && let Some(row)=demand.iter_mut().find(|d|d.tile==ticket.tile)
+                && self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket){row.gpu_requested=true;row.cpu_required=true;}
             if let Some(region)=self.rider_support {
                 if let SupportRegion::SourceCrowd(bounds)|SupportRegion::SourceConsumer(bounds)=region {
                     for tile in self.coverage.source_support(bounds)? {

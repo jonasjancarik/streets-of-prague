@@ -120,7 +120,9 @@ impl<T> Cache<T> {
         let entry = self.entries.get(&old.tile)?;
         if entry.ticket != old
             || entry.payload.is_none()
-            || !matches!(entry.readiness, Readiness::Coarse | Readiness::Fine)
+            || !(matches!(entry.readiness, Readiness::Coarse | Readiness::Fine)
+                || entry.readiness == Readiness::Collision
+                    && !entry.gpu_requested() && entry.gpu_bytes == 0)
             || self.in_flight.len().saturating_add(external_jobs) >= self.budget.jobs
             || self.in_flight.iter().any(|t| t.tile == old.tile)
         {
@@ -333,7 +335,13 @@ impl<T> ReplacementCommit<'_, T> {
         entry.ticket = self.key.next;
         entry.cpu_bytes = self.cpu_bytes;
         entry.gpu_bytes = self.gpu_bytes;
-        entry.readiness = Readiness::Coarse;
+        // A collision-only Source transaction never manufactured a render page.
+        // Later camera demand uploads the new payload through the normal path.
+        entry.readiness = if entry.readiness == Readiness::Collision && self.gpu_bytes == 0 {
+            Readiness::Collision
+        } else {
+            Readiness::Coarse
+        };
         entry.error = None;
         self.cache.in_flight.remove(&self.key.next);
         old
@@ -362,6 +370,34 @@ mod tests {
         assert!(cache.finish(ticket, Ok(("old", 20))));
         assert!(cache.coarse_ready(ticket, 12));
         (cache, ticket)
+    }
+    #[test]
+    fn collision_only_replacement_keeps_cpu_support_without_inventing_a_render_page() {
+        let tile=TileId(2,2);
+        let mut cache=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:128,gpu_bytes:8}).unwrap();
+        let cpu=Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false};
+        cache.reconcile([cpu]).unwrap();
+        let old=cache.requests()[0];
+        assert!(cache.finish(old,Ok(("old collider",20))));
+        let key=cache.begin_replacement(old,0).unwrap();
+        let mut permit=cache.reserve_temporary_cpu(64).unwrap();
+        cache.prepare_reserved_replacement(&key,24,0,&mut permit).unwrap().publish("new collider");
+        drop(permit);
+        let row=cache.resident(tile).unwrap();
+        assert_eq!(row.ticket,key.next());
+        assert_eq!(row.payload,Some("new collider"));
+        assert_eq!(row.readiness,Readiness::Collision);
+        assert_eq!((row.cpu_bytes,row.gpu_bytes),(24,0));
+        assert!(cache.replacement_published(&key));
+        assert!(!cache.reserve_upload(key.next(),8));
+        cache.reconcile([Demand{gpu_requested:true,..cpu}]).unwrap();
+        // A newly visible CPU world must wait for its real upload, rather than
+        // gaining Coarse from the previous collision-only publication.
+        assert!(cache.begin_replacement(key.next(),0).is_none());
+        assert_eq!(cache.resident(tile).unwrap().readiness,Readiness::Collision);
+        assert!(cache.reserve_upload(key.next(),8));
+        assert!(cache.coarse_ready(key.next(),8));
+        assert_eq!(cache.resident(tile).unwrap().readiness,Readiness::Coarse);
     }
     #[test]
     fn checked_replacement_keeps_old_usable_and_overlap_charged_until_commit() {
