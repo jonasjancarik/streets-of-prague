@@ -406,11 +406,15 @@ try{
    // waits, so use the accepted counter, not elapsed time or render frames.
    const deadline=performance.now()+90000;
    try{for(let completed=0;completed<count;){
-    await ready();const before=game.completed_steps();pollPad(1/60);
-    advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);
+    const requested=Math.min(8,count-completed);
+    await ready();const before=game.completed_steps();pollPad(requested/60);
+    // Rust's existing frame allowance runs up to eight identical 1/60s
+    // simulation steps and publishes one picture. A loading hold can accept
+    // fewer; count only that receipt, then yield for the actual Source job.
+    advance(requested/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);
     const accepted=Number(game.completed_steps()-before);
-    if(!Number.isInteger(accepted)||accepted<0||accepted>1)throw Error('invalid accepted fixed-step count');
-    completed+=paused?1:accepted;
+    if(!Number.isInteger(accepted)||accepted<0||accepted>requested)throw Error('invalid accepted fixed-step count');
+    completed+=paused?requested:accepted;
     if(!paused&&!accepted){
      if(stopped)throw Error(message.textContent||'Source host stopped');
      if(performance.now()>deadline)throw Error('fixed steps await actual Source readiness');
