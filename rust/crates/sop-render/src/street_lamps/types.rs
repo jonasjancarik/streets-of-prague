@@ -133,11 +133,7 @@ impl Input {
             control: [
                 reference as f32,
                 on as f32,
-                if seconds.rem_euclid(86400.) >= 43200. {
-                    1.
-                } else {
-                    (1. - seconds.rem_euclid(86400.) / 3600. * 6.).clamp(0., 1.) as f32
-                },
+                floodlights_at(seconds)? as f32,
                 f32::from(high),
             ],
             shadow: [0.; 4],
@@ -158,6 +154,9 @@ impl Input {
         Ok(Self { uniform,map_size,close_ms:0.,close_epoch:0,close_rows:[u32::MAX;3] })
     }
 }
+
+/// Same source lamps.ts floodlightsAt; one actual Scene clock supplied by caller.
+pub fn floodlights_at(seconds:f64)->Result<f64>{ensure!(seconds.is_finite(),"Source floodlights finite clock");let seconds=seconds.rem_euclid(86400.);Ok(if seconds>=43200.{1.}else{(1.-seconds/3600.*6.).clamp(0.,1.)})}
 
 #[cfg(test)]
 mod tests {
