@@ -1,3 +1,4 @@
+import {observeHelp} from './rust-browser-help-check.mjs';
 // Actual browser correctness, not a frame-time benchmark or an XR receipt.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -16,7 +17,8 @@ import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipita
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 import {observeNavigation} from './rust-browser-navigation-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--loose-life-check'||a==='--traffic'||a==='--navigation'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
+const helpLanguage=args.find(a=>a.startsWith('--lang='))?.slice(7);assert(!helpLanguage||['en','cs'].includes(helpLanguage),'--lang=en or cs');
+assert(args.every(a=>a==='--help-check'||a.startsWith('--lang=')||a==='--loose-life-check'||a==='--traffic'||a==='--navigation'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
 
 assert(!args.includes('--textures')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'next-start textures use actual Source image/Settings owners');
 assert(!args.includes('--sharpness')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'Sharpness uses actual Source target/Settings owners');
@@ -46,7 +48,7 @@ assert(Number.isInteger(port)&&port>0&&port<65536);
 const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
-const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/radio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
+const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/keyboard-help.mjs','scripts/rust-browser-help-check.mjs','rust/browser/audio.mjs','rust/browser/radio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
 if(args.includes('--loose-life-check'))pinned.push('rust/crates/sop-web/src/traffic/life.rs','rust/crates/sop-web/src/detailed.rs','rust/crates/sop-app/src/road/native_motion_loose_life.rs','rust/crates/sop-app/src/road/native_player_retirement.rs');
 if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
 if(args.includes('--navigation'))pinned.push('scripts/rust-browser-navigation-check.mjs','rust/crates/sop-web/src/directions.rs','rust/crates/sop-web/src/minimap.rs','rust/crates/sop-web/src/traffic/roads/police_navigation.rs','rust/crates/sop-native/src/native_satnav.rs','rust/crates/sop-native/src/native_mission_route.rs','rust/crates/sop-native/src/native_mission_walk.rs','rust/crates/sop-native/src/native_navigation_line.rs','rust/crates/sop-native/src/native_minimap.rs','rust/crates/sop-native/src/native_lane_assist.rs','rust/crates/sop-core/src/satnav.rs','rust/crates/sop-core/src/indicators.rs','rust/crates/sop-core/src/lane_assist.rs','rust/crates/sop-render/src/navigation_route.rs','rust/crates/sop-render/src/navigation_indicators.rs','rust/crates/sop-render/src/navigation_indicators.wgsl','rust/shaders/navigation_route.wgsl','src/prague.json','rust/crates/sop-web/src/place_search.rs','rust/crates/sop-native/src/native_map_search/data.rs','rust/crates/sop-native/src/native_map_search.rs','src/dev.ts');
@@ -442,7 +444,7 @@ try{
  result.optional_asset_misses=[];result.console_404_count=0;
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error'){if(m.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')result.console_404_count++;else result.errors.push(m.text());}});
  if(args.includes('--audio'))await mockStations(page,owned);
- const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(mistMode?'&mist='+mistMode:'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--traffic')?'&traffic=source':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
+ const started=Date.now();await page.goto(owned+'?backend='+backend+(helpLanguage?'&lang='+helpLanguage:'')+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(mistMode?'&mist='+mistMode:'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--traffic')?'&traffic=source':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
  // The complete Source constructor/scatter can need several genuine tile jobs
@@ -491,6 +493,7 @@ try{
   await page.waitForFunction(()=>{const a=__rust.audioStatus();return a.ready&&a.state==='running'||a.error;},null,{timeout:15000});
   const a=await page.evaluate(()=>__rust.audioStatus());assert(a.ready&&a.state==='running'&&!a.error,JSON.stringify(a));result.audio_activation=a;
  }
+ if(args.includes('--help-check'))result.keyboard_help=[await observeHelp(page,out,'cold',helpLanguage)];
  const walked=record('ordinary-walk',await page.evaluate(()=>__rust.step(60,{throttle:1})));assert(walked.game.distance_walked>first.game.distance_walked+.5);
  if(args.includes('--audio')){
   const f=(await page.evaluate(()=>__rust.audioStatus())).foreground;
@@ -502,6 +505,7 @@ try{
  if(args.includes('--traffic'))await approachSourceOriginal(page,record);else record('approach-car',await page.evaluate(async ()=>{await __rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
+ if(args.includes('--help-check'))result.keyboard_help.push(await observeHelp(page,out,'occupied',helpLanguage));
  if(args.includes('--traffic')){const raw=await page.evaluate(()=>__rust.saveSlot('hand:1700000000000',1700000000000));const car=JSON.parse(raw).car;assert(car&&car.type==='hatch');assert.equal(car.paint,entered.streaming.physics.owned.original_paint);assert.equal(car.variant,entered.game.car.variant.name);result.source_original={constructor:entered.streaming.traffic.startup_stock,captured:car};}
  if(args.includes('--gamepad')){assert(!entered.game.boarding.play,'held X repeated entry');await pad();}
  // Source directions on the actual City roads; ends driving the same car, map closed, unpaused.

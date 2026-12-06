@@ -420,6 +420,7 @@ impl State {
             + std::mem::size_of::<sop_render::render_resolution::Resolution>()
             + sop_render::texture_resolution::POLICY_CPU_BYTES + crate::textures::PAGE_CPU_BYTES
             + std::mem::size_of::<Option<crate::settings::Settings<crate::host::WebStorage>>>()
+            + std::mem::size_of::<Option<Box<crate::controls_help::State>>>()
             + std::mem::size_of::<usize>()+std::mem::size_of::<Option<Arc<actor::Flight>>>()
             + std::mem::size_of::<Arc<AtomicUsize>>()+2*std::mem::size_of::<usize>()+std::mem::size_of::<AtomicUsize>()
             // Host's retained renderer is boxed, keeping every WebGame/result
