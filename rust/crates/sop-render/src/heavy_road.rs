@@ -652,6 +652,12 @@ impl Renderer {
     pub fn heavy_road_status(&self) -> Option<Status> {
         self.heavy_road.as_ref().map(|p| p.frame.status)
     }
+    /// Readonly: the published body row's model for this exact City ID (what
+    /// is drawn), for Source CarPool.matrixOf consumers.
+    pub fn heavy_road_body_model(&self, id: u64) -> Option<[[f64; 4]; 4]> {
+        let p = self.heavy_road.as_ref().filter(|p| p.check(self).is_ok())?;
+        p.frame.input.iter().find(|row| row.id == id && row.surface < 2).map(|row| row.model)
+    }
     pub fn heavy_road_draw_dents(&self, id: u64) -> Option<Dents> {
         self.heavy_road
             .as_ref()?

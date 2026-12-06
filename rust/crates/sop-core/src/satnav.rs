@@ -166,6 +166,17 @@ impl State {
     pub fn drawn(&self) -> Option<&Way> {
         self.way.as_ref().filter(|_| self.walking || self.driving)
     }
+    /// Source satnav.ts signal(): only a driving line shown on the road can
+    /// indicate; walking directions and a missing way never do. `speed` is the
+    /// Source Car.speed (planar hypot).
+    pub fn signal(&self, speed: f64) -> Option<crate::indicators::Side> {
+        match self.drawn() {
+            Some(Way::Drive(w)) if self.driving => {
+                crate::indicators::signal(w.turns(), self.station, speed)
+            }
+            _ => None,
+        }
+    }
     /// Also used when genuine graph receipts retire. Retaining Goal is separate
     /// from retaining an invalid plan, as with Source's walking-mode transition.
     pub fn drop_way(&mut self) {
@@ -512,5 +523,54 @@ mod tests {
         assert_eq!(graph.budget().usage().bytes, memory);
         s.pick(None);
         assert_eq!(graph.budget().usage().bytes, before);
+    }
+    #[test]
+    fn source_signal_reads_the_retained_driving_line_only() {
+        use crate::{indicators::Side, routing::TurnKind};
+        let mut graph = DriveGraph::default();
+        let rows:Vec<RawStreetEdge>=serde_json::from_value(serde_json::json!([
+            {"id":"a","u":"0","v":"1","pts":[[0.,0.],[150.,0.]],"hw":"residential","width":6,"lanes":2},
+            {"id":"b","u":"1","v":"2","pts":[[150.,0.],[150.,150.]],"hw":"residential","width":6,"lanes":2},
+            {"id":"c","u":"1","v":"3","pts":[[150.,0.],[300.,0.]],"hw":"residential","width":6,"lanes":2}
+        ])).unwrap();
+        let _batch = graph.add_batch(rows).unwrap();
+        let mut s = State::default();
+        s.pick(Some(goal([150., 140.])));
+        let mut plan = |r: Request| {
+            let Request::Drive { from, goal } = r else {
+                panic!("driving line only")
+            };
+            Ok::<_, NetworkError>(
+                find_way(
+                    &graph,
+                    &mut |_, _| graph.edges().to_vec(),
+                    from,
+                    goal,
+                    SearchLimits::default(),
+                )?
+                .map(Way::Drive),
+            )
+        };
+        let (mut seen_none, mut seen_left) = (false, false);
+        for step in 0..26 {
+            let x = f64::from(step) * 5.;
+            let mode = Mode::Driving(Driver { x, y: 0., h: 0. });
+            s.update(1. / 60., mode, [x, 0.], None, Contact::None, graph.count() as usize, &mut plan)
+                .unwrap();
+            let Some(Way::Drive(w)) = s.drawn() else {
+                panic!("actual retained driving line")
+            };
+            let first = w.turns().first().expect("actual left junction");
+            assert_eq!(first.kind, TurnKind::Left);
+            let expected = crate::indicators::signal(w.turns(), s.station(), 0.);
+            assert_eq!(s.signal(0.), expected);
+            seen_none |= expected.is_none();
+            seen_left |= expected == Some(Side::Left);
+        }
+        assert!(seen_none && seen_left, "35m window not crossed on the actual line");
+        // On foot (no Eye walking) the way is dropped: nothing to indicate.
+        s.update(1. / 60., Mode::Other, [125., 0.], None, Contact::None, graph.count() as usize, &mut plan)
+            .unwrap();
+        assert!(s.drawn().is_none() && s.signal(0.).is_none());
     }
 }

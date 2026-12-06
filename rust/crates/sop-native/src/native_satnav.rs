@@ -198,6 +198,11 @@ impl State {
     pub fn drawn(&self) -> Option<&Way> {
         self.core.drawn()
     }
+    /// Source satnav.ts signal() over the same retained driving line that
+    /// feeds the world ribbon; no graph query, plan or HUD state.
+    pub fn signal(&self, speed: f64) -> Option<sop_core::indicators::Side> {
+        self.core.signal(speed)
+    }
     pub fn station(&self) -> f64 {
         self.core.station()
     }

@@ -23,6 +23,7 @@ pub mod frontage_boards;
 pub mod hatch;
 mod hud;
 pub mod minimap;
+pub mod navigation_indicators;
 pub mod navigation_map;
 pub mod navigation_route;
 pub mod portraits;
@@ -169,6 +170,8 @@ pub struct Renderer {
     minimap: Option<minimap::Gpu>,
     navigation_map: Option<navigation_map::Gpu>,
     navigation_route: Option<navigation_route::Gpu>,
+    /// Native-only Source blinkers kit, explicitly prepared by a funded host.
+    navigation_indicators: Option<navigation_indicators::Kit>,
     /// Source picker portraits, only while the native start screen holds.
     portraits: Option<portraits_gpu::Gpu>,
     profiling: bool,
@@ -565,6 +568,7 @@ impl Renderer {
             navigation_map: None,
             portraits: None,
             navigation_route: None,
+            navigation_indicators: None,
             profiling: false,
             timer: Mutex::new(None),
             uploads: Mutex::new((0, 0)),
@@ -1190,6 +1194,7 @@ impl Renderer {
             + self.minimap_status().map_or(0, |m| m.buffer_bytes)
             + self.navigation_map_status().map_or(0,|m|m.buffer_bytes)
             + self.navigation_route_status().map_or(0,|m|m.buffer_bytes)
+            + self.navigation_indicators_status().buffer_bytes
             + self.retained_canopy_buffer_bytes()
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()
