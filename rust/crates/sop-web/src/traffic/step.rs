@@ -25,6 +25,9 @@ pub(super) struct Pending {
     vehicle_contacts:bool,
     player_prepared:bool,
     updated: bool,
+    /// The accepted Traffic factor this step's ordinary and retained
+    /// post-contact Population consumers both read; captured once.
+    traffic: f64,
 }
 /// Private authority for one current canonical birth-IR request. No caller
 /// boolean can turn an arbitrary solved tail into a worker credit boundary.
@@ -131,8 +134,11 @@ impl City {
             owner.player.advance_presentation(game,0.).map_err(|e|anyhow::anyhow!("actual mounted SELF clock: {e:?}"))?;owner.adopt_cycle_picture(game)?;
             self.crime_carjack(game,world,&mut owner.motion,random)?;
         }
+        // A held step keeps its own captured factor; paused edits are refused
+        // while any Pending exists, so a fresh step reads the accepted value.
+        let traffic = self.pending.as_ref().map_or(self.population.traffic(), |p| p.traffic);
         let density = shared::Density {
-            graphics: 1.,
+            graphics: traffic,
             country: 1.,
             quiet: false,
         };
@@ -309,6 +315,7 @@ impl City {
                 updated: false,
                 started: false,
                 loose:false,police:false,
+                traffic,
             });
         }
         if !self.pending.as_ref().expect("actual solved player tail").player_prepared{
@@ -596,7 +603,7 @@ fn finish_cycle_exit(owner:&mut crate::van::Owner,game:&mut Game,world:&impl Gro
 #[cfg(test)]
 mod birth_credit_phase_tests{
     use super::*;
-    fn held()->Pending{Pending{scope:Scope{epoch:1,clock:0.,camera:Camera{eye:[0.,2.,0.],target:[0.,0.,1.],up:[0.,1.,0.],fov:60.,near:0.1},radius:100.,wardrobe:Default::default(),foot_before:[0.,0.],dim:1.,guns:Default::default()},started:false,loose:true,police:false,population:None,contacts:false,vehicle_contacts:false,player_prepared:true,updated:false}}
+    fn held()->Pending{Pending{scope:Scope{epoch:1,clock:0.,camera:Camera{eye:[0.,2.,0.],target:[0.,0.,1.],up:[0.,1.,0.],fov:60.,near:0.1},radius:100.,wardrobe:Default::default(),foot_before:[0.,0.],dim:1.,guns:Default::default()},started:false,loose:true,police:false,population:None,contacts:false,vehicle_contacts:false,player_prepared:true,updated:false,traffic:1.}}
     #[test]
     fn shape_credit_boundary_is_only_the_retained_pre_contact_police_phase(){
         assert!(held().sealed_police_birth());

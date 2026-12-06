@@ -23,7 +23,9 @@ export async function observeSettings(page,out,record,options={}){
  assert.equal(minimap,!!st.streaming&&st.minimap.capable,'minimap row must follow the actual streamed streets and renderer capability');
  assert(!s.open,'Settings open during play');assert.equal(s.handling,'physical');
  const glow=!!st.post?.ready&&!st.post.fixed,motion=!!st.post?.motion_blur_supported,ambient=!!st.post?.ambient_supported,originalAmbient=st.post?.ambient_level??0;
- assert.deepEqual(s.supports,{roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:!!st.resolution?.live_ready,textures:!!st.texture_resolution?.live_ready,first_person:true,motion_blur:motion,minimap,glow,ambient,reflections:false,water:false,shadows:false,materials:false,street_detail:false},'browser claims an owner it lacks');
+ // People and Moving cars only with a quiescent actual Source City.
+ const population=!!s.population?.accepted&&s.population.edit_gate==null;
+ assert.deepEqual(s.supports,{crowd_density:population,traffic_density:population,roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:!!st.resolution?.live_ready,textures:!!st.texture_resolution?.live_ready,antialiasing:false,people_shadows:false,probe:false,first_person:true,motion_blur:motion,minimap,glow,ambient,reflections:false,water:false,shadows:false,materials:false,street_detail:false},'browser claims an owner it lacks');
  if(minimap){
   // Source minimap.update with minimapOn(): drawn from the actual streamed streets.
   st=await page.evaluate(()=>__rust.step(30));
@@ -414,6 +416,148 @@ export async function observeSharpness(page,out,record){
  await page.setViewportSize(size);await resized();
  for(let n=0;n<4&&(await state()).open;n++)await page.keyboard.press('Escape');
  return record('settings-sharpness',{pictures,scaled:(await status()).resolution,sourceSaveUnchanged:true});
+}
+
+// Settings > Graphics > Quality > People and moving cars on the actual Traffic
+// City: shared chips and the bounded Other number through real keyboard and
+// pointer input, reached through Quality by the population owner alone. Paused
+// scalar changes only (shared NativeCrowd/NativeTraffic predicates); no roster/
+// ID/draw/step/save change. A held City refuses before any write; a cancelled
+// Source candidate keeps the accepted factors; a published one carries them
+// with the SAME process-start room.
+export async function observePopulation(page,out,record){
+ const state=()=>page.evaluate(()=>__rust.settings.state());const status=()=>page.evaluate(()=>__rust.status());
+ const focus=async row=>{for(let n=0;n<32;n++){const s=await state();if(s.items.rows.find(r=>r.selected)?.row===row)return s;await page.keyboard.press('ArrowDown');}throw Error('Settings row not reachable: '+row);};
+ const stored=()=>page.evaluate(()=>({graphics:localStorage.getItem('graphics'),custom:localStorage.getItem('graphicsCustom')}));
+ const quiescent=async()=>{let st=await status();for(let n=0;n<600&&st.streaming?.traffic?.population?.edit_gate!=null;n++)st=await page.evaluate(()=>__rust.step(1));assert.equal(st.streaming?.traffic?.population?.edit_gate,null,'City never reached a quiescent step boundary');return st;};
+ const close=async()=>{for(let n=0;n<4&&(await state()).open;n++)await page.keyboard.press('Escape');};
+ await page.evaluate(async ()=>{__rust.pause(false);__rust.view('third');await __rust.step(1);});
+ const before=await stored();
+ // 1. Held refusal: a live Crowd/Traffic/Scene phase closes both rows before
+ // any scalar or preference change. Bounded; reported if never seen.
+ const heldAt=await page.evaluate(async()=>{for(let n=0;n<240;n++){const st=await __rust.step(1);if(st.streaming?.traffic?.population?.edit_gate!=null){__rust.pause(true);return st.streaming.traffic.population;}}return null;});
+ let refusal={observed:false};
+ if(heldAt){
+  await page.evaluate(()=>__rust.settings.open());let s=await state();
+  assert(s.open&&(await status()).game.paused);assert(s.population.edit_gate,'held City published an open gate');
+  assert(!s.supports.crowd_density&&!s.supports.traffic_density,'held City offered a population row: '+s.population.edit_gate);
+  await focus('Graphics');await page.keyboard.press('Enter');s=await state();
+  const quality=s.items.rows.find(r=>r.row==='Quality');assert.equal(quality.editable,s.supports.sharpness||s.supports.textures,'held population owner alone must not open Quality');
+  if(quality.editable){
+   await focus('Quality');await page.keyboard.press('Enter');await focus('PopulationControls');await page.keyboard.press('Enter');s=await state();assert.equal(s.items.page,'Population');
+   for(const row of ['CrowdDensity','TrafficDensity']){await focus(row);s=await state();assert(!s.items.rows.find(r=>r.row===row).editable);assert.equal(s.items.message,'PEOPLE AND TRAFFIC CANNOT CHANGE RIGHT NOW');for(const key of ['ArrowLeft','ArrowRight','Enter'])await page.keyboard.press(key);assert(!(await state()).population_entry);}
+  }
+  s=await state();assert.deepEqual([s.population.accepted.crowd,s.population.accepted.traffic],[heldAt.crowd,heldAt.traffic]);assert.deepEqual(await stored(),before,'held City wrote a preference');
+  refusal={observed:true,gate:s.population.edit_gate};await close();await page.evaluate(()=>__rust.pause(false));
+ }
+ // 2. Quiescent paused edits through the ordinary rows.
+ let st=await quiescent();
+ const start=st.streaming?.traffic?.population;assert(start,'actual Source City population snapshot absent');
+ assert(start.constructor_room>=2&&start.constructor_room<=10);assert.equal(start.constructor_count,1200*start.constructor_room);
+ assert.equal(start.logical_capacity,start.constructor_count+16);assert.equal(start.simple_capacity,start.logical_capacity+66);assert.equal(start.local_physics_limit,48);
+ const openPopulation=async()=>{
+  await page.keyboard.press('Escape');let s=await state();assert(s.open&&(await status()).game.paused);
+  assert(s.supports.crowd_density&&s.supports.traffic_density,'People/Moving cars gate: '+s.population.edit_gate);
+  await focus('Graphics');await page.keyboard.press('Enter');s=await state();
+  assert(s.items.rows.find(r=>r.row==='Quality')?.editable,'Quality must open for the actual population owner alone (shared sop-app Quality navigation)');
+  await focus('Quality');await page.keyboard.press('Enter');await focus('PopulationControls');await page.keyboard.press('Enter');
+  s=await state();assert.equal(s.items.page,'Population');assert.deepEqual(s.items.rows.map(r=>r.row),['CrowdDensity','TrafficDensity','PopulationBack']);
+  assert(s.items.rows[0].editable&&s.items.rows[1].editable,'actual People/Moving cars rows');return s;
+ };
+ let s=await openPopulation();
+ const game=(await status()).game,clock=(await status()).progress.clock,draws=await page.evaluate(()=>__rust.randomDraws());
+ st=await status();const people=st.streaming.traffic.crowd,actors=st.streaming.traffic.actors,namespace=st.streaming.traffic.namespace_capacity,epoch=st.streaming.physics.epoch;
+ assert.equal(people.source.factor,start.crowd,'shared Crowd owner and City snapshot disagree');
+ const save=await page.evaluate(()=>__rust.exportSource(1700000000051));
+ const opaque=before.custom?JSON.parse(before.custom):null;const sound=s.sound.on;
+ const now={crowd:start.crowd,traffic:start.traffic};
+ const unfactored=c=>({...c,source:{...c.source,factor:null}});
+ const check=async(key,wanted)=>{
+  now[key]=wanted;s=await state();st=await status();const p=st.streaming.traffic.population;
+  assert.deepEqual([s.population.accepted.crowd,s.population.accepted.traffic],[now.crowd,now.traffic],key+' refused: '+JSON.stringify(s.population));
+  assert.deepEqual([p.crowd,p.traffic],[now.crowd,now.traffic]);
+  assert.deepEqual([p.constructor_room,p.constructor_count,p.logical_capacity,p.simple_capacity],[start.constructor_room,start.constructor_count,start.logical_capacity,start.simple_capacity],'paused edit changed the process room');
+  const crowd=st.streaming.traffic.crowd;assert.equal(crowd.source.factor,now.crowd,'shared Crowd owner did not take the People factor');
+  assert.deepEqual(unfactored(crowd),unfactored(people),'paused edit touched the Source Crowd roster/poses/steps');
+  assert.deepEqual(st.streaming.traffic.actors,actors,'paused edit touched Traffic');assert.equal(st.streaming.traffic.namespace_capacity,namespace);assert.equal(st.streaming.physics.epoch,epoch);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('graphics')),'custom');
+  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('graphicsCustom')));assert.equal(saved[key],wanted);
+  if(opaque)for(const [k,value]of Object.entries(opaque))if(k!=='traffic'&&k!=='crowd')assert.deepEqual(saved[k],value,'opaque Custom changed: '+k);
+  assert.deepEqual(st.game,game);assert.equal(st.progress.clock,clock);assert.equal(await page.evaluate(()=>__rust.randomDraws()),draws,'paused edit drew random numbers');
+  assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000051)),save,'population edit altered the Source game save');
+ };
+ // People in the streets: shared chips, then Other above the start room.
+ await focus('CrowdDensity');
+ for(let n=0;n<7&&(await state()).population.accepted.crowd!==.25;n++)await page.keyboard.press('ArrowLeft');
+ await check('crowd',.25);await page.keyboard.press('ArrowRight');await check('crowd',.5);
+ const over=Math.min(10,start.constructor_room+.5);
+ for(let n=0;n<6&&!(await state()).population_entry;n++)await page.keyboard.press('ArrowRight');
+ s=await state();assert(s.population_entry,'People Other field did not open');
+ await page.keyboard.type(String(over).replace('.',','));await page.keyboard.press('Enter');await check('crowd',over);
+ if(over>start.constructor_room){s=await state();assert.equal(s.items.message,'MORE PEOPLE NEED A RESTART - CURRENT ROOM KEPT');}
+ // Moving cars: chips, then Other with Czech comma/controller tenths/Backspace.
+ await page.keyboard.press('ArrowDown');s=await state();assert(s.items.rows[1].selected&&s.items.rows[1].editable);
+ for(let n=0;n<7&&(await state()).population.accepted.traffic!==.25;n++)await page.keyboard.press('ArrowLeft');
+ await check('traffic',.25);await page.keyboard.press('ArrowRight');await check('traffic',.5);
+ for(let n=0;n<6&&!(await state()).population_entry;n++)await page.keyboard.press('ArrowRight');
+ s=await state();assert(s.population_entry,'Other field did not open');assert.equal(s.items.message,'ENTER ACCEPTS NUMBER - ESC CANCELS');
+ await page.keyboard.type('1,3');s=await state();assert.equal(s.items.rows[1].value,'1.3','Czech comma/digits not taken');
+ await page.keyboard.press('ArrowUp');s=await state();assert.equal(s.items.rows[1].value,'1.4','controller tenths step');
+ await page.keyboard.press('Backspace');await page.keyboard.type('7');s=await state();assert.equal(s.items.rows[1].value,'1.7');
+ await page.keyboard.press('KeyM');s=await state();assert(s.population_entry&&s.sound.on===sound,'focused field leaked a gameplay key');
+ await page.screenshot({path:join(out,'settings-population-other.png')});
+ await page.keyboard.press('Enter');await check('traffic',1.7);
+ // Escape cancels an open field; pointer focus cancels without applying.
+ await page.keyboard.press('ArrowRight');await page.keyboard.type('9');await page.keyboard.press('Escape');
+ s=await state();assert(s.open&&!s.population_entry&&s.items.page==='Population');await check('traffic',1.7);
+ await page.keyboard.press('ArrowRight');await page.keyboard.type('4');await page.locator('#settings-row-0').click();
+ s=await state();assert(!s.population_entry&&s.items.rows[0].selected,'pointer did not cancel the field');await check('traffic',1.7);
+ const live={...now},liveStored=await stored();await close();
+ // 3. Cancelled Source candidate: no edit while it is in flight; old City,
+ // accepted factors and opaque preferences untouched.
+ const canceled=await page.evaluate(async raw=>{
+  __rust.pause(true);const before=__rust.status();
+  const pending=__rust.importSource(raw).then(()=>({ok:true}),error=>({error:String(error)}));
+  const middle=__rust.status(),settings=__rust.settings.state();__rust.settings.escape();const outcome=await pending;
+  return{before,middle,settings,outcome,after:__rust.status()};
+ },save);
+ assert(canceled.middle.streaming.arrival_candidate.pending,'real Source replacement must stage before publication');
+ assert.equal(canceled.settings.population.edit_gate,'Source arrival in flight');assert(!canceled.settings.supports.crowd_density&&!canceled.settings.supports.traffic_density);
+ assert.match(canceled.outcome.error,/Arrival canceled/);assert.equal(canceled.after.streaming.physics.epoch,canceled.before.streaming.physics.epoch);
+ {const p=canceled.after.streaming.traffic.population;assert.deepEqual([p.crowd,p.traffic,p.constructor_room],[live.crowd,live.traffic,start.constructor_room]);}
+ assert.deepEqual(await stored(),liveStored,'cancelled candidate changed preferences');
+ // 4. Published Source candidate (new Scene): CURRENT accepted factors, SAME
+ // process room, even though saved Custom crowd now asks for a larger room.
+ await page.evaluate(()=>__rust.pause(false));
+ await page.evaluate(raw=>__rust.importSource(raw),save);await page.evaluate(()=>__rust.resume());
+ await page.waitForFunction(()=>__rust.status().streaming?.traffic?.runtime.initial_complete&&__rust.status().streaming.traffic.arrival.ready,null,{timeout:120000});
+ st=await quiescent();
+ const fresh=st.streaming.traffic.population;assert(st.streaming.physics.epoch>epoch,'Source load did not publish a new Scene');
+ assert.deepEqual([fresh.crowd,fresh.traffic],[live.crowd,live.traffic],'new Scene reverted the accepted factors');
+ assert.deepEqual([fresh.constructor_room,fresh.logical_capacity,fresh.simple_capacity],[start.constructor_room,start.logical_capacity,start.simple_capacity],'new Scene reread the process room');
+ assert.equal(st.streaming.traffic.crowd.source.factor,live.crowd);assert.equal(st.streaming.traffic.crowd.source.constructor_room,start.constructor_room);
+ assert.deepEqual(await stored(),liveStored,'Source load changed preferences');
+ // 5. Restore the start factors through the same ordinary rows.
+ s=await openPopulation();
+ st=await status();
+ const scene={crowd:st.streaming.traffic.crowd,actors:st.streaming.traffic.actors,epoch:st.streaming.physics.epoch,game:st.game,clock:st.progress.clock,
+  draws:await page.evaluate(()=>__rust.randomDraws()),save:await page.evaluate(()=>__rust.exportSource(1700000000051))};
+ for(const [row,key]of [['CrowdDensity','crowd'],['TrafficDensity','traffic']]){
+  await focus(row);const target=start[key];
+  for(let n=0;n<7&&(await state()).population.accepted[key]!==target;n++)await page.keyboard.press('ArrowLeft');
+  if((await state()).population.accepted[key]!==target){for(let n=0;n<8&&!(await state()).population_entry;n++)await page.keyboard.press('ArrowRight');await page.keyboard.type(String(target));await page.keyboard.press('Enter');}
+  s=await state();assert.equal(s.population.accepted[key],target,key+' restore refused');
+ }
+ // Same paused invariants against the new Scene's own roster/save.
+ st=await status();
+ assert.deepEqual(unfactored(st.streaming.traffic.crowd),unfactored(scene.crowd),'restore touched the new Scene Crowd');assert.deepEqual(st.streaming.traffic.actors,scene.actors);
+ assert.equal(st.streaming.physics.epoch,scene.epoch);assert.deepEqual(st.game,scene.game);assert.equal(st.progress.clock,scene.clock);assert.equal(await page.evaluate(()=>__rust.randomDraws()),scene.draws);
+ assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000051)),scene.save,'restore altered the Source game save');
+ {const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('graphicsCustom')));assert.deepEqual([saved.crowd,saved.traffic],[start.crowd,start.traffic]);}
+ await close();
+ return record('settings-population',{reachable:true,start,refusal,people:{chips:[.25,.5],other:over},traffic:{chips:[.25,.5],other:1.7},
+  canceled_candidate:{gate:canceled.settings.population.edit_gate,kept:live},new_scene:{epoch:st.streaming.physics.epoch,crowd:fresh.crowd,traffic:fresh.traffic,room:fresh.constructor_room},restored:{crowd:start.crowd,traffic:start.traffic},
+  scope:'Paused People and Moving cars scalars through shared chips/Other with Source graphicsCustom; shared Crowd/Traffic edit predicates; no Crowd roster/Traffic/game/RNG/save change; cancelled candidate keeps and published candidate carries accepted factors with the process-start room. Live density outcome, R>2 fit and device acceptance remain Root gates.'});
 }
 
 // Reuses observeSettings' existing one reload/recovery continuation. The live
