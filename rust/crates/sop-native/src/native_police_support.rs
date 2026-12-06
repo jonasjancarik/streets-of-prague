@@ -54,7 +54,7 @@ pub(super) fn sight_support(
     Ok(None)
 }
 
-pub(super) fn clear(world: &impl Ground, a: Point, b: Point) -> Result<bool, NetworkError> {
+pub(crate) fn clear(world: &impl Ground, a: Point, b: Point) -> Result<bool, NetworkError> {
     let n = (distance(a, b) / 2.).ceil() as usize;
     if n > 1000 {
         return Err(NetworkError::Limit("police sight samples"));

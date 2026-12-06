@@ -27,6 +27,75 @@ mod rapier;
 mod van;
 #[cfg(target_arch="wasm32")]
 mod traffic;
+#[cfg(target_arch="wasm32")]
+#[allow(dead_code,reason="Connected Police owner admission is staged behind the whole family resource transaction")]
+mod police;
+// Existing host-neutral owners, not additional service instances. Their
+// constructors remain gated by the real paid model/Scene/city adapters.
+#[cfg(target_arch="wasm32")]
+mod navigation{pub(crate) use crate::traffic::roads::Roads as Navigation;}
+#[cfg(target_arch="wasm32")]
+mod assets{pub(crate) use crate::browser::FetchAssets as Assets;}
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_police.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_police;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_police_routes.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_police_routes;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_police_assets.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_police_assets;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_onfoot_arrival.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_onfoot_arrival;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_medical.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_medical;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_medical_assets.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_medical_assets;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_medical_people.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_medical_people;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_medical_pose.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_medical_pose;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_fire.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_fire;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_fire_assets.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_fire_assets;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_fire_people.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_fire_people;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_fire_pose.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_fire_pose;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_fires.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_fires;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_service_packets.rs"]
+#[allow(dead_code,reason="Canonical shared responder API retains Native compatibility methods beside the browser host")]
+mod native_service_packets;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_police_view.rs"]
+#[allow(dead_code,reason="Canonical Police view retains Native wrappers beside the browser full-Source host")]
+mod native_police_view;
 // Compatibility paths for the unchanged shared Source CPU owners. These
 // names do not add another state, allocator, body or movement implementation.
 #[cfg(target_arch="wasm32")]
@@ -42,9 +111,7 @@ mod native_rigid_person_effects;
 #[path="../../sop-native/src/native_traffic_take.rs"]
 mod native_traffic_take;
 #[cfg(target_arch="wasm32")]
-#[path="../../sop-native/src/native_police_support.rs"]
-#[allow(dead_code,reason="Native Police corridor certification is retained beside the shared exact witness ray query")]
-mod native_police_support;
+mod native_police_support{pub(crate) use crate::native_police::sight::clear;}
 #[cfg(target_arch="wasm32")]
 mod native_traffic{pub(crate) use crate::traffic::shared::*;}
 #[cfg(target_arch="wasm32")]
@@ -113,6 +180,9 @@ mod browser {
         async fn read_optional(&self,path:&str)->Result<Option<Vec<u8>>>{self.read_limited(path,None,MAX_ASSET_BYTES,true).await}
     }
     impl FetchAssets {
+        pub(crate) async fn read_bounded(&self,path:&str,limit:usize)->Result<Vec<u8>>{
+            self.read_limited(path,None,limit,false).await?.ok_or_else(||anyhow!("required asset absent: {path}"))
+        }
         pub(crate) async fn read_limited(&self,path:&str,signal:Option<&JsValue>,limit:usize,optional:bool)->Result<Option<Vec<u8>>> {
             ensure!(limit>0&&limit<=MAX_ASSET_BYTES,"asset reader limit");
             validate_path(path)?;

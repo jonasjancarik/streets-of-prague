@@ -18,7 +18,7 @@ pub struct Spot {
     pub murk: f64,
 }
 pub(super) struct Effects {
-    storage: wgpu::Buffer,
+    storage: crate::road_pose::Bank,
     bind: wgpu::BindGroup,
     pipelines: [wgpu::RenderPipeline; 2],
     rows: Vec<Packet>,
@@ -45,42 +45,23 @@ pub fn shader() -> Result<String> {
     ))
 }
 impl Effects {
+    pub(super) fn queue_bytes(&self)->u64{self.storage.buffer_bytes()+self.storage.texture_bytes()}
     pub(super) fn prepare(
         r: &Renderer,
         shared: &wgpu::BindGroupLayout,
         samples: u32,
     ) -> Result<Self> {
-        ensure!(
-            gpu_bytes() as u64 <= r.device.limits().max_storage_buffer_binding_size,
-            "police FX storage envelope"
-        );
-        let storage = r.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Source 24 shots and actual searchlight"),
-            size: gpu_bytes() as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let mode=crate::road_pose::Mode::for_renderer(r);
+        let storage=crate::road_pose::Bank::new_padded(&r.device,"Source24 shots and actual searchlight",gpu_bytes()as u64,mode)?;
+        let layout=r.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{
+            label:Some("Source Police effects"),entries:&[packet_entry(mode,gpu_bytes()as u64)],
         });
-        let layout = r
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Source police effects"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(gpu_bytes() as u64),
-                    },
-                    count: None,
-                }],
-            });
         let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Source gun/searchlight rows"),
             layout: &layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: storage.as_entire_binding(),
+                resource: storage.binding(),
             }],
         });
         let empty = r
@@ -103,7 +84,7 @@ impl Effects {
             });
         let module = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source guns/LightFx"),
-            source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+            source: wgpu::ShaderSource::Wgsl(crate::road_pose::air(shader()?,mode,true)?.into()),
         },r.shadow_quality());
         let additive = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -276,7 +257,7 @@ impl Effects {
             "Source 24 tracer + one watching searchlight envelope"
         );
         if !self.rows.is_empty() {
-            queue.write_buffer(&self.storage, 0, bytemuck::cast_slice(&self.rows));
+            self.storage.write(queue,bytemuck::cast_slice(&self.rows));
         }
         Ok(())
     }
@@ -300,3 +281,5 @@ impl Effects {
         }
     }
 }
+
+pub(super) fn gpu_bytes_mode(mode:crate::road_pose::Mode)->Result<u64>{crate::road_pose::Bank::padded_bytes(gpu_bytes()as u64,mode)}

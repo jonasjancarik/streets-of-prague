@@ -8,13 +8,13 @@ use sop_core::{city_identity::CityIds,network::DriveGraph,play::Ground,random::S
 #[path="../../sop-native/src/native_traffic.rs"]
 pub(crate) mod shared;
 
-pub(super) mod roads;
+pub(crate) mod roads;
 pub(crate) mod assets;
 mod ridden;
 mod prepare;
 mod step;
 mod boot;
-mod people;
+pub(crate) mod people;
 mod stock;
 mod take;
 pub(crate) mod picture;

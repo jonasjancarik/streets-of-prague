@@ -1,6 +1,6 @@
 //! Shared actual Source teleportTo on-foot arrival. No reset/new body/clock.
 use crate::{
-    native_crowd::NativeCrowd, native_footfall, native_traffic::NativeTraffic,
+    native_crowd::NativeCrowd, native_traffic::NativeTraffic,
     navigation::Navigation,
 };
 use anyhow::{Context, Result, ensure};
@@ -13,6 +13,25 @@ use sop_world::{
     streaming::{Coverage, NearbyTiles},
 };
 use std::{mem::size_of, sync::Arc};
+#[cfg(not(target_arch="wasm32"))]
+use crate::native_footfall;
+/// A read-only view of the existing authenticated density owner. Arrival
+/// retains the real graph/map scope; this does not own pixels or another job.
+pub trait Density {
+    fn owns(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph)->bool;
+    fn pull(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph,edge:&WalkEdge)->Result<f64,sop_core::network::NetworkError>;
+}
+impl<T:Density+?Sized> Density for Arc<T>{
+    fn owns(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph)->bool{(**self).owns(index,graph)}
+    fn pull(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph,edge:&WalkEdge)->Result<f64,sop_core::network::NetworkError>{(**self).pull(index,graph,edge)}
+}
+#[cfg(not(target_arch="wasm32"))]
+impl Density for native_footfall::Prepared {
+    fn owns(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph)->bool{self.owns(index,graph)}
+    fn pull(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph,edge:&WalkEdge)->Result<f64,sop_core::network::NetworkError>{
+        self.field(index,graph).map_err(|_|sop_core::network::NetworkError::Invalid("actual arrival density map/graph"))?.pull(edge)
+    }
+}
 pub struct Arrival {
     pub target: [f64; 2],
     pub began: bool,
@@ -38,6 +57,7 @@ impl Arrival {
     dead_code,
     reason = "Legacy no-responder wrapper retains exact default behavior"
 )]
+#[cfg(not(target_arch="wasm32"))]
 pub fn step(
     at: &mut Arrival,
     hold: &mut Option<&'static str>,
@@ -67,6 +87,7 @@ pub fn step(
     )
 }
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(target_arch="wasm32"))]
 pub fn step_with_reset(
     at: &mut Arrival,
     hold: &mut Option<&'static str>,
@@ -81,6 +102,12 @@ pub fn step_with_reset(
     random: &mut dyn FnMut() -> f64,
     before_scatter: &mut dyn FnMut() -> Result<()>,
 ) -> Result<bool> {
+    step_with_density(at,hold,footfall,index,game,nav,coverage,ground,crowd,traffic,random,before_scatter)
+}
+#[allow(clippy::too_many_arguments,reason="Same Source arrival owners; only the borrowed authenticated density provider varies")]
+pub fn step_with_density<F:Density+?Sized>(
+    at:&mut Arrival,hold:&mut Option<&'static str>,footfall:&F,index:&Arc<MapIndex>,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,before_scatter:&mut dyn FnMut()->Result<()>,
+)->Result<bool>{
     ensure!(
         footfall.owns(index, &nav.walk),
         "foreign Source arrival map/graph"
@@ -141,14 +168,14 @@ pub fn step_with_reset(
             let centre=[game.walker.x,game.walker.y];
             let mut nearby=NearbyTiles::new(128)?;coverage.around(centre,330.,&mut nearby)?;
             let Ok(demand)=nav.near(&nearby)else{*hold=Some("Source destination density graph preparing");return Ok(false);};
-            let field=footfall.field(index,&nav.walk)?;let mut draw=0.;
-            for edge in demand.walk_shared(){let pts=&edge.raw().pts;let p=pts[pts.len()/2];if (p[0]-centre[0]).hypot(p[1]-centre[1])<330.{draw+=edge.path().length()*field.pull(edge)?;}}
+            let mut draw=0.;
+            for edge in demand.walk_shared(){let pts=&edge.raw().pts;let p=pts[pts.len()/2];if (p[0]-centre[0]).hypot(p[1]-centre[1])<330.{draw+=edge.path().length()*footfall.pull(index,&nav.walk,edge)?;}}
             let want=crowd.source_population_settings().unwrap().wanted(draw,40.)?;
             coverage.around(centre,330.*0.6,&mut nearby)?;
             let Ok(near)=nav.near(&nearby)else{*hold=Some("Source destination scatter graph preparing");return Ok(false);};
             let n=near.walk_shared().count();let _stage=nav.walk.budget().reserve_memory(n*size_of::<Arc<WalkEdge>>()+64)?;
             let mut edges=Vec::new();edges.try_reserve_exact(n)?;edges.extend(near.walk_shared().cloned());
-            let sampler=sop_core::crowd::population::Sampler::new(&nav.walk,&edges,|edge|Ok(edge.path().length()*field.pull(edge)?))?;
+            let sampler=sop_core::crowd::population::Sampler::new(&nav.walk,&edges,|edge|Ok(edge.path().length()*footfall.pull(index,&nav.walk,edge)?))?;
             at.traffic_released=traffic.release_agents_for_arrival()?;before_scatter()?;
             crowd.make_source_pass(&nav.walk,sampler,want,false,centre)?;at.source_scatter=true;
         }
@@ -203,7 +230,7 @@ pub fn step_with_reset(
             "Metro destination sampler capacity"
         );
         crowd.sync_graph(&nav.walk, nav.revision())?;
-        let sampler = footfall.sampler(index, &nav.walk, &edges)?;
+        let sampler = sop_core::footfall::PeopleSampler::prepare_with_pull(&nav.walk,&edges,&mut|edge|footfall.pull(index,&nav.walk,edge))?;
         // Geometry/graph/budget preflight is complete before Source releases agents
         // or consumes placement RNG. The actual kept person remains on its own route.
         at.traffic_released = traffic.release_agents_for_arrival()?;

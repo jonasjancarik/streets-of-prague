@@ -34,7 +34,7 @@ mod people;
 )]
 pub use people::ContactOwner;
 #[path="native_police_support.rs"]
-mod sight;
+pub(crate) mod sight;
 use sight::{clear,sight_support};
 #[path = "native_police_contacts.rs"]
 mod contacts;
@@ -54,14 +54,19 @@ pub const MAX_SUPPORTED_STARS: u8 = 3;
 #[path="native_police_air.rs"]
 pub(crate) mod air;
 #[path="native_police_response.rs"]mod response;
+#[path="native_police_source_capacity.rs"]mod source_capacity;
 struct AirPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty}
+struct CarPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty,conditions:RoadConditions,index:usize,prepared:bool,target_height:f64,shot:Option<(CityActorId,police::Shot)>}
 struct OfficerPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty,index:usize,target_key:Option<native_motion::Key>,shot:Option<(CityActorId,police::Shot)>}
 #[derive(Clone,Copy)]
-pub enum Effect{Busted{person:CityActorId,tackled:bool},Shot{person:CityActorId,shot:police::Shot}}
+pub enum Effect{Busted{person:CityActorId,tackled:bool},Shot{person:CityActorId,shot:police::Shot},CarShot{car:CityActorId,shot:police::Shot}}
 /// Real renderer/aggregate-capacity proof. No public bool can admit an officer.
 pub trait Pictures {
     fn preflight(&self, assets: &Assets, additional_people: usize) -> Result<(), NetworkError>;
     fn air(&self,_assets:&Assets,_capacity:usize)->bool{false}
+    /// Only the actual funded full-Source picture/Scene adapter can opt in.
+    /// Historical Native sixteen/eight callers retain their existing contract.
+    fn source_room(&self,_assets:&Assets,_ids:&CityIds)->Result<(),NetworkError>{Err(NetworkError::Invalid("full Source Police picture admission unavailable"))}
 }
 /// Actual map visibility and complete local collision coverage. A missing
 /// rectangle must refuse, never turn a missing collision cell into empty space.
@@ -103,6 +108,7 @@ pub struct Chase {
     pub block:Option<police::roadblock::Key>,
     cut:Option<Point>,
     side:Option<f64>,
+    reload:Option<f64>,
     pub crew: bool,
     pub calm: bool,
     pub wrecked: bool,
@@ -161,6 +167,7 @@ pub enum Event {
         tackled: bool,
     },
     Shot { person:CityActorId, shot:police::Shot },
+    CarShot { car:CityActorId, shot:police::Shot },
     Retired {
         car: CityActorId,
     },
@@ -219,6 +226,9 @@ pub struct State {
     hold: Option<NetworkError>,
     target: Option<Target>,
     _memory: GraphMemory,
+    // Drop cars/officers/controllers before their optional full-Source storage
+    // permits. None preserves the historical Native sixteen/eight contract.
+    source_storage:Option<Box<source_capacity::Storage>>,
 }
 fn sample(random: &mut impl FnMut() -> f64) -> Result<f64, NetworkError> {
     let n = random();
@@ -295,27 +305,42 @@ impl State {
             + 1024 * (std::mem::size_of::<Event>() + std::mem::size_of::<crate::native_player_vehicle::Retired>())
             + skin
     }
-    pub fn new(
-        nav: &Navigation,
-        traffic: &NativeTraffic,
-        motion: &native_motion::NativeMotion,
-        assets: Arc<Assets>,
-        heat: f64,
-    ) -> Result<Self, NetworkError> {
+    pub fn new(nav:&Navigation,traffic:&NativeTraffic,motion:&native_motion::NativeMotion,assets:Arc<Assets>,heat:f64)->Result<Self,NetworkError>{
+        Self::new_inner(nav,traffic,motion,assets,heat,&mut None,false,None)
+    }
+    /// Sole Wanted transfer: every failure leaves the supplied owner in place.
+    /// The full source adapter must already own its models/Scene/primary room;
+    /// the seed belongs to Helicopters' independent Math.random stream.
+    #[cfg_attr(not(target_arch="wasm32"),allow(dead_code,reason="Full Source browser host uses this constructor; historical Native opt-in awaits whole five-star qualification"))]
+    pub fn new_source(nav:&Navigation,traffic:&NativeTraffic,motion:&native_motion::NativeMotion,assets:Arc<Assets>,supplied:&mut Option<Wanted>,air_seed:u32,pictures:&impl Pictures)->Result<Self,NetworkError>{
+        if !cfg!(feature="rapier-physics"){return Err(NetworkError::Invalid("full Source Police requires actual Physical Scene capability"));}
+        pictures.source_room(&assets,traffic.police_ids())?;
+        let heat=supplied.as_ref().ok_or(NetworkError::Invalid("sole Source Wanted owner absent"))?.heat();
+        Self::new_inner(nav,traffic,motion,assets,heat,supplied,true,Some(air_seed))
+    }
+    #[allow(clippy::too_many_arguments,reason="Historical and funded full-Source construction share one allocation/owner implementation")]
+    fn new_inner(nav:&Navigation,traffic:&NativeTraffic,motion:&native_motion::NativeMotion,assets:Arc<Assets>,heat:f64,supplied:&mut Option<Wanted>,full:bool,air_seed:Option<u32>)->Result<Self,NetworkError>{
         // Reserve the entire bounded owner/presentation staging BEFORE making
         // any controller or actor allocation. Individual actual avatar bytes
         // are checked too; no per-step heap growth is permitted.
         let ids = traffic.police_ids().clone();
-        let ceiling = Self::owner_capacity_bytes();
+        let source_storage=if full{Some(source_capacity::Storage::new(nav.drive.budget(),ids.capacity())?)}else{None};
+        // Historical events keep their original prepaid bank. Full Source
+        // grows its actual event obligations under Storage before any event,
+        // so a replaced buffer can release its own old credit exactly.
+        let event_capacity=if full{0}else{1024};
+        let ceiling = if full{std::mem::size_of::<Self>()+1024*std::mem::size_of::<crate::native_player_vehicle::Retired>()+event_capacity*std::mem::size_of::<Event>()}else{Self::owner_capacity_bytes()};
         if ceiling > 16 * 1024 * 1024 {
             return Err(NetworkError::Limit("police role controller preallocation"));
         }
         let memory = nav.drive.budget().reserve_memory(ceiling)?;
         // Either Source ordinal may be the next actual officer. Reserve both
         // role pools before any future crew lease; total logical officers stays8.
-        let mut controllers = [Vec::with_capacity(MAX_OFFICERS), Vec::with_capacity(MAX_OFFICERS)];
+        let initial_officers=if full{0}else{MAX_OFFICERS};
+        let initial_cars=if full{0}else{MAX_CARS};
+        let mut controllers = [Vec::with_capacity(initial_officers), Vec::with_capacity(initial_officers)];
         for (role, pool) in controllers.iter_mut().enumerate() {
-            for _ in 0..MAX_OFFICERS {
+            for _ in 0..initial_officers {
                 pool.push(assets.role(role).civilian_controller(0, 0)
                     .map_err(|_| NetworkError::Invalid("actual police uniform controller"))?);
             }
@@ -326,20 +351,23 @@ impl State {
             .map(AvatarController::retained_bytes)
             .sum::<usize>()
             + std::mem::size_of::<Self>()
-            + MAX_CARS * std::mem::size_of::<Chase>()
-            + MAX_OFFICERS * (std::mem::size_of::<Officer>() + std::mem::size_of::<Crew>())
-            + 1024
-                * (std::mem::size_of::<Event>()
-                    + std::mem::size_of::<crate::native_player_vehicle::Retired>());
+            + initial_cars * std::mem::size_of::<Chase>()
+            + initial_officers * (std::mem::size_of::<Officer>() + std::mem::size_of::<Crew>())
+            + event_capacity*std::mem::size_of::<Event>()+1024*std::mem::size_of::<crate::native_player_vehicle::Retired>();
         if bytes > ceiling {
             return Err(NetworkError::Limit("police retained owner bytes"));
         }
+        // Complete every fallible allocation before moving the sole supplied
+        // Wanted. On refusal the caller receives its unchanged owner back.
+        let routes=native_police_routes::State::new(nav)?;
+        let search=police::Search::new(nav.drive.budget())?;
+        let wanted=match supplied.take(){Some(w)=>w,None=>Wanted::new(nav.drive.budget(),heat)?};
         Ok(Self {
-            response_stars:2,
+            response_stars:if full{5}else{2},
             tracers:Default::default(),
             response_credit:None,block:None,block_t:4.,block_serial:0,cut_t:0.,response_demand:None,response_wait:None,
             air:None,air_credit:None,officer_credit:None,
-            air_random:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x9e3779b9,|d|d.subsec_nanos().wrapping_add(0x9e3779b9)).max(1),
+            air_random:air_seed.unwrap_or_else(||std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x9e3779b9,|d|d.subsec_nanos().wrapping_add(0x9e3779b9))).max(1),
             notice: None,
             notice_sequence: 0,
             owner: nav.drive.identity(),
@@ -347,32 +375,33 @@ impl State {
             motion_owner: motion.source_owner(),
             ids,
             assets,
-            wanted: Wanted::new(nav.drive.budget(), heat)?,
-            routes: native_police_routes::State::new(nav)?,
-            cars: Vec::with_capacity(MAX_CARS),
+            wanted,
+            routes,
+            cars: Vec::with_capacity(initial_cars),
             retired_logical: Vec::with_capacity(1024),
-            officers: Vec::with_capacity(MAX_OFFICERS),
+            officers: Vec::with_capacity(initial_officers),
             #[cfg(feature="rapier-physics")]
             r2_people: Default::default(),
             #[cfg(feature="rapier-physics")]
             r2_retired:[None;2],
             #[cfg(feature="rapier-physics")]
             r2_movers:None,
-            crew: Vec::with_capacity(MAX_OFFICERS),
+            crew: Vec::with_capacity(initial_officers),
             controllers,
             pending: None,
             pending_chaser: None,
             spawn_t: 0.,
             send_t: None,
-            search: police::Search::new(nav.drive.budget())?,
+            search,
             ordinal: 0,
             last_stamp: None,
             arresting: false,
-            events: Vec::with_capacity(1024),
+            events: Vec::with_capacity(event_capacity),
             fault: None,
             hold: None,
             target: None,
             _memory: memory,
+            source_storage,
         })
     }
     pub fn status(&self, traffic: &NativeTraffic) -> serde_json::Value {
@@ -380,11 +409,23 @@ impl State {
         let mut status=serde_json::json!({"profile":if self.response_stars==3{"native_known_three_star_police"}else{"native_known_two_star_police"},"max_supported_stars":self.response_stars,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit,"block":c.block,"cut":c.cut,"effective_mass":c.vehicle.car.mass(),"entry_geometry":c.vehicle.car.interaction_geometry})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"post":o.state.post(),"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["four_plus_star_response","car_shooting","developer_pistol_compatibility","R2_external_police"]});
         if self.response_stars<3{status["missing"].as_array_mut().unwrap().extend(["three_plus_star_response","armed_police","helicopters","roadblocks","cutoff_multi_car"].map(serde_json::Value::from));}
         status["owner_reservation_bytes"] = Self::owner_capacity_bytes().into();
+        if let Some(source)=&self.source_storage{
+            status["profile"]="source_police_full_primary_capacity".into();
+            status["car_capacity"]=self.car_capacity().into();status["officer_capacity"]=self.officer_capacity().into();
+            status["owner_reservation_bytes"]=(self._memory.bytes()+source.paid_bytes()).into();
+            status["missing"].as_array_mut().unwrap().retain(|v|v!="four_plus_star_response");
+        }
         status["response_setup"]=serde_json::json!({"pending":self.response_credit.is_some(),"wait":self.response_wait,"demand":self.response_demand,"block_in":self.block_t,"cutoff_in":self.cut_t,"block":self.block.as_ref().map(|b|serde_json::json!({"key":b.key(),"spot":b.spot,"elapsed":b.elapsed,"cars":b.ids().collect::<Vec<_>>()}))});
         status["tracers"]=serde_json::json!({"active":self.tracers.len(),"pictures":self.tracers.pictures().collect::<Vec<_>>()});
         status["officer_callback"]=self.officer_credit.as_ref().map(|p|serde_json::json!({"epoch":p.epoch,"stamp":p.stamp,"index":p.index,"target_car":p.target_key.map(|k|format!("{k:?}")),"shot":p.shot.map(|(person,shot)|serde_json::json!({"person":person,"shot":shot}))})).unwrap_or(serde_json::Value::Null);
         #[cfg(feature="rapier-physics")]
         {status["r2_motion"]=self.r2_movers.map(|(owner,sequence,ids)|serde_json::json!({"owner":owner,"sequence":sequence,"ids":ids,"next_controls":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"controls":c.r2_controls,"legacy_solver":c.vehicle.car.physical.is_some()})).collect::<Vec<_>>()})).unwrap_or(serde_json::Value::Null);status["r2_contacts"]=serde_json::json!({"witness":self.r2_people.status(),"pending_retirements":self.r2_retired,"skin_source_vertex_limit":16384,"skin_actor_limit":MAX_OFFICERS,"skin":self.officers.iter().filter_map(|o|o.r2_bounds.as_ref().map(|b|serde_json::json!({"id":o.id(),"scans":b.scans,"vertices":b.vertices}))).collect::<Vec<_>>()});if self.r2_people.prepared(){status["missing"].as_array_mut().unwrap().retain(|v|v!="R2_external_police");}}
+        #[cfg(feature="rapier-physics")]
+        if let Some(source)=&self.source_storage{
+            status["r2_motion"]=source.mover_stamp.map(|(owner,sequence)|serde_json::json!({"owner":owner,"sequence":sequence,"ids":source.movers,"next_controls":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"controls":c.r2_controls,"legacy_solver":c.vehicle.car.physical.is_some()})).collect::<Vec<_>>()})).unwrap_or(serde_json::Value::Null);
+            status["r2_contacts"]["witness"]=source.people.status();status["r2_contacts"]["skin_actor_limit"]=self.officer_capacity().into();
+            if source.people.prepared(){status["missing"].as_array_mut().unwrap().retain(|v|v!="R2_external_police");}
+        }
         status
     }
     /// Existing Source retirement event, retained through the contact phase.
@@ -403,16 +444,25 @@ impl State {
         if epoch == 0 || sequence == 0 {
             return Err(NetworkError::Invalid("police R2 motion stamp"));
         }
-        let mut keys = [None; MAX_CARS];
-        for (i, id) in ids.enumerate() {
-            if i == keys.len() || keys[..i].contains(&Some(id)) {
-                return Err(NetworkError::Limit("actual local police R2 full-ID set"));
+        let mut historical = [None; MAX_CARS];
+        let source=self.source_storage.as_mut();
+        let keys:&mut [Option<CityActorId>]=&mut historical;
+        // Full Source movers are staged in the already paid same-primary bank;
+        // an invalid/readback-missing seal leaves the previous receipt intact.
+        let mut source=source;
+        if let Some(storage)=source.as_deref_mut(){storage.mover_stage.clear();}
+        for (count,id) in ids.enumerate() {
+            if let Some(storage)=source.as_deref_mut(){
+                if count==storage.mover_stage.capacity()||storage.mover_stage.contains(&id){return Err(NetworkError::Limit("actual Source Police mover set"));}
+                storage.mover_stage.push(id);
+            }else{
+                if count==keys.len()||keys[..count].contains(&Some(id)){return Err(NetworkError::Limit("actual local police R2 full-ID set"));}
+                keys[count]=Some(id);
             }
-            keys[i] = Some(id);
         }
         for c in &mut self.cars {
             if let Some(m) = c.vehicle.car.external_motion {
-                if !keys.contains(&Some(c.vehicle.id()))
+                if !(source.as_deref().map_or_else(||keys.contains(&Some(c.vehicle.id())),|s|s.mover_stage.contains(&c.vehicle.id())))
                     || m.owner != epoch
                     || m.sequence != sequence
                     || m.wheel_count != 4
@@ -426,8 +476,32 @@ impl State {
                 };
             }
         }
-        self.r2_movers = Some((epoch, sequence, keys));
+        if let Some(storage)=source{
+            std::mem::swap(&mut storage.movers,&mut storage.mover_stage);
+            storage.mover_stamp=Some((epoch,sequence));
+            return Ok(());
+        }
+        self.r2_movers = Some((epoch, sequence, historical));
         Ok(())
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn r2_person_contains(&self,id:CityActorId)->bool{self.source_storage.as_ref().map_or_else(||self.r2_people.contains(id),|s|s.people.contains(id))}
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn r2_person_retired(&mut self,id:CityActorId){if let Some(s)=&mut self.source_storage{s.people.retired(id)}else{self.r2_people.retired(id)}}
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn r2_person_consume(&mut self,stamp:(u64,u64),id:CityActorId,live:bool)->Result<crate::native_crowd::rigid_contacts::Outcome,NetworkError>{if let Some(s)=&mut self.source_storage{s.people.consume(stamp,id,live)}else{self.r2_people.consume(stamp,id,live)}}
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn begin_r2_people(&mut self,stamp:(u64,u64),selected:&impl Fn(CityActorId)->bool)->Result<(),NetworkError>{
+        let mut people=self.officers.iter().map(Officer::id).filter(|id|selected(*id));
+        if let Some(source)=&mut self.source_storage{
+            let ids=std::array::from_fn(|_|people.next());
+            if people.next().is_some(){return Err(NetworkError::Limit("Source Police actual primary witness"));}
+            source.people.begin(stamp,ids)
+        }else{
+            let ids=std::array::from_fn(|_|people.next());
+            if people.next().is_some(){return Err(NetworkError::Limit("historical Police officer witness"));}
+            self.r2_people.begin(stamp,ids)
+        }
     }
     pub fn cars(&self) -> &[Chase] {
         &self.cars
@@ -463,7 +537,7 @@ impl State {
         }
         Ok(())
     }
-    pub fn can_rebind_source_epoch(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.block.as_ref().is_none_or(|b|b.can_rebind_epoch(old,next))&&self.cars.iter().all(|c|c.block.is_none_or(|k|k.epoch==old))&&self.air.as_ref().is_none_or(|a|a.can_rebind_epoch(old,next))}
+    pub fn can_rebind_source_epoch(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.car_credit().is_none()&&self.block.as_ref().is_none_or(|b|b.can_rebind_epoch(old,next))&&self.cars.iter().all(|c|c.block.is_none_or(|k|k.epoch==old))&&self.air.as_ref().is_none_or(|a|a.can_rebind_epoch(old,next))}
     pub fn rebind_source_epoch(&mut self,old:u32,next:u32)->Result<(),NetworkError>{if !self.can_rebind_source_epoch(old,next){return Err(NetworkError::Invalid("stopped Police block lifecycle"));}
         if let Some(b)=&mut self.block{b.rebind_epoch(old,next)?;}for c in &mut self.cars{if let Some(k)=&mut c.block{if k.epoch!=old{return Err(NetworkError::Invalid("stopped Police block member epoch"));}k.epoch=next;}}if let Some(a)=&mut self.air{a.rebind_epoch(old,next)?;}Ok(())}
     pub fn cars_mut(&mut self) -> &mut [Chase] {
@@ -500,14 +574,14 @@ impl State {
         // before the next finite-body census. Preserve their full-ID retirement
         // receipts until that census, just as ordinary finish_cars does.
         if self.cars.len()
-            > self.events.capacity().min(1024).saturating_sub(self.events.len())
+            > self.event_capacity().saturating_sub(self.events.len())
         {
             return Err(NetworkError::Limit("police arrival retirement events"));
         }
         for mut o in self.officers.drain(..) {
             let role = o.role();
             #[cfg(feature="rapier-physics")]
-            self.r2_people.retired(o.id());
+            if let Some(source)=&mut self.source_storage{source.people.retired(o.id());}else{self.r2_people.retired(o.id());}
             o.controller
                 .release(&self.assets.role(role).source)
                 .map_err(|_| NetworkError::Invalid("police reset figure"))?;
@@ -522,6 +596,7 @@ impl State {
         self.cars.clear();
         self.pending = None;
         self.pending_chaser = None;
+        if let Some(source)=&mut self.source_storage{source.car_prefix=None;}
         self.air=None;self.air_credit=None;self.officer_credit=None;self.response_credit=None;self.block=None;self.response_demand=None;self.response_wait=None;
         self.send_t = None;
         self.wanted.reset_scene();
@@ -557,20 +632,34 @@ impl State {
         vehicle.finish_source_police_take()
     }
     fn capacity(
-        &self,
+        &mut self,
         pictures: &impl Pictures,
         protected: usize,
         car_id: bool,
     ) -> Result<(), NetworkError> {
+        self.reserve_source_room(1)?;
         if protected > 1024
             || self.controllers.iter().any(|p|p.len() <= self.crew.len())
-            || self.crew.len() + self.officers.len() >= MAX_OFFICERS
-            || self.cars.len() >= MAX_CARS
+            || self.crew.len() + self.officers.len() >= self.officer_capacity()
+            || self.cars.len() >= self.car_capacity()
             || self.ids.available() < protected + 1 + usize::from(car_id)
         {
             return Err(NetworkError::Limit("police actual actor obligations"));
         }
         pictures.preflight(&self.assets, 1)
+    }
+    fn event_capacity(&self)->usize{if self.full_source(){self.events.capacity()}else{1024}}
+    fn car_capacity(&self)->usize{self.source_storage.as_ref().map_or(MAX_CARS,|s|s.primary())}
+    pub fn full_source(&self)->bool{self.source_storage.is_some()}
+    fn officer_capacity(&self)->usize{self.source_storage.as_ref().map_or(MAX_OFFICERS,|s|s.primary())}
+    fn reserve_source_room(&mut self,additional:usize)->Result<(),NetworkError>{
+        self.reserve_source_counts(additional,additional)
+    }
+    fn reserve_source_counts(&mut self,cars:usize,people:usize)->Result<(),NetworkError>{
+        let Some(storage)=&mut self.source_storage else{return Ok(());};
+        let budget=storage.budget.clone();
+        storage.reserve(&budget,&mut self.cars,&mut self.officers,&mut self.crew,&mut self.controllers,&mut self.events,cars,people)?;
+        storage.controllers(&budget,&mut self.controllers,self.crew.len()+people,&self.assets)
     }
     fn reserve_crew(&mut self, car: CityActorId) -> Result<(), NetworkError> {
         if self.crew.iter().any(|c| c.car == car) || self.officers.iter().any(|o| o.car == car) {
@@ -604,14 +693,15 @@ impl State {
         Ok(())
     }
     fn emit(&mut self, event: Event) -> Result<(), NetworkError> {
-        if self.events.len() == 1024 {
+        if self.events.len() == self.event_capacity() {
             return Err(NetworkError::Limit("police events"));
         }
         self.events.push(event);
         Ok(())
     }
     fn enlist(&mut self, vehicle: CityVehicle, world: &impl Ground) -> Result<(), NetworkError> {
-        if self.cars.len() == MAX_CARS
+        self.reserve_source_counts(1,0)?;
+        if self.cars.len() >= self.car_capacity()
             || vehicle.police_body_key().is_none()
             || self.vehicle(vehicle.id()).is_some()
         {
@@ -628,7 +718,7 @@ impl State {
             follower: Follower::default(),
             path: None,
             look: None,
-            block:None,cut:None,side:None,
+            block:None,cut:None,side:None,reload:None,
             crew: true,
             calm: false,
             wrecked: false,
@@ -666,8 +756,8 @@ impl State {
         if !source_take&&(car.car.rollover().is_some()||car.car.overturned()) {
             return Ok(());
         }
-        if self.officers.len() == MAX_OFFICERS
-            || self.events.len() == 1024
+        if self.officers.len() >= self.officer_capacity()
+            || self.events.len() == self.event_capacity()
             || self.ordinal == u64::MAX
         {
             return Err(NetworkError::Limit("police officer publication"));
@@ -956,11 +1046,12 @@ impl State {
             || !frame.dt.is_finite()
             || !(0. ..=0.05).contains(&frame.dt)
             || !frame.dim.is_finite()
-            || self.last_stamp.is_some_and(|s| frame.stamp <= s)&&!self.air_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.response_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.officer_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)
+            || self.last_stamp.is_some_and(|s| frame.stamp <= s)&&!self.air_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.response_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.officer_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.car_credit().is_some_and(|p|p.stamp==frame.stamp)
         {
             return Err(NetworkError::Invalid("police actual frame owner/stamp"));
         }
         frame.target.validate()?;
+        if let Some(prefix)=self.car_credit(){let policy=prefix.policy;return self.finish_cars_and_air(&mut frame,traffic,motion,pictures,policy,random,on_busted);}
         if self.officer_credit.is_some(){return self.step_officers(&mut frame,traffic,motion,self.officer_credit.as_ref().unwrap().policy,random,on_busted);}
         if self.response_credit.is_some(){return self.finish_response(&mut frame,traffic,motion,pictures,random,on_busted);}
         if let Some(prefix)=&self.air_credit{
@@ -985,7 +1076,9 @@ impl State {
             self.hold = Some(error);
             return Ok(());
         }
-        if self.events.capacity() - self.events.len() < 2 * MAX_CARS + 2 * MAX_OFFICERS {
+        self.reserve_source_room(0)?;
+        let frame_events=if self.full_source(){2*self.cars.len()+2*self.officers.len()}else{2*MAX_CARS+2*MAX_OFFICERS};
+        if self.events.capacity() - self.events.len() < frame_events {
             return Err(NetworkError::Limit("police frame event capacity"));
         }
         self.last_stamp = Some(frame.stamp);
@@ -1079,7 +1172,8 @@ impl State {
                 let pose =
                     presentation::car_transform(&v.car, &v.support, frame.environment.world())
                         .map_err(|_| NetworkError::Invalid("police enlist support"))?;
-                if self.cars.len() == MAX_CARS {
+                self.reserve_source_counts(1,0)?;
+                if self.cars.len() >= self.car_capacity() {
                     return Err(NetworkError::Limit("police chase table"));
                 }
                 let vehicle = traffic
@@ -1093,7 +1187,7 @@ impl State {
                     follower: Default::default(),
                     path: None,
                     look: None,
-            block:None,cut:None,side:None,
+            block:None,cut:None,side:None,reload:None,
                     crew: true,
                     calm: false,
                     wrecked: false,
@@ -1135,10 +1229,34 @@ impl State {
     }
     #[allow(clippy::too_many_arguments)]
     fn finish_cars_and_air<E:Environment,H:HostBodies>(&mut self,frame:&mut Frame<'_,E,H>,traffic:&mut NativeTraffic,motion:&mut native_motion::NativeMotion,pictures:&impl Pictures,policy:police::Step,random:&mut impl FnMut()->f64,on_busted:&mut impl FnMut(&mut Self,&mut H,&mut NativeCrowd,&mut NativeTraffic,&mut native_motion::NativeMotion,Effect,&mut dyn FnMut()->f64)->Result<(),NetworkError>)->Result<(),NetworkError>{
-        for index in 0..self.cars.len() {
+        let full=self.full_source();
+        let mut credit=if let Some(credit)=self.source_storage.as_mut().and_then(|s|s.car_prefix.take()){credit}else{CarPrefix{
+            epoch:frame.epoch,stamp:frame.stamp,dt:frame.dt,target:frame.target,policy,guns:frame.guns,conditions:frame.conditions,index:0,prepared:false,shot:None,
+            target_height:if full&&frame.target.in_car{frame.bodies.body(frame.bodies.controlled_key()).ok_or(NetworkError::Invalid("Source car shot actual target body"))?.car.dimensions().height}else{0.},
+        }};
+        if credit.epoch!=frame.epoch||credit.stamp!=frame.stamp||credit.dt!=frame.dt{
+            if let Some(source)=&mut self.source_storage{source.car_prefix=Some(credit);}
+            return Err(NetworkError::Invalid("Source retained car response frame"));
+        }
+        frame.target=credit.target;frame.guns=credit.guns;frame.conditions=credit.conditions;let policy=credit.policy;
+        self.hold=None;
+        while credit.index<self.cars.len(){
+            if let Some((car,shot))=credit.shot{
+                match on_busted(self,frame.bodies,frame.crowd,traffic,motion,Effect::CarShot{car,shot},random){
+                    Err(NetworkError::Invalid("police shot recovery source pending"))=>{
+                        self.hold=Some(NetworkError::Invalid("police shot recovery source pending"));
+                        self.source_storage.as_mut().ok_or(NetworkError::Invalid("Source car shot retained owner"))?.car_prefix=Some(credit);return Ok(());
+                    }
+                    result=>result?,
+                }
+                credit.shot=None;credit.prepared=false;credit.index+=1;continue;
+            }
+            let index=credit.index;
+            if !credit.prepared{
             let mut goal = policy.goal;
             if self.search.active() && !self.cars[index].wrecked && !self.cars[index].calm {
-                let mut others = [[0.; 2]; MAX_CARS];
+                let mut historical = [[0.; 2]; MAX_CARS];
+                let others:&mut [Point]=if let Some(source)=&mut self.source_storage{source.points.resize(self.cars.len(),[0.;2]);&mut source.points}else{&mut historical};
                 let mut used = 0;
                 let mut first = true;
                 let own = [
@@ -1181,13 +1299,15 @@ impl State {
             }
             let other_pit = self.cars.iter().enumerate()
                 .any(|(i, c)| i != index && c.pit.active());
-            let mut other_cars=[[0.;2];MAX_CARS];let mut other_count=0;
+            let mut historical=[[0.;2];MAX_CARS];
+            let other_cars:&mut [Point]=if let Some(source)=&mut self.source_storage{source.points.resize(self.cars.len(),[0.;2]);&mut source.points}else{&mut historical};
+            let mut other_count=0;
             for (i,c) in self.cars.iter().enumerate(){if i!=index&&!c.wrecked{other_cars[other_count]=[c.vehicle.car.x,c.vehicle.car.y];other_count+=1;}}
             let c = &mut self.cars[index];
             c.wrecked |= c.vehicle.car.damage > 90. || c.vehicle.car.rollover().is_some() || c.vehicle.car.overturned();
             if !native_car::ready(&c.vehicle.car, frame.environment.world(), frame.dt) {
                 c.held = true;
-                continue;
+                credit.index+=1;continue;
             }
             c.held = false;
             let controls = if c.wrecked {
@@ -1221,14 +1341,14 @@ impl State {
                     Err(error) if unavailable(error) => {
                         c.held = true;
                         self.hold = Some(error);
-                        continue;
+                        credit.index+=1;continue;
                     }
                     Err(error) => return Err(error),
                 }
             };
             #[cfg(feature="rapier-physics")]
             let finite=if let Some(m)=c.vehicle.car.external_motion {
-                if self.r2_movers.as_ref().is_none_or(|(epoch,seq,keys)|*epoch!=m.owner||*seq!=m.sequence||!keys.contains(&Some(c.vehicle.id()))||m.wheel_count!=4||!m.valid_wheels()) {return Err(NetworkError::Invalid("police sole finite mover"));}
+                if m.wheel_count!=4||!m.valid_wheels()||if let Some(source)=&self.source_storage{source.mover_stamp!=Some((m.owner,m.sequence))||!source.movers.contains(&c.vehicle.id())}else{self.r2_movers.as_ref().is_none_or(|(epoch,seq,keys)|*epoch!=m.owner||*seq!=m.sequence||!keys.contains(&Some(c.vehicle.id())))} {return Err(NetworkError::Invalid("police sole finite mover"));}
                 true
             }else{false};
             #[cfg(not(feature="rapier-physics"))]
@@ -1281,6 +1401,32 @@ impl State {
             if out || (halted && c.crew && c.vehicle.car.rollover().is_none()&&!c.vehicle.car.overturned()) {
                 self.get_out_owned(index, traffic, frame.environment)?;
             }
+                credit.prepared=true;
+            }
+            if full{
+                let c=&mut self.cars[index];
+                if !c.calm&&!c.wrecked&&c.block.is_none(){
+                    let point=[c.vehicle.car.x,c.vehicle.car.y];
+                    let from=c.vehicle.support.height.ok_or(NetworkError::Invalid("Source car shot current support"))?;
+                    let result=police::car_shot(&mut c.reload,police::CarShotFrame{
+                        shot:police::ShotFrame{from:[point[0],point[1],from+c.vehicle.car.dimensions().height+0.1],to:[frame.target.point[0],frame.target.point[1],frame.target.z+if frame.target.in_car{credit.target_height*0.7}else{1.1}],speed:frame.target.speed,stars:self.wanted.stars(),difficulty:frame.guns},
+                        dt:frame.dt,crew:c.crew,hunting:!self.wanted.seen()&&self.wanted.heat()>0.,target_air:frame.target.air,same_level:(from-frame.target.z).abs()<3.,arresting:self.arresting,
+                    },&mut||clear(frame.environment.world(),point,frame.target.point),random);
+                    match result{
+                        Err(error)if unavailable(error)=>{
+                            self.response_demand=Some([(point[0]+frame.target.point[0])*0.5,(point[1]+frame.target.point[1])*0.5]);self.hold=Some(error);
+                            self.source_storage.as_mut().ok_or(NetworkError::Invalid("Source car shot readiness owner"))?.car_prefix=Some(credit);return Ok(());
+                        }
+                        Err(error)=>return Err(error),
+                        Ok(Some(shot))=>{
+                            let car=c.vehicle.id();self.tracers.fire(shot)?;self.emit(Event::CarShot{car,shot})?;
+                            credit.shot=Some((car,shot));continue;
+                        }
+                        Ok(None)=>{},
+                    }
+                }
+            }
+            credit.prepared=false;credit.index+=1;
         }
         self.finish_cars(frame,traffic,random)?;
         self.air_credit=Some(AirPrefix{epoch:frame.epoch,stamp:frame.stamp,dt:frame.dt,target:frame.target,policy,guns:frame.guns});
@@ -1316,9 +1462,10 @@ impl State {
     pub(crate) fn response_demand(&self)->Option<Point>{self.response_demand}
     pub(crate) fn shot_readiness(&mut self,point:Option<Point>){self.response_demand=point;}
     pub(crate) fn air_mut(&mut self)->Option<&mut air::State>{self.air.as_deref_mut()}
-    pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()||self.response_credit.is_some()||self.officer_credit.is_some()}
-    pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.response_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.officer_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
-    pub(crate) fn air_frame_target(&self)->Option<Target>{self.response_credit.as_ref().map(|p|p.target).or_else(||self.air_credit.as_ref().map(|p|p.target)).or_else(||self.officer_credit.as_ref().map(|p|p.target))}
+    fn car_credit(&self)->Option<&CarPrefix>{self.source_storage.as_ref().and_then(|s|s.car_prefix.as_ref())}
+    pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()||self.response_credit.is_some()||self.officer_credit.is_some()||self.car_credit().is_some()}
+    pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.response_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.officer_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.car_credit().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
+    pub(crate) fn air_frame_target(&self)->Option<Target>{self.response_credit.as_ref().map(|p|p.target).or_else(||self.air_credit.as_ref().map(|p|p.target)).or_else(||self.officer_credit.as_ref().map(|p|p.target)).or_else(||self.car_credit().map(|p|p.target))}
     fn spawn_chaser<E: Environment, H: HostBodies>(
         &mut self,
         frame: &Frame<'_, E, H>,
@@ -1535,7 +1682,8 @@ impl State {
             i += 1;
         }
         while i < self.officers.len() {
-            let mut snapshots = [None; MAX_OFFICERS];
+            let mut historical = [None; MAX_OFFICERS];
+            let snapshots:&mut [Option<police::OtherOfficer>]=if let Some(source)=&mut self.source_storage{source.snapshots.resize(self.officers.len(),None);&mut source.snapshots}else{&mut historical};
             for (to, o) in snapshots.iter_mut().zip(&self.officers) {
                 *to = Some(o.state.snapshot(&o.actor));
             }
@@ -1617,7 +1765,7 @@ impl State {
             let mut scene = FootScene {
                 environment: frame.environment,
                 traffic,
-                snapshots: &snapshots,
+                snapshots,
             };
             let outcome = police::walk_officer_armed(
                 &mut o.state,
@@ -1711,7 +1859,7 @@ impl State {
                     .release(&self.assets.role(role).source)
                     .map_err(|_| NetworkError::Invalid("police returning figure"))?;
                 #[cfg(feature = "rapier-physics")]
-                self.r2_people.retired(officer.id());
+                self.r2_person_retired(officer.id());
                 self.controllers[role].push(officer.controller);
                 self.crew.push(Crew {
                     car,
@@ -1724,7 +1872,7 @@ impl State {
                 let mut officer = self.officers.remove(i);
                 let role = officer.role();
                 #[cfg(feature = "rapier-physics")]
-                self.r2_people.retired(officer.id());
+                self.r2_person_retired(officer.id());
                 officer
                     .controller
                     .release(&self.assets.role(role).source)
@@ -1799,7 +1947,7 @@ impl State {
         if !self.crew.iter().any(|c| c.car == id) || (!source_take&&(car.rollover().is_some() || car.overturned())) {
             return Ok(());
         }
-        if self.officers.len() == MAX_OFFICERS
+        if self.officers.len() >= self.officer_capacity()
             || self.controllers[(self.ordinal%2)as usize].is_empty()
             || self.events.len() + 2 > self.events.capacity()
             || self.ordinal == u64::MAX
@@ -1844,7 +1992,8 @@ impl State {
                 if let Some(v) = traffic.vehicle(id) {
                     self.preflight_hit_cop(id, &v.car, environment)?;
                     if v.car.rollover().is_none()&&!v.car.overturned() {
-                        if self.cars.len() == MAX_CARS {
+                        self.reserve_source_counts(1,0)?;
+                        if self.cars.len() >= self.car_capacity() {
                             return Err(NetworkError::Limit("police crime chase capacity"));
                         }
                         presentation::car_transform(&v.car, &v.support, environment.world())
@@ -1892,7 +2041,7 @@ impl State {
 struct FootScene<'a, E: Environment> {
     environment: &'a E,
     traffic: &'a NativeTraffic,
-    snapshots: &'a [Option<police::OtherOfficer>; MAX_OFFICERS],
+    snapshots: &'a [Option<police::OtherOfficer>],
 }
 impl<E: Environment> police::FootScene for FootScene<'_, E> {
     fn blocked(&mut self, at: Point) -> Result<bool, NetworkError> {
@@ -2214,6 +2363,50 @@ pub mod inspector;
 #[cfg(test)]
 mod arrival_retirement_tests {
     use super::*;
+
+    #[test]
+    fn actual_full_source_storage_keeps_transient_officers_and_refunds_return_room(){
+        struct Pavement;
+        impl Ground for Pavement{fn height(&self,_:f64,_:f64)->f64{0.}fn solid(&self,_:f64,_:f64)->bool{false}}
+        impl Environment for Pavement{
+            type World=Self;fn world(&self)->&Self{self}
+            fn offscreen(&self,_:Point)->bool{false}
+            fn foot_scope(&self,_:Point,_:Point)->Result<(),NetworkError>{Ok(())}
+            fn red_against(&self,_:Point,_:f64,_:f64)->Result<bool,NetworkError>{Ok(false)}
+        }
+        let runtime=tokio::runtime::Runtime::new().unwrap();
+        let public=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+        let assets=runtime.block_on(Assets::prepare(&crate::assets::Assets::new(public.to_str().unwrap()).unwrap())).unwrap();
+        let nav=Navigation::default();
+        let ids=CityIds::new(nav.drive.budget(),1024).unwrap();
+        let traffic=NativeTraffic::new(&nav.drive,ids.clone(),Default::default()).unwrap();
+        let motion=native_motion::NativeMotion::with_graph(Default::default(),nav.drive.budget()).unwrap();
+        let baseline=nav.drive.budget().usage().bytes;
+        let mut wanted=Some(Wanted::new(nav.drive.budget(),16.).unwrap());
+        // This CPU storage case uses the private common constructor. Public
+        // admission still requires real funded Renderer/Scene/map receipts;
+        // this is not a GPU, five-star policy or map-route qualification.
+        let mut state=State::new_inner(&nav,&traffic,&motion,assets,16.,&mut wanted,true,Some(123)).unwrap();
+        assert!(wanted.is_none());assert_eq!(state.response_stars,5);
+        for n in 0..12{
+            state.reserve_source_room(1).unwrap();
+            let constructor=sop_core::traffic::PoliceConstructor::at_roadblock(&nav.drive,police::roadblock::Placed{point:[0.,n as f64*12.],heading:0.},&mut||0.25).unwrap();
+            let mut support=Support::default();support.track(&Pavement,0.,n as f64*12.);
+            let vehicle=constructor.adopt(&nav.drive,&ids,support).unwrap();let id=vehicle.id();
+            state.reserve_crew(id).unwrap();state.enlist(vehicle,&Pavement).unwrap();
+            state.get_out_owned(state.cars.len()-1,&traffic,&Pavement).unwrap();
+        }
+        assert_eq!((state.cars.len(),state.officers.len(),ids.active()),(12,12,24));
+        let people:Vec<_>=state.officers.iter().map(Officer::id).collect();
+        assert!(people.iter().all(|id|ids.is_live(*id)));
+        let capacities=state.controllers.each_ref().map(Vec::capacity);
+        #[cfg(feature="rapier-physics")]{state.begin_r2_people((1,1),&|_|true).unwrap();assert!(people.iter().all(|id|state.r2_person_contains(*id)));}
+        state.reset_for_arrival().unwrap();
+        assert_eq!(state.controllers.each_ref().map(Vec::capacity),capacities,"returning the real controllers cannot allocate an unpaid pool");
+        assert_eq!((state.officers.len(),state.cars.len(),ids.active()),(0,0,0));
+        #[cfg(feature="rapier-physics")]for id in people{assert_eq!(state.r2_person_consume((1,1),id,false).unwrap(),crate::native_crowd::rigid_contacts::Outcome::RetiredBeforeEffects);}
+        drop(state);assert_eq!(nav.drive.budget().usage().bytes,baseline,"actual controller/vector/lease credits refund together");
+    }
 
     #[test]
     fn actual_police_arrival_retires_the_same_full_id_before_releasing_its_lease() {

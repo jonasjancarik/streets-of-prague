@@ -3909,10 +3909,11 @@ impl App {
                     use native_police::arrest::Transitions;
                     let(person,tackled)=match effect{
                         native_police::Effect::Busted{person,tackled}=>(person,tackled),
-                        native_police::Effect::Shot{person,shot}=>{
+                        native_police::Effect::Shot{person,shot}|native_police::Effect::CarShot{car:person,shot}=>{
                             use sop_app::recovery::{Action,Capabilities,Context};
                             use sop_core::network::NetworkError;
-                            if !police.officers_mut().iter().any(|o|o.id()==person){return Err(NetworkError::Invalid("police shot full-ID owner"));}
+                            let actual=match effect{native_police::Effect::Shot{..}=>police.officers_mut().iter().any(|o|o.id()==person),native_police::Effect::CarShot{..}=>police.full_source()&&police.vehicle(person).is_some_and(|v|v.police_body_key().is_some()),_=>false};
+                            if !actual{return Err(NetworkError::Invalid("police shot full-ID owner"));}
                             let points=if self.player_air.active()||host.game().driving&&host.game().car.two_wheel().is_none(){3.}else{10.};
                             let fatal=shot.hit&&self.progress.health.value>0.&&self.progress.health.value<=points&&transitions.recovery.state.wasted_t<=0.;
                             let run=transitions.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);

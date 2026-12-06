@@ -216,20 +216,22 @@ pub(super) fn begin(
                 inspector[0] = Some(id);
             } else {
                 ensure!(
-                    n < officers.len()
-                        && police
+                    police
                             .owner
                             .as_ref()
                             .is_some_and(|p| p.contact_officers().iter().any(|o| o.id() == id)),
                     "R2 actual officer witness"
                 );
-                officers[n] = Some(id);
-                n += 1;
+                if !police.owner.as_ref().is_some_and(|p|p.full_source()){
+                    ensure!(n<officers.len(),"R2 historical officer witness");
+                    officers[n]=Some(id);n+=1;
+                }
             }
         }
     }
     if let Some(p) = police.owner.as_mut() {
-        p.r2_people.begin(stamp, officers)?;
+        if p.full_source(){p.begin_r2_people(stamp,&|id|input.iter().any(|s|s.key==Key::ExternalPerson(id)))?;}
+        else{p.r2_people.begin(stamp,officers)?;}
     }
     if let Some(i) = police.inspector.as_mut() {
         i.r2_people.begin(stamp, inspector)?;

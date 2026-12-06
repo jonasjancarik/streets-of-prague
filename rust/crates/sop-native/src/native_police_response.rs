@@ -363,13 +363,14 @@ impl State {
         let count = layout.len();
         // Pure local resource backpressure leaves this attempt unconsumed and
         // lets ordinary World retirement proceed; it never freezes a full bank.
-        if self.cars.len() + count > MAX_CARS
-            || self.officers.len() + self.crew.len() + count > MAX_OFFICERS
+        self.reserve_source_room(count)?;
+        if self.cars.len() + count > self.car_capacity()
+            || self.officers.len() + self.crew.len() + count > self.officer_capacity()
             || self
                 .controllers
                 .iter()
                 .any(|v| v.len() < self.crew.len() + count)
-            || self.events.len() + count * 2 > 1024
+            || self.events.len() + count * 2 > self.event_capacity()
             || self.ids.available() < frame.protected_ids + count * 2
         {
             return Ok(());
@@ -460,6 +461,7 @@ impl State {
                 block: Some(key),
                 cut: None,
                 side: None,
+                reload: None,
                 crew: false,
                 calm: false,
                 wrecked: false,
@@ -579,6 +581,10 @@ impl State {
             let mut len = 0;
             for c in &mut self.cars {
                 if !c.calm && !c.wrecked && c.block.is_none() && c.crew && !c.halt {
+                    // Wanted trimmed the SAME active chase set to response.chasers
+                    // before this retained prefix. Calm/old roadblock cars remain
+                    // general owners, but never participate in this Source cut set.
+                    if len==order.len(){return Err(NetworkError::Invalid("Source bounded active chase cutoff set"));}
                     order[len] = Some(c.vehicle.id());
                     len += 1;
                 } else {

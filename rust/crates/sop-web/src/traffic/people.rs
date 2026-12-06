@@ -47,7 +47,7 @@ pub(super) fn construct(arrival:&mut Arrival,crowd:&mut crate::native_crowd::Nat
     }
     Ok(crowd.construct_source_roster(&roads.walk,&ConstructorGround(world),wardrobe,&mut||arrival.random().draw(),&mut |_|true,picture)?)
 }
-fn pull(field:&FootfallMap,e:&sop_core::network::WalkEdge)->Result<f64,NetworkError>{
+pub(crate) fn pull(field:&FootfallMap,e:&sop_core::network::WalkEdge)->Result<f64,NetworkError>{
     let p=e.path().at(e.path().length()/2.);
     // This bounded Source map has no generated country owner. Source's beyond
     // callback therefore reads a genuinely absent builtUp entry, exactly0.
