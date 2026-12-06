@@ -44,7 +44,6 @@ impl NativeCrowd {
     pub(crate) fn source_population_enabled(&self) -> bool { self.source_population.is_some() }
     pub(crate) fn source_scatter_active(&self)->bool { self.source_population.as_ref().is_some_and(|s|s.pass.is_some()||s.action.is_some()) }
     pub(crate) fn source_population_settings(&self)->Option<Settings>{self.source_population.as_ref().map(|s|s.settings)}
-    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn preflight_source_factor(&self,factor:f64)->Result<Settings,NetworkError>{
         let s=self.source_population.as_ref().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;
         if self.fault.is_some() || !self.source_constructors_complete() || !s.initialized || s.pass.is_some() || s.choice.is_some() || s.action.is_some() || s.needed.is_some()
@@ -52,7 +51,6 @@ impl NativeCrowd {
         s.settings.with_factor(factor).map_err(|_|NetworkError::Invalid("Source Crowd density factor"))
     }
     /// Preflight has proved the same owner at this exclusive paused boundary.
-    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn commit_source_factor(&mut self,settings:Settings){
         let s=self.source_population.as_mut().expect("preflight Source Crowd owner");debug_assert_eq!(s.settings.room(),settings.room());s.settings=settings;
     }
