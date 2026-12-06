@@ -11,6 +11,7 @@ pub struct Stats {
     pub full_base_indices: usize,
     pub kept_triangles: usize,
     pub boundary_vertices: usize,
+    pub boundary_indices: usize,
     /// Net additional Source cut vertices before exact indexing.
     pub source_boundary_vertices: usize,
     pub native_water_triangles: usize,
@@ -24,6 +25,7 @@ pub struct Kept {
 pub struct Boundary {
     pub chunk: usize,
     pub vertices: Vec<GeneralVertex>,
+    pub indices: Vec<u32>,
 }
 pub struct Pair {
     chunks: Weak<Vec<Chunk>>,
@@ -52,7 +54,9 @@ impl Pair {
             + self
                 .boundary
                 .iter()
-                .map(|p| p.vertices.capacity() * size_of::<GeneralVertex>())
+                .map(|p| {
+                    p.vertices.capacity() * size_of::<GeneralVertex>() + p.indices.capacity() * 4
+                })
                 .sum::<usize>()
             + self.base.retained_bytes()
     }
@@ -61,7 +65,7 @@ impl Pair {
             + self
                 .boundary
                 .iter()
-                .map(|p| p.vertices.len() * size_of::<GeneralVertex>())
+                .map(|p| p.vertices.len() * size_of::<GeneralVertex>() + p.indices.len() * 4)
                 .sum::<usize>()
             + self.base.gpu_bytes()
     }
@@ -92,7 +96,9 @@ impl Slice {
             + self
                 .boundary
                 .iter()
-                .map(|p| p.vertices.capacity() * 44)
+                .map(|p| {
+                    p.vertices.capacity() * size_of::<GeneralVertex>() + p.indices.capacity() * 4
+                })
                 .sum::<usize>()
     }
 }
@@ -238,7 +244,10 @@ fn slice(
         }
     }
     drop(index);
-    ensure!(touched.len() <= 131072 / 3, "water actual boundary corner bound");
+    ensure!(
+        touched.len() <= 131072 / 3,
+        "water actual boundary corner bound"
+    );
     m.phase(external + fixed + touched.len() * 3 * 40 + 65536)?;
     let mut input = g::Geometry {
         extra: Some(Vec::new()),
@@ -310,6 +319,7 @@ fn slice(
         out.boundary.push(Boundary {
             chunk: ci,
             vertices: Vec::new(),
+            indices: Vec::new(),
         });
     }
     for ids in geometry.indices.as_chunks::<3>().0 {
@@ -401,17 +411,11 @@ fn slice(
         )?;
         p.indices = std::mem::take(&mut p.indices).into_boxed_slice().into_vec();
     }
-    for p in &mut out.boundary {
-        m.phase(
-            external
-                + fixed
-                + geometry.retained_bytes()
-                + p.vertices.capacity() * 88
-                + OUTPUT_BYTES,
-        )?;
-        p.vertices = std::mem::take(&mut p.vertices)
-            .into_boxed_slice()
-            .into_vec();
+    for i in 0..out.boundary.len() {
+        // The entire raw slice stays owned until the new indexed row is ready.
+        let live =
+            external + fixed + geometry.retained_bytes() + a.sides.capacity() * 2 + out.bytes();
+        index_boundary(&mut out.boundary[i], live, m)?;
     }
     for p in &mut out.kept {
         m.work(p.indices.len() as u64)?;
@@ -424,6 +428,63 @@ fn slice(
         .retain(|p| p.original_count.is_some() || !p.indices.is_empty());
     out.boundary.retain(|p| !p.vertices.is_empty());
     Ok(out)
+}
+/// Lossless indexing of the complete original 44-byte attributes. Triangle order,
+/// winding, signed zero, normals, colour and UV seams all remain bit-identical.
+fn index_boundary(p: &mut Boundary, live: usize, m: &mut Meter<'_>) -> Result<()> {
+    type Entry = ([u32; 11], usize);
+    let n = p.vertices.len();
+    ensure!(
+        p.indices.is_empty() && n.is_multiple_of(3),
+        "water raw boundary triangles"
+    );
+    // Raw output is already bounded by OUTPUT_BYTES. Quote old + worst-case new
+    // vertices/indices, sorted lookup entries and all three Vec headers BEFORE
+    // allocating; the old raw row is released only after the new row is complete.
+    let temporary = n
+        .checked_mul(size_of::<Entry>() + size_of::<GeneralVertex>() + size_of::<u32>())
+        .and_then(|b| {
+            b.checked_add(
+                size_of::<Vec<Entry>>() + size_of::<Vec<GeneralVertex>>() + size_of::<Vec<u32>>(),
+            )
+        })
+        .context("water boundary indexing bytes")?;
+    m.phase(
+        live.checked_add(temporary)
+            .context("water boundary indexing overlap")?,
+    )?;
+    m.work(n as u64 * 11)?;
+    let mut entries = Vec::new();
+    entries.try_reserve_exact(n)?;
+    for (old, v) in p.vertices.iter().enumerate() {
+        entries.push((crate::chunks::vertex_key(v, false), old));
+    }
+    let comparisons = std::cell::Cell::new(0_u64);
+    entries.sort_unstable_by(|a, b| {
+        comparisons.set(comparisons.get() + 1);
+        a.0.cmp(&b.0)
+    });
+    m.work(comparisons.get() * 11 + n as u64 * 3)?;
+    let count =
+        entries.windows(2).filter(|p| p[0].0 != p[1].0).count() + usize::from(!entries.is_empty());
+    let mut vertices = Vec::new();
+    vertices.try_reserve_exact(count)?;
+    let mut indices = Vec::new();
+    indices.try_reserve_exact(n)?;
+    indices.resize(n, 0_u32);
+    let mut last = None;
+    let mut id = 0;
+    for (key, old) in entries {
+        if last != Some(key) {
+            id = vertices.len().try_into()?;
+            vertices.push(p.vertices[old]);
+            last = Some(key);
+        }
+        indices[old] = id;
+    }
+    p.vertices = vertices;
+    p.indices = indices;
+    Ok(())
 }
 fn compact(part: &mut Part, external: usize, m: &mut Meter<'_>) -> Result<()> {
     // Exact 16-byte equality only. No face removal, quantization or new position.
@@ -642,6 +703,7 @@ pub fn prepare(
             .map(|p| p.original_count.map_or(p.indices.len(), |n| n as usize) / 3)
             .sum(),
         boundary_vertices: sliced.boundary.iter().map(|p| p.vertices.len()).sum(),
+        boundary_indices: sliced.boundary.iter().map(|p| p.indices.len()).sum(),
         source_boundary_vertices,
         native_water_triangles: sliced.dropped,
         retained_bytes: 0,
@@ -668,4 +730,74 @@ pub fn prepare(
     out.stats.retained_bytes = out.retained_bytes();
     ensure!(!cancel(), "water pair cancelled");
     Ok(out)
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+    fn meter(bytes: usize) -> Meter<'static> {
+        Meter {
+            budget: Budget {
+                preparation_bytes: bytes,
+                retained_bytes: OUTPUT_BYTES,
+            },
+            work_limit: WORK,
+            stats: super::super::Stats::default(),
+            cancel: &|| false,
+            external: 0,
+        }
+    }
+    #[test]
+    fn boundary_index_preserves_all_attributes_signed_zero_and_triangle_order() -> Result<()> {
+        let v = GeneralVertex {
+            position: [1., 2., 3.],
+            normal: [0., 1., 0.],
+            color: [0.2, 0.4, 0.6],
+            uv: [0., 0.5],
+        };
+        let mut raw = vec![v; 3];
+        // Every one of the eleven words must remain a distinct seam. Repeated
+        // triangles exercise reuse without changing winding or corner order.
+        for word in 0..11 {
+            let mut seam = v;
+            let values =
+                bytemuck::cast_slice_mut::<GeneralVertex, u32>(std::slice::from_mut(&mut seam));
+            values[word] ^= 0x8000_0000;
+            raw.extend([v, seam, v, v, seam, v]);
+        }
+        let expected = raw
+            .iter()
+            .map(|v| bytemuck::cast::<GeneralVertex, [u32; 11]>(*v))
+            .collect::<Vec<_>>();
+        let mut p = Boundary {
+            chunk: 7,
+            vertices: raw,
+            indices: Vec::new(),
+        };
+        let mut m = meter(PREPARATION_BYTES);
+        index_boundary(&mut p, 1024, &mut m)?;
+        assert_eq!(p.chunk, 7);
+        assert_eq!(p.vertices.len(), 12);
+        assert_eq!(p.indices.len(), expected.len());
+        for (&i, bits) in p.indices.iter().zip(expected) {
+            assert_eq!(
+                bytemuck::cast::<GeneralVertex, [u32; 11]>(p.vertices[i as usize]),
+                bits
+            );
+        }
+        assert!(p.vertices.len() * 44 + p.indices.len() * 4 < p.indices.len() * 44);
+        let mut refused = Boundary {
+            chunk: 7,
+            vertices: vec![v; 3],
+            indices: Vec::new(),
+        };
+        assert!(index_boundary(&mut refused, 1024, &mut meter(1024)).is_err());
+        assert!(refused.indices.is_empty());
+        assert_eq!(refused.vertices.len(), 3);
+        assert_eq!(
+            bytemuck::cast::<GeneralVertex, [u32; 11]>(refused.vertices[0]),
+            bytemuck::cast::<GeneralVertex, [u32; 11]>(v)
+        );
+        Ok(())
+    }
 }
