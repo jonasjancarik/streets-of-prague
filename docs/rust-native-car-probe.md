@@ -57,3 +57,22 @@ two-completed-cube readiness, paused Eye/TPV/top pictures and recovered kit
 presence. Existing car-environment, Settings and preference tests cover the
 Source cadence/roles/namespace reset, row bounds, opaque preference preservation
 and unrelated consumers. No new scene or precision corpus is added.
+
+
+The wet-street mirror also submits the existing authenticated SeatedDrivers
+ranges, through its reflected group-0 camera before glazing. Source marks these
+meshes mirrored, whereas CarPool.allMeshes explicitly hides them from probe
+capture. No pose gather, actor, shader, bank, image or Queue upload is added.
+The existing mirror owner publishes its driver count only after the actual
+frame submit; dry frames publish zero. Native prepays 32 B for current/candidate
+owner counter headers and submitted/snapshot scalars. DrawStats and retained
+profiling Frame records keep their prior layout. The existing wet-driving
+observer checks this count against the same capture's main accepted driver
+instances. A real positive-row Eye/TPV/top and recovery witness remains a
+combined-device gate; the earlier cold receipt had a ready bank but zero visible
+drivers and is not relabelled as positive evidence.
+
+The probe rules tests follow Source's actual rotations: [0,1,2] -> [2,0,1] ->
+[1,2,0], so the first two working cubes use layers 12–17 then 6–11. Custom probe
+values retain the existing JS truthiness rule (a nonempty opaque string is true)
+and their raw JSON; only an accepted ordinary edit writes a canonical boolean.

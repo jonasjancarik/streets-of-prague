@@ -52,6 +52,8 @@ pub struct ReadyMirror {
     /// Their bind groups, made on first use for the family owner actually
     /// installed (layout/poses identity) and remade if that owner is replaced.
     binds: std::sync::Mutex<FamilyBinds>,
+    /// Latest successfully submitted wet-mirror accepted-driver count.
+    driver_instances:std::sync::atomic::AtomicU64,
 }
 #[derive(Default)]
 pub(crate) struct FamilyBinds {
@@ -96,11 +98,15 @@ pub struct Status {
     pub family_uniform_bytes: u64,
     /// Family bind groups made so far (owner first use and replacements).
     pub family_binds_made: u64,
+    pub driver_instances:u64,
     pub ground_retained_bytes: u64,
     pub layer: &'static str,
 }
 /// Retained with the mirror owner: reflected camera, StoneTransforms, View.
 pub const OWNER_BUFFER_BYTES: u64 = CAMERA_BYTES + FACADE_TRANSFORM_BYTES + SIGNAL_VIEW_BYTES;
+/// Two possible current/candidate owner headers and the submitted/snapshot
+/// scalars. DrawStats and every retained profiling Frame stay unchanged.
+pub const DRIVER_HEADER_CPU_BYTES:usize=2*std::mem::size_of::<std::sync::atomic::AtomicU64>()+2*std::mem::size_of::<u64>();
 
 fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
     let [relief_uniform, relief_maps, relief_sampler] = crate::ground_relief::layout_entries();
@@ -158,6 +164,7 @@ fn ground_bind(d: &wgpu::Device, g: &GroundMirror, relief: &crate::ground_relief
 impl ReadyMirror {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn aa_key(&self)->&Arc<()>{&self.token}
+    pub(crate) fn submitted_drivers(&self,count:u64){self.driver_instances.store(count,std::sync::atomic::Ordering::Relaxed);}
     pub const fn sample_count(&self) -> u32 {
         self.samples
     }
@@ -387,6 +394,7 @@ impl Renderer {
             facade,
             signal,
             binds: std::sync::Mutex::default(),
+            driver_instances:Default::default(),
         })
     }
     pub fn install_source_mirror(&mut self, ready: ReadyMirror) -> Result<()> {
@@ -421,8 +429,9 @@ impl Renderer {
             camera_bytes: CAMERA_BYTES,
             family_uniform_bytes: FACADE_TRANSFORM_BYTES + SIGNAL_VIEW_BYTES,
             family_binds_made: m.binds().made,
+            driver_instances:m.driver_instances.load(std::sync::atomic::Ordering::Relaxed),
             ground_retained_bytes: GROUND_RETAINED_BYTES,
-            layer: "Source MIRROR_LAYER: facades/walls, standing trees, lamp models/posts/panes/glows, signals, road vehicles incl. two-wheelers and cranks, trams",
+            layer: "Source MIRROR_LAYER: facades/walls, standing trees, lamp models/posts/panes/glows, signals, road vehicles incl. seated drivers, two-wheelers and cranks, trams",
         })
     }
     /// With the scene target (same extent): textures for half its size.
