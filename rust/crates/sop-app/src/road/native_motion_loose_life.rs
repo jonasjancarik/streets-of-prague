@@ -23,6 +23,7 @@ impl Observation {
     }
 }
 impl Standing {
+    pub fn seconds(self)->f64{f64::from(self.0)*0.5}
     /// Source adds exactly .5 and tests >60, hence the 121st eligible round.
     /// The far branch precedes two/shared exclusions in the original loop.
     pub fn round(&mut self, car: Observation) -> Option<Removal> {
@@ -63,6 +64,7 @@ impl super::NativeMotion {
         let i=self.index(id).ok_or(super::Error::MissingBody)?;
         self.loose[i].standing=standing;Ok(())
     }
+    pub fn source_loose_life_sequence(&self)->Option<u64>{self.loose_life_sequence}
     pub fn source_original_standing(&self)->Standing{self.original_standing}
     pub fn set_source_original_standing(&mut self,standing:Standing){self.original_standing=standing;}
 }

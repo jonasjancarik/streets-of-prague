@@ -1413,7 +1413,7 @@ impl NativeMotionBridge {
     }
     pub fn status(&self, motion: &NativeMotion) -> serde_json::Value {
         let c = motion.counters();
-        serde_json::json!({"profile":"native_known_actors","fault":self.fault.map(|e|format!("{e:?}")).or_else(||motion.fatal().map(|e|format!("{e:?}"))),
+        serde_json::json!({"loose_life":{"sequence":motion.source_loose_life_sequence(),"original_waited":motion.source_original_standing().seconds()},"profile":"native_known_actors","fault":self.fault.map(|e|format!("{e:?}")).or_else(||motion.fatal().map(|e|format!("{e:?}"))),
             "motion_cpu_credit":motion.retained_credit_bytes(),"loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":self.poses,"cycles":self.loose_cycle_poses(),"cycle_poses":self.loose_cycle_poses(),"skipped_contacts":self.skipped,
             "events":motion.events().iter().map(|e|serde_json::json!({"a":format!("{:?}",e.a),"b":format!("{:?}",e.b),"detached":e.detached,"detached_source":e.detached_source,"hit":e.contact.hit,"crash":e.crash,"mass":e.mass,"point":e.contact.point,"normal":e.contact.normal,"kinematic_a":e.kinematic_a,"kinematic_b":e.kinematic_b})).collect::<Vec<_>>(),
             "counters":{"queries":c.queries,"candidates":c.candidates,"pairs":c.pairs,"moved":c.moved,"held":c.held,"resumed":c.resumed,

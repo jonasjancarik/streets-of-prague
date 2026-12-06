@@ -470,7 +470,7 @@ impl City {
                 admission,
                 &mut ready,
                 |life,draw,motion,actual|{
-                    match life::run(life,actual,motion,&owner.player,game,&mut physics.scene,self.epoch,scope.camera,scope.radius){
+                    match physics.scene.checked_mut().and_then(|scene|life::run(life,actual,motion,&owner.player,game,scene,self.epoch,scope.camera,scope.radius)){
                         Ok(Some(proof))=>{original_retirement=Some(proof);return Ok(false);},
                         Ok(None)=>{},
                         Err(error)=>{life_error=Some(error);return Err(sop_core::network::NetworkError::Invalid("actual Source loose-car maintenance"));}
@@ -489,7 +489,7 @@ impl City {
                 match owner.player.source_original_retirement_current(self.epoch,game,proof){
                     Ok(())=>{
                         ensure!(physics.scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Source Original physical scope: {e:?}"))?==physical,"stale Source Original physical step");
-                        physics.scene.retire_r2_car(self.epoch,None).map_err(|e|anyhow::anyhow!("Source Original body retirement: {e:?}"))?;
+                        physics.scene.checked_mut()?.retire_r2_car(self.epoch,None).map_err(|e|anyhow::anyhow!("Source Original body retirement: {e:?}"))?;
                         let proof=owner.player.retire_source_original(self.epoch,game,&mut original_retirement).map_err(|e|anyhow::anyhow!("Source Original splice: {e:?}"))?;
                         self.runtime.traffic.mark_source_original_retired(self.epoch,&proof)?;
                     }

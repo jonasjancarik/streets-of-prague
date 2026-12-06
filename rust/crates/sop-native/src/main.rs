@@ -1670,7 +1670,7 @@ impl App {
         Ok(body)
     }
     fn player_vehicle_status(&self) -> serde_json::Value {
-        serde_json::json!({"kind":self.game.car.logical_key(),
+        serde_json::json!({"original_present":self.player_vehicle.original_present(),"kind":self.game.car.logical_key(),
             "controlled":self.game.driving&&self.player_vehicle.city_id().is_some(),
             "source_police_taken":self.player_vehicle.source_police_taken(),
             "legacy_solver":self.game.car.physical.is_some(),
@@ -3599,6 +3599,11 @@ impl App {
             && self.city_crowd.is_some() && self.city_traffic.is_some() && self.city_motion.is_some() {
             self.mission_action(native_mission_host::Action::Update(dt))?;
             self.mission_updated=true;
+        }
+        // The last real job/Brigade/Fire reference releases its same inert leased
+        // Source object here, after the accepted callbacks have dropped their borrows.
+        if let Some(sources)=&mut self.fire.sources {
+            sources.prune_source_retired(self.fire.fires.as_deref_mut(),|key|self.fire.owner.as_ref().is_some_and(|b|b.references(key))||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)})))?;
         }
         self.update_satnav(dt);
         // A missing city graph/GPU bank may hold that phase, but cannot swallow

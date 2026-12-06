@@ -120,7 +120,7 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
                 (found,true)
             };
             let Some(found)=found else{return Ok(if (me[0]-at[0]).hypot(me[1]-at[1])<25.{mission::FireOutcome::Done}else{fire.hold=Some("spawn_posts_unavailable");mission::FireOutcome::Pending});};
-            let (car,support)=actual_fire_body(self.bodies,self.motion,found.key).ok_or(mission::Error::Unready("actual Fire selected body"))?;
+            let (car,support)=actual_fire_body_retired(self.bodies,self.motion,found.key,jobs.retired_cars()).ok_or(mission::Error::Unready("actual Fire selected body"))?;
             jobs.preflight(self.epoch,found.key,car,support)?;
             if self.pending_ignition.is_some(){return Err(mission::Error::Invalid("duplicate Fire ignition callback"));}
             self.pending_ignition=Some(crate::native_mission_fire::Ignition::new(found.key,car));
@@ -128,7 +128,7 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
             return Ok(mission::FireOutcome::Arrived);
         }
         let key=fire.mark.expect("actual Fire mark");
-        let (car,support)=actual_fire_body(self.bodies,self.motion,key).ok_or(mission::Error::Unready("actual marked Fire body"))?;
+        let (car,support)=actual_fire_body_retired(self.bodies,self.motion,key,jobs.retired_cars()).ok_or(mission::Error::Unready("actual marked Fire body"))?;
         fire.at=Some([car.x,car.y]);
         if car.burnt==Some(true){return Ok(mission::FireOutcome::Failed(mission::Failure::FireExploded));}
         if car.damage<sop_core::fire::BURNING{return Ok(mission::FireOutcome::Done);}
@@ -138,8 +138,8 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
     fn fire_end(&mut self,fire:&mut crate::native_mission_fire::NativeMissionFire,run:u64)->Result<(),mission::Error>{
         if fire.run.is_some_and(|r|r!=run){return Err(mission::Error::Invalid("foreign Fire cleanup run"));}
         if let Some(key)=fire.mark&&fire.made{
-            let (car,_)=actual_fire_body(self.bodies,self.motion,key).ok_or(mission::Error::Unready("actual Fire cleanup body"))?;
             let jobs=self.fire.as_deref_mut().ok_or(mission::Error::Unready("actual Fire cleanup effects"))?;
+            let (car,_)=actual_fire_body_retired(self.bodies,self.motion,key,jobs.retired_cars()).ok_or(mission::Error::Unready("actual Fire cleanup body"))?;
             if car.burnt!=Some(true)&&jobs.offscreen([car.x,car.y]){jobs.preflight_remove(self.epoch,key,self.motion,self.traffic)?;self.pending_cleanup=Some(key);}
         }
         fire.reset();Ok(())
@@ -583,9 +583,12 @@ fn run_impl<G: Ground, B: HostBodies>(
     result.map_err(Error::Mission)
 }
 
+fn actual_fire_body_retired<'a>(bodies:&'a impl HostBodies,motion:&'a NativeMotion,key:Key,retired:&'a [sop_core::traffic::CityVehicle])->Option<(&'a sop_core::driving::Car,&'a sop_core::support::Support)>{actual_fire_body(bodies,motion,key).or_else(||match key{Key::City(id)=>retired.iter().find(|v|v.id()==id).map(|v|(&v.car,&v.support)),Key::Foreground=>None})}
+
 fn actual_fire_body<'a>(bodies:&'a impl HostBodies,motion:&'a NativeMotion,key:Key)->Option<(&'a sop_core::driving::Car,&'a sop_core::support::Support)>{bodies.body(key).map(|b|(b.car,b.support)).or_else(||bodies.source_storage(key)).or_else(||match key{Key::City(id)=>motion.vehicle(id).map(|v|(&v.car,&v.support)),Key::Foreground=>None})}
 
 fn commit_ignition(epoch:u64,bodies:&mut impl HostBodies,motion:&mut NativeMotion,jobs:&mut dyn crate::native_mission_fire::FireJobs,proof:crate::native_mission_fire::Ignition)->Result<(),Error>{
+        if jobs.ignite_retired(epoch,&proof).map_err(Error::Mission)?{return Ok(());}
         let (_,support)=actual_fire_body(bodies,motion,proof.key).ok_or(Error::Mission(mission::Error::Unready("actual Fire ignition body")))?;let support=support.clone();
         let car=if bodies.body(proof.key).is_some(){bodies.car_mut(proof.key)}else{match proof.key{Key::City(id)=>motion.vehicle_mut(id).map(|v|&mut v.car),Key::Foreground=>bodies.source_storage_car_mut(proof.key)}}.ok_or(Error::Mission(mission::Error::Unready("actual Fire mutable target")))?;
         proof.validate(car).map_err(Error::Mission)?;jobs.preflight(epoch,proof.key,car,&support).map_err(Error::Mission)?;

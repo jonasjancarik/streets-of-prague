@@ -32,6 +32,17 @@ fn invalid(_: impl std::fmt::Debug) -> Error {
     Error::Invalid("actual Fire job effects/retirement")
 }
 impl FireJobs for Jobs<'_, '_> {
+    fn ignite_retired(&mut self,epoch:u64,proof:&crate::native_mission_fire::Ignition)->Result<bool,Error>{
+        self.ready(epoch)?;let Key::City(id)=proof.key else{return Ok(false);};
+        let Some(v)=self.sources.retired_mut().iter_mut().find(|v|v.id()==id)else{return Ok(false);};
+        proof.validate(&v.car)?;
+        if !self.fires.contains(sop_core::fire::Key::City(id)){self.fires.preflight_new_check().map_err(invalid)?;}
+        native_fire_sources::Sources::checked_body(sop_core::fire::Key::City(id),&v.car,&v.support).map_err(invalid)?;
+        if proof.raise{v.car.damage=v.car.damage.max(95.);}
+        let body=native_fire_sources::Sources::checked_body(sop_core::fire::Key::City(id),&v.car,&v.support).map_err(invalid)?;
+        self.fires.check(body).map_err(invalid)?;Ok(true)
+    }
+
     fn retired_cars(&self)->&[sop_core::traffic::CityVehicle]{self.sources.retired()}
     fn ready(&self, epoch: u64) -> Result<(), Error> {
         if !cfg!(feature = "rapier-physics") || epoch == 0 || epoch != self.epoch {
@@ -65,6 +76,7 @@ impl FireJobs for Jobs<'_, '_> {
         let Key::City(id) = key else {
             return Err(Error::Invalid("made Fire job must be City owner"));
         };
+        if self.sources.retired().iter().any(|v|v.id()==id){return Ok(());}
         motion.mission_retirement_ready(id).map_err(invalid)?;
         self.sources.preflight_retire_actual(id).map_err(invalid)?;
         traffic
