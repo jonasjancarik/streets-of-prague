@@ -150,6 +150,11 @@ fn actual_motorway_heavy_reference_and_finite_stop_go_preserve_body() {
                     intent: Some(driver::Intent::Traffic(intent)),
                 })];
                 scene.set_r2_ridden_footprints(&prepared).unwrap();
+                if frame==0{
+                    let region=sop_core::play::native_car::readiness_region(&v.car,DT).unwrap();
+                    assert_eq!(scene.r2_ridden_footprints[0].unwrap().bounds,[region[0][0],region[0][1],region[1][0],region[1][1]],"same actual Source extent must pin the whole heavy body");
+                    if kind=="artic"{assert!(region[1][0]-v.car.x>12.,"Artic must retain its genuine full-body extent");}
+                }
                 scene.prepare_r2_original(1, None, &input).unwrap();
                 scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
             }

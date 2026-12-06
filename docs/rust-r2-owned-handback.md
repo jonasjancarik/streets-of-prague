@@ -14,6 +14,12 @@ Filter: `real_home_two_city_controls_exchange_without_recreating_bodies`. The ex
 
 Existing `rust-police-smoke.mjs --take-police --rapier-r2` walks to a genuine nearby parked car, takes/exits it and returns to the first Police car, asserting the same two body handles. Its existing Source save/menu/fresh sequence checks the actual Police owner first and finite readback after the genuine first Scene step. No actor, vacancy or pose is injected.
 
+## Canonical long-body support follow-on
+
+Owned and nearby support pins now consume the exact shared Core `native_car::readiness_region` result. Artic at rest requires12.025m, which the duplicated spherical8m owned guard rejected and fixed8m nearby envelope undercovered. Core's existing16m validation, Source body/readiness checks, Pins64, body/actor counts and transactional missing-IR demand remain unchanged. No new retained fields, allocation or credits are introduced. This also keeps canonical Bus and smaller road/cycle bodies on the same established Source extent; no class-specific margin is invented.
+
+Filter `real_home_canonical_heavy_owned_support_keeps_source_extent_and_same_scene` reuses the Home owned fixture for Truck/Artic/Garbage. Its actual Artic at[2.7,-65] requests missing2_2 without creating or stepping a body, keeps the required demand on invalid-pose refusal, then runs the existing supported same-Scene pair. Existing `actual_motorway_heavy_reference_and_finite_stop_go_preserve_body` additionally checks the exact nearby extent. The existing heavy capture/save observer requires actual same-key R2 body/readback for a seated heavy when R2 is enabled. Rust parsers3, Node parser and diff check pass; execution remains Root-batched.
+
 ## Remaining R2 work
 
-Nearby canonical ordinary cars already use dynamic Rapier controllers, Source intents and same-Scene readback. Canonical Artic support/pins are next: its real dimensions exceed the old 8m owned footprint guard. Native responder selection's historical 16-Police iteration and already-legacy `Car.physical` hot-import handoff remain explicit gaps; neither is claimed complete here.
+Nearby canonical ordinary cars already use dynamic Rapier controllers, Source intents and same-Scene readback. Native responder selection's historical 16-Police iteration and already-legacy `Car.physical` hot-import handoff remain explicit gaps; neither is claimed complete here.
