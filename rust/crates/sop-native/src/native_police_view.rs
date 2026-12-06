@@ -21,8 +21,11 @@ use sop_render::{
     police_cars,
 };
 use sop_world::models::avatar::{
-    AvatarAction, AvatarDrawPacket, AvatarIdleDraw, AvatarVisualInput,
+    AvatarAction, AvatarIdleDraw, AvatarVisualInput,
 };
+
+#[cfg(target_arch="wasm32")]
+use sop_world::models::avatar::AvatarDrawPacket;
 
 pub struct Ready<'a> {
     pub renderer: Option<&'a Renderer>,
@@ -95,7 +98,10 @@ struct Wheel {
 pub struct View {
     wheels: Vec<Wheel>,
     input: Vec<police_cars::Instance>,
+    #[cfg(target_arch="wasm32")]
     people: Vec<(usize, CityActorId, AvatarDrawPacket)>,
+    #[cfg(not(target_arch="wasm32"))]
+    roles:crate::native_avatar_roles::Pictures,
     idle: SessionRandom,
     #[cfg(any(target_arch="wasm32",test))]
     budget: GraphBudget,
@@ -116,16 +122,19 @@ impl View {
         ensure!(primary==police_cars::MAX_INSTANCES&&cars<=primary&&people<=primary,"Source Police actual CPU picture bound");
         Self::new_capacity(budget,cars,people)
     }
-    fn room_bytes(cars:usize,people:usize)->usize{
-        cars*(std::mem::size_of::<Wheel>()+std::mem::size_of::<police_cars::Instance>())+people*std::mem::size_of::<(usize,CityActorId,AvatarDrawPacket)>()
-    }
+    fn room_bytes(cars:usize,people:usize)->usize{cars*(std::mem::size_of::<Wheel>()+std::mem::size_of::<police_cars::Instance>())+Self::packet_bytes(people)}
+    const fn packet_bytes(people:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::heap_bytes(people)}#[cfg(target_arch="wasm32")]{people*std::mem::size_of::<(usize,CityActorId,AvatarDrawPacket)>()}}
+    fn picture_capacity(&self)->usize{#[cfg(not(target_arch="wasm32"))]{self.roles.capacity()}#[cfg(target_arch="wasm32")]{self.people.capacity()}}
     fn new_capacity(budget:&GraphBudget,cars:usize,people:usize)->Result<Self>{
         let memory=budget.reserve_memory(std::mem::size_of::<Self>())?;
         let room=budget.reserve_memory(Self::room_bytes(cars,people))?;
         Ok(Self {
             wheels: Vec::with_capacity(cars),
             input: Vec::with_capacity(cars),
+            #[cfg(target_arch="wasm32")]
             people: Vec::with_capacity(people),
+            #[cfg(not(target_arch="wasm32"))]
+            roles:crate::native_avatar_roles::Pictures::new(people,&room)?,
             idle: Default::default(),
             #[cfg(any(target_arch="wasm32",test))]
             budget:budget.clone(),
@@ -135,7 +144,7 @@ impl View {
     }
     #[cfg(any(target_arch="wasm32",feature="rapier-physics",test))]
     pub(crate) fn source_has_room(&self,cars:usize,people:usize)->bool{
-        self.wheels.capacity()>=cars&&self.input.capacity()>=cars&&self.people.capacity()>=people
+        self.wheels.capacity()>=cars&&self.input.capacity()>=cars&&self.picture_capacity()>=people
     }
     /// Pure CPU replacement: keep all old buffers/credit until every candidate
     /// allocation succeeds, then move the same packets and full-ID histories.
@@ -146,15 +155,21 @@ impl View {
         if cars>police_cars::MAX_INSTANCES||people>police_cars::MAX_INSTANCES{return Err(NetworkError::Limit("Source Police actual CPU picture obligations"));}
         if self.source_has_room(cars,people){return Ok(());}
         let cars=cars.max(self.wheels.capacity()).max(self.input.capacity());
-        let people=people.max(self.people.capacity());
+        let people=people.max(self.picture_capacity());
         let credit=budget.reserve_memory(Self::room_bytes(cars,people))?;
-        let mut wheels=Vec::new();let mut input=Vec::new();let mut packets=Vec::new();
-        wheels.try_reserve_exact(cars).map_err(|_|NetworkError::Limit("Police funded wheel allocation"))?;
-        input.try_reserve_exact(cars).map_err(|_|NetworkError::Limit("Police funded body picture allocation"))?;
-        packets.try_reserve_exact(people).map_err(|_|NetworkError::Limit("Police funded packet allocation"))?;
-        if wheels.capacity()!=cars||input.capacity()!=cars||packets.capacity()!=people{return Err(NetworkError::Limit("Police actual CPU picture capacity"));}
-        wheels.append(&mut self.wheels);input.append(&mut self.input);packets.append(&mut self.people);
-        drop(std::mem::replace(&mut self.wheels,wheels));drop(std::mem::replace(&mut self.input,input));drop(std::mem::replace(&mut self.people,packets));
+        let mut wheels=Vec::new();let mut input=Vec::new();
+        wheels.try_reserve_exact(cars).map_err(|_|NetworkError::Limit("Police funded wheel allocation"))?;input.try_reserve_exact(cars).map_err(|_|NetworkError::Limit("Police funded body picture allocation"))?;
+        if wheels.capacity()!=cars||input.capacity()!=cars{return Err(NetworkError::Limit("Police actual CPU picture capacity"));}
+        #[cfg(target_arch="wasm32")]
+        let mut packets={let mut p=Vec::new();p.try_reserve_exact(people).map_err(|_|NetworkError::Limit("Police funded packet allocation"))?;if p.capacity()!=people{return Err(NetworkError::Limit("Police actual packet capacity"));}p};
+        #[cfg(not(target_arch="wasm32"))]
+        let mut roles=crate::native_avatar_roles::Pictures::new(people,&credit).map_err(|_|NetworkError::Limit("Police funded full/coarse allocation"))?;
+        wheels.append(&mut self.wheels);input.append(&mut self.input);
+        drop(std::mem::replace(&mut self.wheels,wheels));drop(std::mem::replace(&mut self.input,input));
+        #[cfg(target_arch="wasm32")]
+        {packets.append(&mut self.people);drop(std::mem::replace(&mut self.people,packets));}
+        #[cfg(not(target_arch="wasm32"))]
+        {roles.move_accepted_from(&mut self.roles);drop(std::mem::replace(&mut self.roles,roles));}
         self._room=credit;Ok(())
     }
     #[allow(clippy::too_many_arguments)]
@@ -258,9 +273,18 @@ impl View {
     }
     /// Reclassify the accepted immutable inputs for the actual current camera;
     /// do not advance wheels/doors/skin clocks or inspect unpublished owners.
-    pub fn refresh_camera(&self, assets: &Assets, renderer: &mut Renderer, camera: Camera, aspect: f32) -> Result<()> {
+    #[allow(clippy::too_many_arguments,reason="Actual held camera and same model/map/epoch accepted picture owner")]
+    pub fn refresh_camera(&self, assets: &Assets, renderer: &mut Renderer, camera: Camera, aspect: f32,
+        #[cfg(not(target_arch="wasm32"))]model:&sop_world::models::Model,
+        #[cfg(not(target_arch="wasm32"))]map:&std::sync::Arc<sop_world::MapIndex>,
+        #[cfg(not(target_arch="wasm32"))]epoch:u32,
+    ) -> Result<()> {
+        #[cfg(not(target_arch="wasm32"))]
+        self.roles.replay(renderer,sop_render::city_avatars::RoleFamily::Police,[&assets.role(0).source,&assets.role(1).source],model,map,epoch)?;
         renderer.update_police_cars(&assets.bodies, camera, aspect, &self.input)
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn role_status(&self)->serde_json::Value{self.roles.status()}
     pub fn body_count(police: &State, traffic: &NativeTraffic, motion: &NativeMotion) -> usize {
         traffic
             .agents()
@@ -290,11 +314,15 @@ impl View {
         life_size: bool,
         night: bool,
         time:f64,
+        #[cfg(not(target_arch="wasm32"))]model:&sop_world::models::Model,
+        #[cfg(not(target_arch="wasm32"))]claims:Option<&sop_core::presentation::avatar_claims::Selection>,
+        #[cfg(not(target_arch="wasm32"))]map:&std::sync::Arc<sop_world::MapIndex>,
+        #[cfg(not(target_arch="wasm32"))]epoch:u32,
     ) -> Result<()> {
         ensure!(time.is_finite(),"actual shared Police flash clock");
         ensure!(dt.is_finite() && dt >= 0., "police picture dt");
         let assets = police.assets().clone();
-        ensure!(police.contact_officers().len()<=self.people.capacity(),"actual prepaid Police packet room");
+        ensure!(police.contact_officers().len()<=self.picture_capacity(),"actual prepaid Police packet room");
         self.input.clear();
         // Prune genuinely retired wheel owners, keeping history across each
         // Traffic -> chase -> loose handoff of the SAME full City key.
@@ -341,7 +369,10 @@ impl View {
             if driving&&car.burnt!=Some(true)&&car.beacon!=Some(sop_core::driving::Beacon::Off){self.input.last_mut().unwrap().flash=flash(time);}
         }
         renderer.update_police_cars(&assets.bodies, camera, aspect, &self.input)?;
+        #[cfg(target_arch="wasm32")]
         self.people.clear();
+        #[cfg(not(target_arch="wasm32"))]
+        self.roles.begin();
         let forward = (glam::DVec3::from_array(camera.target)
             - glam::DVec3::from_array(camera.eye))
         .normalize()
@@ -360,6 +391,8 @@ impl View {
                 origin: [o.actor.point[0], o.actor.point[1], z],
                 axes: [[c, s, 0.], [-s, c, 0.], [0., 0., 1.]],
             };
+            #[cfg(not(target_arch="wasm32"))]
+            let key=sop_core::presentation::avatar_claims::Key::role(o.id(),sop_core::presentation::avatar_claims::Revision::Police(o.avatar_id()),member);
             let view = o.support.view(ground);
             let mut floor = |x: f64, z: f64| {
                 if ground.ready(x, -z) {
@@ -394,15 +427,30 @@ impl View {
                 Some(&mut floor),
                 &mut || AvatarIdleDraw::new(self.idle.draw()).expect("independent visual random"),
             )?;
+            #[cfg(not(target_arch="wasm32"))]
+            {
+            if claims.is_some_and(|c|!c.contains(key)){
+                self.roles.simple(key,member,crate::native_avatar_roles::coarse(model,key,a,transform.render_matrix_f64(),life_size)?)?;continue;
+            }}
+            #[cfg(not(target_arch="wasm32"))]
+            self.roles.full(key,member,prepared.pose_with_figure_size(&o.controller,if life_size{1.}else{1.35})?)?;
+            #[cfg(target_arch="wasm32")]
             self.people.push((
                 member,
                 o.id(),
                 prepared.pose_with_figure_size(&o.controller, if life_size { 1. } else { 1.35 })?,
             ));
         }
+        #[cfg(not(target_arch="wasm32"))]
+        self.roles.commit(renderer,sop_render::city_avatars::RoleFamily::Police,[&assets.role(0).source,&assets.role(1).source],model,map,epoch)?;
+        #[cfg(target_arch="wasm32")]
         renderer.clear_police_people();
+        #[cfg(target_arch="wasm32")]
         for member in 0..2 {
             let prepared = assets.role(member);
+
+            #[cfg(target_arch="wasm32")]
+            {
             if police.full_source(){renderer.update_source_police_packets(&prepared.source,&self.people)?;continue;}
             let mut indices = [0usize; native_police::MAX_OFFICERS];
             let mut count = 0;
@@ -422,6 +470,7 @@ impl View {
                     sop_render::city_avatars::Instance { id: *id, packet }
                 });
             renderer.update_police_people(&prepared.source, &inputs[..count])?;
+            }
         }
         Ok(())
 

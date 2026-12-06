@@ -1,7 +1,7 @@
 //! Additive, retained same-model civilian instancing. Gameplay owns identity,
 //! pose, appearance and visibility. No per-person GPU bindings or resources.
 #[cfg(not(target_arch = "wasm32"))]
-crate::antialiasing::visit::fields!(ReadyCityAvatars; legacy, source; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
+crate::antialiasing::visit::fields!(ReadyCityAvatars; legacy, source, coarse; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 use super::{MaterialDraw, ReadyAvatar, Streams, vertex_layouts};
 use crate::{
     Renderer,
@@ -49,11 +49,16 @@ pub struct Status {
 }
 #[derive(serde::Serialize)]
 pub struct MedicalPeopleStatus<'a>{pub capacity:usize,pub visible:usize,pub ids:[Option<&'a[u64]>;2],pub buffers:u64,pub textures:u64,pub cpu:usize}
+#[cfg(not(target_arch="wasm32"))]
+#[derive(Clone,Copy)]
+pub enum RoleFamily{Police,Medical,Fire,Refuse}
 struct Frame {
     packed: Vec<Packed>,
     ids: Vec<u64>,
     identity_scratch: Vec<u64>,
     status: Status,
+    #[cfg(not(target_arch="wasm32"))]
+    simple: (usize,usize),
 }
 impl Frame {
     fn new(capacity: usize) -> Result<Self> {
@@ -65,7 +70,7 @@ impl Frame {
             (1..=MAX_ROLE_INSTANCES).contains(&capacity),
             "role avatar capacity exceeds actual City population"
         );
-        Ok(Self {
+        let frame=Self {
             packed: Vec::with_capacity(capacity),
             ids: Vec::with_capacity(capacity),
             identity_scratch: Vec::with_capacity(capacity),
@@ -73,7 +78,10 @@ impl Frame {
                 capacity,
                 ..Default::default()
             },
-        })
+            #[cfg(not(target_arch="wasm32"))]
+            simple:(0,0),
+        };
+        ensure!(frame.packed.capacity()==capacity&&frame.ids.capacity()==capacity&&frame.identity_scratch.capacity()==capacity,"actual paid role staging capacities");Ok(frame)
     }
     fn prepare(&mut self, source: &AvatarSource, instances: &[Instance<'_>]) -> Result<()> {
         self.prepare_iter(source,instances.iter().copied())
@@ -98,6 +106,8 @@ impl Frame {
         self.identity_scratch.sort_unstable_by_key(|id|*id as u32);
         ensure!(self.identity_scratch.windows(2).all(|p|p[0]as u32!=p[1]as u32),"duplicate city avatar identity/generation slot");
         self.packed.clear();
+        #[cfg(not(target_arch="wasm32"))]
+        {self.simple=(0,0);}
         self.ids.clear();
         let mut status = Status {
             capacity: self.status.capacity,
@@ -119,6 +129,8 @@ impl Frame {
     }
     fn clear(&mut self) {
         self.packed.clear();
+        #[cfg(not(target_arch="wasm32"))]
+        {self.simple=(0,0);}
         self.ids.clear();
         self.status = Status {
             capacity: self.status.capacity,
@@ -129,6 +141,46 @@ impl Frame {
         size_of::<Self>() + self.packed.capacity() * size_of::<Packed>()
             + (self.ids.capacity()+self.identity_scratch.capacity())*size_of::<u64>()
     }
+    #[cfg(not(target_arch="wasm32"))]
+    fn payload(&self)->&[u8]{
+        let all=bytemuck::cast_slice(&self.packed);
+        #[cfg(not(target_arch="wasm32"))]
+        if self.simple.1>0{return &all[..self.simple.0+self.simple.1*crate::simple_people::INSTANCE_BYTES];}
+        all
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn validate_mixed<'a>(&mut self,source:&AvatarSource,full:impl Iterator<Item=Instance<'a>>+Clone,simple:impl Iterator<Item=crate::simple_people::Instance>+Clone,rows:u32)->Result<(usize,usize,usize,usize)>{
+        let count=full.clone().count();let simple_count=simple.clone().count();
+        let total=count.checked_add(simple_count).context("role complete picture overflow")?;
+        ensure!(total<=self.status.capacity,"complete role full/simple picture exceeds paid room");
+        let (offset,bytes)=mixed_extent(self.status.capacity,count,simple_count)?;
+        self.identity_scratch.clear();
+        for i in full.clone(){ensure!(i.packet.owns(source),"role detailed donor changed");self.identity_scratch.push(i.id.encoded());}
+        for p in simple.clone(){crate::simple_people::pack(&p,rows)?;self.identity_scratch.push(p.id.encoded());}
+        self.identity_scratch.sort_unstable_by_key(|id|*id as u32);
+        ensure!(self.identity_scratch.windows(2).all(|p|p[0]as u32!=p[1]as u32),"duplicate full/simple role identity");
+        Ok((count,simple_count,offset,bytes))
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn mixed<'a>(&mut self,source:&AvatarSource,full:impl Iterator<Item=Instance<'a>>+Clone,simple:impl Iterator<Item=crate::simple_people::Instance>+Clone,rows:u32)->Result<()>{
+        let(count,simple_count,offset,bytes)=self.validate_mixed(source,full.clone(),simple.clone(),rows)?;
+        // Every refusal above leaves the accepted drawable payload unchanged.
+        self.prepare_counted(source,full,count)?;
+        if simple_count==0{return Ok(());}
+        self.packed.resize(bytes.div_ceil(PACKED_POSE_BYTES),bytemuck::Zeroable::zeroed());
+        let payload=bytemuck::cast_slice_mut::<Packed,u8>(&mut self.packed);
+        for (i,p)in simple.enumerate(){let packed=crate::simple_people::pack(&p,rows).expect("validated immutable role row");let at=offset+i*crate::simple_people::INSTANCE_BYTES;payload[at..at+crate::simple_people::INSTANCE_BYTES].copy_from_slice(bytemuck::bytes_of(&packed));self.ids.push(p.id.encoded());}
+        self.simple=(offset,simple_count);Ok(())
+    }
+}
+#[cfg(not(target_arch="wasm32"))]
+fn mixed_extent(capacity:usize,full:usize,simple:usize)->Result<(usize,usize)>{
+    ensure!(full.checked_add(simple).is_some_and(|n|n<=capacity),"actual role mixed capacity");
+    let prefix=full.checked_mul(PACKED_POSE_BYTES).context("role full byte overflow")?;
+    if simple==0{return Ok((prefix,prefix));}
+    let offset=prefix.next_multiple_of(crate::simple_people::INSTANCE_BYTES);
+    let bytes=offset.checked_add(simple*crate::simple_people::INSTANCE_BYTES).context("role coarse byte overflow")?;
+    ensure!(bytes<=capacity*PACKED_POSE_BYTES,"role mixed payload exceeds same funded pose allocation");Ok((offset,bytes))
 }
 pub fn validate_limits(limits: &wgpu::Limits, capacity: usize) -> Result<()> {
     ensure!((1..=MAX_INSTANCES).contains(&capacity),"city avatar capacity must be 1..=8");
@@ -409,11 +461,15 @@ pub struct ReadyCityAvatars {
     legacy: [crate::sun_shadows::Pipeline; 2],
     source: Option<[crate::sun_shadows::Pipeline; 2]>,
     frame: Frame,
+    #[cfg(not(target_arch="wasm32"))]
+    coarse:Option<crate::simple_people::role::Role>,
     /// Existing cold asset preparation's temporary single-pose buffer, dropped
     /// before Ready. Static assets are moved, never duplicated in the bank.
     pub preparation_pose_overlap_bytes: u64,
 }
 impl ReadyCityAvatars {
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn borrows_figure_kit(&self)->bool{self.coarse.is_some()}
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
     pub(crate) fn queue_bytes(&self)->u64{self.pose.buffer_bytes()+self.pose.texture_bytes()}
     pub fn owns(&self, source: &AvatarSource) -> bool {
@@ -453,6 +509,8 @@ impl ReadyCityAvatars {
             (None, None) => {}
             _ => anyhow::bail!("city avatar source profile changed; prepare bank again"),
         }
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(coarse)=&self.coarse{coarse.check(renderer)?;}
         Ok(())
     }
     pub(crate) fn draw<'a>(
@@ -461,6 +519,8 @@ impl ReadyCityAvatars {
         stats: &mut DrawStats,
         source: bool,
     ) {
+        #[cfg(not(target_arch="wasm32"))]
+        if self.frame.simple.1>0{self.coarse.as_ref().expect("validated same-bank role fallback").draw(pass,stats,source,false,false,(self.frame.simple.0/crate::simple_people::INSTANCE_BYTES)as u32..(self.frame.simple.0/crate::simple_people::INSTANCE_BYTES+self.frame.simple.1)as u32);}
         let n = self.frame.status.visible as u32;
         if n == 0 {
             return;
@@ -501,7 +561,12 @@ impl ReadyCityAvatars {
         pass: &mut wgpu::RenderPass<'a>,
         stats: &mut DrawStats,
         source: bool,
+        simple: bool,
     ) {
+        #[cfg(target_arch="wasm32")]
+        let _=simple;
+        #[cfg(not(target_arch="wasm32"))]
+        if self.frame.simple.1>0{self.coarse.as_ref().expect("validated same-bank role fallback").draw(pass,stats,source,true,simple,(self.frame.simple.0/crate::simple_people::INSTANCE_BYTES)as u32..(self.frame.simple.0/crate::simple_people::INSTANCE_BYTES+self.frame.simple.1)as u32);}
         let n = self.frame.status.visible as u32;
         if n == 0 {
             return;
@@ -606,6 +671,38 @@ fn pipelines(
     })
 }
 impl Renderer {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn preflight_role_union(&mut self,family:RoleFamily,ids:impl Iterator<Item=CityActorId>)->Result<()>{
+        let banks=match family{RoleFamily::Police=>&self.police_people,RoleFamily::Medical=>&self.medical_people,RoleFamily::Fire=>&self.fire_people,RoleFamily::Refuse=>&self.refuse_people};
+        let first=banks[0].as_ref().context("actual role union bank absent")?;first.check(self)?;
+        let banks=match family{RoleFamily::Police=>&mut self.police_people,RoleFamily::Medical=>&mut self.medical_people,RoleFamily::Fire=>&mut self.fire_people,RoleFamily::Refuse=>&mut self.refuse_people};
+        let frame=&mut banks[0].as_mut().unwrap().frame;frame.identity_scratch.clear();
+        for id in ids{ensure!(frame.identity_scratch.len()<frame.status.capacity,"actual complete role union room");frame.identity_scratch.push(id.encoded());}
+        frame.identity_scratch.sort_unstable_by_key(|id|*id as u32);
+        ensure!(frame.identity_scratch.windows(2).all(|p|p[0]as u32!=p[1]as u32),"duplicate Source role union identity/generation slot");Ok(())
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn preflight_role_picture<'a>(&mut self,family:RoleFamily,member:usize,source:&AvatarSource,full:impl Iterator<Item=Instance<'a>>+Clone,simple:impl Iterator<Item=crate::simple_people::Instance>+Clone)->Result<()>{
+        ensure!(member<2,"actual Source role member");
+        let banks=match family{RoleFamily::Police=>&self.police_people,RoleFamily::Medical=>&self.medical_people,RoleFamily::Fire=>&self.fire_people,RoleFamily::Refuse=>&self.refuse_people};
+        let p=banks[member].as_ref().context("same role bank absent")?;p.check(self)?;ensure!(p.owns(source),"same detailed role donor owner");
+        let rows=if simple.clone().next().is_some(){p.coarse.as_ref().context("prepare genuine FigureKit before role bank")?.rows}else{p.coarse.as_ref().map_or(0,|p|p.rows)};
+        let banks=match family{RoleFamily::Police=>&mut self.police_people,RoleFamily::Medical=>&mut self.medical_people,RoleFamily::Fire=>&mut self.fire_people,RoleFamily::Refuse=>&mut self.refuse_people};
+        banks[member].as_mut().unwrap().frame.validate_mixed(source,full,simple,rows)?;Ok(())
+    }
+    /// Full and fallback representations of the SAME accepted role identity
+    /// union. Geometry/VAT are immutable aliases; the existing role upload loan
+    /// covers the complete mixed payload, including the <=144B prefix padding.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn update_role_picture<'a>(&mut self,family:RoleFamily,member:usize,source:&AvatarSource,full:impl Iterator<Item=Instance<'a>>+Clone,simple:impl Iterator<Item=crate::simple_people::Instance>+Clone)->Result<()>{
+        ensure!(member<2,"actual Source role member");
+        let banks=match family{RoleFamily::Police=>&self.police_people,RoleFamily::Medical=>&self.medical_people,RoleFamily::Fire=>&self.fire_people,RoleFamily::Refuse=>&self.refuse_people};
+        let p=banks[member].as_ref().context("same role bank absent")?;p.check(self)?;ensure!(p.owns(source),"same detailed role donor owner");
+        let rows=if simple.clone().next().is_some(){p.coarse.as_ref().context("prepare genuine FigureKit before role bank")?.rows}else{p.coarse.as_ref().map_or(0,|p|p.rows)};
+        let banks=match family{RoleFamily::Police=>&mut self.police_people,RoleFamily::Medical=>&mut self.medical_people,RoleFamily::Fire=>&mut self.fire_people,RoleFamily::Refuse=>&mut self.refuse_people};
+        let p=banks[member].as_mut().unwrap();p.frame.mixed(source,full,simple,rows)?;
+        let bytes=p.frame.payload();if !bytes.is_empty(){let writes=p.pose.write(&self.queue,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=writes;}}Ok(())
+    }
     /// Cold AFTER SourceScene installation (or legacy-only when no scene).
     /// The retained CPU source/controller stay host-owned for loss recovery.
     pub async fn prepare_city_avatars(
@@ -714,6 +811,8 @@ impl Renderer {
         } else {
             None
         };
+        #[cfg(not(target_arch="wasm32"))]
+        let coarse=if source.source.choice.index()!=9{crate::simple_people::role::Role::new(self,&pose,mode)?}else{None};
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = self.queue.submit([]);
@@ -745,6 +844,8 @@ impl Renderer {
             legacy,
             source: source_pipelines,
             frame,
+            #[cfg(not(target_arch="wasm32"))]
+            coarse,
             preparation_pose_overlap_bytes: overlap,
         };
         ensure!(
@@ -1145,6 +1246,20 @@ mod tests {
         .unwrap()
     }
     #[test]
+    #[ignore="Sequential actual catalogue CPU/texture invoice for the required remaining donor preparation; no device claim"]
+    fn actual_fourteen_donor_retained_and_upload_invoices_before_shared_bank_design(){
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+        let motion=std::fs::read(root.join("clips.bin")).unwrap();let actions=std::fs::read(root.join("actions.bin")).unwrap();
+        let mut total_cpu=0usize;let mut total_textures=0u64;let mut total_geometry=0u64;
+        for i in 0..14{let choice=AvatarChoice::new(i).unwrap();let encoded=std::fs::read(root.join(format!("{}.glb",choice.id()))).unwrap();
+            let p=PreparedAvatar::prepare(choice,&encoded,&motion,&actions,AvatarAppearance{look:None,outfit:-1}).unwrap();let one=gpu_bytes(&p,&wgpu::Limits::default(),1).unwrap();let pose=48*PACKED_POSE_BYTES;let controller=p.controller_quote().unwrap();
+            total_cpu+=p.retained_bytes();total_textures+=one.textures;total_geometry+=one.buffers-PACKED_POSE_BYTES as u64;
+            println!("{}",serde_json::json!({"donor":choice.id(),"choice":i,"encoded":encoded.len(),"rig_nodes":p.source.rig.nodes.len(),"prepared_cpu":p.retained_bytes(),"one_pose_gpu_buffers":one.buffers,"rgba_gpu_textures_with_neutral":one.textures,"immutable_gpu_buffers":one.buffers-PACKED_POSE_BYTES as u64,"naive48_cpu_coordinator":role_cpu_capacity_bytes(&p,48).unwrap(),"naive48_pose_current":pose,"naive48_pose_queue":pose,"cold_one_pose_complete_upload":one.total(),"temporary_single_pose":5376,"controller":controller}));
+        }
+        assert_eq!(total_textures,282_765_952,"actual full RGBA chains +14 neutral normals; M013 is not a representative donor");
+        println!("{}",serde_json::json!({"actual14_prepared_cpu_sum":total_cpu,"actual14_texture_sum":total_textures,"actual14_immutable_buffer_sum":total_geometry,"scope":"sequential real preparation invoices; no fourteen simultaneous banks or joint fit asserted"}));
+    }
+    #[test]
     fn actual_m013_bank_shares_assets_and_has_bounded_explicit_capacity() {
         let p = prepared();
         let one = gpu_bytes(&p, &wgpu::Limits::default(), 1).unwrap();
@@ -1272,6 +1387,18 @@ mod tests {
             .collect();
         assert!(frame.prepare(&p.source, &oversized).is_err());
         assert_eq!(bytemuck::cast_slice::<Packed, u8>(&frame.packed), before);
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            let simple:[crate::simple_people::Instance;6]=std::array::from_fn(|i|crate::simple_people::Instance{id:instances[i+2].id,frame:glam::Mat4::IDENTITY.to_cols_array_2d(),sample:sop_world::models::BakedSample{rows:[0;4],mix:[0.,0.,0.,1.]},look:sop_world::models::avatar::AvatarLook::from_hex([0x1f3a68,0x1a2438,0xe3b99a,0x15233f],true).unwrap(),figure_size:1.});
+            crate::city_cars::tests::ALLOCS.set(Some(0));
+            for _ in 0..64{frame.mixed(&p.source,instances[..2].iter().copied(),simple.into_iter(),1).unwrap();}
+            assert_eq!(crate::city_cars::tests::ALLOCS.replace(None),Some(0));assert_eq!(frame.cpu_bytes(),cap);
+            let(offset,used)=mixed_extent(8,2,6).unwrap();assert_eq!(frame.simple,(offset,6));assert_eq!(frame.payload().len(),used);assert_eq!(frame.status.visible,2);assert_eq!(frame.ids.len(),8);
+            for(i,input)in simple.iter().enumerate(){let packed=crate::simple_people::pack(input,1).unwrap();assert_eq!(&frame.payload()[offset+i*160..offset+(i+1)*160],bytemuck::bytes_of(&packed));}
+            let accepted=frame.payload().to_vec();let mut duplicate=simple;duplicate[0].id=instances[0].id;
+            assert!(frame.mixed(&p.source,instances[..2].iter().copied(),duplicate.into_iter(),1).is_err());assert_eq!(frame.payload(),accepted);
+            for capacity in [1,2,8,16,48,1024]{for full in 0..=capacity{let simple=capacity-full;let(offset,used)=mixed_extent(capacity,full,simple).unwrap();assert!(used<=capacity*PACKED_POSE_BYTES);if simple>0{assert!(offset.is_multiple_of(160));assert!(offset-full*PACKED_POSE_BYTES<160);assert_eq!(used,offset+160*simple);}}}
+        }
         frame.clear();
         assert_eq!(frame.status.visible, 0);
         assert_eq!(frame.cpu_bytes(), cap);

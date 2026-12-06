@@ -889,6 +889,7 @@ impl State {
         self.r2_movers = Some((epoch, sequence, keys));
         Ok(())
     }
+    #[cfg(any(target_arch="wasm32",test))]
     pub fn pictures_into(&mut self,member:usize,life_size:bool,visible:impl Fn(&Medic)->bool,packets:&mut crate::native_service_packets::Packets)->Result<(),NetworkError>{
         if member>=2{return Err(NetworkError::Invalid("actual medical role"));}packets.clear();
         for medic in self.crew.iter().filter(|m|usize::from(m.policy.member)==member){if !visible(medic){continue;}let packet=self.scratch.packet(&self.assets,medic,life_size).map_err(|_|NetworkError::Invalid("medical actual Source picture"))?;packets.push(medic.id(),packet)?;}Ok(())

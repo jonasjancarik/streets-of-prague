@@ -22,15 +22,25 @@ struct Wheel {
     motion: HatchMotion,
 }
 pub(crate) struct View {
+    #[cfg(not(target_arch="wasm32"))]
+    roles:crate::native_avatar_roles::Pictures,
     wheels: Vec<Wheel>,
     input: Vec<Instance>,
     hoses: Vec<[[f64; 4]; 4]>,
     _memory: GraphMemory,
 }
 impl View {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn replay(&self,assets:&crate::native_fire_assets::Assets,gear:&[sop_render::fire_gear::Instance],model:&sop_world::models::Model,map:&std::sync::Arc<sop_world::MapIndex>,epoch:u32,r:&mut Renderer)->Result<bool>{
+        if !self.roles.replay(r,sop_render::city_avatars::RoleFamily::Fire,[&assets.fighters[0].source,&assets.fighters[1].source],model,map,epoch)?{return Ok(false);}
+        r.update_fire_engines(&assets.body,&self.input)?;r.update_fire_gear(&assets.body,gear)?;r.update_fire_hoses(&assets.body,&self.hoses)?;Ok(true)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn role_status(&self)->serde_json::Value{self.roles.status()}
+    const fn role_bytes(capacity:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::heap_bytes(capacity)}#[cfg(target_arch="wasm32")]{let _=capacity;0}}
     pub const fn capacity_bytes(population:usize)->usize{sop_render::fire_gear::HOSES * std::mem::size_of::<[[f64; 4]; 4]>()
             + population * (std::mem::size_of::<Wheel>() + std::mem::size_of::<Instance>())
-            + std::mem::size_of::<Self>()}
+            + std::mem::size_of::<Self>()+Self::role_bytes(population)}
     pub fn new(budget: &GraphBudget, population: usize) -> Result<Self> {
         ensure!(
             population > 0 && population <= fire_service::CAPACITY,
@@ -39,6 +49,8 @@ impl View {
         let bytes=Self::capacity_bytes(population);
         let memory = budget.reserve_memory(bytes)?;
         Ok(Self {
+            #[cfg(not(target_arch="wasm32"))]
+            roles:crate::native_avatar_roles::Pictures::new(population,&memory)?,
             wheels: Vec::with_capacity(population),
             input: Vec::with_capacity(population),
             hoses: Vec::with_capacity(sop_render::fire_gear::HOSES),
@@ -65,6 +77,10 @@ impl View {
         time: f64,
         visible: &impl Fn([f64; 2]) -> bool,
         pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
+        #[cfg(not(target_arch="wasm32"))]model:&sop_world::models::Model,
+        #[cfg(not(target_arch="wasm32"))]claims:Option<&sop_core::presentation::avatar_claims::Selection>,
+        #[cfg(not(target_arch="wasm32"))]map:&std::sync::Arc<sop_world::MapIndex>,
+        #[cfg(not(target_arch="wasm32"))]epoch:u32,
     ) -> Result<()> {
         ensure!(
             renderer.fire_engines_ready(&state.assets().body),
@@ -140,14 +156,30 @@ impl View {
         }
         renderer.update_fire_engines(&state.assets().body, &self.input)?;
         state.begin_pictures();
+        #[cfg(not(target_arch="wasm32"))]
+        self.roles.begin();
         for member in 0..2 {
+            #[cfg(target_arch="wasm32")]
+            {
             state.pictures_into(member,street,|m|visible(m.policy.point),packets)?;
             renderer.update_fire_packets(
                 member,
                 &state.assets().fighters[member].source,
                 &packets.entries,
             )?;
+            }
+            #[cfg(not(target_arch="wasm32"))]
+            {packets.clear();let assets=state.assets().clone();
+            for f in state.crew.iter().filter(|f|usize::from(f.policy.member)%2==member&&visible(f.policy.point)){
+                let key=sop_core::presentation::avatar_claims::Key::role(f.id(),sop_core::presentation::avatar_claims::Revision::Fire(f.revision),member);
+                if claims.is_none_or(|c|c.contains(key)){let(p,gear)=state.scratch.picture(&assets,f,street)?;self.roles.full(key,member,p)?;state.gear.push(gear);}
+                else{let root=crate::native_avatar_roles::root(f.policy.point,f.policy.heading,f.support.height)?;self.roles.simple(key,member,crate::native_avatar_roles::coarse(model,key,f.policy.animation,root.render_matrix_f64(),street)?)?;}
+            }
+
+            }
         }
+        #[cfg(not(target_arch="wasm32"))]
+        self.roles.commit(renderer,sop_render::city_avatars::RoleFamily::Fire,[&state.assets().fighters[0].source,&state.assets().fighters[1].source],model,map,epoch)?;
         renderer.update_fire_gear(&state.assets().body, state.gear())?;
         self.hoses.clear();
         for f in state
@@ -155,6 +187,8 @@ impl View {
             .iter()
             .filter(|f| f.policy.spraying && visible(f.policy.point))
         {
+            #[cfg(not(target_arch="wasm32"))]
+            if claims.is_some_and(|c|!c.contains(sop_core::presentation::avatar_claims::Key::role(f.id(),sop_core::presentation::avatar_claims::Revision::Fire(f.revision),usize::from(f.policy.member)%2))){continue;}
             if self.hoses.len() == sop_render::fire_gear::HOSES {
                 break;
             }

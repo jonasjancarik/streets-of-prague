@@ -142,7 +142,7 @@ pub(crate) struct State {
     pub(crate) crew: Vec<Fighter>,
     calls: Vec<Waiting>,
     pub(crate) scratch: Box<Scratch>,
-    gear: Vec<sop_render::fire_gear::Instance>,
+    pub(crate) gear: Vec<sop_render::fire_gear::Instance>,
     events: Vec<Event>,
     totals: [u64; 6],
     spawn_t: f64,
@@ -428,6 +428,7 @@ impl State{
         self.r2_movers=Some((epoch,sequence,keys));Ok(())
     }
     pub fn begin_pictures(&mut self){self.gear.clear();}
+    #[cfg(any(target_arch="wasm32",test))]
     pub fn pictures_into(&mut self,role:usize,life_size:bool,visible:impl Fn(&Fighter)->bool,packets:&mut crate::native_service_packets::Packets)->Result<(),NetworkError>{
         if role>=2{return Err(NetworkError::Invalid("actual Fire role"));}packets.clear();
         for f in self.crew.iter().filter(|f|usize::from(f.policy.member)%2==role){if !visible(f){continue;}let(packet,gear)=self.scratch.picture(&self.assets,f,life_size).map_err(|_|NetworkError::Invalid("Fire actual Source crew/equipment picture"))?;packets.push(f.id(),packet)?;self.gear.push(gear);}Ok(())

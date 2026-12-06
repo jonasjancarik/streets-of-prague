@@ -17,6 +17,7 @@ impl Packets {
     }
     pub fn owns(&self,graph:&DriveGraph)->bool{graph.owns_identity(&self.owner)}
     pub fn clear(&mut self){self.entries.clear();}
+    #[cfg(any(target_arch="wasm32",test))]
     pub fn push(&mut self,id:CityActorId,packet:AvatarDrawPacket)->Result<(),NetworkError>{
         if self.entries.len()==self.entries.capacity(){return Err(NetworkError::Limit("actual shared service packet union"));}
         self.entries.push((id,packet));Ok(())

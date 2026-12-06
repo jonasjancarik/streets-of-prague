@@ -214,7 +214,7 @@ impl Bank {
         }
     }
 }
-fn replace_one(s: &mut String, old: &str, new: &str) -> Result<()> {
+pub(crate) fn replace_one(s: &mut String, old: &str, new: &str) -> Result<()> {
     ensure!(
         s.matches(old).count() == 1,
         "road pose shader declaration moved: {old}"
@@ -447,6 +447,8 @@ mod tests {
             avatar::shader(crate::city_avatars::shader(Some(profile)).unwrap(),Mode::UintTexture).unwrap(),
         ];
         for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow", "M013"].into_iter().zip(sources).chain([
+            #[cfg(not(target_arch="wasm32"))]
+            ("uniform figures",crate::simple_people::role::shader_for(Some(profile),Mode::UintTexture).unwrap()),
             ("Police aircraft",air(crate::police_air::shader().unwrap(),Mode::UintTexture,false).unwrap()),
             ("Police aircraft effects",air(crate::police_air::effect_shader().unwrap(),Mode::UintTexture,true).unwrap()),
             ("Police legacy",crate::police_cars::portable_shader(None,false).unwrap()),
