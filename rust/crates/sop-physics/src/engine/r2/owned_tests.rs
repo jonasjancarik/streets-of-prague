@@ -49,6 +49,10 @@ fn real_home_admitted_road_classes_keep_same_scene_and_actual_lease(){
         (FourWheelClass::Taxi,"Schade|Avanta|1.5 T"),
     ]{real_home_four_wheel_pair(class,Some(name));}
 }
+#[test]
+fn real_home_canonical_heavy_owned_support_keeps_source_extent_and_same_scene(){
+    for class in [FourWheelClass::Truck,FourWheelClass::Artic,FourWheelClass::Garbage]{real_home_four_wheel_pair(class,None);}
+}
 fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
     let files = Files(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
@@ -93,6 +97,25 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
             .unwrap(),
         )
         .unwrap();
+    if class==FourWheelClass::Artic{
+        let mut support=Support::default();support.track(&*tile.world,2.7,-65.);
+        let probe=Car::from_profile(vehicle::profile(class,None).unwrap(),2.7,-65.,std::f64::consts::FRAC_PI_2).unwrap();
+        let matrix=pose(&probe,&support,&tile.world);
+        let region=native_car::readiness_region(&probe,DT).unwrap();
+        let footprint=source_support_footprint(&probe,matrix).unwrap();
+        assert_eq!(footprint.bounds,[region[0][0],region[0][1],region[1][0],region[1][1]]);
+        assert!((region[1][1]-probe.y-12.025).abs()<1e-10);
+        assert!(region[1][1]>-56.12&&probe.y+8.<-56.12,"actual long body needs the adjoining2_2 support that an8m proxy missed");
+        let before=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len());
+        assert!(matches!(scene.prepare_r2_support_original(None,Some((&probe,matrix))),Err(Error::Support(TileId(2,2)))));
+        assert!(scene.support_demands().any(|d|d.tile==TileId(2,2)&&d.required));
+        assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len()),before);
+        let pins=scene.support_demands().map(|d|d.tile).collect::<Vec<_>>();
+        let mut invalid=matrix;invalid[3][0]=f64::NAN;
+        assert!(scene.prepare_r2_support_original(None,Some((&probe,invalid))).is_err());
+        assert_eq!(scene.support_demands().map(|d|d.tile).collect::<Vec<_>>(),pins,"invalid preparation must not release the genuine missing-IR demand");
+        scene.prepare_r2_support_original(None,None).unwrap();
+    }
     let budget = GraphBudget::new(Default::default());
     let ids = CityIds::new(&budget, 2).unwrap();
     let mut hatch = Car::new(1., -179., std::f64::consts::FRAC_PI_2);

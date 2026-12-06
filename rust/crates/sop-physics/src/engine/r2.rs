@@ -139,6 +139,16 @@ fn readback(car: &Car) -> Result<Readback, Error> {
         travel: car.travel,
     })
 }
+// One qualified Source extent for actual readiness and SAME-Scene support.
+// This includes canonical long bodies; Core retains its existing 16m bound.
+fn source_support_footprint(car:&Car,matrix:[[f64;4];4])->Result<pins::Footprint,Error>{
+    RigidPose::from_matrix(matrix)?;
+    let [[x0,y0],[x1,y1]]=native_car::readiness_region(car,DT).map_err(|_|Error::Invalid)?;
+    // Keep the accepted rigid placement as the pin centre, as before. Ordinary
+    // Source transforms have zero offset; no different pose can borrow its pins.
+    let dx=matrix[3][0]-car.x;let dy=-matrix[3][2]-car.y;
+    Ok(pins::Footprint{bounds:[x0+dx,y0+dy,x1+dx,y1+dy]})
+}
 impl Scene {
     pub fn retire_player_air(&mut self,epoch:u64,key:sop_core::helicopter::Key)->Result<bool,Error>{
         self.check_epoch(epoch)?;
@@ -259,18 +269,13 @@ impl Scene {
         self.prepare_r2_support_original(Some((car,matrix)),owned)
     }
     pub fn prepare_r2_support_original(&mut self,original:Option<(&Car,[[f64;4];4])>,owned:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
-        let footprint=|c:&Car,m:[[f64;4];4]|->Result<pins::Footprint,Error>{
-            RigidPose::from_matrix(m)?;let d=c.dimensions();let r=(d.length*d.length+d.width*d.width+d.height*d.height).sqrt()/2.+1.+c.speed()*DT;
-            if !r.is_finite()||r>8.{return Err(Error::Limit);}
-            Ok(pins::Footprint{bounds:[m[3][0]-r,-m[3][2]-r,m[3][0]+r,-m[3][2]+r]})
-        };
-        self.prepare_pins_pair(None,None,original.map(|(c,m)|footprint(c,m)).transpose()?,owned.map(|(c,m)|footprint(c,m)).transpose()?)
+        self.prepare_pins_pair(None,None,original.map(|(c,m)|source_support_footprint(c,m)).transpose()?,owned.map(|(c,m)|source_support_footprint(c,m)).transpose()?)
     }
     pub fn r2_ridden_falls(&self)->impl Iterator<Item=(sop_core::city_identity::CityActorId,[f64;2])>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.fallen()).map(|r|{let v=self.backend.velocity(Body{body:r.bike.body(),collider:r.bike.collider()});(r.id,[v[0],-v[2]])})}
     pub fn r2_police_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Police)).map(|r|r.id)}
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.ids())}
     pub fn set_r2_ridden_footprints(&mut self,input:&super::ridden::PreparedInputs<'_>)->Result<(),Error>{
-        let mut next=[None;actors::CAPACITY];for(i,p)in input.iter().enumerate(){if let Some(p)=p{RigidPose::from_matrix(p.matrix)?;let c=&p.vehicle.car;let r=8.+c.speed()*DT;if !r.is_finite()||r>16.{return Err(Error::Limit);}next[i]=Some(pins::Footprint{bounds:[c.x-r,c.y-r,c.x+r,c.y+r]});}}
+        let mut next=[None;actors::CAPACITY];for(i,p)in input.iter().enumerate(){if let Some(p)=p{*next.get_mut(i).ok_or(Error::Limit)?=Some(source_support_footprint(&p.vehicle.car,p.matrix)?);}}
         self.r2_ridden_footprints=next;Ok(())
     }
     pub fn set_r2_rail_footprints(&mut self,input:&actors::Inputs)->Result<(),Error>{
@@ -673,24 +678,11 @@ impl Scene {
                 return Err(Error::ForeignSource);
             }
         let original_body=r.hatch.as_ref().map(|h|Body{body:h.body(),collider:h.collider()});
-        let footprint = |c: &Car, m: [[f64; 4]; 4]| -> Result<pins::Footprint, Error> {
-            RigidPose::from_matrix(m)?;
-            let d = c.dimensions();
-            let r = (d.length * d.length + d.width * d.width + d.height * d.height).sqrt() / 2.
-                + 1.
-                + c.speed() * DT;
-            if !r.is_finite() || r > 8. {
-                return Err(Error::Limit);
-            }
-            Ok(pins::Footprint {
-                bounds: [m[3][0] - r, -m[3][2] - r, m[3][0] + r, -m[3][2] + r],
-            })
-        };
         self.prepare_pins_pair(
             None,
             None,
-            original.map(|(c,m)|footprint(c,m)).transpose()?,
-            Some(footprint(car, matrix)?),
+            original.map(|(c,m)|source_support_footprint(c,m)).transpose()?,
+            Some(source_support_footprint(car,matrix)?),
         )?;
         if changing {
             let r=self.r2.as_mut().unwrap();

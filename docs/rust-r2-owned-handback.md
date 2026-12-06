@@ -14,6 +14,20 @@ Filter: `real_home_two_city_controls_exchange_without_recreating_bodies`. The ex
 
 Existing `rust-police-smoke.mjs --take-police --rapier-r2` walks to a genuine nearby parked car, takes/exits it and returns to the first Police car, asserting the same two body handles. Its existing Source save/menu/fresh sequence checks the actual Police owner first and finite readback after the genuine first Scene step. No actor, vacancy or pose is injected.
 
+## Canonical long-body support follow-on
+
+Owned and nearby support pins now consume the exact shared Core `native_car::readiness_region` result. Artic at rest requires12.025m, which the duplicated spherical8m owned guard rejected and fixed8m nearby envelope undercovered. Core's existing16m validation, Source body/readiness checks, Pins64, body/actor counts and transactional missing-IR demand remain unchanged. No new retained fields, allocation or credits are introduced. This also keeps canonical Bus and smaller road/cycle bodies on the same established Source extent; no class-specific margin is invented.
+
+Filter `real_home_canonical_heavy_owned_support_keeps_source_extent_and_same_scene` reuses the Home owned fixture for Truck/Artic/Garbage. Its actual Artic at[2.7,-65] requests missing2_2 without creating or stepping a body, keeps the required demand on invalid-pose refusal, then runs the existing supported same-Scene pair. Existing `actual_motorway_heavy_reference_and_finite_stop_go_preserve_body` additionally checks the exact nearby extent. The existing heavy capture/save observer requires actual same-key R2 body/readback for a seated heavy when R2 is enabled. Rust parsers3, Node parser and diff check pass; execution remains Root-batched.
+
+## Full-Source Police classification follow-on
+
+Two Native-only classification checks still applied historical16 to the full-Source owner. Both now borrow the same read-only State admission accessor. Full mode authenticates the actual live full ID against its existing1024-primary issuer and funded source storage; historical mode returns16. Existing Medical/Fire checks remain. No body/person arrays, storage, fields, GPU buffers or limits grow.
+
+The existing Scene union still authenticates primary cars and service people together, with secondary civilian48 and unchanged ACTORS1122. Finite/proxy car1024, sparse host1653 and solver32768 checks still admit/refuse the whole real set. Existing Source buffers already prepay actual cars/officers/controls/mover staging, per-officer skin, role pictures and events before constructors; no old credit is relabeled. Historical two-key retirement is the actual Original-plus-owned arrest transition, not the general car roster.
+
+The existing `actual_full_source_storage_keeps_transient_officers_and_refunds_return_room` now retains17 actual Source cars/officers, sends the same17 insertion-ordered IDs through Native Plan, verifies historical16 and foreign/stale refusal, and retains its actual last-reference/credit refunds. Source full mover stamps and Frame1024 officer witnesses are reused. Parsers3 and diff check pass; Native/default/test declarations and whole five-star device fit remain Root gates.
+
 ## Remaining R2 work
 
-Nearby canonical ordinary cars already use dynamic Rapier controllers, Source intents and same-Scene readback. Canonical Artic support/pins are next: its real dimensions exceed the old 8m owned footprint guard. Native responder selection's historical 16-Police iteration and already-legacy `Car.physical` hot-import handoff remain explicit gaps; neither is claimed complete here.
+Nearby canonical ordinary cars already use dynamic Rapier controllers, Source intents and same-Scene readback. Already-legacy `Car.physical` hot-import handoff remains the next explicit R2 completion gap. Whole five-star device acceptance remains required after these source-level admission corrections.
