@@ -127,7 +127,7 @@ impl CarEnvironment {
         owner: &Arc<()>,
         texture: wgpu::Texture,
         strips: bool,
-        #[cfg(not(target_arch="wasm32"))] probe:Arc<crate::car_probe::Sampling>,
+        #[cfg(not(target_arch="wasm32"))] probe:Option<Arc<crate::car_probe::Sampling>>,
     ) -> Self {
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Source car environment16"),
