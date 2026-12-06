@@ -30,6 +30,10 @@ impl Streaming {
   for i in lo[0]..=hi[0]{for j in lo[1]..=hi[1]{let tile=TileId(i,j);let bounds=[[f64::from(i)*index.tile-index.origin[0],f64::from(j)*index.tile-index.origin[1]],[(f64::from(i)+1.)*index.tile-index.origin[0],(f64::from(j)+1.)*index.tile-index.origin[1]]];if interest.intersects(bounds){let available=index.tile_bounds(tile).is_some_and(|b|self.coverage.at([(b[0]+b[2])*0.5,(b[1]+b[3])*0.5])==Some(tile));visit(tile,available);}}}
   true
  }
+ pub(super) fn visit_sun_render_interest(&self,mut visit:impl FnMut(TileId)){
+  let state=self.shadow_interest.lock().unwrap();let Some(s)=state.as_ref().filter(|s|s.map.ptr_eq(&Arc::downgrade(&self.index)))else{return;};
+  self.visit_shadow_tiles(s.interest,|tile,available|{if available{visit(tile);}});
+ }
  pub(super) fn add_shadow_demands(&self,demand:&mut Vec<sop_world::streaming::Demand>){
   let state=self.shadow_interest.lock().unwrap();let Some(s)=state.as_ref().filter(|s|s.map.ptr_eq(&Arc::downgrade(&self.index)))else{return;};
   self.visit_shadow_tiles(s.interest,|tile,available|{if !available{return;}

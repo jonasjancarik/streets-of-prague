@@ -302,6 +302,7 @@ impl Streaming {
             })
     }
     pub(crate) fn view_distance_failure(&self, renderer: &Renderer) -> Option<&str> {
+        if self.required_gpu.known_total.is_some_and(|bytes|bytes>self.cache.gpu_capacity()){return Some("complete independent render/current packet union exceeds existing GPU capacity");}
         // Capacity excludes static carves but includes all current/pending loans.
         // Only this absolute lower-bound impossibility refuses here; transient
         // external/Queue pressure remains explicitly pending, with actual quotes.

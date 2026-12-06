@@ -424,6 +424,12 @@ impl Streaming {
             let normal = candidate.tile.chunks.len();
             let typed = candidate.tile.facade_chunks.len();
             if render {
+            // CPU/collision replacement remains independent. A new visual
+            // candidate cannot spend unknown/outstanding mandatory page credit.
+            if !pending.charged && !self.required_gpu.complete {
+                self.upgrades.wait=Some("required_render_union");
+                return Ok(true);
+            }
             if !pending.charged {
                 candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.world.landmarks.gpu_bytes()+candidate.tile.chimney_smoke.as_ref().filter(|_|renderer.chimney_smoke_ready()).map_or(0,|p|p.gpu_bytes());
                 if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
