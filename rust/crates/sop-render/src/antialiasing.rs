@@ -3,33 +3,28 @@
 //! This is independent of shadow-map sampling and physical HUD output.
 use anyhow::{Result, bail};
 mod pipeline;
-#[cfg(not(target_arch="wasm32"))]
 pub(crate) const fn probe_scratch_bytes()->usize{pipeline::SCRATCH_BYTES}
 pub(crate) use pipeline::{
     Pipeline, create, create_fixed, create_depth_reader, create_with_alpha, create_world, fixed, raw,
 };
 #[cfg(not(target_arch = "wasm32"))]
 mod transaction;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod visit;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch="wasm32"))]
 pub(crate) use pipeline::RECIPE_ALLOCATION_BYTES;
 #[cfg(not(target_arch = "wasm32"))]
 pub use transaction::{Candidate, Invoice};
 /// Existing complete Source vectors: eight mapped-fence designs and eight
 /// tram-surface kinds with their normal/top-only variants. Their constructors
 /// reserve/check exactly these capacities before creating any pipeline.
-#[cfg(not(target_arch = "wasm32"))]
 pub const HEAP_PIPELINE_SLOTS: usize = 8 + 16;
-#[cfg(not(target_arch = "wasm32"))]
 pub const PIPELINE_CPU_DELTA: usize =
-    std::mem::size_of::<Pipeline>() - std::mem::size_of::<wgpu::RenderPipeline>();
+    std::mem::size_of::<Pipeline>() - std::mem::size_of::<wgpu::RenderPipeline>()
+    +std::mem::align_of::<u64>().saturating_sub(std::mem::align_of::<Pipeline>());
 /// One small retained wrapper plus its immutable descriptor and Arc counters.
 /// Pipeline clones share this allocation; the cold census conservatively pays
 /// one descriptor per possible installed slot before any kit is constructed.
-#[cfg(not(target_arch = "wasm32"))]
 pub const PIPELINE_RECIPE_CPU_BYTES: usize = PIPELINE_CPU_DELTA + pipeline::RECIPE_ALLOCATION_BYTES;
-#[cfg(not(target_arch = "wasm32"))]
 pub const COLD_RECIPE_CPU_BYTES: usize = (<crate::Renderer as visit::Visit>::STATIC_SLOTS
     + HEAP_PIPELINE_SLOTS)
     * PIPELINE_RECIPE_CPU_BYTES

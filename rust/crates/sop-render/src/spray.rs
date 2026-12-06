@@ -1,5 +1,4 @@
 //! Source tyre spray: no texture, body, independent clock or per-step Queue writes.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};

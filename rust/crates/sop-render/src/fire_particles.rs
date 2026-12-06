@@ -1,6 +1,5 @@
 //! Bounded Source smoke/flame/spark/chip/water pictures. CPU effects retain
 //! their Source clock; GPU recovery only reuploads the same finite packets.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyParticles; pipelines; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,

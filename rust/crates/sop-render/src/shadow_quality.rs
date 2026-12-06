@@ -32,10 +32,6 @@ impl Quality {
                 && (0. ..=8.).contains(&self.sun_blur),
             "Source shadow size/radius request unsupported"
         );
-        ensure!(
-            !self.soft || !cfg!(target_arch = "wasm32"),
-            "Source Ultra depth-search filter is not yet admitted on the browser host"
-        );
         Ok(())
     }
     pub const fn sun_texture_bytes(self) -> u64 {
@@ -60,30 +56,29 @@ pub const fn lamp_texture_bytes(size: u32) -> u64 {
         * 8
 }
 /// Bounded cold parse/entry-point inspection plus source/candidate strings.
-/// Native prepares both compile-time filter specializations; browser keeps its
-/// separate cold gate. No retained pixel data or extra texture/buffer resource.
+/// Native and browser prepare both compile-time filter specializations; GLES
+/// aliases the same depth view at a raw-only binding. No retained pixel data or extra texture/buffer resource.
 pub const SHADER_CPU_BYTES: usize = 512 * 1024;
+/// Extra same-view binding metadata; no image/texel/Queue allocation.
+pub const PORTABLE_BINDING_CPU_BYTES:usize=portable::RETAINED_CPU_BYTES;
 mod soft;
+pub(crate) mod portable;
 mod maps;
-#[cfg(not(target_arch="wasm32"))]
 mod filter;
 pub use maps::{Prepared as PreparedShadowMaps,Publication as ShadowPublication,unacknowledged};
 pub(crate) use soft::adapt_for_device;
 #[cfg(test)]
 pub(crate) use soft::adapt;
-#[cfg(not(target_arch="wasm32"))]
 pub(crate) use soft::declare;
-#[cfg(not(target_arch="wasm32"))]
 pub(crate) use soft::OVERRIDE as FILTER_OVERRIDE;
-#[cfg(not(target_arch="wasm32"))]
-pub(crate) fn validate_filter_backend(backend:wgpu::Backend,soft:bool)->Result<()>{ensure!(!soft||backend!=wgpu::Backend::Gl,"Native GLES Source soft shadows require raw-depth/comparison coexistence; previous kept");Ok(())}
+pub(crate) fn validate_filter_backend(backend:wgpu::Backend,soft:bool)->Result<()>{ensure!(!soft||matches!(backend,wgpu::Backend::Vulkan|wgpu::Backend::Metal|wgpu::Backend::Dx12|wgpu::Backend::Gl|wgpu::Backend::BrowserWebGpu),"Source soft shadows require an actual rendering backend");Ok(())}
 impl crate::Renderer {
     /// Before dependent Source kits: the same request is retained on this owner
     /// for all subsequent shader preparations and renderer-only recovery.
     pub fn configure_shadow_quality(&mut self, quality: Quality) -> Result<()> {
         quality.validate()?;
-        #[cfg(not(target_arch="wasm32"))]
         validate_filter_backend(self.device.adapter_info().backend,quality.soft)?;
+        if portable::needed(&self.device){portable::limits(&self.device.limits())?;}
         ensure!(
             self.shared_atmosphere.is_none() && self.source_scene.is_none(),
             "shadow filter must be selected before preparing Source material kits"
@@ -101,7 +96,19 @@ mod resource_tests{
  #[test]
  fn inactive_posed_lamp_atlas_keeps_real_d2_binding_and_exact_level3_invoice(){
   #[cfg(not(target_arch="wasm32"))]
-  {assert!(super::validate_filter_backend(wgpu::Backend::Gl,false).is_ok());assert!(super::validate_filter_backend(wgpu::Backend::Gl,true).is_err());for backend in [wgpu::Backend::Vulkan,wgpu::Backend::Metal,wgpu::Backend::Dx12]{assert!(super::validate_filter_backend(backend,true).is_ok());}}
+  {assert!(super::validate_filter_backend(wgpu::Backend::Gl,false).is_ok());assert!(super::validate_filter_backend(wgpu::Backend::Gl,true).is_ok());
+   let mut limits=wgpu::Limits::downlevel_webgl2_defaults();assert!(super::portable::limits(&limits).is_ok());limits.max_sampled_textures_per_shader_stage=15;assert!(super::portable::limits(&limits).is_err());for backend in [wgpu::Backend::Vulkan,wgpu::Backend::Metal,wgpu::Backend::Dx12]{assert!(super::validate_filter_backend(backend,true).is_ok());}}
+  // Actual assembled Source receiver: split only the image binding, never its
+  // coordinates/LOD/filter math, and keep repeated creation idempotent.
+  let source=crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World).unwrap();
+  let source=super::soft::adapt(source.into(),true).unwrap();
+  let limits=wgpu::Limits::downlevel_webgl2_defaults();
+  let raw=super::portable::adapt_source(source,&limits).unwrap();
+  assert!(raw.contains("textureLoad(source_sun_raw_depth,"));
+  assert!(!raw.contains("textureLoad(source_sun_depth,"));
+  assert_eq!(raw.matches("@group(3) @binding(19) var source_sun_raw_depth:texture_depth_2d;").count(),1);
+  assert!(raw.contains("@group(3) @binding(14) var source_sun_sampler:sampler_comparison;"));
+  let again=super::portable::adapt_source(raw.clone(),&limits).unwrap();assert_eq!(raw,again);
   use crate::lamp_shadows::close;let mut q=super::Quality::default();
   let off=close::extent(false);assert_eq!([off.width,off.height,off.depth_or_array_layers],[1,1,1]);
   let full=close::extent(true);assert_eq!([full.width,full.height,full.depth_or_array_layers],[6144,2048,1]);

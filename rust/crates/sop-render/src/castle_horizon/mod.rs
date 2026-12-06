@@ -1,5 +1,4 @@
 //! Existing Source pass consumer for the authentic distant ridge photographs.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 pub mod assets;
 pub mod policy;

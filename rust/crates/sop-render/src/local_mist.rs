@@ -1,6 +1,5 @@
 //! Optional Source beta volumes. Existing opaque depth is sampled ONLY in a
 //! separate pass without that depth attachment; default sheets remain intact.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};

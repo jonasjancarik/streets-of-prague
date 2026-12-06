@@ -1,5 +1,4 @@
 //! Explicit opt-in coherent base lighting, not default High/Ultra scene parity.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadySourceScene; world, chip_pipeline, area_world, actor, traffic, canopy, tunnel, hatch, avatar, output, present, fade, hud, dome; owner,samples=>{owner.samples=samples;});
 #[path="lamp_shadows/posed.rs"]
 pub(crate) mod lamp_posed;

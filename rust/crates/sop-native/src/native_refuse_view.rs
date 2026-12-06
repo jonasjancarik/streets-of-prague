@@ -14,12 +14,15 @@ use sop_core::{
 use sop_render::{Renderer, refuse_bins::Instance};
 pub(crate) struct View {
     #[cfg(not(target_arch="wasm32"))]
-    roles:crate::native_avatar_roles::Pictures,
+    roles:Box<crate::native_avatar_roles::Pictures>,
     bins: Vec<Instance>,
     pub needed: Option<[[f64; 2]; 2]>,
     _memory: GraphMemory,
 }
 impl View {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn new_owned(budget:&GraphBudget)->Result<Box<Self>>{let staging=budget.reserve_memory(std::mem::size_of::<Self>())?;let owned=Box::new(Self::new(budget)?);drop(staging);Ok(owned)}
+
     #[cfg(not(target_arch="wasm32"))]
     pub fn replay(&self,assets:&crate::native_refuse_assets::Assets,model:&sop_world::models::Model,map:&std::sync::Arc<sop_world::MapIndex>,epoch:u32,r:&mut Renderer,street:bool)->Result<bool>{
         if !self.roles.replay(r,sop_render::city_avatars::RoleFamily::Refuse,[&assets.workers[0].source,&assets.workers[1].source],model,map,epoch)?{return Ok(false);}
@@ -27,7 +30,7 @@ impl View {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub fn role_status(&self)->serde_json::Value{self.roles.status()}
-    const fn role_bytes(capacity:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::heap_bytes(capacity)}#[cfg(target_arch="wasm32")]{let _=capacity;0}}
+    const fn role_bytes(capacity:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::owned_bytes(capacity)}#[cfg(target_arch="wasm32")]{let _=capacity;0}}
     pub const fn capacity_bytes() -> usize {
         std::mem::size_of::<Self>() + refuse::BIN_DRAWS * std::mem::size_of::<Instance>()+Self::role_bytes(refuse::FIGURES)
     }
@@ -35,7 +38,7 @@ impl View {
         let memory = budget.reserve_memory(Self::capacity_bytes())?;
         Ok(Self {
             #[cfg(not(target_arch="wasm32"))]
-            roles:crate::native_avatar_roles::Pictures::new(refuse::FIGURES,&memory)?,
+            roles:crate::native_avatar_roles::Pictures::new_owned(refuse::FIGURES,budget,&memory)?,
             bins: Vec::with_capacity(refuse::BIN_DRAWS),
             needed: None,
             _memory: memory,

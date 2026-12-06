@@ -1,5 +1,4 @@
 //! Source surveyed pavement mosaic, sharing actual GRIT/weather/light owners.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::pavement_assets as assets;

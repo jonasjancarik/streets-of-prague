@@ -1,5 +1,4 @@
 //! Source crowd canopies and actual rig-held canopies share one retained mesh.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};

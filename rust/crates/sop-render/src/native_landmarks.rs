@@ -1,6 +1,5 @@
 //! Authored static landmark atlases. World-space source vertices, original UVs
 //! and normals share the established camera, cutaway, Lambert light and fog.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline, double_pipeline; owner,samples=>{owner.samples=samples;});
 pub(crate) mod filtering;
 use anyhow::{Context, Result, ensure};

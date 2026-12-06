@@ -1,6 +1,5 @@
 //! Source street grass/litter. Immutable actual CPU recipes are host-owned;
 //! candidates stay private until Queue acknowledgement; no shadow casters.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 mod filtering;
 pub mod assets;

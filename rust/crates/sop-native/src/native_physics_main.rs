@@ -5,9 +5,12 @@
 pub mod clock;
 use anyhow::{Result, ensure};
 pub(super) const SCENE_RESERVATION:usize=96*1024*1024;
-// The actual six-tile scheduled-tram support set retains117,825,232B of
-// geometry, before live primitive support. R2 prepays19MiB records+125MiB shapes.
-pub(super) const R2_SCENE_RESERVATION:usize=144*1024*1024;
+// R156's actual seventh-owner+eighth-candidate shape overlap is135,732,092B.
+// This explicit Native full-city profile prepays192MiB shapes+19MiB records;
+// shared/browser125+19 and all explicit low-budget Scene constructors stay fixed.
+pub(super) const R2_SCENE_RESERVATION:usize=211*1024*1024;
+#[cfg(feature="rapier-physics")]
+pub(super) const R2_MEMORY_PROFILE:&str="native_full_city_192_19_cache2048";
 pub(super) fn scene_reservation(r2:bool)->usize{if r2{R2_SCENE_RESERVATION}else{SCENE_RESERVATION}}
 pub use clock::DT;
 impl State {

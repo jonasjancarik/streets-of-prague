@@ -36,13 +36,13 @@ pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
 // The two retained loans plus the pinned wgpu SmallVec callback/current/drain
 // capacity overlap. Reserved in the SAME CPU ledger before boxing a callback.
 const RENDER_RETIRE_CPU_BYTES:usize=std::mem::size_of::<(sop_world::streaming::TemporaryGpu,sop_world::streaming::TemporaryCpu)>()+6*std::mem::size_of::<Box<dyn FnOnce()+Send>>();
-// Full-content native R2 retains current gameplay/camera sources while a real
-// required tile is constructed. R34's captured825MB-class residency plus its
-// 252,926,448B worker overlap cannot fit the former816MiB. This finite desktop
-// profile includes Scene/assets/workers; pure R1/default remain768MiB. Browser
-// memory and the wider native device matrix qualify independently.
+// Full-content Native R2 retains genuine current sources and a required capture.
+// R156 retained1,219,934,961B in the old1280MiB Cache before complete13-page
+// donor/capture overlap. Native now prepays the explicit2GiB city CPU profile;
+// shared worker/job/content limits, pure R1/default768MiB and browser768MiB stay.
+// This is an accounting ceiling, not a process-RSS or platform-fit claim.
 fn cpu_budget(r2:bool)->usize{
-    if r2 { 1280*1024*1024 } else { 768*1024*1024 }
+    if r2 { 2048*1024*1024 } else { 768*1024*1024 }
 }
 #[derive(Clone,Copy,serde::Serialize)]
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}

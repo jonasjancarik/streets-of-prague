@@ -1,5 +1,4 @@
 //! One bounded Source commercial-body kit, shared by actual Traffic/loose/owned IDs.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyHeavyRoad; amber_led, opaque, glass; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,

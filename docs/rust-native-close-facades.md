@@ -547,3 +547,42 @@ Parser/source checks are local only; compilation and the SAME actual --all
 inventory remain Root's combined-batch gates. Reuse unchanged Home two-tile
 Source/art evidence; complete all-map inventory/art and ordinary close views
 remain required rather than being inferred from this algorithm change.
+
+## Praha0_36 global ray-context work
+
+The full Praha inventory's original0_36 failure remains preserved in
+`.codex-attachments/r157-frontage-praha-all/preflight.log`:369 groups,
+2491 split triangles and12,442 global rays reach20,000,001 work units.
+The old saturated two-scan quote11,020,554 units was not an actual-work proof.
+The first existing origin test alone costs369*12,442*5=22,955,490 units.
+The real inputs comprise11,244 shop and1,198 plaque rays. The100 source
+buildings' footprint envelope is[-17333.36,-4080.27]..[-17053.79,-3793.57];
+no ray origin lies within its20m expansion. That metadata check motivates the
+optimization; only the real builder's split vertices define its runtime query.
+
+Close context now lazily derives one conservative x/z envelope from ALL actual
+split vertices (the same f32 position values promoted to f64 as the existing
+wall tests). It contains every eventual rayed group; hidden/invalid walls do
+not allocate a query. An original ray ordinal is rejected only if its finite
+origin lies outside this envelope's existing20m expansion, which every wall
+would already reject. Empty/nonfinite bounds and unknown ray origins fall
+through. Selected ordinals retain the original Source order; each wall still
+runs its unchanged20m predicate, facing, reach, projection, first-along search,
+shop and plaque selection. No groups, faces, attributes, rays or labels are
+truncated, reordered or substituted.
+
+Both IPR and OSM Shell preallocation quotes now include the checked maximum
+`rays.len()*size_of::<usize>()+size_of::<Option<Vec<usize>>>()` before any
+copy/query allocation, inside the unchanged64MiB preparation budget. The real
+0_36 scratch maximum is99,560B on64-bit. Its exact-capacity vector is created
+once; all reached envelope/filter/ordinal work is charged to the same20M limit,
+and the scratch drops before the retained Source is published. Existing
+old/current/candidate/worker ownership,8MiB retained context limit, two jobs,
+Source digest and runtime replacement adapters stay unchanged.
+
+The existing three context cases retain parent/group/triangle/vertex/label order
+and add near/far/inclusive-boundary/unknown-origin/unknown-envelope and actual
+work/overflow refusal checks. Root must execute those cases and the SAME real
+0_36 frontage tool; full context/device appearance and full-Praha completion are
+not claimed from parser/source checks. Existing Ujezd25/Praha2_17/0_0 accepted
+results remain historical evidence. No new corpus, cap or framework is added.

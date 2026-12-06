@@ -119,6 +119,31 @@ fn source_context_ranges_keep_group_triangle_vertex_and_label_order() {
     assert_eq!(source.context_inputs, [2, 5, 3, 32]);
     assert!(source.context_work > 0 && source.context_work < WORK);
     assert!(source.bytes >= size_of::<Source>() + source.walls.capacity() * size_of::<Wall>());
+    // The global origin query is conservative and keeps original ordinal order.
+    let mut offered=rays.to_vec();
+    offered.insert(1,[1000.,1000.,2.,10.,20.,9.,9.]);
+    offered.push([24.,0.,0.,0.,20.,1.,1.]); // inclusive existing20m boundary
+    offered.push([24.0000001,0.,0.,0.,20.,1.,1.]);
+    offered.push([f64::NAN,0.,0.,0.,20.,1.,1.]); // unknown falls through unchanged
+    let mut query_work=0;
+    assert_eq!(rays::candidates(&v,&offered,&mut query_work).unwrap(),[0,2,3,4,6]);
+    assert!(query_work>0&&query_work<WORK);
+    let mut unknown=v.clone();unknown[0].position[0]=f32::NAN;
+    assert_eq!(rays::candidates(&unknown,&offered,&mut 0).unwrap(),(0..offered.len()).collect::<Vec<_>>());
+    assert_eq!(rays::candidates(&[],&offered,&mut 0).unwrap(),(0..offered.len()).collect::<Vec<_>>());
+    let mut exhausted=WORK;assert!(rays::candidates(&v,&offered,&mut exhausted).is_err());
+    assert!(context_ray_scratch_bytes(usize::MAX).is_err());
+    assert_eq!(context_ray_scratch_bytes(offered.len()).unwrap(),size_of::<Option<Vec<usize>>>()+offered.len()*size_of::<usize>());
+    let mut reordered=rays.to_vec();reordered.insert(1,[1000.,1000.,2.,10.,20.,9.,9.]);
+    let (filtered,filtered_owners)=gather(&index,source.tile,[7;32],specs(),&v,&a,&p,&sky,&[],&reordered).unwrap();
+    assert_eq!(filtered_owners,owners);
+    assert_eq!(filtered.walls.len(),source.walls.len());
+    for (got,old) in filtered.walls.iter().zip(&source.walls){
+        assert_eq!(got.id,old.id);assert_eq!(got.parents,old.parents);
+        assert_eq!(got.shops,old.shops);assert_eq!(got.plaques,old.plaques);
+        assert_eq!(got.input.len(),old.input.len());
+        for (got,old) in got.input.iter().zip(&old.input){assert_eq!(got.vertex.position,old.vertex.position);assert_eq!(got.vertex.normal,old.vertex.normal);assert_eq!(got.vertex.color,old.vertex.color);assert_eq!(got.vertex.uv,old.vertex.uv);assert_eq!(got.facade,old.facade);assert_eq!(got.sky,old.sky);}
+    }
     let (hidden, owners) = gather(
         &index,
         source.tile,

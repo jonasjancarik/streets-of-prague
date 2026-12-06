@@ -370,7 +370,9 @@ pub(crate) fn preparation_bound(input: &Inputs, raw: &[u8]) -> Result<usize> {
             .try_into()?,
     ) as usize;
     ensure!(n <= 262144 / 3, "shell existing IPR vertex domain");
-    let bound = input.bytes + raw.len() + n * 4096 + 10 * 1024 * 1024;
+    let bound = (input.bytes + raw.len() + n * 4096 + 10 * 1024 * 1024)
+        .checked_add(crate::building_close::context_ray_scratch_bytes(input.rays.len())?)
+        .context("shell complete context scratch prepayment")?;
     ensure!(
         bound <= crate::facade_route::MAX_PREPARATION_BYTES,
         "shell existing facade preparation envelope"
@@ -553,7 +555,7 @@ pub(crate) fn prepare_osm(world:&World,input:&Inputs,source:&crate::osm_building
         let close=crate::building_close::Source::new(&world.index,input.tile,source.metadata_digest(),Vec::new())?;
         return Ok(Prepared{roof_chunks:Vec::new(),surface_chunks:Vec::new(),surface_parents:Vec::new(),close:Ok(Arc::new(close)),chunks:Vec::new(),parents:Vec::new(),stats:Stats{bytes,preparation_bound:bytes,preparation_limit:available,..Default::default()},source_digest:source.metadata_digest(),owner:Arc::downgrade(&world.index),all_views:true});
     }
-    let n=source.vertices.len()/3;let bound=input.bytes.checked_add(n*4096).and_then(|b|b.checked_add(10*1024*1024)).context("OSM facade preparation bound")?;
+    let n=source.vertices.len()/3;let bound=input.bytes.checked_add(n*4096).and_then(|b|b.checked_add(10*1024*1024)).context("OSM facade preparation bound")?;let bound=bound.checked_add(crate::building_close::context_ray_scratch_bytes(input.rays.len())?).context("OSM complete context scratch prepayment")?;
     ensure!(bound<=available&&bound<=crate::facade_route::MAX_PREPARATION_BYTES,"OSM same facade preparation envelope before copies");
     let mut vertices=Vec::new();vertices.try_reserve_exact(source.body_vertices)?;vertices.extend_from_slice(&source.vertices[..source.body_vertices]);
     let mut stats=Stats{raw_triangles:n,context_bytes:input.bytes,preparation_bound:bound,preparation_limit:available,..Default::default()};

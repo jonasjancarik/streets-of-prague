@@ -47,7 +47,8 @@ impl Scene {
         assets: Arc<bins::Assets>,
         limits: Limits,
     ) -> Result<Box<Self>, Error> {
-        let pins = Self::new_pins(epoch, &map, limits)?;
+        let memory_profile = SceneMemoryProfile::Shared;
+        let pins = Self::new_pins(epoch, &map, limits, memory_profile)?;
         let mut storage = Box::<Self>::new_uninit();
         let at = storage.as_mut_ptr();
         macro_rules! fields {
@@ -76,6 +77,7 @@ impl Scene {
             epoch: epoch,
             map: map,
             limits: limits,
+            memory_profile: memory_profile,
             backend: Backend::new(),
             assets: assets,
             catalogue: None,

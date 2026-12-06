@@ -1,5 +1,4 @@
 //! Source guns.ts meshes and LightFx search cone. Cosmetic packets only.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Effects; pipelines);
 use super::*;
 const COUNT: usize = 2 * sop_core::police::TRACERS + 2;

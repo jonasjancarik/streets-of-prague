@@ -1,5 +1,4 @@
 //! Retained Source asphalt kit. No geometry, support, physics or simulation owner.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context, Result, ensure};

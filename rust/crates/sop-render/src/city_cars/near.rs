@@ -1,5 +1,4 @@
 //! Retained real eight-class source close pages, additive to the original far bank.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNearCityCars; legacy, source; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 mod filtering;
 use crate::{

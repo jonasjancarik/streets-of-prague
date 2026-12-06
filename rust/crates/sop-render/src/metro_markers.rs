@@ -1,6 +1,5 @@
 //! Retained Source metro pictures; no rides, post registration or knock.
 //! The bank consumes actual native placement and cold decoded Canvas prints.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyMetroMarkers; legacy, pipelines; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 mod filtering;
 use crate::{

@@ -259,6 +259,8 @@ pub use geometry::{Prepared, Step, prepare};
 // Logical work includes validation comparisons, every binary-search probe,
 // selected triangle/vertex visits and each actually reached ray/along stage.
 // This replaces repeated full-stream scans; it does not waive their work.
+mod rays;
+pub(crate) use rays::scratch_bytes as context_ray_scratch_bytes;
 fn context_charge(work: &mut usize, n: usize) -> Result<()> {
     *work = work.checked_add(n).context("close context work overflow")?;
     ensure!(*work <= WORK, "close context actual work admission");
@@ -342,6 +344,7 @@ pub(crate) fn gather(
         }
         let mut walls = Vec::new();
         let mut owners = BTreeMap::new();
+        let mut ray_ordinals=None;
         for spec in specs {
             context_charge(&mut context_work, 1)?;
             let mut hidden = false;
@@ -417,7 +420,11 @@ pub(crate) fn gather(
             let [nx, _, nz] = spec.normal.map(f64::from);
             let mx = (f64::from(bounds[0][0]) + f64::from(bounds[1][0])) * 0.5;
             let mz = (f64::from(bounds[0][2]) + f64::from(bounds[1][2])) * 0.5;
-            for r in rays {
+            // Prepare once, lazily: hidden/invalid walls do not create a query
+            // owner. The outer Shell quote already prepays its complete scratch.
+            if ray_ordinals.is_none(){ray_ordinals=Some(rays::candidates(v,rays,&mut context_work)?);}
+            for &ordinal in ray_ordinals.as_ref().unwrap() {
+                let r=&rays[ordinal];
                 context_charge(&mut context_work, 5)?;
                 let [x, z] = [r[0], -r[1]];
                 if x < f64::from(bounds[0][0]) - 20.
@@ -501,6 +508,7 @@ pub(crate) fn gather(
                 plaques,
             });
         }
+        drop(ray_ordinals); // transient query indices never pin a published Source
         let mut source = Source::new(index, tile, digest, walls)?;
         source.context_work = context_work;
         source.context_inputs = context_inputs;

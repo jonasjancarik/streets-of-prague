@@ -1,6 +1,5 @@
 //! Source CarPool UNDER: one bounded current/candidate cosmetic picture.
 //! No actor, support query, pose advance, world pin, texture or reflected caster.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 use crate::{Renderer,diagnostics::DrawStats};
 use anyhow::{Context,Result,ensure};

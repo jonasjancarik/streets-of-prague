@@ -1,5 +1,4 @@
 //! Fixed genuine three-car geometry; rail/gameplay authority stays in native host.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; opaque, glass; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,

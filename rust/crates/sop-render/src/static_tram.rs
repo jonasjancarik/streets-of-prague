@@ -1,5 +1,4 @@
 //! Retained static Source tram surface pages; no moving tram or physics owner.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 use anyhow::{Context, Result, ensure};
 use sop_world::{

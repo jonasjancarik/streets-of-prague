@@ -1,6 +1,25 @@
 # Rust parallel implementation
 
-## Current critical path and owners
+## Current critical path and owners, R158
+
+1. Root integrates one compatible candidate, runs affected checks/builds once,
+   then serializes the ordinary Native/default-R2 and full browser routes.
+   Native next behavior: clear the eighth streamed tile and continue walking,
+   car entry and driving with the explicit full-city memory profile.
+2. bus_recovery owns complete browser Metro/Inspector wiring and genuine Praha
+   arrival, then generic fatal contact through shared Recovery. Its standalone
+   boxed-Scene initialization fix is integrated; whole Metro return is next.
+3. sedan_recovery returned prepaid owned role headers without relaxing wrapper
+   limits. It now owns the other 13 real civilian donors, shared immutable assets
+   and one bounded pose bank; actual Rust preparation invoices precede fit claims.
+4. lighting_recovery returned portable shadows and ordered context-ray reuse.
+   It fixes the profile diagnostic macro, then advances the next missing
+   presentation consumer after an overlap check. Root owns real `0_36` execution.
+5. Claude's explicitly authorized population task is integrated. No Claude worker
+   is running. Reuse its focused evidence; same-task fixes can return to Opus high.
+   Four actual Codex slots include Root. No parallel GPU/performance runs.
+
+## Previous critical path, R155
 
 1. Integration owns R155: required coarse CPU follow-through, complete natural
    M013/umbrella ownership, finite terrain masks, browser population and the

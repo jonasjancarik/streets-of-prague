@@ -1,5 +1,4 @@
 //! Authentic deck-owned Source statues and bronze, sampled by each real pass camera.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,

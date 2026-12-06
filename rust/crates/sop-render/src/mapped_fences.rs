@@ -1,5 +1,4 @@
 //! Immutable Source fence/hedge pages and the shared original photographed kit.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 mod filtering;
 pub mod assets;
