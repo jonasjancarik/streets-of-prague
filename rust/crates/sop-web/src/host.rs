@@ -1922,6 +1922,7 @@ impl WebGame {
         let audio = self.audio.snapshot();
         Some(source.cpu_ledger(&[
             ("foreground_audio", n(&audio["synth"]["cpu_charge"])),
+            ("car_radio", self.radio.bytes()),
             ("tyre_query", n(&audio["tyre"]["cpu_charge"])),
             ("ambience_density", n(&audio["ledger"]["density"])),
             ("road_assets", road.map_or(0, |r| n(&r["retained_cpu"]))),

@@ -481,6 +481,11 @@ impl Radio {
             + POLICY_BYTES
             + WIRE_BYTES
     }
+    /// The actual same-Cache loan, including the paid page-side noise bank.
+    /// Host ledger attribution must follow this owner through attach/detach.
+    pub fn bytes(&self) -> usize {
+        self.charge.as_ref().map_or(0, TemporaryCpu::bytes)
+    }
     fn retained_bytes(&self) -> usize {
         self.session
             .as_ref()
