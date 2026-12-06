@@ -1,5 +1,41 @@
 # Rust engine port: remaining-stage ledger
 
+## Combined R106 candidate, 6 December
+
+56527a8c combines real dormant parked-owner resolution and pre-solve rail
+activation, Native feedback capture/manual hosted import, browser volume mist
+with authentic terrain/water projections, exact facade shade-tree reservation,
+and Source panel/loggia geometry. Native feature/default strict checks pass.
+Wasm strict caught one missing wrong-purpose weather-result rejection; the narrow
+fix passes. Source TypeScript checking passes. The mocked form fixture twice
+timed out while Vite watched the large checkout; those receipts stay failed.
+Disabling watching in this one-shot fixture passes all14 deadline/error cases
+and Native import bounds/cancel/review/explicit-send/retained-payload checks.
+No live feedback is submitted. One combined production build
+and affected donor/geometry/contact/photo checks are in progress.
+
+R105 production eefc553e/source0c32006f and its 23 focused software test
+executions pass build/check gates, including controller vibration/preference/menu
+carriers. Actual native receipt1796513150623-16584 fails first contact with
+Motion(Provider). R106 resolves real dormant Registry owners without adding a
+movement authority; touching dormant cars still expose activation errors before
+effects. Actual R106 first-step/parking acceptance remains open. No physical
+controller was present; software vibration checks do not qualify motors.
+
+Browser838e6d17/source1b2e87c4 passes actual complete actor GPU initialization,
+but receipt1796514491255-11436 fails with unready traffic support. Optional page
+retirement restores cold-worker headroom, then initial traffic resumes too early.
+R106 holds before constructors/RNG until genuine CPU donors restore the complete
+actor footprint; its observer now reports fatal host errors immediately. Startup,
+moving gameplay, volume appearance and full browser acceptance remain open.
+
+Full five-star Police, filtering settings and Native build/version notices have
+independent Codex owners. Claude Opus high actually started browser radio at
+00:04:39UTC, pid24144, in codex/rust-browser-radio-r106. All remaining stages,
+required platforms/browser scope, Physical-only Rapier and failed receipts remain.
+Reuse accepted bike/tram/headlight/stair lifecycles; batch affected routes on this
+candidate rather than freeze/replay each helper.
+
 ## Integrated batch, 5 December at 23:47 CET
 
 fe3bcb5f integrates the complete census-funded parked/Traffic logical picture,

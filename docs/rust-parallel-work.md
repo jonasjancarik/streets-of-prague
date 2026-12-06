@@ -1,5 +1,31 @@
 # Rust parallel implementation
 
+## Current critical path and owners, 6 December
+
+1. Integration: R10656527a8c combines parked-owner/contact activation, feedback,
+   volume weather and facade/shade geometry. Feature/default/Wasm strict and
+   Source typecheck pass; one production/affected-test batch runs. Next observable
+   finish: real native first contact and owned parking lifecycle, then browser
+   complete startup/walk/drive/weather/save/recovery. Prior failed receipts stay.
+2. World (`bus_recovery`, codex/rust-browser-police): full five-star response in
+   both hosts, sole Wanted authority, genuine navigation/support, paid complete
+   consumers and portable car/beacon transport. No partial/full-fit claim.
+3. Vehicles (`sedan_recovery`, codex/rust-native-update-notice): authentic embedded
+   build identity and exact-exe package validation plus bounded explicit hosted
+   version notice. Contact failures take priority. No invented native feed.
+4. Presentation (`lighting_recovery`, codex/rust-native-texture-filtering-20261206):
+   real Source filtering preference through all actual authored samplers,
+   transactional funding and recovery; whole presets stay gated until complete.
+5. Claude Opus high (`codex/rust-browser-radio-r106`, existing isolated
+   rust-ui-accessibility-native tree): shared Rust radio controller, actual car
+   ownership/media/settings/save/pause/cancellation adapters with complete host
+   wiring. Actual pid24144 started00:04:39UTC; no station/GPU/lane-Cargo runs.
+
+Use complete slices and focused checks during development; integrate compatible
+returns into one candidate and reuse unchanged evidence. GPU/device runs remain
+serialized. Current Codex tool concurrency is4 including Root, despite future
+configuration8; Claude is separate. All Stage4–10/browser/platform features stay.
+
 ## Current critical path and owners, 5 December at 23:47 CET
 
 1. Vehicles: complete Source viewRadius()+12/cutaway eligibility before under-car
