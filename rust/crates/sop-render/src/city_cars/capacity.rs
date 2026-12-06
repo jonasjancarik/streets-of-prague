@@ -30,6 +30,27 @@ pub struct Quote {
     pub cpu_bytes: usize,
     pub gpu_bytes: usize,
 }
+/// The same typed cold quote, usable before a replacement device is created.
+/// Requests still revalidate the real installed model, device limits and bytes.
+pub fn quote(count: usize, near: bool) -> Result<Quote> {
+    ensure!(
+        (MAX_INSTANCES..=MAX_CANDIDATES).contains(&count),
+        "logical car census exceeds existing candidate work bound"
+    );
+    let cpu_bytes = size_of::<Request>()
+        + size_of::<Ready>()
+        + count * (size_of::<Tagged>() + size_of::<Packed>())
+        + if near {
+            near::LogicalCapacity::bytes(count)
+        } else {
+            0
+        };
+    Ok(Quote {
+        count,
+        cpu_bytes,
+        gpu_bytes: count * INSTANCE_BYTES * 2,
+    })
+}
 pub struct Request {
     device: wgpu::Device,
     owner: RendererOwner,
@@ -125,27 +146,12 @@ impl Renderer {
             )
     }
     pub fn city_car_capacity_quote(&self, count: usize) -> Result<Quote> {
-        ensure!(
-            (MAX_INSTANCES..=MAX_CANDIDATES).contains(&count),
-            "logical car census exceeds existing candidate work bound"
-        );
+        let quote = quote(count, self.near_city_cars.is_some())?;
         ensure!(
             (count * INSTANCE_BYTES) as u64 <= self.device.limits().max_buffer_size,
             "logical car buffer device bound"
         );
-        let cpu_bytes = size_of::<Request>()
-            + size_of::<Ready>()
-            + count * (size_of::<Tagged>() + size_of::<Packed>())
-            + self
-                .near_city_cars
-                .as_ref()
-                .map_or(0, |_| near::LogicalCapacity::bytes(count));
-        // Complete new buffer plus one full-prefix Queue upload, old owner stays paid.
-        Ok(Quote {
-            count,
-            cpu_bytes,
-            gpu_bytes: count * INSTANCE_BYTES * 2,
-        })
+        Ok(quote)
     }
     pub fn city_car_capacity_request(&self, quote: Quote) -> Result<Request> {
         ensure!(

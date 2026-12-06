@@ -5327,6 +5327,14 @@ impl App {
         let people_source = self.people_visuals.as_ref().map(|v| v.assets.clone());
         let source_people = self.streaming.as_ref().filter(|_|self.options.crowd).map(|s|(self.source_crowd_settings().capacity()+64+2,s.navigation.drive.budget().clone()));
         let near_traffic_source = self.near_traffic_source.clone();
+        // Host census vectors survive device loss; replacement model banks start
+        // at1024. Fund and rebuild that SAME complete room before Event::Ready.
+        let mut city_picture_recovery = match self.streaming.as_ref().map(|stream|
+            native_parking_picture::Recovery::reserve(&stream.cache, self.near_instances.capacity(), near_traffic_source.is_some())
+        ).transpose() {
+            Ok(credit) => credit.flatten(),
+            Err(error) => { let _ = proxy.send_event(Event::Failed(Some(generation), format!("city picture recovery admission: {error:#}"))); return; }
+        };
         let formed_sedan_source = self.formed_sedan_source.clone();
         let formed_coupe_source = self.formed_coupe_source.clone();
         let bin_source = self.bin_source.clone();
@@ -5874,6 +5882,9 @@ impl App {
                         },
                     }
                 }
+                if let Some(recovery) = &city_picture_recovery {
+                    recovery.prepare(&mut renderer).await.context("complete retained city picture recovery")?;
+                }
                 if renderer.near_city_cars_ready() && let Some(source)=traffic_driver_source {
                     match renderer.prepare_near_city_drivers(&source).await
                         .and_then(|ready|renderer.install_near_city_drivers(ready,&source)) {
@@ -5958,6 +5969,8 @@ impl App {
                             .create_view(&Default::default()),
                     )
                 };
+                let (parking_picture_cpu, parking_picture_gpu) = city_picture_recovery.take()
+                    .map(native_parking_picture::Recovery::into_loans).unwrap_or_default();
                 Ok(Gpu {
                     renderer,
                     surface,
@@ -5995,7 +6008,7 @@ impl App {
                     city_people_credit,
                     police_credit:None,police_air_credit:None,police_air_failed_credit:None,
                     indicator_credit,
-                    parking_picture_cpu:None,parking_picture_gpu:None,
+                    parking_picture_cpu,parking_picture_gpu,
                 })
             }
             .await;

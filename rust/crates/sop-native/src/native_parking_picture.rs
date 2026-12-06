@@ -4,6 +4,57 @@ use sop_render::city_cars::capacity::{NearCapacity, Ready, Selection};
 use sop_world::streaming::{TemporaryCpu, TemporaryGpu};
 const RETIRE_CPU: usize = std::mem::size_of::<(Option<TemporaryGpu>, TemporaryCpu)>()
     + 6 * std::mem::size_of::<Box<dyn FnOnce() + Send>>();
+/// Rebuild the already-paid host census room before a replacement Gpu publishes.
+/// Loans remain outside the fallible Renderer future until it is safely owned by
+/// Gpu (whose Renderer drops first), including stale/cancelled preparation.
+pub(super) struct Recovery {
+    count: usize,
+    cpu: TemporaryCpu,
+    gpu: TemporaryGpu,
+}
+impl Recovery {
+    pub(super) fn reserve<T>(
+        cache: &sop_world::streaming::Cache<T>,
+        count: usize,
+        near: bool,
+    ) -> Result<Option<Self>> {
+        if count <= sop_render::city_cars::MAX_INSTANCES {
+            return Ok(None);
+        }
+        let quote = sop_render::city_cars::capacity::quote(count, near)?;
+        let bytes = quote
+            .cpu_bytes
+            .checked_add(std::mem::size_of::<Self>() + 1024)
+            .context("recovered logical car CPU invoice overflow")?;
+        let cpu = cache
+            .reserve_temporary_cpu(bytes)
+            .context("recovered complete car picture CPU credit")?;
+        let gpu = cache
+            .reserve_temporary_gpu(quote.gpu_bytes)
+            .context("recovered complete car buffer/Queue credit")?;
+        Ok(Some(Self { count, cpu, gpu }))
+    }
+    pub(super) async fn prepare(&self, renderer: &mut sop_render::Renderer) -> Result<()> {
+        let quote = renderer.city_car_capacity_quote(self.count)?;
+        anyhow::ensure!(
+            quote.cpu_bytes <= self.cpu.bytes() && quote.gpu_bytes <= self.gpu.bytes(),
+            "recovered complete car picture exceeds prepaid quote"
+        );
+        let request = renderer.city_car_capacity_request(quote)?;
+        let ready = request.prepare().await?;
+        renderer.install_city_car_capacity(ready)?;
+        // Observe actual submission completion before publishing the replacement.
+        renderer.wait_source_preparation().await?;
+        anyhow::ensure!(
+            renderer.city_car_logical_capacity() >= self.count,
+            "recovered complete car picture room not installed"
+        );
+        Ok(())
+    }
+    pub(super) fn into_loans(self) -> (Option<TemporaryCpu>, Option<TemporaryGpu>) {
+        (Some(self.cpu), Some(self.gpu))
+    }
+}
 pub(super) struct Pending {
     serial: u64,
     owner: sop_render::RendererOwner,
@@ -274,5 +325,45 @@ impl App {
             }
             Err(e) => Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    #[test]
+    fn complete_retained_city_room_is_paid_before_recovery_and_refunds_only_its_candidate()
+    -> Result<()> {
+        let count = 2590;
+        let quote = sop_render::city_cars::capacity::quote(count, true)?;
+        assert_eq!(quote.count, count);
+        assert_eq!(quote.gpu_bytes, 414400);
+        let cpu = quote.cpu_bytes + std::mem::size_of::<Recovery>() + 1024;
+        let cache = sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget {
+            tiles: 1,
+            jobs: 1,
+            cpu_bytes: cpu * 2,
+            gpu_bytes: quote.gpu_bytes * 2 - 1,
+        })?;
+        assert!(Recovery::reserve(&cache, 1024, true)?.is_none());
+        let live = Recovery::reserve(&cache, count, true)?.unwrap();
+        assert_eq!(live.count, count);
+        assert_eq!(live.cpu.bytes(), cpu);
+        assert_eq!(live.gpu.bytes(), quote.gpu_bytes);
+        let before = cache.counts();
+        // CPU is acquired first; GPU refuses the second complete owner. Only
+        // that unpublished candidate's CPU loan is refunded, retaining live.
+        assert!(Recovery::reserve(&cache, count, true).is_err());
+        assert_eq!(cache.counts().cpu_bytes, before.cpu_bytes);
+        assert_eq!(cache.counts().external_gpu_bytes, before.external_gpu_bytes);
+        assert!(
+            Recovery::reserve(&cache, sop_render::city_cars::MAX_CANDIDATES + 1, true).is_err()
+        );
+        let (cpu, gpu) = live.into_loans();
+        assert_eq!(cache.counts().external_gpu_bytes, quote.gpu_bytes);
+        drop((cpu, gpu));
+        assert_eq!(cache.counts().cpu_bytes, 0);
+        assert_eq!(cache.counts().external_gpu_bytes, 0);
+        Ok(())
     }
 }
