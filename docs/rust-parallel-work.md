@@ -1,5 +1,27 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R166
+
+1. Root integrates the complete donor bank, tree-query correction and browser
+   ordinary-car ownership fix into one candidate; batch strict/build checks and
+   affected cases, then serialize actual Native and browser gameplay. Reuse the
+   accepted R165b shared cutaway/Metro/all-services checks where inputs stay equal.
+2. lighting_recovery owns the measured tree query/cook readiness blocker first,
+   preserving complete Source rows and the 65,536 allowance; then finishes the
+   browser cutaway counterpart in its separate worktree. Next visible behavior:
+   the real native route continues past step1680 instead of holding forever.
+3. sedan_recovery returned all fourteen authentic donors, one shared48-pose bank
+   and actual immutable/foreground/service/Queue/Cache ownership. Root integrates
+   and checks the whole slice; the owner handles resulting affected fixes.
+4. bus_recovery owns the complete browser scheduled-bus journey, actual range-read
+   stop bank, captions, Source schedules/arrival/HUD and application wiring in
+   `rust-browser-scheduled-bus`. No duplicate transport/boarding authority.
+5. Claude Opus high owns the confirmed ordinary Source Hatch entry failure in
+   `rust-browser-population-density`; full population now reaches walking/audio
+   and approach. Preserve Source-original versus city-owned identity semantics.
+   Four actual Codex slots include Root; Claude is an additional authorized worker.
+   No simultaneous device runs or parallel clean performance measurements.
+
 ## Current critical path and owners, R158
 
 1. Root integrates one compatible candidate, runs affected checks/builds once,

@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R165b/R166 on 6 December
+
+R165b source `a8e47a18` passes all eight strict/build gates. Frozen Native
+`18d52161` reaches 1680 fixed steps / 28 seconds of ordinary play, clearing the
+earlier contact lookup, anchored-prop retention, Police mover and standing-query
+failure points. It then waits permanently on `canonical_wood_cook_work_capacity`:
+the actual tree query plus newly selected collider cooking exceeds the existing
+work allowance. The physics owner is reducing redundant exact query reads;
+the work limit and complete Source tree population remain unchanged.
+
+Frozen browser `eef28e12` now constructs population, walks, activates audio and
+approaches the genuine starter Hatch. Ordinary E boarding then fails with
+`actual city body absent`; the captured owned facade has no city ID while the
+Source Original is present. Claude Opus high owns this connected ownership fix
+in its existing private-authorized feature tree. The first R165b browser attempt
+was a missing local data-root setup failure; the corrected run is the gameplay
+receipt. Neither executable is performance/release qualified.
+
+Five affected shared cases pass, covering Source cutaway, atmosphere lanes,
+assembled shaders, the tunnel settings row and actual Metro layout census.
+The all-services real-metadata/funding case also passes. Lamp fixture retirement
+and cross-city identity generation assertions exposed stale fixture assumptions;
+their corrections are integrated for the next batch. The partial standing reader
+retains its failed 65,537-work receipt, independently supporting the query fix.
+
+The complete fourteen-donor/single-48-pose-bank slice is now integrated, including
+real immutable resource sharing, SELF/service loans, Queue ACKs, cancellation and
+Cache handoff. Its new declarations, aggregate fit and visible normal/rain/recovery
+acceptance remain pending the combined batch. Browser scheduled buses and browser
+cutaway are independently owned. R163's real five-tile frontage preparation accepts
+1416 supported clusters; its 142 house/18 street artwork gaps remain. Full-Praha
+inventory still refuses real close-junction metadata; the tool now names the tile
+on that failure. Every remaining plan/browser/platform/release gate stays required.
+
 ## Current integration, R159 on 6 December
 
 R159b source `77134f24` passes all seven strict/build gates. Frozen correctness
