@@ -44,6 +44,10 @@ impl WebGame{
             ensure!(!city.held,"Metro arrival cannot replace a held Source prefix");
             if let Some(i)=city.wanted.police_mut().and_then(|p|p.inspector.as_deref_mut()){i.reset_for_teleport();}
             let arrived=crate::native_metro_arrival::step_with_reset(&mut metro.trip,&mut self.game,&city.roads,&source.coverage,&ground,&mut city.crowd,&mut city.runtime.traffic,&mut||self.session.random.draw(),&mut||{if let Some(police)=city.wanted.police_mut(){police.owner.reset_for_arrival()?;}Ok(())})?;
+            // The common Source arrival has now genuinely moved the walker,
+            // even while its density/scatter waits. Follow that actual position
+            // so the existing local topology job can load the destination.
+            if metro.trip.arrival.as_ref().is_some_and(|a|a.began){city.at=[self.game.walker.x,self.game.walker.y];}
             if arrived{
                 let dodging=metro.trip.take_dodging_arrival().context("Metro actual completed arrival")?;
                 let police=city.wanted.police_mut().context("Metro sole Wanted owner")?;

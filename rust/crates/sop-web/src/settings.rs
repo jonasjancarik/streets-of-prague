@@ -281,6 +281,9 @@ impl<S: Storage> Settings<S> {
         });
     }
     /// The numeric Other field owns keyboard text while it is focused.
+    /// Same accepted/fallback Source inputs as the existing browser consumers;
+    /// this does not unlock or rewrite an unprepared quality preset.
+    pub fn metro_few_reach(&self)->f64{self.prefs.graphics.effective().unwrap_or_else(|_|AUTO_TIER.settings()).street.few_reach}
     pub fn population_entry_active(&self) -> bool {
         self.panel.population_entry_active()
     }

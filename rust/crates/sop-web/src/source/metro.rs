@@ -100,16 +100,16 @@ impl State{
                 let quote=r.metro_marker_preparation_bytes(model)?;
                 let bytes=usize::try_from(quote.resident_gpu+quote.recurring_queue_gpu)?;
                 let transfer=retained.gpu.prepare_transfer(upload.gpu_credit()?,bytes)?;
-                r.install_metro_markers(ready,model)?;transfer.publish();drop(upload);
+                r.install_metro_markers(*ready,model)?;transfer.publish();drop(upload);
                 retained.cpu.shrink_to(r.retained_metro_marker_cpu_bytes())?;
                 metro.marker_credit=Some(retained);
             }
-            Ok(metro::Finished::Ride{ready,mut upload,retained:mut retained})=>{
+            Ok(metro::Finished::Ride{ready,mut upload,mut retained})=>{
                 let r=renderer.context("Metro actual ride publication renderer")?;
                 let prepared=metro.trip.prepared.as_ref().context("Metro actual prepared trip")?;
                 let quote=sop_render::metro_ride::preparation_bytes(&prepared.geometry)?;
                 let transfer=retained.gpu.prepare_transfer(upload.gpu_credit()?,usize::try_from(quote.resident_gpu+quote.recurring_queue_gpu)?)?;
-                r.install_metro_ride(ready,&prepared.geometry)?;transfer.publish();drop(upload);
+                r.install_metro_ride(*ready,&prepared.geometry)?;transfer.publish();drop(upload);
                 metro.trip.gpu_owner=Some(r.owner_stamp());metro.trip.gpu_error=None;metro.ride_credit=Some(retained);
             }
             Ok(_)=>anyhow::bail!("Metro worker purpose mismatch"),

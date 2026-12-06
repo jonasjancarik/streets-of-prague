@@ -70,6 +70,7 @@ impl WebGame{
         let source=self.source.as_mut().context("Source arrival owner")?;
         let a=source.arrival.as_ref().context("Source load requires a prepared arrival")?;
         ensure!(a.ready&&a.request.raw==raw&&source.physics.as_ref().is_some_and(|p|p.epoch==a.previous_epoch),"Source arrival current document/scene/readiness");
+        if let Some(metro)=source.metro.as_ref(){metro.preflight_scene_reset(a.physics.as_ref().context("Source actual prepared Scene")?.epoch)?;}
         // Source car.radio of the arriving car, checked before any commit.
         let radio_saved=crate::native_saves_radio::read(source.arrival.as_ref().and_then(|a|a.session.baseline.as_ref()).context("arriving Source document")?)?;
         let mut a=source.arrival.take().expect("checked linear Source candidate");

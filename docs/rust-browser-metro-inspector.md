@@ -1,7 +1,8 @@
 # Shared browser Metro and Inspector
 
-This connected slice is still under construction. No browser journey, global
-fit, backend, or device acceptance is claimed by its source/parser checks.
+The complete source/application path is connected. All six own SOP crates pass
+strict Wasm declaration checks against the exact locked release graph below.
+No actual journey, global-fit or device acceptance is claimed.
 
 The genuine prerequisite is Praha: its catalogue has57 canonical stations and
 331 entrances; all331 lie in actual Praha coverage. Újezd has no reachable
@@ -82,3 +83,30 @@ explicit qualification gate.
 Example Root-owned practical run (add `--webgl2` for the other backend):
 
 `node scripts/rust-browser-smoke.mjs --metro --traffic --source-world --materials --detailed --rapier --source-saves --recovery --assets=<actual-public>`
+
+The typed admission invoice is enforced before each allocation:
+
+| Owner/phase | Same existing budget and quote |
+| --- | --- |
+| Catalogue/model read and decode | Cache44,044,288B plus actual SourceJob/Work/Result headers; shrink to authenticated retained assets and wrapper tables |
+| Track/timetable/geometry preparation | Cache8MiB plus job headers; escaping Network/geometry and header remain in the SAME City32MiB Graph |
+| Cold station print | Actual Print header+two256×656 RGBA images,64KiB pinned inflater scratch and job/result headers |
+| Marker renderer | Actual model vertices/indices+6272B uniform/materials+mipped arrays; initial immutable upload plus all eight recurring print pairs/current pose, real Queue ACK |
+| Ride renderer | Actual Source vertices×36+368B uniform; mapped geometry copy/current+candidate, recurring368B, real Queue ACK |
+| Inspector | Existing4096B policy owner and256KiB actual controller/view Graph reservations, real primary capacity and SAME prepared FigureKit/M01348 bank |
+
+Marker and ride quotes include typed request/ready/coordinator/Vec headers before
+allocation; boxed async completions move that same paid payload. The current
+renderer/device/scene is revalidated at publication. Dynamic fonts/prints retain
+their cold storage until completion, including cancellation. No family/global
+cap or actor count increases. Markers read the same accepted/fallback canonical
+fewReach inputs as other browser consumers, without unlocking unprepared settings.
+
+Declaration receipt: `.codex-attachments/metro-metadata/six-wasm-pass.json` and
+`*-release.args/log`, based on actual Root Web fingerprint
+`46dd318bd43fe25d`, compiler1.100.1,125 exact third-party artifacts SHA-pinned
+before/after, with all Core/World/App/Physics/Render/Web rebuilt in this lane.
+The largest complete scratch was145,241,391B (<150MiB). The initial stale debug
+web_sys feature diagnostics and the actual local fixes are retained separately.
+Native wrapper declarations/tests, actual Naga/GLES emission tests and both
+backend/device/global-fit/journey gates remain Root's combined checks.

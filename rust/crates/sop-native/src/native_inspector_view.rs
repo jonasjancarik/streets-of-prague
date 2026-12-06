@@ -148,13 +148,17 @@ impl View {
         let d =
             (p.transform.origin[0] - camera.eye[0]).hypot(p.transform.origin[1] + camera.eye[2]);
         self.visible = detail && d <= if self.visible { 42. } else { 36. };
+        // Browser's existing local selection remains the canonical update
+        // above. Native supplies its whole global-role claim after this call.
+        #[cfg(target_arch="wasm32")]
+        self.source_claim(self.visible);
         self.point=[p.transform.origin[0],p.transform.origin[1]];
         Ok(())
     }
     pub fn offer(&self)->Option<(CityActorId,[f64;2])>{self.id.map(|id|(id,self.point))}
     pub fn source_claim(&mut self,accepted:bool){self.cohort_claim=Some(accepted);}
     pub fn instance(&self) -> Option<city_avatars::Instance<'_>> {
-        self.id
+        self.offer().map(|(id,_)|id)
             .filter(|_| self.cohort_claim.unwrap_or(self.visible))
             .map(|id| city_avatars::Instance {
                 id,

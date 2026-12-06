@@ -218,7 +218,7 @@ pub fn plan(source: &PreparedMetroMarkers, limits: &wgpu::Limits) -> Result<Prep
 }
 fn plan_with_entries(source:&PreparedMetroMarkers,limits:&wgpu::Limits,shared:&[wgpu::BindGroupLayoutEntry])->Result<PreparationPlan>{
     let storage=limits.max_storage_buffers_per_shader_stage!=0;
-    let pose_fits=if storage{limits.max_storage_buffer_binding_size>=size_of::<GpuData>() as u64}else{limits.max_uniform_buffer_binding_size>=size_of::<GpuData>() as u32};
+    let pose_fits=if storage{limits.max_storage_buffer_binding_size>=size_of::<GpuData>() as u64}else{limits.max_uniform_buffer_binding_size>=size_of::<GpuData>() as u64};
     // Validate the ACTUAL installed coherent layout, including shadow/lamp
     // buffers absent from this family's WGSL entry-point usage. WGPU counts
     // visible layout entries per stage, not only referenced shader globals.

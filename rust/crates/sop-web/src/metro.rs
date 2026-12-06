@@ -24,8 +24,8 @@ pub(crate) enum Finished{
     Assets(network::AssetPayload),
     Print(crate::native_metro::Completion),
     Network{key:crate::native_metro_trip::JobKey,prepared:Result<Arc<network::Prepared>>},
-    Markers{ready:sop_render::metro_markers::ReadyMetroMarkers,upload:crate::source::ActorUpload,retained:PictureCredit},
-    Ride{ready:sop_render::metro_ride::ReadyMetroRide,upload:crate::source::ActorUpload,retained:PictureCredit},
+    Markers{ready:Box<sop_render::metro_markers::ReadyMetroMarkers>,upload:crate::source::ActorUpload,retained:PictureCredit},
+    Ride{ready:Box<sop_render::metro_ride::ReadyMetroRide>,upload:crate::source::ActorUpload,retained:PictureCredit},
 }
 impl Work{
     pub async fn run(self,data:&crate::browser::FetchAssets,signal:Option<&wasm_bindgen::JsValue>,index:&Arc<MapIndex>,available:usize,cancel:&impl Fn()->bool)->Result<Finished>{
@@ -39,11 +39,11 @@ impl Work{
             Self::Network{key,assets,field,budget,credit}=>Ok(Finished::Network{key,prepared:network::Prepared::prepare(assets,field,index,&budget,credit,available,cancel)}),
             Self::Markers{request,upload,retained}=>{
                 let ready=request.run().await?;let upload=upload.retained_metro_markers(&ready)?;
-                Ok(Finished::Markers{ready,upload,retained})
+                Ok(Finished::Markers{ready:Box::new(ready),upload,retained})
             }
             Self::Ride{request,upload,retained}=>{
                 let ready=request.run().await?;let upload=upload.retained_metro_ride(&ready)?;
-                Ok(Finished::Ride{ready,upload,retained})
+                Ok(Finished::Ride{ready:Box::new(ready),upload,retained})
             }
         }
     }
@@ -101,7 +101,12 @@ impl State{
     pub fn active(&self)->bool{self.trip.active()}
     /// Called only AFTER the actual whole-scene candidate commits. The same
     /// map's immutable marker/print bank is retained; no new scene is minted.
+    pub fn preflight_scene_reset(&self,epoch:u64)->Result<()>{
+        u32::try_from(epoch).context("Metro actual scene epoch range")?;
+        self.markers.preflight_reset_scene()
+    }
     pub fn reset_scene(&mut self,epoch:u64)->Result<()>{
+        self.preflight_scene_reset(epoch)?;
         self.reusable=self.trip.prepared.take().or(self.reusable.take());
         self.trip.reset_scene(u32::try_from(epoch).context("Metro actual scene epoch range")?);
         self.markers.reset_scene()?;self.epoch=epoch;self.opening=None;self.error=None;

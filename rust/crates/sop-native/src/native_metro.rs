@@ -145,6 +145,7 @@ impl State {
     }
     /// Source page-equivalent load resets pavement merging, not immutable assets.
     /// A real in-flight decode remains pending until its matching completion.
+    pub fn preflight_reset_scene(&self)->Result<()>{self.epoch.checked_add(1).context("metro scene serial")?;Ok(())}
     pub fn reset_scene(&mut self) -> Result<()> {
         self.epoch = self.epoch.checked_add(1).context("metro scene serial")?;
         self.placement.reset();
