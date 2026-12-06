@@ -10,6 +10,7 @@ pub(crate) use pipeline::{
 #[cfg(not(target_arch = "wasm32"))]
 mod transaction;
 pub(crate) mod visit;
+#[cfg(not(target_arch="wasm32"))]
 pub(crate) use pipeline::RECIPE_ALLOCATION_BYTES;
 #[cfg(not(target_arch = "wasm32"))]
 pub use transaction::{Candidate, Invoice};
