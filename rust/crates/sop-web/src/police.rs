@@ -32,7 +32,13 @@ mod pose_room_tests{
         }
         assert!(super::pose_room(0,8).is_err());
         assert!(super::pose_room(1025,1024).is_err());
+        for (count,room) in [(0,8),(2,8),(3,16),(1018,1024),(1024,1024)]{assert_eq!(super::body_room(count,1024).unwrap(),room);}
+        assert!(super::body_room(1025,1024).is_err());
     }
+}
+pub(crate) fn body_room(count:usize,primary:usize)->Result<usize>{
+    ensure!(primary==sop_render::police_cars::MAX_INSTANCES&&count<=primary,"actual Police complete body picture bound");
+    Ok(count.saturating_add(2+sop_core::police::roadblock::Layout::CAPACITY).min(primary).max(INITIAL_POSE_ROOM).next_power_of_two().min(primary))
 }
 pub(super) struct Pictures<'a,'s>{pub scope:crate::native_police_view::SourceReady<'a,'s>,pub room:usize}
 impl crate::native_police::Pictures for Pictures<'_,'_>{
@@ -87,12 +93,15 @@ impl Police{
         // and arrest boxes remain paid by the same Cache while a City lives.
         let bytes=size_of::<Self>()+size_of::<crate::native_police::arrest::Scene<crate::source::footfall::ArrivalDensity>>()+4*128;
         let wrappers=cache.reserve_temporary_cpu(bytes).context("Police actual city/arrest wrapper ownership")?;
-        let view=crate::native_police_view::View::new_source(nav.drive.budget(),traffic.police_ids().capacity())?;
-        let arrest=Box::new(crate::native_police::arrest::Scene::new(index.clone(),density.arrival(index,&nav.walk)?,nav)?);
-        let mut signals=crate::native_signal_placement::State::new(traffic.police_signal_source().context("same Police/Traffic signal source")?.clone(),index,&nav.drive)?;
+        let primary=traffic.police_ids().capacity();
+        let count=traffic.agents().iter().filter(|a|a.vehicle().police_body_key().is_some()).count()+motion.loose().iter().filter(|l|l.vehicle().police_body_key().is_some()).count();
+        let view=crate::native_police_view::View::new_source_room(nav.drive.budget(),primary,body_room(count,primary)?,pose_room(0,primary)?)
+            .context("Police actual initial CPU picture room")?;
+        let arrest=Box::new(crate::native_police::arrest::Scene::new(index.clone(),density.arrival(index,&nav.walk)?,nav).context("Police actual same-map arrival owner")?);
+        let mut signals=crate::native_signal_placement::State::new(traffic.police_signal_source().context("same Police/Traffic signal source")?.clone(),index,&nav.drive).context("Police actual signal placement owner")?;
         signals.sync_graph(&nav.drive,nav.revision())?;
-        let ready=Pictures{scope:crate::native_police_view::SourceReady{renderer,view:&view,ids:traffic.police_ids(),bodies:0,scene:crate::native_police_view::SourceScene::Cold(scene),epoch,sequence:None,map:index},room:pose_room(0,traffic.police_ids().capacity())?};
-        let owner=Box::new(crate::native_police::State::new_source(nav,traffic,motion,assets.models.clone(),wanted,air_seed,&ready)?);
+        let ready=Pictures{scope:crate::native_police_view::SourceReady{renderer,view:&view,ids:traffic.police_ids(),bodies:count,scene:crate::native_police_view::SourceScene::Cold(scene),epoch,sequence:None,map:index},room:pose_room(0,traffic.police_ids().capacity())?};
+        let owner=Box::new(crate::native_police::State::new_source(nav,traffic,motion,assets.models.clone(),wanted,air_seed,&ready).context("Police actual Source owner/search storage")?);
         // No fallible work follows the successful linear Wanted transfer.
         Ok(Box::new(Self{owner,arrest,view,signals,recovery:Default::default(),shake:0.,assets:assets.clone(),scope:None,pending_take:None,take_support:None,fade:Default::default(),rows:std::array::from_fn(|_|String::with_capacity(128)),_wrappers:wrappers}))
     }

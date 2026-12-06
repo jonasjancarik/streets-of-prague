@@ -358,7 +358,8 @@ impl State {
         // grows its actual event obligations under Storage before any event,
         // so a replaced buffer can release its own old credit exactly.
         let event_capacity=if full{0}else{1024};
-        let ceiling = if full{std::mem::size_of::<Self>()+1024*std::mem::size_of::<crate::native_player_vehicle::Retired>()+event_capacity*std::mem::size_of::<Event>()}else{Self::owner_capacity_bytes()};
+        let retired_capacity=if full{0}else{1024};
+        let ceiling = if full{std::mem::size_of::<Self>()+retired_capacity*std::mem::size_of::<crate::native_player_vehicle::Retired>()+event_capacity*std::mem::size_of::<Event>()}else{Self::owner_capacity_bytes()};
         if ceiling > 16 * 1024 * 1024 {
             return Err(NetworkError::Limit("police role controller preallocation"));
         }
@@ -382,14 +383,14 @@ impl State {
             + std::mem::size_of::<Self>()
             + initial_cars * std::mem::size_of::<Chase>()
             + initial_officers * (std::mem::size_of::<Officer>() + std::mem::size_of::<Crew>())
-            + event_capacity*std::mem::size_of::<Event>()+1024*std::mem::size_of::<crate::native_player_vehicle::Retired>();
+            + event_capacity*std::mem::size_of::<Event>()+retired_capacity*std::mem::size_of::<crate::native_player_vehicle::Retired>();
         if bytes > ceiling {
             return Err(NetworkError::Limit("police retained owner bytes"));
         }
         // Complete every fallible allocation before moving the sole supplied
         // Wanted. On refusal the caller receives its unchanged owner back.
         let routes=native_police_routes::State::new(nav)?;
-        let search=police::Search::new(nav.drive.budget())?;
+        let search=if full{police::Search::new_source(nav.drive.budget())?}else{police::Search::new(nav.drive.budget())?};
         let wanted=match supplied.take(){Some(w)=>w,None=>Wanted::new(nav.drive.budget(),heat)?};
         Ok(Self {
             response_stars:if full{5}else{2},
@@ -407,7 +408,7 @@ impl State {
             wanted,
             routes,
             cars: Vec::with_capacity(initial_cars),
-            retired_logical: Vec::with_capacity(1024),
+            retired_logical: Vec::with_capacity(retired_capacity),
             officers: Vec::with_capacity(initial_officers),
             #[cfg(feature="rapier-physics")]
             r2_people: Default::default(),
@@ -710,6 +711,13 @@ impl State {
         let budget=storage.budget.clone();
         storage.reserve(&budget,&mut self.cars,&mut self.officers,&mut self.crew,&mut self.controllers,&mut self.events,cars,people)?;
         storage.controllers(&budget,&mut self.controllers,self.crew.len()+people,&self.assets)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn reserve_retirement_room(&mut self,additional:usize)->Result<(),NetworkError>{
+        if let Some(storage)=&mut self.source_storage{storage.retirements(&mut self.retired_logical,additional)?;}
+        else if self.retired_logical.len().checked_add(additional).is_none_or(|n|n>self.retired_logical.capacity()){
+            return Err(NetworkError::Limit("actual retired rental table"));
+        }Ok(())
     }
     fn reserve_crew(&mut self, car: CityActorId) -> Result<(), NetworkError> {
         if self.crew.iter().any(|c| c.car == car) || self.officers.iter().any(|o| o.car == car) {
@@ -2492,6 +2500,14 @@ mod arrival_retirement_tests {
         // this is not a GPU, five-star policy or map-route qualification.
         let mut state=State::new_inner(&nav,&traffic,&motion,assets,16.,&mut wanted,true,Some(123)).unwrap();
         assert!(wanted.is_none());assert_eq!(state.response_stars,5);
+        #[cfg(not(target_arch="wasm32"))]{
+        assert_eq!(state.retired_logical.capacity(),0,"absent full-Source retirement bodies have no cold payload");
+        state.reserve_retirement_room(1).unwrap();assert_eq!(state.retired_logical.capacity(),1);
+        let room=state.retired_logical.capacity();let paid=nav.drive.budget().usage().bytes;
+        let hold=nav.drive.budget().reserve_memory(nav.drive.budget().limits().bytes-paid).unwrap();
+        assert_eq!(state.reserve_retirement_room(2),Err(NetworkError::Limit("retained graph budget")));
+        assert_eq!(state.retired_logical.capacity(),room);assert!(state.retired_logical.is_empty());drop(hold);
+        }
         for n in 0..12{
             state.reserve_source_room(1).unwrap();
             let constructor=sop_core::traffic::PoliceConstructor::at_roadblock(&nav.drive,police::roadblock::Placed{point:[0.,n as f64*12.],heading:0.},&mut||0.25).unwrap();

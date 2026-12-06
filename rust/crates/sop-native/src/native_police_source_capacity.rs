@@ -32,7 +32,7 @@ pub(super) struct Storage {
     pub snapshots:Vec<Option<OtherOfficer>>,
     #[cfg(feature="rapier-physics")]
     pub people:crate::native_crowd::rigid_contacts::Frame<1024>,
-    vectors:[Option<GraphMemory>;11],
+    vectors:[Option<GraphMemory>;12],
     // Drop actual owned buffers/controller credits before their header permit.
     _memory:GraphMemory,
 }
@@ -100,6 +100,12 @@ impl Storage {
         // logical-person or nearest-picture cut.
         let event_room=events.len().checked_add(4*(car_count+people)+16).ok_or(NetworkError::Limit("Police Source event room"))?;
         Self::grow(budget,events,&mut self.vectors[EVENTS],event_room,0)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn retirements(&mut self,values:&mut Vec<crate::native_player_vehicle::Retired>,additional:usize)->Result<(),NetworkError>{
+        let needed=values.len().checked_add(additional).filter(|n|*n<=self.primary)
+            .ok_or(NetworkError::Limit("Police actual retained retirement union"))?;
+        Self::grow(&self.budget,values,&mut self.vectors[11],needed,0)
     }
     pub fn controllers(&mut self,budget:&GraphBudget,roles:&mut [Vec<AvatarController>;2],crew:usize,assets:&super::Assets)->Result<(),NetworkError>{
         let additional=roles.iter().map(|pool|crew.saturating_sub(pool.len())).sum::<usize>();

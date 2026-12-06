@@ -80,7 +80,7 @@ impl SourceReady<'_,'_>{
             #[cfg(not(target_arch="wasm32"))]
             SourceScene::Native(state)=>state.try_borrow().is_ok_and(|state|state.police_scene().is_some_and(check)),
         };
-        if primary!=police_cars::MAX_INSTANCES||!(sop_render::city_avatars::MAX_INSTANCES..=primary).contains(&room)||!self.ids.same_pool(ids)||self.view.people.capacity()!=primary
+        if primary!=police_cars::MAX_INSTANCES||!(sop_render::city_avatars::MAX_INSTANCES..=primary).contains(&room)||!self.ids.same_pool(ids)||!self.view.source_has_room(self.bodies.saturating_add(2+sop_core::police::roadblock::Layout::CAPACITY).min(primary),room)
             ||!actual_phase
             ||!self.renderer.police_cars_ready(&assets.bodies)||!self.renderer.near_city_drivers_ready()
             ||assets.roles().iter().any(|role|!self.renderer.source_police_people_has_room(&role.source,room)){
@@ -97,27 +97,65 @@ pub struct View {
     input: Vec<police_cars::Instance>,
     people: Vec<(usize, CityActorId, AvatarDrawPacket)>,
     idle: SessionRandom,
+    #[cfg(any(target_arch="wasm32",test))]
+    budget: GraphBudget,
     _memory: GraphMemory,
+    _room: GraphMemory,
 }
 impl View {
     pub fn new(budget: &GraphBudget) -> Result<Self> {
-        Self::new_capacity(budget,native_police::MAX_OFFICERS)
+        Self::new_capacity(budget,police_cars::MAX_INSTANCES,native_police::MAX_OFFICERS)
     }
     #[cfg(any(target_arch="wasm32",feature="rapier-physics"))]
     pub fn new_source(budget:&GraphBudget,primary:usize)->Result<Self>{
         ensure!(primary==police_cars::MAX_INSTANCES,"full Source Police actual primary picture scope");
-        Self::new_capacity(budget,primary)
+        Self::new_capacity(budget,primary,primary)
     }
-    fn new_capacity(budget:&GraphBudget,people:usize)->Result<Self>{
-        let bytes=std::mem::size_of::<Self>()+police_cars::MAX_INSTANCES*(std::mem::size_of::<Wheel>()+std::mem::size_of::<police_cars::Instance>())+people*std::mem::size_of::<(usize,CityActorId,AvatarDrawPacket)>();
-        let memory=budget.reserve_memory(bytes)?;
+    #[cfg(any(target_arch="wasm32",test))]
+    pub(crate) fn new_source_room(budget:&GraphBudget,primary:usize,cars:usize,people:usize)->Result<Self>{
+        ensure!(primary==police_cars::MAX_INSTANCES&&cars<=primary&&people<=primary,"Source Police actual CPU picture bound");
+        Self::new_capacity(budget,cars,people)
+    }
+    fn room_bytes(cars:usize,people:usize)->usize{
+        cars*(std::mem::size_of::<Wheel>()+std::mem::size_of::<police_cars::Instance>())+people*std::mem::size_of::<(usize,CityActorId,AvatarDrawPacket)>()
+    }
+    fn new_capacity(budget:&GraphBudget,cars:usize,people:usize)->Result<Self>{
+        let memory=budget.reserve_memory(std::mem::size_of::<Self>())?;
+        let room=budget.reserve_memory(Self::room_bytes(cars,people))?;
         Ok(Self {
-            wheels: Vec::with_capacity(police_cars::MAX_INSTANCES),
-            input: Vec::with_capacity(police_cars::MAX_INSTANCES),
+            wheels: Vec::with_capacity(cars),
+            input: Vec::with_capacity(cars),
             people: Vec::with_capacity(people),
             idle: Default::default(),
+            #[cfg(any(target_arch="wasm32",test))]
+            budget:budget.clone(),
             _memory: memory,
+            _room:room,
         })
+    }
+    #[cfg(any(target_arch="wasm32",feature="rapier-physics",test))]
+    pub(crate) fn source_has_room(&self,cars:usize,people:usize)->bool{
+        self.wheels.capacity()>=cars&&self.input.capacity()>=cars&&self.people.capacity()>=people
+    }
+    /// Pure CPU replacement: keep all old buffers/credit until every candidate
+    /// allocation succeeds, then move the same packets and full-ID histories.
+    /// There is no Queue owner borrowing these Vecs after a synchronous upload.
+    #[cfg(any(target_arch="wasm32",test))]
+    pub(crate) fn reserve_source_room(&mut self,budget:&GraphBudget,cars:usize,people:usize)->Result<(),NetworkError>{
+        if !self.budget.same_owner(budget){return Err(NetworkError::Invalid("Police CPU picture Graph owner"));}
+        if cars>police_cars::MAX_INSTANCES||people>police_cars::MAX_INSTANCES{return Err(NetworkError::Limit("Source Police actual CPU picture obligations"));}
+        if self.source_has_room(cars,people){return Ok(());}
+        let cars=cars.max(self.wheels.capacity()).max(self.input.capacity());
+        let people=people.max(self.people.capacity());
+        let credit=budget.reserve_memory(Self::room_bytes(cars,people))?;
+        let mut wheels=Vec::new();let mut input=Vec::new();let mut packets=Vec::new();
+        wheels.try_reserve_exact(cars).map_err(|_|NetworkError::Limit("Police funded wheel allocation"))?;
+        input.try_reserve_exact(cars).map_err(|_|NetworkError::Limit("Police funded body picture allocation"))?;
+        packets.try_reserve_exact(people).map_err(|_|NetworkError::Limit("Police funded packet allocation"))?;
+        if wheels.capacity()!=cars||input.capacity()!=cars||packets.capacity()!=people{return Err(NetworkError::Limit("Police actual CPU picture capacity"));}
+        wheels.append(&mut self.wheels);input.append(&mut self.input);packets.append(&mut self.people);
+        drop(std::mem::replace(&mut self.wheels,wheels));drop(std::mem::replace(&mut self.input,input));drop(std::mem::replace(&mut self.people,packets));
+        self._room=credit;Ok(())
     }
     #[allow(clippy::too_many_arguments)]
     fn car(
@@ -136,7 +174,7 @@ impl View {
     #[allow(clippy::too_many_arguments)]
     fn car_parts(&mut self,assets:&Assets,id:CityActorId,car:&sop_core::driving::Car,key:sop_core::police::BodyKey,transform:Transform,occupied:bool,night:bool,self_owned:bool,cockpit:bool,areas:&mut crate::native_car_environment::CarAreas,ground:&impl Ground)->Result<()>{
         ensure!(
-            self.input.len() < police_cars::MAX_INSTANCES
+            self.input.len() < self.input.capacity()
                 && !self.input.iter().any(|i| i.id == id),
             "actual police picture capacity/identity"
         );
@@ -144,7 +182,7 @@ impl View {
             i
         } else {
             ensure!(
-                self.wheels.len() < police_cars::MAX_INSTANCES,
+                self.wheels.len() < self.wheels.capacity(),
                 "police retained wheel capacity"
             );
             self.wheels.push(Wheel {
@@ -391,6 +429,38 @@ impl View {
 }
 
 fn flash(time:f64)->[f32;2]{let p=(time*1.4)%1.;let on=|q:f64|f32::from((0. ..0.5).contains(&q)&&q%0.25<0.13);[on(p),on(p-0.5)]}
+
+#[cfg(test)]
+mod retained_room_tests{
+    use super::*;
+    use sop_core::{city_identity::CityIds,network::GraphLimits};
+    #[test]
+    fn source_cpu_picture_grows_after_funding_and_preserves_full_id_history_on_refusal(){
+        let budget=GraphBudget::new(GraphLimits{bytes:512*1024,..Default::default()});
+        let ids=CityIds::new(&budget,1024).unwrap();let lease=ids.allocate().unwrap();let id=lease.id();
+        let before=budget.usage().bytes;
+        assert!(View::new_capacity(&budget,1024,1024).is_err(),"full absent-packet bank must not fit this real loan");
+        assert_eq!(budget.usage().bytes,before,"failed initial admission refunds its header");
+        let mut view=View::new_source_room(&budget,1024,8,8).unwrap();
+        assert_eq!(budget.usage().bytes-before,std::mem::size_of::<View>()+View::room_bytes(8,8));
+        // A wheel-history storage test, not a model/geometry qualification.
+        let mut mounts=[0.;16];mounts[0]=1.;mounts[1]=0.3;mounts[2]=0.8;mounts[8]=-1.;
+        let mut motion=HatchMotion::from_mounts(&mounts,[2.,3.]).unwrap();
+        motion.external([3.,4.],0.1,0.2).unwrap();let plate=motion.registration();let offset=motion.external_offset();
+        view.wheels.push(Wheel{id,motion});
+        let paid=budget.usage().bytes;
+        let hold=budget.reserve_memory(budget.limits().bytes-paid-View::room_bytes(16,16)+1).unwrap();
+        assert_eq!(view.reserve_source_room(&budget,16,16),Err(NetworkError::Limit("retained graph budget")));
+        assert!(view.source_has_room(8,8));assert!(!view.source_has_room(9,9));assert_eq!(view.wheels[0].id,id);
+        drop(hold);view.reserve_source_room(&budget,16,16).unwrap();
+        assert_eq!(view.wheels[0].id,id);assert_eq!(view.wheels[0].motion.registration(),plate);assert_eq!(view.wheels[0].motion.external_offset(),offset);
+        assert_eq!(budget.usage().bytes-before,std::mem::size_of::<View>()+View::room_bytes(16,16));
+        let foreign=GraphBudget::new(Default::default());
+        assert_eq!(view.reserve_source_room(&foreign,16,16),Err(NetworkError::Invalid("Police CPU picture Graph owner")));
+        assert!(view.reserve_source_room(&budget,1025,16).is_err());
+        drop(view);assert_eq!(budget.usage().bytes,before);drop(lease);
+    }
+}
 
 /// One Native caller chooses its actual historical or authenticated full room.
 #[cfg(not(target_arch="wasm32"))]

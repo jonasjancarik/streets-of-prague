@@ -64,7 +64,8 @@ impl Police{
         let room=super::pose_room(self.owner.actor_obligations(),ids.capacity())?;
         // A genuine resource hold precedes this Source prefix's constructors,
         // timers and RNG. The existing Source worker grows the same banks.
-        if self.assets.models.roles().iter().any(|role|!renderer.source_police_people_has_room(&role.source,room)){return Ok(false);}
+        if !self.view.source_has_room(super::body_room(count,ids.capacity())?,room)
+            ||self.assets.models.roles().iter().any(|role|!renderer.source_police_people_has_room(&role.source,room)){return Ok(false);}
         let pictures=super::Pictures{scope:crate::native_police_view::SourceReady{renderer,view:&self.view,ids,bodies:count,scene:crate::native_police_view::SourceScene::Sealed(&scene),epoch:scope.epoch,sequence:Some(stamp),map:index},room};
         let mut transitions=Transitions{recovery:&mut self.recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts};
         let mut host=owner.player.bodies(game);
