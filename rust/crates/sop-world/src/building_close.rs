@@ -7,6 +7,8 @@ use std::{
     mem::size_of,
     sync::{Arc, OnceLock, Weak},
 };
+/// streetQuality.ts Max: logical close walls, independent of physical stairs.
+pub const MAX_SOURCE_WALLS:usize=54;
 mod cell;
 mod complete;
 mod flight;
