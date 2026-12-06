@@ -2,7 +2,7 @@
 //! storage funding, not another population, simulation, or actor-count target.
 use super::{Chase,Crew,Event,Officer};
 use sop_core::{city_identity::CityActorId,network::{GraphBudget,GraphMemory,NetworkError,Point},police::OtherOfficer};
-use sop_world::models::avatar::{AvatarController,PreparedAvatar};
+use sop_world::models::avatar::AvatarController;
 use std::mem::{replace,size_of};
 
 const CARS:usize=0;
@@ -110,15 +110,34 @@ impl Storage {
     pub fn controllers(&mut self,budget:&GraphBudget,roles:&mut [Vec<AvatarController>;2],crew:usize,assets:&super::Assets)->Result<(),NetworkError>{
         let additional=roles.iter().map(|pool|crew.saturating_sub(pool.len())).sum::<usize>();
         if self.controllers.len()+additional>self.controllers.capacity()||roles.iter().any(|pool|pool.capacity()<crew){return Err(NetworkError::Invalid("Police figures must be funded before construction"));}
-        for(role,pool)in roles.iter_mut().enumerate(){
-            while pool.len()<crew{
-                let bytes=PreparedAvatar::CONTROLLER_BYTES.checked_sub(size_of::<AvatarController>()).ok_or(NetworkError::Invalid("actual Police controller heap invoice"))?;
-                let credit=budget.reserve_memory(bytes)?;
-                let controller=assets.role(role).civilian_controller(0,0).map_err(|_|NetworkError::Invalid("actual Source Police uniform controller"))?;
-                if controller.retained_bytes()>PreparedAvatar::CONTROLLER_BYTES{return Err(NetworkError::Limit("actual Source Police controller storage"));}
-                self.controllers.push(credit);pool.push(controller);
-            }
+        if additional==0{return Ok(());}
+        let quotes=[assets.role(0).controller_quote(),assets.role(1).controller_quote()];
+        let [male,female]=quotes;let quotes=[male.map_err(|_|NetworkError::Invalid("actual Police male controller invoice"))?,female.map_err(|_|NetworkError::Invalid("actual Police female controller invoice"))?];
+        // Both actual role obligations are prepaid BEFORE either constructor.
+        // This temporary credit bank is itself paid, and drops before its loan.
+        let header_bytes=size_of::<Vec<GraphMemory>>().checked_add(additional.checked_mul(size_of::<GraphMemory>()).ok_or(NetworkError::Limit("Police controller staging invoice"))?).ok_or(NetworkError::Limit("Police controller staging invoice"))?;
+        let _headers=budget.reserve_memory(header_bytes)?;
+        let mut credits=Vec::new();credits.try_reserve_exact(additional).map_err(|_|NetworkError::Limit("Police controller credit allocation"))?;
+        if credits.capacity()!=additional{return Err(NetworkError::Limit("actual Police controller credit capacity"));}
+        for (pool,quote) in roles.iter().zip(quotes){
+            for _ in pool.len()..crew{credits.push(budget.reserve_memory(quote.construction_bytes-size_of::<AvatarController>())?);}
         }
+        let before=roles.each_ref().map(Vec::len);
+        let result=(||->Result<(),NetworkError>{
+            for(role,pool)in roles.iter_mut().enumerate(){
+                while pool.len()<crew{
+                    let controller=assets.role(role).civilian_controller(0,0).map_err(|_|NetworkError::Invalid("actual Source Police uniform controller"))?;
+                    if controller.retained_bytes()!=quotes[role].retained_bytes{return Err(NetworkError::Limit("actual Source Police controller vector capacities"));}
+                    pool.push(controller);
+                }
+            }Ok(())
+        })();
+        if let Err(error)=result{
+            // Actual new controllers die before either still-owned heap loan.
+            for(pool,len)in roles.iter_mut().zip(before){pool.truncate(len);}return Err(error);
+        }
+        self.controllers.append(&mut credits);
+
         Ok(())
     }
 }

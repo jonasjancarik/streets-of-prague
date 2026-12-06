@@ -439,6 +439,7 @@ impl State {
         let mut status=serde_json::json!({"profile":if self.response_stars==3{"native_known_three_star_police"}else{"native_known_two_star_police"},"max_supported_stars":self.response_stars,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height,"entry_geometry":v.car.interaction_geometry}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit,"block":c.block,"cut":c.cut,"effective_mass":c.vehicle.car.mass(),"entry_geometry":c.vehicle.car.interaction_geometry})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"post":o.state.post(),"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["four_plus_star_response","car_shooting","developer_pistol_compatibility","R2_external_police"]});
         if self.response_stars<3{status["missing"].as_array_mut().unwrap().extend(["three_plus_star_response","armed_police","helicopters","roadblocks","cutoff_multi_car"].map(serde_json::Value::from));}
         status["owner_reservation_bytes"] = Self::owner_capacity_bytes().into();
+        status["controller_quotes"]=serde_json::json!(self.assets.roles().map(|a|a.controller_quote().ok()));
         if let Some(source)=&self.source_storage{
             status["profile"]="source_police_full_primary_capacity".into();
             status["car_capacity"]=self.car_capacity().into();status["officer_capacity"]=self.officer_capacity().into();
@@ -2519,6 +2520,28 @@ mod arrival_retirement_tests {
         let hold=nav.drive.budget().reserve_memory(nav.drive.budget().limits().bytes-paid).unwrap();
         assert_eq!(state.reserve_retirement_room(2),Err(NetworkError::Limit("retained graph budget")));
         assert_eq!(state.retired_logical.capacity(),room);assert!(state.retired_logical.is_empty());drop(hold);
+        }
+        // Same actual two uniform assets/role pools, under the captured first
+        // frame's remaining Graph envelope. No actor, event or ordinal exists yet.
+        {
+            let storage=state.source_storage.as_mut().unwrap();let budget=storage.budget.clone();
+            storage.reserve(&budget,&mut state.cars,&mut state.officers,&mut state.crew,&mut state.controllers,&mut state.events,1,1).unwrap();
+            let quotes=state.assets.roles().map(|a|a.controller_quote().unwrap());
+            let headers=std::mem::size_of::<Vec<sop_core::network::GraphMemory>>()+2*std::mem::size_of::<sop_core::network::GraphMemory>();
+            let heaps=quotes.map(|q|q.construction_bytes-std::mem::size_of::<AvatarController>());
+            let paid=budget.usage().bytes;let storage_bytes=storage.paid_bytes();
+            let hold=budget.reserve_memory(budget.limits().bytes-paid-headers-heaps[0]).unwrap();
+            let held=budget.usage().bytes;
+            assert_eq!(storage.controllers(&budget,&mut state.controllers,1,&state.assets),Err(NetworkError::Limit("retained graph budget")));
+            assert_eq!(state.controllers.each_ref().map(Vec::len),[0,0]);assert_eq!(storage.paid_bytes(),storage_bytes);
+            assert_eq!(budget.usage().bytes,held,"both staged role loans and their metadata refund on refusal");
+            assert_eq!(state.ordinal,0);assert_eq!(ids.active(),0);drop(hold);
+            let before=budget.usage().bytes;storage.controllers(&budget,&mut state.controllers,1,&state.assets).unwrap();
+            assert_eq!(state.controllers.each_ref().map(Vec::len),[1,1]);
+            assert_eq!(budget.usage().bytes-before,heaps.iter().sum::<usize>());
+            assert!(headers+heaps.iter().sum::<usize>()<237_307,"both guaranteed real role constructors must fit captured first-step headroom");
+            for(role,pool)in state.controllers.iter().enumerate(){assert_eq!(pool[0].retained_bytes(),quotes[role].retained_bytes);}
+            println!("actual Police controller quotes={quotes:?}, first-role transaction={}B (captured room237307)",headers+heaps.iter().sum::<usize>());
         }
         for n in 0..17{
             state.reserve_source_room(1).unwrap();

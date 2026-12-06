@@ -142,7 +142,11 @@ fn complete_cpu_bundle_bounds_and_separates_uploaded_pixels_from_retained_actor_
         appearance,
     )
     .unwrap();
+    let quote=prepared.controller_quote().unwrap();
     let controller = prepared.controller(0, 0).unwrap();
+    assert_eq!(controller.retained_bytes(),quote.retained_bytes,"same real source rig must allocate exactly the prepaid evaluator capacities");
+    assert!(quote.construction_bytes>=quote.retained_bytes&&quote.construction_bytes<=PreparedAvatar::CONTROLLER_BYTES);
+
     let before = prepared.retained_bytes();
     assert!(before + controller.retained_bytes() < MAX_FOREGROUND_AVATAR_CPU_BYTES);
     assert_eq!(prepared.texture_bytes(), 19_573_412);
@@ -154,6 +158,7 @@ fn complete_cpu_bundle_bounds_and_separates_uploaded_pixels_from_retained_actor_
     assert_eq!(prepared.texture_bytes(), 0);
     assert!(before - prepared.retained_bytes() >= pixels);
     assert!(prepared.pose(&controller).is_ok());
+    assert_eq!(prepared.controller_quote().unwrap().retained_bytes,quote.retained_bytes,"pixel ownership does not change rig/controller obligations");
     assert_eq!(prepared.source.choice, AvatarChoice::new(0).unwrap());
     assert!(
         PreparedAvatar::prepare(
