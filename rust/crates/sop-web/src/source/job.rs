@@ -41,6 +41,16 @@ pub(super) enum Finished {
         cooked: Cooked,
     },
 }
+impl Finished {
+    /// Completed page ownership beside a borrowed Scene reservation. The
+    /// sealed Build path cooked from this SAME page World; that World is paid
+    /// once by `bytes`, not charged again through Cooked's Arc alias.
+    pub(super) fn page_live_bytes(&self)->Result<usize> {
+        let Self::Build {bytes,cooked,..}=self else {anyhow::bail!("Scene credit belongs only to a capturing page build");};
+        let cooked=cooked.as_ref().map(|c|c.owned_bytes_without_world().map_err(|e|anyhow::anyhow!("completed cooked ownership: {e:?}"))).transpose()?.unwrap_or(0);
+        bytes.checked_add(std::mem::size_of::<SourceResult>()).and_then(|n|n.checked_add(cooked)).context("completed capturing page live invoice")
+    }
+}
 #[wasm_bindgen]
 pub struct SourceJob {
     pub(super) ticket: Key,
@@ -54,7 +64,7 @@ pub struct SourceJob {
     pub(super) work: Work,
     // Source/context data drops before either of its prepaid ownership guards.
     pub(super) scope: Arc<TemporaryCpu>,
-    pub(super) permit: TemporaryCpu,
+    pub(super) permit: crate::rapier::WorkerCredit,
 }
 #[wasm_bindgen]
 pub struct SourceResult {
@@ -66,7 +76,7 @@ pub struct SourceResult {
     // frees a result without ever calling source_finish.
     pub(super) result: Result<Finished>,
     pub(super) scope: Arc<TemporaryCpu>,
-    pub(super) permit: TemporaryCpu,
+    pub(super) permit: crate::rapier::WorkerCredit,
 }
 #[wasm_bindgen]
 impl SourceJob {

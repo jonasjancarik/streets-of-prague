@@ -1101,6 +1101,7 @@ fn web_view(view: View) -> &'static str {
 
 impl WebGame {
     fn cancel_cycle_command(&mut self)->Result<()>{
+        ensure!(self.source.as_ref().and_then(|s|s.physics.as_ref()).is_none_or(|p|p.credit_ready()),"Source command awaits capturing-worker Scene credit");
         if let Some(source)=self.source.as_mut()&&let Some(city)=source.traffic.as_mut(){city.cancel_cycle_command(&source.physics.as_ref().context("same cycle command Scene")?.scene)?;}
         Ok(())
     }
