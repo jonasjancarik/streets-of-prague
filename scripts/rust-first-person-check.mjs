@@ -158,14 +158,14 @@ export async function checkFirstPerson({call,step,shot,mark,profile,deviceLoss=f
   state=await call({op:'pause',value:false});
   retainedFirstPerson(state,receipt,profile);
   mark('f11-eye-only-and-prior-pause',state);
-  const settings=await checkSettings({call,step,shot,mark,profile});
+  const settings=await checkSettings({call,step,shot,mark,profile,deviceLoss});
   receipt.settings=settings.receipt;
   retainedFirstPerson(settings.state,receipt,profile);
   return {state:settings.state,receipt};
 }
 
 // Pause menu -> Settings (shared sop_app::settings rows), same ordinary keys.
-export async function checkSettings({call,step,shot,mark,profile}) {
+export async function checkSettings({call,step,shot,mark,profile,deviceLoss=false}) {
   let state=await call({op:'status'});
   assert(!state.game.paused&&!state.pause_menu.state.open&&!state.game.driving,
     'Settings check starts in ordinary on-foot play');
@@ -215,7 +215,7 @@ export async function checkSettings({call,step,shot,mark,profile}) {
   assert(!state.first_person_settings.open&&state.settings.open&&state.game.paused,
     'closing first-person controls left Settings or the pause');
   assert.deepEqual(freeze(state),held);
-  const graphics=await checkGraphics({call,held,shot,profile,state});
+  const graphics=await checkGraphics({call,held,shot,profile,state,deviceLoss});
   state=graphics.state;
   // Minimap: Source 'minimap' key, Off hides the actual minimap.
   await select('Minimap');
@@ -286,7 +286,7 @@ const GRAPHICS_KEYS=['graphics','graphicsCustom','reflections','water'];
 // App::set_reflections. Each change must reach its owner, or be refused with
 // everything kept and nothing written, while gameplay, clock and body stay
 // exactly as held (every key is checked against `held`).
-async function checkGraphics({call,held,shot,profile,state}) {
+async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   const stored=()=>Object.fromEntries(GRAPHICS_KEYS.map(k=>[k,readSettings(profile,k)]));
   const g=()=>state.settings.graphics,view=()=>g().view;
   let people=null,probe=null;
@@ -527,7 +527,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
       }
       if(g().antialiasing){
         await select('Antialiasing');
-        const initial=structuredClone(g().antialiasing);let changed=0,refused=null;
+        const initial=structuredClone(g().antialiasing);let changed=0,refused=null,recoveredOff=false;
         for(let i=0;i<2;i++){
           const before=stored(),old=structuredClone(g().antialiasing),target=structuredClone(g().resolution),n=g().refusals;
           await act('activate');assert.deepEqual(freeze(state),held);
@@ -539,8 +539,24 @@ async function checkGraphics({call,held,shot,profile,state}) {
           assert.equal(g().resolution.current_credit[1],g().resolution.target_owned_gpu_bytes,'AA actual target credit mismatch');
           assert.deepEqual(g().resolution.display_extent,target.display_extent,'AA changed physical HUD extent');assert.deepEqual(g().resolution.render_extent,target.render_extent,'AA changed world canvas size');
           changed++;await shot(physical===1?'settings-msaa-off':'settings-msaa-four');
+          if(deviceLoss&&physical===1){
+            const generation=state.graphics.generation,epoch=state.physics.epoch,accepted=stored();
+            await call({op:'gpu_destroy'});const until=Date.now()+30000;
+            do{
+              state=await call({op:'status'});assert.deepEqual(freeze(state),held,'AA Off recovery advanced paused authority');assert.equal(state.physics.epoch,epoch,'AA Off recovery replaced collider Scene');
+              if(state.graphics?.ready&&!state.graphics.initializing&&g().antialiasing?.live_ready)break;
+              await new Promise(resolve=>setTimeout(resolve,30));
+            }while(Date.now()<until);
+            assert(state.graphics?.ready&&!state.graphics.initializing&&g().antialiasing?.live_ready,'AA Off GPU recreation timed out');
+            assert.equal(state.graphics.generation,generation+1);assert.deepEqual(stored(),accepted,'AA Off recovery changed Source preferences');
+            assert.equal(g().antialiasing.physical_samples,1,'accepted Off recovery must create a real one-sample Source scene');assert.equal(g().antialiasing.source_samples,0);
+            assert.equal(g().resolution.current_credit[1],g().resolution.target_owned_gpu_bytes,'AA Off recovered target credit mismatch');
+            assert.deepEqual(g().resolution.display_extent,target.display_extent);assert.deepEqual(g().resolution.render_extent,target.render_extent);assert.equal(state.settings.selected,'Antialiasing');
+            recoveredOff=true;await shot('settings-msaa-off-recovered');
+          }
         }
-        antialiasing={source_samples:g().antialiasing.source_samples,physical_samples:g().antialiasing.physical_samples,changed,refused};
+        assert(!refused?.includes('installed Source family sample mismatch'),'AA installed-family invariant failed; a retained previous picture is not a successful AA edit');
+        antialiasing={source_samples:g().antialiasing.source_samples,physical_samples:g().antialiasing.physical_samples,changed,refused,recovered_off:recoveredOff};
         if(!refused)assert.equal(antialiasing.physical_samples,initial.physical_samples,'two Source AA chips did not restore the accepted initial samples');
       }
       await act('back');await act('back');assert.equal(state.settings.page,'Graphics');

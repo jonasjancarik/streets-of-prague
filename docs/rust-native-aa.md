@@ -77,3 +77,40 @@ Private capacity workers and district senders must acknowledge first. Existing
 Scene resets still clear picture identities/area entries while retaining the
 paid capacities. The unused actor-admission reservation remains Streaming-owned
 and is not treated as an installed GPU resource.
+
+## Fixed lamp-map family classification
+
+R139 native033ace5a Settings receipt1796565756753-21032 kept4 physical samples
+and changed0 AA chips: the transaction correctly refused an installed family
+sample mismatch. The mismatched family was the real street-lamp pool map pass.
+It renders additive RGBA16F into the one-sample low/high/open/near maps, without
+a depth attachment. Automatic colour-format inference had classified it as a
+primary Source world pipeline because those maps share SCENE_FORMAT's format.
+
+That constructor now explicitly creates a fixed auxiliary pipeline, without a
+primary-world AA recipe. Its format, additive blending, geometry, lamps, maps,
+one sample and draw order remain identical. Every actual primary lamp model,
+pane/glow/banner pipeline still receives the current Source count. The same
+constructor covers cold creation and GPU recovery; the existing AA transaction
+keeps this one-sample map while replacing primary families on0/4 edits. The
+existing Source preference, TargetQuote/Queue loans and atomic publication paths
+need no Native Main changes. Existing bridge/sign auxiliary classifications and
+strict refusal of a genuine primary mismatch remain intact. No cap or quality
+setting changes; cold recipe funding remains conservative.
+
+The pure Render unit filter
+antialiasing::pipeline::sample_role_tests::rgba16_lamp_map_is_fixed_while_real_world_samples_remain_strict
+covers the ambiguous actual pool format/blend, explicit fixed/world roles and
+both canonical0/4 choices without a device. Lane checks are four Rust parser
+passes, Node syntax and diff/source review; compilation and device acceptance
+remain Root's batch gates. Reuse scripts/rust-route-smoke.mjs with the existing
+--first-person-check (and --device-loss) route, or rust-source-crowd-smoke.mjs
+--settings with its required real near-traffic cache. The existing observer still
+checks refusal rollback for legitimate credit/capability failures, but a known
+installed-family invariant failure no longer counts as successful AA coverage.
+The same --device-loss flag additionally recreates the paused GPU while Off
+is accepted, before the next ordinary chip restores4: real one-sample scene,
+canonical samples0, target credit/extents, collider epoch, paused state and
+selected row are checked, then settings-msaa-off-recovered is captured. This
+adds no flags or launch and retains the existing30s recovery bound. Other
+accepted-sample recovery checks remain. No Off success is claimed on refusal.

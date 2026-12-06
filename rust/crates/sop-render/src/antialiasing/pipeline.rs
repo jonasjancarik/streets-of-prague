@@ -228,6 +228,17 @@ pub(crate) fn create_with_alpha(
 ) -> Pipeline {
     create_kind(device, d, alpha, None)
 }
+/// A genuine auxiliary attachment, independent of the Source scene's samples.
+/// RGBA16F alone cannot distinguish a lamp map from a primary colour pass.
+pub(crate) fn create_fixed(device:&wgpu::Device,d:&wgpu::RenderPipelineDescriptor<'_>)->Pipeline{
+    create_kind(device,d,d.multisample.alpha_to_coverage_enabled,Some(false))
+}
+#[cfg(not(target_arch="wasm32"))]
+fn world_targets(targets:Option<&[Option<wgpu::ColorTargetState>]>,world_override:Option<bool>)->bool{
+    world_override.unwrap_or_else(||targets.is_some_and(|targets|targets.iter().flatten().any(|t|t.format==crate::source_scene::SCENE_FORMAT)))
+}
+#[cfg(not(target_arch="wasm32"))]
+fn samples_compatible(world:bool,actual:u32,expected:u32)->bool{!world||actual==expected}
 pub(crate) fn create_world(
     device: &wgpu::Device,
     d: &wgpu::RenderPipelineDescriptor<'_>,
@@ -252,14 +263,7 @@ fn create_kind(
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let world = world_override.unwrap_or_else(|| {
-            d.fragment.as_ref().is_some_and(|f| {
-                f.targets
-                    .iter()
-                    .flatten()
-                    .any(|t| t.format == crate::source_scene::SCENE_FORMAT)
-            })
-        });
+        let world=world_targets(d.fragment.as_ref().map(|f|f.targets),world_override);
         Pipeline {
             raw: device.create_render_pipeline(d),
             world,
@@ -276,6 +280,7 @@ fn create_kind(
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl Pipeline {
+    pub(crate) fn compatible_samples(&self,expected:u32)->bool{samples_compatible(self.world,self.samples,expected)}
     pub(crate) fn samples(&self) -> u32 {
         self.samples
     }
@@ -381,5 +386,25 @@ pub(crate) fn fixed(pipeline: Pipeline) -> Pipeline {
         pipeline.depth_reader = false;
         pipeline.recipe = None;
         pipeline
+    }
+}
+
+#[cfg(all(test,not(target_arch="wasm32")))]
+mod sample_role_tests{
+    use super::*;
+    #[test]
+    fn rgba16_lamp_map_is_fixed_while_real_world_samples_remain_strict(){
+        let pool_targets=[Some(wgpu::ColorTargetState{format:wgpu::TextureFormat::Rgba16Float,blend:Some(wgpu::BlendState{color:wgpu::BlendComponent{src_factor:wgpu::BlendFactor::One,dst_factor:wgpu::BlendFactor::One,operation:wgpu::BlendOperation::Add},alpha:wgpu::BlendComponent{src_factor:wgpu::BlendFactor::One,dst_factor:wgpu::BlendFactor::One,operation:wgpu::BlendOperation::Add}}),write_mask:wgpu::ColorWrites::ALL})];
+        // Exact auxiliary-map target format/blending previously inferred world.
+        assert!(world_targets(Some(&pool_targets),None));
+        assert!(!world_targets(Some(&pool_targets),Some(false)));
+        assert!(world_targets(None,Some(true)),"explicit depth/colour world passes retain their role");
+        for source in [0,4]{
+            let physical=crate::antialiasing::Choice::from_source(source).unwrap().physical_samples();
+            assert!(samples_compatible(false,1,physical),"the map is always genuinely one-sampled");
+            assert!(samples_compatible(true,physical,physical));
+        }
+        assert!(!samples_compatible(true,1,4),"do not waive an installed primary family mismatch");
+        assert!(!samples_compatible(true,4,1));
     }
 }
