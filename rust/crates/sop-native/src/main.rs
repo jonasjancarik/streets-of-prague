@@ -430,16 +430,16 @@ struct Options {
     #[arg(long, requires_all=["cycles","near_traffic_cache"])]
     police: bool,
     /// Genuine Source ambulance dispatch, two-person care and owned R2 body.
-    #[arg(long,requires_all=["police","rapier_r2"])]
+    #[arg(long,requires="police")]
     ambulances:bool,
     /// Actual Source fire response, three-person crews and owned water cannon.
-    #[arg(long,requires_all=["police","rapier_r2"])]
+    #[arg(long,requires="police")]
     fire_brigade:bool,
     /// Actual Source Garbage rounds and two genuine dustmen.
-    #[arg(long,requires_all=["police","rapier_r2"])]
+    #[arg(long,requires="police")]
     refuse:bool,
     /// Actual Source helipads and player Choppers on the single Rapier Scene.
-    #[arg(long,requires_all=["rapier_r2","cycles","near_traffic_cache"])]
+    #[arg(long,requires_all=["stream","cycles","near_traffic_cache"])]
     player_helicopters:bool,
     /// NativeKnown actual complete scheduled tram passenger service.
     #[arg(long,requires_all=["police","tram_model_cache"])]
@@ -509,10 +509,10 @@ struct Options {
     /// Source beta local volume banks; default sheets remain available.
     #[arg(long,default_value_t=sop_render::local_mist::Mode::Sheets)]
     mist_mode:sop_render::local_mist::Mode,
-    /// Temporary R1 qualification admission, not a handling mode.
-    #[arg(long, requires_all=["stream","source_atmosphere"])]
+    /// Explicit historical R1 foundation qualification; normal Source play uses R2.
+    #[arg(long, requires="stream")]
     rapier_r1: bool,
-    /// Temporary exclusive original-Hatch migration qualification, Physical only.
+    /// Explicit full R2 qualification; also the normal streamed Source default.
     #[arg(long, requires="rapier_r1")]
     rapier_r2: bool,
     #[arg(long, default_value = "../public")]
@@ -563,6 +563,17 @@ struct Options {
 }
 
 impl Options {
+    /// Resolve BEFORE any asset, World/IR, Scene or actor planning. The two
+    /// existing flags remain the only dispatch consumed by those real owners.
+    fn resolve_road_physics(&mut self,compiled:bool)->Result<()>{
+        if self.stream&&!self.rapier_r1&&!self.rapier_r2{
+            anyhow::ensure!(compiled,"Streamed Source gameplay requires Rapier R2; build sop-native with --features rapier-physics (the normal default), or use the declared foundation/demo mode");
+            self.rapier_r1=true;self.rapier_r2=true;
+        }
+        anyhow::ensure!(!self.rapier_r1||self.rapier_r2||self.source_atmosphere,"Historical --rapier-r1 qualification requires --source-atmosphere");
+        anyhow::ensure!(!(self.ambulances||self.fire_brigade||self.refuse||self.player_helicopters)||self.rapier_r2,"Source responders/player aircraft require the complete Rapier R2 owner");
+        Ok(())
+    }
     fn validate_resume(&self) -> Result<()> {
         anyhow::ensure!(
             self.resume.is_none()
@@ -11096,6 +11107,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         )
         .init();
     let mut options = Options::parse();
+    options.resolve_road_physics(cfg!(feature="rapier-physics"))?;
     anyhow::ensure!(!options.player_helicopters || options.rapier_r2 && options.stream, "--player-helicopters requires the streamed Rapier R2 foundation");
     sop_core::crowd::population::Settings::new(options.crowd_factor,options.crowd_room.or(Some(options.crowd_factor)))?;
     native_physics_main::validate_request(options.rapier_r1)?;
@@ -11831,6 +11843,34 @@ mod startup_tests {
         eprintln!("Native production physicsScene={} R2Contact={} propBatch={} npcPropBatch={}",size_of::<super::native_physics::Scene>(),size_of::<Option<super::native_physics::actors::Contact>>(),size_of::<super::native_physics::prop_impacts::Batch>(),size_of::<super::native_physics::npc_prop_impacts::Batch>());
     }
 
+    #[test]
+    fn source_default_uses_r2_before_planning_and_preserves_explicit_qualification(){
+        let mut normal=Options::try_parse_from(["sop-native","--stream"]).unwrap();
+        assert!(!normal.rapier_r1&&!normal.rapier_r2&&!normal.source_atmosphere);
+        assert!(normal.resolve_road_physics(false).unwrap_err().to_string().contains("--features rapier-physics"));
+        assert!(!normal.rapier_r1&&!normal.rapier_r2,"refusal must precede any dispatch mutation");
+        normal.resolve_road_physics(true).unwrap();normal.validate_resume().unwrap();
+        assert!(normal.rapier_r1&&normal.rapier_r2&&!normal.source_atmosphere);
+        let mut historical=Options::try_parse_from(["sop-native","--stream","--rapier-r1","--source-atmosphere"]).unwrap();
+        historical.resolve_road_physics(true).unwrap();assert!(historical.rapier_r1&&!historical.rapier_r2);
+        let mut missing=Options::try_parse_from(["sop-native","--stream","--rapier-r1"]).unwrap();
+        assert!(missing.resolve_road_physics(true).is_err());assert!(!missing.rapier_r2);
+        assert!(Options::try_parse_from(["sop-native","--stream","--rapier-r2"]).is_err(),"explicit R2 retains its explicit R1 dependency");
+        assert!(Options::try_parse_from(["sop-native","--rapier-r1","--source-atmosphere"]).is_err(),"historical R1 still requires a genuine streamed world");
+        let mut explicit=Options::try_parse_from(["sop-native","--stream","--rapier-r1","--rapier-r2"]).unwrap();
+        explicit.resolve_road_physics(true).unwrap();assert!(explicit.rapier_r1&&explicit.rapier_r2);
+        for args in [vec!["sop-native"],vec!["sop-native","--foundation"],vec!["sop-native","--benchmark","walk","--metrics-out","out.json"]]{
+            let mut demo=Options::try_parse_from(args).unwrap();demo.resolve_road_physics(false).unwrap();assert!(!demo.rapier_r1&&!demo.rapier_r2);
+        }
+    }
+    #[test]
+    fn source_default_keeps_real_service_dependencies_without_explicit_physics_flags(){
+        let args=["sop-native","--stream","--traffic","--crowd","--cycles","--source-atmosphere","--near-traffic-cache","cars.bin","--police","--ambulances","--fire-brigade","--refuse","--player-helicopters"];
+        let mut normal=Options::try_parse_from(args).unwrap();normal.resolve_road_physics(true).unwrap();normal.validate_resume().unwrap();assert!(normal.rapier_r2);
+        assert!(Options::try_parse_from(["sop-native","--stream","--ambulances"]).is_err(),"the real Police/crew/assets dependency remains");
+        let mut historical=args.to_vec();historical.push("--rapier-r1");
+        assert!(Options::try_parse_from(historical).unwrap().resolve_road_physics(true).is_err(),"R1 cannot silently claim complete R2 services");
+    }
     #[test]
     fn local_police_and_bus_rapier_requires_complete_r2_consumers(){
         let args=["sop-native","--stream","--traffic","--crowd","--cycles","--source-atmosphere","--near-traffic-cache","cars.bin","--police","--departures","data","--bus-model-cache","buses.bin","--buses","--rapier-r1"];
