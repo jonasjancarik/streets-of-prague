@@ -418,15 +418,16 @@ impl City {
                 return Ok(false);
             }
         }
-        let props = physics
-            .scene
-            .take_r2_prop_impacts(self.epoch)
-            .map_err(|e| anyhow::anyhow!("actual city prop effects: {e:?}"))?;
-        ensure!(
-            props.records().next().is_none(),
-            "actual additional prop effect consumer required"
-        );
-        drop(props);
+        {
+            let props = physics
+                .scene
+                .take_r2_prop_impacts(self.epoch)
+                .map_err(|e| anyhow::anyhow!("actual city prop effects: {e:?}"))?;
+            ensure!(
+                props.records().next().is_none(),
+                "actual additional prop effect consumer required"
+            );
+        }
         // The same finite NPC body can hit a wall even when the controlled
         // Hatch has no contact. Consume its genuine notices once before ACK;
         // the complete temporary batch was funded when this City was created.
