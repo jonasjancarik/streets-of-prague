@@ -321,7 +321,15 @@ impl App {
     /// Population tail. In particular spray must not resolve retained light IDs
     /// against a roster that has already retired/refilled some of those cars.
     pub(super) fn refresh_vehicle_light_picture(&mut self) -> Result<()> {
-        if self.population_picture_held()? {self.refresh_held_spray_picture()?;return self.refresh_light_fx_picture();}
+        let held=self.population_picture_held()?;
+        // A consumer can hold an already-read-back R2 step before the Source
+        // tail publishes its city poses. Compose from the last accepted light/
+        // shade roster until that tail commits, rather than joining old poses
+        // to mutable cars from the incomplete step. Other preparation keeps
+        // running, including the aircraft picture needed to release that hold.
+        #[cfg(feature="rapier-physics")]
+        let held=held||self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch);
+        if held {self.refresh_held_spray_picture()?;return self.refresh_light_fx_picture();}
         self.begin_light_fx_picture()?;
         self.update_vehicle_lights()?;
         self.refresh_spray_picture()?;

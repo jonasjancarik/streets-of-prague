@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R124 on 6 December
+
+R123 integrates complete car retirement/reference lifetimes, browser real map/
+Satnav/indicators, the live walk-graph fix and current pinned Windows notices.
+Native feature/default and Wasm strict checks and both production builds pass.
+Six executed App ownership/retirement and three Native reference/storage cases
+pass; R122's two live-index cases and existing crowd integration pass as well.
+The actual1024-primary reference store is1,176,876B (2,353,752B old+candidate),
+with128B Entry/alignment8/live flag offset121. Zero-filter attempts are nonpasses.
+
+Frozen Native31e9/sourceed2 fails before world loading because reference funding
+ran before its real graph existed. b883/f6b moves initial funding after Streaming
+publication, before actors/steps. Frozen6a1e8f58 reaches48 steps, then fails on a
+parking-buffer/wire-upload priority cycle (1796546714062-31124). R124 reserves the
+exact freed actor credit before resuming dependencies; actual corrected route
+acceptance remains pending. Its faster practical build optimizes the Native
+entry at1 with unchanged release dependencies; final optimized release/performance
+qualification remains required. Earlier binaries and failed receipts are preserved.
+
+Practical d522c78d/source9eff now completes242 steps,5.309m of ordinary walking
+and initial device recovery (1796548022378-30104), then fails the accepted city
+shade-pose guard during a held Police-air Source prefix. The guard stays intact;
+the pending correction retains accepted light/shade composition until the Source
+tail commits. This remains a failed whole route and no performance receipt.
+
+Frozen browser4e8645/sourceed2 refuses the full DPR2 profile by2,866,938 GPU bytes,
+before page payloads (fresh QA1796546571388-21152). The owner is checking real
+cold/current/Queue lifetime; no cap/content reduction. Browser973 reaches walking,
+entry/driving, actual motion-blur UI and all five Sharpness chips/resize, then its
+whole settings run fails on padded backing-array rows. The live-row adapter is
+corrected; full settings/texture/recovery acceptance remains open. Existing QA was
+preserved after approval review; the fresh isolated checkout has separate output.
+
+Exact notice closure preserves22 installed-text gaps and authenticates13 pinned
+supplements, with zero unresolved texts.59 focused cases pass/12 optional cases
+skip. Full-Praha no-output plan validates54,928 files/1,536,645,251B including all
+eight banks and complete StopBank. Dirty/path audit, assembly and clean-machine
+gates remain open. User-authorized cleanup removed25 clean integrated checkouts,
+retaining branches and every active/data/evidence tree. All remaining stage and
+secondary browser/platform scope stays required.
+
 
 
 ## Current playable integration, R122 on 6 December
