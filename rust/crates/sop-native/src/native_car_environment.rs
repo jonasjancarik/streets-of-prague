@@ -78,7 +78,9 @@ impl CarAreas {
         anyhow::ensure!(self.pending.is_none()&&self.pending_result.is_none(),"district worker acknowledgement pending; old Cache retained");
         let source=if let Some(old)=self.source_memory.as_ref().filter(|m|!cache.owns_temporary_cpu(m)){
             let cache_bytes=if self.parking_memory.is_some(){self.cache.retained_bytes()}else{0};
-            let bytes=self.retained_bytes()-cache_bytes+2*STAGE_ERROR_BYTES-self.stage_error.as_ref().map_or(0,String::capacity);
+            // Prepaid-but-not-started still owes the genuine bounded decoder.
+            // Only a completed/acknowledged result may use retained bytes.
+            let bytes=if self.present.is_none(){SOURCE_COLD_BYTES}else{self.retained_bytes()-cache_bytes+2*STAGE_ERROR_BYTES-self.stage_error.as_ref().map_or(0,String::capacity)};
             anyhow::ensure!(bytes<=old.bytes(),"retained Source car areas ownership");
             Some(cache.reserve_temporary_cpu(bytes).context("incoming Cache retained Source car areas")?)
         }else{None};
@@ -248,6 +250,7 @@ mod tests{
         drop(blocker);assert!(areas.prepare_source(&cache,32).unwrap());
         assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES);
         let foreign=Cache::<()>::new(Default::default()).unwrap();assert!(areas.prepare_source(&foreign,32).is_err());
+        let cold_handoff=areas.prepare_cache_handoff(&foreign).unwrap();assert_eq!(cold_handoff.source.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES);drop(cold_handoff);assert_eq!(foreign.counts().cpu_bytes,0,"unused cold handoff releases only its new reservation");
         let send=areas.begin_load().unwrap();assert!(send.send(Err(anyhow::anyhow!("actual district read failed"))).is_ok());
         areas.begin();assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES,"result alone cannot release a still-owned worker");assert!(areas.prepare_cache_handoff(&foreign).is_err());assert_eq!(foreign.counts().cpu_bytes,0);drop(send);
         areas.begin();assert!(areas.pending.is_none());assert_eq!(areas.present,Some(false));
