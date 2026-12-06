@@ -2517,7 +2517,11 @@ mod arrival_retirement_tests {
             let historical=State::new(&nav,&traffic,&motion,state.assets.clone(),0.).unwrap();
             assert_eq!(historical.r2_car_admission_limit(cars[0]).unwrap(),16,"historical mode stays bounded");drop(historical);
             let foreign=CityIds::new(nav.drive.budget(),1024).unwrap();let foreign_lease=foreign.allocate().unwrap();
-            assert!(state.r2_car_admission_limit(foreign_lease.id()).is_err());drop(foreign_lease);drop(foreign);
+            // Bare keys resolve the actual local namespace; issuer identity
+            // belongs to the lease/provider witness, never these equal bits.
+            assert_eq!(foreign_lease.id(),cars[0]);assert!(!ids.owns(&foreign_lease));
+            assert_eq!(state.r2_car_admission_limit(foreign_lease.id()).unwrap(),1024);
+            drop(foreign_lease);drop(foreign);
             let old=ids.allocate().unwrap();let stale=old.id();drop(old);
             assert!(state.r2_car_admission_limit(stale).is_err());
             let mut support=None;
