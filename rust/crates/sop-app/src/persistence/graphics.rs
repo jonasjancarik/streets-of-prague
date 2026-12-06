@@ -28,6 +28,9 @@ pub fn ground_fine_chip(value:f64)->Option<u8>{GROUND_FINE_CHIPS.into_iter().fin
 /// settings.ts authored filtering chips. Arbitrary finite imported Source
 /// scales remain opaque until the user actually chooses one of these chips.
 pub const FILTERING_CHIPS:[f64;5]=[0.,0.5,1.,2.,16.];
+/// settings.ts Sharpness, stored only as canonical Custom maxRatio.
+pub const SHARPNESS_CHIPS:[f64;5]=[0.75,1.,1.5,2.,3.];
+pub fn sharpness_chip(ratio:f64)->Option<u8>{SHARPNESS_CHIPS.iter().position(|v|*v==ratio).map(|i|i as u8)}
 pub fn filtering_chip(scale:f64)->Option<u8>{FILTERING_CHIPS.iter().position(|v|*v==scale).map(|i|i as u8)}
 /// graphics.ts REFLECTIONS order (the Settings chips).
 pub const REFLECTIONS: [Reflections; 3] =
@@ -536,6 +539,19 @@ impl GraphicsPrefs {
     }
     pub fn edit_street_detail(&mut self,on:bool,store:&mut impl Storage)->PersistenceOutcome{
         let switched=self.street_detail_memory(on);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
+        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    }
+    pub fn with_sharpness(&self,chip:u8)->Result<Self,&'static str>{let mut next=self.clone();next.sharpness_memory(chip)?;Ok(next)}
+    fn sharpness_memory(&mut self,chip:u8)->Result<bool,&'static str>{
+        let ratio=*SHARPNESS_CHIPS.get(usize::from(chip)).ok_or("Source sharpness chip")?;
+        let switched=self.custom_memory(CustomEdit::default());
+        let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
+        o.set("maxRatio",raw(&ratio.to_string())).expect("Source maxRatio key");self.custom=Some(o.encode());self.refresh();Ok(switched)
+    }
+    pub fn edit_sharpness(&mut self,chip:u8,store:&mut impl Storage)->PersistenceOutcome{
+        let Ok(switched)=self.sharpness_memory(chip)else{return PersistenceOutcome::Failed;};
+        let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
         let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
         if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }

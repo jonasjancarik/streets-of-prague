@@ -105,7 +105,7 @@ impl App {
         let drawing = [extent.width(), extent.height()];
         let medium = self.graphics_settings.inputs().tier == sop_app::persistence::graphics::Tier::Medium;
         if capture {
-            let frame = RiverFrame::new(view, drawing, plane, medium)?;
+            let frame = RiverFrame::new_for_aspect(view, drawing, plane, medium,extent.aspect())?;
             return packet.with_river_mirror(RiverRequest::new(frame, state.next_serial(), true)?);
         }
         let aim = river::aim(&view)?;
@@ -116,7 +116,7 @@ impl App {
             state.reuses.set(state.reuses.get() + 1);
             return packet.with_river_mirror(RiverRequest::new(l.frame, l.serial, false)?);
         }
-        let frame = RiverFrame::new(view, drawing, plane, medium)?;
+        let frame = RiverFrame::new_for_aspect(view, drawing, plane, medium,extent.aspect())?;
         let serial = state.next_serial();
         state.last.set(Some(Drawn { at_ms: now, plane, eye: camera.eye, aim, frame, serial }));
         decide(Decision::Draw);

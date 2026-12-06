@@ -62,6 +62,7 @@ impl OutputFormat {
 pub struct SourceExtent {
     width: u32,
     height: u32,
+    viewport:[u32;2],
 }
 impl SourceExtent {
     pub fn new(width: u32, height: u32) -> Result<Self> {
@@ -69,8 +70,14 @@ impl SourceExtent {
             width > 0 && height > 0,
             "source target extent must be nonzero (skip minimized windows)"
         );
-        Ok(Self { width, height })
+        Ok(Self { width, height,viewport:[width,height] })
     }
+    /// Physical output viewport owns camera aspect; render pixels may differ.
+    pub const fn with_viewport(mut self,viewport:Self)->Self{self.viewport=[viewport.width,viewport.height];self}
+    pub fn viewport(self)->Self{Self{width:self.viewport[0],height:self.viewport[1],viewport:self.viewport}}
+    pub fn aspect64(self)->f64{f64::from(self.viewport[0])/f64::from(self.viewport[1])}
+    pub fn scaled(self)->bool{[self.width,self.height]!=self.viewport}
+    pub fn aspect(self)->f32{self.viewport[0]as f32/self.viewport[1]as f32}
     pub const fn width(self) -> u32 {
         self.width
     }
@@ -222,14 +229,14 @@ impl SourceFramePacket {
             return Ok(self);
         }
         // Same f32 aspect rounding as CameraUniform for this target.
-        let (projection, view) = camera.matrices(extent.width as f32 / extent.height as f32);
-        self.post = Some(crate::source_post::PostFrame::new(
+        let (projection, view) = camera.matrices(extent.aspect());
+        self.post = Some(crate::source_post::PostFrame::new_for_aspect(
             settings,
             scene,
             projection,
             view,
             [extent.width, extent.height],
-            f64::from(self.grade.exposure()),
+            f64::from(self.grade.exposure()),extent.aspect64(),
         )?);
         Ok(self)
     }
@@ -245,10 +252,10 @@ impl SourceFramePacket {
         if self.native_asphalt.is_none() {
             return Ok(self);
         }
-        self.mirror = Some(crate::source_mirror::MirrorFrame::new(
+        self.mirror = Some(crate::source_mirror::MirrorFrame::new_for_aspect(
             crate::source_mirror::ViewInput { eye: camera.eye, target: camera.target, up: camera.up, fov: camera.fov, near: camera.near },
             [extent.width, extent.height],
-            ground,
+            ground,extent.aspect(),
         )?);
         Ok(self)
     }
@@ -321,7 +328,7 @@ impl SourceFramePacket {
     ) -> Result<Self> {
         let frame = crate::native_stone::NativeStoneFrame::new(
             camera,
-            extent.width as f32 / extent.height as f32,
+            extent.aspect(),
             &self.lighting,
             wet,
             dirt,
@@ -452,6 +459,27 @@ pub fn validate_samples(samples: u32) -> Result<()> {
     );
     Ok(())
 }
+/// Target-owned resources only; installed post/mirror pipeline owners are separate.
+#[derive(Clone,Copy,Debug)]
+pub struct TargetQuote{pub gpu:u64,pub cpu_retained:usize,pub cpu_cold:usize}
+impl TargetQuote{
+ pub fn new(extent:SourceExtent,samples:u32,post:bool,ambient:bool,mirror:bool)->Result<Self>{
+  validate_samples(samples)?;ensure!(!ambient||post,"AO target needs post owner");
+  let mut gpu=hdr_target_bytes(extent,samples)?;
+  if extent.scaled(){gpu+=u64::from(extent.width)*u64::from(extent.height)*4;}
+  if post{gpu+=crate::source_post::post_target_bytes([extent.width,extent.height],ambient)?+crate::source_post::BLUR_BUFFER_BYTES;}
+  if mirror{gpu+=crate::source_mirror::target_bytes([extent.width,extent.height],samples)?;}
+  let cpu_retained=std::mem::size_of::<ReadySourceTarget>()
+   +if post{(1+2*crate::source_post::BLOOM_MIPS)*std::mem::size_of::<wgpu::Texture>()+2*crate::source_post::BLOOM_MIPS*std::mem::size_of::<wgpu::TextureView>()+crate::source_post::BLUR_PASSES*std::mem::size_of::<wgpu::BindGroup>()}else{0}
+   +if mirror{(if samples==1{2}else{4})*std::mem::size_of::<wgpu::Texture>()}else{0};
+  let cpu_cold=4*crate::source_shaders::OUTPUT_SCALE_WGSL.len()+if post{crate::source_post::GLOW_TARGET_CPU_COLD_BYTES}else{0}+if mirror&&samples>1{2*std::mem::size_of::<wgpu::Texture>()}else{0};
+  Ok(Self{gpu,cpu_retained,cpu_cold})
+ }
+}
+fn hdr_target_bytes(extent:SourceExtent,samples:u32)->Result<u64>{
+ let bytes=u64::from(extent.width).checked_mul(u64::from(extent.height)).and_then(|v|v.checked_mul(if samples==1{12}else{8+u64::from(samples)*12})).context("source HDR target size overflow")?;
+ ensure!(bytes<=MAX_TARGET_BYTES,"source HDR target exceeds128MiB color+depth budget");Ok(bytes)
+}
 pub fn validate_target_with_samples(
     extent: SourceExtent,
     limits: &wgpu::Limits,
@@ -466,20 +494,7 @@ pub fn validate_target_with_samples(
             && limits.max_color_attachment_bytes_per_sample >= 8,
         "source HDR extent/attachment limits unsupported"
     );
-    let bytes = u64::from(extent.width)
-        .checked_mul(u64::from(extent.height))
-        .and_then(|v| {
-            v.checked_mul(if samples == 1 {
-                12
-            } else {
-                8 + u64::from(samples) * 12
-            })
-        })
-        .context("source HDR target size overflow")?;
-    ensure!(
-        bytes <= MAX_TARGET_BYTES,
-        "source HDR target exceeds128MiB color+depth budget"
-    );
+    let bytes=hdr_target_bytes(extent,samples)?;
     Ok(bytes)
 }
 pub fn validate_multisample_formats(
@@ -559,6 +574,7 @@ pub struct ReadySourceScene {
     hatch: Option<[wgpu::RenderPipeline; 2]>,
     avatar: Option<[wgpu::RenderPipeline; 2]>,
     output: [wgpu::RenderPipeline; 2],
+    present:[wgpu::RenderPipeline;2],
     fade: [wgpu::RenderPipeline; 2],
     hud: [wgpu::RenderPipeline; 2],
     output_layout: wgpu::BindGroupLayout,
@@ -607,6 +623,7 @@ pub struct ReadySourceTarget {
     depth: wgpu::TextureView,
     resolve: Option<wgpu::TextureView>,
     output: wgpu::BindGroup,
+    encoded:Option<(wgpu::Texture,wgpu::TextureView,wgpu::BindGroup)>,
     local_mist_depth:Option<wgpu::BindGroup>,
     /// Bloom chain for this exact extent, present when post was installed
     /// before this target was prepared (startup, resize and recovery order).
@@ -616,6 +633,7 @@ pub struct ReadySourceTarget {
     mirror: Option<crate::source_mirror::MirrorTarget>,
 }
 impl ReadySourceTarget {
+    pub fn resource_bytes(&self)->u64{self.bytes+self.post_texture_bytes()+self.mirror_texture_bytes()+if self.encoded.is_some(){u64::from(self.extent.width)*u64::from(self.extent.height)*4}else{0}+if self.post.is_some(){crate::source_post::BLUR_BUFFER_BYTES}else{0}}
     pub const fn sample_count(&self) -> u32 {
         self.samples
     }
@@ -1125,6 +1143,7 @@ impl Renderer {
                 },
             )
         });
+        let present=[OutputFormat::Bgra8Unorm,OutputFormat::Rgba8Unorm].map(|f|pipeline(&self.device,&modules[6],&[Some(&output_layout)],Pipeline{samples:1,atmosphere:atmosphere.is_some(),vs:"vs_present",fs:"fs_present",buffers:&[],format:f.format(),topology:triangles,cull:None,depth:None,bias:Default::default(),blend:None}));
         let fade = [OutputFormat::Bgra8Unorm, OutputFormat::Rgba8Unorm].map(|f| {
             pipeline(
                 &self.device,
@@ -1191,7 +1210,7 @@ impl Renderer {
             tunnel: tunnel_p,
             hatch: hatch_p,
             avatar: avatar_p,
-            output,
+            output,present,
             fade,
             hud,
             output_layout,
@@ -1214,6 +1233,10 @@ impl Renderer {
         self.clear_formed_coupe();
         self.source_scene = Some(scene);
         Ok(())
+    }
+    pub fn source_target_quote(&self,extent:SourceExtent)->Result<TargetQuote>{
+        let scene=self.source_scene().context("installed Source target scene")?;
+        TargetQuote::new(extent,scene.samples,self.source_post.is_some(),self.source_post_ambient_ready(),self.source_mirror_ready())
     }
     pub async fn prepare_source_target(
         &self,
@@ -1296,6 +1319,12 @@ impl Renderer {
                 },
             ],
         });
+        let encoded=if extent.scaled(){
+            let texture=make("Source encoded world canvas",wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,1);
+            let view=texture.create_view(&Default::default());
+            let bind=self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source world canvas physical display"),layout:&scene.output_layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&view)},wgpu::BindGroupEntry{binding:1,resource:scene.grade.as_entire_binding()}]});
+            Some((texture,view,bind))
+        }else{None};
         let post = match post {
             Some(p) => {
                 ensure!(p.sample_count() == scene.samples, "post/scene sample count mismatch");
@@ -1326,7 +1355,7 @@ impl Renderer {
             color: render_view,
             resolve: (scene.samples > 1).then_some(color_view),
             depth: depth_view,
-            output,local_mist_depth,post,mirror,
+            output,encoded,local_mist_depth,post,mirror,
         })
     }
     pub fn draw_source_frame(
@@ -1389,8 +1418,8 @@ impl Renderer {
             "source target/scene sample mismatch"
         );
         ensure!(
-            output.extent == target.extent,
-            "source output/target extent mismatch"
+            output.extent == target.extent.viewport(),
+            "source output/target physical viewport mismatch"
         );
         let texture = output.view.texture();
         if packet.navigation_map && packet.overlays.hud() && let Some(map)=&self.navigation_map {
@@ -1410,7 +1439,7 @@ impl Renderer {
         let mut stats = DrawStats::default();
         let camera = CameraUniform::new(
             camera,
-            target.extent.width as f32 / target.extent.height as f32,
+            target.extent.aspect(),
         );
         self.check_near_city_cars_source(&camera)?;
         self.check_police_cars_source(&camera)?;
@@ -1694,7 +1723,7 @@ impl Renderer {
         if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
 
         ensure!(asphalt.is_some()||!self.pages.values().filter(|p|p.ready).flat_map(|p|&p.chunks).any(|c|matches!(c.material,sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint)),"paint/tactile require the actual shared ground material frame");
-        if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,output.extent.height);stats.upload_bytes+=48;stats.upload_calls+=1;}
+        if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=crate::mapped_water::FRAME_BYTES;stats.upload_calls+=1;}
         // The water's RIVER_MIRROR uniform (this request's retained frame, or
@@ -2332,6 +2361,11 @@ impl Renderer {
             stats.post_motion_blur = u64::from(frame.blurring);
         }
         let display_start = self.profiling.then(Instant::now);
+        if let Some((_,view,_))=&target.encoded{
+            let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source grade/post at world canvas resolution"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:timer.as_ref().and_then(|t|slot.map(|i|{let mut w=t.writes(i,true);w.end_of_pass_write_index=None;w})),occlusion_query_set:None,multiview_mask:None});
+            if let Some((p,t,frame))=post{p.draw_output(&mut pass,t,1,frame.ambient.is_some())?;}else{pass.set_pipeline(&source.output[1]);pass.set_bind_group(0,&target.output,&[]);pass.draw(0..3,0..1);}
+        }
+
         let mut portraits_drawn = None;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2346,12 +2380,13 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: timer.as_ref().and_then(|t| slot.map(|i| t.writes(i, true))),
+                timestamp_writes: timer.as_ref().and_then(|t| slot.map(|i|{let mut w=t.writes(i,true);if target.encoded.is_some(){w.beginning_of_pass_write_index=None;}w})),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
             let index = output.format.index();
-            if let Some((p, t, frame)) = post {
+            if let Some((_,_,bind))=&target.encoded{pass.set_pipeline(&source.present[index]);pass.set_bind_group(0,bind,&[]);pass.draw(0..3,0..1);}
+            else if let Some((p, t, frame)) = post {
                 // Blur -> [shade] -> glow -> one grade/OETF -> vignette; HUD stays display-space.
                 p.draw_output(&mut pass, t, index, frame.ambient.is_some())?;
             } else {

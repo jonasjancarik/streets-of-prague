@@ -160,18 +160,11 @@ impl App {
         let Some(extent) = gpu.source_target.as_ref().map(ReadySourceTarget::extent) else {
             return Ok(());
         };
-        let scene = gpu.renderer.source_scene().context("post ambient needs the installed Source scene")?;
-        match self.runtime.block_on(gpu.renderer.prepare_source_target(scene, extent)) {
-            Ok(target) => {
-                gpu.source_target = Some(target);
-                Ok(())
-            }
-            Err(error) => {
-                gpu.renderer.restore_source_post(previous);
-                Err(error.context("Source ambient shading target"))
-            }
+        match gpu.replace_source_target(extent,self.streaming.as_ref().map(|s|&s.cache),&self.runtime){
+            Ok(())=>Ok(()),Err(error)=>{gpu.renderer.restore_source_post(previous);Err(error.context("Source ambient shading target"))}
         }
     }
+
     /// Source main.ts camera section: POST.blur/car/box/going/others, then
     /// POST.night = sky.dark and POST.wet = weather.now.wet before drawing.
     /// Paused frames keep the same car state, so the held picture is unchanged.

@@ -4,6 +4,7 @@ mod native_overhead_zoom;
 mod native_photo;
 mod native_photo_main;
 mod native_post_main;
+mod native_render_targets;
 mod native_mirror_main;
 mod native_river_mirror_main;
 /// Source car environment atlas inputs (kinds of area, per-picture frame).
@@ -347,6 +348,9 @@ use winit::{
 #[derive(Parser, Debug)]
 #[command(about = "Native Újezd third-person walking and Physical driving MVP")]
 struct Options {
+    /// Source ?dpr: fix the world pixel ratio for this run, leaving HUD/input alone.
+    #[arg(long)]
+    dpr:Option<f64>,
     #[arg(long, default_value = "../public/data/ujezd_now")]
     data: String,
     /// Existing explicit address lookup provider; switchable without a rebuild.
@@ -730,6 +734,8 @@ struct Gpu {
     config: wgpu::SurfaceConfiguration,
     depth: Option<wgpu::TextureView>,
     source_target: Option<ReadySourceTarget>,
+    resolution:sop_render::render_resolution::Resolution,
+    device_ratio:f64,
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
@@ -767,37 +773,27 @@ struct Gpu {
     metro_error: Option<String>,
     traffic_driver_error: Option<String>,
     // Drop order is intentional: Renderer above retires before these permits.
+    target_credit:Option<native_render_targets::Credit>,
+    target_failed_credit:Option<native_render_targets::Credit>,
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
     parking_picture_cpu:Option<sop_world::streaming::TemporaryCpu>,
     parking_picture_gpu:Option<sop_world::streaming::TemporaryGpu>,
 }
 impl Gpu {
-    fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
+    fn resize<T>(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime,cache:Option<&sop_world::streaming::Cache<T>>,device_ratio:f64) -> Result<()> {
+        self.resize_resolution(size,runtime,cache,device_ratio,self.resolution)
+    }
+    fn resize_resolution<T>(&mut self,size:PhysicalSize<u32>,runtime:&tokio::runtime::Runtime,cache:Option<&sop_world::streaming::Cache<T>>,device_ratio:f64,resolution:sop_render::render_resolution::Resolution)->Result<()>{
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
-        let source_target = if let Some(scene) = self.renderer.source_scene() {
-            let extent = SourceExtent::new(size.width, size.height)?;
-            if self
-                .source_target
-                .as_ref()
-                .is_some_and(|t| t.extent() == extent)
-            {
-                None
-            } else {
-                Some(runtime.block_on(self.renderer.prepare_source_target(scene, extent))?)
-            }
-        } else {
-            None
-        };
-        // Prepare before changing surface/target ownership. Failure keeps the
-        // previous complete extent; zero-size windows never create a target.
-        self.config.width = size.width;
-        self.config.height = size.height;
-        self.surface.configure(&self.renderer.device, &self.config);
-        if let Some(target) = source_target {
-            self.source_target = Some(target);
+        if self.renderer.source_scene().is_some(){
+            let extent=resolution.extent(SourceExtent::new(size.width,size.height)?,device_ratio)?;
+            if self.source_target.as_ref().is_none_or(|t|t.extent()!=extent){self.replace_source_target(extent,cache,runtime)?;}
         }
+        // Surface mutation follows successful complete target preparation.
+        self.config.width=size.width;self.config.height=size.height;self.device_ratio=device_ratio;self.resolution=resolution;
+        self.surface.configure(&self.renderer.device,&self.config);
         self.depth = if self.source_target.is_some() {
             None
         } else {
@@ -3001,7 +2997,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -3054,6 +3050,7 @@ impl App {
                 canopy:self.canopy_edit_available(),
                 light_fx:self.light_fx_edit_available(),
                 filtering:self.filtering_edit_available(),
+                sharpness:self.sharpness_edit_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5321,6 +5318,14 @@ impl App {
         descriptor.flags = wgpu::InstanceFlags::debugging();
         let instance = wgpu::Instance::new(descriptor);
         let size = window.inner_size();
+        let device_ratio=window.scale_factor();
+        let target_inputs=(||->Result<_>{
+            let resolution=sop_render::render_resolution::Resolution::new(self.graphics_settings.inputs().max_ratio,self.options.dpr)?;
+            let extent=resolution.extent(SourceExtent::new(size.width.max(1),size.height.max(1))?,device_ratio)?;
+            let credit=if source_lighting{self.streaming.as_ref().map(|stream|native_render_targets::Credit::reserve(&stream.cache,sop_render::source_scene::TargetQuote::new(extent,if source_atmosphere{4}else{1},prepare_post,prepare_ambient,prepare_mirror)?)).transpose()?}else{None};
+            Ok((resolution,extent,credit))
+        })();
+        let (resolution,target_extent,target_credit)=match target_inputs{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source target admission: {error:#}")));return;}};
         let surface = match instance.create_surface(window) {
             Ok(surface) => surface,
             Err(error) => {
@@ -5334,6 +5339,7 @@ impl App {
         self.runtime.spawn(async move {
             let result: Result<Gpu> = async {
                 // Declared before Renderer: failed candidates drop resources first.
+                let mut target_credit=target_credit;
                 let mut city_people_credit = city_people_credit;
                 let mesh = if let Some(mvp) = &mvp {
                     &mvp.world.mesh
@@ -5456,7 +5462,7 @@ impl App {
                 let mut shop_signs_error = None;
                 let source_target = if source_lighting {
                     let state = source_state.context("requested source lighting inputs absent")?;
-                    let extent = SourceExtent::new(config.width, config.height)?;
+                    let extent = target_extent;
                     let packet = if source_atmosphere {
                         lighting::sky_frame_with_surfaces(
                             initial_sky.as_ref().context("initial sky absent")?,
@@ -5651,9 +5657,11 @@ impl App {
                     let target = renderer
                         .prepare_source_target(
                             &ready,
-                            SourceExtent::new(config.width, config.height)?,
+                            target_extent,
                         )
                         .await?;
+                    renderer.wait_source_preparation().await?;
+                    if let Some(credit)=&mut target_credit{credit.prepared(&target)?;}
                     renderer.install_source_scene(ready)?;
                     // Spray authenticates the actual installed Source scene.
                     // This same preparation order is reused for GPU recovery.
@@ -5820,7 +5828,7 @@ impl App {
                     surface,
                     config,
                     depth,
-                    source_target,
+                    source_target,resolution,device_ratio,target_credit,target_failed_credit:None,
                     sky_source,
                     display_source,
                     facade_atlas_source,
@@ -6112,13 +6120,9 @@ impl App {
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
         let (width, height) = (gpu.config.width, gpu.config.height);
-        let (texture, capture_format, source_capture_target, capture_draw) = if let Some(scene) =
-            r.source_scene()
-        {
-            let extent = SourceExtent::new(width, height)?;
-            let target = self
-                .runtime
-                .block_on(r.prepare_source_target(scene, extent))?;
+        let (texture, capture_format, source_capture_target, capture_draw) = if r.source_scene().is_some() {
+            let extent = gpu.render_extent()?;
+            let target=gpu.source_target.as_ref().context("capture actual current Source target unavailable")?;
             let texture = r.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("encoded source capture UNORM"),
                 size: wgpu::Extent3d {
@@ -6163,25 +6167,26 @@ impl App {
             let packet=self.weather_packet(packet,extent)?;
             let packet=self.sun_shadow_packet(packet,extent)?;
             // The Source canvas capture is the post-processed picture.
-            let packet=self.post_packet_for(packet,extent,Some(&target))?;
-            let packet=self.mirror_packet_for(packet,extent,Some(&target))?;
+            let packet=self.post_packet_for(packet,extent,Some(target))?;
+            let packet=self.mirror_packet_for(packet,extent,Some(target))?;
             // Its own river picture for exactly this camera and drawing buffer.
             let packet=self.river_packet_for(packet,extent,true)?;
             let packet=packet.with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
-                &target,
+                target,
                 OutputAttachment {
                     view: &view,
-                    extent,
+                    extent:extent.viewport(),
                     format: OutputFormat::Rgba8Unorm,
                 },
                 self.camera.context("no camera")?,
                 &packet,
             )?;
             tracing::debug!(
-                temporary_hdr_bytes = target.texture_bytes(),
+                temporary_hdr_bytes = 0,
+                reused_world_target_bytes=target.resource_bytes(),
                 retained_window_hdr_bytes = gpu.source_target.as_ref().map(|t| t.texture_bytes()),
-                "independent source capture target"
+                "reused accepted Source capture target"
             );
             (
                 texture,
@@ -6359,8 +6364,8 @@ impl App {
         record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),"shell_chunks":r.world_shell_chunks(),
             "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["scene_samples"] = r.source_scene().map(|s| s.sample_count()).into();
+        record["capture_reuses_window_target"] = source_capture_target.is_some().into();
         record["capture_samples"] = source_capture_target
-            .as_ref()
             .map(|s| s.sample_count())
             .into();
         record["traffic_bodies_cpu_bytes"] = self
@@ -6394,11 +6399,9 @@ impl App {
         record["shared_lighting"] = self.lighting_status();
         record["retained_texture_bytes"] = r.retained_texture_bytes().into();
         record["capture_hdr_texture_bytes"] = source_capture_target
-            .as_ref()
             .map_or(0, ReadySourceTarget::texture_bytes)
             .into();
         record["capture_post_texture_bytes"] = source_capture_target
-            .as_ref()
             .map_or(0, ReadySourceTarget::post_texture_bytes)
             .into();
         record["window_hdr_texture_bytes"] = gpu
@@ -6466,6 +6469,7 @@ impl App {
  "fog":{"color":s.atmosphere.fog.color,"near":s.atmosphere.fog.near,"far":s.atmosphere.fog.far,"enabled":s.atmosphere.fog.enabled},
  "dome":{"zenith":s.atmosphere.dome.zenith,"horizon":s.atmosphere.dome.horizon,"cloud_lit":s.atmosphere.dome.cloud_lit,"cloud_base":s.atmosphere.dome.cloud_base,"disc":s.atmosphere.dome.disc,"glow":s.atmosphere.dome.glow,"dusk":s.atmosphere.dome.dusk,"sun":s.atmosphere.dome.sun,"shade":s.atmosphere.dome.shade,"air":s.atmosphere.dome.air}}))},
             "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":(!self.options.source_atmosphere).then_some([0.38,0.55,0.72])}))});
+        status["resolution"]=self.sharpness_status();
         // (Attached after: the object above is at json! macro recursion depth.)
         status["mirror"]=self.mirror_status();
         status["river_mirror"]=self.river_status();
@@ -9926,7 +9930,7 @@ impl ApplicationHandler<Event> for App {
                     stream.device_reset();
                 }
                 if let Some(window) = &self.window {
-                    if let Err(error) = gpu.resize(window.inner_size(), &self.runtime) {
+                    if let Err(error) = gpu.resize(window.inner_size(), &self.runtime,self.streaming.as_ref().map(|s|&s.cache),window.scale_factor()) {
                         self.fail(event_loop, format!("source target preparation: {error:#}"));
                         return;
                     }
@@ -10013,11 +10017,21 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.window.as_ref().unwrap().request_redraw();
             }
+            WindowEvent::ScaleFactorChanged{..}=>{
+                if let(Some(gpu),Some(window))=(&mut self.gpu,&self.window){
+                    if let Err(error)=gpu.resize(window.inner_size(),&self.runtime,self.streaming.as_ref().map(|s|&s.cache),window.scale_factor()){
+                        self.graphics_settings.refuse(sop_app::settings::Row::Sharpness,&error);
+                        tracing::warn!(%error,"pixel ratio resize refused; previous complete Source target retained");
+                    }
+                    window.request_redraw();
+                }
+            }
             WindowEvent::Resized(size) => {
                 let begin = Instant::now();
                 if let Some(gpu) = &mut self.gpu {
-                    if let Err(error) = gpu.resize(size, &self.runtime) {
-                        self.fail(event_loop, format!("resize target preparation: {error:#}"));
+                    if let Err(error) = gpu.resize(size, &self.runtime,self.streaming.as_ref().map(|s|&s.cache),self.window.as_ref().map_or(1.,|w|w.scale_factor())) {
+                        self.graphics_settings.refuse(sop_app::settings::Row::Sharpness,&error);
+                        tracing::warn!(%error,"resize refused; previous complete Source target retained");
                         return;
                     }
                     self.profiler.trace.span("resize", begin, None);
@@ -10498,7 +10512,7 @@ impl ApplicationHandler<Event> for App {
                 let source_packet = if self.options.source_lighting {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
-                        SourceExtent::new(gpu.config.width, gpu.config.height).and_then(|extent| {
+                        gpu.render_extent().and_then(|extent| {
                             lighting::sky_frame_with_surfaces(
                                 self.sky_state.as_ref().context("source sky absent")?,
                                 self.camera.context("source sky camera absent")?,
@@ -10514,7 +10528,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.map(|packet|packet.with_ground_materials(self.graphics_settings.ground())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.map(|packet|packet.with_ground_materials(self.graphics_settings.ground())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.sun_shadow_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -10614,8 +10628,9 @@ impl ApplicationHandler<Event> for App {
                         self.counter_frames += 1;
                     }
                     wgpu::CurrentSurfaceTexture::Outdated => {
-                        if let Err(error) = gpu.resize(size, &self.runtime) {
-                            self.fail(event_loop, format!("outdated target: {error:#}"));
+                        if let Err(error) = gpu.resize(size, &self.runtime,self.streaming.as_ref().map(|s|&s.cache),self.window.as_ref().map_or(1.,|w|w.scale_factor())) {
+                            self.graphics_settings.refuse(sop_app::settings::Row::Sharpness,&error);
+                            tracing::warn!(%error,"outdated resize pending; previous complete Source target retained");
                             return;
                         }
                     }
