@@ -167,9 +167,9 @@ impl Scene {
         let b = &self.backend;
         let dynamic = r.hatch.iter().filter(|_| original)
             .map(|h| h.query_aabb(b).map(|a| (None, Body { body: h.body(), collider: h.collider() }, a)))
-            .chain(r.owned.iter().filter(|v| Some(v.id) == owned)
+            .chain(r.owned.iter().filter(|v| Some(v.id) == owned || plan.contains(v.id))
                 .map(|v| v.hatch.query_aabb(b).map(|a| (Some(v.id), Body { body: v.hatch.body(), collider: v.hatch.collider() }, a))))
-            .chain(r.riders.slots.iter().flatten().filter(|v| plan.contains(v.id))
+            .chain(r.riders.slots.iter().flatten().filter(|v| plan.contains(v.id) || Some(v.id) == owned)
                 .map(|v| v.bike.query_aabb(b).map(|a| (Some(v.id), Body { body: v.bike.body(), collider: v.bike.collider() }, a))));
         self.person_queries.get_or_insert_with(Box::default)
             .begin(b, dynamic, self.props.iter().map(|p| p.body), epoch, self.steps + 1)
@@ -624,7 +624,33 @@ impl Scene {
     ) -> Result<(), Error> {
         self.prepare_r2_owned_original(epoch,id,car,matrix,Some((original,original_matrix)))
     }
+    fn validate_r2_owned_handback(&self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&Car,matrix:[[f64;4];4])->Result<(),Error>{
+        self.check_epoch(epoch)?;RigidPose::from_matrix(matrix)?;
+        let r=self.r2.as_ref().ok_or(Error::ForeignSource)?;
+        let old=r.owned.as_ref().ok_or(Error::ForeignSource)?;
+        if r.pending||old.id!=id||car.physical.is_some()||!old.hatch.matches(car)
+            ||old.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=old.hatch.wheel_count()||!m.valid_wheels()),|b|!b.matches(id,car,matrix,epoch,self.steps)){
+            return Err(Error::ForeignSource);
+        }
+        Ok(())
+    }
+    /// A real App exit has published this exact lease back to its provider.
+    /// No slot pressure or missing/stale witness may orphan the current owner.
+    pub fn handback_r2_owned(&mut self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&Car,matrix:[[f64;4];4])->Result<bool,Error>{
+        self.validate_r2_owned_handback(epoch,id,car,matrix)?;
+        let r=self.r2.as_mut().unwrap();
+        let Some(slot)=r.riders.slots.iter().position(Option::is_none)else{return Ok(false);};
+        let old=r.owned.take().unwrap();
+        r.riders.slots[slot]=Some(super::ridden::Rider{id:old.id,bike:old.hatch,birth:old.birth});
+        Ok(true)
+    }
     pub fn prepare_r2_owned_original(&mut self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&Car,matrix:[[f64;4];4],original:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
+        self.prepare_r2_owned_original_with_previous(epoch,id,car,matrix,original,None)
+    }
+    /// A role exchange moves the same two linear controllers, never their bodies.
+    /// The previous owner must still supply its actual current Car/readback.
+    #[allow(clippy::too_many_arguments,reason="Borrowed exact old/new owners at the existing pre-solve boundary")]
+    pub fn prepare_r2_owned_original_with_previous(&mut self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&Car,matrix:[[f64;4];4],original:Option<(&Car,[[f64;4];4])>,previous:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>)->Result<(),Error>{
         self.check_epoch(epoch)?;
         if car.burnt==Some(true)&&!u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::City(id))){return Err(Error::ForeignSource);}
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
@@ -633,8 +659,14 @@ impl Scene {
             return Err(Error::ForeignSource);
         }
         if let Some(v)=r.riders.slots.iter().flatten().find(|v|v.id==id) && (!v.bike.matches(car)||v.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=v.bike.wheel_count()||!m.valid_wheels()),|b|!b.matches(id,car,matrix,epoch,self.steps))){return Err(Error::ForeignSource);}
+        let changing = r.owned.as_ref().is_some_and(|v|v.id!=id);
+        if changing {
+            let (old_id,old_car,old_matrix)=previous.ok_or(Error::ForeignSource)?;
+            self.validate_r2_owned_handback(epoch,old_id,old_car,old_matrix)?;
+            if !r.riders.contains(id) { return Err(Error::ForeignSource); }
+        } else if previous.is_some() { return Err(Error::ForeignSource); }
         if let Some(v) = &r.owned
-            && (v.id != id
+            && !changing && (v.id != id
                 || !v.hatch.matches(car)
                 || v.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=v.hatch.wheel_count()),|b|!b.matches(id,car,matrix,epoch,self.steps)))
             {
@@ -660,6 +692,19 @@ impl Scene {
             original.map(|(c,m)|footprint(c,m)).transpose()?,
             Some(footprint(car, matrix)?),
         )?;
+        if changing {
+            let r=self.r2.as_mut().unwrap();
+            // Reuse the next controlled car's occupied roster slot. Even a full
+            // roster needs no extra slot, controller allocation or body teardown.
+            let slot=r.riders.slots.iter().position(|v|v.as_ref().is_some_and(|v|v.id==id)).unwrap();
+            let mut next=r.riders.slots[slot].take().unwrap();
+            let old=r.owned.take().unwrap();
+            r.riders.slots[slot]=Some(super::ridden::Rider{id:old.id,bike:old.hatch,birth:old.birth});
+            next.bike.player_adopted();
+            r.owned=Some(OwnedVehicle{id,hatch:next.bike,birth:next.birth,last:None});
+            let _=self.prepare_r2_contact_budget(epoch)?;
+            return Ok(());
+        }
         if self.r2.as_ref().unwrap().owned.is_some(){let _=self.prepare_r2_contact_budget(epoch)?;return Ok(());}
         RigidPose::from_matrix(matrix)?;
         let (mut hatch,birth) = if let Some((mut bike,birth))=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();(bike,birth)}else{(if car.requires_external_import(){super::owned::Controller::insert_stopped(&mut self.backend,car,matrix,epoch,Some(id),self.steps)?}else{super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?},Some(super::ridden::Birth::new(id,car,matrix,epoch,self.steps)))};

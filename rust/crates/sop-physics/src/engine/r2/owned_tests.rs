@@ -537,7 +537,12 @@ fn real_home_named_road_families_keep_same_finite_body_through_contact_and_takeo
         (FourWheelClass::Taxi,CityVehicle::PLAYER_TAXI_NAME),
     ]{ridden_vehicle_home(Car::from_profile(vehicle::profile(class,Some(name)).unwrap(),1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap());}
 }
-fn ridden_vehicle_home(car:Car){
+fn ridden_vehicle_home(car:Car){ridden_vehicle_home_impl(car,false);}
+#[test]
+fn real_home_two_city_controls_exchange_without_recreating_bodies(){
+    ridden_vehicle_home_impl(Car::new(1.8,-184.,std::f64::consts::FRAC_PI_2),true);
+}
+fn ridden_vehicle_home_impl(car:Car,exchange:bool){
     let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
@@ -580,6 +585,72 @@ fn ridden_vehicle_home(car:Car){
     assert!(matches!(scene.retire(1,ticket),Err(Error::Pinned(_))));
     eprintln!("same-Scene ridden actual shape={} records={}",scene.status().shape_reservation_bytes,scene.status().owned_bytes);
     assert!(scene.status().owned_bytes<super::super::R2_OWNER_RECORD_BYTES);
+    if exchange {
+        let mut support=Support::default();support.track(&*tile.world,5.5,-184.);
+        let mut police=CityVehicle::from_restored_four_wheel(&budget,&ids,
+            Car::from_profile(vehicle::profile(FourWheelClass::Police,None).unwrap(),5.5,-184.,std::f64::consts::FRAC_PI_2).unwrap(),
+            support,"#c9ced2").unwrap();
+        let other=police.id();
+        let pm=pose(&police.car,&police.support,&tile.world);
+        let mut prepared=super::super::ridden::empty_prepared();
+        prepared[0]=Some(super::super::ridden::Prepared{vehicle:&police,matrix:pm,intent:None});
+        scene.set_r2_ridden_footprints(&prepared).unwrap();
+        scene.prepare_r2(1,&hatch,hm,&input).unwrap();
+        scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
+        let other_handle=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==other).unwrap().bike.body();
+        let mut rows=super::super::ridden::empty_inputs();
+        rows[0]=Some(super::super::ridden::Input{vehicle:&mut police,matrix:pm,intent:None});
+        scene.run_r2_pair_ridden(1,&mut hatch,None,Some((id,&mut bike.car,None)),&input,Default::default(),&mut rows).unwrap();
+        drop(rows);
+        scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
+        hs.track(&*tile.world,hatch.x,hatch.y);bike.support.track(&*tile.world,bike.car.x,bike.car.y);police.support.track(&*tile.world,police.car.x,police.car.y);
+        let counts=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len());
+        let hm=pose(&hatch,&hs,&tile.world);let bm=pose(&bike.car,&bike.support,&tile.world);let pm=pose(&police.car,&police.support,&tile.world);
+        // Existing callers cannot silently replace an owned body. Wrong epoch
+        // and stale previous-owner readbacks leave both controllers untouched.
+        assert!(matches!(scene.prepare_r2_owned_original(1,other,&police.car,pm,Some((&hatch,hm))),Err(Error::ForeignSource)));
+        assert!(scene.prepare_r2_owned_original_with_previous(2,other,&police.car,pm,Some((&hatch,hm)),Some((id,&bike.car,bm))).is_err());
+        let stamp=bike.car.external_motion;bike.car.external_motion.as_mut().unwrap().sequence+=1;
+        assert!(matches!(scene.prepare_r2_owned_original_with_previous(1,other,&police.car,pm,Some((&hatch,hm)),Some((id,&bike.car,bm))),Err(Error::ForeignSource)));
+        bike.car.external_motion=stamp;
+        assert_eq!(scene.r2_owned_id(),Some(id));
+        assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len()),counts);
+        let before=(serde_json::to_value(&bike.car).unwrap(),serde_json::to_value(&police.car).unwrap());
+        let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&bike,matrix:bm,intent:None});
+        scene.set_r2_ridden_footprints(&prepared).unwrap();
+        scene.prepare_r2_owned_original_with_previous(1,other,&police.car,pm,Some((&hatch,hm)),Some((id,&bike.car,bm))).unwrap();
+        scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
+        assert_eq!(scene.r2_owned_id(),Some(other));assert!(scene.r2_ridden_ids().any(|key|key==id));
+        assert_eq!(scene.r2.as_ref().unwrap().owned.as_ref().unwrap().hatch.body(),other_handle);
+        assert_eq!(scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==id).unwrap().bike.body(),handle.unwrap());
+        assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len()),counts);
+        assert_eq!((serde_json::to_value(&bike.car).unwrap(),serde_json::to_value(&police.car).unwrap()),before);
+        let mut rows=super::super::ridden::empty_inputs();rows[0]=Some(super::super::ridden::Input{vehicle:&mut bike,matrix:bm,intent:None});
+        scene.run_r2_pair_ridden(1,&mut hatch,None,Some((other,&mut police.car,None)),&input,Default::default(),&mut rows).unwrap();drop(rows);
+        scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
+        hs.track(&*tile.world,hatch.x,hatch.y);bike.support.track(&*tile.world,bike.car.x,bike.car.y);police.support.track(&*tile.world,police.car.x,police.car.y);
+        assert_eq!(scene.steps(),counts.0+1);
+        for car in [&bike.car,&police.car]{assert!(car.physical.is_none());let m=car.external_motion.unwrap();assert_eq!((m.owner,m.sequence),(1,scene.steps()));assert!(m.valid_wheels());}
+        let hm=pose(&hatch,&hs,&tile.world);let bm=pose(&bike.car,&bike.support,&tile.world);let pm=pose(&police.car,&police.support,&tile.world);
+        let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&police,matrix:pm,intent:None});scene.set_r2_ridden_footprints(&prepared).unwrap();
+        scene.prepare_r2_owned_original_with_previous(1,id,&bike.car,bm,Some((&hatch,hm)),Some((other,&police.car,pm))).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
+        assert_eq!(scene.r2.as_ref().unwrap().owned.as_ref().unwrap().hatch.body(),handle.unwrap());
+        assert_eq!(scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==other).unwrap().bike.body(),other_handle);
+        assert_eq!((scene.backend.world.bodies.len(),scene.backend.world.colliders.len()),(counts.1,counts.2));
+        assert!(ids.is_live(id)&&ids.is_live(other));
+        assert!(scene.handback_r2_owned(1,id,&bike.car,bm).unwrap());
+        assert_eq!(scene.r2_owned_id(),None);
+        assert!(scene.r2_ridden_ids().any(|key|key==id)&&scene.r2_ridden_ids().any(|key|key==other));
+        assert_eq!(scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==id).unwrap().bike.body(),handle.unwrap());
+        // Exact Source retirement can remove one returned body; repeating that
+        // notice never removes the other actual lease/controller.
+        scene.retire_r2_car(1,Some(other)).unwrap();scene.retire_r2_car(1,Some(other)).unwrap();
+        assert!(!scene.r2_ridden_ids().any(|key|key==other));assert!(scene.r2_ridden_ids().any(|key|key==id));
+        assert_eq!(scene.backend.world.bodies.len(),counts.1-1);
+        assert_eq!(scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==id).unwrap().bike.body(),handle.unwrap());
+        eprintln!("same-Scene two-city controller exchange: original/Hatch/Police same handles, epoch1 step{}",scene.steps());
+        return;
+    }
     // A genuine new candidate footprint can require2_2 before Original does.
     // Missing collider IR publishes demand without adding/advancing a body.
     let mut support=Support::default();support.track(&*tile.world,1.8,-60.);
