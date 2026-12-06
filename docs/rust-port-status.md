@@ -1,12 +1,20 @@
 # Rust engine port: remaining-stage ledger
 
-## Current R111 integration, 6 December
+## Current playable integration, R116 on 6 December
 
 Whole Source filtering52a8ac94 and Native build identity/version notice9f12272c
-are integrated. Their prior coherent production/default/test declarations and
-the unchanged packaging33-pass/11-asset-skip evidence are reused. The combined
-Native production and ordinary settings/identity acceptance remain pending;
-no Native update feed, automatic download or live version request is claimed.
+are integrated and linked. Native17ae3429/source59a4ea48 passes actual EN/CS
+help/credits/services/offline identity, warmed paused GPU destruction/recreation
+and60 steps in1796526008850-4428. Existing saved-foot route1796526237122-8556
+also passes real first-person/settings, all5 filtering-chip changes, compatible
+preference persistence and GPU recreation. Source17ae's exact embedded record
+matches its CLI; provenance remains self-reported. Packaging33-pass/11-asset-skip
+evidence is reused. No Native update feed, download or live version check is claimed.
+
+Tram shift0a0171fd is integrated with the actual manual service, J briefing/HUD,
+five distinct stop closures, passenger rewards, deadlines and Source done.tram/
+earnings patch. Both affected Core tests execute and pass; Native shift driving,
+menu/save/fresh acceptance remains pending the next compatible Native candidate.
 
 Browser18279636/source43a1a8d7 passes cold walking, Original Hatch boarding,
 real engine/tyre/horn audio, a muted horn causing actual pedestrian reaction,
@@ -26,7 +34,15 @@ lamp cases all execute and pass, including the unchanged refusal guard. The
 combined04ad3b44 route1796522616814-10324 gets past it and reaches730 Scene
 steps, then refuses canonical standing-contact preflight Limit. The owner is
 fixing actual conservative two-dimensional candidate work, retaining all actors,
-scratch and work bounds. This complete lifecycle remains failed/open.
+scratch and work bounds. The corrected conservative206-root/1058-slot dense case
+still refused work65537 at52_60 row54 in R113. Wholee2ed5ae3 now uses unchanged
+lower-stem proof first and paid canonical upper-wood nodes, adding16,272B records
+before construction with unchanged shapes/body/work caps. R116's first focused
+build failed archive write due disk112; generated-only compression preserved all
+SHA256/source/frozen/failed receipts. R116b's affected retry builds; fitted upper
+geometry/node/brute-hit coverage passes, while the production-width dense case
+still refuses work65538 at51_59 row46. The full road lifecycle remains failed/open;
+no new full GPU replay is treated as necessary before reducing this actual work.
 
 Complete browser radio38928b93 includes actual-owner warm/linger, epoch-safe
 station memory, Source policy controls, bounded storage/media, saves and host
@@ -36,7 +52,12 @@ the bounded radio controls/media/save check using local station fixtures, includ
 the expected failed station. The later route audit fails because the existing
 1,089,740B paid radio loan was absent from named host owners.2fb6509d attributes
 the actual loan and keeps strict equality; complete moving route, both backend
-coverage and full audio/platform acceptance remain open. No Claude worker runs.
+coverage and full audio/platform acceptance remain open. Laterf4e03634 closes
+that CPU audit and drives the real route, then holds on a missing collider.
+273c2360 preserves the actual Support(tile) as required same-policy work and a
+typed diagnostic. Actuala4d20ea2 instead reaches pedestrian scatter failure in
+1796526693623-30012;024fd7b5 preserves the original lifecycle error for diagnosis,
+without accepting it or changing movement/IDs/time. No Claude worker runs.
 
 Shadefd040c80 now streams every genuine candidate through the existing bounded
 plane-overlay cells instead of refusing at the query-bank boundary. It retains
@@ -47,12 +68,22 @@ bytes8,140,552). The failed receipt is preserved; the presentation owner is
 removing proven no-effect cuts without changing geometry or limits. That whole
 correctione637e832 and its focused common World/Physics/probe build pass; the
 plane reference passes but real2_2 still refuses overlay cells at the same face
-(work8,574,721/bytes8,140,552). Arrangement complexity remains a real blocker.
-Native
+(work8,574,721/bytes8,140,552). That failure remains failed. The complete correction
+ae81231d now passes the exact actual-module probe and safety reference:320 Source
+faces,58,305 vertices,2,621,664B retained,8,140,552B preparation and9,084,042 work,
+all within unchanged limits. It removes empty-overlap cuts in uncovered regions
+without inventing coverage. Native17ae includes the producer; ordinary affected
+Eye/TPV/top views remain. Native
 feature/default/Wasm strict checks and both production links pass. Native04ad3b44
 and matching browser1e3eb80d are frozen; both actual failed runs are preserved.
 This common batch covers the compatible changes. Unchanged accepted
 bike/tram/headlight/stair/UI lifecycles are reused; failed receipts remain failed.
+
+The R112 warmed recovery failure1796524323115-26248 was stale dead-page GPU
+accounting: reset_render ran only after replacement publication, blocking M013
+cold upload prepayment. fbb86a48 clears those receipts immediately after actual
+old-renderer drop in observed/explicit loss, before new admission. CPU geometry,
+physics and full upload payment remain; the actual R113 paused recovery passes.
 
 ## Playable R107 progress, 6 December
 
