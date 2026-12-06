@@ -154,19 +154,63 @@ pub struct AdmissionSupport {
     kind:sop_core::driving::VehicleKind,
     level:Option<i32>,
     external:Option<(u64,u64)>,
+    consumer:bool,
 }
 impl AdmissionSupport {
     pub fn new(v:&CityVehicle)->Result<Self,sop_core::play::native_car::Error>{
         let c=&v.car;let d=c.dimensions();
-        Ok(Self{id:v.id(),region:sop_core::play::native_car::readiness_region(c,1./60.)?,pose:[c.x,c.y,c.h,c.vx,c.vy,c.w,c.pitch,c.roll,c.lean()],dimensions:[d.length,d.width,d.height,c.mass()],kind:c.kind(),level:v.support.level,external:c.external_motion.map(|s|(s.owner,s.sequence))})
+        Ok(Self{id:v.id(),region:sop_core::play::native_car::readiness_region(c,1./60.)?,pose:[c.x,c.y,c.h,c.vx,c.vy,c.w,c.pitch,c.roll,c.lean()],dimensions:[d.length,d.width,d.height,c.mass()],kind:c.kind(),level:v.support.level,external:c.external_motion.map(|s|(s.owner,s.sequence)),consumer:false})
     }
-    pub fn matches(self,v:&CityVehicle)->bool{Self::new(v).is_ok_and(|now|self==now)}
+    pub fn legacy_consumer(v:&CityVehicle)->Result<Self,super::Error>{
+        Self::legacy_consumer_car(v.id(),&v.car,v.support.level)
+    }
+    /// Host supplies its actual controlled full ID and the SAME Car/support;
+    /// no temporary CityVehicle, lease or body is constructed for this proof.
+    pub fn legacy_consumer_car(id:CityActorId,c:&Car,level:Option<i32>)->Result<Self,super::Error>{
+        let d=c.dimensions();let region=super::actors::legacy_car_consumer_region(c)?.ok_or(super::Error::Invalid)?;
+        Ok(Self{id,region,pose:[c.x,c.y,c.h,c.vx,c.vy,c.w,c.pitch,c.roll,c.lean()],dimensions:[d.length,d.width,d.height,c.mass()],kind:c.kind(),level,external:c.external_motion.map(|s|(s.owner,s.sequence)),consumer:true})
+    }
+    pub fn cpu_only(self)->bool{self.consumer}
+    pub fn matches_car(self,id:CityActorId,car:&Car,level:Option<i32>)->bool{self.consumer&&Self::legacy_consumer_car(id,car,level).is_ok_and(|now|self==now)}
+    pub fn matches(self,v:&CityVehicle)->bool{if self.consumer{Self::legacy_consumer(v).is_ok_and(|now|self==now)}else{Self::new(v).is_ok_and(|now|self==now)}}
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle::{self,FourWheelClass}};
+    #[test]
+    fn captured_consumer17_requests_actual_source51_59_without_gpu_or_new_identity(){
+        use sop_world::streaming::{Budget,Cache,Coverage,Demand,TileId};
+        let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let index=sop_world::MapIndex::decode(&std::fs::read(public.join("data/praha_now/index.json")).unwrap()).unwrap();
+        let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,1024).unwrap();
+        let leases:Vec<_>=(0..17).map(|_|ids.allocate().unwrap()).collect();
+        let profile=vehicle::profile(FourWheelClass::Sedan,Some("Nordwerk|Corvan|2.0 D")).unwrap();
+        let car=Car::from_profile(profile,-4311.496323229619,1945.7246843170378,-1.3989367487849689).unwrap();
+        let mut support=Support::default();support.level=Some(0);support.height=Some(12.870054135806702);
+        let mut vehicle=CityVehicle::from_restored_four_wheel(&graph,&ids,car,support,"#123456").unwrap();
+        vehicle.car.vx=2.33636790209393;vehicle.car.vy= -13.445215616981857;
+        assert_eq!((vehicle.id().slot(),vehicle.id().generation()),(17,1));
+        let proof=AdmissionSupport::legacy_consumer(&vehicle).unwrap();assert!(proof.cpu_only()&&proof.matches(&vehicle));
+        assert!((proof.region[0][0]+4326.629603785174).abs()<1e-10);
+        assert!((proof.region[0][1]-1930.5914037614823).abs()<1e-10);
+        let coverage=Coverage::new(&index);assert_eq!(coverage.at(proof.region[0]),Some(TileId(51,59)));
+        let tiles:Vec<_>=coverage.source_support(proof.region).unwrap().collect();assert_eq!(tiles.len(),4);assert!(tiles.contains(&TileId(51,59)));
+        let mut cache:Cache<()>=Cache::new(Budget::default()).unwrap();
+        cache.reconcile(tiles.iter().map(|&tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
+        let ticket=cache.resident(TileId(51,59)).unwrap().ticket;
+        assert!(cache.resident(ticket.tile).unwrap().cpu_required());assert!(!cache.resident(ticket.tile).unwrap().gpu_requested());
+        assert_eq!(cache.resident(ticket.tile).unwrap().gpu_bytes,0);
+        cache.reconcile(tiles.iter().map(|&tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
+        assert_eq!(cache.resident(ticket.tile).unwrap().ticket,ticket,"same held CPU query does not churn optional render generations");
+        vehicle.car.x+=0.1;assert!(!proof.matches(&vehicle));vehicle.car.x-=0.1;
+        let old=vehicle.id();drop(vehicle);let returned=ids.allocate().unwrap();assert_eq!(returned.id().slot(),old.slot());assert_ne!(returned.id(),old);
+        let car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,Some("Nordwerk|Corvan|2.0 D")).unwrap(),-4311.496323229619,1945.7246843170378,0.).unwrap();
+        assert!(!proof.matches_car(returned.id(),&car,Some(0)),"reused slot cannot authenticate the old Source query");
+        drop(leases);
+        eprintln!("captured consumer17 proof={}B CPU-only missing={:?} region={:?}",std::mem::size_of::<AdmissionSupport>(),ticket,proof.region);
+    }
     #[test]
     fn captured_mixed_bridge_rider_keeps_real_level_and_refuses_missing_floor(){
         struct Ramp{missing:bool,lower:f64}

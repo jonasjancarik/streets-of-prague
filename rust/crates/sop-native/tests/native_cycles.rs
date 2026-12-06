@@ -21,6 +21,8 @@ mod native_traffic;
 #[allow(dead_code)]
 #[path = "../src/native_city_continuation.rs"]
 mod native_city_continuation;
+#[cfg(feature="rapier-physics")]
+mod native_physics{pub use sop_physics::*;}
 use native_crowd::NativeCrowd;
 use native_motion::NativeMotion;
 use native_motion_bridge::{NativeMotionBridge, PresentationReadiness, cycles};

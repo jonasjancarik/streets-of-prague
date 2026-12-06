@@ -210,6 +210,17 @@ pub fn legacy_car_consumer_with_riders(
         }
         Err(_) => return Err(Error::Invalid),
     }
+    let Some(bounds)=legacy_car_consumer_region(car)? else{return Ok(Some("actual_legacy_consumer_motion_bound"));};
+    if ![bounds[0][0],car.x,bounds[1][0]].into_iter().all(|x| {
+        [bounds[0][1],car.y,bounds[1][1]].into_iter().all(|y|world.ready(x,y))
+    }) {return Ok(Some("actual_legacy_consumer_swept_support"));}
+    Ok(None)
+}
+/// The SAME Source consumer envelope used by the guard above. A refused
+/// actual owner can request these CPU Worlds without inventing floor or GPU
+/// readiness, changing the solve or guessing a second safety radius.
+pub fn legacy_car_consumer_region(car:&sop_core::driving::Car)->Result<Option<[[f64;2];2]>,Error>{
+    sop_core::driving::body_contact::validate(car).map_err(|_|Error::Invalid)?;
     let accel = car.four_wheel().map_or_else(
         || match car.kind() {
             sop_core::driving::VehicleKind::TwoWheel(k) => {
@@ -223,20 +234,13 @@ pub fn legacy_car_consumer_with_riders(
     let d = car.dimensions();
     let consumer = (d.length / 2. + d.width / 2. + speed * 0.05 + 2.5).max(8.);
     if consumer > 16. {
-        return Ok(Some("actual_legacy_consumer_motion_bound"));
+        return Ok(None);
     }
     let span = consumer + speed * super::DT + 6.4 + 0.01;
     if !span.is_finite() || span > 32. {
-        return Ok(Some("actual_legacy_consumer_motion_bound"));
+        return Ok(None);
     }
-    if ![-span, 0., span].into_iter().all(|dx| {
-        [-span, 0., span]
-            .into_iter()
-            .all(|dy| world.ready(car.x + dx, car.y + dy))
-    }) {
-        return Ok(Some("actual_legacy_consumer_swept_support"));
-    }
-    Ok(None)
+    Ok(Some([[car.x-span,car.y-span],[car.x+span,car.y+span]]))
 }
 pub struct Inputs {
     values: Box<[Option<Snapshot>; PROXY_CAPACITY]>,

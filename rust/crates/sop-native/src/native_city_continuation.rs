@@ -1,5 +1,15 @@
 //! One Main-owned continuation of an already-consumed Game/Scene prefix.
 //! Each Source consumer retains its own opaque choice/contact cursor.
+/// A Source arrest/recovery prefix already consumed for this fixed step.
+/// Streaming retains the same controls and authenticated CPU/body demand.
+#[cfg(feature="rapier-physics")]
+#[derive(Clone,Copy)]
+pub(crate) struct Prefix{
+    pub epoch:u32,
+    pub dt:f64,
+    pub controls:sop_core::driving::Controls,
+    pub support:Option<crate::native_physics::driver::AdmissionSupport>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
     PlayerAir,
@@ -41,6 +51,9 @@ pub(crate) struct ContactPrefix {
 
 pub(crate) fn contact_record_bytes() -> usize {
     std::mem::size_of::<Option<ContactPrefix>>()
+        // The real pre-solve owner/pose support proof and held controls share
+        // this retained GraphMemory before admission; no unmetered side bank.
+        + {#[cfg(feature="rapier-physics")]{std::mem::size_of::<Option<Prefix>>()}#[cfg(not(feature="rapier-physics"))]{0}}
         + std::mem::size_of::<Option<sop_core::network::GraphMemory>>()
         + crate::native_motion::NativeMotion::continuation_bytes()
         + crate::native_motion_bridge::NativeMotionBridge::continuation_bytes()
