@@ -163,6 +163,7 @@ impl SourceFramePacket {
     #[cfg(not(target_arch="wasm32"))]
     pub fn with_car_probe(mut self,input:crate::car_probe::Input)->Self{self.car_probe=Some(input);self}
     /// A pending donor keeps completed cubes but must never advance capture.
+    #[cfg(not(target_arch="wasm32"))]
     pub fn hold_car_probe(mut self)->Self{self.car_probe=None;self}
     pub fn with_people_shadows(mut self,simple:bool)->Self{self.people_simple=simple;self}
     pub fn with_standing_signs(mut self,enabled:bool)->Self{self.standing_signs=enabled;self}
