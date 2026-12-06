@@ -30,6 +30,14 @@ struct Angles {
     segments: Vec<[f64; 4]>,
     _cpu: TemporaryCpu,
 }
+/// One accepted presentation context, captured together before the update.
+struct Frame {
+    eye: [f64; 3],
+    radius: f64,
+    epoch: u32,
+    held: bool,
+    wet: f64,
+}
 pub struct State {
     angles: [Option<Angles>; 9],
     models: render::Models,
@@ -79,12 +87,15 @@ impl State {
         &mut self,
         stream: &Streaming,
         r: &sop_render::Renderer,
-        eye: [f64; 3],
-        radius: f64,
-        epoch: u32,
-        held: bool,
-        wet: f64,
+        frame: Frame,
     ) -> Result<()> {
+        let Frame {
+            eye,
+            radius,
+            epoch,
+            held,
+            wet,
+        } = frame;
         ensure!(
             eye.into_iter().chain([radius, wet]).all(f64::is_finite) && radius >= 0.,
             "ironwork actual view/weather"
@@ -422,11 +433,13 @@ impl App {
         let result = state.advance(
             stream,
             &gpu.renderer,
-            camera.eye,
-            radius,
-            self.scene_epoch,
-            held,
-            self.progress.weather.conditions().wet,
+            Frame {
+                eye: camera.eye,
+                radius,
+                epoch: self.scene_epoch,
+                held,
+                wet: self.progress.weather.conditions().wet,
+            },
         );
         if let Err(e) = &result {
             state.error = Some(format!("{e:#}"));
