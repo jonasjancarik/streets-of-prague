@@ -106,6 +106,9 @@ pub struct RigidExternalContact {
 /// Source police/inspector people remain in their actual owners. No lease or
 /// mutable Person escapes; foreign/stale effects must refuse without mutation.
 pub trait ExternalPeople {
+    /// A genuine service object can outlive its removed loose car. Read-only;
+    /// this never makes the retained data a body/contact candidate again.
+    fn references_source_car(&self,_id:CityActorId)->bool{false}
     /// Optional actual primary namespace for a borrowed independent service.
     fn namespace(&self) -> Option<&sop_core::city_identity::CityIds> { None }
     #[cfg(feature = "rapier-physics")]

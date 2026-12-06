@@ -4,6 +4,8 @@ use crate::native_motion::{Key, NativeMotion};
 use sop_core::{driving::Car, support::Support, taxi_mission::Error};
 /// An authenticated real-effects borrow for one synchronous mission callback.
 pub trait FireJobs {
+    fn ignite_retired(&mut self,_epoch:u64,_proof:&Ignition)->Result<bool,Error>{Ok(false)}
+    fn retired_cars(&self)->&[sop_core::traffic::CityVehicle]{&[]}
     fn ready(&self, epoch: u64) -> Result<(), Error>;
     fn contains(&self, key: Key) -> bool;
     fn spawn_ready(&self, epoch: u64) -> Result<(), Error>;
@@ -81,7 +83,7 @@ impl NativeMissionFire {
 }
 /// Built from an actual borrowed car; the immutable borrow ends before commit.
 /// The host validates every field again before changing only real damage.
-pub(crate) struct Ignition {
+pub struct Ignition {
     pub key: Key,
     pub raise: bool,
     pub baseline: f64,

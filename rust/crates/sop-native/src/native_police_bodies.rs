@@ -63,6 +63,12 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
         }
         self.refuse=refuse;Ok(self)
     }
+    pub(crate) fn references_source_car(&self,key:Key)->bool{
+        self.fire.as_deref().is_some_and(|f|f.references(match key{Key::Foreground=>sop_core::fire::Key::Original,Key::City(id)=>sop_core::fire::Key::City(id)}))
+            ||match key{Key::Foreground=>false,Key::City(id)=>self.police.as_deref().is_some_and(|p|p.references_source_car(id))
+                ||self.medical.as_deref().is_some_and(|m|m.references_source_car(id))
+                ||self.refuse.as_deref().is_some_and(|r|r.references_source_car(id))}
+    }
     fn cars(&self) -> &[Chase] {
         self.police.as_deref().map_or(&[], |p| p.cars.as_slice())
     }

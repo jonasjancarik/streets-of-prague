@@ -124,6 +124,7 @@ impl NativeMotion {
                         }
                         let n = self.loose.len();
                         self.loose.push(LooseVehicle {
+                            standing: Default::default(),
                             vehicle,
                             settled: false,
                             held: false,
@@ -229,6 +230,7 @@ impl NativeMotion {
                             }
                             let j = self.loose.len();
                             self.loose.push(LooseVehicle {
+                                standing: Default::default(),
                                 vehicle,
                                 settled: false,
                                 held: false,

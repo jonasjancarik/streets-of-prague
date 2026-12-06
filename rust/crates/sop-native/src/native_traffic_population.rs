@@ -231,7 +231,7 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         admission: VehicleAdmission,
         ready: &mut impl FnMut(VehicleNeed) -> bool,
-        on_city_life: &mut impl FnMut(&CityLife, &mut dyn FnMut() -> f64) -> Result<bool, NetworkError>,
+        on_city_life: &mut impl FnMut(&CityLife, &mut dyn FnMut() -> f64, &mut NativeTraffic) -> Result<bool, NetworkError>,
         mut on_bus_refill:Option<&mut BusRefillFn<'_>>,
         on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,
         before_life:&mut Option<&mut BeforeLifeFn<'_>>,
@@ -343,10 +343,10 @@ impl NativeTraffic {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn advance_population_with_sources(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:impl FnOnce(&CityLife,&mut dyn FnMut()->f64)->Result<(),NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let mut once=Some(on_city_life);
-        self.advance_population_polling(graph,world,frame,random,ready,receipt,&mut|life,random|{once.take().ok_or(NetworkError::Invalid("replayed immediate city life"))?(life,random)?;Ok(true)},on_bus_refill,on_retired,&mut None).and_then(|done|if done{Ok(())}else{Err(NetworkError::Invalid("immediate life consumer held"))})
+        self.advance_population_polling(graph,world,frame,random,ready,receipt,&mut|life,random,_traffic|{once.take().ok_or(NetworkError::Invalid("replayed immediate city life"))?(life,random)?;Ok(true)},on_bus_refill,on_retired,&mut None).and_then(|done|if done{Ok(())}else{Err(NetworkError::Invalid("immediate life consumer held"))})
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn advance_population_polling(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:&mut impl FnMut(&CityLife,&mut dyn FnMut()->f64)->Result<bool,NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,before_life:&mut Option<&mut BeforeLifeFn<'_>>)->Result<bool,NetworkError>{
+    pub(super) fn advance_population_polling(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:&mut impl FnMut(&CityLife,&mut dyn FnMut()->f64,&mut NativeTraffic)->Result<bool,NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,before_life:&mut Option<&mut BeforeLifeFn<'_>>)->Result<bool,NetworkError>{
         let g = frame.game;
         // A resource/readiness-interrupted batch resumes its remaining attempts.
         // Population timers freeze while interrupted; real admitted cars still move.
@@ -410,7 +410,7 @@ impl NativeTraffic {
                     sequence: self.steps,
                     clock: frame.clock,
                 };
-                if !on_city_life(&life,random)? {return Ok(false);}
+                if !on_city_life(&life,random,self)? {return Ok(false);}
                 self.population_life=false;
             }
             self.spawn_t -= frame.dt;

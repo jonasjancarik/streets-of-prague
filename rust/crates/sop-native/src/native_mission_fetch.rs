@@ -18,12 +18,14 @@ pub trait Cars {
 pub struct Actual<'a, B> {
     bodies: &'a B,
     motion: &'a NativeMotion,
+    retired: &'a [sop_core::traffic::CityVehicle],
 }
 impl<'a, B: HostBodies> Actual<'a, B> {
     pub fn new(bodies: &'a B, motion: &'a NativeMotion) -> Self {
-        Self { bodies, motion }
+        Self { bodies, motion, retired: &[] }
     }
 }
+impl<'a,B:HostBodies> Actual<'a,B>{pub fn with_retired(mut self,retired:&'a [sop_core::traffic::CityVehicle])->Self{self.retired=retired;self}}
 impl<B: HostBodies> Cars for Actual<'_, B> {
     fn current(&self) -> Option<Key> {
         self.bodies
@@ -32,8 +34,8 @@ impl<B: HostBodies> Cars for Actual<'_, B> {
             .then_some(self.bodies.controlled_key())
     }
     fn body(&self, key: Key) -> Option<&Car> {
-        self.bodies.body(key).map(|b| b.car).or_else(|| match key {
-            Key::City(id) => self.motion.vehicle(id).map(|v| &v.car),
+        self.bodies.body(key).map(|b| b.car).or_else(||self.bodies.source_storage(key).map(|b|b.0)).or_else(|| match key {
+            Key::City(id) => self.motion.vehicle(id).or_else(||self.retired.iter().find(|v|v.id()==id)).map(|v| &v.car),
             Key::Foreground => None,
         })
     }

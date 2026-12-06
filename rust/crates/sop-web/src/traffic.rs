@@ -12,6 +12,7 @@ pub(crate) mod roads;
 pub(crate) mod assets;
 mod ridden;
 mod prepare;
+mod life;
 mod step;
 mod boot;
 pub(crate) mod people;

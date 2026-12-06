@@ -4,6 +4,7 @@ use sop_core::traffic::{CarKey, ObstacleKind};
 pub(crate) trait Environment {
     type World: Ground;
     fn world(&self) -> &Self::World;
+    fn retained_cart(&self,_id:CityActorId)->Result<Option<Cart>,NetworkError>{Ok(None)}
     fn offscreen(&self, point: Point) -> bool;
     /// Real Ground residency only; this does not request another Scene cook.
     fn scope(&self, point: Point, padding: f64) -> Result<bool, NetworkError>;
