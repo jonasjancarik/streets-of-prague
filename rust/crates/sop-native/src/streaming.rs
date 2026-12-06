@@ -23,6 +23,7 @@ use std::{
 use winit::event_loop::EventLoopProxy;
 mod r1_upgrade;
 mod sun_shadows;
+mod probe_interest;
 mod local_mist;
 mod lamp_shadows;
 mod landmarks;
@@ -52,7 +53,7 @@ const POLE_NATIVE_BYTES:usize=0;
 /// Ground relief/sky-view atlas slots: the 49 resident pages, the one R1
 /// replacement page that coexists with its old page, and one spare.
 pub(crate) const GROUND_RELIEF_CAPACITY:u32=51;
-const CPU_ADMISSION_BYTES:usize=crate::native_view_distance::CPU_BYTES+view_distance::CPU_BYTES+sop_render::SOURCE_VIEW_PAGE_CPU_BYTES+sop_render::signal_heads::CUE_CPU_BYTES+sop_render::source_mirror::DRIVER_HEADER_CPU_BYTES+sop_render::car_probe::SHADER_CPU_BYTES+sop_render::car_probe::OFF_CPU_BYTES+sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* independent required sign quote and unused loan */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
+const CPU_ADMISSION_BYTES:usize=probe_interest::CPU_BYTES+crate::native_car_probe::CPU_BYTES+crate::native_view_distance::CPU_BYTES+view_distance::CPU_BYTES+sop_render::SOURCE_VIEW_PAGE_CPU_BYTES+sop_render::signal_heads::CUE_CPU_BYTES+sop_render::source_mirror::DRIVER_HEADER_CPU_BYTES+sop_render::car_probe::SHADER_CPU_BYTES+sop_render::car_probe::OFF_CPU_BYTES+sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* independent required sign quote and unused loan */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* prepaid waiting actor buffer */
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
@@ -132,6 +133,7 @@ pub struct Streaming {
     facades: Option<Arc<TrackedAssets>>,
     landmark_assets: Option<Arc<TrackedAssets>>,
     pub(crate) view_distance:view_distance::State,
+    probe_interest:probe_interest::State,
     uploads: BTreeMap<Ticket, usize>,
     last_demand: Option<Instant>,
     required_actor_gpu_wait: Option<usize>,
@@ -642,7 +644,7 @@ impl Streaming {
                 kind: "stream",
             }),
             landmark_assets: None,
-            view_distance:Default::default(),
+            view_distance:Default::default(),probe_interest:Default::default(),
             facades: facade_cache
                 .map(|location| {
                     Ok::<_, anyhow::Error>(Arc::new(TrackedAssets {
@@ -2043,11 +2045,12 @@ mod tests {
         assert!(cache.owns_temporary_gpu(&authentic));assert_eq!(foreign.gpu_limit(),128);
     }
 
-    fn test_coverage(cols: u32, rows: u32, tile: f64) -> Coverage {
+    fn test_coverage(cols:u32,rows:u32,tile:f64)->Coverage{Coverage::new(&test_index(cols,rows,tile))}
+    fn test_index(cols: u32, rows: u32, tile: f64) -> MapIndex {
         let tiles: Vec<_> = (0..cols)
             .flat_map(|i| (0..rows).map(move |j| [i, j, 0]))
             .collect();
-        Coverage::new(&MapIndex::decode(serde_json::json!({"format":2,"area":"role-cache","built":"test","size":[f64::from(cols)*tile,f64::from(rows)*tile],"origin":[0,0],"tile":tile,"cols":cols,"rows":rows,"tiles":tiles,"terrain":{"n":2,"step":tile}}).to_string().as_bytes()).unwrap())
+        MapIndex::decode(serde_json::json!({"format":2,"area":"role-cache","built":"test","size":[f64::from(cols)*tile,f64::from(rows)*tile],"origin":[0,0],"tile":tile,"cols":cols,"rows":rows,"tiles":tiles,"terrain":{"n":2,"step":tile}}).to_string().as_bytes()).unwrap()
     }
     fn local() -> PlayOptions {
         PlayOptions {
@@ -2258,6 +2261,16 @@ mod tests {
         assert_eq!(demand.len(),49);let before=demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>();
         assert!(view_distance::State::add(&coverage,view,&mut tiles,&mut demand).is_err());
         assert_eq!(demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>(),before);
+
+        let index=test_index(16,16,250.);let coverage=Coverage::new(&index);
+        let cube=probe_interest::collect(&coverage,&index,[1125.,1125.],None).unwrap();assert_eq!(cube.len,9);
+        assert!(cube.iter().any(|id|id==TileId(3,3)));assert!(cube.iter().any(|id|id==TileId(5,5)));
+        let both=probe_interest::collect(&coverage,&index,[1125.,1125.],Some([1875.,1875.])).unwrap();assert_eq!(both.len,18);
+        let mut circular=sop_world::streaming::NearbyTiles::new(9).unwrap();coverage.around([1125.,1125.],150.,&mut circular).unwrap();assert_eq!(circular.entries().len(),5,"radius query omits four real cube corners");
+        assert!(probe_interest::collect(&coverage,&index,[149.,1125.],None).is_err());
+        let mut hole=index.clone();hole.tiles.retain(|t|t[0]!=3||t[1]!=3);assert!(probe_interest::collect(&Coverage::new(&hole),&hole,[1125.,1125.],None).is_err());
+        demand.clear();demand.extend((0..16).flat_map(|i|(0..16).map(move|j|TileId(i,j))).filter(|id|!cube.iter().any(|t|t==*id)).take(49).map(|tile|Demand{tile,priority:17,required:false,cpu_required:true,gpu_requested:false}));
+        let before=demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>();assert!(cube.add(&mut demand).is_err());assert_eq!(demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>(),before);
 
     }
 

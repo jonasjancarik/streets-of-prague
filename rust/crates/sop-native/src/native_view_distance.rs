@@ -101,6 +101,7 @@ impl App {
         match request {
             Ok(request) => {
                 self.view_distance.request = Some(request);
+                self.graphics_settings.preparing();
                 self.sync_view_distance();
             }
             Err(error) => self.graphics_settings.refuse(Row::StreetDistance, &error),

@@ -6,14 +6,19 @@ use sop_render::{CameraUniform,source_scene::{SourceExtent,SourceFramePacket}};
 impl App{
  pub(super) fn sun_shadow_packet(&self,packet:SourceFramePacket,extent:SourceExtent)->Result<SourceFramePacket>{
   if let Some(stream)=&self.streaming{stream.clear_sun_shadow_interest();}
-  let packet=if !self.graphics_settings.inputs().probe{packet.with_car_probe(sop_render::car_probe::Input::off(u64::from(self.scene_epoch)))}else{packet};
+  let packet=if !self.graphics_settings.inputs().probe{packet.with_car_probe(sop_render::car_probe::Input::off(u64::from(self.scene_epoch)))}else{packet.hold_car_probe()};
   if !self.options.source_atmosphere{return Ok(packet);}
   let (Some(view),Some(camera),Some(lighting),Some(mvp))=(self.street_lamps.view,self.camera,self.lighting_state,&self.mvp)else{return Ok(packet);};
   let terrain=|x:f64,y:f64|self.streaming.as_ref().and_then(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).find_map(|p|p.world.lamp_terrain(x,y))).or_else(||mvp.world.lamp_terrain(x,y));
   let Some(centre_terrain)=terrain(view.point[0],view.point[1])else{return Ok(packet);};
   let ground=if self.photo.active(){centre_terrain}else if let Some(stream)=&self.streaming{self.game.active_ground(stream).height(view.point[0],view.point[1])}else{self.game.active_ground(mvp.world.as_ref()).height(view.point[0],view.point[1])};
   anyhow::ensure!(ground.is_finite(),"sun shadow current actual support");
-  let packet=packet.with_car_probe(sop_render::car_probe::Input::from_source(view.point,ground,u64::from(self.scene_epoch),self.graphics_settings.inputs().probe)?);
+  let mut packet=packet;
+  if self.graphics_settings.inputs().probe&&let(Some(stream),Some(gpu))=(&self.streaming,&self.gpu){
+   let working=gpu.renderer.car_probe_capture_anchor();stream.set_probe_interest(self.scene_epoch,&mvp.world.index,Some(view.point),working)?;
+   // Missing requested content holds accepted cubes and the warmup clock.
+   if stream.probe_interest_ready(self.scene_epoch,view.point,working,&gpu.renderer).unwrap_or(false){packet=packet.with_car_probe(sop_render::car_probe::Input::from_source(view.point,ground,u64::from(self.scene_epoch),true)?);}
+  }
   // Source retains its overhead screen-up while in street view. Native's
   // established overhead view is north-up; genuine Photo uses its actual up.
   let up=if camera.up[0].hypot(camera.up[2])>0.5{[camera.up[0],camera.up[2]]}else{[0.,-1.]};

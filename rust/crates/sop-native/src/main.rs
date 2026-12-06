@@ -947,6 +947,7 @@ struct App {
     /// Settings > Graphics: refusals and counts (owners keep the effect).
     graphics_settings: native_graphics_settings::State,
     view_distance: native_view_distance::State,
+    probe_request:native_car_probe::State,
     image_quality:sop_render::texture_resolution::ImageQuality,
     /// Platform reduce-motion request for Source "Use device setting".
     reduced_motion: Option<bool>,
@@ -10516,6 +10517,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 sample.driver_ms = elapsed(driver_clock);
                 self.sync_view_distance();
+                self.sync_car_probe_interest();
                 self.sync_stored_ground_spacing();
                 let stream_clock = self.profiler.clock();
                 if let Err(e)=self.synchronize_r1(){self.fail(event_loop,format!("R1 source admission: {e:#}"));return;}
@@ -10667,6 +10669,7 @@ impl ApplicationHandler<Event> for App {
                 if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 self.poll_ground_spacing();
                 self.poll_view_distance();
+                self.poll_car_probe();
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
                 self.start_screen_frame();
@@ -11546,7 +11549,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         character_ready: None,
         settings_receipt: None,
         settings_motion_blur: None,
-        graphics_settings: Default::default(),view_distance:Default::default(),image_quality,
+        graphics_settings: Default::default(),view_distance:Default::default(),probe_request:Default::default(),image_quality,
         reduced_motion: native_reduced_motion::read(),
         eye_motion: None,
         pause_menu: native_pause_menu::Menu::default(),

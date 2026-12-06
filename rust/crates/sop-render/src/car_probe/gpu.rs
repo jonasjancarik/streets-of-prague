@@ -583,6 +583,7 @@ impl Renderer {
             size: frame::SIZE,
         }
     }
+    pub fn car_probe_capture_anchor(&self)->Option<[f64;2]>{self.car_probe.as_ref().and_then(|p|p.state.lock().unwrap().capture_anchor())}
     pub fn car_probe_ready(&self) -> bool {
         self.car_probe_failed.is_none()
             && self
