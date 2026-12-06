@@ -1,6 +1,10 @@
 # Use the normal Rust installation, or the optional checkout-local portable toolchain.
 $CargoArgs = $args
 $ErrorActionPreference = 'Stop'
+if ($CargoArgs.Count -gt 0 -and $CargoArgs[0] -in @('native-release-plan', 'native-release')) {
+    & node (Join-Path $PSScriptRoot 'rust-native-build-identity.mjs') @CargoArgs
+    exit $LASTEXITCODE
+}
 $repo = Split-Path $PSScriptRoot -Parent
 $portable = Join-Path $repo '.local-rust'
 if (Test-Path (Join-Path $portable 'cargo/bin/cargo.exe')) {
