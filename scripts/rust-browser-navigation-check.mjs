@@ -15,12 +15,121 @@ function sourceSignal(turns,station,speed){
 const lit=clock=>((clock*1.5)%1+1)%1<.5;
 const storage=page=>page.evaluate(()=>{const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(!k.startsWith('save:')&&k!=='rust-browser:last-slot')o[k]=localStorage.getItem(k);}return o;});
 const keysOf=doc=>({top:Object.keys(doc).sort(),car:doc.car?Object.keys(doc.car).sort():null});
+// Source dev.ts fold (NFD, combining marks removed, lowercase).
+const fold=s=>s.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+
+// Find a place (F) on the open map with ordinary typing, arrows, Enter and
+// the map's own "Drive here". Names come from the area's real names.json via
+// the shared Rust parser; coordinates/links are Source forms. The centre of
+// the actual Ujezd index bbox [14.3985,50.0765,14.4155,50.0865] is its map
+// origin (a street block on Kampa/Ujezd); Vaclavske namesti (inside Prague,
+// past this map) and Brno (outside Prague) must be refused plainly. Any
+// geocoding request fails the check: this browser offers no online lookup.
+async function observeFind(page,status,step){
+ const report={};
+ const external=[];const watch=r=>{if(/nominatim|geocod/i.test(r.url()))external.push(r.url());};page.on('request',watch);
+ const ui=()=>page.evaluate(()=>__rust.map.search());
+ const owner=async()=>(await status()).directions.map.search;
+ const goal=async()=>(await status()).directions.satnav.goal;
+ async function openFind(){
+  await page.keyboard.press('KeyN');
+  await page.waitForFunction(()=>__rust.map.shown(),null,{timeout:10000});
+  await page.keyboard.press('KeyF');
+  await page.waitForFunction(()=>{const s=__rust.map.search();return s.shown&&s.focused;},null,{timeout:10000});
+  assert(await page.evaluate(()=>__rust.map.paused()),'Find a place keeps the map’s pause');
+ }
+ async function typeQuery(text){
+  await page.keyboard.press('Control+A');await page.keyboard.press('Backspace');
+  await page.keyboard.type(text,{delay:10});
+  await page.waitForFunction(t=>__rust.map.search().view?.query===t,text,{timeout:10000});
+  const u=await ui();
+  assert(u.shown&&u.focused&&await page.evaluate(()=>__rust.map.shown()&&__rust.map.paused()),'typing stays in the field (no map, pause or game key)');
+  return u;
+ }
+ const before=await goal();
+ await openFind();
+ await page.waitForFunction(()=>!['waiting','loading'].includes(__rust.status().directions.map.search?.names),null,{timeout:30000});
+ let o=await owner();report.names=o.names;report.funding=o.funding;report.catalogue=o.catalogue;
+ assert.equal(o.funding.ui,16384,'search owner prepaid from the Source Cache');assert(o.funding.ui_required<=o.funding.ui);
+ assert.equal(o.address_lookup,'unavailable');
+ if(o.names==='ready'){
+  assert(o.catalogue.rows>0&&o.catalogue.credit>=o.catalogue.retained_bytes,'catalogue paid by its exact invoice: '+JSON.stringify(o.catalogue));
+  // Accent-free typing finds the real Czech street name (Source fold/rank).
+  let u=await typeQuery('vsehrd');
+  assert(u.rows.length>0&&u.rows.length<=8,'at most eight local results');
+  assert(u.rows.every(r=>fold(r.label).includes('vsehrd')),'every result contains the folded query');
+  assert(u.rows.some(r=>r.label==='Všehrdova'),'the map’s own Všehrdova (named in its street tiles) is in its names.json: '+JSON.stringify(u.rows));
+  for(let n=0;n<8&&!(u.rows.find(r=>r.selected)?.label==='Všehrdova');n++){await page.keyboard.press('ArrowDown');u=await ui();}
+  assert.equal(u.rows.find(r=>r.selected)?.label,'Všehrdova','arrows select the result');
+  o=await owner();const hit=o.hits.find(h=>h.label==='Všehrdova');assert(hit&&!hit.geographic);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>!__rust.map.search().shown&&__rust.map.view()?.selected,null,{timeout:30000});
+  let v=await page.evaluate(()=>__rust.map.view());
+  assert(await page.evaluate(()=>__rust.map.shown()&&__rust.map.paused()),'choosing a result keeps the map up and paused');
+  assert.equal(v.selected.name,'Všehrdova','the result keeps its own name on the map');
+  assert.deepEqual(v.selected.point,hit.point,'selected at the names.json point (map metres)');
+  assert.deepEqual(v.centre,hit.point,'the map centres on the result');
+  assert.deepEqual(await goal(),before,'nothing reaches the Satnav before Drive/Walk here');
+  const go=await page.evaluate(()=>document.querySelector('#map-go').textContent);assert.equal(go,v.go,'drive/walk choice preserved');
+  const plans=(await status()).directions.satnav.plans;
+  await page.click('#map-go');
+  await page.waitForFunction(()=>!__rust.map.shown(),null,{timeout:10000});
+  assert(!(await page.evaluate(()=>__rust.map.paused())),'Drive here restores the previous pause');
+  const g=await goal();assert.equal(g?.name,'Všehrdova');assert.deepEqual(g.point,hit.point,'the chosen place is the shared Satnav goal');
+  const until=Date.now()+60000;let s;
+  for(;;){s=await step(10,{throttle:0});if(s.directions.satnav.plans>plans&&!s.directions.satnav.hold)break;assert(Date.now()<until,'Satnav plans to the chosen place');}
+  report.named={hit,selected:v.selected,go,satnav:{plans:s.directions.satnav.plans,shown:s.directions.satnav.shown,driving:s.directions.satnav.driving}};
+  await openFind();
+  assert.equal((await ui()).value,'vsehrd','the last query is kept for the next search');
+ }else{
+  const u=await ui();assert(u.view.note,'unavailable names are explained, never shown as empty results: '+o.names);
+  report.names_note=u.view.note;
+ }
+ const kept=await goal();
+ // Coordinates (Source parseSpot, latitude first) select on the map only.
+ let u=await typeQuery('50.0815, 14.4070');
+ assert.deepEqual(u.rows.map(r=>r.label),['50.08150, 14.40700'],'one coordinate result');
+ o=await owner();assert(o.hits[0].geographic);assert.deepEqual(o.hits[0].point,[14.407,50.0815]);
+ await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>!__rust.map.search().shown&&__rust.map.view()?.selected?.name==='50.08150, 14.40700',null,{timeout:30000});
+ const coord=(await page.evaluate(()=>__rust.map.view())).selected;
+ assert(Math.hypot(...coord.point)<2,'the bbox centre is this map’s origin: '+JSON.stringify(coord.point));
+ // Back without confirming: the Satnav keeps its place; reopening shows it.
+ await page.keyboard.press('Escape');
+ await page.waitForFunction(()=>!__rust.map.shown(),null,{timeout:10000});
+ assert(!(await page.evaluate(()=>__rust.map.paused())));
+ assert.deepEqual(await goal(),kept,'closing the map without confirming keeps the Satnav place');
+ await openFind();
+ if(kept)assert.deepEqual((await page.evaluate(()=>__rust.map.view())).selected,{name:kept.name,point:kept.point},'the map reopens on the current place');
+ // A Mapy.cz link; then places this map cannot take, said plainly.
+ u=await typeQuery('https://mapy.com/zakladni?x=14.4070&y=50.0815&z=19');
+ assert.deepEqual(u.rows.map(r=>r.label),['50.08150, 14.40700'],'map link result');
+ await typeQuery('50.0755, 14.4378');await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>__rust.status().directions.map.search.note==='beyond',null,{timeout:10000});
+ assert((await ui()).shown&&(await ui()).view.note,'inside Prague but past this map: explained, search stays open');
+ await typeQuery('49.1951, 16.6068');await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>__rust.status().directions.map.search.note==='outside',null,{timeout:10000});
+ await typeQuery('Všehrdova 12');await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>__rust.status().directions.map.search.note==='address_unavailable',null,{timeout:10000});
+ report.refusals=(await ui()).view.note;
+ assert.deepEqual(await goal(),kept,'refused results never change the Satnav');
+ // Escape: back to the map, then the map closes and restores play.
+ await page.keyboard.press('Escape');
+ await page.waitForFunction(()=>!__rust.map.search().shown&&__rust.map.shown(),null,{timeout:10000});
+ await page.keyboard.press('Escape');
+ await page.waitForFunction(()=>!__rust.map.shown(),null,{timeout:10000});
+ assert(!(await page.evaluate(()=>__rust.map.paused())));
+ page.off('request',watch);
+ assert.deepEqual(external,[],'no online geocoding request');
+ report.cpu=(await status()).directions.map.search.funding;
+ return report;
+}
 
 export async function observeNavigation(page,out,record){
  const status=()=>page.evaluate(()=>__rust.status());
  const nav=()=>page.evaluate(()=>__rust.navigation());
  const step=(n,input={})=>page.evaluate(([n,input])=>__rust.step(n,input),[n,input]);
- const report={ordinary_controls:['KeyN','pointer click on map','map button','Enter','Escape','KeyK','KeyP','KeyE','throttle+Shift steps'],picks:[]};
+ const report={ordinary_controls:['KeyN','pointer click on map','map button','Enter','Escape','KeyK','KeyP','KeyE','throttle+Shift steps','KeyF','typing in the search field','ArrowDown'],picks:[]};
  const prefs=await storage(page);
  const saveBefore=JSON.parse(await page.evaluate(()=>__rust.saveSlot('hand:1700000000101',1700000000101)));
  // Availability is the real City/arrival readiness, explained when absent.
@@ -143,6 +252,8 @@ export async function observeNavigation(page,out,record){
  assert(!s.directions.indicators.frame?.published,'no glow on foot');
  report.on_foot_card=(await nav()).card;
  await page.keyboard.press('KeyE');s=await step(180);assert(s.game.driving,'re-entered the same car');
+
+ report.search=await observeFind(page,status,step);
 
  // Stop navigating from the map (K): no target, no line, no glow.
  await page.keyboard.press('KeyN');

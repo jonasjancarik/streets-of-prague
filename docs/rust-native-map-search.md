@@ -12,7 +12,10 @@ Confirm starts Satnav. There is no teleport, actor assignment or new movement.
 
 This adapts the lookup in Source src/dev.ts to the ordinary Native N map. The
 browser's ordinary start/poster-map UI is a different consumer and is not claimed
-implemented here. Local results retain Source prefix/UTF16-length/original-order
+implemented here. The browser N map's Find a place (F) reuses
+`native_map_search/data.rs` unchanged in behaviour (docs/rust-browser-navigation-indicators.md);
+its link reader is the one target split: Native keeps `reqwest::Url`, wasm32
+reads the page's own `URL`, exactly as Source parseSpot does. Local results retain Source prefix/UTF16-length/original-order
 ranking and eight hits. The actual Praha names.json has 9,539 entries/302,724 encoded
 bytes and 666,925 retained typed bytes. The Czech/Latin accent mappings cover this
 actual catalogue, with Unicode lowercase/combining-mark input handling; this is

@@ -480,10 +480,15 @@ pub struct Map {
     picture_centre: [f64; 2],
     selected: Option<Goal>,
     pending_point: Option<[f64; 2]>,
+    /// A chosen search result's own name while its streets are still loading.
+    pending_name: Option<Box<str>>,
     note: Option<&'static str>,
     revision: Option<u64>,
     dirty: bool,
     opens: u64,
+    /// Find a place (F): kept across map closes (its query and the area's
+    /// names), dropped with the Scene. Funded by its own Source Cache loans.
+    search: Option<Box<crate::place_search::Search>>,
 }
 pub struct Outcome {
     pub goal: Option<Goal>,
@@ -510,6 +515,7 @@ impl Map {
         self.half_height = 560.;
         self.selected = current.cloned();
         self.pending_point = None;
+        self.pending_name = None;
         self.active = true;
         self.revision = None;
         self.dirty = true;
@@ -520,6 +526,10 @@ impl Map {
     pub fn action(&mut self, action: Action) -> Result<Outcome> {
         ensure!(self.active, "map is closed");
         let mut out = Outcome { goal: None, clear: false, closed: false };
+        // Native: while Find a place is up only closing reaches the map.
+        if self.search_active() && !matches!(action, Action::Close) {
+            return Ok(out);
+        }
         match action {
             Action::Open => {}
             Action::Close => out.closed = true,
@@ -551,6 +561,10 @@ impl Map {
             self.active = false;
             self.prepared = None;
             self.pending_point = None;
+            self.pending_name = None;
+            if let Some(s) = self.search.as_deref_mut() {
+                s.close();
+            }
         } else {
             self.dirty = true;
         }
@@ -563,7 +577,7 @@ impl Map {
             pixel.into_iter().chain(extent).all(f64::is_finite) && extent[0] >= 1. && extent[1] >= 1.,
             "map pointer"
         );
-        if pixel[0] < 0. || pixel[1] < 0. || pixel[0] > extent[0] || pixel[1] > extent[1] {
+        if self.search_active() || pixel[0] < 0. || pixel[1] < 0. || pixel[0] > extent[0] || pixel[1] > extent[1] {
             return Ok(false);
         }
         let scale = self.half_height * 2. / extent[1];
@@ -576,6 +590,9 @@ impl Map {
     /// Keyboard/controller: the place under the middle of the map.
     pub fn pick_centre(&mut self, roads: &Roads, coverage: &Coverage, lang: Lang) -> Result<bool> {
         ensure!(self.active, "map is closed");
+        if self.search_active() {
+            return Ok(false);
+        }
         self.pick(self.centre, roads, coverage, lang)
     }
     pub fn selected(&self) -> Option<&Goal> {
@@ -588,11 +605,18 @@ impl Map {
     fn pick(&mut self, point: [f64; 2], roads: &Roads, coverage: &Coverage, lang: Lang) -> Result<bool> {
         let p = self.prepared.as_ref().context("map owner absent")?;
         let geo = p.projection.to_lon_lat(point[0], point[1])?;
-        if !p.city.contains(geo) || coverage.at(point).is_none() {
+        if !p.city.contains(geo) {
             self.note = Some("outside");
             return Ok(false);
         }
+        // Inside Prague but past this map's indexed ground: said plainly,
+        // never presented as a place the map covers.
+        if coverage.at(point).is_none() {
+            self.note = Some("beyond");
+            return Ok(false);
+        }
         self.pending_point = Some(point);
+        self.pending_name = None;
         self.selected = None;
         let selected = self.resolve_pick(roads, coverage, lang)?;
         self.dirty = true;
@@ -630,15 +654,90 @@ impl Map {
             self.note = Some("loading");
             return Ok(false);
         }
-        let label = if len == 0 {
+        let label = if let Some(label) = self.pending_name.as_deref() {
+            label
+        } else if len == 0 {
             if lang == Lang::Cs { "Místo v Praze" } else { "A spot in Prague" }
         } else {
             std::str::from_utf8(&name[..len])?
         };
         self.selected = Some(Goal::new(point, label.to_owned())?);
         self.pending_point = None;
+        self.pending_name = None;
         self.note = None;
         Ok(true)
+    }
+    pub fn search_active(&self) -> bool {
+        self.search.as_deref().is_some_and(crate::place_search::Search::active)
+    }
+    /// F / "Find a place" on the open map. Its owner is funded first; a
+    /// refusal leaves the map as it was and says so.
+    pub fn search_open(&mut self, cache: &Cache<PreparedTile>) -> Result<bool> {
+        ensure!(self.active, "map is closed");
+        if self.search.is_none() {
+            match crate::place_search::Search::new(cache) {
+                Some(s) => self.search = Some(s),
+                None => {
+                    self.note = Some("search_busy");
+                    return Ok(false);
+                }
+            }
+        }
+        if let Some(s) = self.search.as_deref_mut() {
+            s.open();
+        }
+        Ok(true)
+    }
+    /// The search owner (open or closed: a closed one still discards a stale
+    /// names read); callers check `active` before applying input.
+    pub fn search_mut(&mut self) -> Option<&mut crate::place_search::Search> {
+        self.search.as_deref_mut()
+    }
+    /// Native `search_pick`: the result goes through the same pick (Prague
+    /// outline, this map's coverage, street readiness) and keeps its own name;
+    /// the map centres on it and the search closes. A refused result keeps the
+    /// search open with the reason. Nothing reaches the Satnav until Confirm.
+    pub fn search_choose(&mut self, index: usize, roads: &Roads, coverage: &Coverage, lang: Lang) -> Result<bool> {
+        ensure!(self.active, "map is closed");
+        let search = self.search.as_deref().filter(|s| s.active()).context("place search is closed")?;
+        let (label, point, geographic) = search.hit(index)?;
+        // The name on the stack (no heap), the point in map metres.
+        let mut name = [0u8; 256];
+        ensure!(label.len() <= name.len(), "place name length");
+        let len = label.len();
+        name[..len].copy_from_slice(label.as_bytes());
+        let p = self.prepared.as_ref().context("map owner absent")?;
+        // A place the projection cannot carry (another continent) is simply
+        // outside Prague; it never becomes an error of the open map.
+        let local = (if geographic { p.projection.to_local(point[0], point[1]).ok() } else { Some(point) })
+            .filter(|l| l.iter().all(|v| v.is_finite() && v.abs() <= 1e7) && p.projection.to_lon_lat(l[0], l[1]).is_ok());
+        let (origin, size) = (p.index.origin, p.index.size);
+        let Some(point) = local else {
+            self.note = Some("outside");
+            if let Some(s) = self.search.as_deref_mut() {
+                s.refused(index, "outside");
+            }
+            return Ok(false);
+        };
+        let accepted = self.pick(point, roads, coverage, lang)?;
+        if let Some(note @ ("outside" | "beyond")) = self.note {
+            if let Some(s) = self.search.as_deref_mut() {
+                s.refused(index, note);
+            }
+            return Ok(false);
+        }
+        let label = std::str::from_utf8(&name[..len])?;
+        if let Some(goal) = self.selected.take() {
+            self.selected = Some(Goal::new(goal.point(), label.to_owned())?);
+        } else {
+            self.pending_name = Some(label.into());
+        }
+        self.centre = [point[0].clamp(-origin[0], size[0] - origin[0]), point[1].clamp(-origin[1], size[1] - origin[1])];
+        if let Some(s) = self.search.as_deref_mut() {
+            s.close();
+        }
+        self.dirty = true;
+        Ok(accepted)
     }
     /// While open: finish a pick whose streets arrived, and rebuild the street
     /// picture after a pan/zoom or newly accepted roads (no clock or actor).
@@ -699,8 +798,10 @@ impl Map {
             "stop":target.then(||t("Stop navigating","Ukončit navigaci")),
             "close":t("Back","Zpět"),
             "zoom_in":t("Zoom in","Přiblížit"),"zoom_out":t("Zoom out","Oddálit"),
-            "keys":t("Arrows move the map · +/− zoom · Enter choose · K stop navigating · Esc back","Šipky posun mapy · +/− přiblížení · Enter vybrat · K ukončit navigaci · Esc zpět"),
-            "note":self.note.map(|n|match n{"loading"=>t("Loading streets…","Načítání ulic…"),"outside"=>t("Pick a spot inside Prague.","Vyber místo uvnitř Prahy."),_=>t("Pick a place on the map first.","Nejdřív vyber místo na mapě.")}),
+            "keys":t("Arrows move the map · +/− zoom · Enter choose · F find a place · K stop navigating · Esc back","Šipky posun mapy · +/− přiblížení · Enter vybrat · F najít místo · K ukončit navigaci · Esc zpět"),
+            "find":t("Find a place","Najít místo"),
+            "note":self.note.map(|n|match n{"loading"=>t("Loading streets…","Načítání ulic…"),"outside"=>t("Pick a spot inside Prague.","Vyber místo uvnitř Prahy."),"beyond"=>t("This map doesn’t reach that place yet.","Tahle mapa tam zatím nesahá."),"search_busy"=>t("Find a place can’t open right now; the map still works.","Hledání místa teď nejde otevřít; mapa funguje dál."),_=>t("Pick a place on the map first.","Nejdřív vyber místo na mapě.")}),
+            "search":self.search.as_deref().filter(|s|s.active()).map(|s|s.view(lang)),
             "selected":self.selected.as_ref().map(|g|serde_json::json!({"name":g.name(),"point":g.point()})),
             "pending":self.pending_point,
             "centre":self.centre,"half_height":self.half_height,"me":me,"heading":heading,
@@ -709,9 +810,11 @@ impl Map {
     }
     pub fn cpu_bytes(&self) -> usize {
         self.prepared.as_ref().map_or(0, |p| p._credit.bytes())
+            + self.search.as_deref().map_or(0, crate::place_search::Search::cpu_bytes)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"active":self.active,"opens":self.opens,"centre":self.centre,"half_height":self.half_height,"selected":self.selected,"pending_point":self.pending_point,"note":self.note,"revision":self.revision,
-            "roads":self.prepared.as_ref().map(|p|p.roads.status()),"reserved_bytes":if self.prepared.is_some(){MAP_BYTES}else{0},"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes)})
+        serde_json::json!({"active":self.active,"opens":self.opens,"centre":self.centre,"half_height":self.half_height,"selected":self.selected,"pending_point":self.pending_point,"pending_name":self.pending_name,"note":self.note,"revision":self.revision,
+            "roads":self.prepared.as_ref().map(|p|p.roads.status()),"reserved_bytes":if self.prepared.is_some(){MAP_BYTES}else{0},"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes),
+            "search":self.search.as_deref().map(crate::place_search::Search::status)})
     }
 }

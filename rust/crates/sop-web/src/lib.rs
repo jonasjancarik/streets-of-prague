@@ -72,6 +72,13 @@ mod native_minimap;
 mod native_lane_assist;
 #[cfg(target_arch="wasm32")]
 mod directions;
+// Find a place (F) on the open map: the shared Native/Source dev.ts lookup
+// rules (names catalogue, folding, ranking, coordinates and map links).
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_map_search/data.rs"]
+mod native_map_search_data;
+#[cfg(target_arch="wasm32")]
+mod place_search;
 #[cfg(target_arch="wasm32")]
 mod assets{pub(crate) use crate::browser::FetchAssets as Assets;}
 #[cfg(target_arch="wasm32")]

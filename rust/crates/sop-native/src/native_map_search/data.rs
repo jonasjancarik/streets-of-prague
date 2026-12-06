@@ -195,6 +195,22 @@ fn pair(q: &str, places: usize) -> Option<[f64; 2]> {
     };
     Some(if a >= b { [a, b] } else { [b, a] })
 }
+/// Source `new URL(q).searchParams.get(key)` (first value): Native's URL
+/// parser; the browser host (wasm32) uses the page's own URL, as Source does.
+#[cfg(not(target_arch = "wasm32"))]
+fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String>> {
+    let url = reqwest::Url::parse(q).ok()?;
+    Some(move |key: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
+    })
+}
+#[cfg(target_arch = "wasm32")]
+fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String>> {
+    let params = web_sys::Url::new(q).ok()?.search_params();
+    Some(move |key: &str| params.get(key))
+}
 /// Source latitude,longitude ordering; returned longitude,latitude is explicit.
 pub fn coordinates(q: &str) -> Option<[f64; 2]> {
     let mut query = q.trim().to_owned();
@@ -210,24 +226,15 @@ pub fn coordinates(q: &str) -> Option<[f64; 2]> {
     let geo = if let Some(p) = at {
         p
     } else if query.starts_with("http:") || query.starts_with("https:") {
-        let url = reqwest::Url::parse(&query).ok()?;
-        let x = url
-            .query_pairs()
-            .find(|(k, _)| k == "x")
-            .and_then(|(_, v)| v.parse::<f64>().ok());
-        let y = url
-            .query_pairs()
-            .find(|(k, _)| k == "y")
-            .and_then(|(_, v)| v.parse::<f64>().ok());
+        let get = link_params(&query)?;
+        let x = get("x").and_then(|v| v.parse::<f64>().ok());
+        let y = get("y").and_then(|v| v.parse::<f64>().ok());
         if let Some((x, y)) = x.zip(y) {
             [y, x]
         } else {
-            query = url
-                .query_pairs()
-                .find(|(k, _)| k == "query")
-                .or_else(|| url.query_pairs().find(|(k, _)| k == "q"))
-                .or_else(|| url.query_pairs().find(|(k, _)| k == "viewpoint"))
-                .map(|(_, v)| v.into_owned())?;
+            query = get("query")
+                .or_else(|| get("q"))
+                .or_else(|| get("viewpoint"))?;
             pair(&query, 3)?
         }
     } else {

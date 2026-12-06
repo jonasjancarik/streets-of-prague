@@ -79,7 +79,7 @@ function openMap(){
  let s;try{s=JSON.parse(game.map_open());}catch{pause(mapWasPaused);notify(czech()?'Mapu teď nejde otevřít. Zkus to za chvíli.':'The map can’t open right now. Try again in a moment.');return false;}
  mapShown=true;mapBox.hidden=false;navBox.hidden=true;renderMap(s);mapCanvas.focus();return true;
 }
-function closeMapView(){mapShown=false;mapBox.hidden=true;mapView=null;mapRevision=null;mapSegments=null;pause(mapWasPaused);canvas.focus?.();serviceNav(true);}
+function closeMapView(){mapShown=false;mapBox.hidden=true;mapView=null;mapRevision=null;mapSegments=null;searchShown=false;searchBox.hidden=true;searchRevision=null;pause(mapWasPaused);canvas.focus?.();serviceNav(true);}
 function mapAction(action){
  if(!mapShown||mapBusy())return null;
  let s;try{s=JSON.parse(game.map_action(action));}catch(error){fail(error);return null;}
@@ -94,8 +94,9 @@ function mapPointer(event){
 function renderMap(s){
  mapView=s;
  const set=(id,text)=>{const e=document.querySelector(id);if(e.textContent!==(text||''))e.textContent=text||'';};
- set('#map-title',s.title);set('#map-question',s.question);set('#map-selected',s.selected?s.selected.name:s.hint);set('#map-note',s.note);set('#map-keys',s.keys);
- set('#map-go',s.go);set('#map-close',s.close);const stop=document.querySelector('#map-stop');stop.hidden=!s.stop;set('#map-stop',s.stop);
+ set('#map-title',s.title);set('#map-question',s.question);set('#map-selected',s.selected?s.selected.name:s.hint);set('#map-note',s.note);set('#map-keys',s.search?.keys??s.keys);
+ set('#map-go',s.go);set('#map-close',s.close);set('#map-find',s.find);const stop=document.querySelector('#map-stop');stop.hidden=!s.stop;set('#map-stop',s.stop);
+ renderSearch(s.search,set);
  mapCanvas.setAttribute('aria-label',s.selected?s.question+' '+s.selected.name:s.question+' '+s.hint);
  const cs=czech(),labels={left:cs?'Posunout mapu na západ':'Move the map west',right:cs?'Posunout mapu na východ':'Move the map east',up:cs?'Posunout mapu na sever':'Move the map north',down:cs?'Posunout mapu na jih':'Move the map south',zoom_in:s.zoom_in,zoom_out:s.zoom_out};
  for(const b of mapBox.querySelectorAll('[data-map]'))b.setAttribute('aria-label',labels[b.dataset.map]);
@@ -137,6 +138,57 @@ document.querySelector('#map-go').addEventListener('click',()=>mapAction('confir
 document.querySelector('#map-stop').addEventListener('click',()=>mapAction('stop'));
 for(const b of mapBox.querySelectorAll('[data-map]'))b.addEventListener('click',()=>mapAction(b.dataset.map));
 mapButton.addEventListener('click',()=>{mapButton.blur();if(mapShown)mapAction('close');else openMap();});
+// Find a place (F, or the map's "Find a place" button). Rust owns the query,
+// the area's names, the shared parser and the choice; the page forwards the
+// field's whole text (typing, IME commits, ordinary paste) and its keys, and
+// lists the results. A chosen result is only selected on the map: "Drive
+// here"/"Walk here" (or Enter on the map) is what starts the directions.
+const searchBox=document.querySelector('#map-search'),searchInput=document.querySelector('#map-search-input'),searchList=document.querySelector('#map-search-results'),mapButtons=document.querySelector('#map-buttons');
+let searchShown=false,searchBusy=false,searchRevision=null,searchComposing=false;
+const searchPadKeys={Escape:'close',Enter:'submit',KeyE:'submit',ArrowUp:'previous',ArrowDown:'next'};
+function renderSearch(q,set){
+ const open=!!q?.open,opened=open&&!searchShown;searchShown=open;searchBox.hidden=!open;mapButtons.hidden=open;
+ if(!open){searchRevision=null;searchInput.setAttribute('aria-expanded','false');searchInput.removeAttribute('aria-activedescendant');return;}
+ set('#map-search-title',q.title);set('#map-search-back',q.back);set('#map-search-note',q.note||(q.query?'':q.hint));
+ if(searchInput.placeholder!==q.label){searchInput.placeholder=q.label;searchInput.setAttribute('aria-label',q.label);}
+ searchList.setAttribute('aria-label',q.results);
+ // Rust's query is authoritative (a refused text restores the previous one).
+ if(!searchComposing&&searchInput.value!==q.query)searchInput.value=q.query;
+ if(q.revision!==searchRevision||opened){searchRevision=q.revision;
+  searchList.replaceChildren(...q.hits.map((h,i)=>{const li=document.createElement('li');li.id='map-search-hit-'+i;li.setAttribute('role','option');li.setAttribute('aria-selected',String(h.selected));li.dataset.index=String(i);li.textContent=h.label;return li;}));
+  searchInput.setAttribute('aria-expanded',String(q.hits.length>0));
+  if(q.selected===null||q.selected===undefined)searchInput.removeAttribute('aria-activedescendant');
+  else{searchInput.setAttribute('aria-activedescendant','map-search-hit-'+q.selected);document.querySelector('#map-search-hit-'+q.selected)?.scrollIntoView({block:'nearest'});}}
+}
+function openSearch(){
+ if(!mapShown||searchShown||mapBusy())return null;
+ let s;try{s=JSON.parse(game.map_search_open());}catch(error){fail(error);return null;}
+ const v=renderMap(s);if(searchShown){searchInput.focus();void serviceSearch();}return v;
+}
+function searchCall(call){
+ if(!mapShown||!searchShown||mapBusy())return null;
+ let s;try{s=JSON.parse(call());}catch(error){fail(error);return null;}
+ if(!s.open){closeMapView();return s;}
+ const v=renderMap(s);if(!searchShown)mapCanvas.focus();return v;
+}
+const searchAction=action=>searchCall(()=>game.map_search_action(action));
+const searchChoose=index=>searchCall(()=>game.map_search_choose(index));
+// The area's names read: an owned Rust job (its prepaid loan rides with it);
+// WebGame is never borrowed across the fetch, as serviceWorld.
+async function serviceSearch(){
+ if(searchBusy||!searchShown||mapBusy())return;
+ let job;try{job=game.map_search_job();}catch(e){fail(e);return;}if(!job)return;
+ searchBusy=true;
+ try{const result=await job.run();while(recovering||xrPreparing||sizing||sourceDraining)await new Promise(r=>setTimeout(r,16));
+  if(stopped){result.free();return;}const s=JSON.parse(game.map_search_finish(result));if(mapShown)renderMap(s);}
+ catch(e){fail(e);}finally{searchBusy=false;}
+}
+searchInput.addEventListener('compositionstart',()=>{searchComposing=true;});
+searchInput.addEventListener('compositionend',()=>{searchComposing=false;searchCall(()=>game.map_search_text(searchInput.value));});
+searchInput.addEventListener('input',e=>{if(searchComposing||e.isComposing)return;searchCall(()=>game.map_search_text(searchInput.value));});
+searchList.addEventListener('click',e=>{const li=e.target.closest('li');if(li&&searchShown)searchChoose(Number(li.dataset.index));});
+document.querySelector('#map-search-back').addEventListener('click',()=>searchAction('close'));
+document.querySelector('#map-find').addEventListener('click',()=>openSearch());
 // The owned Rust job holds its prepaid loan across IO; this host never borrows
 // WebGame across that await. Publish only outside existing GPU/XR mutable awaits.
 async function serviceWorld(){
@@ -383,6 +435,7 @@ function pollPad(dt){
  if(state.horn_tick)haptics.emit('tick');
  for(const change of state.changes){if(!change.down)continue;
   // The open map takes the controller: B back, A/X choose, D-pad move, LB/RB zoom.
+  if(mapShown&&searchShown){const a=searchPadKeys[change.key];if(a)searchAction(a);continue;}
   if(mapShown){const a=mapPadKeys[change.key];if(a)mapAction(a);continue;}
   if(change.key==='KeyE'&&!paused)game.interact();
   if(change.key==='Space'&&!paused)game.jump();
@@ -419,9 +472,15 @@ async function recover(){
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
 function frame(time){if(stepping||stopped||recovering||sourceDraining||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
 addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();
- // The open map takes the keys (native map: arrows, +/-, Enter/E, K, Esc); F5 still saves.
+ // The open map takes the keys (native map: arrows, +/-, Enter/E, K, F, Esc); F5 still saves.
  if(mapShown){const onButton=e.target instanceof HTMLButtonElement&&mapBox.contains(e.target),a=mapKeys[e.code];
-  if(e.code==='F5'){e.preventDefault();if(!e.repeat)try{save();}catch(error){notify(String(error));}}
+  if(e.code==='F5'){e.preventDefault();if(!e.repeat)try{save();}catch(error){notify(String(error));}return;}
+  // Find a place: other keys are the field's own text (never map or game
+  // controls); an IME composition keeps its Enter/arrows/Escape.
+  if(searchShown){if(e.isComposing||e.keyCode===229)return;const s={Escape:'close',Enter:'submit',NumpadEnter:'submit',ArrowDown:'next',ArrowUp:'previous'}[e.code];
+   if(s&&!(onButton&&e.code==='Enter')){e.preventDefault();if(!e.repeat||s==='next'||s==='previous'){void audio.activate(e);searchAction(s);}}
+   return;}
+  if(e.code==='KeyF'){e.preventDefault();if(!e.repeat){void audio.activate(e);openSearch();}}
   else if(a&&!(onButton&&(e.code==='Enter'||e.code==='Space'))){e.preventDefault();const held=['left','right','up','down','zoom_in','zoom_out'].includes(a);if(!e.repeat||held){void audio.activate(e);mapAction(a);}}
   return;}
  // Source N: the map and directions; the page pauses, closing restores its previous pause.
@@ -486,7 +545,8 @@ try{
  globalThis.__rust={status:()=>sizing?{...sizingSnapshot,graphics:{...sizingSnapshot.graphics,ready:false,resizing:true}}:JSON.parse(game.status()),arrival:()=>JSON.parse(game.arrival_state()),randomDraws:()=>Number(game.source_random_draws()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering,draining:sourceDraining,sourceJobBusy:worldBusy,resizing:sizing}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),radio:{status:()=>audio.status().radio,command:(kind,value)=>radioCommand(kind,value),next:radioNext},touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,
   settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,radio:settingsRadio,radioToggle:settingsRadioToggle,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},
   // Read-only map/directions views; the observer drives them with ordinary keys/pointer.
-  navigation:()=>JSON.parse(game.navigation_state()),map:{shown:()=>mapShown&&!mapBox.hidden,view:()=>mapView,segments:()=>mapSegments,paused:()=>paused,canvas:()=>{const r=mapCanvas.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,backing:[mapCanvas.width,mapCanvas.height]};}},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
+  navigation:()=>JSON.parse(game.navigation_state()),map:{shown:()=>mapShown&&!mapBox.hidden,view:()=>mapView,segments:()=>mapSegments,paused:()=>paused,
+   search:()=>({shown:searchShown&&!searchBox.hidden,busy:searchBusy,focused:document.activeElement===searchInput,value:searchInput.value,view:mapView?.search??null,rows:[...searchList.children].map(li=>({label:li.textContent,selected:li.getAttribute('aria-selected')==='true'}))}),canvas:()=>{const r=mapCanvas.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,backing:[mapCanvas.width,mapCanvas.height]};}},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
   step:async(count,input={})=>{
