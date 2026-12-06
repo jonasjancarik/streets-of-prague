@@ -138,3 +138,71 @@ boarding, tickets or rides. The first failed seed receipt remains above.
 Fixed commands cover6.333 simulated seconds in0.199 command-wall seconds
 (about31.8×); paused ticks do not advance simulated time. These correctness
 numbers do not measure render performance or audible output.
+
+
+## Native Source fewReach consumer
+
+The Native marker host now passes its existing cached Effective.street.few_reach
+instead of a fixed High1.25. World Placements continues to use the unchanged
+strict distance-square test: entry55m times the scalar, retained detail times
+1.15; overhead has no detailed station print. The canonical inputs are1 for
+Lowest/Low/Medium,1.25High,1.6Ultra and2.4Max. A cached preference change reaches
+the next actual-camera refresh without a movement requirement. No new slider,
+preset/Street/Auto unlock, station, route, ticket, Inspector rule, save field,
+clock or placement/RNG change is introduced.
+
+Native presentation files are native_metro.rs and native_metro_main.rs; the
+latter reads the same cached graphics inputs before its existing exclusive
+GPU/marker borrow. The accepted scalar and derived entry/keep radii appear in
+existing marker status. The only retained representation delta is one
+Option<f64> in State, included by its existing size_of<Self> CPU invoice and
+existing bounded preparation allowance; no output, print, buffer or Queue bank
+grows. The original source catalogue, placement, async context/epoch/serial,
+completion ownership and stale-job checks remain unchanged. GPU reset invalidates
+uploads while retaining CPU prints/placements and the actual last input; the next
+ordinary refresh reads the same persisted Source policy. Source save records are
+unaffected and opaque Custom preference members remain handled by the existing
+shared GraphicsPrefs owner.
+
+All three genuine datasets retain57stations and331entrances, using Source's
+first occurrence of each station name. SHA256s of their actual metro.json files:
+
+- Ujezd:1c8aa9fc6678b02e2d636d6ab88ea087bc3786d2b912fa44fca3534f60f22bb0.
+- centrum:1c9314bb79a438cdf8cbbbed0194928b6964c7bdffe669edcee1405dfe550ca5.
+- Praha:3fdedfc8c18b640edbaba81bcce25ca4c05ea61e6c1cbd223945dcad6170e29c.
+
+At Source Max the retained detail radius is151.8m. A real nearestWalkable(30)
+placement moves an entrance by at most30m. A conservative364m square of original
+entrances therefore contains every possible retained detail cohort (182m radius
+bounds151.8+30, with0.2m outward slack). Sweeping square boundaries at all actual
+source x/y coordinates, counting distinct station identities, finds at mostTWO
+stations in every map: the actual Muzeum/Hlavní nádraží neighborhood. The existing
+EIGHT independently owned station-print slots suffice for that full actual
+obligation, without nearest-N selection or truncation. This is cold input
+preflight; it does not run per frame or allocate a gameplay index. The existing
+ordinary metro observer records/rechecks that same complete catalogue bound.
+
+The128 visible-instance guard is unchanged: fewReach affects only print detail,
+not the source-radius/shown predicate. All331 logical entrances stay in the
+catalogue. This is not a claim that every possible broad camera fits128 visible
+markers; actual overflow remains an explicit existing refusal. Marker models,
+source prints, current/candidate/Queue payment and independent views are unchanged.
+Other genuine fewReach consumers remain required follow-ons: trams, boats/ferries,
+funicular fittings and helicopters. Their policies do not become complete from
+this metro-only adapter, and whole quality gates remain closed.
+
+Focused existing checks extended: World
+metro_markers::tests::source_first_entrances_pavement_facing_merge_hysteresis_and_missing_support
+now covers all four canonical scalar values, strict entry/retained boundaries,
+no-motion row changes and the original missing-support/reset path. Native
+--test native_metro source_data_missing_height_worker_ownership_and_page_reset
+checks actual policy/status/pose identity across quality changes and GPU reset,
+then retains all original stale/foreign completion checks. The existing ignored
+actual_centrum_entrance_support_probe caller is updated without changing its
+High policy or genuine support inputs.
+
+Ordinary device command remains node scripts/rust-metro-smoke.mjs --binary=FROZEN.exe.
+Its real TPV/Eye/overhead/paused/recreated pictures now verify the actual cached
+policy, full catalogue and existing instance/print limits. Parser/source/Node
+checks in this lane are not a compiled Native, rendered quality-transition,
+performance or full-preset qualification; Root owns those combined gates.
