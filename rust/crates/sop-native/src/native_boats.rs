@@ -27,7 +27,6 @@ pub struct State {
     scope: Arc<()>,
     map: Weak<MapIndex>,
     pending: Option<Arc<AtomicBool>>,
-    cpu: Option<TemporaryCpu>,
     gpu_attempt: Option<sop_render::RendererOwner>,
     pub error: Option<String>,
     pub gpu_error: Option<String>,
@@ -37,9 +36,12 @@ pub struct State {
     approach:Option<ApproachDemand>,
     attached: bool,
     close: [bool; 13],
+    occupant_close:[bool;13],
     instances: Vec<sop_render::river_boats::Instance>,
     rows: [String; 4],
     pub last_landing: Option<[f64; 2]>,
+    // Actual model/picture/owner payloads drop before their retained Cache loan.
+    cpu: Option<TemporaryCpu>,
 }
 #[derive(Clone,Copy)]
 struct ApproachDemand{id:usize,bank:[f64;2],bounds:[[f64;2];2]}
@@ -61,6 +63,7 @@ impl Default for State {
             approach:None,
             attached: false,
             close: [false; 13],
+            occupant_close:[false;13],
             instances: Vec::new(),
             rows: std::array::from_fn(|_| String::new()),
             last_landing: None,
@@ -226,11 +229,16 @@ impl State {
         self.attached = true;
         Ok(first)
     }
+    fn detail_at(body:&mut bool,occupants:&mut bool,street:bool,distance2:f64,quality:sop_app::persistence::graphics::Street,cruise:bool){
+        *body=street&&quality.few_near(*body,distance2,50.);
+        if cruise{*occupants=street&&quality.few_near(*occupants,distance2,(1.5*quality.avatar_reach).min(32.));}
+    }
     pub fn picture(
         &mut self,
         r: &mut Renderer,
         camera: sop_core::Camera,
         street: bool,
+        quality:sop_app::persistence::graphics::Street,
     ) -> Result<()> {
         let (Some(p), Some(o)) = (&self.prepared, &self.owner) else {
             return Ok(());
@@ -254,9 +262,8 @@ impl State {
                     bob * 0.6 * (b.phase * 1.1 + 1.).sin(),
                     bob * 0.4 * (b.phase * 0.9 + 2.).sin(),
                 );
-            let reach = 62.5 * if self.close[i] { 1.15 } else { 1. };
-            self.close[i] =
-                street && at.distance_squared(glam::DVec3::from_array(camera.eye)) < reach * reach;
+            let distance2=at.distance_squared(glam::DVec3::from_array(camera.eye));
+            Self::detail_at(&mut self.close[i],&mut self.occupant_close[i],street,distance2,quality,b.kind==boats::Kind::Cruise);
             self.instances.push(sop_render::river_boats::Instance {
                 boat: i,
                 part: sop_render::river_boats::Part::Body {
@@ -266,7 +273,7 @@ impl State {
                 opacity: 1.,
             });
             if b.kind == boats::Kind::Cruise {
-                if street && at.distance_squared(glam::DVec3::from_array(camera.eye)) < 32. * 32. {
+                if self.occupant_close[i] {
                     self.instances.push(sop_render::river_boats::Instance {
                         boat: i,
                         part: sop_render::river_boats::Part::Occupants,
@@ -621,6 +628,8 @@ impl App {
     pub(super) fn boat_status(&self) -> serde_json::Value {
         let mut status = self.boats.status(self.gpu.as_ref().map(|g| &g.renderer));
         status["requested"] = self.options.boats.into();
+        let q=self.graphics_settings.inputs().street;
+        status["source_detail_policy"]=serde_json::json!({"few_reach":q.few_reach,"enter_m":50.*q.few_reach,"keep_m":50.*q.few_reach*1.15,"occupant_base_m":(1.5*q.avatar_reach).min(32.),"occupant_enter_m":(1.5*q.avatar_reach).min(32.)*q.few_reach,"occupant_keep_m":(1.5*q.avatar_reach).min(32.)*q.few_reach*1.15,"body_close":self.boats.close,"occupant_close":self.boats.occupant_close});
         if let (Some(mvp), Some(o)) = (&self.mvp, &self.boats.owner) {
             let world = GroundView::new(&mvp.world, self.streaming.as_ref());
             let w = &self.game.walker;
@@ -672,5 +681,26 @@ mod bank_exit_tests{
         let mut accepted=bank_support(&current,[1.,0.],5.8,&world).unwrap();assert_eq!(accepted.level,Some(0));assert_eq!(accepted.height,Some(5.8));assert_eq!(accepted.track(&world,1.,0.),0);
         let nearby=bank_support(&current,[1.,0.],5.8,&BankUnderDeck(7.2)).unwrap();assert_eq!(nearby.level,Some(1),"genuine Source climb remains available");
         assert_eq!(current.level,Some(0));assert_eq!(current.height,Some(6.));assert!(bank_support(&current,[1.,0.],f64::NAN,&world).is_err());assert!(bank_support(&current,[f64::NAN,0.],5.8,&world).is_err());
+    }
+}
+
+#[cfg(test)]
+mod detail_tests{
+    use super::*;
+    #[test]
+    fn cruise_occupants_have_separate_source_hysteresis_in_same_paid_boat_scope(){
+        let mut state=State::default();let scope=state.scope.clone();let q=sop_app::persistence::graphics::Street::from_source("high").unwrap();
+        // Source boat0 is one of the first four real Cruise rows; boat1 remains
+        // untouched while this pure presentation state changes.
+        State::detail_at(&mut state.close[0],&mut state.occupant_close[0],true,40_f64.powi(2),q,true);assert!(state.close[0]);assert!(!state.occupant_close[0]);
+        State::detail_at(&mut state.close[0],&mut state.occupant_close[0],true,39_f64.powi(2),q,true);assert!(state.occupant_close[0]);
+        State::detail_at(&mut state.close[0],&mut state.occupant_close[0],true,45_f64.powi(2),q,true);assert!(state.occupant_close[0]);
+        State::detail_at(&mut state.close[0],&mut state.occupant_close[0],true,46_f64.powi(2),q,true);assert!(state.close[0]);assert!(!state.occupant_close[0]);
+        assert!(!state.close[1]&&!state.occupant_close[1]);
+        State::detail_at(&mut state.close[0],&mut state.occupant_close[0],true,39_f64.powi(2),q,true);state.reset_scene(1);
+        assert!(state.close[0]&&state.occupant_close[0]);assert!(Arc::ptr_eq(&state.scope,&scope));
+        State::detail_at(&mut state.close[0],&mut state.occupant_close[0],false,0.,q,true);assert!(!state.close[0]&&!state.occupant_close[0]);
+        let state=State::default();assert!(state.close.iter().chain(&state.occupant_close).all(|v|!*v));
+        println!("boat coordinator State={}B occupant_flags={}B (same128KiB prepay/assertion)",std::mem::size_of::<State>(),std::mem::size_of::<[bool;13]>());
     }
 }

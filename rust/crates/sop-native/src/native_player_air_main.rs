@@ -536,6 +536,7 @@ impl App {
         }
 
         let detail = self.render_detail();
+        let quality=self.graphics_settings.inputs().street;
         let Some(camera) = self.camera else {
             return Ok(());
         };
@@ -573,11 +574,10 @@ impl App {
         if let Some(air) = self.police.owner.as_mut().and_then(|o| o.air_mut()) {
             for entry in air.entries_mut() {
                 let state = entry.aircraft.snapshot();
-                let reach = 75. * if entry.detailed { 1.15 } else { 1. };
                 let distance = (camera.eye[0] - state.point[0]).powi(2)
                     + (camera.eye[1] - state.z).powi(2)
                     + (camera.eye[2] + state.point[1]).powi(2);
-                entry.detailed = detail && distance < reach * reach;
+                entry.detailed = detail && quality.few_near(entry.detailed,distance,60.);
                 self.police.air_inputs.push(
                     sop_render::police_air::Instance {
                         key: (u64::from(entry.key.epoch) << 32) | u64::from(entry.key.serial),
@@ -591,11 +591,10 @@ impl App {
         if let Some(owner) = &mut self.player_air.owner {
             for entry in owner.entries_mut() {
                 let state = entry.aircraft.snapshot();
-                let reach = 75. * if entry.detailed { 1.15 } else { 1. };
                 let distance = (camera.eye[0] - state.point[0]).powi(2)
                     + (camera.eye[1] - state.z).powi(2)
                     + (camera.eye[2] + state.point[1]).powi(2);
-                entry.detailed = detail && !state.wrecked && distance < reach * reach;
+                entry.detailed = detail && !state.wrecked && quality.few_near(entry.detailed,distance,60.);
                 self.police
                     .air_inputs
                     .push(sop_render::police_air::AircraftInstance {
@@ -851,6 +850,7 @@ impl App {
         }
     }
     pub(super) fn player_air_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.player_helicopters,"initialized":self.player_air.owner.is_some(),"assets_ready":self.player_air.source.is_some(),"loading":self.player_air.pending.is_some(),"hull_ready":self.player_air.hull_ready,"error":self.player_air.error,"wait":self.player_air.wait,"active":self.player_air.current().map(|(key,state)|serde_json::json!({"key":key,"state":state})),"demand":self.player_air.demand(),"entries":self.player_air.owner.as_ref().map(|o|o.entries().iter().map(|e|serde_json::json!({"key":e.key,"state":e.aircraft.snapshot()})).collect::<Vec<_>>())})
+        let q=self.graphics_settings.inputs().street;
+        serde_json::json!({"source_detail_policy":{"few_reach":q.few_reach,"enter_m":60.*q.few_reach,"keep_m":60.*q.few_reach*1.15},"requested":self.options.player_helicopters,"initialized":self.player_air.owner.is_some(),"assets_ready":self.player_air.source.is_some(),"loading":self.player_air.pending.is_some(),"hull_ready":self.player_air.hull_ready,"error":self.player_air.error,"wait":self.player_air.wait,"active":self.player_air.current().map(|(key,state)|serde_json::json!({"key":key,"state":state})),"demand":self.player_air.demand(),"entries":self.player_air.owner.as_ref().map(|o|o.entries().iter().map(|e|serde_json::json!({"key":e.key,"state":e.aircraft.snapshot(),"detailed":e.detailed})).collect::<Vec<_>>())})
     }
 }

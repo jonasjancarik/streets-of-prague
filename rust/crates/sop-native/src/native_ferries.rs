@@ -242,6 +242,7 @@ impl State {
         world: &impl sop_core::play::Ground,
         camera: sop_core::Camera,
         street: bool,
+        quality:sop_app::persistence::graphics::Street,
     ) -> Result<()> {
         let Some(p) = &self.prepared else {
             return Ok(());
@@ -256,9 +257,7 @@ impl State {
         for (id, pose) in owner.poses() {
             if let Some(z) = pose.z {
                 let at = glam::DVec3::new(pose.x, z, -pose.y);
-                let reach = 50. * 1.25 * if self.close[id.0] { 1.15 } else { 1. };
-                self.close[id.0] = street
-                    && (at - glam::DVec3::from_array(camera.eye)).length_squared() < reach * reach;
+                self.close[id.0]=street&&quality.few_near(self.close[id.0],(at-glam::DVec3::from_array(camera.eye)).length_squared(),50.);
                 let model =
                     glam::DMat4::from_translation(at) * glam::DMat4::from_rotation_y(pose.h);
                 self.instances.push(sop_render::ferry_service::Instance {
@@ -559,6 +558,8 @@ impl App {
     pub(super) fn ferry_status(&self) -> serde_json::Value {
         let mut status = self.ferries.status(self.gpu.as_ref().map(|g| &g.renderer));
         status["requested"] = self.options.ferries.into();
+        let q=self.graphics_settings.inputs().street;
+        status["source_detail_policy"]=serde_json::json!({"few_reach":q.few_reach,"enter_m":50.*q.few_reach,"keep_m":50.*q.few_reach*1.15});
         status["near"] = serde_json::json!(
             self.ferries
                 .near([self.game.walker.x, self.game.walker.y], false)
