@@ -60,6 +60,9 @@ fn main() -> anyhow::Result<()> {
     let disk = Disk(PathBuf::from(&args[1]));
     let index_raw=block(disk.read("index.json"))?;
     let index = Arc::new(MapIndex::decode(&index_raw)?);
+    // Use the same positively known effective inputs as the live tile worker.
+    // Shelters and landmark exclusions cannot be checked with unknown context.
+    let sources = Arc::new(block(sop_world::tile_sources::TileSources::fetch(&disk))?);
     let tiles=selected_tiles(&index,&args[3..])?;
     let mut provenance=Vec::new();
     let mut rows = Vec::new();
@@ -72,7 +75,7 @@ fn main() -> anyhow::Result<()> {
         let id = TileId(i.parse()?, j.parse()?);
         let mut bytes = block(TileBytes::fetch(&disk, &index, id))?;
         block(bytes.fetch_shell(&disk, &index, building_shell::Request::Requested));
-        let p = bytes.build_r1(index.clone(), None, None, || false)
+        let p = bytes.build_r1(index.clone(), Some(sources.clone()), None, || false)
             .map_err(|error|anyhow::anyhow!("actual tile{tile} R1 World capture: {error:#}"))?;
         let shell=p.shell.as_ref().map_err(|e|anyhow::anyhow!("actual tile{tile} shell: {e}"))?;
         let Some(shell)=shell else{
