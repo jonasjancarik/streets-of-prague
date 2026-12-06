@@ -66,7 +66,7 @@ impl City {
             .sync_graph(&self.roads.walk, self.roads.revision())?;
         self.arrival.begin(random)?;
         if !people::construct(&mut self.arrival,&mut self.crowd,&self.roads,&self.coverage,self.at,world,wardrobe,&mut|p|assets.person(mvp,p))?{
-            self.wait=Some("actual_source_people_constructors");return Ok(false);
+            self.wait=Some(if self.arrival.ground_wait(){"actual_source_people_constructor_ground"}else{"actual_source_people_constructors"});return Ok(false);
         }
         if !self.stock.prepare(&mut self.roads,&self.coverage,game,owner,world,&self.ids,self.arrival.random(),scene,roads,mvp)?{self.wait=Some("actual_source_startup_stock_support");return Ok(false);}
         self.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
@@ -139,6 +139,8 @@ impl City {
             )
             .chain(self.runtime.support_region().map(Ok))
             .chain(self.crowd.source_support_region().map(Ok))
+            // Retained constructor World cohort until every constructor exists.
+            .chain(self.arrival.constructor_regions().map(Ok))
             .chain(self.people_support.map(Ok))
             .chain(self.stock.support.map(Ok))
             .chain(self.plan.support.map(|s| Ok(s.region)))
