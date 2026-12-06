@@ -2,6 +2,10 @@
 //! Each keeps its actual City lease/key in R2; this enum never steps the Scene.
 use super::{Error, backend::Backend, bike::Bike, hatch::Hatch, tires::Targets};
 use sop_core::driving::{Car, Controls};
+// Inline controllers, including the fixed four-wheel damage cache, are paid by
+// the Scene's typed record quote before allocation. Keep that one owned record
+// rather than introduce a separate per-car allocation and lifetime.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Controller {
     FourWheel(Hatch),
     Bike(Bike),
