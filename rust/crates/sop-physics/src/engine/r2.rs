@@ -1248,6 +1248,7 @@ mod tests {
         let bike = size_of::<super::super::bike::Bike>();
         let four = size_of::<super::super::hatch::Hatch>();
         let controller = size_of::<super::super::owned::Controller>();
+        eprintln!("Source wheel cache={} option={} Handoff={} exact_same_record_quote={records}/{}",size_of::<super::super::wheel_damage::Cache>(),size_of::<Option<super::super::wheel_damage::Cache>>(),size_of::<sop_core::physical::Handoff>(),super::super::R2_OWNER_RECORD_BYTES);
         let roster_delta = super::super::ridden::CAPACITY * controller.saturating_sub(bike);
         eprintln!("Sedan final BikeInline={bike} FourWheelInline={four} ControllerInline={controller} charged_records={records} inline_roster_delta={roster_delta} intrinsic_record={}",size_of::<super::super::npc_prop_impacts::Intrinsic>());
         let npc_controller = size_of::<super::super::bike::Bike>() + 4*size_of::<rapier3d_f64::control::Wheel>() + 8*size_of::<rapier3d_f64::math::Vector>();

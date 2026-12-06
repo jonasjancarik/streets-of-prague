@@ -151,12 +151,15 @@ fn real_home_four_wheel_pair_impl(class:FourWheelClass,variant:Option<&str>,impo
     let id = van.id();
     van.car.vy = 4.;
     let source=if import{
+        let d=van.car.dimensions();van.car.dent_at(van.car.four_wheel().unwrap().axles.front,d.width/2.,2.5,Some([-0.5,-1.])).unwrap();
         native_car::advance_on(&mut van.car,&mut van.support,&*tile.world,Some(Controls{throttle:0.4,steer:0.1,..Default::default()}),DT,Default::default(),Default::default()).unwrap();
         // Genuine committed Source corrections must enter the handoff; the old
         // published render matrix alone cannot silently discard them.
         van.car.x+=0.02;van.car.vx+=0.1;van.car.w+=0.01;
         let old=std::ptr::from_ref(van.car.physical.as_deref().unwrap());
         let frame=van.car.physical.as_ref().unwrap().handoff(&van.car).unwrap();
+        assert!(frame.wheel_damage.iter().any(|w|w.grip<1.&&w.scrub>0.));
+        assert_eq!(frame.bent_by,Some(van.car.damage_state().unwrap().version()));
         Some((old,frame))
     }else{None};
     let input = Inputs::default();
