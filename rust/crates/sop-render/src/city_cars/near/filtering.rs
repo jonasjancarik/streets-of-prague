@@ -10,7 +10,7 @@ impl ReadyNearCityCars {
         let [e0, e1, e2] = environment.entries();
         d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Source shared car plate filtering candidate"),
-            layout: &self.legacy[0].color_ref().get_bind_group_layout(2),
+            layout: &self.legacy[0].get_bind_group_layout(2),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,

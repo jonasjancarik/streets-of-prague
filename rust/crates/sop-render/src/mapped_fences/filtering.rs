@@ -54,7 +54,7 @@ impl Ready {
             }));
             binds.push(d.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Source fence filtering candidate"),
-                layout: &self.pipelines[kind].color_ref().get_bind_group_layout(1),
+                layout: &self.pipelines[kind].get_bind_group_layout(1),
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,

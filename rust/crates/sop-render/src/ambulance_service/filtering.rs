@@ -9,7 +9,7 @@ impl ReadyAmbulances {
         let sampler = crate::texture_filtering::clamp(d, q, 4);
         d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Source ambulance_service.rs filtering candidate"),
-            layout: &self.opaque.color_ref().get_bind_group_layout(1),
+            layout: &self.opaque.get_bind_group_layout(1),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,

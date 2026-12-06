@@ -17,7 +17,7 @@ impl ReadyFormedSedan {
         let weave = d.create_sampler(&q.sampler(textures::sampler(false)));
         d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Source formed Sedan filtering candidate"),
-            layout: &self.pipelines[0].color_ref().get_bind_group_layout(2),
+            layout: &self.pipelines[0].get_bind_group_layout(2),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
