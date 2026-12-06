@@ -86,7 +86,7 @@ pub(super) fn construct(arrival:&mut Arrival,crowd:&mut crate::native_crowd::Nat
     let members=cohort.as_ref().context("Source constructor World cohort owner")?;
     // Every member's real ground precedes the first AND each resumed query.
     // Waiting consumes no draw; the retained cursor/topology are unchanged.
-    *ground_wait=!members.tiles.iter().all(|(tile,p)|coverage.at(*p)==Some(*tile)&&world.ready(p[0],p[1]));
+    *ground_wait = !members.tiles.iter().all(|(tile,p)|coverage.at(*p)==Some(*tile)&&world.ready(p[0],p[1]));
     if *ground_wait{return Ok(false);}
     let random=random.as_mut().context("actual cold Source stream")?;
     let ground=ConstructorGround{world,coverage,tiles:&members.tiles};
