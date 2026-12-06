@@ -144,6 +144,7 @@ impl State {
         for resident in cache.residents() {
             if let Some(tile) = &resident.payload
                 && tile.world.traffic_signs_requested
+                && resident.gpu_requested()
                 && standing_page(resident.readiness)
             {
                 ensure!(len < PAGES, "sign exact current Source page envelope");

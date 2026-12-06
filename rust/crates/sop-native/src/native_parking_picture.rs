@@ -20,7 +20,7 @@ pub(super) struct Finished {
 }
 impl App {
     pub(super) fn prepare_parking_render_capacity(&mut self, count: usize) -> Result<bool> {
-        let (Some(stream), Some(gpu)) = (&self.streaming, &self.gpu) else {
+        let (Some(stream), Some(gpu)) = (&mut self.streaming, &self.gpu) else {
             return Ok(false);
         };
         if !gpu.renderer.city_cars_ready()
@@ -30,6 +30,7 @@ impl App {
             return Ok(false);
         }
         if gpu.renderer.city_car_logical_capacity() >= count {
+            stream.require_actor_gpu(None);
             return self.parking_picture_selection_ready();
         }
         if self
@@ -65,6 +66,7 @@ impl App {
             return Ok(false);
         };
         let Some(gpu_credit) = stream.cache.reserve_temporary_gpu(quote.gpu_bytes) else {
+            stream.require_actor_gpu(Some(quote.gpu_bytes));
             self.parking.wait = Some("actual parking renderer GPU credit");
             return Ok(false);
         };
@@ -73,6 +75,7 @@ impl App {
             return Ok(false);
         };
         let request = gpu.renderer.city_car_capacity_request(quote)?;
+        stream.require_actor_gpu(None);
         let owner = gpu.renderer.owner_stamp();
         self.parking.picture_serial = self
             .parking
