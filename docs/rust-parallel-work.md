@@ -1,5 +1,30 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R124 on 6 December
+
+1. Integration owns the exact Native parking-buffer priority-cycle correction,
+   one practical candidate and serialized ordinary parked/pavement/retirement
+   routes. R123 strict/builds and nine actual retirement/reference cases pass;
+  6a's48-step readiness failure remains failed. Preserve all frozen binaries.
+2. Gameplay: bus_recovery owns complete parked-mission union and true Source
+   loose insertion membership in rust-parked-mission-membership. Same Car/issuer,
+   actual append order and borrowed live Registry/Host/Motion; no1025 cut. Real
+   logical Fire and same-ParkedCar inert retention stay coupled to this slice.
+3. Presentation: lighting_recovery owns whole native AA in rust-native-aa and
+   exact incoming-Cache rebind of retained target/extra picture/light buffers.
+   All assets stay retained; pending workers keep their actual old owners.
+4. Browser/platform: sedan_recovery returned notice closure and full-Praha dry
+   plan. Full-browser GPU admission (2,866,938B shortage) now takes priority over
+   the clean/remapped-release recipe, whose work remains preserved separately.
+5. Claude Opus high owns browser F/place search after integrated map/Satnav/
+   indicators and strict correction. Necessary actual map metadata is isolated
+   in its worktree; no worker Cargo/GPU. Codex configured cap is8, current runtime
+   allocation4 including integration; Claude runs separately.
+
+Cleanup removed25 clean integrated checkouts without local/ignored files and
+kept their branches. Active/data/evidence trees stay protected. Fresh QA is
+rust-qualification-r1234e; legacy rust-native-qualification-e2b is unchanged.
+
 
 
 ## Current critical path and owners, R122 on 6 December
