@@ -31,8 +31,8 @@ An arrival or load candidate copies the old City's accepted factors and the proc
 
 ## Gates (not claimed)
 
-- Graphics > Quality opens for the population owner alone only once Root applies the shared `sop-app` Quality navigation patch, which counts `crowd_density`/`traffic_density` as Surfaces owners when no Shadows page leads. Until then, the rows are reached only on runs with a live Sharpness or Texture owner. The observer asserts the patched behaviour.
-- Root's one-line `Source::enable_traffic` constructor argument (`assets.start_population()`) is still outstanding. This patch does not compile without it.
+- Graphics > Quality now opens for population alone. Right reaches these controls when Shadows is also available; Enter still opens Shadows. Population support does not unlock unfinished material controls or presets.
+- Source::enable_traffic now passes the process-start snapshot; accepted candidates copy the old City's current factors and original room.
 - The compiler, Wasm build, existing tests and browser observer have not been run for this patch.
 - Rooms R>2 have not been fitted against the unchanged 32 MiB Graph, including the old+new candidate overlap, or against the device's simple-bank limits on GL2 and WebGPU.
 - Whole presets, Auto, live density acceptance over time and device runs remain Root batch gates.

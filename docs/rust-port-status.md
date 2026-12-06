@@ -1,5 +1,43 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R154/R155 on 6 December
+
+R154 source559f5260 passes every batched strict/build gate and12 executed
+affected cases (7 shared,5 Native). Immutable correctness outputs are
+Native2b18a1e5 and browser6af98c57. Prior accepted evidence is reused; no new
+performance or release qualification is claimed.
+
+Native1796580300657-26536 now installs all6 required physics tiles and publishes
+5 replacements. It still fails before walking: newly required coarse54_62
+waits while an optional completed54_60 replacement again holds the385,875,968B
+worker loan. The integrated follow-through7c8d1713 applies the same private
+candidate preemption to actual queued/loading required, CPU-required and complete
+render-union tickets. It preserves current Worlds, bodies, tickets and limits.
+That corrected ordinary route remains pending.
+
+Browser1796580764891-22244 clears the passing-map Graph refusal. Its capturing
+2_0 job is genuinely active with22,625,848B of same-Scene shape credit borrowed;
+the RAF then incorrectly attempts a tiny actor-flight allocation at zero CPU
+headroom. Integrated36380ef7 holds frame allocation/mutation until that job
+restores credit; the independent worker pump continues. The actual first frame,
+gameplay and full B1 route remain pending. Both failed receipts stay failed.
+
+Native UI1796580544958-7776 reaches a real1-sample AA-Off recovery without the
+previous effect-bank crash. Its final capture assertion still used4 while edit
+readiness was temporarily held. The observer now follows accepted AA regardless
+of edit availability. This is bounded evidence, not a fully passed UI receipt.
+
+The next large source batch also integrates natural M013 claims/fallback and
+same-revision rain hands in the existing48 bank; full identity, Source order and
+actual controller credit are retained. The other13 donors and global role
+fallback/priority remain required. Dense Source terrain now orchestrates finite
+footprints through the existing splitter without changing caps, heights or true
+union coverage; actual Praha2_17 execution remains pending. Claude's complete
+browser People/Moving cars patch is integrated with actual consumers, fixed
+process room, quiescent canonical edits, Source save/candidate/recovery wiring
+and independent Quality navigation. Compiler, fit and device acceptance remain
+pending; full presets/Auto stay gated. All stage/platform/browser scope remains.
+
 ## Current integration, R151 on 6 December
 
 The combined f323d35b candidate passes Native feature/default/foundation and
