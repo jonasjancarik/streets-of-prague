@@ -288,7 +288,9 @@ fn cells(
                 }
                 if !lower && !higher {
                     if !resolve_crossings {
-                        return Err(Error::Ambiguous);
+                        let mut range=[f64::INFINITY,f64::NEG_INFINITY];
+                        for &p in &inside.points[..inside.len] { meter.tick(1)?;let delta=plane(t,p)-plane(&candidates[old],p);range[0]=range[0].min(delta);range[1]=range[1].max(delta); }
+                        return Err(Error::AmbiguousDetail{stage:"plane crossing",face:0,orders:[candidates[old].order,t.order],range});
                     }
                     // Split real final render planes at their equal-height
                     // line; select the genuine visible upper plane on each side.
@@ -396,7 +398,7 @@ fn cells(
     let expected = first.area().abs();
     let actual = current.iter().map(|c| c.area().abs()).sum::<f64>();
     if (expected - actual).abs() > 1e-9 * (1. + expected) {
-        return Err(Error::Ambiguous);
+        return Err(Error::AmbiguousDetail{stage:"cell partition area",face:0,orders:[0,0],range:[expected,actual]});
     }
     current.retain(|c| c.winner.is_some());
     Ok(skipped)
@@ -703,6 +705,7 @@ pub fn prepare(
             &mut stats,
         )
         .map_err(|e| {
+            if let Error::AmbiguousDetail{stage,orders,range,..}=e { return Error::AmbiguousDetail{stage,face:count,orders,range}; }
             if source.tram.is_some() && e == Error::Limit {
                 Error::ProjectionLimit {
                     stage: "project face",
@@ -718,10 +721,10 @@ pub fn prepare(
     if (source_area - stats.covered_area - stats.skipped.area - stats.skipped.collapsed_area).abs()
         > 1e-9 * (1. + source_area)
     {
-        return Err(Error::Ambiguous);
+        return Err(Error::AmbiguousDetail{stage:"whole projected area",face:count,orders:[0,0],range:[source_area,stats.covered_area+stats.skipped.area+stats.skipped.collapsed_area]});
     }
     if stats.skipped.area > source_area * 1e-5 {
-        return Err(Error::Ambiguous);
+        return Err(Error::AmbiguousDetail{stage:"quantized area fraction",face:count,orders:[0,0],range:[source_area*1e-5,stats.skipped.area]});
     }
     let bounds = (!vertices.is_empty()).then_some(bounds);
     Ok(Prepared {
@@ -784,7 +787,7 @@ mod tests {
         ));
         let mut crossing = tri(0.);
         crossing.points[1][1] = 3.;
-        assert_eq!(
+        assert!(matches!(
             cells(
                 source,
                 &[tri(1.), crossing],
@@ -795,8 +798,8 @@ mod tests {
                 false,
                 &mut meter
             ),
-            Err(Error::Ambiguous)
-        );
+            Err(Error::AmbiguousDetail {stage:"plane crossing",..})
+        ));
         let planes = [tri(1.), crossing];
         let split = cells(source, &planes, &mut a, &mut b, 0., true, false, &mut meter).unwrap();
         assert_eq!(split.crossings, 1);
