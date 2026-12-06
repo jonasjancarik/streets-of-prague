@@ -2581,7 +2581,8 @@ mod arrival_retirement_tests {
                 // Match the genuine generation advance from the two ordinary
                 // chassis leases above before testing equal bits across cities.
                 let first=foreign.allocate().unwrap();let second=foreign.allocate().unwrap();
-                drop(first);drop(second);
+                // Same scope exit as the ordinary pair: second drops before first.
+                assert!(foreign.is_live(first.id())&&foreign.is_live(second.id()));
             }
             let lease=foreign.allocate().unwrap();
             assert_eq!(lease.id(),hosted.external_key(0).and_then(|k|match k{native_motion::Key::City(id)=>Some(id),_=>None}).unwrap());
@@ -2607,7 +2608,13 @@ mod arrival_retirement_tests {
             for &id in &cars{assert_eq!(state.r2_car_admission_limit(id).unwrap(),1024);}
             let historical=State::new(&nav,&traffic,&motion,state.assets.clone(),0.).unwrap();
             assert_eq!(historical.r2_car_admission_limit(cars[0]).unwrap(),16,"historical mode stays bounded");drop(historical);
-            let foreign=CityIds::new(nav.drive.budget(),1024).unwrap();let foreign_lease=foreign.allocate().unwrap();
+            let foreign=CityIds::new(nav.drive.budget(),1024).unwrap();
+            {
+                // Match both generation and LIFO slot order of the ordinary pair.
+                let first=foreign.allocate().unwrap();let second=foreign.allocate().unwrap();
+                assert!(foreign.is_live(first.id())&&foreign.is_live(second.id()));
+            }
+            let foreign_lease=foreign.allocate().unwrap();
             // Bare keys resolve the actual local namespace; issuer identity
             // belongs to the lease/provider witness, never these equal bits.
             assert_eq!(foreign_lease.id(),cars[0]);assert!(!ids.owns(&foreign_lease));
