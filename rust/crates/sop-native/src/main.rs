@@ -5859,7 +5859,12 @@ impl App {
                     if prepare_asphalt{let castle_assets=assets::Assets::new(&material_assets)?;native_castle_horizon::prepare(&mut renderer,&mut castle_source,&castle_assets,castle_cold,castle_binding.context("castle accepted map binding")?).await.context("actual Source CastleHorizon")?;castle_credit.as_mut().context("castle candidate kit credit")?.prepared(&renderer)?;}
                     // Spray authenticates the actual installed Source scene.
                     // This same preparation order is reused for GPU recovery.
-                    if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?;renderer.prepare_chimney_smoke(4).await.context("required Source chimney vapour bank")?;renderer.prepare_light_fx(4).await.context("required Source LIGHT_FX bank")?; }
+                    if prepare_asphalt {
+                        let samples=renderer.source_scene().context("required Source effects scene")?.sample_count();
+                        renderer.prepare_spray(samples).await.context("required Source tyre spray bank")?;
+                        renderer.prepare_chimney_smoke(samples).await.context("required Source chimney vapour bank")?;
+                        renderer.prepare_light_fx(samples).await.context("required Source LIGHT_FX bank")?;
+                    }
                     // Source Streaks are made at startup whatever the setting
                     // (streaks.ts); a failure keeps the ground's own lamp mirror.
                     if prepare_asphalt && let Some(samples)=renderer.source_scene().map(|s|s.sample_count())
