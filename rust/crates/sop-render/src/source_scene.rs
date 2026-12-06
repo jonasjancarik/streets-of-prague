@@ -2809,10 +2809,10 @@ impl Renderer {
   if source.actors==SourceActors::NativeDetailed&& let Some(h)=&self.hatch{for glass in [false,true]{h.draw_secondary_with(&mut pass,glass,&mut d,source.shadow_hatch.as_ref().context("Source formed Hatch shadow pipeline absent")?);}}
   if self.original_hatch_visible{if source.actors==SourceActors::PortableCanonical{let a=&self.actors[1];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;d.triangles+=u64::from(a.count)/3;}else{let h=self.hatch.as_ref().context("Source formed Hatch caster absent")?;for glass in [false,true]{h.draw_with(&mut pass,glass,&mut d,source.shadow_hatch.as_ref().context("Source formed Hatch shadow pipeline absent")?);}}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(p)=&self.city_avatars{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  if let Some(p)=&self.city_avatars{p.draw_sun_shadow(&mut pass,&mut d,true,false);}
   if let Some(p)=&self.umbrellas{pass.set_bind_group(2,&source.empty,&[]);p.draw(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  for p in self.police_people.iter().chain(&self.fire_people).chain(&self.medical_people).chain(&self.refuse_people).flatten(){p.draw_sun_shadow(&mut pass,&mut d,true);}
+  for p in self.police_people.iter().chain(&self.fire_people).chain(&self.medical_people).chain(&self.refuse_people).flatten(){p.draw_sun_shadow(&mut pass,&mut d,true,input.people_simple);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.fire_gear{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);

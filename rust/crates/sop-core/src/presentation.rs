@@ -3,6 +3,7 @@
 //! IDs are scoped to a Game lifetime; dynamic traffic identity is a later contract.
 use crate::play::{Game, Ground, View};
 use serde::Serialize;
+pub mod avatar_claims;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct ActorId(pub u64);
 pub const PLAYER: ActorId = ActorId(1);

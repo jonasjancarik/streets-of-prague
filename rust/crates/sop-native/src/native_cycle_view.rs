@@ -38,6 +38,7 @@ const MAX_COHORT: usize = crate::native_people_view::MAX_PEOPLE+SIMPLE_RIDERS;
 const FIRST_SEED: u64 = 104729;
 #[cfg(not(target_arch="wasm32"))]
 mod natural;
+pub type RoleVisit<'a>=dyn FnMut(bool,&mut dyn FnMut(sop_core::presentation::avatar_claims::Offer))->Result<()>+'a;
 pub type OutfitResolver = fn(&[[f64; 3]], AvatarLook) -> i8;
 
 /// Cold source resources. Neither the embedded source factories nor the real
@@ -307,6 +308,8 @@ impl CycleView {
         ensure!(view.retained_bytes()<=Self::capacity_bytes(),"actual cycle/cohort coordinator invoice");
         view._memory=Some(memory);Ok(view)
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn new_source_bounded(assets:Arc<CycleAssets>,model:&Model,prepared:Arc<PreparedAvatar>,resolver:OutfitResolver,budget:&sop_core::network::GraphBudget)->Result<Self>{let mut view=Self::new_bounded(assets,model,prepared,resolver,budget)?;view.natural=Some(natural::Cohort::new(budget)?);Ok(view)}
     pub(crate) fn new_population(assets: Arc<CycleAssets>, model: &Model, prepared: Arc<PreparedAvatar>,
         resolver: OutfitResolver, crowd_capacity: usize, budget: &sop_core::network::GraphBudget) -> Result<Self> {
         let cohort = crowd_capacity.checked_add(SIMPLE_RIDERS).context("Source combined cohort overflow")?;
@@ -624,6 +627,12 @@ impl CycleView {
     }
     #[allow(clippy::too_many_arguments,reason="One same-epoch Source body/people/area picture and current roof eligibility")]
     pub fn update_with_people_areas_and_hands(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:&mut impl FnMut(&PersonPose)->Result<bool>)->Result<()>{
+        self.update_global_people(model,poses,people,bags,dt,pack,umbrella,&mut|_,_|Ok(()))
+    }
+    #[allow(clippy::too_many_arguments,reason="One same-epoch Source picture, current umbrella eligibility and readonly role offers")]
+    pub fn update_global_people(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:&mut impl FnMut(&PersonPose)->Result<bool>,roles:&mut RoleVisit<'_>)->Result<()>{
+        #[cfg(target_arch="wasm32")]
+        let _=&roles;
         ensure!(
             self.claims_finished && self.assets.owns(model),
             "native cycle frame/figure owner mismatch"
@@ -676,7 +685,7 @@ impl CycleView {
         self.bags.clear();
         let mut detailed = false;
         #[cfg(not(target_arch="wasm32"))]
-        if let Some(n)=&mut self.natural{n.prepare(&self.detailed.prepared,&self.people,&self.poses,&self.selected,&self.group_order[..self.group_count],input,self.ready)?;}
+        {let exit=self.ejected_instance().is_some();if let Some(n)=&mut self.natural{n.driver_exit=exit;n.prepare(&self.detailed.prepared,&self.people,&self.poses,&self.selected,&self.group_order[..self.group_count],input,self.ready,roles)?;}}
         let mut detailed_ids=[None;DETAILED_RIDERS];let mut simple_ids=[None;SIMPLE_RIDERS];
         let mut detailed_count=0;let mut simple_count=0;
         let budget=usize::from(input.avatar_budget).saturating_sub(usize::from(self.ejected_person.is_some()));
@@ -1074,6 +1083,10 @@ impl CycleView {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub fn natural_enabled(&self)->bool{self.natural.is_some()}
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn avatar_selection(&self)->Option<sop_core::presentation::avatar_claims::Selection>{self.natural.as_ref().map(|n|n.selection())}
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn set_natural_foreground(&mut self,on:bool){if let Some(n)=&mut self.natural{n.foreground=on;}}
     #[cfg(not(target_arch="wasm32"))]
     pub fn set_natural_inspector(&mut self,offer:Option<(CityActorId,[f64;2])>){if let Some(n)=&mut self.natural{n.inspector=offer;}}
     #[cfg(not(target_arch="wasm32"))]

@@ -16,6 +16,7 @@ pub(crate) struct Figure {
     pub id: sop_core::city_identity::CityActorId,
     pub policy: Dustman,
     pub root: Root,
+    pub revision:u64,
 }
 
 pub(crate) struct Scratch {
@@ -64,7 +65,33 @@ impl Scratch {
             role.source.owns(&self.owners[member]),
             "Refuse actual role owner"
         );
-        let target = match root {
+        let target = root.matrix(policy)?;
+        let a = policy.animation;
+        role.source_action_packet(
+            &mut self.evaluators[member],
+            AvatarAction {
+                name: a.name.as_str(),time: a.t,from: a.from.map(|c| c.as_str()),from_time: a.ft,from_weight: a.w,
+                looped: a.name.looping(),from_looped: a.from.is_some_and(|c| c.looping()),blend: a.blend,gait: a.gait,phase: a.phase,foot_down: 0.,
+            },target,if life_size { 1. } else { 1.35 },
+        )
+    }
+    #[cfg(feature = "rapier-physics")]
+    pub fn bounds(
+        &mut self,assets: &Assets,policy: &Dustman,height: f64,cache: &mut Option<Box<crate::native_police::r2_bounds::Cache>>,
+    ) -> Result<[[f64; 3]; 2]> {
+        let _ = self.packet(assets, policy, Root::Foot { height }, true)?;
+        let member = policy.logical_id as usize % 2;
+        crate::native_police::r2_bounds::evaluator_bounds(cache,&assets.workers[member],&self.evaluators[member])
+    }
+}
+#[derive(Clone, Copy)]
+pub(crate) enum Root {
+    Step { cart: Cart, transform: Transform },
+    Foot { height: f64 },
+}
+impl Root{
+    pub fn matrix(self,policy:&Dustman)->Result<glam::DMat4>{
+        Ok(match self {
             Root::Step { cart, transform } => {
                 ensure!(
                     policy.job == Job::Ride && policy.down <= 0.,
@@ -86,46 +113,6 @@ impl Scratch {
                 }
                 .render_matrix_f64()
             }
-        };
-        let a = policy.animation;
-        role.source_action_packet(
-            &mut self.evaluators[member],
-            AvatarAction {
-                name: a.name.as_str(),
-                time: a.t,
-                from: a.from.map(|c| c.as_str()),
-                from_time: a.ft,
-                from_weight: a.w,
-                looped: a.name.looping(),
-                from_looped: a.from.is_some_and(|c| c.looping()),
-                blend: a.blend,
-                gait: a.gait,
-                phase: a.phase,
-                foot_down: 0.,
-            },
-            target,
-            if life_size { 1. } else { 1.35 },
-        )
+        })
     }
-    #[cfg(feature = "rapier-physics")]
-    pub fn bounds(
-        &mut self,
-        assets: &Assets,
-        policy: &Dustman,
-        height: f64,
-        cache: &mut Option<Box<crate::native_police::r2_bounds::Cache>>,
-    ) -> Result<[[f64; 3]; 2]> {
-        let _ = self.packet(assets, policy, Root::Foot { height }, true)?;
-        let member = policy.logical_id as usize % 2;
-        crate::native_police::r2_bounds::evaluator_bounds(
-            cache,
-            &assets.workers[member],
-            &self.evaluators[member],
-        )
-    }
-}
-#[derive(Clone, Copy)]
-pub(crate) enum Root {
-    Step { cart: Cart, transform: Transform },
-    Foot { height: f64 },
 }

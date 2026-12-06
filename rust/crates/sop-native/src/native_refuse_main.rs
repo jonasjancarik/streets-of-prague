@@ -169,7 +169,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self, renderer: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"initialized":self.owner.is_some(),"assets_ready":self.assets.is_some(),"loading":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"pending_source_prefix":self.credit.map(|c|c.stamp),"navigation_scope":self.navigation_scope,"driver_pending":self.driver.is_some(),"last_driver":self.last_driver,"target":self.target(),"cpu_credit":self.cpu.as_ref().map(|p|p.bytes()),"runtime":self.owner.as_ref().map(|o|o.status()),"render":renderer.map(|r|serde_json::json!({"crew":r.refuse_people_status(),"bins":r.refuse_bin_status()}))})
+        serde_json::json!({"initialized":self.owner.is_some(),"assets_ready":self.assets.is_some(),"loading":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"pending_source_prefix":self.credit.map(|c|c.stamp),"navigation_scope":self.navigation_scope,"driver_pending":self.driver.is_some(),"last_driver":self.last_driver,"target":self.target(),"cpu_credit":self.cpu.as_ref().map(|p|p.bytes()),"role_lod":self.view.as_ref().map(|v|v.role_status()),"runtime":self.owner.as_ref().map(|o|o.status()),"render":renderer.map(|r|serde_json::json!({"crew":r.refuse_people_status(),"bins":r.refuse_bin_status()}))})
     }
 }
 impl Drop for State {
@@ -630,9 +630,11 @@ impl State {
 
 impl App {
     pub(crate) fn refresh_refuse_view(&mut self) -> Result<bool> {
-        if !self.options.refuse {
-            return Ok(true);
+        if !self.options.refuse{return Ok(true);}
+        if self.population_picture_held()?||self.city_continuation.is_some(){
+            if let(Some(owner),Some(view),Some(mvp),Some(gpu))=(&self.refuse.owner,&self.refuse.view,&self.mvp,&mut self.gpu)&&gpu.renderer.refuse_bins_ready(&owner.assets.bins)&&(0..2).all(|m|gpu.renderer.refuse_people_ready(m,&owner.assets.workers[m].source,sop_core::refuse::FIGURES)){view.replay(&owner.assets,&mvp.avatar,&mvp.world.index,self.scene_epoch,&mut gpu.renderer,self.game.view!=View::Overhead)?;}return Ok(true);
         }
+        let claims=self.cycle_visuals.as_ref().and_then(crate::native_cycle_view::CycleView::avatar_selection);
         if !self.refuse_ready() {
             return Ok(false);
         }
@@ -676,6 +678,7 @@ impl App {
             &mut gpu.renderer,
             host.game().view != View::Overhead,
             1.,
+            &mvp.avatar,claims.as_ref(),&mvp.world.index,self.scene_epoch,
         )?;
         let complete = view.needed.is_none();
         if complete {

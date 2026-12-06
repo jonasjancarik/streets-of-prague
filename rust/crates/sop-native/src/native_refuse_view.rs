@@ -13,17 +13,29 @@ use sop_core::{
 };
 use sop_render::{Renderer, refuse_bins::Instance};
 pub(crate) struct View {
+    #[cfg(not(target_arch="wasm32"))]
+    roles:crate::native_avatar_roles::Pictures,
     bins: Vec<Instance>,
     pub needed: Option<[[f64; 2]; 2]>,
     _memory: GraphMemory,
 }
 impl View {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn replay(&self,assets:&crate::native_refuse_assets::Assets,model:&sop_world::models::Model,map:&std::sync::Arc<sop_world::MapIndex>,epoch:u32,r:&mut Renderer,street:bool)->Result<bool>{
+        if !self.roles.replay(r,sop_render::city_avatars::RoleFamily::Refuse,[&assets.workers[0].source,&assets.workers[1].source],model,map,epoch)?{return Ok(false);}
+        r.update_refuse_bins(&assets.bins,&self.bins,street,1.)?;Ok(true)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn role_status(&self)->serde_json::Value{self.roles.status()}
+    const fn role_bytes(capacity:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::heap_bytes(capacity)}#[cfg(target_arch="wasm32")]{let _=capacity;0}}
     pub const fn capacity_bytes() -> usize {
-        std::mem::size_of::<Self>() + refuse::BIN_DRAWS * std::mem::size_of::<Instance>()
+        std::mem::size_of::<Self>() + refuse::BIN_DRAWS * std::mem::size_of::<Instance>()+Self::role_bytes(refuse::FIGURES)
     }
     pub fn new(budget: &GraphBudget) -> Result<Self> {
         let memory = budget.reserve_memory(Self::capacity_bytes())?;
         Ok(Self {
+            #[cfg(not(target_arch="wasm32"))]
+            roles:crate::native_avatar_roles::Pictures::new(refuse::FIGURES,&memory)?,
             bins: Vec::with_capacity(refuse::BIN_DRAWS),
             needed: None,
             _memory: memory,
@@ -44,6 +56,10 @@ impl View {
         renderer: &mut Renderer,
         street: bool,
         wear: f32,
+        #[cfg(not(target_arch="wasm32"))]model:&sop_world::models::Model,
+        #[cfg(not(target_arch="wasm32"))]claims:Option<&sop_core::presentation::avatar_claims::Selection>,
+        #[cfg(not(target_arch="wasm32"))]map:&std::sync::Arc<sop_world::MapIndex>,
+        #[cfg(not(target_arch="wasm32"))]epoch:u32,
     ) -> Result<bool> {
         self.needed = None;
         ensure!(
@@ -71,20 +87,34 @@ impl View {
         }
         let figures = state.figures(traffic, motion, host, world)?;
         let assets = state.assets.clone();
+        #[cfg(not(target_arch="wasm32"))]
+        self.roles.begin();
         for (member, worker) in assets.workers.iter().enumerate() {
+            #[cfg(not(target_arch="wasm32"))]
+            let _=worker;
             packets.clear();
             for figure in figures
                 .iter()
                 .flatten()
                 .filter(|figure| figure.policy.logical_id as usize % 2 == member)
             {
+                #[cfg(not(target_arch="wasm32"))]
+                {let key=sop_core::presentation::avatar_claims::Key::role(figure.id,sop_core::presentation::avatar_claims::Revision::Refuse(figure.revision),member);
+                if claims.is_some_and(|c|!c.contains(key)){self.roles.simple(key,member,crate::native_avatar_roles::coarse(model,key,figure.policy.animation,figure.root.matrix(&figure.policy)?,street)?)?;continue;}}
                 let packet = state
                     .scratch
                     .packet(&assets, &figure.policy, figure.root, street)?;
+                #[cfg(target_arch="wasm32")]
                 packets.push(figure.id, packet)?;
+                #[cfg(not(target_arch="wasm32"))]
+                self.roles.full(sop_core::presentation::avatar_claims::Key::role(figure.id,sop_core::presentation::avatar_claims::Revision::Refuse(figure.revision),member),member,packet)?;
             }
+            #[cfg(target_arch="wasm32")]
             renderer.update_refuse_packets(member, &worker.source, &packets.entries)?;
+
         }
+        #[cfg(not(target_arch="wasm32"))]
+        self.roles.commit(renderer,sop_render::city_avatars::RoleFamily::Refuse,[&assets.workers[0].source,&assets.workers[1].source],model,map,epoch)?;
         renderer.update_refuse_bins(&assets.bins, &self.bins, street, wear)?;
         Ok(true)
     }

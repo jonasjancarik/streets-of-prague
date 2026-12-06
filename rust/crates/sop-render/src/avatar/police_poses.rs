@@ -3,6 +3,8 @@
 use super::*;
 
 pub struct ReadyPolicePoseRoom {
+    #[cfg(not(target_arch="wasm32"))]
+    coarse_bind:Option<wgpu::BindGroup>,
     owner:ModelIdentity,
     renderer:Arc<()>,
     scene:Option<SceneOwner>,
@@ -13,6 +15,8 @@ pub struct ReadyPolicePoseRoom {
     acknowledged:wgpu::Queue,
 }
 pub struct PolicePoseRoomRequest {
+    #[cfg(not(target_arch="wasm32"))]
+    coarse:Option<(wgpu::BindGroupLayout,wgpu::Texture,wgpu::Texture)>,
     owner:ModelIdentity,renderer:Arc<()>,scene:Option<SceneOwner>,previous:usize,frame:Frame,
     device:wgpu::Device,queue:wgpu::Queue,loss:crate::device_loss::DeviceLossState,lighting:Arc<()>,
     layout:wgpu::BindGroupLayout,bytes:u64,mode:crate::road_pose::Mode,
@@ -67,7 +71,9 @@ impl Renderer {
         frame.ids.extend_from_slice(&old.frame.ids);
         frame.identity_scratch.extend_from_slice(&old.frame.identity_scratch);
         frame.status=old.frame.status;frame.status.capacity=capacity;
-        Ok(PolicePoseRoomRequest{owner:old.owner.clone(),renderer:Arc::clone(&old.renderer),scene:old.scene.clone(),previous:old.frame.status.capacity,frame,
+        #[cfg(not(target_arch="wasm32"))]
+        {frame.simple=old.frame.simple;}
+        Ok(PolicePoseRoomRequest{#[cfg(not(target_arch="wasm32"))]coarse:old.coarse.as_ref().map(crate::simple_people::role::Role::binding_inputs),owner:old.owner.clone(),renderer:Arc::clone(&old.renderer),scene:old.scene.clone(),previous:old.frame.status.capacity,frame,
             device:self.device.clone(),queue:self.queue.clone(),loss:self.device_loss.clone(),lighting:self.lighting_owner.clone(),layout:old.legacy[0].get_bind_group_layout(1),bytes:bytes.candidate_gpu,mode})
     }
     pub fn install_source_police_pose_room(&mut self,source:&AvatarSource,ready:ReadyPolicePoseRoom)->Result<()> {
@@ -79,12 +85,14 @@ impl Renderer {
         ensure!(old.frame.ids==ready.frame.ids&&bytemuck::cast_slice::<Packed,u8>(&old.frame.packed)==bytemuck::cast_slice::<Packed,u8>(&ready.frame.packed),"Police accepted picture changed before pose publication");
         let old=self.police_people[member].as_mut().expect("validated Police pose owner");
         old.pose=ready.pose;old.bind=ready.bind;old.frame=ready.frame;
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(bind)=ready.coarse_bind{old.coarse.as_mut().expect("same role coarse candidate").install_binding(bind);}
         Ok(())
     }
 }
 impl PolicePoseRoomRequest {
     pub async fn run(self)->Result<ReadyPolicePoseRoom>{
-        let Self{owner,renderer,scene,previous,frame,device,queue,loss,lighting,layout,bytes,mode}=self;
+        let Self{#[cfg(not(target_arch="wasm32"))]coarse,owner,renderer,scene,previous,frame,device,queue,loss,lighting,layout,bytes,mode}=self;
         loss.poll_and_check(&device,&lighting)?;
         let validation=device.push_error_scope(wgpu::ErrorFilter::Validation);
         let oom=device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -92,12 +100,14 @@ impl PolicePoseRoomRequest {
             crate::road_pose::Bank::from_storage(device.create_buffer(&wgpu::BufferDescriptor{label:Some("same Police expanded pose rows"),size:bytes,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}))
         }else{crate::road_pose::Bank::new(&device,"same Police expanded Uint rows",bytes,mode)?};
         let bind=device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("same Police expanded pose binding"),layout:&layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:pose.binding()}]});
+        #[cfg(not(target_arch="wasm32"))]
+        let coarse_bind=coarse.map(|(layout,positions,normals)|crate::simple_people::role::Role::binding_device(&device,&layout,&pose,&positions,&normals));
         if !frame.packed.is_empty(){pose.write(&queue,bytemuck::cast_slice(&frame.packed));}
         let oom=oom.pop();let validation=validation.pop();
         crate::gpu_ready::wait(&device,&queue,queue.submit([]),&loss,&lighting,std::time::Duration::from_secs(30),"same Police pose room preparation").await?;
         if let Some(error)=oom.await.or(validation.await){anyhow::bail!("Police pose room preparation: {error}");}
         loss.poll_and_check(&device,&lighting)?;
-        Ok(ReadyPolicePoseRoom{owner,renderer,scene,previous,pose,bind,frame,acknowledged:queue})
+        Ok(ReadyPolicePoseRoom{#[cfg(not(target_arch="wasm32"))]coarse_bind,owner,renderer,scene,previous,pose,bind,frame,acknowledged:queue})
     }
 }
 
