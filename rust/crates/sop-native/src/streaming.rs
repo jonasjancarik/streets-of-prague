@@ -895,6 +895,17 @@ impl Streaming {
             let mandatory_residency=self.parking_wire_priority().is_some()||!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
             if mandatory_residency {
                 demand.retain(|d| d.required || d.cpu_required);
+                if self.worker_pool.priority(){
+                    // A CPU support pin may also occur in the ordinary optional
+                    // camera ring. Do not let that incidental overlap fill GPU
+                    // credit ahead of the Source/collider replacement that is
+                    // holding the sole solve. Near-view/actor pages and an
+                    // already charged replacement retain their real images.
+                    let pinned=self.upgrades.render_pin().map(|t|t.tile);
+                    for row in &mut demand{
+                        if !row.required&&pinned!=Some(row.tile){row.gpu_requested=false;}
+                    }
+                }
             }
             // Optional wall anchors can cross a source tile edge. They may use
             // spare residency only; they never displace actor/camera demand.
@@ -1478,6 +1489,7 @@ fn actor_demands_with_current_support(
     }
     required_footprint(coverage, &mut demand, p, 0)?;
     required_footprint(coverage, &mut demand, predicted, 1000)?;
+    required_footprint(coverage, &mut demand, eye, 2000)?;
     if !game.driving && game.requires_car_support(options) {
         required_footprint(coverage, &mut demand, [game.car.x, game.car.y], 0)?;
     }
