@@ -732,9 +732,17 @@ impl State {
         self.actor_queue=0;
         Ok(())
     }
-    pub fn actor_frame_ready(&self)->bool{!self.active.as_ref().is_some_and(|(key,_)|matches!(key,Key::PoliceAir(_)|Key::PolicePeople(_)|Key::Metro(_)))&&self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire))}
+    pub fn actor_frame_ready(&self)->bool{
+        // A capturing job can own ALL currently free CPU credit plus genuine
+        // unused Scene shape room. Hold before the frame receipt allocates,
+        // not only later when advance() tries to mutate the locked Scene.
+        // The independent owned Source job continues to finish/repay it.
+        self.physics.as_ref().is_none_or(|p|p.credit_ready())
+            &&!self.active.as_ref().is_some_and(|(key,_)|matches!(key,Key::PoliceAir(_)|Key::PolicePeople(_)|Key::Metro(_)))
+            &&self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire))
+    }
     pub fn begin_actor_frame(&mut self)->Result<()>{
-        ensure!(self.actor_frame_ready(),"previous actor Queue publication is pending");
+        ensure!(self.actor_frame_ready(),"actual Source credit/actor Queue publication is pending");
         self.actor_frame=Some(actor::Flight::new(&self.cache,&self.actor_frame_cpu)?);Ok(())
     }
     pub fn submit_actor_frame(&self,queue:&wgpu::Queue){if let Some(f)=&self.actor_frame{actor::Flight::submit(f,queue);}}
@@ -766,7 +774,7 @@ impl State {
         ensure!(self.traffic.is_none()&&self.grounds.is_none(),"traffic city already prepared");
         let physics=self.physics.as_mut().context("traffic requires the actual Physical Scene")?;
         let epoch=physics.epoch;
-        let mut city=crate::traffic::City::new(&self.cache,&self.index,&self.coverage,epoch)?;
+        let mut city=crate::traffic::City::new(&self.cache,&self.index,&self.coverage,epoch,assets.start_population())?;
         city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
         city.view=Some(Box::new(assets.view(mvp,&city.graph)?));
         let source=crate::browser::FetchAssets(self.base.clone());

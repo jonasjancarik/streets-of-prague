@@ -29,7 +29,7 @@ impl std::ops::Deref for SceneAccess {
     fn deref(&self)->&Scene {&self.inner}
 }
 impl SceneAccess {
-    fn funded(&self)->bool { let c=self.credit.lock().expect("exclusive Scene credit"); c.charge.bytes()==c.full }
+    fn funded(&self)->bool { self.credit.lock().expect("exclusive Scene credit").funded() }
     pub(crate) fn checked_mut(&mut self)->Result<&mut Scene> {
         ensure!(self.funded(),"Source Scene awaits returned capturing-worker shape credit");
         Ok(&mut self.inner)

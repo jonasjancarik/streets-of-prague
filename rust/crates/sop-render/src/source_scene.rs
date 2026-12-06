@@ -1477,6 +1477,8 @@ impl Renderer {
         self.check_formed_coupe_source(&camera)?;
         self.check_near_city_drivers_source()?;
         self.check_city_cycles_source()?;
+        #[cfg(not(target_arch="wasm32"))]
+        self.flush_source_simple_people()?;
         self.check_simple_people_source()?;
         #[cfg(not(target_arch="wasm32"))]
         ensure!(!packet.people_simple||self.simple_people.as_ref().is_none_or(|p|p.simple_shadow_ready()),"Source FigureKit stand-in not prepared");
@@ -2475,6 +2477,8 @@ impl Renderer {
         #[cfg(not(target_arch="wasm32"))]
         if let (Some(p),Some(a))=(&self.car_probe,&probe_advance){let(b,c)=p.upload(self,a);stats.upload_bytes+=b;stats.upload_calls+=c;}
         let submission=self.queue.submit([encoder.finish()]);
+        #[cfg(not(target_arch="wasm32"))]
+        self.submitted_source_simple_people();
         if let Some(m)=&self.source_mirror{m.submitted_drivers(mirror_driver_instances);}
         #[cfg(not(target_arch="wasm32"))]
         if let (Some(p),Some(a))=(&self.car_probe,probe_advance){p.submitted(a,submission);}

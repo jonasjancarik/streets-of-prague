@@ -6,7 +6,7 @@ type Result<T> = std::result::Result<T, Error<Infallible>>;
 const EPS: f64 = 1e-7;
 const MAX_PARTS: usize = 65_536;
 mod stair_retained;
-pub(crate) use stair_retained::arrange_retained_in;
+pub(crate) use stair_retained::{arrange_retained_in,arrange_retained_polygon_in};
 pub(crate) trait ClipVertex: Copy {
     fn point(self) -> [f64; 2];
     /// Preserve the source's interpolation arithmetic and generated identity.
@@ -25,12 +25,17 @@ pub(crate) struct Arrangement<V> {
     spans: Vec<Span>,
 }
 impl<V: ClipVertex> Arrangement<V> {
-    fn new(b: &mut Budget) -> Result<Self> {
+    pub(crate) fn new(b: &mut Budget) -> Result<Self> {
         b.add(size_of::<Self>())?;
         Ok(Self {
             vertices: Vec::new(),
             spans: Vec::new(),
         })
+    }
+    pub(crate) fn push_part(&mut self,part:&[V],b:&mut Budget)->Result<()>{
+        let start=self.vertices.len();
+        for &v in part{self.vertex(v,b)?;}
+        self.finish(start,b)
     }
     pub(crate) fn parts(&self) -> impl Iterator<Item = &[V]> {
         self.spans.iter().map(|s| &self.vertices[s.start..s.end])

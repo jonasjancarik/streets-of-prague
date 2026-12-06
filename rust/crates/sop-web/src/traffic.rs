@@ -20,7 +20,9 @@ mod stock;
 mod take;
 mod police;
 pub(crate) mod picture;
+mod population;
 pub(crate) use step::{Scope,BirthWorkerScope};
+pub(crate) use population::{Population,Change as PopulationChange};
 
 pub(crate) struct Runtime {
     pub traffic:shared::NativeTraffic,
@@ -62,6 +64,8 @@ pub(crate) struct City{
     _graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>,
     _npc_impact_credit:sop_core::network::GraphMemory,
     pub police_air_seed:u32,police_prefix:bool,police_frozen:bool,
+    /// Process-start room and this City's accepted crowd/traffic factors.
+    population:Population,
 }
 impl City{
     pub fn ready(&self)->bool{self.arrival.ready&&self.wanted.police().is_some()}
@@ -69,17 +73,29 @@ impl City{
     pub fn foot_before(&self)->Option<[f64;2]>{self.control.map(|(scope,_,_)|scope.foot_before)}
     fn topology_sealed(&self)->bool{self.control.is_some()||self.pending.as_ref().is_some_and(|p|p.started)||self.take.preparing()||self.cycle_take.active()||self.arrival.sealed()}
     fn metadata_sealed(&self)->bool{self.topology_sealed()&&!self.post_solve_metadata_barrier()}
-    pub fn new(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64)->Result<Box<Self>>{
+    /// `population` is the canonical process-start snapshot (first City) or the
+    /// accepted snapshot of the City being replaced; it is never reread here.
+    pub fn new(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64,population:Population)->Result<Box<Self>>{
         let bytes=GRAPH_BYTES+std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+2*std::mem::size_of::<usize>();
         let credit=std::sync::Arc::new(cache.reserve_temporary_cpu(bytes).ok_or_else(||anyhow::anyhow!("traffic city shared Graph prepayment"))?);
         let graph=sop_core::network::GraphBudget::new(sop_core::network::GraphLimits{bytes:GRAPH_BYTES,..Default::default()});
-        Self::with_graph(cache,index,coverage,epoch,graph,credit)
+        Self::with_graph(cache,index,coverage,epoch,graph,credit,population)
     }
+    /// The held arrival copies THIS City's exact room and current factors.
     pub fn candidate(&self,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64)->Result<Box<Self>>{
         ensure!(epoch!=self.epoch&&cache.owns_temporary_cpu(&self._graph_credit),"candidate same Cache/fresh scene");
-        Self::with_graph(cache,index,coverage,epoch,self.graph.clone(),self._graph_credit.clone())
+        Self::with_graph(cache,index,coverage,epoch,self.graph.clone(),self._graph_credit.clone(),self.population)
     }
-    fn with_graph(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64,graph:sop_core::network::GraphBudget,graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>)->Result<Box<Self>>{
+    #[allow(clippy::too_many_arguments,reason="Existing Scene-city owners plus the one accepted population snapshot")]
+    fn with_graph(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64,graph:sop_core::network::GraphBudget,graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>,population:Population)->Result<Box<Self>>{
+        // Every N-sized owner below reserves from the SAME paid Graph before it
+        // allocates, and no constructor ID is issued until boot. A room that
+        // does not fit refuses this whole City before any publication.
+        Self::with_population(cache,index,coverage,epoch,graph,graph_credit,population).map_err(|e|e.context(format!(
+            "browser Source crowd room {} (logical {} people) within the paid {GRAPH_BYTES} B Scene-city Graph",population.room(),population.people())))
+    }
+    #[allow(clippy::too_many_arguments,reason="Existing Scene-city owners plus the one accepted population snapshot")]
+    fn with_population(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64,graph:sop_core::network::GraphBudget,graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>,population:Population)->Result<Box<Self>>{
         let limits=shared::Limits::default();
         let wrapper=shared::NativeTraffic::wrapper_preparation_bytes(limits)?;
         // Catalogue owns its actual Graph allocation. The enclosing immutable
@@ -87,14 +103,14 @@ impl City{
         // candidates conservatively reserve the same header while sharing it.
         let signal_header=std::mem::size_of::<sop_world::signals::Source>()-std::mem::size_of::<sop_core::signals::Catalogue>()+2*std::mem::size_of::<usize>();
         let credit=cache.reserve_temporary_cpu(wrapper+std::mem::size_of::<Self>()+signal_header).ok_or_else(||anyhow::anyhow!("traffic city wrapper prepayment"))?;
-        let ids=CityIds::new_with_crowd_pool(&graph,1024,2416)?;
+        let ids=CityIds::new_with_crowd_pool(&graph,1024,population.people())?;
         let roads=roads::Roads::new(index,&graph)?;
         let runtime=Runtime::new(&roads.drive,&ids)?;
         let bridge=crate::native_motion_bridge::NativeMotionBridge::new(&graph)?;
-        let mut crowd=crate::native_crowd::NativeCrowd::new_source(&roads.walk,ids.clone(),crate::native_crowd::MAX_CIVILIANS,Default::default())?;
+        let mut crowd=crate::native_crowd::NativeCrowd::new_source(&roads.walk,ids.clone(),crate::native_crowd::MAX_CIVILIANS,population.crowd())?;
         crowd.set_source_coverage(coverage,index)?;
         let contacts=crate::native_motion_bridge::cycles::NativeCycleContacts::new(&graph)?;
-        let people=crate::native_person_contacts::NativePersonContacts::new_population(Default::default(),2416,&graph)?;
+        let people=crate::native_person_contacts::NativePersonContacts::new_population(Default::default(),population.people(),&graph)?;
         let plan=ridden::State::new(&graph)?;
         let wanted=crate::police::Law::cold(&graph,0.)?;
         let police_air_seed=((js_sys::Math::random()*4294967296.)as u32)^((js_sys::Math::random()*4294967296.)as u32).rotate_left(16);
@@ -103,7 +119,7 @@ impl City{
         // Both components are paid: graph-owned banks once, wrapper-only
         // arrays separately. Vec growth cannot hide behind an idle allowance.
         ensure!(runtime.traffic.wrapper_retained_bytes()<=wrapper,"traffic actual wrapper allocation invoice");
-        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,hurt:0.,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit,_npc_impact_credit:npc_impact_credit,police_air_seed,police_prefix:false,police_frozen:false}))
+        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,hurt:0.,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit,_npc_impact_credit:npc_impact_credit,police_air_seed,police_prefix:false,police_frozen:false,population}))
     }
     pub fn metadata_current(&self,key:super::source::grounds::Key)->bool{key.epoch==self.epoch&&self.metadata==Some(key)}
     pub fn next_metadata(&mut self,coverage:&sop_world::streaming::Coverage)->Result<Option<super::source::grounds::Key>>{
@@ -159,8 +175,9 @@ impl City{
         v["areas"]=self.pictures.as_ref().map(|p|p.areas.status()).into();v["cycle_take"]=self.cycle_take.status();v["take"]=self.take.status();v["held"]=self.held.into();v["wanted"]=serde_json::json!({"heat":self.wanted.heat(),"stars":self.wanted.stars(),"reports":self.wanted.reports()});
         v["cycles"]=serde_json::json!(self.view.as_ref().map(|v|v.status()));
         v["startup_stock"]=self.stock.status();v["arrival"]=self.arrival.status();v["crowd"]=self.crowd.status();
+        v["population"]=self.population.status();v["population"]["edit_gate"]=self.population_edit_ready().err().into();
         v["actors"]=serde_json::json!(self.runtime.traffic.agents().iter().map(|a|{let v=a.vehicle();serde_json::json!({"id":v.id(),"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"class":v.car.four_wheel().map(|p|p.class),"two_wheel":v.car.two_wheel().map(|_|format!("{:?}",v.car.kind())),"takeable":self.runtime.traffic.ordinary_driver_candidate(v.id()),"type":v.car.logical_key(),"rider":v.car.cycle_rider(),"courier":v.car.courier})}).collect::<Vec<_>>());
-        v["remaining"]=serde_json::json!(["scheduled/service owners", "parked-car source cohort", "wider browser map domains and quality-dependent crowd rooms"]);v
+        v["remaining"]=serde_json::json!(["scheduled/service owners", "parked-car source cohort", "wider browser map domains"]);v
     }
 
 }

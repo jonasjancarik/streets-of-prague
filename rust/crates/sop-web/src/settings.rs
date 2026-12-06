@@ -25,7 +25,7 @@ use sop_app::first_person::{self, Row as FirstPersonRow};
 use sop_app::persistence::preferences::{Bus, SettingsTab};
 use sop_app::persistence::{
     Storage,
-    graphics::AUTO_TIER,
+    graphics::{AUTO_TIER, Effective, PopulationEdit, PopulationKind},
     preferences::{
         FirstPersonPrefs, LoadContext, PersistenceOutcome, PreferenceEdit, Preferences, SourceView,
         ViewFlags,
@@ -40,6 +40,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
+        crowd_density:false,traffic_density:false,
         roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,antialiasing:false,people_shadows:false,probe:false,
         first_person: true,
         motion_blur: false,
@@ -105,6 +106,10 @@ pub struct Applied {
     /// Settings > Game > Weather chose this: the host applies it to the one
     /// Core Weather (never a preference; Source keeps it in the saved game).
     pub weather: Option<weather::Choice>,
+    /// A People/Moving cars chip or accepted Other number. The host preflights
+    /// the actual City, commits its scalar, then calls `accept_population`
+    /// (or `refuse_population`); nothing is stored before that.
+    pub population: Option<PopulationEdit>,
 }
 /// The Source tab list this host presents, in Source order (Game first).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +169,12 @@ pub struct Settings<S> {
     radio: Option<bool>,
     /// A Car radio choice for the owner (Source setRadio -> radio.set).
     radio_request: Option<bool>,
+    /// The actual City's accepted room/factors (None: no Source City here),
+    /// refreshed by the host before every Settings read or input.
+    population: Option<crate::traffic::Population>,
+    /// Why the City cannot take a paused People/Moving cars scalar now (None: it can).
+    population_gate: Option<&'static str>,
+    population_refused: Option<Row>,
 }
 
 pub fn key(name: &str) -> Option<Key> {
@@ -225,7 +236,63 @@ impl<S: Storage> Settings<S> {
             player_horn: false,police_audio:false,
             radio: None,
             radio_request: None,
+            population: None,
+            population_gate: Some("no Source City"),
+            population_refused: None,
         }
+    }
+    /// The host's actual City snapshot and its live-edit preflight result.
+    pub fn set_population(&mut self, accepted: Option<crate::traffic::Population>, gate: Result<(), &'static str>) {
+        self.population = accepted;
+        self.population_gate = gate.err();
+    }
+    /// What the canonical Source Custom write would make effective. Refuses
+    /// a change that would also switch other, unprepared consumers.
+    pub fn population_inputs(&self, edit: PopulationEdit) -> Result<Effective, &'static str> {
+        if self.sharpness_pending.is_some() || self.ambient_pending.is_some() {
+            return Err("another graphics change is preparing");
+        }
+        let old = self.prefs.graphics.effective()?;
+        let next = self.prefs.graphics.with_population(edit)?.effective()?;
+        let mut compared = next;
+        compared.tier = old.tier;
+        match edit.kind {
+            PopulationKind::Crowd => compared.crowd = old.crowd,
+            PopulationKind::Traffic => compared.traffic = old.traffic,
+        }
+        if compared != old {
+            return Err("stored Custom requires other unprepared consumers; current population kept");
+        }
+        Ok(next)
+    }
+    /// After the actual City committed: Source's caught graphics/graphicsCustom
+    /// write; unrelated opaque Custom members are preserved by the shared codec.
+    pub fn accept_population(&mut self, edit: PopulationEdit) {
+        self.population_refused = None;
+        self.edit(PreferenceEdit::Population(edit));
+    }
+    /// Held/failed request: accepted values and stored preferences untouched.
+    pub fn refuse_population(&mut self, kind: PopulationKind) {
+        self.population_refused = Some(match kind {
+            PopulationKind::Crowd => Row::CrowdDensity,
+            PopulationKind::Traffic => Row::TrafficDensity,
+        });
+    }
+    /// The numeric Other field owns keyboard text while it is focused.
+    pub fn population_entry_active(&self) -> bool {
+        self.panel.population_entry_active()
+    }
+    /// Digits, decimal point or Czech comma into the fixed 32-byte field.
+    pub fn population_text(&mut self, text: &str) -> bool {
+        self.panel.population_text(text)
+    }
+    pub fn population_backspace(&mut self) -> bool {
+        self.panel.population_backspace()
+    }
+    /// Pointer selection of a main-page row; cancels an open Other field
+    /// instead of moving through it (no stale row can apply).
+    pub fn pointer_focus(&mut self, item: usize) -> bool {
+        !self.sound.is_open() && !self.first_person.is_open() && !self.game && self.panel.pointer_focus(item)
     }
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
     pub fn set_motion_ready(&mut self,ready:bool,asked_off:bool){self.motion_ready=ready;self.blur_asked_off=asked_off;}
@@ -262,7 +329,11 @@ impl<S: Storage> Settings<S> {
     /// Source WEATHER_DETAIL follows canonical cached Global Look.
     pub fn weather_detail(&self)->bool{self.prefs.graphics.look()}
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
-    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.sharpness=self.sharpness_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();s.textures=self.textures_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();s}
+    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none()&&self.sharpness_pending.is_none();s.sharpness=self.sharpness_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();s.textures=self.textures_ready&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();
+        // People and Moving cars: only the actual quiescent City (shared
+        // Crowd/Traffic predicates) and no other graphics change preparing.
+        let population=self.population.is_some()&&self.population_gate.is_none()&&self.sharpness_pending.is_none()&&self.ambient_pending.is_none();
+        s.traffic_density=population;s.crowd_density=population;s}
     /// The host's passing-traffic outcome of this render frame. Display
     /// support only: never stored, never an edit.
     pub fn set_traffic(&mut self, outcome: crate::traffic_audio::Outcome) {
@@ -544,6 +615,8 @@ impl<S: Storage> Settings<S> {
             }
             Action::Edit(Edit::Sharpness(chip))=>{self.sharpness_refused=false;self.sharpness_pending=Some(chip);Applied::default()}
             Action::Edit(Edit::Textures(half))=>{self.textures(half);Applied::default()}
+            // The host owns the actual City transaction and the caught write.
+            Action::Edit(Edit::Population(edit))=>Applied{population:Some(edit),..Applied::default()},
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
                 Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
@@ -576,6 +649,12 @@ impl<S: Storage> Settings<S> {
         let g = &self.prefs.graphics;
         let material=g.effective().ok().map_or_else(||Graphics::default().materials,|e|sop_app::settings::Materials{look:e.look,close_relief:e.close_relief,street_detail:e.street_detail,ground_fine:match e.ground_fine{1.=>1,2.=>2,4.=>4,_=>0},ground_flat:match e.ground_flat{8.=>8,_=>0},roofs:e.roofs,clutter:e.clutter,canopy:e.canopy,lights:e.lights});
         Graphics {
+            // The actual City's accepted factors and process room; without a
+            // City only the stored values are shown (rows stay gated).
+            population:match self.population{
+                Some(p)=>sop_app::settings::Population{crowd_bits:Some(p.crowd().factor().to_bits()),traffic_bits:Some(p.traffic().to_bits()),room:p.room() as u8,crowd_fixed:false},
+                None=>sop_app::settings::Population{crowd_bits:g.effective().ok().map(|e|e.crowd.to_bits()),traffic_bits:g.effective().ok().map(|e|e.traffic.to_bits()),room:2,crowd_fixed:false},
+            },
             materials:material,
             street_distance:g.effective().ok().and_then(|e|sop_app::persistence::graphics::view_distance_chip(e.view)),street_distance_ready:false,
             samples:g.effective().ok().map(|e|e.samples),
@@ -592,7 +671,7 @@ impl<S: Storage> Settings<S> {
             glow_fixed:self.post_asked.is_some(),
             post_ready:self.glow_ready,post_on:self.glow()||self.ambient()>0,
             ambient: self.ambient(),ambient_ready:self.ambient_ready,ambient_fixed:self.ambient_asked.is_some(),
-            refused:self.textures_refused.then_some(Row::TextureResolution).or(self.sharpness_refused.then_some(Row::Sharpness)).or(self.ambient_refused.then_some(Row::Ambient)),
+            refused:self.textures_refused.then_some(Row::TextureResolution).or(self.sharpness_refused.then_some(Row::Sharpness)).or(self.ambient_refused.then_some(Row::Ambient)).or(self.population_refused),
             reflections: g.reflections,
             water: g.water(),
             ..Graphics::default()
@@ -601,7 +680,7 @@ impl<S: Storage> Settings<S> {
     /// Localized structured rows of the open page, for the accessible panel.
     /// `output` is the page's sound output readiness (Sound page status line).
     pub fn items(
-        &self,
+        &mut self,
         view: View,
         view_available: bool,
         minimap: bool,
@@ -635,6 +714,8 @@ impl<S: Storage> Settings<S> {
             .items(self.snapshot(view, view_available, minimap));
         if self.ambient_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI STÍNOVÁNÍ"}else{"PREPARING SHADING"};}
         if self.sharpness_pending.is_some(){items.message=if self.prefs.lang==sop_app::persistence::preferences::Lang::Cs{"PŘIPRAVUJI OSTROST"}else{"PREPARING SHARPNESS"};}
+        let entry=self.population_entry_active();
+        if entry{items.message=sop_app::settings::text(self.prefs.lang,"ENTER ACCEPTS NUMBER - ESC CANCELS");}
         // The native "F11" shortcut is not a browser key: the row opens its page.
         for row in &mut items.rows {
             if row.row == Row::FirstPerson {
@@ -645,6 +726,16 @@ impl<S: Storage> Settings<S> {
         // page's live rows so DOM/input consumers never expose padding slots.
         let mut value=serde_json::json!(items);
         value["rows"].as_array_mut().expect("structured Settings rows").truncate(items.row_count);
+        if entry{
+            // The focused Other field's own fixed text, from the shared panel's
+            // retained selected line (" - Times the usual: 2.5").
+            let snapshot=self.snapshot(view,view_available,minimap);
+            let text=self.panel.rows(snapshot).iter().find_map(|l|l.strip_prefix(" - ")).and_then(|l|l.rsplit_once(": ")).map(|(_,n)|n.to_owned());
+            if let Some(row)=value["rows"].as_array_mut().and_then(|rows|rows.iter_mut().find(|r|r["selected"]==true)){
+                row["value"]=text.unwrap_or_default().into();row["entry"]=true.into();
+            }
+        }
+        value["population_entry"]=entry.into();
         value
     }
     pub fn status(&self, minimap: bool) -> serde_json::Value {
@@ -658,8 +749,11 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Shadows => "Shadows",
                 sop_app::settings::Page::Materials => "Materials",
                 sop_app::settings::Page::Roofs => "Roofs",
+                sop_app::settings::Page::Population=>"Population",
             } },
             "graphics": self.graphics(),"ambient_pending":self.ambient_pending,"sharpness_pending":self.sharpness_pending,
+            "population_entry":self.panel.population_entry_active(),
+            "population":{"accepted":self.population.map(crate::traffic::Population::status),"edit_gate":self.population_gate,"refused":self.population_refused,"presets":"gated"},
             "lang": self.prefs.lang.as_str(),
             "stored_view": self.prefs.view.as_str(),
             "first_person": {

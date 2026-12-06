@@ -56,6 +56,7 @@ pub(crate) mod rider_reservation;
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Pose {
     pub id: CityActorId,
+    pub revision: crowd::PoseRevision,
     pub appearance: Appearance,
     pub x: f64,
     pub y: f64,
@@ -900,7 +901,6 @@ impl NativeCrowd {
     /// Genuine Core serial, never render slot/City identity used as umbrella seed.
     pub(crate) fn umbrella_serial(&self,id:CityActorId)->Option<u64>{self.contact_person(id).map(|(p,_)|p.serial)}
     pub(crate) fn umbrella_capacity(&self)->usize{self.capacity}
-    #[cfg(feature="rapier-physics")]
     pub(crate) fn contact_revision(&self,id:CityActorId)->Option<crowd::PoseRevision>{let i=*self.indices.get(id.slot() as usize)? as usize;self.core.people().get(i).filter(|p|p.id()==id).map(|p|p.pose_revision())}
     pub(crate) fn contact_people(&self) -> impl Iterator<Item = (CityActorId, &Person, bool)> {
         self.core
@@ -978,6 +978,7 @@ impl NativeCrowd {
                 let (sin, cos) = p.heading.sin_cos();
                 Pose {
                     id: a.id(),
+                    revision: a.pose_revision(),
                     appearance: p.appearance,
                     x: p.x,
                     y: p.y,

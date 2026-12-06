@@ -79,3 +79,58 @@ world, new control API or separate scenario framework is used.
 Parser/Node syntax checks only run in the lane. Root owns coherent declarations,
 existing actual World/App cases, linked Native and device appearance. No whole
 preset, Auto, performance or full-browser-quality completion is claimed.
+
+
+## Cached canonical preset restoration
+
+Native State::read_inputs already maps the same accepted Effective into ground
+controls, including Source Low/Lowest4m fine and8m flat. The former restore call
+only forwarded a target when the saved choice was Custom; a canonical Low or
+Lowest therefore still used World GroundPicture::Default2/8. The restore adapter
+now forwards the cached spacing whenever it differs from that genuine default.
+Auto/Medium/High/Ultra2/8 preserve the unchanged one-pass default path (None).
+Custom keeps its existing explicit target even at2/8; no source table, preference
+codec, row reachability, whole preset or Auto admission gate changes.
+
+The existing Main update calls sync_stored_ground_spacing before streaming.
+It still holds on invalid cached input or a pending UI edit, syncs only once per
+actual Source epoch, and uses the same page replacement/cancellation/Queue ACK
+and physical-receipt comparison. GPU recovery of the same scene keeps that same
+accepted target. An unrelated UI edit may make the stored choice Custom while
+an already-live default2/8 page remains; that page is equivalent to explicit2/8,
+and the saved explicit Custom descriptor is restored on the next Source epoch.
+Low/Lowest4/8 cannot use that equivalence. There are zero new retained fields,
+CPU/GPU banks, worker permits or allocations in the adapter. Existing target,
+two worker keys/ACKs, bounded error descriptors and physical Weak receipts are
+already paid by ground_spacing::CPU_BYTES. The same384MiB worker,128MiB
+subdivision child ceiling bounded by remaining credit, physical/render combined
+work guard and actual old/current/candidate GPU/Queue ownership remain enforced.
+Failure retains the accepted page and its true descriptor; no geometry or Scene
+receipt is retagged.
+
+Status adds ground_restore_target next to the existing current ground_replacement
+request/page receipts. The existing first-person/ground-spacing observer checks
+cached Effective versus this target, current semantic spacing, and after an
+ordinary accepted4/2/1 chip checks the explicit current target. Its existing
+paused body/clock, same physical recipe, cancellation/back and recovery checks
+remain. Run the existing rust-rapier-praha-smoke.mjs --ground-spacing-check with
+the genuine saved Praha Foot/TIN profile (or the existing rust-route-smoke.mjs
+--ground-spacing-check --ui-only --fast no-TIN route); no new scenario or forced
+preference injection is introduced. Root owns coherent compilation and actual
+ordinary device acceptance. Local parser/Node fixtures do not qualify a render.
+
+Focused Native filters: native_graphics_settings::ground_target_tests::
+cached_tier_ground_uses_real_default_or_explicit_low_spacing and
+invalid_ground_request_keeps_previous_cached_target_and_refusal. Existing World
+paired physical/display spacing and same-ticket replacement cases are reused.
+The other missing avatar/role detail consumers remain a separate required slice.
+
+## Praha 2_17 finite coverage preparation
+
+The full-Praha frontage inventory exposed a real R1 terrain refusal at 2_17 (r153b-frontage-diagnostic/preflight.log). The authenticated tile has 5 TIN points, no constraint rows and 3 terrain faces across its 250 m square; its road/dirt polygons triangulate to 84 coverage faces, and the complete actual mask contains 240 including kerb tops. Metadata SHA256 727dc63a8d42b11528c9be4a357d1fbdb1fdd087d5114f9250087ddf3d69812d; compressed TIN SHA256 59b16db5b37033d8619302009becff50ba9ac65f8f47869cde79975b0b59d6af. The refused job had 20,503,459 work and a prior successful peak 5,122,128B. That peak did not identify the failed allocation: Budget.add updates live bytes before its cap check, so the error now also reports actual live bytes.
+
+A complete supporting-line arrangement splits a large terrain face even far beyond finite road/kerb edges, retaining all artificial cells until final classification. When its conservative old/new corner bound exceeds the remaining existing mask arena, Source coverage now applies the SAME retained half-plane splitter to convex regions intersecting each finite footprint. Exact separating-axis rejection keeps disjoint regions unchanged. After the same three edge planes and exact containment predicate accept an intersection, it leaves the remaining set immediately; overlapping footprints cannot emit that inside twice. The original source candidate order, interpolation, winding and per-input origin are retained. The final union has a different internal triangulation on this dense path; ordinary small-face arrangements and wholly-contained identity paths are unchanged. No supporting plane, genuine footprint, terrain height or covered/uncovered area is omitted.
+
+All private current/new/local split arenas and growth overlap are charged by the existing Budget before allocation; actual copying, predicates, split and emission work stays charged. Cancellation is checked between footprints and regions. The mask remains 8 MiB, existing output/part/work limits remain intact, and all partial output remains unpublished on refusal. The normal R1 World builder, capture/render join and adaptive quality paths call this same Source mask automatically; no new Scene, solver, raster, data patch or host flag is introduced. Existing Source union/height/winding, inside/outside partition and hole/cancellation cases now run both orchestration paths, including overlap-inside area without duplicate emission.
+
+Local parser/source checks only; Root must execute the existing stair_ground::source_f64 cases and the existing frontage_label_preflight on genuine Praha tile 2_17 (then existing actual ground/refusal cases as affected). Exact complete-job fit, collision/IR integrity and eventual device views remain pending, with prior failures preserved.

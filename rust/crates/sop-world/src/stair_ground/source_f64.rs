@@ -1,6 +1,7 @@
 //! Pre-Float32 adapter to the SAME retained-span arrangement and footprint index.
 //! Source triangles use [east,north,height]; this never converts through Mesh.
 use super::*;
+mod finite;
 
 #[derive(Clone, Copy)]
 struct SourceVertex([f64; 3]);
@@ -107,7 +108,7 @@ impl Mask {
         &mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,inside:bool,
         emit:impl FnMut(usize,[[f64;3];3])->Result<()>,
     )->Result<()>{
-        self.select_source_inner(input,cancel,inside,emit).with_context(||format!("source mask phase input_triangles={} input_corners={} input_bytes={} footprints={}/{} work={}/{} peak_bytes={}/{} input_limit={} output_limit={} inside={}",input.len(),input.len()*3,std::mem::size_of_val(input),self.footprints.len(),self.limits.footprints,self.budget.work,self.limits.work,self.budget.peak,self.limits.bytes,self.limits.input_vertices,self.limits.output_vertices,inside))
+        self.select_source_inner(input,cancel,inside,emit).with_context(||format!("source mask phase input_triangles={} input_corners={} input_bytes={} footprints={}/{} work={}/{} peak_bytes={}/{} live_bytes={} input_limit={} output_limit={} inside={}",input.len(),input.len()*3,std::mem::size_of_val(input),self.footprints.len(),self.limits.footprints,self.budget.work,self.limits.work,self.budget.peak,self.limits.bytes,self.budget.bytes,self.limits.input_vertices,self.limits.output_vertices,inside))
     }
     fn select_source_inner(
         &mut self,
@@ -226,11 +227,23 @@ impl Mask {
                 }
                 continue;
             }
+            // A complete infinite-line arrangement has a quadratic number of
+            // regions even far beyond the finite coverage edges. If its safe
+            // old/new arena bound does not fit, apply those SAME planes only
+            // to regions with actual positive-area footprint overlap.
+            checked(self.budget.take(1))?;
+            let finite=if planes.len()<=3{false}else{checked(self.budget.take(8))?;finite::needed(planes.len(),&self.budget)};
+            #[cfg(test)] let finite=finite||self.finite_source_reference;
+            if finite{
+                finite::select(original,&candidates,inside,&mut self.budget,cancel,&mut output)
+                    .with_context(||format!("finite source coverage ordinal={ordinal} candidates={} planes={}",candidates.len(),planes.len()))?;
+                continue;
+            }
             let parts = checked(arrangement::arrange_retained_in(
                 original,
                 &planes,
                 &mut self.budget,
-            ))?;
+            )).with_context(||format!("source support arrangement ordinal={ordinal} candidates={} planes={} live_bytes={}",candidates.len(),planes.len(),self.budget.bytes))?;
             for part in parts.parts() {
                 checked(self.budget.take(part.len()))?;
                 let mid = [
@@ -295,6 +308,7 @@ mod tests {
     }
     #[test]
     fn source_union_preserves_heights_winding_and_sub_float32_coordinates() -> Result<()> {
+        for finite in [false,true]{
         let offset = 80.600000001;
         let at = |x: f64, y: f64| [offset + x, y, 2. * x + 3. * y + 0.000000001];
         // Two overlapping coverage triangles; a point outside both must survive.
@@ -303,6 +317,7 @@ mod tests {
             [at(1., 0.), at(2., 0.), at(2., 1.)],
         ];
         let mut mask = Mask::source_triangles(cover, Limits::default(), None)?;
+        mask.finite_source_reference=finite;
         let source = [at(0., 0.), at(3., 0.), at(0., 3.)];
         let mut result = Vec::new();
         mask.clip_source(&[source], |t| {
@@ -316,7 +331,9 @@ mod tests {
                 .flatten()
                 .any(|p| p[0].to_bits() == offset.to_bits())
         );
+        let mut outside_area=0.;
         for t in result {
+            outside_area+=crate::bounded::cross([t[0][0],t[0][1]],[t[1][0],t[1][1]],[t[2][0],t[2][1]])/2.;
             assert!(
                 crate::bounded::cross([t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]])
                     > 0.
@@ -330,15 +347,26 @@ mod tests {
             ];
             assert!(!mask.contains(m));
         }
+        let mut inside=Mask::source_triangles(cover,Limits::default(),None)?;
+        inside.finite_source_reference=finite;
+        let mut inside_area=0.;
+        inside.intersect_source_cancellable(&[source],None,|t|{
+            inside_area+=crate::bounded::cross([t[0][0],t[0][1]],[t[1][0],t[1][1]],[t[2][0],t[2][1]])/2.;Ok(())
+        })?;
+        assert!((inside_area-0.75).abs()<1e-12,"overlapping footprints must not emit their shared inside twice");
+        assert!((inside_area+outside_area-4.5).abs()<1e-12,"inside and outside retain the complete source face");
+        }
         Ok(())
     }
     #[test]
     fn ground_intersection_and_outside_partition_keep_the_same_height_plane() -> Result<()> {
+        for finite in [false,true]{
         let at = |x, y| [x, y, 2. * x + 3. * y];
         let source = [at(0., 0.), at(3., 0.), at(0., 3.)];
         let cover = [[at(0., 0.), at(1., 0.), at(0., 1.)]];
         let mut inside = Mask::source_triangles(cover, Limits::default(), None)?;
         let mut outside = Mask::source_triangles(cover, Limits::default(), None)?;
+        inside.finite_source_reference=finite;outside.finite_source_reference=finite;
         let mut a = 0.;
         let mut b = 0.;
         inside.intersect_source_cancellable(&[source], None, |t| {
@@ -356,10 +384,12 @@ mod tests {
         })?;
         assert!((a - 0.5).abs() < 1e-12);
         assert!((a + b - 4.5).abs() < 1e-12);
+        }
         Ok(())
     }
     #[test]
     fn source_hole_and_cancellation_remain_explicit() -> Result<()> {
+        for finite in [false,true]{
         // Four strips form a square ring, leaving its actual central hole.
         let mut cover = Vec::new();
         for [x, y, w, h] in [
@@ -377,6 +407,7 @@ mod tests {
             cover.extend([[p[0], p[1], p[2]], [p[0], p[2], p[3]]]);
         }
         let mut mask = Mask::source_triangles(cover.clone(), Limits::default(), None)?;
+        mask.finite_source_reference=finite;
         let input = [
             [[0., 0., 7.], [3., 0., 7.], [0., 3., 7.]],
             [[3., 0., 7.], [3., 3., 7.], [0., 3., 7.]],
@@ -399,6 +430,7 @@ mod tests {
         );
         assert!(!emitted);
         assert!(Mask::source_triangles(cover, Limits::default(), Some(&|| true)).is_err());
+        }
         Ok(())
     }
 }

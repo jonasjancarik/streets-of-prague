@@ -33,6 +33,11 @@ impl City {
             !self.held && self.pending.is_none(),
             "cold traffic outside a sealed Source step"
         );
+        // Names/pictures and the simple bank were paid for the same room.
+        ensure!(
+            assets.start_population().people() == self.population.people(),
+            "actual Source picture bank and Crowd room"
+        );
         // A cold worker may retire optional render pages between constructor
         // resumptions. The complete actor/cursor union already requests genuine
         // CPU ground donors in Source::plan. Wait for those donors BEFORE any
@@ -72,8 +77,10 @@ impl City {
             game,
             dt: 0.,
             clock,
+            // The same accepted factor as every later ordinary/retained step;
+            // edits are refused until this initial cursor has committed.
             density: shared::Density {
-                graphics: 1.,
+                graphics: self.population.traffic(),
                 country: 1.,
                 quiet: false,
             },

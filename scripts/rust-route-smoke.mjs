@@ -566,9 +566,14 @@ async function capture(name, view) {
     assert(ready,'standing wire capture readiness did not converge');
   }
   const binStatus=binsCheck||rapierCheck?valid(await call({op:'status'})):null;
+  const sampleState=binStatus??await call({op:'status'});
+  const liveAa=sampleState.settings?.graphics?.antialiasing;
+  // Edit readiness can be held by recovery uploads; the accepted AA choice
+  // still governs every draw and capture while that transaction is unavailable.
+  const captureSamples=liveAa?(liveAa.source_samples===0?1:liveAa.source_samples):expectedSamples;
   await call({op: 'capture', path: join(out, `${name}.png`)});
   const captured=JSON.parse(readFileSync(join(out,`${name}.json`)));
-  assert.equal(captured.capture_samples,expectedSamples,'capture used a different HDR sample count');
+  assert.equal(captured.capture_samples,captureSamples,'capture used a different accepted HDR sample count');
   if (facadeCache && name==='cold-third') {
     assert(captured.capture_draw.world_stone_draws>0,'prepared stone geometry was not actually drawn');
     assert.equal(captured.capture_draw.world_stone_fallback_draws,0,'stone material unexpectedly used FlatLit');

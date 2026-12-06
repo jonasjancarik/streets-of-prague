@@ -79,7 +79,7 @@ impl Local {
         }
         #[cfg(target_arch="wasm32")]
         if police.full_source(){
-            let actual=police.cars().len().checked_add(police.contact_officers().count()).ok_or(NetworkError::Limit("Police actual metadata roles"))?;
+            let actual=police.cars().len().checked_add(police.contact_officers().len()).ok_or(NetworkError::Limit("Police actual metadata roles"))?;
             if actual.checked_add(2).is_none_or(|needed|needed>self.points.len()){
                 // New Vecs/query scratch are fully prepaid while all old arrays
                 // and their GraphMemory still live. Failure leaves self intact.

@@ -235,7 +235,13 @@ struct Scene {
     profile: SourceProfile,
     samples: u32,
 }
+#[cfg(not(target_arch="wasm32"))]
+struct SourceQueue{dirty:std::sync::atomic::AtomicBool,pending:Arc<std::sync::atomic::AtomicU8>}
+#[cfg(not(target_arch="wasm32"))]
+pub const SOURCE_QUEUE_CPU_BYTES:usize=6*std::mem::size_of::<Box<dyn FnOnce()+Send>>()+std::mem::size_of::<Option<SourceQueue>>()+(std::mem::size_of::<std::sync::atomic::AtomicU8>()+2*std::mem::size_of::<usize>()).next_multiple_of(std::mem::align_of::<usize>());
 pub struct ReadySimplePeople {
+    #[cfg(not(target_arch="wasm32"))]
+    source_queue:Option<SourceQueue>,
     #[cfg(not(target_arch="wasm32"))]
     shadow:Option<shadows::Proxy>,
     owner: ModelIdentity,
@@ -646,6 +652,8 @@ impl Renderer {
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let ready = ReadySimplePeople {
             #[cfg(not(target_arch="wasm32"))]
+            source_queue:scene.as_ref().map(|_|SourceQueue{dirty:std::sync::atomic::AtomicBool::new(false),pending:Arc::new(std::sync::atomic::AtomicU8::new(0))}),
+            #[cfg(not(target_arch="wasm32"))]
             shadow,
             owner: model.identity(),
             renderer: self.hatch_owner.clone(),
@@ -683,6 +691,8 @@ impl Renderer {
         ensure!(bank.owns(model), "simple update model owner mismatch");
         let bank = self.simple_people.as_mut().unwrap();
         let status = bank.frame.prepare(instances)?;
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(source)=&bank.source_queue{source.dirty.store(true,std::sync::atomic::Ordering::Release);bank.frame.status=status;return Ok(());}
         if !bank.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&bank.frame.packed);
             self.queue.write_buffer(&bank.instances, 0, bytes);
@@ -694,6 +704,36 @@ impl Renderer {
         }
         bank.frame.status = status;
         Ok(())
+    }
+    /// Native uses one prepaid full-row Queue prefix, flushed once per draw.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn poll_source_simple_people(&self)->Result<bool>{
+        if !self.source_simple_queue_ready(){self.device.poll(wgpu::PollType::Poll).context("Source simple actual Queue completion poll")?;}
+        Ok(self.source_simple_queue_ready())
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn source_simple_queue_ready(&self)->bool{self.simple_people.as_ref().and_then(|b|b.source_queue.as_ref()).is_none_or(|q|q.pending.load(std::sync::atomic::Ordering::Acquire)==0)}
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn source_simple_residency_bytes(&self)->Option<(usize,usize)>{self.simple_people.as_ref().filter(|b|b.scene.is_some()).map(|b|((b.parts.size()+b.instances.size())as usize,b.instances.size() as usize))}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn flush_source_simple_people(&self)->Result<()>{
+        use std::sync::atomic::Ordering;
+        let Some(bank)=self.simple_people.as_ref().filter(|b|b.scene.is_some())else{return Ok(());};
+        let source=bank.source_queue.as_ref().expect("Source queue owner");
+        if !source.dirty.load(Ordering::Acquire){return Ok(());}
+        ensure!(source.pending.load(Ordering::Acquire)==0,"Source simple people prior Queue write is pending");
+        source.dirty.store(false,Ordering::Release);
+        if bank.frame.packed.is_empty(){return Ok(());}
+        let bytes=bytemuck::cast_slice(&bank.frame.packed);self.queue.write_buffer(&bank.instances,0,bytes);
+        source.pending.store(1,Ordering::Release);
+        if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len() as u64;u.1+=1;}Ok(())
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn submitted_source_simple_people(&self){
+        use std::sync::atomic::Ordering;
+        if let Some(source)=self.simple_people.as_ref().and_then(|b|b.source_queue.as_ref()).filter(|q|q.pending.compare_exchange(1,2,Ordering::AcqRel,Ordering::Acquire).is_ok()){
+            let pending=source.pending.clone();self.queue.on_submitted_work_done(move||pending.store(0,Ordering::Release));
+        }
     }
     pub fn simple_people_ready(&self) -> bool {
         self.simple_people

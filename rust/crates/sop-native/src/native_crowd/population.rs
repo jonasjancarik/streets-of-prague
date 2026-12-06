@@ -44,6 +44,16 @@ impl NativeCrowd {
     pub(crate) fn source_population_enabled(&self) -> bool { self.source_population.is_some() }
     pub(crate) fn source_scatter_active(&self)->bool { self.source_population.as_ref().is_some_and(|s|s.pass.is_some()||s.action.is_some()) }
     pub(crate) fn source_population_settings(&self)->Option<Settings>{self.source_population.as_ref().map(|s|s.settings)}
+    pub(crate) fn preflight_source_factor(&self,factor:f64)->Result<Settings,NetworkError>{
+        let s=self.source_population.as_ref().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;
+        if self.fault.is_some() || !self.source_constructors_complete() || !s.initialized || s.pass.is_some() || s.choice.is_some() || s.action.is_some() || s.needed.is_some()
+            || self.source_birth_kind().is_some() || self.pending_mission.is_some() || self.ambient_pending.is_some() || self.waiting_spawn.is_some() || self.tram_spawn.is_some() || self.tram_wave.is_some(){return Err(NetworkError::Invalid("Source Crowd density phase held"));}
+        s.settings.with_factor(factor).map_err(|_|NetworkError::Invalid("Source Crowd density factor"))
+    }
+    /// Preflight has proved the same owner at this exclusive paused boundary.
+    pub(crate) fn commit_source_factor(&mut self,settings:Settings){
+        let s=self.source_population.as_mut().expect("preflight Source Crowd owner");debug_assert_eq!(s.settings.room(),settings.room());s.settings=settings;
+    }
     /// Cold constructors own copied logical support, not retained World pages.
     /// Real support is reacquired by the initial scatter and live fixed phases.
     pub(crate) fn source_constructors_complete(&self) -> bool {
@@ -250,7 +260,13 @@ mod tests {
         assert!(crowd.core.people().iter().all(|p|p.person().support.height.is_none()));
         assert!(crowd.source_support_region().is_none(),"no invented neighbor page demand");
         assert!(crowd.construct_source_roster(&graph,&Missing,Wardrobe::default(),&mut||panic!("constructor replay"),&mut |_|true,&mut |_|true).unwrap());
+        #[cfg(not(target_arch="wasm32"))]
+        assert!(crowd.preflight_source_factor(0.).is_err(),"unpublished initial scatter keeps its actual constructor state");
         crowd.source_empty_scatter(&Missing).unwrap();
+        #[cfg(not(target_arch="wasm32"))]
+        {let count=crowd.core.people().len();let namespace=crowd.ids.namespace_capacity();let before=draws;
+        let next=crowd.preflight_source_factor(0.).unwrap();crowd.commit_source_factor(next);
+        assert_eq!(crowd.source_population_settings().unwrap().factor(),0.);assert_eq!(crowd.capacity(),2416);assert_eq!(crowd.core.people().len(),count);assert_eq!(crowd.ids.namespace_capacity(),namespace);assert_eq!(draws,before,"paused scalar commit makes no random draw");}
         assert!(crowd.poses().is_empty());
         let first=crowd.core.people()[0].id();assert!(crowd.contact_person(first).unwrap().1);
         // The SAME logical IDs acquire real support through the ordinary live path.

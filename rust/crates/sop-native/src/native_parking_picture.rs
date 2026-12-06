@@ -74,11 +74,13 @@ pub(super) struct Finished {
 pub(super) struct CacheHandoff{
     renderer_cpu:Option<TemporaryCpu>,renderer_gpu:Option<TemporaryGpu>,host:Option<TemporaryCpu>,
     areas:crate::native_car_environment::CacheHandoff,lights:Option<TemporaryCpu>,
+    simple:crate::native_simple_people_gpu::CacheHandoff,
 }
 pub(super) const HANDOFF_CPU_BYTES:usize=std::mem::size_of::<CacheHandoff>();
 impl CacheHandoff{
     pub(super) fn prepare<T>(cache:&sop_world::streaming::Cache<T>,app:&App)->Result<Self>{
         anyhow::ensure!(app.parking.picture_pending.is_none(),"parking capacity worker acknowledgement pending; old Cache retained");
+        let simple=crate::native_simple_people_gpu::CacheHandoff::prepare(cache,app.gpu.as_deref())?;
         let areas=app.car_areas.prepare_cache_handoff(cache)?;
         let lights=app.street_lamps.vehicles.prepare_cache_handoff(cache)?;
         let host=if app.near_instances.capacity()>sop_render::city_cars::MAX_INSTANCES
@@ -97,9 +99,10 @@ impl CacheHandoff{
                 renderer_gpu=Some(cache.reserve_temporary_gpu(gpu_bytes).context("incoming Cache retained logical car buffer and Queue prefix")?);
             }
         }
-        Ok(Self{renderer_cpu,renderer_gpu,host,areas,lights})
+        Ok(Self{renderer_cpu,renderer_gpu,host,areas,lights,simple})
     }
     pub(super) fn publish(self,app:&mut App){
+        self.simple.publish(app.gpu.as_deref_mut());
         if let Some(gpu)=&mut app.gpu{
             if let Some(memory)=self.renderer_cpu{gpu.parking_picture_cpu=Some(memory);}
             if let Some(memory)=self.renderer_gpu{gpu.parking_picture_gpu=Some(memory);}

@@ -156,6 +156,8 @@ pub struct Mask {
     classify_work: u64,
     #[cfg(test)]
     linear_reference: bool,
+    #[cfg(test)]
+    finite_source_reference:bool,
 }
 impl Mask {
     pub fn prepare(stairs: &Prepared) -> Result<Self> {
@@ -202,6 +204,8 @@ impl Mask {
             classify_work: 0,
             #[cfg(test)]
             linear_reference: false,
+            #[cfg(test)]
+            finite_source_reference:false,
         };
         checked(out.budget.add(size_of::<Self>()))?;
         checked(out.budget.add(size_of::<Prepared>()))?;

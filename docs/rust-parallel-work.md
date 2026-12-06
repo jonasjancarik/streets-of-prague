@@ -2,6 +2,53 @@
 
 ## Current critical path and owners
 
+1. Integration owns R155: required coarse CPU follow-through, complete natural
+   M013/umbrella ownership, finite terrain masks, browser population and the
+   funded-worker frame gate. Batch affected compiler/cases/production once,
+   then serialize the existing ordinary Native/default-R2 and full browser
+   routes. R154 all builds and12 actual cases pass; its two runtime failures
+   stay failed. No helper release freeze or broad precision/corpus expansion.
+2. bus_recovery owns complete browser Metro/Inspector application wiring using
+   the shared Native trip rules, real Praha entrances, one SourceJob/Scene and
+   same-Scene arrival. Independent first-frame36380ef7 is integrated; actual
+   first-frame recovery remains Root's runtime gate.
+3. sedan_recovery owns global Source avatar selection and genuine coarse role
+   fallback, then all remaining actual donors. It uses full IDs/revisions and
+   existing banks, not additional actors. Actual14+8 resource census is a
+   representation preflight, not a device-fit claim. Natural765 is integrated.
+4. lighting_recovery owns end-to-end portable Native-GLES/browser soft shadows:
+   same-view raw-depth alias, real all-group limits and existing paid pipeline
+   recipes/transactions. Preserve Native Vulkan/Metal/DX12 behavior; no pixel
+   identity work. Dense terrain865 and coarse-priority127 are integrated.
+5. Claude Opus high completed the specifically authorized private browser
+   population task;02580f22 is integrated. No Claude worker currently runs.
+   Reserve follow-up fixes to that task after actual compiler/device results;
+   no duplicate task or assumed usage reset. Runtime Codex limit remains4.
+
+## Previous critical path, R151
+
+1. Integration owns the next combined source batch: real Praha startup/topology,
+   canonical4/8 tier ground and Source population/UI/funded simple poses are now
+   merged. R151 f323 strict/builds and eight affected cases pass; its immutable
+   Native2bbc1c55/browser ee352735 runtime failures remain failed. Batch affected
+   checks/builds after the two actual readiness/admission fixes; reuse unchanged
+   lifecycle evidence. No per-helper release freeze.
+2. lighting_recovery owns Native first-step readiness from actual
+   1796577245854-8776. Required pages now reach missing0; identify and fix the
+   remaining real capture/readiness hold without dropping required unions or
+   raising caps. Population whole return is integrated, device fit still open.
+3. bus_recovery owns browser Metro/Inspector end to end using shared Native
+   trip rules and actual Praha entrances, plus the actual retained-Graph refusal
+   in browser1796577418124-14364. Keep one SourceJob/Scene, authenticated paid
+   publication and Source save behavior; no fake entrance or clipped donor set.
+4. sedan_recovery owns natural-M013 claims/fallback across ordinary Crowd,
+   Inspector and mounted/ejected offers in Source order using the existing48
+   bank and actual controller loans. Follow with the other13 donors and genuine
+   role fallback/global priority; this bounded first family cannot close avatars
+   or whole presets. Root owns actual all-map frontage generation/inventory.
+
+## Previous critical path, R145
+
 1. Integration owns R145: real conditional level3 atlas, actual two-role Police
    funding and default Source R2, with existing handoff/damage/AA/probe changes.
    R142b all strict gates and eight actual affected cases pass; one App fixture
