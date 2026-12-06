@@ -65,3 +65,36 @@ new fit or gameplay completion is not claimed by parser/source checks.
 The same existing reader accepts SOP_FUNI_STANDING_DATA for a read-only real-data
 root; its default checkout path is unchanged. This avoids worktree junctions or
 asset/data copies during the dedicated Physics slot check.
+
+## Dedicated Native slot validation (R167)
+
+The fixed `rust-browser-cutaway` slot checked source1ea633e9 on integration4b0aa734,
+then rebased onto7413c1db. Core, World and Physics source trees are unchanged by
+that reconciliation. Integration adds tooling/test opt-in and dev-profile rules:
+workspace opt1 stays, dependency opt2/debug0 and line-table-only local debug are
+new. The completed checks used the earlier opt1/full-debug profile; no binary or
+performance equivalence is claimed merely from the rebase.
+
+All commands used Root `scripts/rust.ps1`, this slot's explicit Cargo manifest,
+`CARGO_TARGET_DIR=.codex-attachments/cargo-slots/physics`, `--locked --offline -j1`
+and a hard25GiB free-space guard. Receipts are under that target's
+`receipts/r167-standing/`, with exact arguments, UTC times, source and free bytes.
+
+- Native Physics `clippy --lib --tests --features sop-world/landmark-assets -- -D warnings`: PASS26.82s.
+- Existing ordered candidate/brute-force, cached/fallback key and work-refusal case: PASS1.
+- Existing1333 capture reader: PASS1, all1991 rows/266 captured roots,46745/65536work,11 required/0 unsupported.
+- Existing1680 capture reader: PASS1, all1595 rows/306 captured roots,42940/65536work,18 required/0 unsupported.
+- Existing canonical lower-stem/pair envelope case: PASS1.
+- Shared Physics `check --lib --features sop-world/landmark-assets --target wasm32-unknown-unknown`: PASS2m47s.
+
+The scratch case reports57640B including four live iterator copies versus the
+previous59248B reservation; the production compile assertion also includes the
+failure facts/work counter. No new allocation/loan or cap is introduced.
+The first two local invocations are retained as setup failures: PowerShell
+separator forwarding, then missing sparse Source fixtures. Tracked src was
+restored without links; the corrected checks above are the qualification.
+
+Both readers remain PARTIAL conservative1.3m Inputs. In particular18 inferred
+needs in the1680 reader are not live16-slot fit proof. Exact ordinary gameplay,
+actual query-plus-cook admission and any later readiness blocker remain open;
+the Native owner will execute/analyse the frozen route under Main's GPU lease.
