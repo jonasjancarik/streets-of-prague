@@ -558,10 +558,22 @@ impl ReadyNativeWindow {
         pass.set_bind_group(1, &self.material, &[]);
         stone.bind_transform(pass);
     }
-    pub(crate) fn bind_roof<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone){pass.set_pipeline(&self.roof_pipeline);pass.set_bind_group(1,&self.roof_material,&[]);stone.bind_transform(pass);}
-    pub(crate) fn bind_shell<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone){pass.set_pipeline(&self.shell_pipeline);self.bind_material(pass,stone);}
+    pub(crate) fn bind_roof<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone){
+        self.bind_roof_for_pass(pass,stone,None);
+    }
+    /// Select the pass-compatible pipeline before issuing any bind command.
+    pub(crate) fn bind_roof_for_pass<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone, pipeline:Option<&'a wgpu::RenderPipeline>){pass.set_pipeline(pipeline.unwrap_or(&self.roof_pipeline));pass.set_bind_group(1,&self.roof_material,&[]);stone.bind_transform(pass);}
+    pub(crate) fn bind_shell<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone){
+        self.bind_shell_for_pass(pass,stone,None);
+    }
+    /// Select the pass-compatible pipeline before issuing any bind command.
+    pub(crate) fn bind_shell_for_pass<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone, pipeline:Option<&'a wgpu::RenderPipeline>){pass.set_pipeline(pipeline.unwrap_or(&self.shell_pipeline));self.bind_material(pass,stone);}
     pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone) {
-        pass.set_pipeline(&self.pipeline);
+        self.bind_for_pass(pass,stone,None);
+    }
+    /// Select the pass-compatible pipeline before issuing any bind command.
+    pub(crate) fn bind_for_pass<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone, pipeline:Option<&'a wgpu::RenderPipeline>) {
+        pass.set_pipeline(pipeline.unwrap_or(&self.pipeline));
         self.bind_material(pass, stone);
     }
 }

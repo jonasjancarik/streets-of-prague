@@ -473,7 +473,11 @@ impl ReadyNativeStone {
     }
     /// Camera0 and installed atmosphere3 remain bound by the enclosing HDR pass.
     pub fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
-        pass.set_pipeline(&self.pipeline);
+        self.bind_for_pass(pass,None);
+    }
+    /// Select the pass-compatible pipeline before issuing any bind command.
+    pub(crate) fn bind_for_pass<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, pipeline:Option<&'a wgpu::RenderPipeline>) {
+        pass.set_pipeline(pipeline.unwrap_or(&self.pipeline));
         pass.set_bind_group(1, &self.material, &[]);
         pass.set_bind_group(2, &self.transform, &[]);
     }

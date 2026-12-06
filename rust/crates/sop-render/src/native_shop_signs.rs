@@ -289,7 +289,11 @@ impl ReadyNativeShopSigns {
         windows.check(owner, shared, stone, display)
     }
     pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone) {
-        pass.set_pipeline(&self.pipeline);
+        self.bind_for_pass(pass,stone,None);
+    }
+    /// Select the pass-compatible pipeline before issuing any bind command.
+    pub(crate) fn bind_for_pass<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone, pipeline:Option<&'a wgpu::RenderPipeline>) {
+        pass.set_pipeline(pipeline.unwrap_or(&self.pipeline));
         pass.set_bind_group(1, &self.material, &[]);
         stone.bind_transform(pass);
     }

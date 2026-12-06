@@ -2667,25 +2667,29 @@ impl Renderer {
    let typed=facade_bind.is_some()&&match chunk.family{F::Stone=>stone.is_some(),F::Display=>display.is_some(),F::Atlas|F::Shell|F::Shelter|F::RoofSurface|F::RoofClutter|F::OsmBuilding=>windows.is_some(),F::Masonry=>masonry.is_some(),F::Metal=>metals.is_some(),F::Finish=>finish.is_some(),F::Paint=>paint.is_some(),F::ShopSign=>shop_signs.is_some()};
    let state=(chunk.family,typed);
    if facade_state!=Some(state){
-    match chunk.family{
-     F::Stone if typed=>stone.unwrap().0.bind(&mut pass),
-     F::Display if typed=>{let(kit,_,stone)=display.unwrap();kit.bind(&mut pass,stone);}
-     F::Shell|F::Shelter if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
-     F::RoofSurface|F::RoofClutter|F::OsmBuilding if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
-     F::Atlas if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind(&mut pass,stone);}
-     F::Masonry if typed=>{let(kit,stone)=masonry.unwrap();kit.bind(&mut pass,stone);}
-     F::Metal if typed=>{let(kit,stone,windows)=metals.unwrap();kit.bind(&mut pass,stone,windows);}
-     F::Finish if typed=>{let(kit,stone,windows)=finish.unwrap();kit.bind(&mut pass,stone,windows);}
-     F::ShopSign if typed=>{let(kit,stone)=shop_signs.unwrap();kit.bind(&mut pass,stone);}
-     F::Paint if typed=>{let(kit,stone,windows)=paint.unwrap();kit.bind(&mut pass,stone,windows);}
-     _=>{pass.set_pipeline(&source.world[0]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-    }
+    // wgpu validates set_pipeline immediately: never bind the scene4x
+    // recipe and replace it afterwards inside a single-sample probe pass.
+    #[cfg(target_arch="wasm32")]
+    let pipeline:Option<&wgpu::RenderPipeline>=None;
     #[cfg(not(target_arch="wasm32"))]
-    if let Some(probe)=secondary.probe{
-     let p=&probe.pipelines;let pipeline=if !typed{&p.world.one}else{match chunk.family{
+    let pipeline:Option<&wgpu::RenderPipeline>=secondary.probe.map(|probe|{
+     let p=&probe.pipelines;if !typed{&p.world.one}else{match chunk.family{
       F::Stone=>&p.stone.as_ref().unwrap()[0].one,F::Display=>&p.display.as_ref().unwrap()[0].one,
       F::Shell|F::Shelter=>&p.windows.as_ref().unwrap()[1].one,F::RoofSurface|F::RoofClutter|F::OsmBuilding=>&p.windows.as_ref().unwrap()[2].one,F::Atlas=>&p.windows.as_ref().unwrap()[0].one,
-      F::Masonry=>&p.masonry.as_ref().unwrap()[0].one,F::Metal=>&p.metals.as_ref().unwrap()[0].one,F::Finish=>&p.finish.as_ref().unwrap()[0].one,F::Paint=>&p.paint.as_ref().unwrap()[0].one,F::ShopSign=>&p.shops.as_ref().unwrap()[0].one}};pass.set_pipeline(pipeline);
+      F::Masonry=>&p.masonry.as_ref().unwrap()[0].one,F::Metal=>&p.metals.as_ref().unwrap()[0].one,F::Finish=>&p.finish.as_ref().unwrap()[0].one,F::Paint=>&p.paint.as_ref().unwrap()[0].one,F::ShopSign=>&p.shops.as_ref().unwrap()[0].one}}
+    });
+    match chunk.family{
+     F::Stone if typed=>stone.unwrap().0.bind_for_pass(&mut pass,pipeline),
+     F::Display if typed=>{let(kit,_,stone)=display.unwrap();kit.bind_for_pass(&mut pass,stone,pipeline);}
+     F::Shell|F::Shelter if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_shell_for_pass(&mut pass,stone,pipeline);}
+     F::RoofSurface|F::RoofClutter|F::OsmBuilding if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof_for_pass(&mut pass,stone,pipeline);}
+     F::Atlas if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_for_pass(&mut pass,stone,pipeline);}
+     F::Masonry if typed=>{let(kit,stone)=masonry.unwrap();kit.bind_for_pass(&mut pass,stone,pipeline);}
+     F::Metal if typed=>{let(kit,stone,windows)=metals.unwrap();kit.bind_for_pass(&mut pass,stone,windows,pipeline);}
+     F::Finish if typed=>{let(kit,stone,windows)=finish.unwrap();kit.bind_for_pass(&mut pass,stone,windows,pipeline);}
+     F::ShopSign if typed=>{let(kit,stone)=shop_signs.unwrap();kit.bind_for_pass(&mut pass,stone,pipeline);}
+     F::Paint if typed=>{let(kit,stone,windows)=paint.unwrap();kit.bind_for_pass(&mut pass,stone,windows,pipeline);}
+     _=>{pass.set_pipeline(pipeline.unwrap_or(&source.world[0]));pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
     }
     // Every typed bind above ends on the kit's own (scene) transforms.
     if typed&&let Some(b)=facade_bind{pass.set_bind_group(2,b,&[]);}
