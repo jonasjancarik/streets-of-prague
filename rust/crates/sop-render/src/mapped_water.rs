@@ -37,6 +37,19 @@ pub fn shader() -> Result<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn water_boundary_upload_accepts_raw_and_lossless_indexed_triangles(){
+        use sop_world::{Vertex,mapped_water::weir::Boundary};
+        let vertex=|x|Vertex{position:[x,0.,0.],normal:[0.,1.,0.],color:[0.3,0.4,0.5],uv:[x,0.]};
+        // Four shared vertices cannot be checked as a raw triangle stream.
+        let mut indexed=Boundary{chunk:0,vertices:vec![vertex(0.),vertex(1.),vertex(2.),vertex(3.)],indices:vec![0,1,2,2,1,3]};
+        assert!(super::validate_boundary(&indexed).is_ok());
+        let mut raw=Boundary{chunk:0,vertices:indexed.indices.iter().map(|&i|indexed.vertices[i as usize]).collect(),indices:Vec::new()};
+        assert!(super::validate_boundary(&raw).is_ok());
+        indexed.indices[5]=4;assert!(super::validate_boundary(&indexed).is_err());indexed.indices[5]=3;
+        indexed.indices.pop();assert!(super::validate_boundary(&indexed).is_err());
+        raw.vertices.pop();assert!(super::validate_boundary(&raw).is_err());raw.vertices.push(vertex(f32::NAN));assert!(super::validate_boundary(&raw).is_err());
+    }
+    #[test]
     fn water_complete_shader() {
         let s = super::shader().unwrap();
         let m = wgpu::naga::front::wgsl::parse_str(&s)
@@ -557,13 +570,10 @@ impl crate::Renderer {
                 ensure!(
                     page.chunks
                         .get(p.chunk)
-                        .is_some_and(|c| c.role == sop_world::render_roles::Role::GroundBase)
-                        && p.vertices.len().is_multiple_of(3)
-                        && p.vertices
-                            .iter()
-                            .all(|v| v.position.into_iter().all(f32::is_finite)),
+                        .is_some_and(|c| c.role == sop_world::render_roles::Role::GroundBase),
                     "water actual boundary cohort"
                 );
+                validate_boundary(p)?;
             }
             validate(&pair.base)?;
         }
@@ -698,5 +708,17 @@ fn validate(p: &Part) -> Result<()> {
             && p.indices.iter().all(|&i| (i as usize) < p.vertices.len()),
         "water complete finite picture"
     );
+    Ok(())
+}
+
+/// The producer retains either its original 44 B triangle stream or a lossless
+/// indexed stream. Vertex sharing changes storage, never the triangle count,
+/// authored attributes, winding, finite-position rule or committed chunk owner.
+fn validate_boundary(p:&sop_world::mapped_water::weir::Boundary)->Result<()>{
+    let count=if p.indices.is_empty(){p.vertices.len()}else{p.indices.len()};
+    ensure!(!p.vertices.is_empty()&&count.is_multiple_of(3)&&u32::try_from(count).is_ok()
+        &&p.vertices.iter().all(|v|v.position.into_iter().all(f32::is_finite))
+        &&p.indices.iter().all(|&i|(i as usize)<p.vertices.len()),
+        "water complete raw/indexed boundary triangles");
     Ok(())
 }
