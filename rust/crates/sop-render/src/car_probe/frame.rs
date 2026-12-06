@@ -213,7 +213,7 @@ pub(crate) fn assert_source_rules() {
             assert_eq!(face.frame.eye[1], 5.);
             assert_eq!(face.frame.eye[0], if tick <= 18 { 3. } else { 21. });
         }
-        assert_eq!(state.uniform.at[3]>.5,tick>=36);
+        assert_eq!(state.uniform.at[3]>0.5,tick>=36);
     }
     assert_eq!(layers, [12, 13, 14, 15, 16, 17, 0, 1, 2, 3, 4, 5]);
     assert_eq!(state.completed(), 2);

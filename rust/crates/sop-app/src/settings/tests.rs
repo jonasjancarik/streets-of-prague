@@ -13,7 +13,7 @@ const NATIVE: Supports = Supports {
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
-    people_shadows:false,
+    people_shadows:false,probe:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: false,
     motion_blur: false,
