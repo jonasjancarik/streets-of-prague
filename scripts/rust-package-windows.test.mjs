@@ -10,6 +10,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import {nativeBuildRecord,nativeBuildIdentity,nativeBuildVersion} from './rust-native-build-identity.mjs';
 import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
@@ -25,6 +26,34 @@ mkdirSync(evidence,{recursive:true});
 const temp = mkdtempSync(join(evidence, 'package-tests-'));
 // Retain these owned fixtures with the test log, including failed cases.
 let n = 0;
+const stamp={format:'sop-native-build/1',product:'Streets of Prague Native',native:'0.1.0',game:'v-fixture-abc123',commit:'a'.repeat(40),dirty:false};
+test('Native build identity authenticates one bounded canonical record without executing input',()=>{
+  const record=nativeBuildRecord(stamp);
+  assert.equal(record.length,1024);assert.deepEqual(nativeBuildIdentity(Buffer.concat([Buffer.from('ordinary PE data'),record])),stamp);
+  assert.equal(nativeBuildIdentity(Buffer.from('no build stamp')),null);
+  assert.throws(()=>nativeBuildIdentity(Buffer.concat([record,record])),/multiple/);
+  assert.throws(()=>nativeBuildIdentity(record.subarray(0,1000)),/incomplete/);
+  const bad=Buffer.from(record);bad[900]=1;assert.throws(()=>nativeBuildIdentity(bad),/padding/);
+  assert.throws(()=>nativeBuildRecord({...stamp,commit:'not a source hash'}),/source identity/);
+  assert.throws(()=>nativeBuildRecord({...stamp,private_path:'C:/private'}),/schema/);
+  const unknown={...stamp,game:null,commit:null,dirty:null};assert.deepEqual(nativeBuildIdentity(nativeBuildRecord(unknown)),unknown);
+});
+test('Native supplied-executable identity is carried into package and rederived at verification',{skip:!windows},()=>{
+  const f=fixture();appendFileSync(f.exe,nativeBuildRecord(stamp));const out=join(f.out,'Stamped preview');
+  const built=build({...f.opts,out,sourceCommit:stamp.commit});assert.deepEqual(built.binaryBuildIdentity,stamp);
+  const file=join(out,'package-manifest.json'),m=JSON.parse(readFileSync(file,'utf8'));
+  assert.deepEqual(m.binary.buildIdentity,stamp);assert.equal(m.binary.sourceCommitVerified,false);assert.equal(m.binary.version,nativeBuildVersion(stamp));
+  assert.equal(verify(out).ok,true);
+  m.binary.sourceCommit='b'.repeat(40);writeFileSync(file,JSON.stringify(m));assert.throws(()=>verify(out),/source commit differs/);
+  m.binary.sourceCommit=stamp.commit;m.binary.buildIdentity={...stamp,dirty:true};writeFileSync(file,JSON.stringify(m));assert.throws(()=>verify(out),/build identity differs/);
+  const refused=join(f.out,'Wrong claimed commit');assert.throws(()=>build({...f.opts,out:refused,sourceCommit:'b'.repeat(40)}),/claimed source commit differs/);assert(!existsSync(refused));
+});
+test('Native unknown or unstamped executable never inherits the packaging checkout identity',{skip:!windows},()=>{
+  const f=fixture();const plain=join(f.out,'Unknown legacy');build({...f.opts,out:plain});
+  const a=JSON.parse(readFileSync(join(plain,'package-manifest.json'),'utf8'));assert.equal(a.binary.buildIdentity,null);assert.equal(a.binary.sourceCommit,null);assert.equal(a.binary.sourceCommitVerified,false);
+  const unknown={...stamp,game:null,commit:null,dirty:null};appendFileSync(f.exe,nativeBuildRecord(unknown));const out=join(f.out,'Explicit unknown');build({...f.opts,out});
+  const b=JSON.parse(readFileSync(join(out,'package-manifest.json'),'utf8'));assert.deepEqual(b.binary.buildIdentity,unknown);assert.equal(b.binary.sourceCommit,null);assert.equal(verify(out).ok,true);
+});
 const noticeSource=process.env.SOP_DEPENDENCY_NOTICES;
 function noticeFixture() {
   const f=fixture(),notices=join(f.root,'notices');mkdirSync(notices);

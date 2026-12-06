@@ -22,6 +22,9 @@ mod native_audio_preferences;
 mod native_audio_settings;
 mod native_controls_help;
 mod native_web_services;
+mod native_build_identity;
+mod native_update;
+mod native_update_main;
 mod native_feedback;
 mod native_feedback_main;
 mod native_pointer;
@@ -566,6 +569,7 @@ fn startup_position(at: &[f64], saved: Option<[f64; 2]>) -> Option<[f64; 2]> {
     saved.or_else(|| at.try_into().ok())
 }
 enum Event {
+    PublishedVersion(Box<native_update::Finished>),
     MapSearch(Box<native_map_search::Finished>),
     ParkingPlacement(Box<native_parking_main::PlacementFinished>),
     ParkingPictureReady(Box<native_parking_picture::Finished>),
@@ -914,6 +918,7 @@ struct App {
     audio_settings: native_audio_settings::Panel,
     controls_help: native_controls_help::Panel,
     feedback:native_feedback::State,
+    update_notice:native_update::State,
     source_links:native_links::State,
     first_person_settings: native_first_person_settings::Panel,
     first_person_receipt: Option<native_audio_preferences::Persistence>,
@@ -6380,6 +6385,7 @@ impl App {
         record["controls_help"] = self.controls_help.status();
         record["pointer_ui"]=self.pointer_status();
         record["source_links"]=self.source_links.status();
+        record["native_build"]=native_build_identity::value();
         record["shared_bikes"]=self.shared_bikes_status();
         record["cockpit"] = self.cockpit_status();
         record["shared_lighting"] = self.lighting_status();
@@ -6925,7 +6931,7 @@ impl App {
         }
         if key==KeyCode::F1 || self.controls_help.is_open() {
             if state==ElementState::Pressed&&!repeat {
-                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::KeyC=>Some(sop_app::mvp::ControlsHelpAction::Credits),KeyCode::KeyW=>Some(sop_app::mvp::ControlsHelpAction::Services),KeyCode::KeyN if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenNewsletter),KeyCode::KeyF if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::PrepareFeedback),KeyCode::KeyB if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenFeedback),KeyCode::Enter if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenCredits),KeyCode::KeyS if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenSource),KeyCode::KeyA if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenAudio),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
+                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::KeyC=>Some(sop_app::mvp::ControlsHelpAction::Credits),KeyCode::KeyW=>Some(sop_app::mvp::ControlsHelpAction::Services),KeyCode::KeyU if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::Updates),KeyCode::KeyR if self.controls_help.updates_open()=>Some(sop_app::mvp::ControlsHelpAction::CheckUpdates),KeyCode::KeyB if self.controls_help.updates_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenPublishedGame),KeyCode::KeyN if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenNewsletter),KeyCode::KeyF if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::PrepareFeedback),KeyCode::KeyB if self.controls_help.services_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenFeedback),KeyCode::Enter if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenCredits),KeyCode::KeyS if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenSource),KeyCode::KeyA if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenAudio),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
                 if let Some(action)=action&&let Err(error)=self.controls_help_action(action){tracing::warn!(%error,"controls help unavailable");}
             }
             self.window.as_ref().unwrap().request_redraw();return;
@@ -7460,6 +7466,7 @@ impl App {
             "bank":self.stop_bank.status(self.gpu.as_ref().map(|g|&g.renderer))})
     }
     fn refresh(&mut self, dt: f64) {
+        if !self.controls_help.updates_open(){self.update_notice.cancel();}
         if let Err(error)=self.finish_stopped_picture(){tracing::error!(%error,"stopped picture completion");}
         if self.scene_stop.pending_reset&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading&&let Err(error)=self.reset_game_when_ready(){self.scene_stop.pending_reset=false;tracing::warn!(%error,"deferred native reset refused");}
         if let Some(opened)=self.source_links.poll()&&self.controls_help.accepts_link(self.source_links.last_destination()){self.controls_help.report_link(opened);}
@@ -8501,6 +8508,7 @@ impl App {
             value["controls_help"] = self.controls_help.status();
             value["pointer_ui"]=self.pointer_status();
             value["source_links"]=self.source_links.status();
+            value["native_build"]=native_build_identity::value();
             value["native_feedback"]=serde_json::json!({"exported":self.feedback.exported,"bytes":self.feedback.bytes,"attachment_extent":[self.feedback.width,self.feedback.height],"page":native_feedback::PAGE,"hosted_import_qualified":false,"submitted_by_native":false});
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
@@ -9415,6 +9423,7 @@ impl ApplicationHandler<Event> for App {
             Event::StartContinueRead(serial, result) => self.start_continue_read(serial, result),
             Event::ParkingPictureReady(done)=>{if let Err(error)=self.parking_picture_finished(*done){self.fail(event_loop,format!("parking car picture capacity: {error:#}"));return;}
                 if let Some(window)=&self.window{window.request_redraw();}},
+            Event::PublishedVersion(done)=>{self.published_version_finished(*done);},
             Event::MapSearch(done)=>{if let Some(search)=self.navigation_map.search_mut(){search.finish(*done);}self.refresh(0.);if let Some(window)=&self.window{window.request_redraw();}},
             Event::CharacterPrepared(serial, result) => self.character_prepared(serial, result),
             Event::PortraitsDecoded(decoded) => self.portraits_decoded(*decoded),
@@ -11230,6 +11239,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         audio_preference_receipt: None,
         audio_settings: Default::default(),
         controls_help: Default::default(),feedback:Default::default(),
+        update_notice:Default::default(),
         source_links:Default::default(),
         first_person_settings: Default::default(),
         first_person_receipt: None,
@@ -11439,6 +11449,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     Ok(Some((event_loop, Box::new(app))))
 }
 fn main() -> Result<()> {
+    if std::env::args_os().skip(1).any(|s|s=="--version"){println!("Streets of Prague Native {}",native_build_identity::VERSION);return Ok(());}
+    if std::env::args_os().skip(1).any(|s|s=="--build-identity"){println!("{}",native_build_identity::json());return Ok(());}
     let Some((event_loop, mut app)) = prepare_app()? else { return Ok(()); };
     event_loop.run_app(app.as_mut())?;
     if let Some(path) = &app.options.metrics_out {
