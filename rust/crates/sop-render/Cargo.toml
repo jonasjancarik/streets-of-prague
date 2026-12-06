@@ -3,6 +3,21 @@ name = "sop-render"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+[features]
+# Historical include-source assemblies; production library/unit tests remain default.
+legacy-source-carriers = []
+[[test]]
+name = "building_stone_gpu"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_stone"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "tram_wires"
+required-features = ["legacy-source-carriers"]
+[[example]]
+name = "plaster_mips_gpu"
+required-features = ["legacy-source-carriers"]
 [dependencies]
 sop-core.workspace = true
 sop-world.workspace = true

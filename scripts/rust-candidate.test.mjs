@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
+import {test} from 'node:test';
+import {MIN_FREE, guardDisk, buildStages, matchCase, artifacts, monitoredChild, packageHashes, runtimeCommitted} from './rust-candidate.mjs';
+
+test('25GiB hard boundary and identical -j1/offline command plan', () => {
+  assert.throws(() => guardDisk('.', () => MIN_FREE - 1), /disk guard/);
+  assert.equal(guardDisk('.', () => MIN_FREE).bytes, MIN_FREE);
+  const stages = buildStages('C:/fixed slot/rust/Cargo.toml');
+  assert.equal(stages.filter(x => x.name === 'native-production').length, 1);
+  assert.equal(stages.find(x => x.name === 'native-production').args[0], 'build');
+  for (const x of stages) {
+    assert.equal(x.args[x.args.indexOf('-j') + 1], '1');
+    assert.ok(x.args.includes('--locked') && x.args.includes('--offline'));
+    assert.equal(x.args[x.args.indexOf('--manifest-path') + 1], 'C:/fixed slot/rust/Cargo.toml');
+  }
+  assert.ok(buildStages('x', true).find(x => x.name === 'native-production').args.includes('opt-level=1'));
+  assert.equal(buildStages('x', false, 2)[0].args[buildStages('x', false, 2)[0].args.indexOf('-j') + 1], '2');
+  assert.throws(() => buildStages('x', false, 8), /bounded jobs/);
+});
+test('exact-case discovery refuses absent or ambiguous suffix, preserves actual artifact', () => {
+  const rows = artifacts('{"reason":"compiler-artifact","target":{"name":"sop_core"},"executable":"actual.exe"}\n{"reason":"build-finished","success":true}\n');
+  assert.equal(rows.length, 1);
+  const lists = [{exe: 'actual.exe', tests: ['parent::real_case: test']}];
+  assert.deepEqual(matchCase(lists, 'real_case'), {exe: 'actual.exe', name: 'parent::real_case'});
+  assert.throws(() => matchCase(lists, 'missing'), /unique actual test/);
+  assert.throws(() => matchCase([...lists, ...lists], 'real_case'), /got 2/);
+});
+test('monitor fails before spawn, and terminates only its owned long child on disk breach', async () => {
+  let called = 0;
+  await assert.rejects(monitoredChild('never-start-this', [], {cwd: process.cwd()}, {check: () => {throw Error('preflight');}}), /preflight/);
+  const outcome = await monitoredChild(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {cwd: process.cwd(), stdio: 'ignore'}, {
+    intervalMs: 20,
+    check: () => {if (++called > 1) throw Error('disk guard test');},
+    stop: (child, owner) => {assert.equal(child.pid, owner.pid); assert.equal(child.exitCode, null); child.kill();},
+  });
+  assert.equal(outcome.fault, 'disk guard test'); assert.ok(outcome.pid > 0);
+});
+test('package manifest binds all file bytes and refuses nested/unexpected directory', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sop-candidate-selfcheck-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'sop_web.js'), 'old');
+    const old = packageHashes(dir); fs.writeFileSync(path.join(dir, 'sop_web.js'), 'new');
+    assert.notDeepEqual(packageHashes(dir), old);
+    fs.mkdirSync(path.join(dir, 'unexpected'));
+    assert.throws(() => packageHashes(dir), /flat regular/);
+    fs.rmdirSync(path.join(dir, 'unexpected')); fs.unlinkSync(path.join(dir, 'sop_web.js'));
+  } finally {fs.rmdirSync(dir);}
+});
+test('only exact protected user documents may drift from committed QA runtime', () => {
+  assert.ok(runtimeCommitted(['plans/README.md'], ['docs/rust-engine-architecture.md', 'plans/042-rust-engine-port.md']));
+  assert.ok(runtimeCommitted([], []));
+  assert.equal(runtimeCommitted(['rust/crates/sop-web/src/host.rs'], []), false);
+  assert.equal(runtimeCommitted([], ['docs/other.md']), false);
+});
+test('actual portable wrapper File/@args path preserves literal -- before -D warnings without Cargo', {skip: process.platform !== 'win32'}, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sop-argv-spy-'));
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  fs.mkdirSync(path.join(dir, 'rust'));
+  const actual = fileURLToPath(new URL('./rust.ps1', import.meta.url));
+  // Byte-identical script in a temporary root with no portable toolchain; cargo is only this spy.
+  fs.copyFileSync(actual, path.join(dir, 'scripts/rust.ps1'));
+  fs.writeFileSync(path.join(dir, 'spy.mjs'), 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+  fs.writeFileSync(path.join(dir, 'cargo.cmd'), `@"${process.execPath}" "${path.join(dir, 'spy.mjs')}" %*\r\n`);
+  try {
+    const args = buildStages('C:/fixed slot/rust/Cargo.toml')[0].args;
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'scripts/rust.ps1'), ...args], {cwd: dir, env: {...process.env, PATH: dir + path.delimiter + process.env.PATH}, encoding: 'utf8', windowsHide: true});
+    // rust.ps1 enters its root/rust; that directory is deliberately ordinary, never a fixture link.
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout.trim()), args);
+  } finally {
+    for (const p of ['cargo.cmd', 'spy.mjs', 'scripts/rust.ps1']) fs.unlinkSync(path.join(dir, p));
+    fs.rmdirSync(path.join(dir, 'scripts')); fs.rmdirSync(path.join(dir, 'rust')); fs.rmdirSync(dir);
+  }
+});

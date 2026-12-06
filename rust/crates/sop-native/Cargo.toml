@@ -7,6 +7,41 @@ publish.workspace = true
 default = ["rapier-physics"]
 compat = ["sop-app/compat", "sop-world/compat"]
 rapier-physics = ["dep:rapier3d-f64", "dep:sop-physics"]
+# Keep obsolete pre-integration source embeddings explicitly selectable.
+legacy-source-carriers = []
+[[test]]
+name = "native_cycles"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_mission_passenger"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_traffic"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_foot_courier"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_signals"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_person_contacts"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_police"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_cycle_view"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_physics_main"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_mission_progress"
+required-features = ["legacy-source-carriers"]
+[[test]]
+name = "native_mission_runtime"
+required-features = ["legacy-source-carriers"]
 [[example]]
 name = "compatibility"
 required-features = ["compat"]
