@@ -102,7 +102,6 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let _particles=native_fire_particles::Particles::new(&nav.drive,1).unwrap();
     let _medical_view=native_medical_view::View::new_owned(&budget,1024).unwrap();
     let _fire_view=native_fire_view::View::new_owned(&budget,1024).unwrap();
-    let _packets=native_service_packets::Packets::new(&nav.drive).unwrap();
     // Reuse the accepted835 Refuse owner/staged-send/two-crew coexistence
     // contract; its immutable assets remain in the separate Cache invoice.
     let refuse_assets=runtime.block_on(crate::native_refuse_assets::Assets::prepare(&assets,&cancel)).unwrap();
@@ -125,6 +124,8 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     // its alternative PeopleView is not constructed in this same profile.
     drop(people_assets);
     let cycles=crate::native_cycle_view::CycleView::new_population(cycle_assets,&model,civilian,crate::native_crowd_view::outfit,settings.capacity(),&budget).unwrap();
+    let actual_claims=cycles.avatar_selection().expect("actual Source global selector");
+    let _packets=native_service_packets::Packets::new_source(&nav.drive,&actual_claims).unwrap();
     let view_permits=crate::native_cycle_view::CycleView::population_bytes(settings.capacity()+64);
     let view_retained=cycles.retained_bytes();
     eprintln!("all-service configured: {}/{}B, full Source CycleView{view_retained}/{view_permits}B",budget.usage().bytes,budget.limits().bytes);

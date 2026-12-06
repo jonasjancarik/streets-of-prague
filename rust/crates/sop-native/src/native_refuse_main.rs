@@ -245,6 +245,7 @@ impl<'a, 'b> native_refuse::Environment for Environment<'a, 'b> {
 }
 impl App {
     pub(crate) fn prepare_refuse(&mut self) -> Result<()> {
+        let actual_claims=self.current_service_claims();
         if !self.options.refuse {
             return Ok(());
         }
@@ -390,15 +391,7 @@ impl App {
         if self.refuse.owner.is_none() && self.source_crowd.cold.is_none()
             && let Some(traffic) = &self.city_traffic
         {
-            if self
-                .service_packets
-                .as_ref()
-                .is_none_or(|p| !p.owns(&stream.navigation.drive))
-            {
-                self.service_packets = Some(native_service_packets::Packets::new(
-                    &stream.navigation.drive,
-                )?);
-            }
+            if !native_service_packets::Packets::prepare_room(&mut self.service_packets,&stream.navigation.drive,actual_claims.as_ref(),self.options.stream)?{return Ok(());}
             let mut owner = native_refuse::State::new(
                 &stream.navigation.drive,
                 traffic.police_ids().clone(),
@@ -635,7 +628,9 @@ impl App {
         if self.population_picture_held()?||self.city_continuation.is_some(){
             if let(Some(owner),Some(view),Some(mvp),Some(gpu))=(&self.refuse.owner,&self.refuse.view,&self.mvp,&mut self.gpu)&&gpu.renderer.refuse_bins_ready(&owner.assets.bins)&&(0..2).all(|m|gpu.renderer.refuse_people_ready(m,&owner.assets.workers[m].source,sop_core::refuse::FIGURES)){view.replay(&owner.assets,&mvp.avatar,&mvp.world.index,self.scene_epoch,&mut gpu.renderer,self.game.view!=View::Overhead)?;}return Ok(true);
         }
-        let claims=self.cycle_visuals.as_ref().and_then(crate::native_cycle_view::CycleView::avatar_selection);
+        let actual_claims=self.current_service_claims();
+        let claims=actual_claims.or_else(||self.options.stream.then_some(sop_core::presentation::avatar_claims::Selection{keys:[None;48],foreground:false}));
+        if let Some(stream)=&self.streaming&&!native_service_packets::Packets::prepare_room(&mut self.service_packets,&stream.navigation.drive,actual_claims.as_ref(),self.options.stream)?{return Ok(false);}
         if !self.refuse_ready() {
             return Ok(false);
         }

@@ -222,6 +222,7 @@ impl Cohort {
     pub const fn header_bytes() -> usize {
         size_of::<Self>() + ROOM * size_of::<Controller>() + 3 * size_of::<Claims>()+size_of::<sop_core::presentation::avatar_claims::Selection>()
     }
+    pub(super) fn same_budget(&self,budget:&GraphBudget)->bool{self.budget.same_owner(budget)}
     pub fn fixed_credit(&self) -> usize {
         self._memory.bytes()
     }

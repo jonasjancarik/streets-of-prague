@@ -336,12 +336,21 @@ impl App {
         });
         true
     }
+    /// Same current canonical map/model and actual global selector budget.
+    /// A preparing selector supplies no full claims; genuine figures stay coarse.
+    pub(crate) fn current_service_claims(&self)->Option<sop_core::presentation::avatar_claims::Selection>{
+        let (Some(stream),Some(mvp),Some(view))=(&self.streaming,&self.mvp,&self.cycle_visuals)else{return None;};
+        if !Arc::ptr_eq(stream.index(),&mvp.world.index)||!view.assets.owns(&mvp.avatar)||!view.natural_budget_matches(stream.navigation.drive.budget()){return None;}
+        view.avatar_selection()
+    }
     pub(crate) fn refresh_fire_view(&mut self) -> Result<()> {
         if self.fire.owner.is_none(){return Ok(());}
         if self.population_picture_held()?||self.city_continuation.is_some(){
             if let(Some(owner),Some(view),Some(mvp),Some(gpu))=(&self.fire.owner,&self.fire.view,&self.mvp,&mut self.gpu)&&gpu.renderer.fire_engines_ready(&owner.assets().body)&&gpu.renderer.fire_gear_ready(&owner.assets().body)&&(0..2).all(|m|gpu.renderer.fire_people_ready(m,&owner.assets().fighters[m].source,1024)){view.replay(owner.assets(),owner.gear(),&mvp.avatar,&mvp.world.index,self.scene_epoch,&mut gpu.renderer)?;}return Ok(());
         }
-        let claims=self.cycle_visuals.as_ref().and_then(crate::native_cycle_view::CycleView::avatar_selection);
+        let actual_claims=self.current_service_claims();
+        let claims=actual_claims.or_else(||self.options.stream.then_some(sop_core::presentation::avatar_claims::Selection{keys:[None;48],foreground:false}));
+        if let Some(stream)=&self.streaming&&!native_service_packets::Packets::prepare_room(&mut self.service_packets,&stream.navigation.drive,actual_claims.as_ref(),self.options.stream)?{return Ok(());}
         let (
             Some(owner),
             Some(view),
@@ -480,6 +489,7 @@ impl App {
         Ok(ready)
     }
     pub(crate) fn prepare_fire(&mut self) -> Result<()> {
+        let actual_claims=self.current_service_claims();
         if self.options.fire_brigade||self.options.player_helicopters {
             if self.fire.epoch!=Some(self.scene_epoch){self.fire.replace_scene(self.scene_epoch);}
             if let (Some(stream),Some(ids))=(&self.streaming,&self.city_ids){
@@ -626,7 +636,7 @@ impl App {
         if self.fire.owner.is_none()
             && let Some(traffic) = &self.city_traffic
         {
-            if self.service_packets.as_ref().is_none_or(|p|!p.owns(&stream.navigation.drive)){self.service_packets=Some(native_service_packets::Packets::new(&stream.navigation.drive)?);}
+            if !native_service_packets::Packets::prepare_room(&mut self.service_packets,&stream.navigation.drive,actual_claims.as_ref(),self.options.stream)?{return Ok(());}
             let owner = native_fire::State::new(&stream.navigation, traffic, assets)?;
             let view = native_fire_view::View::new_owned(
                 stream.navigation.drive.budget(),
