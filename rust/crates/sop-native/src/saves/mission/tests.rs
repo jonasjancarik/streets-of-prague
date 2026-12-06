@@ -12,6 +12,17 @@ fn raw() -> SaveData {
     ]).unwrap()
 }
 #[test]
+fn tram_award_patches_only_its_source_counter_and_earnings(){
+    let data=raw();let seed=Seed::read(&data).unwrap();assert_eq!(seed.tram_done(),Ok(0.));
+    let before=data.field_raw(&["jobs","extra"]).unwrap().unwrap().get().to_owned();
+    let capture=Capture::observed(Progress{earned:seed.progress().earned+450.,..seed.progress()},seed.standing(),Changed{tram_done:true,earned:true,..Default::default()}).unwrap().with_tram(Some(1.));
+    let saved=capture.patch(data.clone()).unwrap();assert_eq!(Seed::read(&saved).unwrap().tram_done(),Ok(1.));assert_eq!(Seed::read(&saved).unwrap().progress().earned,470.25);
+    assert_eq!(saved.field_raw(&["jobs","extra"]).unwrap().unwrap().get(),before);
+    for path in [&["rep"][..],&["jobs","done","taxi"],&["jobs","done","courier"]]{assert_eq!(saved.field_raw(path).unwrap().unwrap().get(),data.field_raw(path).unwrap().unwrap().get());}
+    let opaque=data.patched([SavePatch::from_raw(&["jobs","done","tram"],r#"{"future":"\udfff"}"#)]).unwrap();
+    assert_eq!(Seed::read(&opaque).unwrap().tram_done(),Err(Unavailable::TramCounter));
+}
+#[test]
 fn optional_fetch_counter_does_not_poison_other_families_or_rewrite_raw_source() {
     let data = raw()
         .patched([SavePatch::from_raw(
@@ -225,6 +236,7 @@ fn dirty_owned_paths_preserve_unknowns_and_in_flight_retry_keeps_last_good_slot(
             getaway_done: false,
             ambulance_done: false,
             fire_done:false,
+            tram_done:false,
             pubs: false,
             done: true,
             courier_done: false,

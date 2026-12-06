@@ -137,6 +137,8 @@ impl Prepared {
                         ),
                     ],
                 ),
+                (Family::Tram,Lang::En)=>("conductor","Tram control",plan.briefing().iter().map(|line|(*line).to_owned()).collect()),
+                (Family::Tram,Lang::Cs)=>("conductor","Tramvajový dispečink",vec!["Ta tramvaj má cestující a jízdní řád, ať ji řídí kdokoli.".into(),"Na každé zastávce zastav, otevři dveře a počkej na nástup a výstup. 5 zastávek a směna bude hotová.".into()]),
                 (Family::Fire,Lang::En)=>("foreman","Fire control",plan.briefing().iter().map(|line|line.replace("{at}",from)).collect()),
                 (Family::Fire,Lang::Cs)=>("foreman","Hasičský dispečink",vec!["Máš naši stříkačku a všechny ostatní jsou venku. Takže jedeš ty.".into(),format!("Poblíž místa {from} hoří auto. Dojeď tam a uhas ho vodním dělem, než vybuchne.")]),
                 (Family::Ambulance,Lang::En)=>("paramedic-f","Ambulance control",vec![plan.briefing()[0].into(),format!("Pick them up at {from} and get them to {to}. Gently, if you can.")]),

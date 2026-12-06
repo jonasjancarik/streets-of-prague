@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 // Test-only scripted consumer. Replays recorded ORIGINAL passenger returns to
 // qualify scheduler ordering, not a second passenger algorithm or live readiness.
 struct TestHost {
+    tram_scope:Arc<()>,
+    tram:Option<(bool,Option<u32>,usize,usize)>,
     places: Arc<Places>,
     draws: usize,
     results: VecDeque<Outcome<u64>>,
@@ -31,6 +33,7 @@ struct TestHost {
 impl TestHost {
     fn new() -> Self {
         Self {
+            tram_scope:Arc::new(()),tram:None,
             places: Places::new(vec![
                 Place {
                     name: "A".into(),
@@ -73,6 +76,7 @@ impl TestHost {
 }
 impl Host<u64> for TestHost {
     type Dialog = u64;
+    fn tram(&self)->Result<Option<crate::tram_mission::Observation<'_>>,Error>{Ok(self.tram.map(|(doors,at,on,off)|crate::tram_mission::Observation{epoch:1,scope:&self.tram_scope,vehicle:crate::trams::TramId(7),point:self.me,doors,at,next:None,on,off}))}
     fn fire_preflight(&mut self)->Result<(),Error>{if self.fire{Ok(())}else{Err(Error::Unready("actual test Fire owner"))}}
     fn fire_tick(&mut self,_run:u64,_plan:&Plan,_dt:f64)->Result<FireOutcome,Error>{Ok(self.fire_results.pop_front().unwrap_or(FireOutcome::Pending))}
     fn fire_end(&mut self,_run:u64)->Result<(),Error>{self.log.push("fire.end".into());Ok(())}
@@ -221,6 +225,33 @@ impl Host<u64> for TestHost {
         self.log.push("wallet.earn".into());
         self.earn.push(json!({"what":e.what,"amount":e.amount,"balance":w.balance,"done":p.done,"earned":p.earned}))
     }
+}
+
+#[test]
+fn tram_shift_uses_real_door_edges_stop_deadlines_and_one_final_source_award(){
+    let mut host=TestHost::new();host.tram=Some((false,None,0,0));
+    let input=Input{me:[0.,0.],vehicle:Some(Vehicle::Tram),car:None,busy:false,allowed:true};
+    let mut mission=TaxiMission::new(Progress::default()).unwrap();mission.replace_tram_after_stop(Some(0.)).unwrap();
+    let mut wallet=Wallet::default();let before=wallet.balance;
+    mission.update(2.6,input,&mut host,&mut wallet).unwrap();assert_eq!(mission.plan().unwrap().family(),Family::Tram);assert_eq!(host.draws,0);
+    mission.key(Key::J,input,&mut host).unwrap();host.dialog_done=true;mission.update(0.1,input,&mut host,&mut wallet).unwrap();
+    assert_eq!(mission.active_step(),Some(MissionStep::Serve));assert_eq!(mission.snapshot().left,Some(240.));
+    for stop in 0..5{
+        host.tram=Some((true,Some(stop),3,2));mission.update(0.1,input,&mut host,&mut wallet).unwrap();assert_eq!(wallet.balance,before);
+        host.tram=Some((false,Some(stop),3,2));mission.update(0.1,input,&mut host,&mut wallet).unwrap();
+        if stop<4{assert_eq!(mission.snapshot().left,Some(240.));assert_eq!(mission.snapshot().pay,90.*(stop+1) as f64);
+            host.tram=Some((true,Some(stop),3,2));mission.update(1.,input,&mut host,&mut wallet).unwrap();host.tram=Some((false,Some(stop),3,2));mission.update(1.,input,&mut host,&mut wallet).unwrap();
+            assert_eq!(mission.snapshot().left,Some(238.));assert_eq!(mission.plan().unwrap().tram().unwrap().served,stop as u8+1);
+        }
+    }
+    assert_eq!(mission.tram_done(),Some(1.));assert_eq!(wallet.balance,before+450.);assert_eq!(mission.progress().earned,450.);assert_eq!(mission.progress().done,0.);
+    assert_eq!(mission.events().filter(|e|matches!(e,Event::TramDone{paid} if *paid==450.)).count(),1);
+    assert_eq!(host.earn[0]["what"],"tram");assert_eq!(host.earn[0]["earned"],0.);
+    mission.update(3.9,input,&mut host,&mut wallet).unwrap();assert_eq!(mission.snapshot().state,State::Idle);
+    mission.update(0.2,input,&mut host,&mut wallet).unwrap();assert_eq!(mission.snapshot().state,State::Offer);assert_eq!(host.draws,0);
+    mission.key(Key::J,input,&mut host).unwrap();mission.update(240.,input,&mut host,&mut wallet).unwrap();assert_eq!(mission.progress().failed,1.);assert_eq!(wallet.balance,before+450.);
+    mission.key(Key::J,input,&mut host).unwrap();mission.key(Key::J,input,&mut host).unwrap();
+    mission.update(20.1,Input{vehicle:None,..input},&mut host,&mut wallet).unwrap();assert_eq!(mission.progress().failed,2.);assert_eq!(mission.tram_done(),Some(1.));
 }
 
 #[test]
