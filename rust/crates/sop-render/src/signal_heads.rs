@@ -272,7 +272,8 @@ impl ReadySignalHeads {
                 continue;
             }
             let range = self.ranges[parts[role]].clone();
-            p.set_pipeline(probe.map_or(&*self.pipelines[street][role],|p|p[street][role]));
+            let pipeline:&wgpu::RenderPipeline=probe.map_or(&self.pipelines[street][role],|p|p[street][role]);
+            p.set_pipeline(pipeline);
             p.draw_indexed(range.clone(), 0, 0..counts[role] as u32);
             stats.draws += 1;
             stats.triangles += u64::from(range.end - range.start) * counts[role] as u64 / 3;
