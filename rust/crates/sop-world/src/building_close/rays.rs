@@ -56,6 +56,7 @@ pub(super) fn candidates(
         } else {
             context_charge(work, 1)?;
         }
+        context_charge(work,1)?; // the selected ordinal write, besides its query
         out.push(ordinal);
     }
     Ok(out)
