@@ -309,12 +309,25 @@ mod tests {
             let info=wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),caps).validate(&module).map_err(|e|format!("{e:?}"))?;
             #[cfg(not(target_arch="wasm32"))]
             if source.contains("override SOURCE_SUN_SOFT_FILTER:"){
+                let again=crate::shadow_quality::declare(source.into(),false).map_err(|error|format!("Native filter repeated creation: {error:#}"))?;
+                if again.as_ref()!=source{return Err("Native filter creation duplicated or changed an installed declaration".into());}
                 for soft in [0.,1.]{
                     let mut constants=wgpu::naga::back::PipelineConstants::default();constants.insert(crate::shadow_quality::FILTER_OVERRIDE.into(),soft);
                     for entry in &module.entry_points{
                         let (specialized,_)=wgpu::naga::back::pipeline_constants::process_overrides(&module,&info,Some((entry.stage,&entry.name)),&constants).map_err(|error|format!("{:?}/{} soft={soft} specialization: {error:?}",entry.stage,entry.name))?;
-                        if !specialized.overrides.is_empty(){return Err(format!("{} retained runtime filter override",entry.name));}
-                        wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),caps).validate(&specialized).map_err(|error|format!("{} soft={soft} specialized: {error:?}",entry.name))?;
+                        // Pinned Naga30 restores its override metadata arena
+                        // after resolving uses (pipeline_constants.rs:280).
+                        // Prove actual expressions are constants, not that this
+                        // retained metadata arena happens to be empty.
+                        let runtime=|arena:&wgpu::naga::Arena<wgpu::naga::Expression>|arena.iter().any(|(_,e)|matches!(e,wgpu::naga::Expression::Override(_)));
+                        if runtime(&specialized.global_expressions)||specialized.functions.iter().any(|(_,f)|runtime(&f.expressions))||specialized.entry_points.iter().any(|e|runtime(&e.function.expressions)){return Err(format!("{} soft={soft} retained an unresolved override expression",entry.name));}
+                        for(_,constant)in specialized.constants.iter().filter(|(_,c)|c.name.as_deref()==Some(crate::shadow_quality::FILTER_OVERRIDE)){
+                            if !matches!(specialized.global_expressions[constant.init],wgpu::naga::Expression::Literal(wgpu::naga::Literal::Bool(on)) if on==(soft!=0.)){return Err(format!("{} soft={soft} filter constant did not specialize to its requested boolean",entry.name));}
+                        }
+                        for(_,metadata)in specialized.overrides.iter().filter(|(_,o)|o.name.as_deref()==Some(crate::shadow_quality::FILTER_OVERRIDE)){
+                            if !metadata.init.is_some_and(|init|matches!(specialized.global_expressions[init],wgpu::naga::Expression::Literal(wgpu::naga::Literal::Bool(on)) if on==(soft!=0.))){return Err(format!("{} soft={soft} retained metadata has the wrong resolved value",entry.name));}
+                        }
+                        wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),caps).validate_resolved_overrides(&specialized).map_err(|error|format!("{} soft={soft} specialized: {error:?}",entry.name))?;
                     }
                 }
             }

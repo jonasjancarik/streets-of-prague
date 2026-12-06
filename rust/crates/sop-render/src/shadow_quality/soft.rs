@@ -137,10 +137,22 @@ pub(crate) fn declare<'a>(source:Cow<'a,str>,soft:bool)->Result<Cow<'a,str>> {
     {let _=soft;Ok(source)}
     #[cfg(not(target_arch="wasm32"))]
     {
-        if source.contains("override SOURCE_SUN_SOFT_FILTER:"){return Ok(source);}
+        // Use the existing allocation-free WGSL tokens so comments cannot
+        // masquerade as an installed declaration or a leading directive.
+        let mut scan=Tokens::new(&source);
+        while let Some(token)=scan.next(){
+            if token.text=="override"&&scan.next().is_some_and(|t|t.text==OVERRIDE){return Ok(source);}
+        }
+        // WGSL diagnostic/enable/requires directives must precede EVERY global
+        // declaration. Keep the actual prelude and comments byte-for-byte.
+        let mut tokens=Tokens::new(&source);let mut at=source.len();
+        while let Some(token)=tokens.next(){
+            if !matches!(token.text,"diagnostic"|"enable"|"requires"){at=token.start;break;}
+            loop{if tokens.next().context("Source shader directive terminator")?.text==";"{break;}}
+        }
         ensure!(source.len()<=MAX_ADAPTED_BYTES,"Source filter shader byte envelope");
         let prefix=if soft{"override SOURCE_SUN_SOFT_FILTER:bool=true;\n"}else{"override SOURCE_SUN_SOFT_FILTER:bool=false;\n"};
-        let mut out=String::new();out.try_reserve_exact(source.len()+prefix.len())?;out.push_str(prefix);out.push_str(&source);Ok(Cow::Owned(out))
+        let mut out=String::new();out.try_reserve_exact(source.len()+prefix.len())?;out.push_str(&source[..at]);out.push_str(prefix);out.push_str(&source[at..]);Ok(Cow::Owned(out))
     }
 }
 /// The pinned GLES writer cannot mix raw loads and comparisons on one image.
