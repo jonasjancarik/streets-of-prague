@@ -297,6 +297,13 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 19] {
         }
     })
 }
+pub fn layout_entries_portable()->[wgpu::BindGroupLayoutEntry;20]{
+    let old=layout_entries();
+    std::array::from_fn(|i|if i<19{old[i]}else{wgpu::BindGroupLayoutEntry{
+        binding:19,visibility:wgpu::ShaderStages::FRAGMENT,
+        count:None,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,
+            view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}}})
+}
 pub struct ReadyAtmosphere {
     owner: Arc<()>,
     light: Arc<()>,
