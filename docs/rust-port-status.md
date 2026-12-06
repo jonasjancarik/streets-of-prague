@@ -1,5 +1,30 @@
 # Rust engine port: remaining-stage ledger
 
+## R167 combined candidate, 7 December
+
+The candidate following `d730782e` integrates the complete fourteen-donor bank,
+platform-correct shared pose ownership, exact standing-query work reduction and
+the real controlled-car browser Police target. Worker-local Native/Render/Wasm
+strict checks pass. Three donor/resource cases and four Physics query/envelope
+cases pass; reuse their identical source/input receipts rather than rebuild five
+library test binaries. Five affected Native ownership/funding cases remain the
+combined CPU gate before production freeze and the serialized ordinary routes.
+The corrected lamp fixture remains unexecuted; preserve its stale-baseline failure.
+
+Timing ledger: tooling return22:55:45Z / integration22:56:40Z; Native query
+integration23:01:33Z; final donor rebase23:11:19Z / integration23:13:10Z, all on
+6 December UTC. No integration conflicts. The first persistent donor test binary
+took9m01s; its next two cases reused it and ran in0.10s/1.04s. Build, queue,
+classification and disk timestamps continue in the compact shared state and
+`.codex-attachments/r167-playable-batch/result.json`. R168 is the second timed
+batch. The hard25GiB guard applies before and during owned child processes.
+
+No new candidate gameplay pass is claimed yet. R165b's Native28seconds and browser
+walking/audio/real Hatch approach remain the last live results; their complete
+routes failed. Native readiness and GPU fit/recovery are the next acceptance,
+with independent actual full-city label-input work advancing. Every remaining
+stage, secondary browser, platform and release feature stays required.
+
 ## Current integration, R165b/R166 on 6 December
 
 R165b source `a8e47a18` passes all eight strict/build gates. Frozen Native
