@@ -4,6 +4,7 @@ use crate::native_motion::{Key, NativeMotion};
 use sop_core::{driving::Car, support::Support, taxi_mission::Error};
 /// An authenticated real-effects borrow for one synchronous mission callback.
 pub trait FireJobs {
+    fn retired_cars(&self)->&[sop_core::traffic::CityVehicle]{&[]}
     fn ready(&self, epoch: u64) -> Result<(), Error>;
     fn contains(&self, key: Key) -> bool;
     fn spawn_ready(&self, epoch: u64) -> Result<(), Error>;

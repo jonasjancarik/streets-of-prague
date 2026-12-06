@@ -80,6 +80,17 @@ fn advance_body(
     }
     Ok(())
 }
+impl Bodies<'_> {
+    pub fn prepare_source_original_retirement(&self,epoch:u64)->Result<SourceOriginalRetirement,Error>{
+        self.player.prepare_source_original_retirement(epoch,self.game)
+    }
+    pub fn source_original_retirement_current(&self,epoch:u64,prepared:&SourceOriginalRetirement)->Result<(),Error>{
+        self.player.source_original_retirement_current(epoch,self.game,prepared)
+    }
+    pub fn retire_source_original(&mut self,epoch:u64,prepared:&mut Option<SourceOriginalRetirement>)->Result<OriginalRetired,Error>{
+        self.player.retire_source_original(epoch,self.game,prepared)
+    }
+}
 impl NativePlayerVehicle {
     pub fn bodies<'a>(&'a mut self, game: &'a mut Game) -> Bodies<'a> {
         Bodies { player: self, game, air:None }

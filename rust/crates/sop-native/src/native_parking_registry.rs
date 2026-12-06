@@ -11,7 +11,7 @@ use std::{mem::size_of,sync::{Arc,Weak}};
 pub(crate) type AcceptedLightVisitor<'a> = dyn FnMut(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,sop_core::presentation::Transform,f64,f64)->Result<()>+'a;
 #[derive(Clone,Copy)]
 pub(crate) struct AcceptedGround{pose:sop_core::presentation::Transform,floor:f64,below:f64}
-struct Entry { owner: Option<ParkedCar>, active: Option<CityActorId>, pavement: Option<(Arc<DriveEdge>,f64)>,pose:sop_core::presentation::Transform,paint:[f32;4],ground:AcceptedGround, #[cfg(feature="rapier-physics")] selected:bool }
+struct Entry { standing:crate::native_motion::loose_life::Standing, owner: Option<ParkedCar>, active: Option<CityActorId>, pavement: Option<(Arc<DriveEdge>,f64)>,pose:sop_core::presentation::Transform,paint:[f32;4],ground:AcceptedGround, #[cfg(feature="rapier-physics")] selected:bool }
 struct Home { cars: Vec<Entry>, recipe: Recipe, builder:Option<Builder>, bank:Option<Arc<Bank>>, _header_memory:Arc<TemporaryCpu> }
 pub(crate) struct EpochStop{next:u32,banks:[Option<Arc<Bank>>;49],grounds:Vec<(usize,usize,AcceptedGround)>,_ground_memory:TemporaryCpu}
 #[cfg(feature="rapier-physics")]
@@ -78,7 +78,7 @@ impl Registry {
                 ensure!(w.raw_level_height(c.x,c.y,0).is_finite(),"parking accepted light actual level0");
                 let floor=support.view(w).height(c.x,c.y);let below=w.lamp_terrain(c.x,c.y).context("parking accepted light actual terrain below")?;ensure!(floor.is_finite(),"parking accepted light floor");
                 let pose=parked.pose.context("parking prepared ground picture absent")?;
-                cars.push(Entry{owner:None,active:None,pavement:None,pose,paint:crate::native_traffic::paint(parked.paint)?,ground:AcceptedGround{pose,floor,below},#[cfg(feature="rapier-physics")]selected:false});
+                cars.push(Entry{standing:Default::default(),owner:None,active:None,pavement:None,pose,paint:crate::native_traffic::paint(parked.paint)?,ground:AcceptedGround{pose,floor,below},#[cfg(feature="rapier-physics")]selected:false});
             }
             let circles=recipe.output.cars.cars.iter().try_fold(0usize,|sum,p|sum.checked_add(Builder::circle_count(&p.car)?).ok_or(sop_core::network::NetworkError::Limit("parked query circle census")))?;
             staging.push((cars,Builder::reserve(cache,recipe.output.cars.cars.len(),circles)?));
@@ -156,6 +156,46 @@ impl Registry {
         let pose=match sop_core::presentation::car_ground_transform(car,support,world){Ok(p)=>p,Err(sop_core::presentation::ExtractError::Unready)=>return Ok(None),Err(e)=>anyhow::bail!("parking actual accepted ground picture: {e:?}")};
         Ok(Some(AcceptedGround{pose,floor,below}))
     }
+    pub fn source_standing(&self,id:CityActorId)->Result<crate::native_motion::loose_life::Standing>{
+        self.homes.iter().flat_map(|h|&h.cars).find(|e|e.active==Some(id)||e.owner.as_ref().is_some_and(|p|p.id()==id)).map(|e|e.standing).context("actual loose tile association")
+    }
+    pub fn set_source_standing(&mut self,id:CityActorId,standing:crate::native_motion::loose_life::Standing)->Result<()>{
+        let e=self.homes.iter_mut().flat_map(|h|&mut h.cars).find(|e|e.active==Some(id)||e.owner.as_ref().is_some_and(|p|p.id()==id)).context("actual loose tile association")?;
+        e.standing=standing;Ok(())
+    }
+    /// Genuine inactive tile owners only; active entries are advanced by the
+    /// SAME Motion scan. Current private handback refuses every Fire reference.
+    pub fn preflight_source_logical_life(&self,at:[f64;2],offscreen:&mut impl FnMut(f64,f64)->bool,referenced:&mut impl FnMut(CityActorId)->bool,prepare:&mut impl FnMut(&ParkedCar)->Result<()>)->Result<usize>{
+        use crate::native_motion::loose_life::Observation;
+        let mut count=0;
+        for home in &self.homes{for e in &home.cars{if let Some(p)=e.owner.as_ref(){
+            let c=p.car();let mut standing=e.standing;
+            if standing.round(Observation::car(c,true,at,false,offscreen(c.x,c.y))).is_some(){
+                ensure!(!referenced(p.id())&&c.physical.is_none(),"logical parked removal has a live semantic/physical owner");
+                #[cfg(feature="rapier-physics")]ensure!(!e.selected,"logical parked removal during activation");
+                ensure!(home.bank.as_ref().context("logical parked source bank absent")?.logical_row(p.id())?.is_some(),"logical parked actual live row absent");
+                prepare(p)?;count+=1;
+            }
+        }}}Ok(count)
+    }
+    pub fn source_logical_life(&mut self,at:[f64;2],offscreen:&mut impl FnMut(f64,f64)->bool,referenced:&mut impl FnMut(CityActorId)->bool,retire:&mut impl FnMut(&ParkedCar)->Result<()>)->Result<usize>{
+        use crate::native_motion::loose_life::Observation;
+        let mut removed=0;
+        for home in self.homes.iter_mut().rev(){for e in home.cars.iter_mut().rev(){
+            let Some(p)=e.owner.as_ref()else{continue;};let c=p.car();
+            let mut standing=e.standing;
+            let decision=standing.round(Observation{tile_linked:true,distance:(c.x-at[0]).hypot(c.y-at[1]),two:c.two_wheel().is_some(),shared:c.share.is_some(),in_car:false,speed:c.speed(),damage:c.damage,offscreen:offscreen(c.x,c.y)});
+            if decision.is_some(){
+                ensure!(!referenced(p.id())&&c.physical.is_none(),"logical parked removal has a live semantic/physical owner");
+                #[cfg(feature="rapier-physics")] ensure!(!e.selected,"logical parked removal during activation");
+                retire(p)?;
+                home.bank.as_ref().context("logical parked source bank absent")?.invalidate(p.id())?;
+                e.owner=None;e.pavement=None;removed+=1;
+            }
+            e.standing=standing;
+        }}Ok(removed)
+    }
+    pub fn source_linked(&self,vehicle:&sop_core::traffic::CityVehicle)->bool{vehicle.has_city_owner(&self.ids)&&self.linked(vehicle.id())}
     pub fn linked(&self,id:CityActorId)->bool{self.homes.iter().any(|h|h.cars.iter().any(|e|e.active==Some(id)||e.owner.as_ref().is_some_and(|p|p.id()==id)))}
     /// Source tileCars.delete occurs at actual takeSeat, never at approach or
     /// GetIn cancellation. Motion/player remains the only owner of an active car.

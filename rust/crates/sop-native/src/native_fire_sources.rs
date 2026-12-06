@@ -253,11 +253,12 @@ impl Sources {
         }
         false
     }
-    pub fn prune_retired(&mut self,fires:&mut native_fires::State,mut referenced:impl FnMut(Key)->bool)->Result<(),NetworkError>{
+    pub fn prune_retired(&mut self,fires:&mut native_fires::State,referenced:impl FnMut(Key)->bool)->Result<(),NetworkError>{self.prune_source_retired(Some(fires),referenced)}
+    pub fn prune_source_retired(&mut self,mut fires:Option<&mut native_fires::State>,mut referenced:impl FnMut(Key)->bool)->Result<(),NetworkError>{
         for i in (0..self.retired.len()).rev(){
             let key=Key::City(self.retired[i].id());
-            if !fires.contains(key)&&!referenced(key){
-                fires.forget_retired(key)?;
+            if !fires.as_ref().is_some_and(|f|f.contains(key))&&!referenced(key){
+                if let Some(fires)=fires.as_deref_mut(){fires.forget_retired(key)?;}
                 self.retired.remove(i);
                 self.retired_driven.remove(i);
             }
@@ -281,6 +282,17 @@ impl Sources {
             fires.forget_retired(key)?;
             drop(vehicle);
             Ok(())
+        }
+    }
+    /// Same inert leased object, including a real mission reference with Fire
+    /// disabled. Capacity was paid before this actual Source removal.
+    pub fn retire_source(&mut self,vehicle:CityVehicle,mut fires:Option<&mut native_fires::State>,referenced:bool,driven:bool)->Result<(),NetworkError>{
+        let key=Key::City(vehicle.id());
+        if referenced||fires.as_ref().is_some_and(|f|f.contains(key)){
+            native_fire::Targets::retain_retired(self,vehicle,true,driven)
+        }else{
+            if let Some(fires)=fires.as_deref_mut(){fires.forget_retired(key)?;}
+            drop(vehicle);Ok(())
         }
     }
     pub fn pending_damage(&self) -> impl Iterator<Item = (Key, f64)> + '_ {

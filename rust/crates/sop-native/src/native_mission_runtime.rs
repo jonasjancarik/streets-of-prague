@@ -502,6 +502,7 @@ impl NativeMissionRuntime {
         if self.sequence != 0 || self.awaiting { return Err(Error::Invalid("Wreck seed requires fresh stopped scope")); }
         self.scheduler.replace_wreck_after_stop(done)
     }
+    pub fn references_source_car(&self,key:Key)->bool{self.owns_fetch_car(key)||self.snapshot().cargo==Some(key)}
     pub fn owns_fetch_car(&self, key: Key) -> bool {
         self.fetch.owns(key)||self.fire_job.owns(key)
     }

@@ -54,6 +54,7 @@ pub struct ControlTransfer {
 /// invented by leaving the seat itself.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReturnMotionState {
+    pub standing: loose_life::Standing,
     pub settled: bool,
     pub transform: Option<Transform>,
     pub held: bool,
@@ -209,6 +210,7 @@ impl NativeMotion {
         Ok(reservation.attach_with_state(
             v.vehicle,
             ReturnMotionState {
+                standing: v.standing,
                 settled: v.settled,
                 transform: v.transform,
                 held: v.held,
@@ -301,6 +303,7 @@ impl NativeMotion {
         self.loose.insert(
             i,
             LooseVehicle {
+                standing: state.standing,
                 vehicle,
                 settled: state.settled,
                 held: false,

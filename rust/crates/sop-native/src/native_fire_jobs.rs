@@ -19,10 +19,20 @@ pub(crate) struct Jobs<'a, 'p> {
     pub physics: &'a RefCell<&'p mut native_physics_main::State>,
     pub offscreen: &'a dyn Fn([f64; 2]) -> bool,
 }
+/// Borrow only one actual Source store: effects when present, otherwise the
+/// same inert mission references. No second Car/reference table is allocated.
+pub(crate) fn borrow<'a,'p>(epoch:u64,fires:Option<&'a mut native_fires::State>,sources:Option<&'a mut native_fire_sources::Sources>,physics:&'a RefCell<&'p mut native_physics_main::State>,offscreen:&'a dyn Fn([f64;2])->bool)->(Option<Jobs<'a,'p>>,&'a [sop_core::traffic::CityVehicle]){
+    match (fires,sources){
+        (Some(fires),Some(sources))=>(Some(Jobs{epoch,fires,sources,physics,offscreen}),&[]),
+        (None,Some(sources))=>(None,sources.retired()),
+        _=>(None,&[]),
+    }
+}
 fn invalid(_: impl std::fmt::Debug) -> Error {
     Error::Invalid("actual Fire job effects/retirement")
 }
 impl FireJobs for Jobs<'_, '_> {
+    fn retired_cars(&self)->&[sop_core::traffic::CityVehicle]{self.sources.retired()}
     fn ready(&self, epoch: u64) -> Result<(), Error> {
         if !cfg!(feature = "rapier-physics") || epoch == 0 || epoch != self.epoch {
             return Err(Error::Unready("actual R2 Fire job effects"));

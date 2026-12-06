@@ -47,6 +47,7 @@ pub struct Frame<'a, G, B> {
     pub traffic: &'a mut NativeTraffic,
     pub motion: &'a mut NativeMotion,
     pub fire:Option<&'a mut dyn crate::native_mission_fire::FireJobs>,
+    pub retired: &'a [sop_core::traffic::CityVehicle],
     pub placement: Option<&'a dyn native_mission_fetch::PlacementQueries>,
     pub model: &'a Model,
     pub figures: &'a PreparedFigureParts,
@@ -82,6 +83,7 @@ struct Cargo<'a,'j, G, B> {
     fetch_enabled: bool,
     pending_wanted: Option<u8>,
     fire:Option<&'j mut dyn crate::native_mission_fire::FireJobs>,
+    retired: &'a [sop_core::traffic::CityVehicle],
     pending_ignition:Option<crate::native_mission_fire::Ignition>,
     pending_cleanup:Option<Key>,
     bodies: &'a B,
@@ -160,7 +162,7 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
             plan,
             me,
             self.ground,
-            &native_mission_fetch::Actual::new(self.bodies, self.motion),
+            &native_mission_fetch::Actual::new(self.bodies, self.motion).with_retired(self.fire.as_ref().map_or(self.retired,|f|f.retired_cars())),
         )?;
         if let (Some(at), Some(queries)) = (fetch.preflight_spawn()?, self.queries) {
             let resources = native_mission_fetch::Placement {
@@ -190,11 +192,13 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
             .bodies
             .body(key)
             .map(|body| body.car)
+            .or_else(||self.bodies.source_storage(key).map(|b|b.0))
             .or_else(|| match key {
                 Key::City(id) => self
                     .traffic
                     .vehicle(id)
                     .or_else(|| self.motion.vehicle(id))
+                    .or_else(||self.fire.as_ref().map_or(self.retired,|f|f.retired_cars()).iter().find(|v|v.id()==id))
                     .map(|v| &v.car),
                 Key::Foreground => None,
             })
@@ -476,7 +480,7 @@ fn run_impl<G: Ground, B: HostBodies>(
         }),
         fetch_enabled: existing_fetch,
         pending_wanted: None,
-        fire:frame.fire, pending_ignition:None,pending_cleanup:None,
+        fire:frame.fire, retired:frame.retired, pending_ignition:None,pending_cleanup:None,
         bodies: frame.bodies,
         traffic: frame.traffic,
         motion: frame.motion,

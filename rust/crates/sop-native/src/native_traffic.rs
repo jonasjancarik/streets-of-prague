@@ -939,6 +939,20 @@ impl NativeTraffic {
     #[cfg(any(feature="rapier-physics",target_arch="wasm32"))]
     pub(crate) fn actor_held(&self,id:CityActorId)->bool{held(&self.held_mask,id)}
     pub(crate) fn retired_before_contacts(&self,id:CityActorId)->bool{self.retired_mask.contains(&id)}
+    pub(crate) fn source_loose_retirement_room(&self,additional:usize)->Result<(),NetworkError>{
+        if additional>self.retired_limit.saturating_sub(self.retired_mask.len()){return Err(NetworkError::Limit("actual loose retirement full-ID cohort"));}Ok(())
+    }
+    pub(crate) fn mark_source_original_retired(&mut self,epoch:u64,proof:&crate::native_player_vehicle::OriginalRetired)->Result<(),NetworkError>{
+        if epoch==0||proof.epoch()!=epoch{return Err(NetworkError::Invalid("actual Original Source retirement epoch"));}
+        let _query=self.query.try_borrow_mut().map_err(|_|NetworkError::Invalid("Original retirement during frozen query"))?;
+        self.snapshot.circles.retain(|c|c.body!=Some(BodyKey::Foreground));
+        self.external_bodies.retain(|b|b.key!=BodyKey::Foreground);Ok(())
+    }
+    pub(crate) fn source_parked_retirement_ready(&self,vehicle:&sop_core::traffic::ParkedCar)->Result<(),NetworkError>{
+        if !self.ids.parked_pool().is_some_and(|p|vehicle.has_city_owner(&p))||self.vehicle(vehicle.id()).is_some(){return Err(NetworkError::Invalid("actual logical parked retirement issuer"));}
+        self.source_loose_retirement_room(usize::from(!self.retired_mask.contains(&vehicle.id())))
+    }
+    pub(crate) fn mark_source_parked_retired(&mut self,vehicle:&sop_core::traffic::ParkedCar)->Result<(),NetworkError>{self.source_parked_retirement_ready(vehicle)?;self.retired_mask.insert(vehicle.id());Ok(())}
     pub(crate) fn source_loose_retirement_ready(&self,vehicle:&CityVehicle)->Result<(),NetworkError>{
         let id=vehicle.id();let owned=vehicle.has_city_owner(&self.ids)||self.ids.parked_pool().is_some_and(|p|vehicle.has_city_owner(&p));
         if !owned||self.vehicle(id).is_some(){return Err(NetworkError::Invalid("actual loose retirement identity/namespace"));}

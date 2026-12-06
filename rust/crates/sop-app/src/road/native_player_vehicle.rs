@@ -440,7 +440,7 @@ pub use bodies::Bodies;
     unused_imports,
     reason = "Consuming arrest retirement proof types also serve path-imported carriers"
 )]
-pub use retirement::{CityRetired, KeptVehicle, OriginalRetired, Retired};
+pub use retirement::{CityRetired, KeptVehicle, OriginalRetired, Retired, SourceOriginalRetirement};
 #[path = "native_player_rental.rs"]
 #[allow(
     dead_code,

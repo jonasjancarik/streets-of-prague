@@ -5,6 +5,8 @@
 pub mod trams;
 #[path="native_motion_funicular.rs"]
 pub mod funicular;
+#[path="native_motion_loose_life.rs"]
+pub mod loose_life;
 
 use sop_core::{
     city_identity::CityActorId,
@@ -253,6 +255,7 @@ struct StandingHit {
 }
 #[derive(Debug)]
 pub struct LooseVehicle {
+    standing: loose_life::Standing,
     vehicle: CityVehicle,
     settled: bool,
     held: bool,
@@ -395,6 +398,8 @@ pub struct NativeMotion {
     fatal: Option<Error>,
     advanced: bool,
     phase_generation:u64,
+    loose_life_sequence: Option<u64>,
+    original_standing: loose_life::Standing,
     scripted_return:Option<CityActorId>,
     guarded: bool,
     counters: Counters,
@@ -482,6 +487,8 @@ impl NativeMotion {
             fatal: None,
             advanced: false,
             phase_generation:0,
+            loose_life_sequence:None,
+            original_standing:Default::default(),
             scripted_return:None,
             guarded: false,
             counters: Default::default(),
@@ -1213,6 +1220,7 @@ impl NativeMotion {
             let actual = v.id();
             let i = self.loose.len();
             self.loose.push(LooseVehicle {
+                standing: Default::default(),
                 vehicle: v,
                 settled: false,
                 held: false,
@@ -1411,6 +1419,7 @@ impl NativeMotion {
             let i = self.loose.len();
             // Own the lease BEFORE any subsequent failure or body mutation.
             self.loose.push(LooseVehicle {
+                standing: Default::default(),
                 vehicle,
                 settled: false,
                 held: false,
