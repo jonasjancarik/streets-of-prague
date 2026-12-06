@@ -237,15 +237,6 @@ impl App {
         let mut admission_support=self.r2_prefix.and_then(|p|p.support).filter(|p|p.cpu_only());
         let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support){Ok(p)=>p,Err(reason)=>{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason)}};
         let vehicle=|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id)));
-        let previous=if let Some(id)=handback_id {
-            let v=vehicle(id).context("R2 previous owned lease must remain live")?;
-            let matrix=match car_transform(&v.car,&v.support,&world){
-                Ok(p)=>p.render_matrix_f64().to_cols_array_2d(),
-                Err(sop_core::presentation::ExtractError::Unready)=>hold!("actual_owned_handback_support"),
-                Err(e)=>anyhow::bail!("R2 previous owned pose: {e:?}"),
-            };
-            Some((id,&v.car,matrix))
-        }else{None};
         let car_proxy_relevant=|car:&sop_core::driving::Car,height:Option<f64>|->Result<bool>{
             // The late Source aircraft/car sensor consumes these same real
             // kinematic owners. Its 8m query must not disappear merely because
@@ -521,6 +512,17 @@ impl App {
                 input.push(crate::native_physics::Scene::player_air_query(key,before,after).map_err(|e|anyhow::anyhow!("actual aircraft query: {e:?}"))?).map_err(|e|anyhow::anyhow!("actual aircraft query capacity: {e:?}"))?;
             }
         }
+        // Borrow the role-exchange witness after the mutable responder query
+        // preparation; it remains the same live lease and current Car.
+        let previous=if let Some(id)=handback_id {
+            let v=self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id))).context("R2 previous owned lease must remain live")?;
+            let matrix=match car_transform(&v.car,&v.support,&world){
+                Ok(p)=>p.render_matrix_f64().to_cols_array_2d(),
+                Err(sop_core::presentation::ExtractError::Unready)=>hold!("actual_owned_handback_support"),
+                Err(e)=>anyhow::bail!("R2 previous owned pose: {e:?}"),
+            };
+            Some((id,&v.car,matrix))
+        }else{None};
         let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
         let walker=(!self.game.driving&&!self.player_air.active()).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
         if !self.physics.prepare_r2_original_with_previous(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired[..],previous)?
