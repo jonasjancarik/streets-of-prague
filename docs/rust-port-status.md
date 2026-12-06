@@ -1,5 +1,28 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R125 on 6 December
+
+Whole native AA and retained-Cache handoffs are integrated. Source f68 passes
+Native feature/default strict checks, affected App/Render and Native test builds,
+and the practical executable build. Three executed cases pass: opaque Source
+preference preservation, coherent shader census and district/current-candidate
+ownership. The fourth, AA Settings rows, found a real ninth-row/footer collision;
+2a2fdd05 fixes the layout and accessible Back row, pending the affected rerun.
+
+Frozen practical016d8851/sourcef68 fails cold with a main-thread stack overflow
+after Vulkan initialization (1796550672984-22844). The AA owner is moving retained
+immutable pipeline recipes from large inline renderer/future fields to paid
+shared heap allocations; no stack or resource cap is raised. The earlier held
+shade-pose failure remains a failed receipt until the corrected route passes.
+
+Complete browser F/place/coordinate/link/address search is integrated as1d505562,
+including shared Native parsing, real map selection/confirmation, owned bounded
+requests/cancellation and a shutdown discard fix. JavaScript parsers pass; Wasm
+strict checking is active. Actual browser GPU fit and both-backend search remain
+open. The browser owner is replacing eager1024-pose Police banks with authenticated
+growth for the complete accepted picture, preserving the unchanged1024 bound.
+All stages, full content and platform/browser release gates remain required.
+
 ## Current integration, R124 on 6 December
 
 R123 integrates complete car retirement/reference lifetimes, browser real map/

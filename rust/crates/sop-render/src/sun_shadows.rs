@@ -129,7 +129,9 @@ impl Pipeline{
  pub fn with_alpha_policy(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>,alpha:Option<&str>,coverage:bool)->Self{Self{colour:crate::antialiasing::create_with_alpha(device,descriptor,coverage),depth:pipeline(device,descriptor,alpha)}}
  pub fn depth_ref(&self)->&wgpu::RenderPipeline{&self.depth}
  pub(crate) fn fixed_samples(mut self)->Self{self.colour=crate::antialiasing::fixed(self.colour);self}
+ #[cfg(not(target_arch="wasm32"))]
  pub(crate) fn aa(&self)->&crate::antialiasing::Pipeline{&self.colour}
+ #[cfg(not(target_arch="wasm32"))]
  pub(crate) fn aa_mut(&mut self)->&mut crate::antialiasing::Pipeline{&mut self.colour}
 }
 
