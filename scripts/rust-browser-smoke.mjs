@@ -423,7 +423,7 @@ try{
  if(args.includes('--traffic'))await approachSourceOriginal(page,record);else record('approach-car',await page.evaluate(async ()=>{await __rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
- if(args.includes('--traffic')){const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-source-original',1700000000000));const car=JSON.parse(raw).car;assert(car&&car.type==='hatch');assert.equal(car.paint,entered.streaming.physics.owned.original_paint);assert.equal(car.variant,entered.game.car.variant.name);result.source_original={constructor:entered.streaming.traffic.startup_stock,captured:car};}
+ if(args.includes('--traffic')){const raw=await page.evaluate(()=>__rust.saveSlot('hand:1700000000000',1700000000000));const car=JSON.parse(raw).car;assert(car&&car.type==='hatch');assert.equal(car.paint,entered.streaming.physics.owned.original_paint);assert.equal(car.variant,entered.game.car.variant.name);result.source_original={constructor:entered.streaming.traffic.startup_stock,captured:car};}
  if(args.includes('--gamepad')){assert(!entered.game.boarding.play,'held X repeated entry');await pad();}
  if(args.includes('--audio')){
   const a=await page.evaluate(()=>__rust.audioStatus());assert(entered.audio.door_events>0&&entered.audio.recipes>0&&a.played>0,'actual shared door-shut event did not reach Web Audio');assert(a.voices<=a.capacity&&!a.error);result.audio_entry=a;
