@@ -18,12 +18,13 @@
 
 import {
   closeSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync,
-  realpathSync, writeFileSync,
+  realpathSync, writeFileSync, chmodSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {nativeBuildIdentity,nativeBuildVersion} from './rust-native-build-identity.mjs';
+import {nativePlatform,WINDOWS_TARGET,unixBinaryInfo,unixImportProblems,launcherFile,posixLauncher} from './rust-native-platforms.mjs';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, inflateSync, crc32 } from 'node:zlib';
 import { lockChecksums, checkedFeatureProof, collectionCommand, renderNoticeIndex } from './rust-windows-notices.mjs';
@@ -32,7 +33,8 @@ import {importSupplements,SUPPLEMENT_DIAGNOSTIC} from './rust-upstream-notices.m
 
 // /3 records optional map-local launch position; prior previews still verify.
 const SCHEMA = 'sop-windows-portable-preview/3';
-const SCHEMAS = new Set(['sop-windows-portable-preview/1','sop-windows-portable-preview/2', SCHEMA]);
+const UNIX_SCHEMA='sop-unix-portable-preview/1';
+const SCHEMAS = new Set(['sop-windows-portable-preview/1','sop-windows-portable-preview/2', SCHEMA,UNIX_SCHEMA]);
 const preparedSchema = schema => schema !== 'sop-windows-portable-preview/1' && SCHEMAS.has(schema);
 const MANIFEST = 'package-manifest.json';
 const RUNTIME_ASSETS = 'runtime-assets.json';
@@ -261,7 +263,8 @@ function noticeString(value) {
   if (typeof value !== 'string' || value.length > 2048 || /[\x00-\x1f\x7f]/.test(value) || noticePrivate.test(value)) fail('invalid dependency notices text');
 }
 /** Derive the inventory from copied bytes, never from supplied package totals. */
-export function dependencyNoticesIdentity(files) {
+export function dependencyNoticesIdentity(files, target=NOTICE_TARGET) {
+  nativePlatform(target);
   if (!Array.isArray(files) || files.length > 8195) fail('dependency notices file cap');
   const map = new Map(), folded = new Set(); let total = 0;
   for (const f of files) {
@@ -275,16 +278,19 @@ export function dependencyNoticesIdentity(files) {
   const raw = map.get('notices-manifest.json'), index = map.get('INDEX.txt'), lock = map.get('Cargo.lock');
   if (!raw || !index || !lock) fail('dependency notices require manifest, INDEX.txt and captured Cargo.lock');
   const m = JSON.parse(raw.toString('utf8'));
-  const supplemented=m.schema==='sop-windows-dependency-notices/4';
+  const host=m.schema==='sop-native-dependency-notices/5';
+  const supplemented=m.schema==='sop-windows-dependency-notices/4'||host;
+  if(host===(target===WINDOWS_TARGET))fail('dependency notices schema does not match package target');
   const vendoredFormat=m.schema==='sop-windows-dependency-notices/3'||supplemented;
   const featured=m.schema==='sop-windows-dependency-notices/2'||vendoredFormat&&Object.hasOwn(m,'feature_proof');
   noticeKeys(m, ['schema','target','root_package','collection','cargo_lock_sha256','metadata_sha256','third_party_crates','workspace_packages','missing_licenses','totals','release_gaps',...(featured?['feature_proof']:[]),...(supplemented?['missing_installed_texts','upstream_supplements']:[])]);
   const selection=featured?checkedFeatureProof(m.feature_proof):null;
-  if ((!featured&&!vendoredFormat&&m.schema !== NOTICE_SCHEMA) || m.target !== NOTICE_TARGET || m.root_package !== 'sop-native'
-    || m.collection !== (featured?collectionCommand(selection):NOTICE_COLLECTION)) fail('dependency notices target/collection provenance differs');
+  if ((!featured&&!vendoredFormat&&m.schema !== NOTICE_SCHEMA) || m.target !== target || m.root_package !== 'sop-native'
+    || m.collection !== (featured?collectionCommand(selection,target):target===NOTICE_TARGET?NOTICE_COLLECTION:collectionCommand(null,target))) fail('dependency notices target/collection provenance differs');
   if (!hex64(m.metadata_sha256) || m.cargo_lock_sha256 !== sha256(lock)) fail('dependency notices Cargo.lock provenance differs');
   const locked = lockChecksums(lock), seen = new Set(), expected = new Set(['notices-manifest.json','INDEX.txt','Cargo.lock']);
-  const upstream=supplemented?importSupplements(m.upstream_supplements,map,locked):{byPackage:new Map(),files:[]};
+  const emptyHost=host&&Array.isArray(m.upstream_supplements)&&m.upstream_supplements.length===0;
+  const upstream=supplemented&&!emptyHost?importSupplements(m.upstream_supplements,map,locked):{byPackage:new Map(),files:[]};
   if (!Array.isArray(m.third_party_crates) || m.third_party_crates.length > 1024 || !Array.isArray(m.workspace_packages) || m.workspace_packages.length > 1024) fail('dependency notices package cap');
   const roles = a => {
     if (!Array.isArray(a) || a.length < 1 || a.length > 2 || new Set(a).size !== a.length || a.some(x => !['runtime','build'].includes(x))) fail('invalid dependency notice roles');
@@ -340,7 +346,7 @@ export function dependencyNoticesIdentity(files) {
   if (index.toString('utf8')!==rendered) fail('dependency INDEX.txt differs from inventory');
   if (map.size!==expected.size || [...map.keys()].some(path=>!expected.has(path))) fail('extra/missing dependency notice entry');
   if(featured&&!m.workspace_packages.some(c=>c.name==='sop-native'&&c.version===m.feature_proof.package.version)) fail('feature proof workspace root differs');
-  return {directory:NOTICES,schema:m.schema,target:NOTICE_TARGET,rootPackage:'sop-native',
+  return {directory:NOTICES,schema:m.schema,target,rootPackage:'sop-native',
     ...(featured?{featureProof:m.feature_proof}:{}),
     manifestSha256:sha256(raw),indexSha256:sha256(index),cargoLockSha256:sha256(lock),metadataSha256:m.metadata_sha256,
     files:map.size,registryCrates:registry,...(vendoredFormat?{vendoredCrates:vendored,vendoredSources:m.third_party_crates.filter(c=>c.source==='vendored').map(c=>({name:c.name,version:c.version,provenance:c.provenance}))}:{}),workspacePackages:m.workspace_packages.length,
@@ -352,7 +358,7 @@ function dependencyGaps(n) {
     ...n.missingLicenses.map(id=>`Missing installed Rust crate licence text: ${id}.`),
     ...n.releaseGaps.map(g=>`Dependency inventory: ${g}`)];
 }
-function readDependencyNotices(input, repo) {
+function readDependencyNotices(input, repo, target=NOTICE_TARGET) {
   const absolute=resolve(input), directory=realInput(input,'dependency notices');
   if (!same(absolute,directory) || lstatSync(absolute).isSymbolicLink() || !lstatSync(directory).isDirectory()) fail('dependency notices must be a real, unlinked directory');
   const dirs=[], rows=walk(directory,{onDirectory:r=>dirs.push(r)});
@@ -368,7 +374,7 @@ function readDependencyNotices(input, repo) {
   const lock=[current,Buffer.from(lf),Buffer.from(lf.replaceAll('\n','\r\n'))].find(b=>sha256(b)===claimed)
     ??fail('dependency notices do not match this checkout Cargo.lock');
   files.push({rel:'Cargo.lock',bytes:lock});
-  return {directory,files,identity:dependencyNoticesIdentity(files)};
+  return {directory,files,identity:dependencyNoticesIdentity(files,target)};
 }
 function noticeDirectories(dirs,files) {
   const expected=new Set();
@@ -940,7 +946,7 @@ export function launchStart(index,value) {
 
 /** Batch launcher: relative paths after pushd, so spaces, parentheses and & in the
  * folder name never reach a parenthesised block or an unquoted argument. */
-export function launcherText(launcher, area, prepared = [], start = null, inputs = {}) {
+export function launcherArguments(launcher, area, prepared = [], start = null, inputs = {}) {
   const flags = new Set(Object.values(PREPARATION_KINDS).map((k) => k.flag).filter(Boolean));
   for (const p of prepared) {
     if (!flags.has(p.flag) || !/^assets\/native\/[a-z0-9][a-z0-9.-]{0,63}$/.test(p.target)) fail(`unsafe prepared launcher input ${p.flag} ${p.target}`);
@@ -958,6 +964,10 @@ export function launcherText(launcher, area, prepared = [], start = null, inputs
   }
   for (const a of launcher.args) if (!/^--[a-z][a-z0-9-]*$/.test(a)) fail(`launcher argument is not a plain flag: ${a}`);
   if (!/^[a-z0-9_-]+$/.test(area)) fail(`unsafe map directory name: ${area}`);
+  return args;
+}
+export function launcherText(launcher,area,prepared=[],start=null,inputs={}){
+  const args=launcherArguments(launcher,area,prepared,start,inputs);
   return [
     '@echo off',
     'setlocal EnableExtensions DisableDelayedExpansion',
@@ -988,6 +998,12 @@ export function launcherText(launcher, area, prepared = [], start = null, inputs
   ].join('\r\n');
 }
 
+function platformLauncher(launcher,area,prepared,start,inputs,target){
+  if(target===WINDOWS_TARGET)return launcherText(launcher,area,prepared,start,inputs);
+  const args=launcherArguments(launcher,area,prepared,start,inputs).map(a=>a[0]==='"'?a.slice(1,-1).replaceAll('\\','/'):a);
+  return posixLauncher(launcher,args);
+}
+function packageLaunchers(spec,included,target){return spec.launchers.map(l=>({...describeLauncher(l,included),file:launcherFile(l.file,target)}));}
 function readmeText(spec, index, launchers, preparations, dependency = null, inputs = {}) {
   if(spec.profile==='full-city')return [
     'Streets of Prague - Native Windows portable candidate',
@@ -1133,6 +1149,8 @@ function git(repo, args) {
 }
 
 export function build(opts) {
+  const platform=nativePlatform(opts.target??WINDOWS_TARGET),BINARY=platform.binary;
+  if(platform.os!=='win32'&&opts.zip)fail('Unix folder packages require a mode-preserving archive workflow; --zip remains Windows-only');
   const selectedProfile=opts.profile??'preview';
   if(!['preview','full-city','country'].includes(selectedProfile))fail('profile must be preview, full-city or country');
   if(opts.dryRun&&opts.zip)fail('--dry-run cannot create an archive');
@@ -1153,7 +1171,7 @@ export function build(opts) {
   validateSpec(spec);
   if(selectedProfile!=='preview'&&spec.profile!=='full-city')fail('full profile requires the audited full-city asset specification');
   let licenceFiles = spec.licenceFiles.map((l) => ({ from: within(repo, l.from), to: l.to, source:l.from }));
-  const dependency = opts.dependencyNotices == null ? null : readDependencyNotices(opts.dependencyNotices,repo);
+  const dependency = opts.dependencyNotices == null ? null : readDependencyNotices(opts.dependencyNotices,repo,platform.target);
   if(dependency?.identity.upstreamSupplements){
     // Schema4 owns each accepted shared upstream text/proof once. Preserve all
     // legacy spec inputs for old previews; omit a duplicate only after its
@@ -1190,9 +1208,9 @@ export function build(opts) {
   const buildIdentity=nativeBuildIdentity(exe);
   if(selectedProfile!=='preview'&&!buildIdentity?.commit)fail('full profile requires the exact executable embedded Source build identity');
   if(opts.sourceCommit&&buildIdentity?.commit&&opts.sourceCommit.toLowerCase()!==buildIdentity.commit)fail('claimed source commit differs from supplied executable build record');
-  const pe = peInfo(exe);
-  if (pe.machine !== 'x64') fail(`binary is ${pe.machine}, expected x64`);
-  const peProblems = importProblems(pe);
+  const pe = platform.os==='win32'?peInfo(exe):unixBinaryInfo(exe,platform.target);
+  if (pe.machine !== platform.arch) fail(`binary is ${pe.machine}, expected ${platform.arch}`);
+  const peProblems = platform.os==='win32'?importProblems(pe):unixImportProblems(pe);
   if (peProblems.length) fail(`binary has non-system DLL imports:\n  ${peProblems.join('\n  ')}`);
   const sourcePaths = sourcePathAudit(exe);
   if (opts.strictSourcePaths && !sourcePaths.clean) fail('binary contains host source paths; provide a remapped build (input unchanged)');
@@ -1305,15 +1323,15 @@ export function build(opts) {
   for (const l of licenceFiles) add(l.to,'licence',l.from);
   for (const f of dependency?.files??[]) add(`${NOTICES}/${f.rel}`,'dependency-notice',null,f.bytes,f.rel==='Cargo.lock'?'rust/Cargo.lock':`dependency-notices/${f.rel}`);
   add(RUNTIME_ASSETS,'spec',null,readRegular(specPath));
-  for (const l of launchers) add(l.file,'launcher',null,Buffer.from(launcherText(l,area,launcherPrepared(spec,l,included),start?.at??null,launcherInputs)));
-  add('README-PREVIEW.txt','readme',null,Buffer.from(readmeText(spec,index,launchers,preparations,dependency,launcherInputs)));
+  for (const l of launchers) add(launcherFile(l.file,platform.target),'launcher',null,Buffer.from(platformLauncher(l,area,launcherPrepared(spec,l,included),start?.at??null,launcherInputs,platform.target)));
+  add('README-PREVIEW.txt','readme',null,Buffer.from(platform.os==='win32'?readmeText(spec,index,launchers,preparations,dependency,launcherInputs):unixReadme(platform,dependency)));
   if (names.has(MANIFEST)) fail('reserved manifest filename');
   // This is the complete, validated plan boundary. Dry runs never mkdir/copy,
   // write a manifest, execute an input, launch the game, or create an archive.
   if(opts.dryRun)return {ok:true,dryRun:true,packageProfile:selectedProfile,outputCreated:false,
     binary:{...fileIdentity(binary),buildIdentity,pe,sourcePaths},
     data:{area:index.area,built:index.built,indexSha256:sha256(indexBytes),files:dataFiles.length},
-    inputs:launcherInputs,...(stop?{stopBank:stop.identity}:{}),preparations,launchers:launchers.map(l=>describeLauncher(l,included)),
+    inputs:launcherInputs,...(stop?{stopBank:stop.identity}:{}),preparations,launchers:packageLaunchers(spec,included,platform.target),target:platform.target,
     files:plan.map(f=>({path:f.rel,role:f.role,...(f.bytes?{bytes:f.bytes.length,sha256:sha256(f.bytes)}:fileIdentity(f.path))})),
     bytes:total,gaps:['Input closure only; runtime/device/clean-machine and other-platform gates remain unqualified.',
       ...(country?[country.identity.offline]:['Country/anywhere inputs are a separate required profile/runtime gate.'])]};
@@ -1324,6 +1342,7 @@ export function build(opts) {
     const to = join(out, ...rel.split('/'));
     mkdirSync(dirname(to), { recursive: true });
     writeFileSync(to, bytes, { flag: 'wx' });
+    if(platform.os!=='win32'&&(role==='binary'||role==='launcher'))chmodSync(to,0o755);
     files.push({ path: rel, role, bytes: bytes.length, sha256: sha256(bytes), ...(source ? { source } : {}) });
   };
   for (const f of plan) put(f.rel,f.bytes??readRegular(f.path),f.role,f.source);
@@ -1332,13 +1351,14 @@ export function build(opts) {
   const packagerDirty = git(repo, ['status', '--porcelain', '--', 'scripts/rust-package-windows.mjs', 'scripts/rust-windows-runtime-assets.json']);
   const binaryFile = files.find((f) => f.path === BINARY);
   const manifest = {
-    schema: SCHEMA,
+    schema: platform.schema,
+    ...(platform.os==='win32'?{}:{target:platform.target}),
     preview: true,
     packageProfile:selectedProfile,
     inputs:launcherInputs,
     ...(stop?{stopBank:stop.identity}:{}),
     ...(departures?{departures:{directory:`public/data/${departuresArea}`,indexSha256:sha256(readRegular(join(departures,'index.json'),64<<20)),area:departuresIndex.area,built:departuresIndex.built}}:{}),
-    notice: 'Native Windows preview. Not a release; not validated on other devices; incomplete compared with the browser game.',
+    notice: platform.os==='win32'?'Native Windows preview. Not a release; not validated on other devices; incomplete compared with the browser game.':`Native ${platform.os} preview. Not a release; not validated on other devices; incomplete compared with the browser game.`,
     created: new Date().toISOString(),
     packager: { commit: packagerCommit, dirty: packagerDirty === null ? null : packagerDirty !== '', node: process.version,
       scriptSha256:sha256(readRegular(fileURLToPath(import.meta.url))),assetSpecSha256:sha256(readRegular(specPath)) },
@@ -1367,7 +1387,7 @@ export function build(opts) {
     },
     preparations,
     ...(dependency ? {dependencyNotices:dependency.identity} : {}),
-    launchers: launchers.map((l) => describeLauncher(l, included)),
+    launchers: packageLaunchers(spec,included,platform.target),
     profile: { directory: PROFILE, created: 'by the launcher on first run; excluded from verification' },
     gaps: [
       'Not launched or device-validated by the packager.',
@@ -1381,7 +1401,7 @@ export function build(opts) {
       ...(!sourcePaths.clean ? ['Developer binary contains host source locations in diagnostic strings; use a remapped build for release.'] : []),
       ...(dependency ? dependencyGaps(dependency.identity) : ['Third-party Rust crate licence aggregation remains release work.']),
       'Corresponding source is not bundled; embedded build identity is self-reported, not reproducible-build verification.',
-      'GPU driver DLLs (Direct3D 12/Vulkan) come from the system; optional runtime-loaded DLLs are not shipped.',
+      ...(platform.os==='win32'?['GPU driver DLLs (Direct3D 12/Vulkan) come from the system; optional runtime-loaded DLLs are not shipped.']:unixGaps(platform)),
     ],
     files: files.sort((a, b) => (a.path < b.path ? -1 : 1)),
   };
@@ -1408,6 +1428,8 @@ function zip(out) {
 }
 
 export function archive(input){
+  const manifest=JSON.parse(readRegular(join(realInput(input,'package directory'),MANIFEST),LIMITS.manifestBytes));
+  if(manifest.schema===UNIX_SCHEMA)fail('Unix archive requires a mode-preserving host archive and separate extraction verification; Windows ZIP helper is not applicable');
   const out=realInput(input,'package directory');
   const checked=verify(out);
   return{...checked,zip:zip(out)};
@@ -1423,8 +1445,10 @@ export function verify(dir) {
   const manifest = JSON.parse(manifestRaw.toString('utf8'));
   if (/\b[A-Za-z]:[\\/]/.test(manifestRaw.toString('utf8'))||!sourcePathAudit(manifestRaw).clean) fail('absolute host path in package manifest');
   if (!SCHEMAS.has(manifest.schema)) fail(`unknown package schema: ${manifest.schema}`);
+  const platform=nativePlatform(manifest.schema===UNIX_SCHEMA?manifest.target:WINDOWS_TARGET),BINARY=platform.binary;
+  if(manifest.schema===UNIX_SCHEMA&&platform.os==='win32'||manifest.schema!==UNIX_SCHEMA&&manifest.target!=null)fail('package schema/target mismatch');
   if (manifest.preparations != null && (!preparedSchema(manifest.schema) || !Array.isArray(manifest.preparations) || manifest.preparations.length > 9)) fail('invalid manifest preparation list');
-  if(manifest.data?.start!=null&&manifest.schema!==SCHEMA)fail('start position requires package schema3');
+  if(manifest.data?.start!=null&&manifest.schema!==SCHEMA&&manifest.schema!==UNIX_SCHEMA)fail('start position requires package schema3');
   if (manifest.preview !== true) problems.push('manifest does not mark the package as a preview');
   if (!Array.isArray(manifest.files)||manifest.files.length<1||manifest.files.length>LIMITS.files) fail('manifest file-count budget');
   if (manifest.binary?.sourceCommit != null&&!/^[0-9a-f]{40}$/i.test(manifest.binary.sourceCommit)) fail('invalid claimed source commit');
@@ -1469,7 +1493,7 @@ export function verify(dir) {
     if (actualRows.length>8195 || actualRows.reduce((n,f)=>n+f.bytes,0)>(44<<20)) fail('packaged dependency notice cap');
     const files=actualRows.map(f=>({rel:f.rel,bytes:readRegular(f.path,['notices-manifest.json','INDEX.txt','Cargo.lock'].includes(f.rel)?4<<20:1<<20)}));
     noticeDirectories(dirs,files);
-    const actual=dependencyNoticesIdentity(files);
+    const actual=dependencyNoticesIdentity(files,platform.target);
     if (!sameJson(actual,manifest.dependencyNotices)) problems.push('dependency notice identity differs from packaged files');
     if (noticeRows.length!==files.length || noticeRows.some(f=>f.role!=='dependency-notice'||!f.path.startsWith(`${NOTICES}/`))) problems.push('dependency notice file roles/namespace differ');
     for (const gap of dependencyGaps(actual)) if (!manifest.gaps?.includes(gap)) problems.push(`missing dependency review gap: ${gap}`);
@@ -1485,12 +1509,13 @@ export function verify(dir) {
     }
     if(manifest.binary.sourceCommitVerified===true)problems.push('source commit has no reproducible-build verification');
     if (sha256(exe) !== manifest.binary?.sha256) problems.push('binary identity differs from manifest');
-    const pe = peInfo(exe);
-    if (pe.machine!=='x64') problems.push('binary is not x64');
+    const pe = platform.os==='win32'?peInfo(exe):unixBinaryInfo(exe,platform.target);
+    if (pe.machine!==platform.arch) problems.push('binary architecture differs from target');
     if (manifest.binary?.bytes!==exe.length||manifest.binary.path!==BINARY) problems.push('binary metadata differs from actual file');
     if (JSON.stringify(pe)!==JSON.stringify(manifest.binary.pe)) problems.push('PE dependency report differs from actual file');
     if (manifest.binary.sourcePaths!=null&&JSON.stringify(sourcePathAudit(exe))!==JSON.stringify(manifest.binary.sourcePaths)) problems.push('binary source-path report differs');
-    problems.push(...importProblems(pe));
+    problems.push(...(platform.os==='win32'?importProblems(pe):unixImportProblems(pe)));
+    if(platform.os!=='win32'&&process.platform!=='win32'&&(lstatSync(join(root,BINARY)).mode&0o111)===0)problems.push('binary lacks executable mode');
   }
   if (!has(RUNTIME_ASSETS)) fail(`missing ${RUNTIME_ASSETS}`);
   const spec = validateSpec(JSON.parse(read(RUNTIME_ASSETS).toString('utf8')));
@@ -1546,7 +1571,7 @@ export function verify(dir) {
   if (preparations.some(p=>p.kind==='formed-sedan') && !preparations.some(p=>p.kind==='near-traffic')) fail('formed Sedan preparation requires near traffic');
   if (preparations.some(p=>p.kind==='formed-coupe') && !preparations.some(p=>p.kind==='near-traffic')) fail('formed Coupe preparation requires near traffic');
   if (preparations.some(p=>p.kind==='formed-coupe') && !manifest.gaps?.includes(COUPE_GAP)) fail('missing formed Coupe runtime qualification gap');
-  if (!sameJson(spec.launchers.map((l) => describeLauncher(l, included)), manifest.launchers)) problems.push('launcher metadata differs from runtime spec');
+  if (!sameJson(packageLaunchers(spec,included,platform.target), manifest.launchers)) problems.push('launcher metadata differs from runtime spec');
   // Every prepared file lies under exactly one packaged preparation target.
   const preparedListed = [...listed.values()].filter((f) => f.role === 'prepared');
   for (const f of preparedListed) {
@@ -1591,13 +1616,15 @@ export function verify(dir) {
   }
   for (const l of spec.licenceFiles) if (!has(l.to)) problems.push(`missing licence ${l.to}`);
   for (const rel of spec.publicLicenceFiles) if (!has(`public/${rel}`)) problems.push(`missing licence public/${rel}`);
-  for (const l of spec.launchers) {
+  for (const original of spec.launchers) {
+    const l={...original,file:launcherFile(original.file,platform.target)};
     if (!has(l.file)) {
       problems.push(`missing launcher ${l.file}`);
       continue;
     }
+    if(platform.os!=='win32'&&process.platform!=='win32'&&(lstatSync(join(root,l.file)).mode&0o111)===0)problems.push('launcher lacks executable mode');
     // Offered flags must match the shipped launcher text and have every asset group.
-    if (read(l.file).toString('utf8') !== launcherText(l, area, launcherPrepared(spec, l, included),manifest.data.start?.at??null,inputs)) problems.push(`launcher ${l.file} differs from its declared arguments`);
+    if (read(l.file).toString('utf8') !== platformLauncher(l, area, launcherPrepared(spec, l, included),manifest.data.start?.at??null,inputs,platform.target)) problems.push(`launcher ${l.file} differs from its declared arguments`);
     for (const g of l.groups) {
       for (const f of spec.groups[g]?.files ?? [`<unknown group ${g}>`]) if (!has(`public/${f}`)) problems.push(`launcher ${l.file} needs public/${f} (${g})`);
     }
@@ -1611,10 +1638,11 @@ export function verify(dir) {
     binarySha256: manifest.binary.sha256,
     ...(Object.hasOwn(manifest.binary,'buildIdentity')?{binaryBuildIdentity:manifest.binary.buildIdentity}:{}),
     data: { area: manifest.data.area, built: manifest.data.built, tiles: manifest.data.tiles, indexSha256: manifest.data.indexSha256 },
-    launchers: spec.launchers.map((l) => l.file),
+    launchers: spec.launchers.map((l) => launcherFile(l.file,platform.target)),
+    target:platform.target,
     preparations: preparations.map((p) => ({ name: p.name, target: p.target, ...(p.tiles ? { tiles: p.tiles.map((t) => t.tile) } : { sha256: p.sha256 }) })),
     ...(manifest.dependencyNotices ? {dependencyNotices:manifest.dependencyNotices} : {}),
-    stringDllNames: manifest.binary.pe.stringDllNames,
+    ...(platform.os==='win32'?{stringDllNames:manifest.binary.pe.stringDllNames}:{systemDependencies:manifest.binary.pe.needed}),
     gaps: manifest.gaps,
   };
 }
@@ -1626,7 +1654,7 @@ function parse(argv) {
   const opts = { _: [] };
   const flags = { '--binary': 'binary', '--public': 'public', '--data': 'data', '--out': 'out', '--repo': 'repo', '--spec': 'spec', '--source-commit': 'sourceCommit',
     '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--formed-coupe-cache':'formedCoupeCache', '--tram-model-cache':'tramModelCache', '--funicular-model-cache':'funicularModelCache', '--ferry-model-cache':'ferryModelCache', '--boat-model-cache':'boatModelCache', '--bus-model-cache':'busModelCache', '--dependency-notices':'dependencyNotices',
-    '--profile':'profile','--departures':'departures','--countryside-archive':'countrysideArchive','--countryside-elevation':'countrysideElevation','--stop-bank-cache':'stopBankCache' };
+    '--target':'target','--profile':'profile','--departures':'departures','--countryside-archive':'countrysideArchive','--countryside-elevation':'countrysideElevation','--stop-bank-cache':'stopBankCache' };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--zip') opts.zip = true;
@@ -1651,7 +1679,7 @@ export function packageCli(argv) {
     if (command === 'build') result = build(opts);
     else if (command === 'verify') result = verify(opts._[0] ?? fail('verify <package dir>'));
     else if (command === 'archive') result = archive(opts._[0] ?? fail('archive <package dir>'));
-    else if (command === 'imports') result = peInfo(readRegular(realInput(opts._[0] ?? fail('imports <exe>'), 'binary')));
+    else if (command === 'imports') result = (opts.target&&opts.target!==WINDOWS_TARGET?bytes=>unixBinaryInfo(bytes,opts.target):peInfo)(readRegular(realInput(opts._[0] ?? fail('imports <binary>'), 'binary')));
     else fail('usage: rust-package-windows.mjs build|verify|archive|imports (see docs/rust-windows-portable.md)');
     console.log(JSON.stringify(result, null, 2));
   } catch (e) {
@@ -1661,3 +1689,16 @@ export function packageCli(argv) {
 }
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) packageCli(process.argv.slice(2));
+
+function unixGaps(platform){return [
+  'System shared libraries, GPU drivers, audio devices and optional dlopen dependencies are not redistributed or qualified by this byte inspector.',
+  ...(platform.os==='darwin'?['Unsigned/unnotarized folder preview; Apple SDK, signing, notarization, quarantine and actual minimum-OS/device gates remain open.']:['ELF baseline/glibc symbol versions, display server, ALSA/libudev and clean-machine device gates remain open.']),
+  'Native non-Windows export-dialog, clipboard and accessibility adapters remain explicit platform gaps.'
+];}
+function unixReadme(platform,dependency){return ['Streets of Prague Native '+platform.target+' PREVIEW','',
+  'Not a release or a tested platform/device package. Extract the whole folder somewhere writable.',
+  'Run ./'+launcherFile('play.cmd',platform.target)+' from a terminal. The executable and launchers must retain executable permissions.',
+  'Saves/settings/logs use ./profile on first run; no existing user profile is included.',
+  'All declared map, assets, prepared banks and notices are shared with the Windows input validator.',
+  ...unixGaps(platform),...(dependency?dependencyGaps(dependency.identity):['Complete target-specific dependency notices remain required for a full profile.']),
+  'Use --mute for silent playback. Do not remove platform security controls to qualify this preview.',''].join('\n');}

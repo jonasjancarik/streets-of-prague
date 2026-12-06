@@ -142,6 +142,19 @@ test('feature metadata drives a versioned notice closure and package proof; stal
   assert(!('feature_proof' in legacy.manifest),'old schema remains unchanged');
 });
 
+test('Unix notices bind exact target collection and schema while preserving Windows preview import',t=>{
+  const f=fixture(t);
+  for(const target of ['x86_64-unknown-linux-gnu','x86_64-apple-darwin','aarch64-apple-darwin']){
+    const plan=planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace,null,f.workspace,target);
+    assert.equal(plan.manifest.schema,'sop-native-dependency-notices/5');assert.equal(plan.manifest.target,target);
+    const files=()=>[...plan.files.map(row=>({rel:row.path,bytes:row.data})),{rel:'INDEX.txt',bytes:Buffer.from(plan.index+'\n')},{rel:'Cargo.lock',bytes:f.lock},{rel:'notices-manifest.json',bytes:Buffer.from(JSON.stringify(plan.manifest))}];
+    const identity=dependencyNoticesIdentity(files(),target);assert.equal(identity.target,target);assert.deepEqual(identity.missingLicenses,['shared@1.0.0']);
+    assert.throws(()=>dependencyNoticesIdentity(files()),/schema.*target/);
+    plan.manifest.collection=plan.manifest.collection.replace(target,'x86_64-pc-windows-gnullvm');assert.throws(()=>dependencyNoticesIdentity(files(),target),/target\/collection/);
+  }
+  const old=f.plan();assert.equal(old.manifest.schema,'sop-windows-dependency-notices/1');
+});
+
 function vendoredFixture(t){
   const f=fixture(t),dir=join(f.workspace,'vendor','naga');
   cpSync(resolve(import.meta.dirname,'../rust/vendor/naga'),dir,{recursive:true});

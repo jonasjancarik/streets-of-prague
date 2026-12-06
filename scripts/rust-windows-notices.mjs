@@ -10,6 +10,7 @@ import {authenticatedNaga,NAGA,NAGA_EVIDENCE,NAGA_DIAGNOSTIC} from './rust-vendo
 import {collectSupplements,SUPPLEMENT_DIAGNOSTIC,SUPPLEMENT_GAP} from './rust-upstream-notices.mjs';
 
 export const TARGET = 'x86_64-pc-windows-gnullvm';
+import {nativePlatform,WINDOWS_TARGET} from './rust-native-platforms.mjs';
 const REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index';
 export const LIMITS = Object.freeze({ metadata: 32 << 20, lock: 4 << 20, packages: 1024,
   edges: 32768, entries: 32768, totalEntries: 262144, depth: 16,
@@ -127,8 +128,8 @@ const GAPS = [
   'Compiler, Rust sysroot, linker/runtime redistributables and PE/system-DLL dependency qualification remain separate.',
 ];
 
-export const collectionCommand = selection => 'cargo metadata --format-version 1 --locked --offline --filter-platform '
-  + TARGET + (selection ? selection.cargoArgs.map(a => ` ${a}`).join('') : '');
+export const collectionCommand = (selection,target=TARGET) => 'cargo metadata --format-version 1 --locked --offline --filter-platform '
+  + nativePlatform(target).target + (selection ? selection.cargoArgs.map(a => ` ${a}`).join('') : '');
 
 // Revalidate the public proof at package import without exporting private Cargo
 // metadata paths. Actual metadata confirmation happens below before collection.
@@ -152,7 +153,8 @@ export function checkedFeatureProof(proof) {
   return parsed;
 }
 
-export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection = null, supplementRoot = workspaceRoot) {
+export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection = null, supplementRoot = workspaceRoot, target = TARGET) {
+  nativePlatform(target);
   check(metadataBytes.length <= LIMITS.metadata, 'Metadata byte cap');
   const metadata = JSON.parse(metadataBytes.toString('utf8').replace(/^\uFEFF/, ''));
   const featureProof=selection ? confirmFeatureSelection(metadata,'sop-native',selection) : null;
@@ -220,23 +222,23 @@ export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection =
       const record={path,bytes:f.data.length,sha256:sha(f.data)};files.push({...record,data:f.data});return record;
     })}));
   const vendored=crates.filter(c=>c.source==='vendored').length;
-  const gaps=[...GAPS,...(vendored?['Pinned vendored Naga evidence is included; full source-archive and exact linked-content review remain separate.']:[]),...(upstream.length?[SUPPLEMENT_GAP]:[])];
+  const gaps=[...GAPS.map(g=>target===TARGET?g:g.replace('PE/system-DLL','ELF/Mach-O/system-library')),...(vendored?['Pinned vendored Naga evidence is included; full source-archive and exact linked-content review remain separate.']:[]),...(upstream.length?[SUPPLEMENT_GAP]:[])];
   const installedMissing=crates.filter(c=>!c.texts.length).map(c=>`${c.name}@${c.version}`);
-  const manifest = { schema: upstream.length?'sop-windows-dependency-notices/4':vendored?'sop-windows-dependency-notices/3':featureProof ? 'sop-windows-dependency-notices/2' : 'sop-windows-dependency-notices/1', target: TARGET, root_package: 'sop-native',
-    collection: collectionCommand(featureProof?.selection),
+  const manifest = { schema: target!==WINDOWS_TARGET?'sop-native-dependency-notices/5':upstream.length?'sop-windows-dependency-notices/4':vendored?'sop-windows-dependency-notices/3':featureProof ? 'sop-windows-dependency-notices/2' : 'sop-windows-dependency-notices/1', target, root_package: 'sop-native',
+    collection: collectionCommand(featureProof?.selection,target),
     ...(featureProof ? {feature_proof:featureProof} : {}),
     cargo_lock_sha256: sha(lockBytes), metadata_sha256: sha(metadataBytes),
     third_party_crates: crates, workspace_packages: local,
     missing_licenses: crates.filter(c => !c.texts.length&&!c.upstream_supplement).map(c => `${c.name}@${c.version}`),
-    ...(upstream.length?{missing_installed_texts:installedMissing,upstream_supplements:upstream}:{}),
-    totals: { registry_crates: crates.length-vendored,...(vendored||upstream.length?{vendored_crates:vendored}:{}), workspace_packages: local.length, scanned_entries: meter.entries, copied_files: files.length, copied_bytes: total },
+    ...(upstream.length||target!==WINDOWS_TARGET?{missing_installed_texts:installedMissing,upstream_supplements:upstream}:{}),
+    totals: { registry_crates: crates.length-vendored,...(vendored||upstream.length||target!==WINDOWS_TARGET?{vendored_crates:vendored}:{}), workspace_packages: local.length, scanned_entries: meter.entries, copied_files: files.length, copied_bytes: total },
     release_gaps: gaps };
   const index=renderNoticeIndex(manifest);
   return { manifest, files, index, sourceRoots };
 }
 
 export function renderNoticeIndex(m){
-  return ['Windows native dependency notice inventory','',`Target: ${TARGET}`,'',...m.release_gaps.map(g=>`- ${g}`),'',
+  return [m.target===TARGET?'Windows native dependency notice inventory':'Native host dependency notice inventory','',`Target: ${m.target}`,'',...m.release_gaps.map(g=>`- ${g}`),'',
     ...m.third_party_crates.flatMap(c=>[`${c.name} ${c.version} [${c.roles.join(', ')}]`,`Declared: ${c.declared_license??'(missing)'}`,c.archive_url,
       ...(c.source==='vendored'?[`Vendored: ${c.provenance.vendor_path}; upstream archive SHA256 ${c.provenance.upstream_archive_sha256}`]:[]),
       ...(c.upstream_supplement?[`Pinned upstream supplement: upstream/${c.upstream_supplement}/PROVENANCE.json (installed text remains separately reported)`]:[]),
@@ -265,7 +267,12 @@ export function writeNotices(plan, output) {
   return plan.manifest.totals;
 }
 
-export function collectMetadata(repo, selection = null) {
+export function collectMetadata(repo, selection = null, target = TARGET) {
+  const platform=nativePlatform(target);
+  if(target!==TARGET){
+    check(process.platform===platform.os && process.arch===platform.arch,'Notice collection requires the actual selected host/architecture');
+    return execFileSync('cargo',['metadata','--format-version','1','--locked','--offline','--filter-platform',target,...(selection?.cargoArgs??[])],{cwd:join(repo,'rust'),timeout:60000,maxBuffer:LIMITS.metadata,stdio:['ignore','pipe','pipe']});
+  }
   check(process.platform === 'win32', 'This audited collection profile requires a Windows build host');
   return execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', join(repo, 'scripts', 'rust.ps1'),
     'metadata', '--format-version', '1', '--locked', '--offline', '--filter-platform', TARGET,...(selection?.cargoArgs??[])],
@@ -276,9 +283,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     check(process.argv.length >= 4 && process.argv[2] === '--out', 'Usage: node scripts/rust-windows-notices.mjs --out NEW_DIRECTORY [--features=A,B] [--no-default-features | --all-features]');
     const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-    const args=process.argv.slice(4),selection=args.length ? parseFeatureSelection(args,'sop-native') : null;
-    const metadata = collectMetadata(repo,selection), lock = regular(join(repo, 'rust', 'Cargo.lock'), LIMITS.lock);
-    const plan = planNotices(metadata, lock, join(repo, 'rust'),selection);
+    const args=process.argv.slice(4);let target=TARGET;const at=args.indexOf('--target');if(at>=0){check(args[at+1]&&args.lastIndexOf('--target')===at,'One complete --target required');target=nativePlatform(args[at+1]).target;args.splice(at,2);}
+    const selection=args.length ? parseFeatureSelection(args,'sop-native') : null;
+    const metadata = collectMetadata(repo,selection,target), lock = regular(join(repo, 'rust', 'Cargo.lock'), LIMITS.lock);
+    const plan = planNotices(metadata, lock, join(repo, 'rust'),selection,join(repo,'rust'),target);
     console.log(JSON.stringify(writeNotices(plan, process.argv[3])));
     if (plan.manifest.missing_licenses.length) console.log(`REVIEW: ${plan.manifest.missing_licenses.length} crates have no selected text; see notices-manifest.json`);
   } catch (error) {

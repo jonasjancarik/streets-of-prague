@@ -113,7 +113,7 @@ export function cleanNativeReleaseSource(checkout,env=process.env){
   return {checkout,commit,describe,native,sourceDateEpoch:epoch,lockSha256:digest(lock),rustChannel:channel,trackedEntries:paths.length,dirty:false};
 }
 /** Rust remaps are textual and last-match wins: specific roots follow parents. */
-export function nativeReleaseFlags(roots){
+export function nativeReleaseFlags(roots,linkArgs=['--no-insert-timestamp']){
   const remappings=[];
   for(const [from,to] of roots){
     releaseCheck(typeof from==='string'&&from.length>0&&!/[\x00-\x1f=]/.test(from),'remap source path');
@@ -122,7 +122,8 @@ export function nativeReleaseFlags(roots){
   }
   remappings.sort((a,b)=>a.from.length-b.from.length||(a.from<b.from?-1:a.from>b.from?1:0));
   releaseCheck(new Set(remappings.map(m=>m.from)).size===remappings.length,'ambiguous remap roots');
-  const rust=[...remappings.map(m=>`--remap-path-prefix=${m.from}=${m.to}`),'-C','link-arg=-Wl,--no-insert-timestamp'];
+  releaseCheck(Array.isArray(linkArgs)&&linkArgs.every(a=>/^[-A-Za-z0-9_=.,/]+$/.test(a)),'bounded linker policy');
+  const rust=[...remappings.map(m=>`--remap-path-prefix=${m.from}=${m.to}`),...linkArgs.flatMap(a=>['-C',`link-arg=-Wl,${a}`])];
   const c=[...remappings.flatMap(m=>['file','debug','macro'].map(k=>`-f${k}-prefix-map=${m.from}=${m.to}`)),'-ffile-compilation-dir=/sop/source/rust','-fdebug-compilation-dir=/sop/source/rust'];
   const quote=s=>`'${s.replaceAll("'", "'\\''")}'`;
   return {remappings,rust,c,encodedRust:rust.join('\x1f'),shellC:c.map(quote).join(' ')};
