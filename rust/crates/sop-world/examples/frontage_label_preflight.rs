@@ -84,7 +84,8 @@ fn main() -> anyhow::Result<()> {
         };
         let source=shell.close.as_ref().map_err(|e|anyhow::anyhow!("actual tile{tile} close source: {e}"))?;
         provenance.push(serde_json::json!({"tile":tile,"source_digest":hex(p.source_digest),"close_digest":hex(source.digest),"close":true,"walls":source.walls.len(),"context_work":source.context_work,"context_input_groups":source.context_inputs[0],"context_split_triangles":source.context_inputs[1],"context_rays":source.context_inputs[2],"context_old_scan_quote_saturated":source.context_inputs[3]}));
-        let labels = block(close::labels::Inputs::fetch(&disk, &index, id))?;
+        let labels = block(close::labels::Inputs::fetch(&disk, &index, id))
+            .map_err(|error|anyhow::anyhow!("actual tile{tile} close label inputs: {error:#}"))?;
         for text in args.iter().filter_map(|a| a.strip_prefix("--point=")) {
             let (x, y) = text
                 .split_once(',')

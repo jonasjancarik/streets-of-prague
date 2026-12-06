@@ -2576,6 +2576,13 @@ mod arrival_retirement_tests {
                 assert!(hosted.body(key).is_some() && hosted.road_peer_owned(key,&ids));
             }
             let foreign=CityIds::new(nav.drive.budget(),1024).unwrap();
+            #[cfg(feature="rapier-physics")]
+            {
+                // Match the genuine generation advance from the two ordinary
+                // chassis leases above before testing equal bits across cities.
+                let first=foreign.allocate().unwrap();let second=foreign.allocate().unwrap();
+                drop(first);drop(second);
+            }
             let lease=foreign.allocate().unwrap();
             assert_eq!(lease.id(),hosted.external_key(0).and_then(|k|match k{native_motion::Key::City(id)=>Some(id),_=>None}).unwrap());
             assert!(!hosted.road_peer_owned(native_motion::Key::City(lease.id()),&foreign),"hosted responders authenticate their actual lease, never equal bits from another city");
