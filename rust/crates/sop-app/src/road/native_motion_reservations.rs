@@ -184,7 +184,7 @@ impl NativeMotion {
         })();
         let transform=match checked{Ok(t)=>t,Err(error)=>return Err(RejectedVehicle{error,vehicle})};
         self.indices.insert(id,self.loose.len());
-        self.loose.push(LooseVehicle{vehicle,settled:false,held:false,transform:Some(transform),active:self.advanced,already_advanced:self.advanced});
+        self.loose.push(LooseVehicle{standing:Default::default(),vehicle,settled:false,held:false,transform:Some(transform),active:self.advanced,already_advanced:self.advanced});
         if self.advanced {self.active.push(id);}
         Ok(())
     }

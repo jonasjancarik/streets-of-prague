@@ -165,6 +165,12 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,walkTo,turn
   assert.equal(s.physics.r2.original_present,false,'retired Original still has a physical chassis');
   looseLife={original,goal,way,first_life:first,last_life:last,rounds,original_present:false,scope:'actual WalkingWay and admitted .5s life rounds; unchanged Source camera-radius rule'};
   mark('source-loose-original-retired',s);await shot('source-loose-retired-eye','eye');await shot('source-loose-retired-third','third');await shot('source-loose-retired-top','overhead');
+  await call({op:'pause',value:true});s=await call({op:'status'});
+  const retained={game:s.game,progress:s.progress,steps:s.physics.scene.steps},generation=s.graphics.generation;
+  await call({op:'gpu_recover'});s=await ready('source-loose-absent-recovery');
+  assert(s.graphics.generation>generation&&!s.player_vehicle.original_present&&!s.physics.r2.original_present);
+  assert.deepEqual({game:s.game,progress:s.progress,steps:s.physics.scene.steps},retained,'absent Original recovery changed logical/physical state');
+  await shot('source-loose-absent-recovered-third','third');await call({op:'pause',value:false});
  }
  s=await saved('hand:1');const prior=looseLife?{epoch:s.physics.epoch}:snapshot(s),clock=s.progress.clock,total=s.game.elapsed-start.elapsed,sceneSteps=s.physics.scene.steps-start.steps;
  assert(Math.abs(total-sceneSteps/60)<1e-6,'Game and SAME Scene were not advanced at one fixed boundary');

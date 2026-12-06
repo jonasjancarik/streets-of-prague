@@ -248,6 +248,7 @@ fn fire_cleanup_preserves_existing_and_visible_cars_then_transfers_only_one_made
             fetch_enabled: true,
             pending_wanted: None,
             fire: Some(&mut effects),
+            retired: &[],
             pending_ignition: None,
             pending_cleanup: None,
             bodies: &host,

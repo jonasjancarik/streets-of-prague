@@ -15,10 +15,11 @@ import {observeTraffic,observePolice,preflightPeople,approachSourceOriginal} fro
 import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--traffic'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
+assert(args.every(a=>a==='--loose-life-check'||a==='--traffic'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
 
 assert(!args.includes('--textures')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'next-start textures use actual Source image/Settings owners');
 assert(!args.includes('--sharpness')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'Sharpness uses actual Source target/Settings owners');
+assert(!args.includes('--loose-life-check')||args.includes('--traffic')&&args.includes('--recovery')&&!args.includes('--police'),'loose absence recovery extends the existing ordinary traffic/Source-fresh route');
 assert(!args.includes('--police')||args.includes('--traffic'),'Police uses the genuine shared traffic profile');
 assert(!args.includes('--traffic')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'traffic requires the actual joint Source profile');
 assert(!args.includes('--spray')||args.includes('--precipitation'),'spray extends the existing real precipitation route');
@@ -43,6 +44,7 @@ const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/radio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
+if(args.includes('--loose-life-check'))pinned.push('rust/crates/sop-web/src/traffic/life.rs','rust/crates/sop-web/src/detailed.rs','rust/crates/sop-app/src/road/native_motion_loose_life.rs','rust/crates/sop-app/src/road/native_player_retirement.rs');
 if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
 if(args.includes('--textures'))pinned.push('rust/crates/sop-render/src/texture_resolution.rs','rust/crates/sop-web/src/textures.rs');
 if(args.includes('--sharpness'))pinned.push('rust/crates/sop-render/src/render_resolution.rs','rust/crates/sop-render/src/render_resolution/credit.rs','rust/crates/sop-web/src/resolution.rs','rust/crates/sop-web/Cargo.toml');
@@ -591,6 +593,12 @@ try{
   await pad();await page.evaluate(()=>__rust.step(1));await page.evaluate(()=>__rust.pause(true));result.controller_focus_latch=true;
  }
  if(args.includes('--recovery')&&(await page.evaluate(()=>__rust.status())).umbrellas?.requested)result.umbrella_recovery_inputs=await preparePrecipitation(page,record);
+ if(args.includes('--loose-life-check')){
+  const s=record('Source-fresh-genuine-Original-absence',await page.evaluate(()=>__rust.status()));
+  assert(s.streaming.physics.owned.original_present===false&&s.streaming.traffic.stock.omitted,'the real Source stock did not omit Original at this actual fresh arrival; no forced absence: '+JSON.stringify(s.streaming.traffic.stock));
+  assert(s.source_materials.detailed.original_present===false&&s.streaming.physics.r2.original_present===false);
+  result.loose_source_absence={stock:s.streaming.traffic.stock,scene_epoch:s.streaming.physics.epoch,scope:'genuine Source5m omission at the existing saved-cycle fresh arrival; shared immutable Hatch bank retained'};
+ }
  const before=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});const after=record('paused-held',await page.evaluate(()=>__rust.step(120,{throttle:1})));assert.deepEqual(after.game,before.game);
  assert.deepEqual(after.progress,before.progress,'pause changed Source clock/wallet/health');
  if(args.includes('--rapier'))assert.deepEqual(after.streaming.physics,before.streaming.physics,'pause advanced/replaced the CPU Scene');
@@ -604,6 +612,13 @@ try{
   assert(recreated.graphics.ready&&!recreated.graphics.lost);assert.equal(recreated.graphics.generation,before.graphics.generation+1);
   if(recreated.streaming){assert.equal(recreated.streaming.actor_gpu_loan,recreated.streaming.actor_gpu_bytes+recreated.streaming.actor_queue_bytes);assert.equal(recreated.streaming.actor_queue_bytes,before.streaming.actor_queue_bytes,'recovery changed the actual same actor packet bank');assert(!recreated.streaming.actor_queue_pending,'recovery step returned before actor Queue completion');}
   assert.deepEqual(recreated.game,before.game);assert.deepEqual(recreated.progress,before.progress);
+  if(args.includes('--loose-life-check')){
+   assert(recreated.source_materials.detailed_gpu_ready&&recreated.source_materials.detailed.original_present===false);
+   assert.equal(recreated.source_materials.detailed.pose_ready,false,'absent Original got a fabricated pose');
+   assert.equal(recreated.streaming.physics.owned.original_present,false);
+   assert.equal(recreated.streaming.physics.r2.original_present,false);
+   result.loose_source_absence.same_scene_recovery=true;
+  }
   if(before.mist){const a=mist(before),b=mist(recreated,true);assert.deepEqual(b,a,"paused recovery changed Source mist view/phase/owner/loan");result.mist_recovered=b;}
   if(before.spray?.requested){const a=spray(before),b=spray(recreated);assert.equal(b.hash,a.hash);assert.equal(b.epoch,a.epoch);assert.equal(b.time,a.time);assert.equal(b.sequence,a.sequence);assert.equal(b.cpu,a.cpu);result.spray_recovered=b;}
   if(before.umbrellas?.requested){const a=umbrellas(before,true),b=umbrellas(recreated,true);assert.equal(b.hash,a.hash);assert.equal(b.epoch,a.epoch);assert.equal(b.cpu,a.cpu);result.umbrellas_recovered=b;}

@@ -2419,10 +2419,11 @@ impl App {
         if self.cycle_consumers_requested() && !self.cycle_resources_ready(){return Ok(());}
         anyhow::ensure!(!self.saves.busy(), "profile writer changed during load");
         if let Some((before,_))=self.menu_candidate.as_ref().and_then(|c|c.startup_random){anyhow::ensure!(self.random.draws()==before,"startup candidate RNG changed before publication");}
-        self.stop_missions_for_scene()?;
         let candidate_seed=self.menu_candidate.as_ref().context("prepared load absent")?.mission_seed;
         let candidate_epoch=self.menu_candidate.as_ref().unwrap().epoch;
-        self.install_mission_seed(candidate_seed,u64::from(candidate_epoch))?;
+        let source_references=self.prepare_mission_sources(u64::from(candidate_epoch),candidate_seed.is_ok())?;
+        self.stop_missions_for_scene()?;
+        self.install_mission_seed_prepared(candidate_seed,u64::from(candidate_epoch),source_references)?;
         let candidate = self.menu_candidate.take().context("prepared load absent")?;
         let MenuCandidate {
             ids,
@@ -4729,7 +4730,7 @@ impl App {
                         let mut prepare_original=||bodies.base.prepare_source_original_retirement(u64::from(self.scene_epoch));
                         let mut life_offscreen=|x:f64,y:f64|(x-camera.eye[0]).hypot(y+camera.eye[2])>radius;
                         let result=native_loose_life::run(life,stream.index(),self.scene_epoch,physical,&life_physics,&bodies,actual,motion,
-                            parking.live.as_deref_mut(),self.shared_bikes.as_mut(),sources.as_deref_mut(),fires.as_deref_mut(),self.missions.as_ref(),
+                            parking.live.as_deref_mut(),self.shared_bikes.as_deref_mut(),sources.as_deref_mut(),fires.as_deref_mut(),self.missions.as_ref(),
                             |key|bodies.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}),&mut life_offscreen,&mut prepare_original)
                             .map_err(|error|{tracing::error!(%error,"Source loose-car maintenance");sop_core::network::NetworkError::Invalid("actual Source loose-car maintenance")})?;
                         if let Some(proof)=result{original_retirement=Some(proof);return Ok(false);}
@@ -4773,7 +4774,6 @@ impl App {
                         native_loose_life::retire_scene(&life_physics,physical,None)?;
                         let proof=bodies.base.retire_source_original(u64::from(self.scene_epoch),&mut original_retirement).map_err(|e|anyhow::anyhow!("Source Original splice: {e:?}"))?;
                         traffic.mark_source_original_retired(u64::from(self.scene_epoch),&proof)?;
-                        gpu.renderer.original_hatch_visible(false);
                     }
                     Err(native_player_vehicle::Error::InvalidGame)=>{}
                     Err(e)=>anyhow::bail!("Source Original current owner: {e:?}"),
@@ -4789,6 +4789,7 @@ impl App {
                 self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population:Some(population),source_frame:source_frame.take()});
                 self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Population});
                 #[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some(if original_boundary{"actual_source_loose_original_retirement"}else{"actual_source_crowd_place"}));
+                if original_boundary&&bodies.body(native_motion::Key::Foreground).is_none(){self.gpu.as_mut().context("Source retired Original picture owner")?.renderer.original_hatch_visible(false);}
                 self.streaming.as_mut().context("Source population navigation")?.navigation.hold_city(scope)?;
                 return Ok(());
             }
@@ -7522,8 +7523,26 @@ impl App {
         }
         Ok(())
     }
+    fn prepare_mission_sources(&self,epoch:u64,mission_available:bool)->Result<Option<Box<native_fire_sources::Sources>>>{
+        let services=self.options.fire_brigade||self.options.player_helicopters||self.options.police||self.options.ambulances||self.options.refuse;
+        if !(self.options.stream&&self.options.traffic&&self.options.crowd&&(mission_available||services)){return Ok(None);}
+        let scene_epoch=u32::try_from(epoch)?;
+        if self.fire.source_epoch()==Some(scene_epoch)&&self.fire.sources.is_some(){return Ok(None);}
+        let stream=self.streaming.as_ref().context("Source reference graph not prepared")?;
+        // Initial prepare_app runs before its issuer exists. This is the SAME
+        // declared primary room used by fresh_city_ids/NativeTraffic, not a new pool.
+        let primary=self.city_ids.as_ref().map_or_else(||native_traffic::Limits::default().agents,|ids|ids.capacity());
+        Ok(Some(Box::new(native_fire_sources::Sources::new(&stream.navigation.drive,if services{primary}else{1})?)))
+    }
     fn install_mission_seed(&mut self, seed:Result<saves::mission::Seed,saves::mission::Unavailable>, epoch:u64)->Result<()> {
+        let sources=self.prepare_mission_sources(epoch,seed.is_ok())?;
+        self.install_mission_seed_prepared(seed,epoch,sources)
+    }
+    fn install_mission_seed_prepared(&mut self,seed:Result<saves::mission::Seed,saves::mission::Unavailable>,epoch:u64,sources:Option<Box<native_fire_sources::Sources>>)->Result<()> {
         if !(self.options.stream && self.options.traffic && self.options.crowd) { return Ok(()); }
+        let scene_epoch=u32::try_from(epoch)?;
+        if self.fire.source_epoch()!=Some(scene_epoch){self.fire.replace_scene(scene_epoch);}
+        if let Some(sources)=sources{self.fire.sources=Some(sources);}
         let seed=match seed {
             Ok(seed)=>seed,
             Err(error)=> {
@@ -7553,17 +7572,6 @@ impl App {
             let owner=native_mission_runtime::Hospitals::prepare(index,stream.navigation.drive.budget())?;
             anyhow::ensure!(owner.owns(index),"mission foreign hospital map owner");Some(owner)
         }else{None};
-        // Semantic Source references are independent of whether fire gameplay
-        // is enabled. With responders their real strong references may span
-        // the primary union; the same typed store is prepaid before publication.
-        if let Some(stream)=&self.streaming {
-            let scene_epoch=u32::try_from(epoch)?;
-            let needs=self.fire.epoch!=Some(scene_epoch)||self.fire.sources.is_none();
-            let next=if needs{Some(Box::new(native_fire_sources::Sources::new(&stream.navigation.drive,
-                if self.options.fire_brigade||self.options.player_helicopters||self.options.police||self.options.ambulances||self.options.refuse{self.city_ids.as_ref().context("mission Source issuer absent")?.capacity()}else{1})?))}else{None};
-            if self.fire.epoch!=Some(scene_epoch){self.fire.replace_scene(scene_epoch);}
-            if let Some(next)=next{self.fire.sources=Some(next);}
-        }
         if let Some(runtime)=&mut self.missions {
             runtime.replace_progress_with_work_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done,tour_done,fetch_done)?;
             runtime.replace_wreck_after_stop(wreck_done)?;

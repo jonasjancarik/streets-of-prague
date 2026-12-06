@@ -190,7 +190,7 @@ pub(crate) struct Environment<'a, 'b> {
 }
 impl<'a, 'b> native_refuse::Environment for Environment<'a, 'b> {
     type World = GroundView<'b>;
-    fn retained_cart(&self,id:CityActorId)->Result<Option<sop_core::refuse::Cart>,NetworkError>{self.retired.iter().find(|v|v.id()==id).map(|v|sop_core::refuse::Cart::from_car(id,&v.car)).transpose()}
+    fn retained_cart(&self,id:sop_core::city_identity::CityActorId)->Result<Option<sop_core::refuse::Cart>,NetworkError>{self.retired.iter().find(|v|v.id()==id).map(|v|sop_core::refuse::Cart::from_car(id,&v.car)).transpose()}
     fn world(&self) -> &Self::World {
         self.world
     }

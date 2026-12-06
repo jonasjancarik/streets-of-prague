@@ -435,7 +435,7 @@ mod tests {
     #[test]
     fn canvas_resize_keeps_premultiplied_edges_and_one_row_budget() {
         let mut full = vec![0; 258 * 2 * 4];
-        for p in full.chunks_exact_mut(4) {
+        for p in full.as_chunks_mut::<4>().0 {
             p.copy_from_slice(&[200, 30, 10, 255]);
         }
         full[..4].copy_from_slice(&[0, 255, 255, 0]);

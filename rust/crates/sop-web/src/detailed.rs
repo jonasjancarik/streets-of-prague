@@ -193,11 +193,13 @@ impl State {
         renderer.install_avatar(ready, &source.source, &source.pose(&self.controller)?)?;
         let formed = mvp.formed_hatch.as_ref().context("formed source")?;
         let ready = renderer.prepare_hatch(formed).await?;
-        renderer.install_hatch(
-            ready,
-            &formed.model,
-            self.pose.as_ref().context("actual initial Hatch pose")?,
-        )?;
+        if self.original_present {
+            renderer.install_hatch(ready,&formed.model,self.pose.as_ref().context("actual initial Hatch pose")?)?;
+        }else{
+            // City Hatch consumers still use this genuine immutable bank. No
+            // nonexistent Original pose or draw is fabricated for recovery.
+            renderer.install_hatch_unposed(ready,&formed.model)?;
+        }
         renderer.wait_source_preparation().await?;
         anyhow::ensure!(
             renderer.retained_hatch_bytes() + renderer.retained_detailed_avatar_bytes()
@@ -226,8 +228,9 @@ impl State {
         }
         Ok(())
     }
+    pub fn ready(&self,renderer:&Renderer)->bool{renderer.hatch_active()&&(!self.original_present||renderer.hatch_pose_ready())&&renderer.detailed_avatar_active()}
     pub fn status(&self) -> serde_json::Value {
         let s = self.controller.state();
-        serde_json::json!({"character":self.character,"registration":self.motion.registration(),"phase":s.phase,"phone":s.phone_visible,"pose_ready":self.pose.is_some(),"source_area":self.pose.map(|p|sop_render::car_environment::frame::unpack_area(p.paint[3]as u32)),"idle_draws":self.idle.draws()})
+        serde_json::json!({"original_present":self.original_present,"character":self.character,"registration":self.motion.registration(),"phase":s.phase,"phone":s.phone_visible,"pose_ready":self.pose.is_some(),"source_area":self.pose.map(|p|sop_render::car_environment::frame::unpack_area(p.paint[3]as u32)),"idle_draws":self.idle.draws()})
     }
 }

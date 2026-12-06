@@ -294,12 +294,12 @@ impl Sources {
     }
     /// Same inert leased object, including a real mission reference with Fire
     /// disabled. Capacity was paid before this actual Source removal.
-    pub fn retire_source(&mut self,vehicle:CityVehicle,mut fires:Option<&mut native_fires::State>,referenced:bool,driven:bool)->Result<(),NetworkError>{
+    pub fn retire_source(&mut self,vehicle:CityVehicle,fires:Option<&mut native_fires::State>,referenced:bool,driven:bool)->Result<(),NetworkError>{
         let key=Key::City(vehicle.id());
         if referenced||fires.as_ref().is_some_and(|f|f.contains(key)){
             native_fire::Targets::retain_retired(self,vehicle,true,driven)
         }else{
-            if let Some(fires)=fires.as_deref_mut(){fires.forget_retired(key)?;}
+            if let Some(fires)=fires{fires.forget_retired(key)?;}
             drop(vehicle);Ok(())
         }
     }
@@ -668,7 +668,7 @@ mod tests {
     fn retained_source_data_is_lookup_only_until_genuine_live_membership() {
         let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),1).unwrap();
         let mut sources=Sources::new(&graph,1).unwrap();sources.begin(1,1,Phase::Fires).unwrap();
-        let support=Support{height:Some(0.),level:Some(0),..Default::default()};
+        let mut support=Support::default();support.height=Some(0.);support.level=Some(0);
         let car=Car::new(1.,2.,0.);
         sources.insert_reference(Key::Original,&car,&support,true).unwrap();
         assert!(sources.body(Key::Original).is_some());assert_eq!(sources.bodies().count(),0);

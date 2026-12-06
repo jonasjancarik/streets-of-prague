@@ -68,7 +68,7 @@ pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,epoch:u32,physical:
         let r=reference(key(id))||referenced(mission,Key::City(id));
         if let Some(s)=sources.as_deref_mut(){let driven=s.driven(key(id));s.retire_source(v,fires.as_deref_mut(),r,driven)?;}else{ensure!(!r&&!fires.as_ref().is_some_and(|f|f.contains(key(id))),"Source retirement references without storage");drop(v);}
     }
-    if let Some(r)=registry.as_deref_mut(){r.source_logical_life(at,offscreen,&mut|id|reference(key(id))||referenced(mission,Key::City(id))||fires.as_ref().is_some_and(|f|f.contains(key(id))),&mut|p|{traffic.mark_source_parked_retired(p)?;retire_scene(physics,physical,Some(p.id()))})?;}
+    if let Some(r)=registry{r.source_logical_life(at,offscreen,&mut|id|reference(key(id))||referenced(mission,Key::City(id))||fires.as_ref().is_some_and(|f|f.contains(key(id))),&mut|p|{traffic.mark_source_parked_retired(p)?;retire_scene(physics,physical,Some(p.id()))})?;}
     motion.set_source_original_standing(original_standing);
     motion.source_loose_life_complete(life.sequence()).map_err(|e|anyhow::anyhow!("Source loose life completion: {e:?}"))?;
     Ok(original)

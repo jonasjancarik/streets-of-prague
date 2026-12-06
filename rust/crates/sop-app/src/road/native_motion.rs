@@ -628,7 +628,7 @@ impl NativeMotion {
         let transform=presentation::car_transform(&vehicle.car,&vehicle.support,ground).map_err(|_|Error::MissingBody)?;
         let vehicle=traffic.release_source_fire(id).ok_or(Error::Provider)?;
         let i=self.loose.len();
-        self.loose.push(LooseVehicle{vehicle,settled:false,held:false,transform:Some(transform),active:false,already_advanced:true});
+        self.loose.push(LooseVehicle{standing:Default::default(),vehicle,settled:false,held:false,transform:Some(transform),active:false,already_advanced:true});
         self.indices.insert(id,i);Ok(())
     }
     pub fn vehicles_mut(&mut self)->impl Iterator<Item=&mut CityVehicle>{self.loose.iter_mut().map(|b|&mut b.vehicle)}
