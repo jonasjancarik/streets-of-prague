@@ -48,6 +48,9 @@ pub trait HostBodies {
         None
     }
     fn body(&self, key: Key) -> Option<Body<'_>>;
+    /// Authenticate the SAME hosted body's linear primary/parked lease.
+    /// A numeric City key alone cannot prove its issuer or current generation.
+    fn road_peer_owned(&self,_key:Key,_primary:&sop_core::city_identity::CityIds)->bool{false}
     /// Logical rental references may outlive genuine world-body retirement.
     /// They are NEVER enumerated for movement, contacts, support or rendering.
     fn logical_car(&self,key:Key)->Option<&Car>{self.body(key).map(|b|b.car)}

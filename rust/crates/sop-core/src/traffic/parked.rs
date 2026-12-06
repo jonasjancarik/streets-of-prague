@@ -200,7 +200,12 @@ mod tests {
         assert!(active.has_empty_cabin());
         assert!(active.has_city_owner(&ids.parked_pool().unwrap()));
         assert!(!active.has_city_owner(&ids));
+        assert!(active.has_road_peer_owner(&ids),"same-issuer parked car is a real collision peer, never a primary constructor");
+        assert!(!active.has_road_peer_owner(&other),"equal numeric full ID cannot authenticate another issuer");
+        assert!(!active.has_road_peer_owner(&ids.crowd_pool().unwrap()));
         let (car, support, owner) = active.into_parts();
+        assert!(owner.has_road_peer_owner(&ids),"the SAME linear lease remains authenticated during actual player ownership");
+        assert!(!owner.has_road_peer_owner(&other));
         let returned = owner.join(car, support);
         assert_eq!(returned.id(), id);
         assert!(returned.has_empty_cabin());

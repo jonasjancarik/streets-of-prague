@@ -33,9 +33,10 @@ pub(crate) fn clear<H:crate::native_motion::HostBodies>(world:&impl Ground,index
             Err(crate::native_physics::Error::Outside(_))=>return Ok(BirthReady::Blocked),
             Err(_)=>return Err(NetworkError::Invalid("Police actual sealed Scene geometry")),
         }
+        // Every City peer is authenticated against its actual linear owner
+        // before geometry/self-skip. Staged constructors remain PRIMARY only.
         let peer=|other:&Car,floor:&Support,other_id:Option<CityActorId>|->Result<BirthReady,NetworkError>{
             if id.is_some()&&id==other_id{return Ok(BirthReady::Ready);}
-            if other_id.is_some_and(|key|!ids.contains(key)||!ids.is_live(key)){return Err(NetworkError::Invalid("Police actual peer namespace/full ID"));}
             let other_matrix=match sop_core::presentation::car_transform(other,floor,world){
                 Ok(p)=>p.render_matrix_f64().to_cols_array_2d(),
                 Err(sop_core::presentation::ExtractError::Unready)=>return Ok(BirthReady::Missing([other.x,other.y])),
@@ -46,10 +47,11 @@ pub(crate) fn clear<H:crate::native_motion::HostBodies>(world:&impl Ground,index
         macro_rules! inspect{($car:expr,$floor:expr,$id:expr)=>{match peer($car,$floor,$id)?{BirthReady::Ready=>{},other=>return Ok(other)}}}
         for key in peers.bodies.keys().into_iter().flatten().chain((0..peers.bodies.external_count()).filter_map(|i|peers.bodies.external_key(i))){
             let body=peers.bodies.body(key).ok_or(NetworkError::Invalid("Police actual host peer absent"))?;
+            if matches!(key,crate::native_motion::Key::City(_)) && !peers.bodies.road_peer_owned(key,ids){return Err(NetworkError::Invalid("Police actual hosted peer lease issuer/full ID"));}
             inspect!(body.car,body.support,match key{crate::native_motion::Key::City(id)=>Some(id),_=>None});
         }
         for vehicle in peers.traffic.agents().iter().map(|a|a.vehicle()).chain(peers.motion.loose().iter().map(|l|l.vehicle())).chain(peers.police.iter().map(|c|&c.vehicle)){
-            if !vehicle.has_city_owner(ids){return Err(NetworkError::Invalid("Police actual peer lease issuer"));}
+            if !vehicle.has_road_peer_owner(ids){return Err(NetworkError::Invalid("Police actual peer lease issuer"));}
             inspect!(&vehicle.car,&vehicle.support,Some(vehicle.id()));
         }
         for vehicle in peers.staged.iter().flatten(){

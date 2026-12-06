@@ -2511,6 +2511,21 @@ mod arrival_retirement_tests {
             state.get_out_owned(state.cars.len()-1,&traffic,&Pavement).unwrap();
         }
         assert_eq!((state.cars.len(),state.officers.len(),ids.active()),(17,17,34));
+        {
+            let mut game=sop_core::play::Game::default();
+            let mut player=crate::native_player_vehicle::NativePlayerVehicle::default();
+            let mut base=player.bodies(&mut game);
+            let hosted=Bodies::new(&mut base,&mut state).unwrap();
+            for i in 0..hosted.external_count(){
+                let key=hosted.external_key(i).unwrap();
+                assert!(hosted.body(key).is_some() && hosted.road_peer_owned(key,&ids));
+            }
+            let foreign=CityIds::new(nav.drive.budget(),1024).unwrap();
+            let lease=foreign.allocate().unwrap();
+            assert_eq!(lease.id(),hosted.external_key(0).and_then(|k|match k{native_motion::Key::City(id)=>Some(id),_=>None}).unwrap());
+            assert!(!hosted.road_peer_owned(native_motion::Key::City(lease.id()),&foreign),"hosted responders authenticate their actual lease, never equal bits from another city");
+        }
+
         #[cfg(feature="rapier-physics")]{
             let cars:Vec<_>=state.cars.iter().map(|c|c.vehicle.id()).collect();
             for &id in &cars{assert_eq!(state.r2_car_admission_limit(id).unwrap(),1024);}

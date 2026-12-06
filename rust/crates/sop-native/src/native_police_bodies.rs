@@ -163,6 +163,12 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
             },
         )
     }
+    fn road_peer_owned(&self,key:Key,primary:&CityIds)->bool{
+        if let Some(i)=self.fire_index(key){return self.fire.as_deref().unwrap().rigs()[i].vehicle.has_road_peer_owner(primary);}
+        if let Some(i)=self.medical_index(key){return self.medical.as_deref().unwrap().rigs()[i].vehicle.has_road_peer_owner(primary);}
+        if let Some(i)=self.index(key){return self.cars()[i].vehicle.has_road_peer_owner(primary);}
+        self.base.road_peer_owned(key,primary)
+    }
     fn body(&self, key: Key) -> Option<Body<'_>> {
         if let Some(i)=self.fire_index(key){let r=&self.fire.as_deref()?.rigs()[i];return Some(Body{car:&r.vehicle.car,support:&r.vehicle.support,held:false,transform:Some(r.transform)});}
         if let Some(i)=self.medical_index(key){let r=&self.medical.as_deref()?.rigs()[i];return Some(Body{car:&r.vehicle.car,support:&r.vehicle.support,held:false,transform:Some(r.transform)});}

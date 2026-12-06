@@ -237,6 +237,12 @@ pub struct ActorLease {
 impl ActorLease {
     pub(crate) fn owner(&self)->&CityIds{&self.owner}
     pub(crate) fn parked_origin(&self)->bool{self.owner.is_parked_pool()}
+    /// Collision peers may belong to primary or genuine parked ownership,
+    /// never Crowd or another issuer, even when numeric full IDs coincide.
+    pub(crate) fn road_peer_owned(&self,primary:&CityIds)->bool{
+        primary.0.pool==0 && matches!(self.owner.0.pool,0|2)
+            && primary.same_namespace(&self.owner) && self.owner.contains(self.id) && primary.is_live(self.id)
+    }
     pub fn id(&self) -> CityActorId {
         self.id
     }
@@ -374,6 +380,11 @@ mod parked_tests {
         let a=parked.allocate().unwrap();let b=parked.allocate().unwrap();let old=a.id();
         assert_eq!((a.id().slot(),b.id().slot()),(5,6));
         assert!(parked.owns(&a)&&!ids.owns(&a)&&!crowd.owns(&a));
+        assert!(a.road_peer_owned(&ids)&&b.road_peer_owned(&ids));
+        let primary=ids.allocate().unwrap();let person=crowd.allocate().unwrap();
+        assert!(primary.road_peer_owned(&ids));assert!(!person.road_peer_owned(&ids));
+        assert!(!a.road_peer_owned(&parked)&&!a.road_peer_owned(&crowd));
+        drop((primary,person));
         drop(a);
         let block=budget.reserve_memory(budget.limits().bytes-budget.usage().bytes).unwrap();
         let full=budget.usage().bytes;
