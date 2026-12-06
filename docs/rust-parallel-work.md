@@ -1,5 +1,38 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R110 on 6 December
+
+1. Integration (`codex/rust-engine-completion`): complete the native departure/
+   parked-car route and browser out-and-back route with radio, weather, saves and
+   recovery. Browser18279636 already walks, boards and drives across2_1→2_2;
+   its return stops on a real donor reservation. Nativebe4695db reaches632 steps
+   before genuine51_59 swept support is missing. Both complete fixes join shade
+   overflow and radio in one compatible strict/build/affected-check batch.
+2. World (`bus_recovery`, `codex/rust-browser-police`): return full five-star
+   Police with sole Wanted authority, genuine all-peer birth/support, complete
+   model/Scene consumers and arrest/recovery wiring. Private until integrated;
+   existing bounded Police evidence does not qualify this full system.
+3. Vehicles (`sedan_recovery`): whole actual embedded identity, exact-executable
+   packaging and explicit bounded hosted version notice9f12272c returned from
+   `codex/rust-native-update-notice`. Next: the genuine missing Source Tram-shift
+   job, using the existing manual tram/mission/ordinary HUD/save contracts.
+   Complete authenticated CPU consumer support22aae4de is integrated. Radio38928b93
+   is integrated; nine shared policy/rule tests and twelve media/UI tests pass.
+   Actual combined radio route and platform acceptance remain open.
+4. Presentation (`lighting_recovery`,
+   `codex/rust-native-texture-filtering-20261206`): return complete Source filtering
+   through actual sampler consumers and recovery. Shade overflowfd040c80 is now
+   integrated; the plane reference passes, while real2_2 refuses overlay cells
+   at face280/490 candidates. This real geometry blocker is the owner's next
+   slice after returning whole filtering52a8ac94; no limit waiver or content cut.
+
+Four actual Codex slots include integration; no Claude worker currently runs.
+The authorized horn/bell task already returned1ba04469 and was integrated, so
+do not duplicate it. Keep larger playable slices, focused development checks,
+one combined candidate, unchanged evidence reuse and serialized device runs.
+All stages4–10, all visual capabilities and secondary browser/platform scope stay.
+Older sections below are historical snapshots, not current worker assignments.
+
 ## Current critical path and owners, R107 on 6 December
 
 1. Integration: Native09d6b3c5 departure/parked lifecycle after genuine first-step,

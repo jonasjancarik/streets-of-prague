@@ -22,6 +22,8 @@ recipes. Global CPU/GPU and all geometry/work/output bounds remain unchanged.
 The existing actual2_2 World case additionally compares the generated and
 support recipes on real0_1 and2_2: complete chunk data, floor/occupancy samples,
 occupancy hash, source digest, roof readiness and retained storage. It also
-refuses using the support recipe for IR capture. Execution and the moving
-browser route remain pending the combined qualification batch; no memory/RSS,
-device or overall browser acceptance is claimed by this implementation note.
+refuses using the support recipe for IR capture. This existing case passes in
+R110/source3e3f1b7c: retained storage is11,559,276B on0_1 and15,023,480B on2_2
+for both recipes. Its complete chunk hashes, floor/occupancy samples, occupancy
+hash, source digest and roof readiness agree. The moving browser route remains
+pending; no memory/RSS, device or overall browser acceptance is claimed here.
