@@ -1408,7 +1408,7 @@ impl WebGame {
     /// the city's streets/people are still arriving; `busy`: graphics,
     /// headset or a Source load/arrival hold the game.
     fn map_unavailable(&self) -> Option<&'static str> {
-        let Some(city)=self.directions.as_ref().and_then(|_|self.source.as_ref()).and_then(|s|s.traffic.as_ref()) else {return Some("unsupported");};
+        let Some(city)=self.directions.as_ref().and(self.source.as_ref()).and_then(|s|s.traffic.as_ref()) else {return Some("unsupported");};
         if self.arriving()||!city.ready(){return Some("loading");}
         if self.graphics_lost()||self.xr_graphics.is_some()||city.held{return Some("busy");}
         None
@@ -1779,7 +1779,7 @@ impl WebGame {
                 // Source satnav.update then blinkers (main.ts order) in this
                 // completed step only: never on a held prefix/tail or paused.
                 if let Some(d)=self.directions.as_deref_mut()&&let Some(source)=self.source.as_ref()&&let Some(city)=source.traffic.as_ref(){
-                    let owner=source.physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|crate::directions::Owner{epoch:u64::from(o.epoch),city:o.player.city_id().map(|id|id.encoded())});
+                    let owner=source.physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|crate::directions::Owner{epoch:o.epoch,city:o.player.city_id().map(|id|id.encoded())});
                     let ground=crate::source::View::new(Some(source),&self.mvp);
                     d.step(1./60.,&source.index,&city.roads,&source.coverage,&ground,&self.game,owner);
                 }
@@ -2029,7 +2029,7 @@ impl WebGame {
         // only after every body picture of this frame has published.
         if let Some(d)=self.directions.as_deref_mut()&&let crate::source::View::Source(streets)=&ground{
             use sop_core::traffic::CityVehicle;
-            let nav_owner=owner.as_deref().map(|o|crate::directions::Owner{epoch:u64::from(o.epoch),city:o.player.city_id().map(|id|id.encoded())});
+            let nav_owner=owner.as_deref().map(|o|crate::directions::Owner{epoch:o.epoch,city:o.player.city_id().map(|id|id.encoded())});
             // Source CarPool.matrixOf: the extraction's controlled transform,
             // only where the bank drawing that body holds exactly that matrix.
             let r=&gpu.renderer;let c=&self.game.car;

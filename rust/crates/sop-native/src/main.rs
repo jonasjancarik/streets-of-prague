@@ -9844,6 +9844,14 @@ impl ApplicationHandler<Event> for App {
                             return;
                         }
                     }
+                    // The initial seed is installed before async map loading;
+                    // only NOW does the genuine graph/Cache exist. Pay the full
+                    // Source-reference owner before cold constructors or a step.
+                    match self.prepare_mission_sources(u64::from(self.scene_epoch),self.missions.is_some()) {
+                        Ok(Some(sources)) => self.fire.sources=Some(sources),
+                        Ok(None) => {},
+                        Err(error) => {self.fail(event_loop,format!("initial Source references: {error:#}"));return;}
+                    }
                     let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target));
                     // Source randomStart: where the loader seeded this map (same pure draw).
                     let at = match at {
@@ -11663,7 +11671,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         app.open_start_screen().context("start screen")?;
     }
     if app.options.stream && app.options.traffic && app.options.crowd {
-        app.install_mission_seed(Ok(saves::mission::Seed::fresh()),u64::from(app.scene_epoch))
+        // Only progress/policy exists before LoadedMvp. Its real Streaming
+        // graph must fund Source references before the first cold actor, below.
+        app.install_mission_seed_prepared(Ok(saves::mission::Seed::fresh()),u64::from(app.scene_epoch),None)
             .context("mission startup")?;
     }
     Ok(Some((event_loop, Box::new(app))))
