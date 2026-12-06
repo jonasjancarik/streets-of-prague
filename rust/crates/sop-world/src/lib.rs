@@ -5,6 +5,7 @@ use std::{future::Future, io::Read};
 pub mod built_up;
 pub mod utility_covers;
 pub mod street_ironwork;
+pub mod castle_horizon;
 pub mod sports_ground;
 pub mod sheds;
 pub mod traffic_signs;

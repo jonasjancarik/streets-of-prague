@@ -760,7 +760,7 @@ impl Renderer {
         self.source_scene.as_ref()
     }
     pub fn deactivate_source_scene(&mut self) {
-        self.street_ironwork=None;
+        self.street_ironwork=None;self.castle_horizon=None;
         self.furniture_bins = None;
         self.refuse_bins = None;
         self.furniture_benches = None;
@@ -1222,7 +1222,7 @@ impl Renderer {
     }
     pub fn install_source_scene(&mut self, scene: ReadySourceScene) -> Result<()> {
         self.check_source_owner(&scene)?;
-        self.street_ironwork=None;
+        self.street_ironwork=None;self.castle_horizon=None;
         self.furniture_bins = None;
         self.refuse_bins = None;
         self.furniture_benches = None;
@@ -1743,6 +1743,7 @@ impl Renderer {
             volume_upload=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).context("mist depth capability absent")?.flush(self,input)?;
         }
         if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=crate::precipitation::FRAME_UPLOAD_BYTES;stats.upload_calls+=2;}
+        let castle_upload=self.flush_castle_horizon()?;stats.upload_bytes+=castle_upload.0;stats.upload_calls+=castle_upload.1;
         let ironwork_upload=self.flush_street_ironwork(&camera)?;stats.upload_bytes+=ironwork_upload.0;stats.upload_calls+=ironwork_upload.1;
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
@@ -2263,6 +2264,8 @@ impl Renderer {
                 self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_secondary_with(&mut pass,false,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[0]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            // Source transparent renderOrder -20/-19/-18: after opaque, before glazing.
+            if let Some(castle)=&self.castle_horizon{pass.set_bind_group(0,&self.bind,&[]);castle.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, true, true);
                 pass.set_bind_group(2, &source.empty, &[]);
