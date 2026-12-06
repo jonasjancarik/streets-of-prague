@@ -27,6 +27,8 @@ pub struct Handoff {
     pub travel: [f64; 4],
     pub rates: [f64; 4],
     pub contact: [bool; 4],
+    pub wheel_damage:[crate::damage::WheelDamage;4],
+    pub bent_by:Option<u64>,
 }
 const _: () = assert!(std::mem::size_of::<Handoff>() <= 512);
 impl Handoff {
@@ -64,6 +66,8 @@ impl Handoff {
         {
             return Err(HandoffError::Invalid);
         }
+        for wheel in self.wheel_damage{wheel.validate().map_err(|_|HandoffError::Invalid)?;}
+        if self.bent_by.is_none()&&self.wheel_damage.iter().any(|w|*w!=crate::damage::WheelDamage::default()){return Err(HandoffError::Invalid);}
         Ok(())
     }
 }
@@ -127,16 +131,6 @@ impl Physics {
         if c.physical_spec != self.spec || c.axles != self.axles {
             return Err(HandoffError::Invalid);
         }
-        // Native ordinary police currently supplies no live rim-deformation
-        // callback. A zero-deformation cache stamp is not bent geometry. Genuine
-        // nonzero Source wheel deformation remains an explicit transfer gate.
-        if self
-            .wheels
-            .iter()
-            .any(|w| w.toe != 0. || w.grip != 1. || w.scrub != 0.)
-        {
-            return Err(HandoffError::BentWheels);
-        }
         let s = self
             .absorbed_motion(car)
             .ok_or(HandoffError::Unreconciled)?;
@@ -157,6 +151,8 @@ impl Physics {
             travel: std::array::from_fn(|i| self.wheels[i].x),
             rates: std::array::from_fn(|i| self.wheels[i].rate),
             contact: std::array::from_fn(|i| self.wheels[i].contact),
+            wheel_damage:std::array::from_fn(|i|crate::damage::WheelDamage{toe:self.wheels[i].toe,grip:self.wheels[i].grip,scrub:self.wheels[i].scrub}),
+            bent_by:self.bent_by,
         };
         out.validate(car)?;
         Ok(out)
@@ -180,7 +176,9 @@ impl Physics {
             w.x = frame.travel[i];
             w.rate = frame.rates[i];
             w.contact = frame.contact[i];
+            w.toe=frame.wheel_damage[i].toe;w.grip=frame.wheel_damage[i].grip;w.scrub=frame.wheel_damage[i].scrub;
         }
+        p.bent_by=frame.bent_by;
         let at = V::from_array(frame.origin) + p.r.z_axis * p.reference_up;
         let velocity = velocity_at(p.v, p.omega, at - p.p);
         let heading = p.r.x_axis.y.atan2(p.r.x_axis.x);
@@ -280,7 +278,9 @@ mod tests {
             foreign.axes[0][0] = f64::NAN;
             assert!(Physics::from_handoff(&car, &foreign).is_err());
             old.bend([[0.02, 0., 0.]; 4], 1).unwrap();
-            assert_eq!(old.handoff(&car).unwrap_err(), HandoffError::BentWheels);
+            let bent=old.handoff(&car).unwrap();assert_eq!(bent.bent_by,Some(1));assert!(bent.wheel_damage.iter().any(|w|w.toe!=0.&&w.grip<1.&&w.scrub>0.));
+            let returned=Physics::from_handoff(&car,&bent).unwrap();assert_eq!(returned.wheel_damage(),old.wheel_damage());assert_eq!(returned.bent_by(),old.bent_by());
+            let mut invalid=bent;invalid.wheel_damage[0].grip=f64::NAN;assert!(Physics::from_handoff(&car,&invalid).is_err());
             eprintln!(
                 "police hot handoff {style:?}: Physics={} Handoff={} Controls={}",
                 std::mem::size_of::<Physics>(),

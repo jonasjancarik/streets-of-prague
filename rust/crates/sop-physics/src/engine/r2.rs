@@ -815,18 +815,18 @@ impl Scene {
                     let source=ridden.iter().flatten().find(|p|p.vehicle.id()==rider.id).ok_or(Error::ForeignSource)?;
                     rider.bike.validate_import_at(&self.backend,&source.vehicle.car,source.matrix)?;
                     let controls=super::ridden::controls(&source.vehicle.car,source.intent)?;
-                    rider.bike.validate_import_controls(controls)?;rider.bike.tire_targets(road,controls.is_some())?;
+                    rider.bike.validate_import_controls(controls)?;rider.bike.tire_targets(&source.vehicle.car,road,controls.is_some())?;
                 }
             }
-            let tires=original.as_ref().map(|(_,ctl)|r.hatch.as_ref().unwrap().tire_targets(road,ctl.is_some())).transpose()?;
+            let tires=original.as_ref().map(|(car,ctl)|r.hatch.as_ref().unwrap().source_tire_targets(car,road,ctl.is_some())).transpose()?;
             let other_tires = owned
                 .as_ref()
-                .map(|(_, _, ctl)| {
+                .map(|(_, source, ctl)| {
                     r.owned
                         .as_ref()
                         .unwrap()
                         .hatch
-                        .tire_targets(road, ctl.is_some())
+                        .tire_targets(source,road, ctl.is_some())
                 })
                 .transpose()?;
             let chassis=r.hatch.as_ref().map(|h|Body{body:h.body(),collider:h.collider()});
@@ -855,7 +855,7 @@ impl Scene {
             r.proxies.before(&mut self.backend, input)?;
             let before=original.as_ref().map(|(car,_)|[car.x,car.y]);
             let peer_before = owned.as_ref().map(|(_, c, _)| [c.x, c.y]);
-            if let Some(h)=r.hatch.as_mut(){h.update(&mut self.backend,original.as_ref().unwrap().1,tires.unwrap()).map_err(|e|e.at("Hatch wheel update"))?;}
+            if let Some(h)=r.hatch.as_mut(){h.update(&mut self.backend,original.as_ref().unwrap().1,tires.unwrap(),original.as_ref().unwrap().0).map_err(|e|e.at("Hatch wheel update"))?;}
             if let Some((_,source,_))=owned.as_mut(){r.owned.as_mut().unwrap().hatch.commit_import(&self.backend,source)?;}
             if let Some((_, source, ctl)) = owned.as_ref() {
                 r.owned.as_mut().unwrap().hatch.update(
@@ -1248,6 +1248,7 @@ mod tests {
         let bike = size_of::<super::super::bike::Bike>();
         let four = size_of::<super::super::hatch::Hatch>();
         let controller = size_of::<super::super::owned::Controller>();
+        eprintln!("Source wheel cache={} option={} Handoff={} exact_same_record_quote={records}/{}",size_of::<super::super::wheel_damage::Cache>(),size_of::<Option<super::super::wheel_damage::Cache>>(),size_of::<sop_core::physical::Handoff>(),super::super::R2_OWNER_RECORD_BYTES);
         let roster_delta = super::super::ridden::CAPACITY * controller.saturating_sub(bike);
         eprintln!("Sedan final BikeInline={bike} FourWheelInline={four} ControllerInline={controller} charged_records={records} inline_roster_delta={roster_delta} intrinsic_record={}",size_of::<super::super::npc_prop_impacts::Intrinsic>());
         let npc_controller = size_of::<super::super::bike::Bike>() + 4*size_of::<rapier3d_f64::control::Wheel>() + 8*size_of::<rapier3d_f64::math::Vector>();

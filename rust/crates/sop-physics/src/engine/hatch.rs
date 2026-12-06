@@ -20,6 +20,7 @@ pub struct Hatch {
     vehicle: RaycastVehicle,
     spec: sop_core::vehicle::PhysicalSpec,
     tires: super::tires::Tires,
+    wheel_damage:Option<super::wheel_damage::Cache>,
     axles: sop_core::vehicle::Axles,
     mass: f64,
     base_props:rapier3d_f64::prelude::MassProperties,
@@ -199,6 +200,7 @@ impl Hatch {
             vehicle,
             spec,
             tires,
+            wheel_damage:None,
             axles,
             mass,
             base_props,
@@ -245,8 +247,15 @@ impl Hatch {
         }
         self.tires.targets(self.spec, road, driven)
     }
+    pub(super) fn source_tire_targets(&self,car:&Car,road:sop_core::vehicle::RoadConditions,driven:bool)->Result<super::tires::Targets,Error>{
+        let damage=super::wheel_damage::Cache::preview(self.wheel_damage,car)?;
+        let mut target=self.tire_targets(road,driven)?;
+        for (f,w) in target.friction_slip.iter_mut().zip(damage.wheels){*f*=w.grip;}
+        Ok(target)
+    }
     pub(super) fn tires_status(&self) -> serde_json::Value {
-        self.tires.status()
+        let mut value=self.tires.status();
+        value["source_wheel_damage"]=self.wheel_damage.map(|c|serde_json::json!({"version":c.version,"wheels":c.wheels})).unwrap_or(serde_json::Value::Null);value
     }
     pub(in super::super) fn validate_controls(controls:Option<Controls>)->Result<(),Error>{
         if ![
@@ -266,8 +275,10 @@ impl Hatch {
         backend: &mut Backend,
         controls: Option<Controls>,
         tires: super::tires::Targets,
+        source:&Car,
     ) -> Result<(), Error> {
         Self::validate_controls(controls)?;
+        let damage=super::wheel_damage::Cache::preview(self.wheel_damage,source)?;
         if self.tires.apply(self.vehicle.controller_mut(), tires)? {
             backend.world.wake_up(self.body(), true);
         }
@@ -343,7 +354,7 @@ impl Hatch {
             Drive::Awd => 0.48,
         };
         let command = VehicleCommand {
-            steering: [self.steer, self.steer, 0., 0.],
+            steering: std::array::from_fn(|i|if i<2{self.steer+damage.wheels[i].toe}else{damage.wheels[i].toe}),
             engine_force: std::array::from_fn(|i| {
                 // Rapier chooses engine_force INSTEAD OF brake when nonzero.
                 // Logical pedal smoothing stays intact; the real rear handbrake
@@ -365,6 +376,8 @@ impl Hatch {
         self.vehicle
             .update_before_step(&mut backend.world, FIXED_DT, &command)
             .map_err(|_| Error::Backend)?;
+        super::wheel_damage::scrub(&mut self.vehicle,&mut backend.world,damage.wheels,self.mass,if self.spec.drive==Drive::Fwd{0.6}else if self.spec.drive==Drive::Rwd{0.51}else{0.55})?;
+        self.wheel_damage=Some(damage);
         self.landing = None;
         let wheels = self.vehicle.controller().wheels();
         let ground = wheels.iter().any(|w| w.raycast_info().is_in_contact);
@@ -476,8 +489,8 @@ mod tests {
         (b, h, c)
     }
     fn step(b: &mut Backend, h: &mut Hatch, c: &mut Car, ctl: Option<Controls>) {
-        let tires = h.tire_targets(Default::default(), ctl.is_some()).unwrap();
-        h.update(b, ctl, tires).unwrap();
+        let tires = h.source_tire_targets(c,Default::default(), ctl.is_some()).unwrap();
+        h.update(b, ctl, tires,c).unwrap();
         b.step();
         h.publish(b, 7, c).unwrap();
     }
@@ -566,8 +579,8 @@ mod tests {
         assert_eq!(body,h.body());assert!(c.external_motion.unwrap().wheel_contact.into_iter().all(|v|v));
         assert!(c.speed()<0.05,"actual RWD Van handbrake speed={} after204steps; initial={speed}",c.speed());
         assert!(first.wheels[2..].iter().all(|w|w.engine_force==0.&&w.brake>0.));
-        let(mut f,mut h,_)=fixture();let t=h.tire_targets(Default::default(),true).unwrap();
-        h.update(&mut f,Some(Controls{throttle:0.65,handbrake:true,..Default::default()}),t).unwrap();
+        let(mut f,mut h,c)=fixture();let t=h.source_tire_targets(&c,Default::default(),true).unwrap();
+        h.update(&mut f,Some(Controls{throttle:0.65,handbrake:true,..Default::default()}),t,&c).unwrap();
         let driven=h.vehicle.snapshot_after_step(&f.world).unwrap();
         assert!(driven.wheels[..2].iter().all(|w|w.engine_force>0.),"FWD front drive must remain available");
         assert!(driven.wheels[2..].iter().all(|w|w.engine_force==0.&&w.brake>0.));
@@ -718,7 +731,7 @@ mod tests {
             let owner = h.body();
             b.world.bodies[owner].set_linvel(Vector::new(0., 0., 8.), true);
             let target = h.tire_targets(road, true).unwrap();
-            h.update(&mut b, Some(Controls::default()), target).unwrap();
+            h.update(&mut b, Some(Controls::default()), target,&c).unwrap();
             b.step();
             assert_eq!(h.body(), owner);
             let remaining = b.world.bodies[owner].linvel().z.abs();
@@ -749,7 +762,7 @@ mod tests {
         assert_eq!(before.linvel, Vector::ZERO);
         assert!(before.wheels.iter().all(|w| w.rotation == 0.));
         let tires = h.tire_targets(Default::default(), false).unwrap();
-        h.update(&mut b, None, tires).unwrap();
+        h.update(&mut b, None, tires,&c).unwrap();
         let queried = h.vehicle.snapshot_after_step(&b.world).unwrap();
         assert!(queried.wheels.iter().all(|w| w.in_contact));
         assert_eq!(queried.pose, before.pose);
@@ -837,5 +850,44 @@ mod tests {
         step(&mut b, &mut h, &mut c, None);
         assert_eq!(c.external_motion.unwrap().sequence, sequence + 1);
         assert_eq!(owner, h.body());
+    }
+}
+
+#[cfg(test)]
+mod source_damage_tests{
+    use super::*;
+    #[test]
+    fn authentic_source_dents_keep_cold_and_live_coefficients_on_same_wheels(){
+        let mut source=Car::new(0.,0.,0.);
+        let shape=source.dimensions();
+        source.dent_at(source.four_wheel().unwrap().axles.front,shape.width/2.,2.5,Some([-0.5,-1.])).unwrap();
+        let state=source.damage_state().unwrap();
+        let expected=state.wheel_dynamics(source.four_wheel().unwrap().axles).unwrap();
+        assert!(expected.iter().any(|w|w.grip<1.&&w.scrub>0.));
+        let saved=sop_core::damage::DentState::from_saved(Some(state.blows()),state.broken(),state.ram()).unwrap();
+        let mut cold=Car::new(0.,0.,0.);cold.restore_dents(saved).unwrap();
+        assert_eq!(cold.damage_state().unwrap().wheel_dynamics(cold.four_wheel().unwrap().axles).unwrap(),expected);
+        let mut backend=Backend::new();
+        let mut h=Hatch::insert(&mut backend,&cold,glam::DMat4::IDENTITY.to_cols_array_2d()).unwrap();
+        let body=h.body();let baseline=h.tire_targets(Default::default(),true).unwrap();
+        let target=h.source_tire_targets(&cold,Default::default(),true).unwrap();
+        assert!(h.wheel_damage.is_none(),"read-only preparation cannot consume the dent version");
+        for (i,w) in expected.iter().enumerate(){assert_eq!(target.friction_slip[i],baseline.friction_slip[i]*w.grip);}
+        h.prepare_queries(&mut backend).unwrap();
+        h.update(&mut backend,None,target,&cold).unwrap();
+        let first=h.wheel_damage.unwrap();assert_eq!(first.wheels,expected);
+        for (i,w) in h.vehicle.controller().wheels().iter().enumerate(){assert_eq!(w.steering,expected[i].toe);}
+        assert_eq!(h.body(),body);assert!(cold.physical.is_none());
+        let snapshot=cold.damage_state().unwrap().version();
+        cold.dent_at(cold.four_wheel().unwrap().axles.rear,-shape.width/2.,2.5,Some([0.5,1.])).unwrap();
+        assert!(cold.damage_state().unwrap().version()>snapshot);
+        let next=h.source_tire_targets(&cold,Default::default(),true).unwrap();
+        h.update(&mut backend,None,next,&cold).unwrap();
+        assert_eq!(h.wheel_damage.unwrap().version,cold.damage_state().unwrap().version());
+        assert_eq!(h.wheel_damage.unwrap().wheels,cold.damage_state().unwrap().wheel_dynamics(cold.four_wheel().unwrap().axles).unwrap());
+        assert_eq!(h.body(),body);assert_eq!(h.vehicle.controller().wheels().len(),4);
+        // Handoff is a bounded transient value; the per-controller cache is
+        // included by sizeof(Hatch/Controller/Rider) in the preallocation quote.
+        assert!(std::mem::size_of::<sop_core::physical::Handoff>()<=512);
     }
 }

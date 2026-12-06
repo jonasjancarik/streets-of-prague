@@ -246,10 +246,8 @@ impl Physics {
             return Err(crate::damage::DamageError::Invalid);
         }
         for (w, [sx, sy, sz]) in self.wheels.iter_mut().zip(shifts) {
-            let l = crate::damage::length3(sx, sy, sz);
-            w.toe = (1.5 * (-sx * sign(w.ay)).atan2(self.axles.track)).clamp(-0.12, 0.12);
-            w.grip = 0.5_f64.max(1. - 2.5 * l);
-            w.scrub = 0.35_f64.min(1.5 * l);
+            let bend=crate::damage::WheelDamage::from_shift([sx,sy,sz],w.ay,self.axles.track)?;
+            w.toe=bend.toe;w.grip=bend.grip;w.scrub=bend.scrub;
         }
         self.bent_by = Some(version);
         Ok(())

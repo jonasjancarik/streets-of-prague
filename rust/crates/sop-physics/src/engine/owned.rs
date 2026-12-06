@@ -110,11 +110,12 @@ impl Controller {
     }
     pub fn tire_targets(
         &self,
+        source:&Car,
         road: sop_core::vehicle::RoadConditions,
         driven: bool,
     ) -> Result<Targets, Error> {
         match self {
-            Self::FourWheel(v) => v.tire_targets(road, driven),
+            Self::FourWheel(v) => v.source_tire_targets(source,road,driven),
             Self::Bike(v) => v.tire_targets(road, driven),
         }
     }
@@ -132,7 +133,7 @@ impl Controller {
         source: &Car,
     ) -> Result<(), Error> {
         match self {
-            Self::FourWheel(v) => v.update(b, ctl, t),
+            Self::FourWheel(v) => v.update(b,ctl,t,source),
             Self::Bike(v) => v.update(b, ctl, t, source.two_wheel().and_then(|s| s.tipped)),
         }
     }
