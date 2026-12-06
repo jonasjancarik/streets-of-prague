@@ -351,8 +351,10 @@ impl App {
                 // Every added query/active-owner credit exists before the
                 // genuine Hatch and Bike advance this private Source cursor.
                 self.parking.initialize_departures(cold.epoch,&mut cold.random)?;
-                let player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch),target),&mut game,&world,&mut cold.random)?;
+                cold.ids.source_loose_append_room(2)?;
+                let mut player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch),target),&mut game,&world,&mut cold.random)?;
                 let foot=stock.foot().context("Source foot absent")?;game.walker.x=foot[0];game.walker.y=foot[1];game.walker.h=stock.heading().context("Source heading absent")?;game.refresh_support(&world);
+                player.publish_source_original(&mut game,&cold.ids).map_err(|e|anyhow::anyhow!("Source Original membership: {e:?}"))?;
                 let starter=native_startup_stock_main::prepare_starter(stock,&stream.navigation,&cold.ids,&world,&mut cold.random)?;
                 if let Some(bike)=starter{motion.0.insert_startup_bike(bike,&world).map_err(|r|anyhow::anyhow!("Source startup Bike admission: {:?}",r.error))?;}
                 self.parking.omit_startup_overlap(cold.epoch,&player,&game)?;

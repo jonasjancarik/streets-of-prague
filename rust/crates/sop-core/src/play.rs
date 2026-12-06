@@ -281,11 +281,14 @@ impl Game {
     /// Source takeSeat transition, shared by timed seating and internal quick
     /// restore after the host has admitted the actual body/owner/resources.
     pub fn take_seat(&mut self) {
+        self.car.remove_source_loose();
         self.walker.perch = 0.;
         self.driving = true;
         self.boarding_camera_transition();
     }
     fn leave_car(&mut self, ground: &impl Ground, at: [f64; 2]) {
+        if self.car.source_loose().is_bound() && !self.car.source_loose().is_member()
+            && self.car.reappend_source_loose().is_err() { return; }
         [self.walker.x, self.walker.y] = at;
         self.walker.h = self.car.h;
         self.walker_support = self.car_support.clone();
@@ -301,7 +304,7 @@ impl Game {
         self.sync_boarding_doors(previous);
     }
     fn interact_mode(&mut self, ground: &impl Ground, quick: bool, driver:bool) -> bool {
-        if self.paused || self.walker.flight.is_some() {
+        if self.paused || self.walker.flight.is_some() || !self.car.source_loose().append_ready() {
             return false;
         }
         if self.boarding.active() {
@@ -464,7 +467,7 @@ impl Game {
         dt: f64,
         options: PlayOptions,
     ) -> bool {
-        if self.paused || !dt.is_finite() || dt <= 0.
+        if self.paused || !dt.is_finite() || dt <= 0. || !self.car.source_loose().append_ready()
             || (options.car_absent && (self.driving || self.boarding.active()))
         {
             return false;

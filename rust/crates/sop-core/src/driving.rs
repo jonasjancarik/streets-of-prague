@@ -137,6 +137,9 @@ impl CourierColour {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "chassis::BodyWire")]
 pub struct Car {
+    /// Authenticated transient Source loose-array membership; never save data.
+    #[serde(skip)]
+    pub(crate) source_loose: crate::city_identity::SourceLoose,
     /// Actual Source transient player emergency-light selection. It follows
     /// this body through entry/exit, and Source saves intentionally omit it.
     #[serde(skip)]
@@ -209,6 +212,10 @@ pub struct Car {
     pub tree_escape: Option<crate::tree_escape::TreeEscape>,
 }
 impl Car {
+    pub fn source_loose(&self) -> &crate::city_identity::SourceLoose { &self.source_loose }
+    pub fn append_source_loose(&mut self, ids:&crate::city_identity::CityIds)->Result<(),crate::network::NetworkError>{ids.append_source_loose(&mut self.source_loose)}
+    pub fn remove_source_loose(&mut self){self.source_loose.remove();}
+    pub fn reappend_source_loose(&mut self)->Result<(),crate::network::NetworkError>{self.source_loose.append_again()}
     pub fn source_burn_matches(&self,epoch:u32,key:crate::fire::Key)->bool{
         self.source_burn.is_some_and(|p|p.matches(self,epoch,key))
     }
@@ -405,6 +412,7 @@ impl Car {
         h: f64,
     ) -> Self {
         Self {
+            source_loose:Default::default(),
             chassis,
             beacon:None,
             share: None,

@@ -752,6 +752,27 @@ impl App {
         let owned=owned_id.and_then(|id|self.player_vehicle.body(&self.game,Key::City(id)));
         let me=self.player_air.current().map_or([self.game.walker.x,self.game.walker.y],|(_,s)|s.point);
         let rail_at=self.player_air.effects.as_ref().map(|c|c.me).or_else(||self.player_air.current().map(|(_,s)|s.point)).unwrap_or(if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]});
+        let fire_relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,registry:&crate::native_parking_registry::Registry|->Result<bool>{
+            let height=support.height;
+            // Actual current owners, not last-frame DTO positions. A long
+            // fuse gives a new logical ignition its next sole pre-solve; an
+            // already armed/immediate fuse is covered on EVERY pre-solve.
+            if let Some(fires)=self.fire.fires.as_deref(){for key in fires.keys(){
+                let source=match key{
+                    sop_core::fire::Key::Original=>(!self.player_vehicle.original_omitted()).then(||(self.player_vehicle.original_storage(&self.game),!self.player_vehicle.original_present())),
+                    sop_core::fire::Key::City(other)=>owned.filter(|_|owned_id==Some(other)).map(|b|(b,false))
+                        .or_else(||traffic.vehicle(other).or_else(||motion.vehicle(other)).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(other))).or_else(||self.medical.owner.as_deref().and_then(|p|p.vehicle(other))).or_else(||self.fire.owner.as_deref().and_then(|p|p.vehicle(other))).map(|v|((&v.car,&v.support),false)))
+                        .or_else(||registry.mission_body(other).map(|b|((b.car,b.support),false)))
+                        .or_else(||self.fire.sources.as_deref().and_then(|s|s.retained_body(other)).map(|b|(b,true))),
+                }.context("armed Source Fire actual retained owner absent")?;
+                let ((origin,floor),inert)=source;
+                if origin.damage<sop_core::fire::BURNING||origin.burnt==Some(true){continue;}
+                if key==sop_core::fire::Key::City(id){return Ok(true);}
+                if crate::native_fire_sources::armed_blast_relevant(origin,floor,inert,car,height){return Ok(true);}
+            }}
+
+            Ok(false)
+        };
         let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,physics:&State|->Result<bool>{
             let height=support.height;
             if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_reachable(c,s.height,car,height))
@@ -788,7 +809,7 @@ impl App {
             let Some(id)=registry.active_at(row)else{continue;};
             let Some(v)=motion.vehicle(id)else{continue;};
             let key=sop_core::fire::Key::City(id);
-            if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||relevant(id,&v.car,&v.support,motion,traffic,&self.physics)?{continue;}
+            if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||fire_relevant(id,&v.car,&v.support,motion,traffic,registry)?||relevant(id,&v.car,&v.support,motion,traffic,&self.physics)?{continue;}
             match motion.parked_handback_ready(id){Ok(())=>{},Err(crate::native_motion::Error::Sequence)=>continue,Err(e)=>anyhow::bail!("parked handback Motion owner: {e:?}")}
             if !self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{continue;}
             traffic.parked_handback_ready()?;
@@ -802,7 +823,7 @@ impl App {
             traffic.forget_parked_active_snapshot(id);
             traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
         }
-        let planned=registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics)})?;
+        let planned=if self.fire.fires.is_some(){registry.plan_promotions_with_provider(motion,&world,stream.navigation.drive.budget(),|p,provider|if p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])||fire_relevant(p.id(),p.car(),p.support(),motion,traffic,provider)?{Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics)})?}else{registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics)})?};
         if !planned{self.physics.r2_consumer_wait(registry.wait().or(Some("actual_parked_vehicle_support")));return Ok(false);}
         if !registry.publish_promotions(motion,bridge,&world)?{self.physics.r2_consumer_wait(Some("actual_parked_picture_capacity"));return Ok(false);}
         Ok(true)

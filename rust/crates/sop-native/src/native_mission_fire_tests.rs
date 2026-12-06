@@ -137,7 +137,7 @@ fn fire_ignition_preflights_epoch_and_support_then_changes_only_same_actual_car_
         .car;
     let before = [car.x, car.y, car.h, car.vx, car.vy];
     let bad = Ignition::new(key, car);
-    assert!(commit_ignition(8, &mut host, &mut motion, &mut effects, bad).is_err());
+    assert!(commit_ignition(8, &mut host, &mut motion, None, None, &mut effects, bad).is_err());
     assert_eq!(effects.checks, 0);
     assert_eq!(
         motion
@@ -160,7 +160,7 @@ fn fire_ignition_preflights_epoch_and_support_then_changes_only_same_actual_car_
             .unwrap()
             .car,
     );
-    commit_ignition(7, &mut host, &mut motion, &mut effects, proof).unwrap();
+    commit_ignition(7, &mut host, &mut motion, None, None, &mut effects, proof).unwrap();
     let actual = motion
         .vehicle(match key {
             Key::City(id) => id,
@@ -182,7 +182,7 @@ fn fire_ignition_preflights_epoch_and_support_then_changes_only_same_actual_car_
     assert!(ids.is_live(actual.id()));
     let wrong = Ignition::new(key, &actual.car);
     motion.vehicle_mut(actual.id()).unwrap().car.damage = 94.;
-    assert!(commit_ignition(7, &mut host, &mut motion, &mut effects, wrong).is_err());
+    assert!(commit_ignition(7, &mut host, &mut motion, None, None, &mut effects, wrong).is_err());
     assert_eq!(effects.checks, 1);
 }
 
@@ -239,7 +239,7 @@ fn fire_cleanup_preserves_existing_and_visible_cars_then_transfers_only_one_made
             made,
             ..Default::default()
         };
-        let mut cargo = Cargo {tram:None,
+        let mut cargo = Cargo {tram:None,parked:None,retired_parked:None,
             epoch: 7,
             ground: &World,
             budget: graph.budget(),

@@ -79,6 +79,15 @@ pub struct NativePlayerVehicle {
     stranded: Option<ControlTransfer>,
 }
 impl NativePlayerVehicle {
+    /// Actual cold Source Original publication, before the StarterBike append.
+    /// Candidate issuer/Car remain private until the existing scene transaction.
+    pub fn publish_source_original(&mut self,game:&mut Game,ids:&sop_core::city_identity::CityIds)->Result<(),Error>{
+        if !self.original_present(){return Ok(());}
+        if game.elapsed!=0.||game.boarding.active(){return Err(Error::InvalidGame);}
+        let car=if self.city.is_some(){&mut self.parked.as_mut().ok_or(Error::InvalidGame)?.car}else{&mut game.car};
+        if car.external_motion.is_some()||car.physical.is_some()||car.source_loose().is_member(){return Err(Error::InvalidGame);}
+        car.append_source_loose(ids).map_err(|_|Error::InvalidGame)
+    }
     /// Actual cold host only, AFTER its Scene proves no road body was adopted.
     /// The caller preserves that proof through this synchronous publication.
     /// Existing owned body, lease, SELF and return destination are untouched.
@@ -272,7 +281,7 @@ impl NativePlayerVehicle {
     fn take_control_body_for_phase(
         &mut self,
         game: &mut Game,
-        vehicle: CityVehicle,
+        mut vehicle: CityVehicle,
         phase: ControlPhase,
     ) -> Result<(), Rejected> {
         let error = if self.city.is_some() || self.parked.is_some() {
@@ -288,6 +297,8 @@ impl NativePlayerVehicle {
         if let Some(error) = error {
             return Err(Rejected { error, vehicle });
         }
+        if vehicle.publish_source_loose().is_err(){return Err(Rejected{error:Error::InvalidGame,vehicle});}
+        if phase==ControlPhase::Seated{vehicle.car.remove_source_loose();}
         let (car, support, owner) = vehicle.into_parts();
         // The replacements are REAL incoming vehicle values, never placeholders.
         let original = ParkedHatch {
