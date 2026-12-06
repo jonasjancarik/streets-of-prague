@@ -282,6 +282,19 @@ pub fn atmosphere_shader(f: Family) -> Result<String> {
     s=s.replace("source_cloud(world),1.)", "source_cloud(world)*source_sun_visibility(world,n),1.)");
     Ok(format!("{ATMOSPHERE_BINDINGS}\n{lamp}\n{sun}\n{s}"))
 }
+/// Exact clamp-to-edge linear compositing of the finished UNORM world canvas.
+/// No additional OETF/grade, sampler or bind-group slot is introduced.
+pub const OUTPUT_SCALE_WGSL:&str=r#"
+struct SourcePresentVertex{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
+@vertex fn vs_present(@builtin(vertex_index) i:u32)->SourcePresentVertex{let x=f32((i<<1u)&2u);let y=f32(i&2u);var o:SourcePresentVertex;o.position=vec4(x*2.-1.,y*2.-1.,0.,1.);o.uv=vec2(x,1.-y);return o;}
+@fragment fn fs_present(in:SourcePresentVertex)->@location(0) vec4<f32>{
+ let dims=vec2<i32>(textureDimensions(scene));let at=in.uv*vec2<f32>(dims)-.5;let lo=vec2<i32>(floor(at));let w=fract(at);let hi=dims-vec2<i32>(1);
+ let a=textureLoad(scene,clamp(lo,vec2<i32>(0),hi),0);let b=textureLoad(scene,clamp(lo+vec2(1,0),vec2<i32>(0),hi),0);
+ let c=textureLoad(scene,clamp(lo+vec2(0,1),vec2<i32>(0),hi),0);let d=textureLoad(scene,clamp(lo+vec2(1,1),vec2<i32>(0),hi),0);
+ return mix(mix(a,b,w.x),mix(c,d,w.x),w.y);
+}
+"#;
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -412,16 +425,3 @@ mod tests {
         assert!(errors.is_empty(),"{}",errors.join("\n\n"));
     }
 }
-
-/// Exact clamp-to-edge linear compositing of the finished UNORM world canvas.
-/// No additional OETF/grade, sampler or bind-group slot is introduced.
-pub const OUTPUT_SCALE_WGSL:&str=r#"
-struct SourcePresentVertex{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
-@vertex fn vs_present(@builtin(vertex_index) i:u32)->SourcePresentVertex{let x=f32((i<<1u)&2u);let y=f32(i&2u);var o:SourcePresentVertex;o.position=vec4(x*2.-1.,y*2.-1.,0.,1.);o.uv=vec2(x,1.-y);return o;}
-@fragment fn fs_present(in:SourcePresentVertex)->@location(0) vec4<f32>{
- let dims=vec2<i32>(textureDimensions(scene));let at=in.uv*vec2<f32>(dims)-.5;let lo=vec2<i32>(floor(at));let w=fract(at);let hi=dims-vec2<i32>(1);
- let a=textureLoad(scene,clamp(lo,vec2<i32>(0),hi),0);let b=textureLoad(scene,clamp(lo+vec2(1,0),vec2<i32>(0),hi),0);
- let c=textureLoad(scene,clamp(lo+vec2(0,1),vec2<i32>(0),hi),0);let d=textureLoad(scene,clamp(lo+vec2(1,1),vec2<i32>(0),hi),0);
- return mix(mix(a,b,w.x),mix(c,d,w.x),w.y);
-}
-"#;
