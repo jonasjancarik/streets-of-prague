@@ -1,5 +1,4 @@
 //! Source shopPaint11/canvas12 with actual seasonal BARE, no new resource owner.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNativePaint; pipeline);
 use crate::{
     native_display::ReadyNativeDisplay, native_stone::ReadyNativeStone,

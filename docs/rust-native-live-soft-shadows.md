@@ -74,3 +74,60 @@ remain integration gates. This slice does not establish whole presets/Auto,
 browser soft filtering, full scene/platform coverage or performance acceptance.
 
 R150b integration correction: Native override declaration is inserted after the actual leading WGSL diagnostic/enable/requires directive sequence using the existing allocation-free comment-aware tokenizer. Leading source bytes and all filter math remain unchanged; a real existing declaration is reused. The existing complete shader census checks repeated creation and both requested constants. Pinned Naga30 explicitly restores override metadata after replacing uses (pipeline_constants.rs:280), so specialization proof now checks that no global/function/entry expression remains an Override, verifies the exact requested boolean in resolved constants/metadata, and uses resolved-override validation. Arena emptiness is not a runtime-specialization proof. Root's same coherent Naga gate remains authoritative; no local shader/device execution is claimed.
+
+## Portable filter and browser transaction
+
+The Source sun blocker search now uses the same accepted Depth32Float view at
+G3 binding19 on GLES, while binding13 and comparison sampler14 remain unchanged.
+Only the raw textureLoad image name changes; coordinates, LOD, bias, High/Ultra
+weights and integer fetches stay intact. The pinned Naga30 unpaired-depth lowering
+emits an ordinary sampler2D/texelFetch for19; wgpu-hal GLES assigns that image
+unit no sampler object. The comparison unit retains its real comparison sampler.
+No new depth texture, copy, texel bytes or Queue payload is introduced. Every
+ordinary, fallback, private-probe, candidate and recovery bind is built by the
+same shadow_bind and aliases its own passed sun view. Other Native backends
+keep their previous shader sources and filter math.
+
+Before Source allocation, the GLES gate derives both stages from the actual
+20-entry atmosphere layout plus the complete installed non-G3 envelope (including
+G1 pose/VAT and Metro camera/draw/material owners): five images, five samplers,
+three uniform buffers. The resulting maximum is16 images,10 samplers and7 UBOs.
+The existing complete shader census additionally emits each actual entry through
+the pinned GLES writer with both requested override constants and checks its
+transitive combined texture/sampler mapping. The existing WebGL300 road/posed/
+weather/post census covers the real storage-less transports too. Runtime module
+creation has an allocation-free declared-resource census; no runtime Naga IR,
+registry or shader math fork is added. Device refusals remain explicit.
+
+Browser Source startup reads the canonical effective shadow request before the
+Renderer or its kits. new_with_shadow_quality uses the existing descriptor and
+negotiates max(actual asset extent, requested sun/lamp extent) against the real
+adapter;8192 is never silently clamped to6144. Plain browser and existing Native
+constructors retain their old descriptor path. Live requests exceeding the
+already-created device refuse before allocation and preference writes. Recovery
+uses the accepted descriptor, including its genuine level3 close-atlas extent.
+The material loan now pays q.close_texture_bytes(), verified against the actual
+prepared texture, rather than always paying the disabled4B placeholder.
+
+The browser reuses the established heap Recipe/Pipeline traversal and complete
+filter/map candidate. Its same-Cache cold retained loan prepays the typed
+COLD_RECIPE_CPU_BYTES before construction plus6 BindGroupEntry headers for the
+raw aliases;32-bit wrapper alignment is included. Source's existing cold shader
+allowance covers bounded source adaptation; the alias adapter copies into one
+exact output allocation, without two simultaneous replace intermediates. Live
+CPU quotes include the real pipeline rows/descriptor scratch plus the20-entry
+bind frame and eight view headers. GPU candidate cost is exactly the changed
+sun/lamp/close images; filter-only and alias changes have zero texel/Queue delta.
+Current and candidate loans overlap until the actual submission ACK. An uncertain
+ACK retains both loans until actual Renderer retirement. Publication rechecks
+owner, Source generation, all old pipeline identities and accepted descriptor,
+then swaps the complete cohort and same-Cache material charge before writing the
+existing Source preferences. Cancellation or refusal keeps old resources/keys.
+
+Ordinary browser Quality Enter opens Shadows; Right still reaches the independent
+Surfaces/Sharpness/next-start controls. No whole preset/Auto or browser AA unlock
+is implied. The existing Settings observer cycles and restores the three actual
+Source edge choices while paused, checks canonical keys and held state, and uses
+its existing recovery to check accepted quality. Authoritative Native/Wasm typing,
+Naga execution, full current/candidate fit and actual backend appearance remain
+Root gates; this source/parser return is not device or performance acceptance.

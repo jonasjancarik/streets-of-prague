@@ -1,6 +1,5 @@
 //! Retained actual Source standing tree pages; placement and NativeKnown cells
 //! are immutable World outputs. This does not install tree rigid bodies/shadows.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 pub mod assets;

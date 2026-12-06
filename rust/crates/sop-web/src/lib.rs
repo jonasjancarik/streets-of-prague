@@ -23,6 +23,8 @@ mod gpu;
 #[cfg(target_arch="wasm32")]
 mod resolution;
 #[cfg(target_arch="wasm32")]
+mod shadows;
+#[cfg(target_arch="wasm32")]
 mod textures;
 #[cfg(target_arch="wasm32")]
 mod detailed;

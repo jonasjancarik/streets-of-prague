@@ -1,5 +1,4 @@
 //! Actual Source boat bodies, pontoons and wakes. Core owns their sole motion.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; opaque, glass; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,

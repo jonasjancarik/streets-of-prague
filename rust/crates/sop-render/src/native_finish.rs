@@ -1,5 +1,4 @@
 //! Source opaque grilleGlass7, infill10, precast14 and balconyGlass16.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNativeFinish; pipeline);
 use crate::{
     native_display::ReadyNativeDisplay, native_stone::ReadyNativeStone,

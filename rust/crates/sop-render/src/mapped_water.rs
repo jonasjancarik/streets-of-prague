@@ -1,5 +1,4 @@
 //! Retained genuine mapped-water picture bank; no gameplay water owner.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipelines, depth; owner,samples=>{owner.samples=samples;});
 pub mod assets;
 mod pair;

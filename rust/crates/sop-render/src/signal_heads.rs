@@ -1,6 +1,5 @@
 //! Retained genuine standing Source signal heads. Placement, phase/time production,
 //! collisions and post lifecycle are caller-owned; no I/O or gameplay state here.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadySignalHeads; pipelines,cues; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,

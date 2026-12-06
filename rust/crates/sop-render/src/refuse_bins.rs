@@ -1,5 +1,4 @@
 //! Actual moving240L Source bins; no mapped OSM identity, rigid actor or texture.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyBins; pipeline; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,

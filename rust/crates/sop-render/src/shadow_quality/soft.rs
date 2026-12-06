@@ -8,23 +8,23 @@ const MAX_ENTRIES: usize = 64;
 const MAX_SYMBOLS: usize = 32;
 const FILTER: &str = include_str!("soft.wgsl");
 const MAX_ADAPTED_BYTES:usize=MAX_SOURCE_BYTES+2*MAX_ENTRIES*256+2*FILTER.len()+crate::sun_shadows::WGSL.len()+256;
-const _:()=assert!(MAX_SOURCE_BYTES+2*MAX_ADAPTED_BYTES+MAX_SYMBOLS*256+(2*MAX_ENTRIES+1)*std::mem::size_of::<(usize,String)>()<super::SHADER_CPU_BYTES);
+const _:()=assert!(MAX_SOURCE_BYTES+2*MAX_ADAPTED_BYTES+MAX_SYMBOLS*256+super::portable::CPU_BYTES+(2*MAX_ENTRIES+1)*std::mem::size_of::<(usize,String)>()<super::SHADER_CPU_BYTES);
 #[derive(Clone, Copy)]
-struct Token<'a> {
-    text: &'a str,
+pub(super) struct Token<'a> {
+    pub(super) text: &'a str,
     start: usize,
     end: usize,
 }
 #[derive(Clone, Copy)]
-struct Tokens<'a> {
+pub(super) struct Tokens<'a> {
     source: &'a str,
     at: usize,
 }
 impl<'a> Tokens<'a> {
-    fn new(source: &'a str) -> Self {
+    pub(super) fn new(source: &'a str) -> Self {
         Self { source, at: 0 }
     }
-    fn next(&mut self) -> Option<Token<'a>> {
+    pub(super) fn next(&mut self) -> Option<Token<'a>> {
         let b = self.source.as_bytes();
         loop {
             while self.at < b.len() && b[self.at].is_ascii_whitespace() {
@@ -129,13 +129,9 @@ fn symbols(source: &str) -> Result<[Symbol<'_>; MAX_SYMBOLS]> {
     }
     Ok(out)
 }
-/// Native-only pipeline specialization; not a runtime pixel branch.
-#[cfg(not(target_arch="wasm32"))]
+/// Shared pipeline specialization; not a runtime pixel branch.
 pub(crate) const OVERRIDE:&str="SOURCE_SUN_SOFT_FILTER";
 pub(crate) fn declare<'a>(source:Cow<'a,str>,soft:bool)->Result<Cow<'a,str>> {
-    #[cfg(target_arch="wasm32")]
-    {let _=soft;Ok(source)}
-    #[cfg(not(target_arch="wasm32"))]
     {
         // Use the existing allocation-free WGSL tokens so comments cannot
         // masquerade as an installed declaration or a leading directive.
@@ -155,21 +151,14 @@ pub(crate) fn declare<'a>(source:Cow<'a,str>,soft:bool)->Result<Cow<'a,str>> {
         let mut out=String::new();out.try_reserve_exact(source.len()+prefix.len())?;out.push_str(&source[..at]);out.push_str(prefix);out.push_str(&source[at..]);Ok(Cow::Owned(out))
     }
 }
-/// The pinned GLES writer cannot mix raw loads and comparisons on one image.
-/// Preserve its genuine default High helper, rather than inserting unreachable
-/// unsupported code into that backend's module. Full GLES soft support is open.
-pub(crate) fn adapt_for_device<'a>(source:Cow<'a,str>,soft:bool,device:&wgpu::Device)->Result<Cow<'a,str>> {
-    #[cfg(not(target_arch="wasm32"))]
-    if device.adapter_info().backend==wgpu::Backend::Gl {
-        super::validate_filter_backend(device.adapter_info().backend,soft)?;
-        return declare(source,false);
-    }
-    let _=device;
-    adapt(source,soft)
+/// On GLES, the raw blocker-search global aliases the same genuine depth view
+/// at a separate resource binding. Comparison/filter math remains unchanged.
+pub(crate) fn adapt_for_device<'a>(source:Cow<'a,str>,soft:bool,device:&wgpu::Device)->Result<Cow<'a,str>>{
+    let source=adapt(source,soft)?;
+    if super::portable::needed(device){super::portable::adapt(source,device)}else{Ok(source)}
 }
 pub(crate) fn adapt<'a>(source: Cow<'a, str>, soft: bool) -> Result<Cow<'a, str>> {
-    if (cfg!(target_arch="wasm32") && !soft)
-        || !source.contains("fn source_sun_visibility(")
+    if !source.contains("fn source_sun_visibility(")
         || !source.contains("source_sun_depth:texture_depth_2d")
     {
         return declare(source,soft);
@@ -285,9 +274,6 @@ pub(crate) fn adapt<'a>(source: Cow<'a, str>, soft: bool) -> Result<Cow<'a, str>
             .find("\n}")
             .context("Source sun filter end")?
         + 2;
-    #[cfg(target_arch="wasm32")]
-    let filter=FILTER.to_owned();
-    #[cfg(not(target_arch="wasm32"))]
     let filter=format!("{}\n{}\nfn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{{if(SOURCE_SUN_SOFT_FILTER){{return source_sun_visibility_soft(world,normal);}}return source_sun_visibility_high(world,normal);}}",source[helper..end].replacen("fn source_sun_visibility(","fn source_sun_visibility_high(",1),FILTER.replacen("fn source_sun_visibility(","fn source_sun_visibility_soft(",1));
     let filter_bytes=filter.len();
     edits.push((helper, filter));

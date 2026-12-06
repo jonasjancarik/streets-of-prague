@@ -1,7 +1,6 @@
 //! Representative live native stone2–4. Other facade kinds remain actual
 //! complete FlatLit geometry. This consumes the existing coherent HDR/atmosphere
 //! profile; it does not choose a backend or admit whole building/postFX parity.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNativeStone; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use super::{CameraUniform, shared_lighting::LightingUniform};

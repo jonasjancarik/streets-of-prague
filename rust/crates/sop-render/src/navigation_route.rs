@@ -1,5 +1,4 @@
 //! Source Basic chevron ribbon input. No graph, ground or movement owner.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Gpu; pipeline; owner,samples=>{owner.samples=samples;});
 use anyhow::{Result, ensure};
 pub const MAX_VERTICES: usize = 32768;

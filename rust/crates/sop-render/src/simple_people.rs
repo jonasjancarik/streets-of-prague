@@ -1,6 +1,5 @@
 //! Genuine source FigureKit/VAT + PARTS/Look fallback. This shares foreground
 //! assets but owns its independent city-instance stream, never player state.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadySimplePeople; legacy, source; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 use crate::{
     Renderer,
