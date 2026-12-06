@@ -110,7 +110,7 @@ fn real_home_four_wheel_pair_impl(class:FourWheelClass,variant:Option<&str>,impo
         let footprint=source_support_footprint(&probe,matrix).unwrap();
         assert_eq!(footprint.bounds,[region[0][0],region[0][1],region[1][0],region[1][1]]);
         assert!((region[1][1]-probe.y-12.025).abs()<1e-10);
-        assert!(region[1][1]>-56.12&&probe.y+8.<-56.12,"actual long body needs the adjoining2_2 support that an8m proxy missed");
+        assert!(region[1][1]>-56.12&&probe.y+8.< -56.12,"actual long body needs the adjoining2_2 support that an8m proxy missed");
         let before=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len());
         assert!(matches!(scene.prepare_r2_support_original(None,Some((&probe,matrix))),Err(Error::Support(TileId(2,2)))));
         assert!(scene.support_demands().any(|d|d.tile==TileId(2,2)&&d.required));
