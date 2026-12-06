@@ -6,6 +6,7 @@ pub const KEEP: f64 = 1.2;
 pub const VERTICES: usize = 479;
 pub const INDICES: usize = 1098;
 pub const GEOMETRY_BYTES: usize = VERTICES * 32 + INDICES * 4;
+const _: () = assert!(INDICES.is_multiple_of(3));
 pub struct Geometry {
     pub vertices: [[f32; 8]; VERTICES],
     pub indices: [u32; INDICES],
@@ -138,7 +139,7 @@ pub fn geometry() -> Geometry {
     assert_eq!((b.v, b.i), (VERTICES, INDICES));
     // Three BufferGeometry.computeVertexNormals: double cross products added to
     // the Float32 normal attribute after each triangle, then normalized once.
-    for ids in b.out.indices.chunks_exact(3) {
+    for ids in b.out.indices.as_chunks::<3>().0 {
         let [a, c, d] = [ids[0] as usize, ids[1] as usize, ids[2] as usize];
         let p = |i: usize| std::array::from_fn::<_, 3, _>(|k| f64::from(b.out.vertices[i][k]));
         let (pa, pb, pc) = (p(a), p(c), p(d));
