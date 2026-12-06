@@ -720,7 +720,12 @@ impl Renderer {
         bank.frame.status = status;
         Ok(())
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn has_source_people_queue(&self)->bool{self.simple_people.as_ref().is_some_and(|bank|bank.scene.is_some()&&bank.source_queue.is_some())}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn mark_source_people_dirty(&self){if let Some(source)=self.simple_people.as_ref().and_then(|bank|bank.source_queue.as_ref()){source.dirty.store(true,std::sync::atomic::Ordering::Release);}}
     /// Native uses one prepaid full-row Queue prefix, flushed once per draw.
+
     #[cfg(not(target_arch="wasm32"))]
     pub fn poll_source_simple_people(&self)->Result<bool>{
         if !self.source_simple_queue_ready(){self.device.poll(wgpu::PollType::Poll).context("Source simple actual Queue completion poll")?;}
@@ -738,10 +743,12 @@ impl Renderer {
         if !source.dirty.load(Ordering::Acquire){return Ok(());}
         ensure!(source.pending.load(Ordering::Acquire)==0,"Source simple people prior Queue write is pending");
         source.dirty.store(false,Ordering::Release);
-        if bank.frame.packed.is_empty(){return Ok(());}
-        let bytes=bytemuck::cast_slice(&bank.frame.packed);self.queue.write_buffer(&bank.instances,0,bytes);
-        source.pending.store(1,Ordering::Release);
-        if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len() as u64;u.1+=1;}Ok(())
+        let mut wrote=self.flush_source_civilian_pose()?;wrote|=self.flush_source_foreground_pose()?;
+        if !bank.frame.packed.is_empty(){
+            let bytes=bytemuck::cast_slice(&bank.frame.packed);self.queue.write_buffer(&bank.instances,0,bytes);wrote=true;
+            if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len() as u64;u.1+=1;}
+        }
+        if wrote{source.pending.store(1,Ordering::Release);}Ok(())
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn submitted_source_simple_people(&self){

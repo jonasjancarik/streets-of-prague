@@ -195,6 +195,7 @@ pub fn picture_gpu_bytes(roles:[&sop_world::models::avatar::PreparedAvatar;2],li
     ensure!(total.total()<=PICTURE_GPU_BYTES,"Refuse complete actual picture family");Ok(total)
 }
 impl Renderer {
+    pub fn refuse_bins_queue_bytes(&self)->u64{(CAPACITY*size_of::<Packed>())as u64}
     /// Performed before any new family resource is allocated. A complete
     /// sequential role payload is a conservative upload overlap ceiling.
     pub fn preflight_refuse_pictures(&self,roles:[&sop_world::models::avatar::PreparedAvatar;2])->Result<crate::avatar::AvatarGpuBytes>{

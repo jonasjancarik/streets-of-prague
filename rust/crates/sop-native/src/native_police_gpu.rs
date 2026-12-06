@@ -12,7 +12,8 @@ pub struct Credit{
     failed_upload:Option<TemporaryGpu>,
 }
 impl Credit{
- pub fn reserve<T>(cache:&Cache<T>,r:&Renderer,assets:&Assets)->Result<Self>{
+ pub fn reserve(funding:&mut crate::streaming::ActorFunding<'_>,r:&Renderer,assets:&Assets)->Result<Option<Self>>{
+    let cache=funding.cache;
     let mut cpu=sop_render::police_cars::cpu_preparation_bytes(&assets.bodies)+std::mem::size_of::<Self>();
     let mut roles=0u64;
     for role in assets.roles(){cpu=cpu.checked_add(sop_render::city_avatars::source_police_people_cpu_capacity_bytes(role,PRIMARY)?).context("Native Police coordinator CPU")?;roles=roles.checked_add(r.source_police_people_gpu_bytes(role,PRIMARY)?.total()).context("Native Police roles GPU")?;}
@@ -20,29 +21,31 @@ impl Credit{
     ensure!(roles.checked_add(poses).is_some_and(|n|n<=64*1024*1024),"whole actual Police role family/recurring Queue guard");
     let resident=r.police_cars_gpu_bytes(&assets.bodies)?.checked_add(roles).context("Native Police current GPU")?;
     let recurring=r.police_cars_queue_bytes().checked_add(poses).context("Native Police recurring writes")?;
-    let cpu=cache.reserve_temporary_cpu(cpu).context("Native full Police coordinator prepayment")?;
-    let resident=cache.reserve_temporary_gpu(usize::try_from(resident)?).context("Native full Police current GPU prepayment")?;
-    let recurring=cache.reserve_temporary_gpu(usize::try_from(recurring)?).context("Native full Police single in-flight packet credit")?;
-    Ok(Self{cpu,resident,recurring,failed_upload:None})
+    let Some(cpu)=cache.reserve_temporary_cpu(cpu)else{return Ok(None);};
+    let recurring_bytes=usize::try_from(recurring)?;
+    let total=usize::try_from(resident)?.checked_add(recurring_bytes).context("Native full Police actual total GPU")?;
+    let Some(mut resident)=funding.reserve(total)else{return Ok(None);};
+    let recurring=resident.split_owned(recurring_bytes)?;
+    Ok(Some(Self{cpu,resident,recurring,failed_upload:None}))
  }
- pub async fn prepare<T>(&mut self,cache:&Cache<T>,r:&mut Renderer,assets:&Assets)->Result<()>{
+ pub async fn prepare(&mut self,funding:&mut crate::streaming::ActorFunding<'_>,r:&mut Renderer,assets:&Assets)->Result<bool>{
     ensure!(self.failed_upload.is_none(),"failed Police upload remains owned until device retirement");
     if !r.police_cars_ready(&assets.bodies){
         let bytes=usize::try_from(r.police_cars_gpu_bytes(&assets.bodies)?)?;
-        self.failed_upload=Some(cache.reserve_temporary_gpu(bytes).context("Native Police immutable car upload")?);
+        let Some(upload)=funding.reserve(bytes)else{return Ok(false);};self.failed_upload=Some(upload);
         let prepared=r.prepare_police_cars(&assets.bodies).await;
         r.wait_source_preparation().await?;
         let ready=prepared?;r.install_police_cars(ready,&assets.bodies)?;self.failed_upload=None;
     }
     for role in assets.roles(){if !r.source_police_people_ready_for(&role.source,PRIMARY){
         let bytes=usize::try_from(r.source_police_people_gpu_bytes(role,PRIMARY)?.total())?.checked_add(std::mem::size_of::<sop_world::models::avatar::AvatarUniform>()).context("Native Police actual uniform upload")?;
-        self.failed_upload=Some(cache.reserve_temporary_gpu(bytes).context("Native Police sequential uniform upload")?);
+        let Some(upload)=funding.reserve(bytes)else{return Ok(false);};self.failed_upload=Some(upload);
         let prepared=r.prepare_source_police_people(role,PRIMARY).await;
         r.wait_source_preparation().await?;
         let ready=prepared?;ensure!(ready.retained_cpu_bytes()<=sop_render::city_avatars::source_police_people_cpu_capacity_bytes(role,PRIMARY)?,"Native actual full officer coordinator");
         r.install_police_people(ready,&role.source)?;self.failed_upload=None;
     }}
-    Ok(())
+    Ok(true)
  }
  pub fn bytes(&self)->(usize,usize,usize,usize){(self.cpu.bytes(),self.resident.bytes(),self.recurring.bytes(),self.failed_upload.as_ref().map_or(0,TemporaryGpu::bytes))}
 }

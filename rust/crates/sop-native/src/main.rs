@@ -72,6 +72,10 @@ mod native_source_hatch;
 mod native_crowd;
 mod native_crowd_main;
 mod native_crowd_view;
+mod native_avatar_donor_data;
+mod native_avatar_donors;
+mod native_avatar_donors_main;
+mod native_service_gpu;
 mod native_inspector_view;
 mod native_cycle_scene;
 #[allow(
@@ -802,6 +806,11 @@ struct Gpu {
     target_failed_credit:Option<native_render_targets::Credit>,
     aa_failed_credit:Option<native_antialiasing::Credit>,
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
+    foreground_credit:Option<native_service_gpu::Credit>,
+    foreground_candidate_credit:Option<native_service_gpu::Credit>,
+    donor_credit:Option<native_avatar_donors::GpuCredit>,
+    service_credit:[Option<native_service_gpu::Credit>;3],
+    service_candidate_credit:[Option<native_service_gpu::Credit>;3],
     simple_people_credit:Option<native_simple_people_gpu::Credit>,
     ironwork_credit:Option<native_street_ironwork::GpuCredit>,
     castle_credit:Option<native_castle_horizon::Credit>,
@@ -1087,6 +1096,7 @@ struct App {
     camera_jitter: [f64; 2],
     camera_random: sop_core::random::SessionRandom,
     crowd_visuals: Option<native_crowd_view::CivilianView>,
+    avatar_donor_warm:Option<Box<native_avatar_donors::Warm>>,
     cycle_visuals: Option<native_cycle_view::CycleView>,
     people_visuals: Option<native_people_view::PeopleView>,
     cycle_contacts: Option<native_motion_bridge::cycles::NativeCycleContacts>,
@@ -5362,13 +5372,19 @@ impl App {
             let reservation = (|| -> Result<_> {
                 let cpu = sop_render::city_avatars::source_people_cpu_capacity_bytes(prepared, 48)?;
                 let gpu = sop_render::city_avatars::source_people_gpu_bytes(prepared, &wgpu::Limits::default(), 48)?;
-                native_gpu_retirement::CityPeopleCredit::reserve(&self.streaming.as_ref().expect("checked Cache").cache, cpu, usize::try_from(gpu.total())?, 48 * sop_render::city_avatars::PACKED_POSE_BYTES)
+                native_gpu_retirement::CityPeopleCredit::reserve(&self.streaming.as_ref().expect("checked Cache").cache, cpu, usize::try_from(gpu.total())?+sop_render::city_avatars::packed_queue_ceiling(48)?-48*sop_render::city_avatars::PACKED_POSE_BYTES, 48 * sop_render::city_avatars::PACKED_POSE_BYTES)
             })();
             match reservation {
                 Ok(credit) => Some(credit),
                 Err(error) => { let _ = proxy.send_event(Event::Failed(Some(generation), format!("Source M013 picture admission: {error:#}"))); return; }
             }
         } else { None };
+        let foreground_credit=match (||->Result<_>{
+            match self.streaming.as_ref().zip(mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref())){
+                Some((stream,source))=>Ok(Some(native_service_gpu::Credit::reserve_cache(&stream.cache,native_service_gpu::Quote::foreground_cold(source)?)?)),
+                None=>Ok(None),
+            }
+        })(){Ok(credit)=>credit,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source SELF picture admission: {error:#}")));return;}};
         let inspector_requested=self.options.police;
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let external_bike=self.options.rapier_r2;
@@ -5528,6 +5544,7 @@ impl App {
                 let mut ironwork_credit=ironwork_credit;
                 let mut castle_credit=castle_credit;
                 let mut city_people_credit = city_people_credit;
+                let mut foreground_credit=foreground_credit;
                 let mut simple_people_credit=simple_people_credit;
                 let mut indicator_credit = indicator_credit;
                 let mesh = if let Some(mvp) = &mvp {
@@ -5603,7 +5620,10 @@ impl App {
                     renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
                     renderer.prepare_canopy().await?;
                     if let Some(source) = &mvp.detailed_avatar {
+                        if let Some(credit)=&mut foreground_credit{credit.begin(&renderer.device);}
                         let ready = renderer.prepare_avatar(source).await?;
+                        renderer.wait_source_preparation().await?;
+                        let actual=ready.retained_bytes();
                         renderer.install_avatar(
                             ready,
                             &source.source,
@@ -5611,6 +5631,8 @@ impl App {
                                 .as_ref()
                                 .context("initial avatar packet absent")?,
                         )?;
+                        renderer.wait_source_preparation().await?;
+                        if let Some(credit)=&mut foreground_credit{credit.acknowledged(actual)?;}
                     }
                     if let Some(source) = &mvp.formed_hatch {
                         let ready = match &hatch_budget{Some(b)=>renderer.prepare_hatch_pair(source,b).await?,None=>renderer.prepare_hatch(source).await?};
@@ -5918,7 +5940,7 @@ impl App {
                     } else {
                         renderer.prepare_city_avatars(&source, if cycle_source.is_some() {if inspector_requested{3}else{2}} else {1}).await?
                     };
-                    if let Some(credit) = city_people_credit.as_mut() { credit.prepared(ready.retained_cpu_bytes(), usize::try_from(ready.retained_bytes())?)?; }
+                    if let Some(credit) = city_people_credit.as_mut() { credit.prepared(ready.retained_cpu_bytes(), usize::try_from(ready.retained_bytes())?)?;credit.actual_pose_queue(usize::try_from(ready.queue_bytes())?)?; }
                     renderer.install_city_avatars(ready, &source.source)?;
                 }
                 if let Some(source) = cycle_source {
@@ -6078,7 +6100,7 @@ impl App {
                     signal_head_error,
                     metro_error,
                     traffic_driver_error,
-                    city_people_credit,simple_people_credit,
+                    city_people_credit,foreground_credit,foreground_candidate_credit:None,donor_credit:None,service_credit:std::array::from_fn(|_|None),service_candidate_credit:std::array::from_fn(|_|None),simple_people_credit,
                     police_credit:None,police_air_credit:None,police_air_failed_credit:None,
                     indicator_credit,
                     parking_picture_cpu,parking_picture_gpu,
@@ -6735,6 +6757,7 @@ impl App {
             "person_crashes":self.person_crashes,"last_person_crash":self.last_person_crash.map(|s|format!("{s:?}")),
             "camera_shake":self.camera_shake,
             "visual":self.crowd_visuals.as_ref().map(|v|v.status()),
+            "avatar_donor_warm":self.avatar_donor_warm.as_ref().map(|v|v.status()),
             "render":self.gpu.as_ref().map(|g|g.renderer.city_avatar_status()),
             "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_buffer_bytes()),
             "gpu_texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_texture_bytes())})
@@ -6958,6 +6981,8 @@ impl App {
             "logical_capacity":self.gpu.as_ref().map(|g|g.renderer.city_car_logical_capacity()),
             "logical_cpu_reserved":self.gpu.as_ref().and_then(|g|g.parking_picture_cpu.as_ref()).map(|m|m.bytes()),
             "logical_gpu_buffer_and_upload_reserved":self.gpu.as_ref().and_then(|g|g.parking_picture_gpu.as_ref()).map(|m|m.bytes()),
+            "service_gpu_credit":self.gpu.as_ref().map(|gpu|gpu.service_credit.iter().map(|p|p.as_ref().map(|p|p.bytes())).collect::<Vec<_>>()),
+            "avatar_immutable_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.source_avatar_immutable_gpu_bytes()),
             "city_people_picture_reserved":self.gpu.as_ref().and_then(|g|g.city_people_credit.as_ref()).map(|p|p.bytes()),
             "hatch_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
             "ordinary_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
@@ -7760,6 +7785,7 @@ impl App {
         if let Err(error)=self.prepare_ferries(){self.ferries.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_boats(){self.boats.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_funicular(){self.funicular.error=Some(format!("{error:#}"));}
+        match self.prepare_civilian_donors(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{self.cycle_error=Some(format!("actual donor preparation: {error:#}"));if self.crowd_visuals.as_ref().is_some_and(|view|view.donors.is_some()){return;}}}
         self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}
         let pause_snapshot = self.pause_snapshot();
@@ -8768,7 +8794,7 @@ impl App {
             // cohort; the coarse inspector is suppressed only for that same ID.
             {let roles=civilian.instance().into_iter().chain(view.instances_with_inspector(detailed));
             let mut roles=roles.peekable();
-            if let Some(first)=roles.peek().copied(){let mut cohort=[first;50];let mut count=0;for role in roles{anyhow::ensure!(count<cohort.len(),"actual shared avatar packet capacity");cohort[count]=role;count+=1;}anyhow::ensure!(count<=48,"Source tier shared M013 reservation bound");gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}else{gpu.renderer.clear_city_avatars();}}
+            if let Some(first)=roles.peek().copied(){let mut cohort=[first;50];let mut count=0;for role in roles{anyhow::ensure!(count<cohort.len(),"actual shared avatar packet capacity");cohort[count]=role;count+=1;}anyhow::ensure!(count<=48,"Source tier shared M013 reservation bound");if let Some(donors)=&civilian.donors{let first=cohort[0];let donor=|packet:&sop_world::models::avatar::AvatarDrawPacket|donors.sources.iter().position(|source|packet.owns(&source.source)).context("actual full packet donor absent");let initial=sop_render::city_avatars::DonorInstance{donor:donor(first.packet)? as u8,id:first.id,packet:first.packet};let mut rows=[initial;48];for (dst,input)in rows.iter_mut().zip(&cohort[..count]){*dst=sop_render::city_avatars::DonorInstance{donor:donor(input.packet)? as u8,id:input.id,packet:input.packet};}gpu.renderer.update_source_civilian_donors(&donors.sources,&rows[..count])?;}else{gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}}else{gpu.renderer.clear_city_avatars();}}
             let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten().filter(|p|detailed.is_none_or(|d|d.id!=p.id));
             view.render_with_player_and_inspector(&mut gpu.renderer,&mvp.avatar,cycle_packet,simple_packet,inspector)
         } else {
@@ -9888,6 +9914,10 @@ impl ApplicationHandler<Event> for App {
                 metro_source,
                 street_lamp_source,
             ) => {
+                // This new canonical scene cancels only unpublished synchronous
+                // asset warming. Its paid Renderer resources/Queue remain owned;
+                // accepted complete donor data stays in the old owners to handoff.
+                self.avatar_donor_warm=None;
                 let mut ironwork_handoff=None;
                 let mut castle_handoff=None;
                 let mut wood_handoff=None;
@@ -11765,7 +11795,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         camera_shake: 0.,
         camera_jitter: [0.; 2],
         camera_random: Default::default(),
-        crowd_visuals: None,
+        crowd_visuals: None,avatar_donor_warm:None,
         cycle_visuals: None,
         people_visuals: None,
         cycle_contacts: None,

@@ -249,7 +249,7 @@ impl App {
         if !self.options.refuse {
             return Ok(());
         }
-        let Some(stream) = &self.streaming else {
+        let Some(stream) = &mut self.streaming else {
             return Ok(());
         };
 
@@ -361,6 +361,13 @@ impl App {
                 let _preparation = extra;
                 gpu.renderer
                     .preflight_refuse_pictures([&assets.workers[0], &assets.workers[1]])?;
+                {
+                    let mut funding=stream.actor_funding();let cache=funding.cache;
+                    let ready=self.runtime.block_on(async{for role in &assets.workers{if !gpu.renderer.prepare_source_avatar_immutable(cache,role,&mut|bytes|funding.reserve(bytes)).await?{return Ok::<bool,anyhow::Error>(false);}}Ok(true)})?;
+                    if !ready{return Ok(());}
+                    if gpu.service_candidate_credit[2].is_none(){let quote=native_service_gpu::Quote::refuse(&gpu.renderer,&assets)?;let Some(credit)=native_service_gpu::Credit::reserve(&mut funding,quote)?else{return Ok(());};gpu.service_candidate_credit[2]=Some(credit);}
+                    gpu.service_candidate_credit[2].as_mut().expect("actual funded service candidate").begin(&gpu.renderer.device);
+                }
                 self.refuse.gpu_attempt = Some(gpu.renderer.owner_stamp());
                 let result = self.runtime.block_on(async {
                     let bins = gpu.renderer.prepare_refuse_bins(&assets.bins).await?;
@@ -375,6 +382,7 @@ impl App {
                     }
                     Ok::<(), anyhow::Error>(())
                 });
+                if result.is_ok(){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;let actual=gpu.renderer.retained_refuse_bin_buffer_bytes()+gpu.renderer.refuse_people_status().map_or(0,|p|p.buffers+p.textures);gpu.service_candidate_credit[2].as_mut().expect("actual funded service candidate").acknowledged(actual)?;gpu.service_credit[2]=gpu.service_candidate_credit[2].take();}
                 self.refuse.gpu_error = result.err().map(|e| format!("{e:#}"));
             }
             let cpu = gpu.renderer.refuse_people_status().map_or(0, |s| s.cpu)

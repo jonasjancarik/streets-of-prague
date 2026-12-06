@@ -43,6 +43,7 @@ impl Key {
             donor: 9,
         }
     }
+    pub fn mounted_donor(id:CityActorId,donor:usize)->Self{assert!(donor<14,"actual mounted Source donor");Self{donor:donor as u8,..Self::mounted(id)}}
     pub fn role(id: CityActorId, revision: Revision, member: usize) -> Self {
         assert!(member < 2, "actual role donor member");
         let kind = match revision {

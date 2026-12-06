@@ -55,7 +55,7 @@ impl Renderer {
         let queue=if copied==0{0}else{crate::road_pose::Bank::padded_bytes(copied,mode)?};
         ensure!(resident.checked_add(bytes).and_then(|n|n.checked_add(queue)).is_some_and(|n|n<=super::super::MAX_AVATAR_GPU_BYTES as u64),"whole Police roles current/candidate/Queue ceiling");
         let growth=bytes.checked_sub(pose_bytes(mode,current.frame.status.capacity)).context("Police actual pose growth")?;
-        Ok(PolicePoseRoomBytes{candidate_gpu:bytes,queue_gpu:queue,candidate_cpu:size_of::<ReadyPolicePoseRoom>()+size_of::<PolicePoseRoomRequest>()+capacity*(size_of::<Packed>()+2*size_of::<u64>())+size_of::<wgpu::BindGroupLayout>(),resident_growth:growth,recurring_growth:growth})
+        Ok(PolicePoseRoomBytes{candidate_gpu:bytes,queue_gpu:queue,candidate_cpu:SHARED_POSE_CPU_BYTES+size_of::<ReadyPolicePoseRoom>()+size_of::<PolicePoseRoomRequest>()+capacity*(size_of::<Packed>()+2*size_of::<u64>())+size_of::<wgpu::BindGroupLayout>(),resident_growth:growth,recurring_growth:growth})
     }
     pub async fn prepare_source_police_pose_room(&self,source:&AvatarSource,capacity:usize)->Result<ReadyPolicePoseRoom>{
         self.request_source_police_pose_room(source,capacity)?.run().await
@@ -84,7 +84,7 @@ impl Renderer {
         match(&old.scene,&ready.scene){(None,None)=>{},(Some(a),Some(b))=>ensure!(Arc::ptr_eq(&a.token,&b.token)&&a.generation==b.generation&&a.profile==b.profile&&a.samples==b.samples,"Police pose candidate scene changed"),_=>anyhow::bail!("Police pose candidate scene profile changed")}
         ensure!(old.frame.ids==ready.frame.ids&&bytemuck::cast_slice::<Packed,u8>(&old.frame.packed)==bytemuck::cast_slice::<Packed,u8>(&ready.frame.packed),"Police accepted picture changed before pose publication");
         let old=self.police_people[member].as_mut().expect("validated Police pose owner");
-        old.pose=ready.pose;old.bind=ready.bind;old.frame=ready.frame;
+        old.pose=Arc::new(ready.pose);old.bind=ready.bind;old.frame=ready.frame;
         #[cfg(not(target_arch="wasm32"))]
         if let Some(bind)=ready.coarse_bind{old.coarse.as_mut().expect("same role coarse candidate").install_binding(bind);}
         Ok(())

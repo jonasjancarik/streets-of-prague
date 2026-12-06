@@ -165,6 +165,13 @@ pub struct TemporaryGpu {used:Arc<AtomicUsize>,bytes:usize}
 pub const GPU_LEDGER_CPU_BYTES:usize=std::mem::size_of::<AtomicUsize>()+2*std::mem::size_of::<usize>();
 impl TemporaryGpu {
  pub fn bytes(&self)->usize{self.bytes}
+ /// Exclusively divide ONE already-paid owner. No acquire/refund/re-reserve;
+ /// both returned shares retain the exact same ledger until real destruction.
+ pub fn split_owned(&mut self,bytes:usize)->Result<Self>{
+  ensure!(bytes<=self.bytes,"GPU split exceeds owned credit");
+  self.bytes-=bytes;Ok(Self{used:Arc::clone(&self.used),bytes})
+ }
+
  /// Validate before resource publication. The accepted transfer is infallible
  /// and never drops/re-reserves credit between old and new resource owners.
  pub fn prepare_transfer<'a>(&'a mut self,candidate:&'a mut Self,new_bytes:usize)->Result<GpuTransfer<'a>>{
@@ -830,6 +837,17 @@ mod signed_grid_tests {
         cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:TileId(0,0),priority:0,required:true}]).unwrap();
         let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok(((),8))));
         assert!(cache.reserve_upload(ticket,30)); // unpublished allocation counts too
+        {
+            let mut combined=cache.reserve_temporary_gpu(60).unwrap();
+            let queued=combined.split_owned(20).unwrap();
+            assert_eq!((combined.bytes(),queued.bytes()),(40,20));
+            assert_eq!(cache.counts().external_gpu_bytes,60);
+            assert!(combined.split_owned(41).is_err());
+            assert_eq!((combined.bytes(),cache.counts().external_gpu_bytes),(40,60));
+            assert!(cache.owns_temporary_gpu(&combined)&&cache.owns_temporary_gpu(&queued));
+            drop(combined);assert_eq!(cache.counts().external_gpu_bytes,20);
+            drop(queued);assert_eq!(cache.counts().external_gpu_bytes,0);
+        }
         let mut current=cache.reserve_temporary_gpu(40).unwrap();
         assert!(cache.reserve_temporary_gpu(31).is_none());
         let mut candidate=cache.reserve_temporary_gpu(30).unwrap();

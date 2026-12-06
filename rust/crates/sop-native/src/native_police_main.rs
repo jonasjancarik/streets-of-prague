@@ -789,7 +789,7 @@ impl App {
         if !self.options.police {
             return;
         }
-        let Some(stream) = &self.streaming else {
+        let Some(stream) = &mut self.streaming else {
             return;
         };
         if self.police.assets.is_none() && !self.police.loading && self.police.error.is_none() {
@@ -836,11 +836,14 @@ impl App {
         }
         if self.options.rapier_r2 {
             let Some(gpu)=&mut self.gpu else{return;};
-            let result=(||->Result<()>{
-                if gpu.police_credit.is_none(){gpu.police_credit=Some(crate::native_police_gpu::Credit::reserve(&stream.cache,&gpu.renderer,assets)?);}
-                self.runtime.block_on(gpu.police_credit.as_mut().expect("paid Police owner").prepare(&stream.cache,&mut gpu.renderer,assets))
+            let result=(||->Result<bool>{
+                let mut funding=stream.actor_funding();let cache=funding.cache;
+                let ready=self.runtime.block_on(async{for role in assets.roles(){if !gpu.renderer.prepare_source_avatar_immutable(cache,role,&mut|bytes|funding.reserve(bytes)).await?{return Ok::<bool,anyhow::Error>(false);}}Ok(true)})?;
+                if !ready{return Ok(false);}
+                if gpu.police_credit.is_none(){let Some(credit)=crate::native_police_gpu::Credit::reserve(&mut funding,&gpu.renderer,assets)?else{return Ok(false);};gpu.police_credit=Some(credit);}
+                self.runtime.block_on(gpu.police_credit.as_mut().expect("paid Police owner").prepare(&mut funding,&mut gpu.renderer,assets))
             })();
-            if let Err(error)=result{self.police.gpu_error=Some(format!("full Native Police admission: {error:#}"));return;}
+            match result{Ok(true)=>{},Ok(false)=>return,Err(error)=>{self.police.gpu_error=Some(format!("full Native Police admission: {error:#}"));return;}}
             self.police.gpu_error=None;
         }else{
         if let Some(gpu) = &mut self.gpu {

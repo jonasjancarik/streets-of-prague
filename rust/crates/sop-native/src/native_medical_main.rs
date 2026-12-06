@@ -429,7 +429,7 @@ impl App {
         if !self.options.ambulances {
             return Ok(());
         }
-        let Some(stream) = &self.streaming else {
+        let Some(stream) = &mut self.streaming else {
             return Ok(());
         };
         if self
@@ -518,6 +518,13 @@ impl App {
                     Some(permit)
                 };
                 let _gpu_preparation = extra;
+                {
+                    let mut funding=stream.actor_funding();let cache=funding.cache;
+                    let ready=self.runtime.block_on(async{for role in &assets.medics{if !gpu.renderer.prepare_source_avatar_immutable(cache,role,&mut|bytes|funding.reserve(bytes)).await?{return Ok::<bool,anyhow::Error>(false);}}Ok(true)})?;
+                    if !ready{return Ok(());}
+                    if gpu.service_candidate_credit[0].is_none(){let quote=native_service_gpu::Quote::medical(&gpu.renderer,&assets)?;let Some(credit)=native_service_gpu::Credit::reserve(&mut funding,quote)?else{return Ok(());};gpu.service_candidate_credit[0]=Some(credit);}
+                    gpu.service_candidate_credit[0].as_mut().expect("actual funded service candidate").begin(&gpu.renderer.device);
+                }
                 self.medical.gpu_attempt = Some(gpu.renderer.owner_stamp());
                 let result = self.runtime.block_on(async {
                     let body = gpu.renderer.prepare_ambulances(&assets.body).await?;
@@ -529,6 +536,7 @@ impl App {
                     }
                     Ok::<(), anyhow::Error>(())
                 });
+                if result.is_ok(){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;let actual=gpu.renderer.ambulance_status().map_or(0,|p|p.buffers+p.textures)+gpu.renderer.medical_people_status().map_or(0,|p|p.buffers+p.textures);gpu.service_candidate_credit[0].as_mut().expect("actual funded service candidate").acknowledged(actual)?;gpu.service_credit[0]=gpu.service_candidate_credit[0].take();}
                 self.medical.gpu_error = result.err().map(|e| format!("{e:#}"));
             }
             let gpu_cpu = gpu.renderer.ambulance_status().map_or(0, |p| p.cpu)

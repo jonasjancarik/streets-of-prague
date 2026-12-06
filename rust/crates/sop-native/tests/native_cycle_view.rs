@@ -1,4 +1,7 @@
 #[allow(dead_code)]
+#[path="../src/native_avatar_donor_data.rs"]
+mod native_avatar_donor_data;
+#[allow(dead_code)]
 #[path = "../src/native_bag_placement.rs"]
 mod native_bag_placement;
 #[allow(dead_code)]

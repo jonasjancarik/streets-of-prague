@@ -60,6 +60,7 @@ pub enum AvatarAlpha {
     Opaque,
     Mask(f32),
 }
+#[derive(Clone)]
 pub struct AvatarMaterial {
     pub name: String,
     pub base_color: [f32; 4],
@@ -71,6 +72,7 @@ pub struct AvatarMaterial {
     pub normal_image: Option<usize>,
     pub double_sided: bool,
 }
+#[derive(Clone)]
 pub struct AvatarDraw {
     pub vertices: Range<usize>,
     pub indices: Range<u32>,
@@ -92,11 +94,13 @@ impl AvatarLocal {
         )
     }
 }
+#[derive(Clone)]
 pub struct AvatarNode {
     pub name: String,
     pub parent: Option<usize>,
     pub local: AvatarLocal,
 }
+#[derive(Clone)]
 pub struct AvatarRig {
     pub nodes: Vec<AvatarNode>,
     pub order: Vec<usize>,
@@ -117,6 +121,7 @@ impl AvatarRig {
         result
     }
 }
+#[derive(Clone)]
 pub struct AvatarImage {
     pub name: String,
     pub encoded: Vec<u8>,
@@ -124,6 +129,7 @@ pub struct AvatarImage {
 }
 /// Geometry/skin/material source preparation only. It cannot activate a renderer:
 /// clips, retained evaluation and complete GPU material readiness are later gates.
+#[derive(Clone)]
 pub struct AvatarSource {
     pub choice: AvatarChoice,
     pub vertices: Vec<ActorVertex>,

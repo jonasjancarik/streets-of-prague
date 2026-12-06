@@ -138,6 +138,17 @@ impl AvatarEvaluator {
     /// Reusable Source-role scratch. No actor action/time is advanced and no
     /// source random draw occurs. Reset every mutable mixer field before a
     /// different full identity supplies its complete current action snapshot.
+    /// One unowned Source-action scratch can serve another authenticated rig
+    /// with the SAME prepaid node storage. Every mixer field is reset; packets
+    /// already produced own their palette bits and retain their original model.
+    pub fn rebind_source_scratch(&mut self,source:&AvatarSource,clips:&AvatarClips)->Result<()> {
+        if source.owns(&self.source)&&clips.owns(source)&&Arc::ptr_eq(&self.clips.0,&clips.evaluation_identity.0){return Ok(());}
+        let n=source.rig.nodes.len();
+        ensure!(clips.owns(source)&&clips.clips.len()<=64&&self.rest.len()==n&&self.locals.len()==n&&self.globals.len()==n,"same paid donor scratch node room");
+        ensure!(clips.clips.iter().all(|clip|clip.tracks.iter().all(|track|track.node<n&&(track.keys.len()==1||track.keys.len()==clip.times.len()))),"actual donor scratch fitted tracks");
+        for (rest,node) in self.rest.iter_mut().zip(&source.rig.nodes){*rest=node.local;}
+        self.source=source.identity();self.clips=clips.evaluation_identity.clone();self.reset_source_action(source,clips)
+    }
     pub fn reset_source_action(&mut self, source:&AvatarSource, clips:&AvatarClips)->Result<()> {
         ensure!(source.owns(&self.source) && clips.owns(source)
             && Arc::ptr_eq(&self.clips.0,&clips.evaluation_identity.0),

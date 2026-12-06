@@ -123,6 +123,8 @@ pub fn shader() -> Result<String> {
     Ok(format!("{}\n{}", &s[..at], include_str!("fire_gear.wgsl")))
 }
 impl Renderer {
+    pub fn fire_gear_gpu_bytes(&self,source:&PreparedFire)->u64{(source.gear_vertices(GearKind::Helmet).len()+source.gear_vertices(GearKind::Nozzle).len()+8*6*size_of::<[f32;9]>()+(CAPACITY*2+HOSES)*64)as u64}
+    pub fn fire_gear_queue_bytes(&self)->u64{((CAPACITY*2+HOSES)*64)as u64}
     pub async fn prepare_fire_gear(&self, source: &PreparedFire) -> Result<ReadyGear> {
         let scene = self
             .source_scene

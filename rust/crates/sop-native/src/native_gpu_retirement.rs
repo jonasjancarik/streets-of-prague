@@ -21,6 +21,7 @@ pub fn take<T>(
 pub struct CityPeopleCredit {
     cpu: sop_world::streaming::TemporaryCpu,
     gpu: sop_world::streaming::TemporaryGpu,
+    recurring: sop_world::streaming::TemporaryGpu,
     upload_cpu: Option<sop_world::streaming::TemporaryCpu>,
     upload_gpu: Option<sop_world::streaming::TemporaryGpu>,
 }
@@ -29,18 +30,26 @@ impl CityPeopleCredit {
         use anyhow::Context;
         let cpu = cache.reserve_temporary_cpu(cpu + std::mem::size_of::<Self>()).context("Source M013 coordinator/pose CPU credit")?;
         let gpu = cache.reserve_temporary_gpu(gpu).context("Source M013 retained GPU credit")?;
+        let recurring=cache.reserve_temporary_gpu(pose.next_multiple_of(4096)).context("Source civilian pose recurring Queue credit")?;
         let upload_cpu = cache.reserve_temporary_cpu(pose + std::mem::size_of::<sop_render::avatar::ReadyAvatar>()).context("Source M013 temporary pose CPU credit")?;
         let upload_gpu = cache.reserve_temporary_gpu(gpu.bytes() + std::mem::size_of::<sop_world::models::avatar::AvatarUniform>()).context("Source M013 upload/single-pose GPU credit")?;
-        Ok(Self { cpu, gpu, upload_cpu: Some(upload_cpu), upload_gpu: Some(upload_gpu) })
+        Ok(Self { cpu, gpu, recurring, upload_cpu: Some(upload_cpu), upload_gpu: Some(upload_gpu) })
     }
     pub fn prepared(&mut self, cpu: usize, gpu: usize) -> anyhow::Result<()> {
         anyhow::ensure!(cpu <= self.cpu.bytes() && gpu <= self.gpu.bytes(), "actual Source M013 retained invoice");
+        let mut unused=self.gpu.split_owned(0)?;self.gpu.prepare_transfer(&mut unused,gpu)?.publish();
         // prepare_role_avatars has submitted and waited for these actual writes.
         self.upload_gpu = None;
         self.upload_cpu = None;
         Ok(())
     }
-    pub fn bytes(&self) -> (usize, usize) { (self.cpu.bytes(), self.gpu.bytes()) }
+    pub fn acknowledged(&self)->bool{self.upload_cpu.is_none()&&self.upload_gpu.is_none()}
+    pub fn actual_pose_queue(&mut self,bytes:usize)->anyhow::Result<()>{
+        anyhow::ensure!(self.acknowledged()&&bytes<=self.recurring.bytes(),"actual acknowledged civilian pose Queue bound");
+        let mut unused=self.recurring.split_owned(0)?;self.recurring.prepare_transfer(&mut unused,bytes)?.publish();Ok(())
+    }
+    pub fn into_retained(mut self)->(sop_world::streaming::TemporaryCpu,sop_world::streaming::TemporaryGpu){assert!(self.acknowledged(),"actual M013 upload must acknowledge before shared ownership transfer");let total=self.gpu.bytes().checked_add(self.recurring.bytes()).expect("same actual adopted pose/current sum");self.gpu.prepare_transfer(&mut self.recurring,total).expect("same actual Cache pose/current ledger").publish();(self.cpu,self.gpu)}
+    pub fn bytes(&self) -> (usize, usize) { (self.cpu.bytes(), self.gpu.bytes()+self.recurring.bytes()) }
 }
 #[cfg(test)]
 mod tests {
@@ -99,20 +108,20 @@ mod tests {
         let gpu = 1024;
         let upload = gpu + std::mem::size_of::<sop_world::models::avatar::AvatarUniform>();
         let cache = sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget {
-            tiles: 1, jobs: 1, cpu_bytes: 3 * (cpu + temporary), gpu_bytes: 2 * gpu + upload - 1,
+            tiles: 1, jobs: 1, cpu_bytes: 3 * (cpu + temporary), gpu_bytes: 2 * (gpu+4096) + upload - 1,
         }).unwrap();
         let mut current = CityPeopleCredit::reserve(&cache, 1024, gpu, 128).unwrap();
         current.prepared(1024, gpu).unwrap();
-        assert_eq!(cache.counts().external_gpu_bytes, gpu);
+        assert_eq!(cache.counts().external_gpu_bytes, gpu+4096);
         let before = cache.counts().cpu_bytes;
         // Fails at upload admission, after retained CPU/GPU reservations.
         assert!(CityPeopleCredit::reserve(&cache, 1024, gpu, 128).is_err());
-        assert_eq!(cache.counts().external_gpu_bytes, gpu);
+        assert_eq!(cache.counts().external_gpu_bytes, gpu+4096);
         assert_eq!(cache.counts().cpu_bytes, before);
         let mut live = Some(current);
         let mut generation = 9;
         let (_, retired) = take(&mut live, &mut generation).unwrap().unwrap();
-        assert_eq!(cache.counts().external_gpu_bytes, gpu);
+        assert_eq!(cache.counts().external_gpu_bytes, gpu+4096);
         assert!(live.is_none());
         drop(retired);
         assert_eq!(cache.counts().external_gpu_bytes, 0);
@@ -126,4 +135,20 @@ mod tests {
         assert_eq!(live, Some(7));
         assert_eq!(generation, u64::MAX);
     }
+}
+
+/// Exact old/new Cache ownership for the historical bank before pool adoption.
+/// No renderer/resource changes occur in this synchronous handoff.
+pub struct CityPeopleTransfer{
+    cpu:Option<sop_world::streaming::TemporaryCpu>,gpu:Option<sop_world::streaming::TemporaryGpu>,recurring:Option<sop_world::streaming::TemporaryGpu>,
+    upload_cpu:Option<sop_world::streaming::TemporaryCpu>,upload_gpu:Option<sop_world::streaming::TemporaryGpu>,
+}
+impl CityPeopleTransfer{
+    pub fn prepare<T>(cache:&sop_world::streaming::Cache<T>,old:&CityPeopleCredit)->anyhow::Result<Self>{
+        use anyhow::Context;
+        let cpu=|old:&sop_world::streaming::TemporaryCpu|if cache.owns_temporary_cpu(old){Ok(None)}else{cache.reserve_temporary_cpu(old.bytes()).map(Some).context("incoming Cache actual civilian CPU")};
+        let gpu=|old:&sop_world::streaming::TemporaryGpu|if cache.owns_temporary_gpu(old){Ok(None)}else{cache.reserve_temporary_gpu(old.bytes()).map(Some).context("incoming Cache actual civilian current/Queue")};
+        Ok(Self{cpu:cpu(&old.cpu)?,gpu:gpu(&old.gpu)?,recurring:gpu(&old.recurring)?,upload_cpu:old.upload_cpu.as_ref().map(cpu).transpose()?.flatten(),upload_gpu:old.upload_gpu.as_ref().map(gpu).transpose()?.flatten()})
+    }
+    pub fn publish(self,old:&mut CityPeopleCredit){if let Some(value)=self.cpu{old.cpu=value;}if let Some(value)=self.gpu{old.gpu=value;}if let Some(value)=self.recurring{old.recurring=value;}if let Some(value)=self.upload_cpu{old.upload_cpu=Some(value);}if let Some(value)=self.upload_gpu{old.upload_gpu=Some(value);}}
 }

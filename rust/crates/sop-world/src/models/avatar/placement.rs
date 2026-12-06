@@ -109,6 +109,7 @@ pub struct AvatarPhonePose {
     pub model: DMat4,
     pub normal: DMat3,
 }
+#[derive(Clone)]
 pub struct AvatarPhone {
     pub vertices: Vec<ActorVertex>,
     pub surface: Vec<AvatarSurfaceVertex>,

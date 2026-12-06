@@ -83,6 +83,7 @@ impl ReadyParticles {
     }
 }
 impl Renderer {
+    pub fn fire_particles_gpu_bytes(&self)->u64{(CAPACITY*64)as u64}
     pub async fn prepare_fire_particles(&self, _source:&PreparedFire)->Result<ReadyParticles>{self.prepare_source_particles().await}
     /// Procedural Source effects depend on the actual Source scene/shader
     /// owner, not on unrelated engine, crew or aircraft geometry.
