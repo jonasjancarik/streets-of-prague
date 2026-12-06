@@ -110,7 +110,7 @@ impl City {
         &'a self,
         motion: &'a NativeMotion,
     ) -> impl Iterator<Item = Result<[[f64; 2]; 2]>> + 'a {
-        super::ridden::sources(&self.runtime.traffic, motion)
+        super::ridden::sources(&self.runtime.traffic,motion,self.wanted.police().map(|p|&*p.owner))
             .map(|c| {
                 let car = &c.vehicle.car;
                 // SAME canonical current/swept Source support, independent of view.
@@ -140,6 +140,13 @@ impl City {
             .chain(self.cycle_take.support_region().map(Ok))
             .chain(self.witness_support.map(Ok))
             .chain(self.player_exit_support.map(Ok))
+            .chain(self.wanted.police().into_iter().flat_map(|p|p.owner.support_regions()).map(|r|r.map_err(Into::into)))
+            .chain(self.wanted.police().into_iter().flat_map(|p|p.signals.source_ground_regions()).map(Ok))
+            .chain(self.wanted.police().and_then(|p|p.arrest.demand()).map(|p|Ok([[p[0]-380.,p[1]-380.],[p[0]+380.,p[1]+380.]])))
+    }
+    pub fn police_scene_regions(&self)->impl Iterator<Item=Result<[[f64;2];2]>>+'_ {
+        self.runtime.traffic.police_birth_region().transpose().into_iter().map(|r|r.map_err(Into::into))
+            .chain(self.wanted.police().into_iter().flat_map(|p|p.owner.birth_regions()).map(|r|r.map_err(Into::into)))
     }
     pub fn finish_tail(&mut self, index: &std::sync::Arc<sop_world::MapIndex>) -> Result<()> {
         ensure!(
@@ -147,6 +154,7 @@ impl City {
             "actual Traffic Population still owns Source tail"
         );
         self.control = None;
+        self.police_prefix=false;self.police_frozen=false;
         self.held = false;
         self.thaw(index)
     }

@@ -698,8 +698,13 @@ pub(super) fn solve(scene:&mut sop_physics::Scene,game:&mut Game,ground:&impl Gr
     solve_with_boarding(scene,game,ground,player,loose_owned,input,controls,road,epoch,riders,|_|false)
 }
 #[allow(clippy::too_many_arguments,reason="Same sole Scene step with the existing Source driver-release callback")]
-pub(super) fn solve_with_boarding(scene:&mut sop_physics::Scene,game:&mut Game,ground:&impl Ground,player:&mut NativePlayerVehicle,mut loose_owned:Option<&mut sop_core::traffic::CityVehicle>,input:&sop_physics::actors::Inputs,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,epoch:u64,riders:&mut sop_physics::ridden::Inputs<'_>,evict:impl FnMut(bool)->bool)->Result<bool>{
+pub(super) fn solve_with_boarding(scene:&mut sop_physics::Scene,game:&mut Game,ground:&impl Ground,player:&mut NativePlayerVehicle,loose_owned:Option<&mut sop_core::traffic::CityVehicle>,input:&sop_physics::actors::Inputs,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,epoch:u64,riders:&mut sop_physics::ridden::Inputs<'_>,evict:impl FnMut(bool)->bool)->Result<bool>{
+    solve_with_player_policy(scene,game,ground,player,loose_owned,input,controls,road,epoch,riders,false,evict)
+}
+#[allow(clippy::too_many_arguments,reason="Same sole Scene step with the existing Source arrest Walker owner")]
+pub(super) fn solve_with_player_policy(scene:&mut sop_physics::Scene,game:&mut Game,ground:&impl Ground,player:&mut NativePlayerVehicle,mut loose_owned:Option<&mut sop_core::traffic::CityVehicle>,input:&sop_physics::actors::Inputs,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,epoch:u64,riders:&mut sop_physics::ridden::Inputs<'_>,scripted:bool,evict:impl FnMut(bool)->bool)->Result<bool>{
     let mut options=player.play_options(sop_core::play::PlayOptions{road_conditions:road,..Default::default()});options.external_person_contacts=true;
+    options.external_walker_motion=scripted;
     let controlled=player.city_id();let original=player.original_present();let before=scene.steps();
     if !original&&controlled.is_none(){
         scene.run_r2_without_original(epoch,loose_owned.as_deref_mut().map(|v|(v.id(),&mut v.car,None)),input,road,riders).map_err(player_error)?;

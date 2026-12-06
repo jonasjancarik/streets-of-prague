@@ -79,7 +79,7 @@ impl Traffic {
             off_v: None,
             notice: None,
             controller: Default::default(),
-            bus:None,hired:false,refuse:None,
+            bus:None,hired:false,refuse:None,police_birth_step:false,
             kerb: Some(Kerb {
                 off: offset,
                 left: merge,

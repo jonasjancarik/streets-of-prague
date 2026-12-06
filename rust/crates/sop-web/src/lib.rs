@@ -96,6 +96,9 @@ mod native_service_packets;
 #[path="../../sop-native/src/native_police_view.rs"]
 #[allow(dead_code,reason="Canonical Police view retains Native wrappers beside the browser full-Source host")]
 mod native_police_view;
+#[path="../../sop-native/src/native_signal_placement.rs"]
+#[allow(dead_code,reason="Canonical pure placement owner retains Native presentation and parking accessors")]
+mod native_signal_placement;
 // Compatibility paths for the unchanged shared Source CPU owners. These
 // names do not add another state, allocator, body or movement implementation.
 #[cfg(target_arch="wasm32")]

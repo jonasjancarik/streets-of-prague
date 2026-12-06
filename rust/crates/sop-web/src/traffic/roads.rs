@@ -333,6 +333,13 @@ impl Roads {
     pub fn ready_tiles(&self) -> usize {
         self.rows.len()
     }
+    /// Police's actual bounded Ujezd domain. Ordinary Crowd/Traffic constructors
+    /// finish their original 380/330m subsets before this extra readiness work.
+    pub fn missing_police_domain(&self)->Result<Option<TileId>>{
+        let map=self.map.upgrade().context("Police navigation actual map lifetime")?;
+        ensure!(map.area=="ujezd"&&map.tiles.len()==25,"Police actual bounded navigation cohort");
+        Ok(map.tile_ids().find(|tile|!self.rows.contains_key(tile)))
+    }
 }
 
 mod police_navigation;

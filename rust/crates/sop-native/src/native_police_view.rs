@@ -49,17 +49,27 @@ impl native_police::Pictures for Ready<'_> {
 /// A full-Source caller must borrow the actual model-bound, prepaid room.
 /// Historical Native Ready retains its sixteen/eight admission unchanged.
 #[cfg(target_arch="wasm32")]
-pub struct SourceReady<'a>{pub renderer:&'a Renderer,pub view:&'a View,pub ids:&'a sop_core::city_identity::CityIds,pub bodies:usize,pub scene:&'a crate::native_physics::Scene,pub epoch:u64,pub map:&'a std::sync::Arc<sop_world::MapIndex>}
+pub enum SourceScene<'a,'s>{Cold(&'a crate::native_physics::Scene),Sealed(&'a std::cell::RefCell<&'s mut crate::native_physics::Scene>)}
 #[cfg(target_arch="wasm32")]
-impl native_police::Pictures for SourceReady<'_>{
+pub struct SourceReady<'a,'s>{pub renderer:&'a Renderer,pub view:&'a View,pub ids:&'a sop_core::city_identity::CityIds,pub bodies:usize,pub scene:SourceScene<'a,'s>,pub epoch:u64,pub sequence:Option<u64>,pub map:&'a std::sync::Arc<sop_world::MapIndex>}
+#[cfg(target_arch="wasm32")]
+impl native_police::Pictures for SourceReady<'_,'_>{
     fn preflight(&self,assets:&Assets,additional:usize)->Result<(),NetworkError>{
         if additional>self.ids.capacity()||self.bodies>=police_cars::MAX_INSTANCES{return Err(NetworkError::Limit("Source Police actual picture obligations"));}
         self.source_room(assets,self.ids)
     }
     fn source_room(&self,assets:&Assets,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
         let primary=ids.capacity();
+        let check=|scene:&crate::native_physics::Scene|scene.owns_index(self.map)&&match self.sequence{
+            None=>scene.r2_acknowledged(self.epoch).unwrap_or(false),
+            Some(sequence)=>scene.r2_contacts_stamp()==Ok((self.epoch,sequence)),
+        };
+        let actual_phase=match &self.scene{
+            SourceScene::Cold(scene)=>check(scene),
+            SourceScene::Sealed(scene)=>scene.try_borrow().is_ok_and(|scene|check(&scene)),
+        };
         if primary!=police_cars::MAX_INSTANCES||!self.ids.same_pool(ids)||self.view.people.capacity()!=primary
-            ||!self.scene.owns_index(self.map)||!self.scene.r2_acknowledged(self.epoch).unwrap_or(false)
+            ||!actual_phase
             ||!self.renderer.police_cars_ready(&assets.bodies)||!self.renderer.near_city_drivers_ready()
             ||assets.roles().iter().any(|role|!self.renderer.source_police_people_ready_for(&role.source,primary)){
             return Err(NetworkError::Invalid("full Source Police prepaid same-model picture room"));

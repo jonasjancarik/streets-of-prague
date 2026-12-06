@@ -75,6 +75,15 @@ pub(super) struct Motion {
     pub r: DMat3,
 }
 impl Physics {
+    /// Current Source COM motion after the SAME absorbed Car correction used
+    /// by handoff. Query-only: bent wheels do not remove a real moving peer.
+    /// Map axes [east,north,up]; no integration or transfer is performed.
+    pub fn query_motion(&self,car:&Car)->Option<([f64;3],[f64;3],[f64;3])>{
+        let profile=car.four_wheel()?;
+        if profile.physical_spec!=self.spec||profile.axles!=self.axles{return None;}
+        let current=self.absorbed_motion(car)?;
+        Some((current.p.to_array(),current.v.to_array(),current.omega.to_array()))
+    }
     /// Apply already committed Source contact/heading deltas to temporary
     /// scalars, without touching the old owner, allocating or integrating.
     pub(super) fn absorbed_motion(&self, car: &Car) -> Option<Motion> {

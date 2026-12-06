@@ -350,6 +350,13 @@ impl State {
             ..self.status
         }
     }
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn source_ground_regions(&self)->impl Iterator<Item=[[f64;2];2]>+'_ {
+        // The SAME unresolved Source perpendicular-road scan (at most16m),
+        // followed by genuinely gathered head heights. No separate placement.
+        self.heads.iter().filter(|h|h.road).map(|h|[[h.point[0]-17.,h.point[1]-17.],[h.point[0]+17.,h.point[1]+17.]])
+            .chain(self.near.iter().map(|n|{let h=self.heads[n.head];[[h.point[0]-1.,h.point[1]-1.],[h.point[0]+1.,h.point[1]+1.]]}))
+    }
     pub fn update(
         &mut self,
         graph: &DriveGraph,

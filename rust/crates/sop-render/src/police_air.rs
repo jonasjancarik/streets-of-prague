@@ -14,6 +14,9 @@ use std::{mem::size_of, ops::Range, sync::Arc};
 #[path = "police_air_fx.rs"]
 mod fx;
 pub use fx::{Spot, shader as effect_shader};
+#[path = "police_air/pose_room.rs"]
+mod pose_room;
+pub use pose_room::{AirPoseRoomBytes, AirPoseRoomRequest, ReadyAirPoseRoom};
 
 #[derive(Clone, Copy)]
 pub struct Instance {
@@ -119,6 +122,7 @@ struct Packed {
     specular: [f32; 4],
     paint: [f32; 4],
 }
+#[derive(Clone, PartialEq)]
 struct Draw {
     vertices: Range<u32>,
     row: u32,
@@ -479,6 +483,11 @@ impl Renderer {
         input: &[Instance],
     ) -> Result<()> {
         self.update_aircraft_iter(source, input.iter().copied().map(AircraftInstance::from))
+    }
+    /// Borrow an existing owned Source entry list; no duplicate input Vec or
+    /// aircraft/density cap is introduced for a browser host.
+    pub fn update_police_air_iter(&mut self,source:&PreparedPoliceAir,input:impl ExactSizeIterator<Item=Instance>+Clone)->Result<()>{
+        self.update_aircraft_iter(source,input.map(AircraftInstance::from))
     }
     /// One actual draw owner for police and player aircraft. The host combines
     /// already-owned packets before upload, so neither family clears the other.

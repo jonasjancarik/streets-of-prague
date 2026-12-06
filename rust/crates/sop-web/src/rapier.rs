@@ -20,6 +20,7 @@ pub struct State {
     pub owner:Option<Box<crate::van::Owner>>,
     pub(crate) input: Inputs,
     required: Vec<TileId>,
+    birth_required:Vec<TileId>,
     pub wait: Option<&'static str>,
     _charge: TemporaryCpu,
 }
@@ -46,7 +47,7 @@ impl State {
         const ASSET_COLD: usize = 512 * 1024;
         let host = Inputs::heap_capacity_bytes()
             + std::mem::size_of::<Self>()
-            + 9 * std::mem::size_of::<TileId>()
+            + 18 * std::mem::size_of::<TileId>()
             + 6 * std::mem::size_of::<usize>();
         let mut charge = cache
             .reserve_temporary_cpu(SCENE_BYTES + host + ASSET_COLD)
@@ -66,6 +67,7 @@ impl State {
             owner:None,
             input: Inputs::default(),
             required: Vec::with_capacity(9),
+            birth_required:Vec::with_capacity(9),
             wait: Some("source_colliders"),
             _charge: charge,
         })
@@ -79,9 +81,11 @@ impl State {
                 priority: 0,
             })
             .chain(self.scene.support_demands())
+            .chain(self.birth_required.iter().map(|&tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false}))
     }
     pub fn plan(&mut self, coverage: &Coverage, game: &Game) -> Result<()> {
         self.required.clear();
+        self.birth_required.clear();
         let mut positions=[None;2];let mut n=0;
         if let Some(owner)=self.owner.as_ref(){owner.positions(game,&mut|p,v|{positions[n]=Some((p,v));n+=1;})?;}
         else{let c=&game.car;positions[0]=Some(([c.x,c.y],[c.vx,c.vy]));}
@@ -94,9 +98,27 @@ impl State {
         }
         Ok(())
     }
+    /// Actual pending Police constructors borrow the existing canonical IR
+    /// page/cook lane. This cannot certify placement from a Ground-only donor.
+    pub fn plan_police_sources(&mut self,coverage:&Coverage,regions:impl Iterator<Item=Result<[[f64;2];2]>>)->Result<()>{
+        let mut union=[None;9];let mut count=0;
+        for tile in self.required.iter().copied().chain(self.scene.support_demands().map(|d|d.tile)){
+            if union.contains(&Some(tile)){continue;}
+            ensure!(count<union.len(),"complete current player/finite Source IR union exceeds existing room9: {union:?}, next={tile:?}");
+            union[count]=Some(tile);count+=1;
+        }
+        for region in regions{
+            for tile in coverage.source_support(region?)?{
+                if union.contains(&Some(tile)){continue;}
+                ensure!(count<union.len(),"complete player/finite/Police birth Source IR union exceeds existing room9: {union:?}, next={tile:?}");
+                union[count]=Some(tile);count+=1;
+                self.birth_required.push(tile);
+            }
+        }Ok(())
+    }
 
     pub fn needs(&self, ticket: Ticket, tile: &PreparedTile) -> bool {
-        (self.required.contains(&ticket.tile)
+        (self.required.contains(&ticket.tile)||self.birth_required.contains(&ticket.tile)
             || self.scene.support_demands().any(|d| d.tile == ticket.tile))
             && tile
                 .physics

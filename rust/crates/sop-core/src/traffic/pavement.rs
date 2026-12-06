@@ -179,7 +179,7 @@ impl Traffic {
             kerb: Some(prepared.kerb),
             bus: None,
             hired: false,
-            refuse: None,
+            refuse: None,police_birth_step:false,
         });
         Ok(())
     }

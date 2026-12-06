@@ -213,6 +213,7 @@ impl<S: Storage> Settings<S> {
     pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
     pub fn set_motion_ready(&mut self,ready:bool,asked_off:bool){self.motion_ready=ready;self.blur_asked_off=asked_off;}
     pub fn motion_blur(&self)->bool{self.prefs.motion_blur&&!self.blur_asked_off}
+    pub fn gun_difficulty(&self)->sop_core::police::GunDifficulty{self.prefs.difficulty}
     pub fn set_ambient_ready(&mut self,ready:bool,asked:Option<u8>){self.ambient_ready=ready;self.ambient_asked=asked;}
     pub fn ambient(&self)->u8{self.ambient_asked.unwrap_or(self.prefs.graphics.drawn().ao)}
     pub fn pending_ambient(&self)->Option<u8>{self.ambient_pending}

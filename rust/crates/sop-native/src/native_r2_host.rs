@@ -142,6 +142,13 @@ impl App {
         if let Some(traffic)=&mut self.city_traffic&&let Some(point)=traffic.release_refuse_birth(&world,u64::from(self.scene_epoch),self.physics.r2_next_sequence()?)?{
             self.refuse.waits.borrow_mut().target=Some(point);hold!("actual_refuse_first_physical_support");
         }
+        if let Some(traffic)=&mut self.city_traffic&&let Some(point)=traffic.release_police_birth(&world,u64::from(self.scene_epoch),self.physics.r2_next_sequence()?)?{
+            if let Some(police)=&mut self.police.owner{police.shot_readiness(Some(point));}
+            hold!("actual_police_patrol_first_physical_support");
+        }
+        if let Some(police)=&mut self.police.owner&&let Some(point)=police.release_source_births(&world,self.scene_epoch,self.physics.r2_next_sequence()?)?{
+            police.shot_readiness(Some(point));hold!("actual_police_first_physical_support");
+        }
 
         if self.r2_people.as_ref().is_none_or(|p|!p.owns(&mvp.avatar)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
         if self.game.walker.flight.is_some_and(|f|f.helicopter){

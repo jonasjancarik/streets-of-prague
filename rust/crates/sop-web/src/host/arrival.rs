@@ -19,7 +19,7 @@ impl WebGame{
         let signals=std::sync::Arc::new(sop_world::signals::Source::decode(source.index.clone(),&traffic.signals,&city.graph)?);
         city.runtime.traffic.install_signals(signals,&source.index)?;
         let data=session.baseline.as_ref().context("Source arrival imported document")?;
-        city.wanted=sop_core::police::Wanted::new(&city.graph,data.field_value(&["heat"])?.and_then(|v|v.as_f64()).context("Source arrival heat")?)?;
+        city.wanted=crate::police::Law::cold(&city.graph,data.field_value(&["heat"])?.and_then(|v|v.as_f64()).context("Source arrival heat")?)?;
         city.stock.saved();
         city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
         let owner=if let Some(restored)=restored{crate::van::Owner::restore_in_city(&source.cache,assets,&self.mvp,&mut game,restored,&ground,epoch,Some((&city.graph,&city.ids)))?}
@@ -47,6 +47,7 @@ impl WebGame{
         ensure!(a.physics.is_none(),"cold stock precedes candidate Scene adoption");
         let owner=a.owner.as_mut().context("same candidate cold body owner")?;
         if !a.city.boot(&mut a.game,owner,None,&ground,&self.mvp,traffic,roads,camera,radius,a.session.progress.clock.t,wardrobe,&mut a.session.random,field)?{return Ok(());}
+        if a.city.roads.missing_police_domain()?.is_some(){a.city.wait=Some("actual_source_police_navigation_cohort");return Ok(());}
         // All genuine CPU support is present BEFORE reserving the second
         // rigid Scene. Its allocation and final cooks remain prepaid together
         // with the old complete Scene; refusal never publishes the candidate.
@@ -57,6 +58,7 @@ impl WebGame{
             owner.picture(roads,&a.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,a.session.progress.clock.night())?;
             if let Some(d)=detailed.as_mut(){d.reset_original(&self.mvp,owner.player.original_storage(&a.game).0)?;d.update_with_owner(&self.mvp,&a.game,&ground,camera,0.,a.session.progress.clock.night(),Some((owner,roads)))?;}
         }
+        a.city.wanted.admit(&source.cache,&source.index,&a.city.roads,&a.city.runtime.traffic,&physics.owner.as_ref().context("same candidate actual motion")?.motion,&traffic.police,&gpu.renderer,source.density.as_ref().context("Source candidate actual arrival density")?,&physics.scene,a.city.epoch,a.city.police_air_seed)?;
         a.physics=Some(physics);a.detailed=detailed;a.ready=true;Ok(())
     }
     pub(super) fn publish_traffic_arrival(&mut self,raw:&str)->Result<()> {

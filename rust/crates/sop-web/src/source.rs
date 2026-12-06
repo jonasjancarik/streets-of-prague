@@ -80,6 +80,7 @@ pub(crate) mod arrival;
 pub(crate) mod roofs;
 pub(crate) mod grounds;
 pub(crate) mod weather_grounds;
+mod police_air;
 pub use job::{SourceJob,SourceResult};
 use job::{Work,Finished,Key};
 fn check_shell(tile:&PreparedTile,index:&Arc<MapIndex>)->Result<()>{
@@ -251,6 +252,11 @@ pub(crate) struct State {
     cold_wait:bool,
     /// Actual resident actor family resources (recipe bytes).
     actor_gpu: usize,
+    /// Actual Police resources are created only after whole resident admission,
+    /// with their individual immutable uploads owned through real Queue ACK.
+    police_gpu:usize,
+    pub(crate) police_air_capacity:usize,
+    police_air_cpu:Option<TemporaryCpu>,
     actor_queue: usize,
     actor_frame: Option<Arc<actor::Flight>>,
     actor_frame_cpu: Arc<AtomicUsize>,
@@ -437,6 +443,9 @@ impl State {
                 _retained: Arc::new(shared),
                 physics,cold_wait:false,
                 actor_gpu,
+                police_gpu:0,
+                police_air_capacity:1,
+                police_air_cpu:None,
                 actor_queue: 0,
                 actor_frame: None,
                 actor_frame_cpu: Arc::new(AtomicUsize::new(0)),
@@ -517,7 +526,7 @@ impl State {
     fn shed_optional(&mut self)->Result<Vec<Ticket>>{
         // Recovery only: the lost renderer's upload/Queue copies went with it.
         ensure!(self.upload.is_none()&&self.queue_hold.is_none(),"Source optional retirement during an upload");
-        let mut demand:Vec<Demand>=self.cache.residents().filter(|r|r.required()).map(|r|Demand{ cpu_required: false, gpu_requested: true,tile:r.ticket.tile,priority:r.priority(),required:true}).collect();
+        let mut demand:Vec<Demand>=self.cache.residents().filter(|r|r.required()||r.cpu_required()).map(|r|Demand{ cpu_required:r.cpu_required(),gpu_requested:r.gpu_requested(),tile:r.ticket.tile,priority:r.priority(),required:r.required()}).collect();
         if let Some(physics)=self.physics.as_mut(){
             demand.extend(physics.demands());
             let retiring=self.cache.residents().filter(|r|!physics.demands().any(|d|d.tile==r.ticket.tile)).map(|r|r.ticket).collect::<Vec<_>>();
@@ -544,7 +553,7 @@ impl State {
             let Some(victim) = victim else { break; };
             // All remaining priorities, required flags and generations survive.
             let demand = self.cache.residents().filter(|r| r.ticket != victim)
-                .map(|r| Demand { cpu_required: false, gpu_requested: true, tile:r.ticket.tile, priority:r.priority(), required:r.required() })
+                .map(|r| Demand { cpu_required:r.cpu_required(),gpu_requested:r.gpu_requested(),tile:r.ticket.tile,priority:r.priority(),required:r.required() })
                 .collect::<Vec<_>>();
             if let Some(physics) = self.physics.as_mut() { physics.retire(victim)?; }
             let retired = self.cache.reconcile(demand)?;
@@ -630,6 +639,19 @@ impl State {
         resize_gpu(&self.cache,loan,total*2-free,what)?;
         (self.actor_gpu,self.actor_queue_free)=(total,free);Ok(())
     }
+    /// Called after this renderer's initial prepare_world acknowledgement and
+    /// before material/deferred construction. This is a future recipe, not a
+    /// credit exemption: admit_actor_gpu must fund it before any Police ctor.
+    pub fn plan_police_gpu(&mut self,assets:&crate::police::Assets,renderer:&sop_render::Renderer)->Result<usize>{
+        ensure!(assets.owns(&self.index),"Police deferred recipe same actual map");
+        let bytes=assets.gpu_bytes(renderer,self.police_air_capacity)?;
+        if self.police_gpu==0{
+            let total=self.actor_gpu.checked_add(bytes).context("Police resident actor recipe overflow")?;
+            ensure!(total<GPU,"Police complete resident actor recipe exceeds existing Cache");
+            self.actor_gpu=total;self.police_gpu=bytes;
+        }else{ensure!(self.police_gpu==bytes,"Police recovery actual resident recipe changed");}
+        Ok(bytes)
+    }
     /// The queue-free exemption holds only while no browser writer has filled
     /// a bus caption slot (the renderer counts every filled slot).
     fn check_queue_free(&self,renderer:&sop_render::Renderer)->Result<()>{
@@ -669,12 +691,12 @@ impl State {
     /// Recovery calls this only after dropping the old renderer/device. It
     /// funds cold creation again before any replacement resource is allocated.
     pub fn begin_actor_recovery(&mut self)->Result<()>{
-        let cold=self.actor_gpu.checked_mul(2).and_then(|n|n.checked_sub(self.actor_queue_free)).context("actor recovery invoice")?;
+        let cold=self.actor_gpu.checked_sub(self.police_gpu).and_then(|n|n.checked_mul(2)).and_then(|n|n.checked_sub(self.actor_queue_free)).context("actor recovery invoice")?;
         resize_gpu(&self.cache,self.actor_loan.as_mut().context("Source actor loan")?,cold,"Source actor recovery cold overlap")?;
         self.actor_queue=0;
         Ok(())
     }
-    pub fn actor_frame_ready(&self)->bool{self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire))}
+    pub fn actor_frame_ready(&self)->bool{!self.active.as_ref().is_some_and(|(key,_)|matches!(key,Key::PoliceAir(_)))&&self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire))}
     pub fn begin_actor_frame(&mut self)->Result<()>{
         ensure!(self.actor_frame_ready(),"previous actor Queue publication is pending");
         self.actor_frame=Some(actor::Flight::new(&self.cache,&self.actor_frame_cpu)?);Ok(())
@@ -724,19 +746,22 @@ impl State {
         self.traffic=Some(city);self.grounds=Some(grounds);Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="Actual retained city, camera policy and one session constructor cursor")]
-    pub fn traffic_boot(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,camera:sop_core::Camera,radius:f64,clock:f64,wardrobe:sop_core::crowd::Wardrobe,random:&mut sop_core::random::SessionRandom)->Result<bool>{
+    pub fn traffic_boot(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,renderer:&sop_render::Renderer,camera:sop_core::Camera,radius:f64,clock:f64,wardrobe:sop_core::crowd::Wardrobe,random:&mut sop_core::random::SessionRandom)->Result<bool>{
         let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
         let city=self.traffic.as_mut().context("actual city owner")?;
         let Some(field)=self.density.as_ref()else{city.wait=Some("actual_source_footfall");return Ok(false);};
         let physics=self.physics.as_mut().context("actual initial stock Scene")?;
         let owner=physics.owner.as_mut().context("actual initial stock body owner")?;
-        city.boot(game,owner,Some(&physics.scene),&ground,mvp,assets,roads,camera,radius,clock,wardrobe,random,field.map(&self.index)?)
+        if !city.boot(game,owner,Some(&physics.scene),&ground,mvp,assets,roads,camera,radius,clock,wardrobe,random,field.map(&self.index)?)?{return Ok(false);}
+        if city.roads.missing_police_domain()?.is_some(){city.wait=Some("actual_source_police_navigation_cohort");return Ok(false);}
+        city.wanted.admit(&self.cache,&self.index,&city.roads,&city.runtime.traffic,&owner.motion,&assets.police,renderer,field,&physics.scene,city.epoch,city.police_air_seed)?;
+        city.wait=None;Ok(true)
     }
     #[allow(clippy::too_many_arguments,reason="Actual same-Scene accepted step and sealed Source continuation")]
-    pub fn traffic_step(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,scope:crate::traffic::Scope,random:&mut sop_core::random::SessionRandom,health:&mut sop_core::health::Health,audio:&mut crate::audio::Audio)->Result<bool>{
+    pub fn traffic_step(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,scope:crate::traffic::Scope,random:&mut sop_core::random::SessionRandom,progress:&mut sop_app::progress::Progress,renderer:&sop_render::Renderer,audio:&mut crate::audio::Audio)->Result<bool>{
         let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
         let field=self.density.as_ref().context("actual Source Footfall before city step")?.map(&self.index)?;
-        self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random,health,field,audio)
+        self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random,progress,renderer,field,audio)
     }
     pub fn weather_interest(&mut self,active:bool){self.weather_requested=self.materials_requested&&active;}
     pub fn weather_reset(&mut self)->Result<()>{self.cancel();self.roofs.reset()?;self.weather.reset();Ok(())}
@@ -820,6 +845,7 @@ impl State {
         }
         if let Some(physics)=self.physics.as_mut(){
             physics.plan(&self.coverage,game)?;
+            if let Some(city)=self.traffic.as_ref(){physics.plan_police_sources(&self.coverage,city.police_scene_regions())?;}
             demand.extend(physics.demands());
             // Physics retains only actual body/swept/support Source, independent of
             // optional camera pages that Cache may truncate. Withdraw Scene
@@ -829,7 +855,7 @@ impl State {
         }
         // A required job refused CPU (`cold_wait`) or a required page refused
         // GPU: optional view pages yield their room until it is admitted.
-        if self.cold_wait||self.gpu_wait.is_some_and(|w|w.required){demand.retain(|d|d.required);}
+        if self.cold_wait||self.gpu_wait.is_some_and(|w|w.required){demand.retain(|d|d.required||d.cpu_required);}
         let retired = self.cache.reconcile(demand)?;
         for t in retired {
             renderer.retire_tile(t);
@@ -859,22 +885,22 @@ impl State {
             _=>self.physics.as_ref().map(|p|p.epoch),
         }
     }
-    pub fn job(&mut self, hold_optional: bool) -> Result<Option<SourceJob>> {
+    pub fn job(&mut self, hold_optional: bool, renderer:Option<&sop_render::Renderer>) -> Result<Option<SourceJob>> {
         if let Some((ticket,c))=&self.active {
             // The single slot holds an optional (view) build while a required
             // tile is queued: cancel it once; its result is acknowledged and
             // requeued by `finish`, and the required tile is admitted first.
-            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()),Key::Roof(_)|Key::WeatherGround(_)=>true,Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>true};
-            let required_queued=self.cache.residents().any(|r|r.required()&&r.readiness==Readiness::Queued);
+            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()&&!r.cpu_required()),Key::PoliceAir(_)=>false,Key::Roof(_)|Key::WeatherGround(_)=>true,Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>true};
+            let required_queued=self.cache.residents().any(|r|(r.required()||r.cpu_required())&&r.readiness==Readiness::Queued);
             if optional&&required_queued&&!c.flag.load(Ordering::Acquire)&&!matches!(ticket,Key::Page(t) if self.preempting==Some(*t)){
                 c.stop();
-                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::Roof(_)|Key::WeatherGround(_)|Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>None};
+                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::PoliceAir(_)|Key::Roof(_)|Key::WeatherGround(_)|Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>None};
                 self.job_preemptions+=1;
             }
             return Ok(None);
         }
         self.preempting=None;
-        if self.cache.residents().any(|r|r.required()&&r.readiness==Readiness::Queued)&&self.cache.cpu_headroom()<JOB&&let Some(weather)=self.weather_grounds.as_mut(){drop(weather.release_for(&self.cache,JOB));}
+        if self.cache.residents().any(|r|(r.required()||r.cpu_required())&&r.readiness==Readiness::Queued)&&self.cache.cpu_headroom()<JOB&&let Some(weather)=self.weather_grounds.as_mut(){drop(weather.release_for(&self.cache,JOB));}
         let window=web_sys::window().context("Source browser window")?;
         let constructor=js_sys::Reflect::get(&window,&JsValue::from_str("AbortController")).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
         let controller=js_sys::Reflect::construct(&constructor.unchecked_into::<js_sys::Function>(),&js_sys::Array::new()).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
@@ -900,7 +926,7 @@ impl State {
             // carries it); the job re-checks the pairing before any phase.
             let traffic_requested=self.traffic.is_some();
             let tickets=self.cache.requests_admitted(0,|cache,ticket|{
-                let required=cache.resident(ticket.tile).is_some_and(|r|r.required());
+                let required=cache.resident(ticket.tile).is_some_and(|r|r.required()||r.cpu_required());
                 if (hold_optional||self.weather_requested||traffic_requested)&&!required{return false;}
                 permit=cache.reserve_temporary_cpu(JOB);
                 refused_required|=permit.is_none()&&required;
@@ -928,6 +954,9 @@ impl State {
                 // pages can permanently consume this worker's small shortfall.
                 else{grounds.wait=Some("same_cache_traffic_ground_cold_credit");self.cold_wait=true;return Ok(None);}
         }
+        if selected.is_none()&&let Some(renderer)=renderer&&let Some((key,permit,work))=self.police_air_job(renderer)?{
+            selected=Some((Key::PoliceAir(key),permit,Work::PoliceAir(Box::new(work))));
+        }
         if selected.is_none()&&self.weather_requested&&!hold_optional
             &&let Some(key)=self.roofs.next(&self.index,&self.sources,&self.cache)?{
                 if let Some(permit)=self.roof_worker_credit()?{selected=Some((Key::Roof(key),permit,Work::Roof));}
@@ -951,7 +980,7 @@ impl State {
             data:Data{base:crate::browser::FetchAssets(self.base.clone()),signal:Some(signal)},
             materials:self.materials_requested,epoch:self.job_epoch(ticket),work,scope:self._retained.clone(),permit}))
     }
-    pub fn finish(&mut self,r:SourceResult)->Result<()> {
+    pub fn finish(&mut self,r:SourceResult,renderer:Option<&mut sop_render::Renderer>)->Result<()> {
         ensure!(r.scene.ptr_eq(&Arc::downgrade(&self.scene)),"foreign Source scene result");
         ensure!(self.active.as_ref().is_some_and(|(t,_)|*t==r.ticket),"foreign Source worker ticket");
         // Declare the guards first: reverse local-drop order also protects all
@@ -961,6 +990,15 @@ impl State {
             ||epoch!=self.job_epoch(ticket);
         self.active=None;
         self.active_loan=0;
+        if let Key::PoliceAir(key)=ticket{
+            if cancelled||self.physics.as_ref().is_none_or(|p|p.epoch!=key.epoch){drop(result);drop(permit);drop(scope);return Ok(());}
+            match result{
+                Ok(Finished::PoliceAir(ready))=>self.finish_police_air(key,ready,renderer.context("actual aircraft renderer at publication")?)?,
+                Ok(other)=>{drop(other);anyhow::bail!("Police aircraft job returned another purpose");}
+                Err(error)=>return Err(error),
+            }
+            drop(permit);drop(scope);return Ok(());
+        }
         if let Key::Footfall(key)=ticket{
             if cancelled||self.physics.as_ref().is_none_or(|p|p.epoch!=key.epoch)||self.traffic.is_none(){drop(result);drop(permit);drop(scope);return Ok(());}
             ensure!(self.density.is_none(),"Source Footfall single publication");
@@ -1021,6 +1059,7 @@ impl State {
             drop(scope);return Ok(());
         }
         match result {
+            Ok(Finished::PoliceAir(ready))=>{drop(ready);drop(permit);anyhow::bail!("page worker returned Police aircraft poses");}
             Ok(Finished::Footfall(field))=>{drop(field);drop(permit);anyhow::bail!("page worker returned map Footfall");}
             Ok(Finished::TrafficMetadata(metadata))=>{drop(metadata);drop(permit);anyhow::bail!("page worker returned traffic metadata");}
             Ok(Finished::TrafficGround{world,..})=>{drop(world);drop(permit);anyhow::bail!("page worker returned traffic ground");}
@@ -1065,7 +1104,7 @@ impl State {
     fn showable_pending(&self, required_only: bool) -> usize {
         self.cache
             .residents()
-            .filter(|r| r.readiness == Readiness::Collision && (!required_only || r.required()) && r.payload.as_ref().is_some_and(|p| self.showable(r.ticket, p)))
+            .filter(|r| r.readiness == Readiness::Collision && r.gpu_requested() && (!required_only || r.required()) && r.payload.as_ref().is_some_and(|p| self.showable(r.ticket, p)))
             .count()
     }
     /// The next page to publish: required before optional, then priority
@@ -1073,7 +1112,7 @@ impl State {
     fn next_showable(&self) -> Option<Ticket> {
         self.cache
             .residents()
-            .filter(|r| r.readiness == Readiness::Collision && r.payload.as_ref().is_some_and(|p| self.showable(r.ticket, p)))
+            .filter(|r| r.readiness == Readiness::Collision && r.gpu_requested() && r.payload.as_ref().is_some_and(|p| self.showable(r.ticket, p)))
             .min_by_key(|r| (!r.required(), r.priority(), r.ticket.tile))
             .map(|r| r.ticket)
     }

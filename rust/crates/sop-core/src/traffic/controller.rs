@@ -657,7 +657,7 @@ fn step(
     r: &mut dyn FnMut() -> f64,
     migrated: bool,
 ) -> Result<(), NetworkError> {
-    let birth_step = a.refuse.as_ref().is_some_and(|collection| collection.birth_step);
+    let birth_step = a.police_birth_step || a.refuse.as_ref().is_some_and(|collection| collection.birth_step);
     let key = CarKey(a.vehicle.id().encoded());
     if migrated{a.speed=(a.vehicle.car.vx*a.vehicle.car.h.cos()+a.vehicle.car.vy*a.vehicle.car.h.sin()).max(0.);}
     let c = &a.vehicle.car;
@@ -1332,7 +1332,7 @@ fn step(
         && (on.is_some() || a.vehicle.support.grounded);
     // Clear only after the Source brain, route policy and next intent finish.
     // A held/error attempt cannot silently consume this birth obligation.
-    if birth_step { a.refuse.as_mut().unwrap().birth_step = false; }
+    if birth_step { a.police_birth_step=false;if let Some(collection)=a.refuse.as_mut(){collection.birth_step=false;} }
     Ok(())
 }
 #[cfg(test)]

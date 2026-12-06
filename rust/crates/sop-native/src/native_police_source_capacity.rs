@@ -19,6 +19,9 @@ const SNAPSHOTS:usize=10;
 pub(super) struct Storage {
     primary:usize,
     pub car_prefix:Option<super::CarPrefix>,
+    pub early_prefix:Option<super::EarlyPrefix>,
+    pub staged_patrol:Option<crate::native_traffic::police_birth::Staged>,
+    pub staged_block:Option<Box<super::response::BlockBirth>>,
     pub budget:GraphBudget,
     controllers:Vec<GraphMemory>,
     pub movers:Vec<CityActorId>,
@@ -37,7 +40,7 @@ impl Storage {
     pub fn new(budget:&GraphBudget,primary:usize)->Result<Box<Self>,NetworkError>{
         if primary==0||primary>1024{return Err(NetworkError::Invalid("full Source Police actual primary scope"));}
         let memory=budget.reserve_memory(size_of::<Self>())?;
-        Ok(Box::new(Self{primary,car_prefix:None,budget:budget.clone(),vectors:std::array::from_fn(|_|None),controllers:Vec::new(),movers:Vec::new(),mover_stage:Vec::new(),
+        Ok(Box::new(Self{primary,car_prefix:None,early_prefix:None,staged_patrol:None,staged_block:None,budget:budget.clone(),vectors:std::array::from_fn(|_|None),controllers:Vec::new(),movers:Vec::new(),mover_stage:Vec::new(),
             #[cfg(feature="rapier-physics")]mover_stamp:None,
             points:Vec::new(),snapshots:Vec::new(),
             #[cfg(feature="rapier-physics")]people:Default::default(),_memory:memory}))

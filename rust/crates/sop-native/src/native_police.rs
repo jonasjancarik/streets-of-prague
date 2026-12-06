@@ -33,6 +33,9 @@ mod people;
     reason = "Actual external person owner also serves focused path-imported carriers"
 )]
 pub use people::ContactOwner;
+#[cfg(feature="rapier-physics")]
+#[path="native_police_rigid_effects.rs"]
+pub(crate) mod rigid_effects;
 #[path="native_police_support.rs"]
 pub(crate) mod sight;
 use sight::{clear,sight_support};
@@ -55,8 +58,14 @@ pub const MAX_SUPPORTED_STARS: u8 = 3;
 pub(crate) mod air;
 #[path="native_police_response.rs"]mod response;
 #[path="native_police_source_capacity.rs"]mod source_capacity;
+#[path="native_police_birth.rs"]mod birth;
+#[path="native_police_target.rs"]mod target;
+pub use target::target_body;
 struct AirPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty}
 struct CarPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty,conditions:RoadConditions,index:usize,prepared:bool,target_height:f64,shot:Option<(CityActorId,police::Shot)>}
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum EarlyStage{Patrol,Wanted,Enlist,Send,Spawn,Trim}
+struct EarlyPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,guns:police::GunDifficulty,conditions:RoadConditions,stage:EarlyStage,policy:Option<police::Step>,chasing:usize,want:usize}
 struct OfficerPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty,index:usize,target_key:Option<native_motion::Key>,shot:Option<(CityActorId,police::Shot)>}
 #[derive(Clone,Copy)]
 pub enum Effect{Busted{person:CityActorId,tackled:bool},Shot{person:CityActorId,shot:police::Shot},CarShot{car:CityActorId,shot:police::Shot}}
@@ -74,11 +83,17 @@ pub trait Environment {
     type World: Ground;
     fn world(&self) -> &Self::World;
     fn air_height(&self,_point:Point)->Result<Option<f64>,NetworkError>{Ok(None)}
+    /// Full-mode births query the SAME sealed sole-solve Scene and all actual
+    /// swept peers. None requests real geometry; false is genuine occupancy.
+    /// Historical Native admission never calls this default Missing result.
+    fn source_birth<H:HostBodies>(&self,car:&Car,_support:&Support,_id:Option<CityActorId>,_scope:(u32,u64),_peers:BirthPeers<'_,H>)->Result<BirthReady,NetworkError>{Ok(BirthReady::Missing([car.x,car.y]))}
     fn track_near(&self,_point:Point,_radius:f64)->Result<Option<bool>,NetworkError>{Ok(None)}
     fn offscreen(&self, point: Point) -> bool;
     fn foot_scope(&self, from: Point, to: Point) -> Result<(), NetworkError>;
     fn red_against(&self, point: Point, heading: f64, far: f64) -> Result<bool, NetworkError>;
 }
+pub enum BirthReady{Missing(Point),Blocked,Ready}
+pub struct BirthPeers<'a,H:HostBodies>{pub traffic:&'a NativeTraffic,pub motion:&'a native_motion::NativeMotion,pub bodies:&'a H,pub police:&'a [Chase],pub staged:&'a [Option<&'a CityVehicle>]}
 pub struct Frame<'a, E: Environment, H: HostBodies> {
     pub epoch:u32,
     pub guns:police::GunDifficulty,
@@ -114,6 +129,9 @@ pub struct Chase {
     pub wrecked: bool,
     pub halt: bool,
     pub held: bool,
+    /// Full-mode constructor pose awaits the next actual supported sole solve.
+    /// No external-motion receipt is manufactured for its birth frame.
+    source_birth:Option<(u32,u64)>,
     pub transform: Transform,
 }
 pub struct Officer {
@@ -413,7 +431,7 @@ impl State {
             status["profile"]="source_police_full_primary_capacity".into();
             status["car_capacity"]=self.car_capacity().into();status["officer_capacity"]=self.officer_capacity().into();
             status["owner_reservation_bytes"]=(self._memory.bytes()+source.paid_bytes()).into();
-            status["missing"].as_array_mut().unwrap().retain(|v|v!="four_plus_star_response");
+            status["missing"].as_array_mut().unwrap().retain(|v|v!="four_plus_star_response"&&v!="car_shooting");
         }
         status["response_setup"]=serde_json::json!({"pending":self.response_credit.is_some(),"wait":self.response_wait,"demand":self.response_demand,"block_in":self.block_t,"cutoff_in":self.cut_t,"block":self.block.as_ref().map(|b|serde_json::json!({"key":b.key(),"spot":b.spot,"elapsed":b.elapsed,"cars":b.ids().collect::<Vec<_>>()}))});
         status["tracers"]=serde_json::json!({"active":self.tracers.len(),"pictures":self.tracers.pictures().collect::<Vec<_>>()});
@@ -433,6 +451,22 @@ impl State {
         self.events
             .iter()
             .any(|e| matches!(e,Event::Retired{car} if *car==id))
+    }
+    #[cfg(feature="rapier-physics")]
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn install_source_r2_movers(&mut self,epoch:u64,sequence:u64,selected:&impl Fn(CityActorId)->bool)->Result<(),NetworkError>{
+        let source=self.source_storage.as_mut().ok_or(NetworkError::Invalid("full Source Police actual mover owner"))?;
+        if epoch==0||sequence==0{return Err(NetworkError::Invalid("Police actual sole solve stamp"));}
+        source.mover_stage.clear();
+        for chase in &mut self.cars{
+            let id=chase.vehicle.id();
+            if let Some(m)=chase.vehicle.car.external_motion{
+                if !selected(id)||m.owner!=epoch||m.sequence!=sequence||m.wheel_count!=4||!m.valid_wheels(){return Err(NetworkError::Invalid("Police actual selected body/readback"));}
+                if source.mover_stage.len()==source.mover_stage.capacity(){return Err(NetworkError::Limit("Police actual funded mover room"));}
+                source.mover_stage.push(id);chase.transform=Transform{origin:chase.vehicle.car.origin,axes:chase.vehicle.car.axes};
+            }else if selected(id){return Err(NetworkError::Invalid("Police selected body missing actual readback"));}
+        }
+        std::mem::swap(&mut source.movers,&mut source.mover_stage);source.mover_stamp=Some((epoch,sequence));Ok(())
     }
     #[cfg(feature="rapier-physics")]
     pub(crate) fn install_r2_movers(
@@ -537,7 +571,7 @@ impl State {
         }
         Ok(())
     }
-    pub fn can_rebind_source_epoch(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.car_credit().is_none()&&self.block.as_ref().is_none_or(|b|b.can_rebind_epoch(old,next))&&self.cars.iter().all(|c|c.block.is_none_or(|k|k.epoch==old))&&self.air.as_ref().is_none_or(|a|a.can_rebind_epoch(old,next))}
+    pub fn can_rebind_source_epoch(&self,old:u32,next:u32)->bool{old.checked_add(1)==Some(next)&&self.car_credit().is_none()&&self.early_credit().is_none()&&self.source_storage.as_ref().is_none_or(|s|s.staged_patrol.is_none()&&s.staged_block.is_none())&&self.cars.iter().all(|c|c.source_birth.is_none())&&self.block.as_ref().is_none_or(|b|b.can_rebind_epoch(old,next))&&self.cars.iter().all(|c|c.block.is_none_or(|k|k.epoch==old))&&self.air.as_ref().is_none_or(|a|a.can_rebind_epoch(old,next))}
     pub fn rebind_source_epoch(&mut self,old:u32,next:u32)->Result<(),NetworkError>{if !self.can_rebind_source_epoch(old,next){return Err(NetworkError::Invalid("stopped Police block lifecycle"));}
         if let Some(b)=&mut self.block{b.rebind_epoch(old,next)?;}for c in &mut self.cars{if let Some(k)=&mut c.block{if k.epoch!=old{return Err(NetworkError::Invalid("stopped Police block member epoch"));}k.epoch=next;}}if let Some(a)=&mut self.air{a.rebind_epoch(old,next)?;}Ok(())}
     pub fn cars_mut(&mut self) -> &mut [Chase] {
@@ -596,7 +630,7 @@ impl State {
         self.cars.clear();
         self.pending = None;
         self.pending_chaser = None;
-        if let Some(source)=&mut self.source_storage{source.car_prefix=None;}
+        if let Some(source)=&mut self.source_storage{source.car_prefix=None;source.early_prefix=None;source.staged_patrol=None;source.staged_block=None;}
         self.air=None;self.air_credit=None;self.officer_credit=None;self.response_credit=None;self.block=None;self.response_demand=None;self.response_wait=None;
         self.send_t = None;
         self.wanted.reset_scene();
@@ -723,7 +757,7 @@ impl State {
             calm: false,
             wrecked: false,
             halt: false,
-            held: false,
+            held: false,source_birth:None,
             transform,
         });
         self.emit(Event::Enlisted { car })
@@ -847,15 +881,19 @@ impl State {
         &mut self,
         frame: &Frame<'_, E, H>,
         traffic: &mut NativeTraffic,
+        motion:&native_motion::NativeMotion,
         pictures: &impl Pictures,
         random: &mut impl FnMut() -> f64,
     ) -> Result<(), NetworkError> {
+        if self.full_source()&&self.source_storage.as_ref().is_some_and(|s|s.staged_patrol.is_some()){
+            return self.finish_source_patrol(frame,traffic,motion);
+        }
         let count = traffic
             .agents()
             .iter()
             .filter(|a| a.vehicle().police_body_key().is_some())
             .count();
-        self.spawn_t -= frame.dt;
+        if !self.full_source()||self.pending.is_none(){self.spawn_t -= frame.dt;}
         if self.pending.is_none() && (count >= 1 || self.spawn_t >= 0.) {
             return Ok(());
         }
@@ -899,10 +937,11 @@ impl State {
         };
         let p = candidate.edge().path().at(candidate.station());
         let mut verified=[None;32];
-        if sight_support(frame.environment.world(),frame.coverage,[p.x,p.y],frame.target.point,&mut verified)?.is_some(){
+        if let Some(point)=sight_support(frame.environment.world(),frame.coverage,[p.x,p.y],frame.target.point,&mut verified)?{
             // Retain the exact already selected constructor, never re-roll a
             // patrol because its future sight corridor is still preparing.
             self.pending=Some(candidate);
+            if self.full_source(){self.response_demand=Some(point);}
             self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
             return Ok(());
         }
@@ -910,6 +949,9 @@ impl State {
             self.pending = Some(candidate);
             self.hold = Some(NetworkError::Invalid("police patrol support unavailable"));
             return Ok(());
+        }
+        if self.full_source(){
+            return self.stage_source_patrol(frame,traffic,motion,pictures,candidate,random);
         }
         let outcome = traffic.admit_police_patrol(
             &frame.navigation.drive,
@@ -1046,11 +1088,12 @@ impl State {
             || !frame.dt.is_finite()
             || !(0. ..=0.05).contains(&frame.dt)
             || !frame.dim.is_finite()
-            || self.last_stamp.is_some_and(|s| frame.stamp <= s)&&!self.air_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.response_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.officer_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.car_credit().is_some_and(|p|p.stamp==frame.stamp)
+            || self.last_stamp.is_some_and(|s| frame.stamp <= s)&&!self.air_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.response_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.officer_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.car_credit().is_some_and(|p|p.stamp==frame.stamp)&&!self.early_credit().is_some_and(|p|p.stamp==frame.stamp)
         {
             return Err(NetworkError::Invalid("police actual frame owner/stamp"));
         }
         frame.target.validate()?;
+        if self.early_credit().is_some(){return self.update_inner(&mut frame,traffic,motion,pictures,random,on_busted);}
         if let Some(prefix)=self.car_credit(){let policy=prefix.policy;return self.finish_cars_and_air(&mut frame,traffic,motion,pictures,policy,random,on_busted);}
         if self.officer_credit.is_some(){return self.step_officers(&mut frame,traffic,motion,self.officer_credit.as_ref().unwrap().policy,random,on_busted);}
         if self.response_credit.is_some(){return self.finish_response(&mut frame,traffic,motion,pictures,random,on_busted);}
@@ -1058,7 +1101,8 @@ impl State {
             if prefix.epoch!=frame.epoch||prefix.stamp!=frame.stamp||prefix.dt!=frame.dt||prefix.target.point!=frame.target.point||prefix.target.velocity!=frame.target.velocity{return Err(NetworkError::Invalid("police air retained prefix owner"));}
             let policy=prefix.policy;frame.guns=prefix.guns;return self.finish_air_and_officers(&mut frame,traffic,motion,pictures,policy,random,on_busted);
         }
-        if self.sight_support(traffic, frame.environment.world(), frame.coverage, frame.target.point, frame.crowd)?.is_some() {
+        if let Some(point)=self.sight_support(traffic, frame.environment.world(), frame.coverage, frame.target.point, frame.crowd)? {
+            if self.full_source(){self.response_demand=Some(point);}
             self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
             return Ok(());
         }
@@ -1105,7 +1149,12 @@ impl State {
             &mut dyn FnMut() -> f64,
         ) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
+        let full=self.full_source();
+        let mut early=self.source_storage.as_mut().and_then(|s|s.early_prefix.take()).unwrap_or(EarlyPrefix{epoch:frame.epoch,stamp:frame.stamp,dt:frame.dt,target:frame.target,guns:frame.guns,conditions:frame.conditions,stage:EarlyStage::Patrol,policy:None,chasing:0,want:0});
+        if early.epoch!=frame.epoch||early.stamp!=frame.stamp||early.dt!=frame.dt{return Err(NetworkError::Invalid("Police retained early Source frame"));}
+        frame.target=early.target;frame.guns=early.guns;frame.conditions=early.conditions;
         self.target = Some(frame.target);
+        if early.stage==EarlyStage::Patrol{
         // A civilian recycle can remove a patrol. Its UNUSED future officer
         // obligation is released, never promoted into a person or re-rolled.
         let mut i = 0;
@@ -1120,7 +1169,11 @@ impl State {
                 i += 1
             }
         }
-        self.patrol(frame, traffic, pictures, random)?;
+        self.patrol(frame, traffic,motion,pictures, random)?;
+        if full&&self.hold.is_some(){self.source_storage.as_mut().unwrap().early_prefix=Some(early);return Ok(());}
+        early.stage=EarlyStage::Wanted;
+        }
+        let policy=if let Some(policy)=early.policy{policy}else{
         let previous_seen = self.wanted.seen();
         let policy = {
             let mut eyes = Eyes {
@@ -1153,9 +1206,13 @@ impl State {
                 "police response exceeds the actual backend admission",
             ));
         }
+        early.policy=Some(policy);early.stage=EarlyStage::Enlist;policy
+        };
         let response = police::response(self.wanted.stars())?;
         let want = response.chasers;
-        let mut chasing = self.cars.iter().filter(|c| !c.calm && !c.wrecked && c.block.is_none()).count();
+        let mut chasing=early.chasing;
+        if early.stage==EarlyStage::Enlist{
+        chasing = self.cars.iter().filter(|c| !c.calm && !c.wrecked && c.block.is_none()).count();
         if chasing < want {
             // Source patrol insertion order, without sorting or allocating.
             let selected = traffic
@@ -1192,13 +1249,17 @@ impl State {
                     calm: false,
                     wrecked: false,
                     halt: false,
-                    held: false,
+                    held: false,source_birth:traffic.police_birth_scope(id).map(|(epoch,seq)|(epoch as u32,seq)),
                     transform: pose,
                 });
                 self.emit(Event::Enlisted { car: id })?;
                 chasing += 1;
             }
         }
+        early.chasing=chasing;early.want=want;early.stage=EarlyStage::Send;
+        }
+        let want=early.want;
+        if early.stage==EarlyStage::Send{
         if chasing < want {
             match self.send_t {
                 None => self.send_t = Some(response.send * (1. + sample(random)?)),
@@ -1206,10 +1267,12 @@ impl State {
                     let t = t - frame.dt;
                     if t < 0. {
                         self.send_t = Some(1.5);
-                        if self.spawn_chaser(frame, pictures, policy.goal.point, random)? {
+                        if full{early.stage=EarlyStage::Spawn;}else{
+                        if self.spawn_chaser(frame,traffic,motion,pictures,policy.goal.point,random)? {
                             self.send_t = None
                         } else if self.hold.is_some() {
                             self.send_t = Some(-1.);
+                        }
                         }
                     } else {
                         self.send_t = Some(t)
@@ -1218,6 +1281,12 @@ impl State {
             }
         } else {
             self.send_t = None
+        }
+        if early.stage==EarlyStage::Send{early.stage=EarlyStage::Trim;}
+        }
+        if early.stage==EarlyStage::Spawn{
+            if self.spawn_chaser(frame,traffic,motion,pictures,policy.goal.point,random)?{self.send_t=None;}
+            else if self.hold.is_some(){self.source_storage.as_mut().unwrap().early_prefix=Some(early);return Ok(());}
         }
         for _ in want..chasing{
             let mut selected=None;let mut far=f64::NEG_INFINITY;
@@ -1309,7 +1378,7 @@ impl State {
                 c.held = true;
                 credit.index+=1;continue;
             }
-            c.held = false;
+            c.held = c.source_birth.is_some();
             let controls = if c.wrecked {
                 None
             } else if c.block.is_some() {
@@ -1355,7 +1424,7 @@ impl State {
             let finite=false;
             #[cfg(feature="rapier-physics")]
             {c.r2_controls=controls;}
-            if finite {c.vehicle.support.track(frame.environment.world(),c.vehicle.car.x,c.vehicle.car.y);}else{
+            if finite||c.source_birth.is_some() {c.vehicle.support.track(frame.environment.world(),c.vehicle.car.x,c.vehicle.car.y);}else{
             native_car::advance_on(
                 &mut c.vehicle.car,
                 &mut c.vehicle.support,
@@ -1462,13 +1531,16 @@ impl State {
     pub(crate) fn response_demand(&self)->Option<Point>{self.response_demand}
     pub(crate) fn shot_readiness(&mut self,point:Option<Point>){self.response_demand=point;}
     pub(crate) fn air_mut(&mut self)->Option<&mut air::State>{self.air.as_deref_mut()}
+    fn early_credit(&self)->Option<&EarlyPrefix>{self.source_storage.as_ref().and_then(|s|s.early_prefix.as_ref())}
     fn car_credit(&self)->Option<&CarPrefix>{self.source_storage.as_ref().and_then(|s|s.car_prefix.as_ref())}
-    pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()||self.response_credit.is_some()||self.officer_credit.is_some()||self.car_credit().is_some()}
-    pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.response_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.officer_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.car_credit().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
-    pub(crate) fn air_frame_target(&self)->Option<Target>{self.response_credit.as_ref().map(|p|p.target).or_else(||self.air_credit.as_ref().map(|p|p.target)).or_else(||self.officer_credit.as_ref().map(|p|p.target)).or_else(||self.car_credit().map(|p|p.target))}
+    pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()||self.response_credit.is_some()||self.officer_credit.is_some()||self.car_credit().is_some()||self.early_credit().is_some()}
+    pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.response_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.officer_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.car_credit().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.early_credit().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
+    pub(crate) fn air_frame_target(&self)->Option<Target>{self.response_credit.as_ref().map(|p|p.target).or_else(||self.air_credit.as_ref().map(|p|p.target)).or_else(||self.officer_credit.as_ref().map(|p|p.target)).or_else(||self.car_credit().map(|p|p.target)).or_else(||self.early_credit().map(|p|p.target))}
     fn spawn_chaser<E: Environment, H: HostBodies>(
         &mut self,
         frame: &Frame<'_, E, H>,
+        traffic:&NativeTraffic,
+        motion:&native_motion::NativeMotion,
         pictures: &impl Pictures,
         at: Point,
         random: &mut impl FnMut() -> f64,
@@ -1537,6 +1609,13 @@ impl State {
             let p = [candidate.car().x, candidate.car().y];
             let mut support = Support::default();
             support.track(frame.environment.world(), p[0], p[1]);
+            if self.full_source(){
+                match frame.environment.source_birth(candidate.car(),&support,None,(frame.epoch,frame.stamp),BirthPeers{traffic,motion,bodies:&*frame.bodies,police:&self.cars,staged:&[]})?{
+                    BirthReady::Missing(point)=>{self.response_demand=Some(point);self.pending_chaser=Some((candidate,remaining));self.hold=Some(NetworkError::Invalid("Police actual sealed birth geometry pending"));return Ok(false);},
+                    BirthReady::Blocked=>{drop(candidate);self.hold=None;self.response_demand=None;return Ok(false);},
+                    BirthReady::Ready=>{},
+                }
+            }
             let mut vehicle = candidate.adopt(&frame.navigation.drive, &self.ids, support)?;
             if sample(random)? < police::response(self.wanted.stars())?.ram {
                 vehicle
@@ -1546,6 +1625,7 @@ impl State {
             }
             self.reserve_crew(vehicle.id())?;
             self.enlist(vehicle, frame.environment.world())?;
+            if self.full_source(){let c=self.cars.last_mut().unwrap();c.source_birth=Some((frame.epoch,frame.stamp));c.held=true;}
             return Ok(true);
         }
         Ok(false)

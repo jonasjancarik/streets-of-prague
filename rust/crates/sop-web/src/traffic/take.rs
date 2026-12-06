@@ -310,6 +310,9 @@ impl City {
         Ok(true)
     }
     pub fn carjack_witness_ready(&mut self,at:[f64;2],world:&impl Ground)->Result<bool>{
+            if let Some(police)=self.wanted.police_mut()&&let Some(point)=police.owner.sight_support(&self.runtime.traffic,world,&self.coverage,at,&self.crowd)?{
+                police.owner.shot_readiness(Some(point));self.wait=Some("actual_carjack_police_sight_support");return Ok(false);
+            }
             // Prove only genuine current witness rays; missing support never
             // turns into unseen or zero reports, and no new actor is invented.
             for point in self
@@ -409,9 +412,10 @@ impl City {
         self.take.last_driver = Some(id);
         self.take
             .finish(u32::try_from(self.epoch)?, &mut owner.player)?;
-        self.crime_carjack(game,world,random)
+        self.crime_carjack(game,world,&mut owner.motion,random)
     }
-    pub fn crime_carjack(&mut self,game:&Game,world:&impl Ground,random:&mut SessionRandom)->Result<()>{
+    pub fn crime_carjack(&mut self,game:&Game,world:&impl Ground,motion:&mut sop_app::road_motion::NativeMotion,random:&mut SessionRandom)->Result<()>{
+        if let Some(police)=self.wanted.police_mut(){return police.crime(sop_core::police::Crime::Carjack,[game.car.x,game.car.y],None,&mut self.runtime.traffic,motion,&self.crowd,&self.roads,&self.coverage,world,random);}
         let limit = self.wanted.speed_limit();
         let mut eyes = Eyes {
             traffic: &self.runtime.traffic,
