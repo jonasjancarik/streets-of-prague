@@ -826,6 +826,73 @@ impl WebGame {
     pub fn map_segments(&self) -> Result<js_sys::Float32Array, JsValue> {
         self.directions.as_deref().ok_or_else(||js_error("unsupported"))?.map.segments().map_err(js_error)
     }
+    /// F / "Find a place" on the open map (Native map search, Source dev.ts
+    /// lookup). Its owner is funded first; the page then asks `map_search_job`.
+    pub fn map_search_open(&mut self) -> Result<String, JsValue> {
+        let source=self.source.as_ref().ok_or_else(||js_error("Source profile absent"))?;
+        let d=self.directions.as_deref_mut().ok_or_else(||js_error("unsupported"))?;
+        d.map.search_open(&source.cache).map_err(js_error)?;
+        self.map_state()
+    }
+    /// The search field's whole text: ordinary typing, IME commits and paste
+    /// all reach the same shared parser (the field bounds it to 256 units).
+    pub fn map_search_text(&mut self, value: &str) -> Result<String, JsValue> {
+        let d=self.directions.as_deref_mut().ok_or_else(||js_error("unsupported"))?;
+        if let Some(search)=d.map.search_mut().filter(|s|s.active()){search.set_query(value).map_err(js_error)?;}
+        self.map_state()
+    }
+    /// Search keys/buttons: `close` (back to the map), `submit` (Enter),
+    /// `next`/`previous` (arrows, D-pad). A closed search ignores them.
+    /// Enter on an address prepares its funded request for the page to start
+    /// (`map_search_address_job`), bounded to this map's actual bounds.
+    pub fn map_search_action(&mut self, action: &str) -> Result<String, JsValue> {
+        let lang=self.language();
+        let source=self.source.as_ref().ok_or_else(||js_error("Source profile absent"))?;
+        let city=source.traffic.as_ref().ok_or_else(||js_error("city roads absent"))?;
+        let d=self.directions.as_deref_mut().ok_or_else(||js_error("unsupported"))?;
+        if let Some(search)=d.map.search_mut().filter(|s|s.active()){
+            match action{
+                "close"=>search.close(),
+                "next"=>search.step(true),
+                "previous"=>search.step(false),
+                "submit"=>if let crate::place_search::Submission::Picked(i)=search.submit(&source.cache,source.index.bbox_wgs84){d.map.search_choose(i,&city.roads,&source.coverage,lang).map_err(js_error)?;},
+                _=>return Err(js_error("bounded place search action")),
+            }
+        }
+        self.map_state()
+    }
+    /// A result row tapped/clicked: selected on the map, not yet navigated to.
+    pub fn map_search_choose(&mut self, index: usize) -> Result<String, JsValue> {
+        let lang=self.language();
+        let source=self.source.as_ref().ok_or_else(||js_error("Source profile absent"))?;
+        let city=source.traffic.as_ref().ok_or_else(||js_error("city roads absent"))?;
+        let d=self.directions.as_deref_mut().ok_or_else(||js_error("unsupported"))?;
+        if d.map.search_active(){d.map.search_choose(index,&city.roads,&source.coverage,lang).map_err(js_error)?;}
+        self.map_state()
+    }
+    /// The area's names read for this opening (once), funded before it
+    /// exists; None when nothing is to be read or the Cache refused it.
+    pub fn map_search_job(&mut self) -> Result<Option<crate::place_search::PlaceNamesJob>, JsValue> {
+        let (Some(source),Some(d))=(self.source.as_ref(),self.directions.as_deref_mut()) else {return Ok(None);};
+        let Some(search)=d.map.search_mut() else {return Ok(None);};
+        search.names_job(&source.cache,source.asset_base()).map_err(js_error)
+    }
+    /// Publish (or, if stale, discard) a finished names read.
+    pub fn map_search_finish(&mut self, result: crate::place_search::PlaceNamesResult) -> Result<String, JsValue> {
+        if let (Some(source),Some(d))=(self.source.as_ref(),self.directions.as_deref_mut())&&let Some(search)=d.map.search_mut(){search.finish(result,&source.cache);}
+        self.map_state()
+    }
+    /// The address request Enter prepared (once); None when there is none.
+    /// The page runs it without holding WebGame across the fetch.
+    pub fn map_search_address_job(&mut self) -> Option<crate::place_search::PlaceAddressJob> {
+        self.directions.as_deref_mut()?.map.search_mut()?.address_job()
+    }
+    /// Publish (or, if stale or its search is gone, discard) a finished
+    /// address request; either way its loan and request slot end here.
+    pub fn map_search_address_finish(&mut self, result: crate::place_search::PlaceAddressResult) -> Result<String, JsValue> {
+        if let Some(d)=self.directions.as_deref_mut()&&let Some(search)=d.map.search_mut(){search.finish_address(result);}
+        self.map_state()
+    }
 
     pub fn orbit(&mut self, yaw: f64, pitch: f64) -> Result<(), JsValue> {
         if !yaw.is_finite() || !pitch.is_finite() {

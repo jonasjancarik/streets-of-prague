@@ -12,7 +12,10 @@ Confirm starts Satnav. There is no teleport, actor assignment or new movement.
 
 This adapts the lookup in Source src/dev.ts to the ordinary Native N map. The
 browser's ordinary start/poster-map UI is a different consumer and is not claimed
-implemented here. Local results retain Source prefix/UTF16-length/original-order
+implemented here. The browser N map's Find a place (F) reuses
+`native_map_search/data.rs` unchanged in behaviour (docs/rust-browser-navigation-indicators.md);
+its link reader is the one target split: Native keeps `reqwest::Url`, wasm32
+reads the page's own `URL`, exactly as Source parseSpot does. Local results retain Source prefix/UTF16-length/original-order
 ranking and eight hits. The actual Praha names.json has 9,539 entries/302,724 encoded
 bytes and 666,925 retained typed bytes. The Czech/Latin accent mappings cover this
 actual catalogue, with Unicode lowercase/combining-mark input handling; this is
@@ -31,6 +34,19 @@ starts even across map/Scene resets. Eight bounded session queries are cached.
 The reply is limited to 64 KiB, HTTP/1 only, no redirects and a 20-second timeout;
 errors leave offline names, coordinates and map controls usable. The visible
 search header credits OpenStreetMap contributors/Nominatim.
+
+The request URL and the answer rules are shared with the browser's Find a
+place: `native_map_search/data.rs` `address_url(endpoint, bbox, query, Reach)`
+and `decode_addresses(raw)`, with the `ADDRESS_*` endpoint, attribution,
+language, six-row, 64 KiB, 1 MiB-stage and 1000 ms constants. Native's
+`request_url` validates its endpoint as before and passes `Reach::Map`
+(`bounded=1` over the actual map bbox) explicitly; `Reach::Anywhere`
+(`bounded=0`, Source's dev-server mode) exists only as a caller's explicit
+choice and is used by no host yet. The builder writes the same keys, order and
+form encoding the former `query_pairs_mut` did, appended to a configured
+endpoint's own query; the decoder is the former Native one moved unchanged.
+Only transport stays per target: reqwest here, the page's CORS `fetch` in the
+browser (docs/rust-browser-navigation-indicators.md).
 
 The primary [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/)
 requires explicit end-user requests, identifying client/attribution, caching,
@@ -87,6 +103,9 @@ all external declarations and execute these exact filters:
 - native_map_search::tests::actual_source_names_rank_and_paid_work_cancel_without_publishing_a_stale_epoch
 - native_map_search::tests::cached_results_and_request_credit_survive_until_actual_publication
 - native_map_search::tests::explicit_provider_and_source_coordinate_links_are_bounded_and_do_not_need_network
+  (now also pins the exact shared URL bytes, including the browser observer's
+  Újezd request, a configured endpoint's own query, `Reach::Anywhere`, and the
+  shared decoder's label/order/whole-answer refusals; not yet executed)
 - native_map_search_clipboard::tests::clipboard_decoder_preserves_unicode_and_refuses_invalid_or_oversize
 - Existing native_satnav target: actual_praha_map_pending_then_named_pick_and_same_domain_load
 
