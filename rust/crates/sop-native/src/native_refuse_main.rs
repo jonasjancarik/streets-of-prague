@@ -180,6 +180,7 @@ impl Drop for State {
     }
 }
 pub(crate) struct Environment<'a, 'b> {
+    pub retired: &'a [sop_core::traffic::CityVehicle],
     pub world: &'a GroundView<'b>,
     pub stream: &'a Streaming,
     pub camera: Camera,
@@ -189,6 +190,7 @@ pub(crate) struct Environment<'a, 'b> {
 }
 impl<'a, 'b> native_refuse::Environment for Environment<'a, 'b> {
     type World = GroundView<'b>;
+    fn retained_cart(&self,id:CityActorId)->Result<Option<sop_core::refuse::Cart>,NetworkError>{self.retired.iter().find(|v|v.id()==id).map(|v|sop_core::refuse::Cart::from_car(id,&v.car)).transpose()}
     fn world(&self) -> &Self::World {
         self.world
     }
@@ -841,6 +843,7 @@ impl App {
             f64::from(size.width.max(1)) / f64::from(size.height.max(1)),
         )?;
         let env = Environment {
+            retired:self.fire.sources.as_deref().map_or(&[],|s|s.retired()),
             world: &world,
             stream,
             camera,

@@ -96,6 +96,21 @@ mod tests {
         assert_eq!(standing.round(c),Some(Removal::Towed));
     }
     #[test]
+    fn a_retained_population_receipt_does_not_repeat_the_loose_half_second() {
+        let graph=sop_core::network::DriveGraph::default();
+        let mut motion=super::super::NativeMotion::with_graph(super::super::Limits{loose:2,slots:2,candidates:8,pairs:16,events:32},graph.budget()).unwrap();
+        for sequence in [7,7,7,8,8] {
+            if motion.source_loose_life_ready(sequence).unwrap(){
+                let mut standing=motion.source_original_standing();assert_eq!(standing.round(car()),None);
+                motion.set_source_original_standing(standing);
+                motion.source_loose_life_complete(sequence).unwrap();
+            }
+        }
+        assert_eq!(motion.source_original_standing().seconds(),1.);
+        assert_eq!(motion.source_loose_life_sequence(),Some(8));
+        assert_eq!(motion.source_loose_life_ready(7),Err(super::super::Error::Sequence));
+    }
+    #[test]
     fn forty_metres_and_half_metre_per_second_are_inclusive() {
         let mut standing=Standing::default();
         for _ in 0..120 { let mut c=car();c.distance=40.;c.speed=0.5;assert_eq!(standing.round(c),None); }

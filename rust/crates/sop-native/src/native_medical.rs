@@ -240,6 +240,7 @@ impl State {
     pub fn assets(&self) -> &Arc<Assets> {
         &self.assets
     }
+    pub(crate) fn references_source_car(&self,id:CityActorId)->bool{self.crew.iter().any(|m|m.memo.car.id==id)}
     pub fn vehicle(&self, id: CityActorId) -> Option<&CityVehicle> {
         self.rigs
             .iter()

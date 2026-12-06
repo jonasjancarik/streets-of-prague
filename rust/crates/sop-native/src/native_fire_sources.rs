@@ -30,6 +30,7 @@ struct Entry {
     canonical: Option<u16>,
     baseline: f64,
     reserved: bool,
+    source_live: bool,
 }
 pub(crate) struct Sources {
     stamp: Option<(u32, u64, Phase)>,
@@ -101,6 +102,10 @@ impl Sources {
         }
         self.push(Self::entry(key, car, support, driven, reserved)?)
     }
+    fn insert_reference(&mut self,key:Key,car:&Car,support:&Support,reserved:bool)->Result<(),NetworkError>{
+        let mut entry=Self::entry(key,car,support,false,reserved)?;
+        entry.source_live=false;self.push(entry)
+    }
     pub(crate) fn checked_body(key:Key,car:&Car,support:&Support)->Result<native_fires::Body,NetworkError>{Ok(Self::entry(key,car,support,false,true)?.body)}
     pub(crate) fn preflight_retire_count(&self,count:usize)->Result<(),NetworkError>{if count>self.retired.capacity()-self.retired.len(){return Err(NetworkError::Limit("actual Source retained retirement cohort"));}Ok(())}
     pub(crate) fn preflight_retire_actual(&self,id:sop_core::city_identity::CityActorId)->Result<(),NetworkError>{if self.retired.iter().any(|v|v.id()==id)||self.retired.len()>=self.retired.capacity(){return Err(NetworkError::Limit("actual Source retirement destination"));}Ok(())}
@@ -156,6 +161,7 @@ impl Sources {
             canonical: sop_core::vehicle::canonical_profile_stamp(car),
             baseline: car.damage,
             reserved,
+            source_live: true,
         })
     }
     fn push(&mut self, entry: Entry) -> Result<(), NetworkError> {
@@ -175,6 +181,7 @@ impl Sources {
                 return Err(NetworkError::Invalid("Fire duplicate Source target owner"));
             }
             old.reserved |= entry.reserved;
+            old.source_live |= entry.source_live;
             return Ok(());
         }
         if self.entries.len() == self.entries.capacity() {
@@ -223,7 +230,7 @@ impl Sources {
             let key = CarKey::City(v.id());
             self.insert(source_key(key), &v.car, &v.support, false, reserved(key))?;
         }
-        host.visit_source_storage(&mut |key,car,support|self.insert(source_key(key),car,support,false,reserved(key)))?;
+        host.visit_source_storage(&mut |key,car,support|self.insert_reference(source_key(key),car,support,reserved(key)))?;
         for loose in motion.loose() {
             let v = loose.vehicle();
             let key = CarKey::City(v.id());
@@ -238,7 +245,8 @@ impl Sources {
         for i in 0..self.retired.len() {
             let v = &self.retired[i];
             let key = CarKey::City(v.id());
-            let entry = Self::entry(source_key(key), &v.car, &v.support, self.retired_driven[i], reserved(key))?;
+            let mut entry = Self::entry(source_key(key), &v.car, &v.support, self.retired_driven[i], reserved(key))?;
+            entry.source_live=false;
             self.push(entry)?;
         }
         self.complete = true;
@@ -448,6 +456,7 @@ impl Sources {
             }
         })
     }
+    pub fn source_live_at(&self,i:usize)->bool{self.entries.get(i).is_some_and(|e|e.source_live)}
     pub fn body_at(&self, i: usize) -> Option<native_fires::Body> {
         self.entries.get(i).map(|e| e.body)
     }
@@ -458,7 +467,7 @@ impl Sources {
             .map(|e| e.body)
     }
     pub fn bodies(&self) -> impl Iterator<Item = native_fires::Body> + '_ {
-        self.entries.iter().map(|e| e.body)
+        self.entries.iter().filter(|e|e.source_live).map(|e| e.body)
     }
     pub fn level(&self, key: Key) -> Option<i32> {
         self.entries
@@ -646,4 +655,30 @@ mod tests {
         }
         assert!(sources.actual_bytes()<=Sources::capacity_bytes(1));
     }
+    #[test]
+    fn complete_primary_reference_store_and_candidate_are_prepaid() {
+        let graph=DriveGraph::default();let quoted=Sources::capacity_bytes(1024);
+        assert!(quoted<=BYTES);
+        let current=Sources::new(&graph,1024).unwrap();
+        let candidate=Sources::new(&graph,1024).unwrap();
+        assert!(current.actual_bytes()<=quoted&&candidate.actual_bytes()<=quoted);
+        eprintln!("Source retained-reference Entry={}B align={} live_offset={} full={}B current+candidate={}B",std::mem::size_of::<Entry>(),std::mem::align_of::<Entry>(),std::mem::offset_of!(Entry,source_live),quoted,2*quoted);
+    }
+    #[test]
+    fn retained_source_data_is_lookup_only_until_genuine_live_membership() {
+        let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),1).unwrap();
+        let mut sources=Sources::new(&graph,1).unwrap();sources.begin(1,1,Phase::Fires).unwrap();
+        let support=Support{height:Some(0.),level:Some(0),..Default::default()};
+        let car=Car::new(1.,2.,0.);
+        sources.insert_reference(Key::Original,&car,&support,true).unwrap();
+        assert!(sources.body(Key::Original).is_some());assert_eq!(sources.bodies().count(),0);
+        assert!(!sources.source_live_at(0));assert!(sources.body_at(0).is_some());
+        let car=Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),5.,2.,0.).unwrap();
+        let v=CityVehicle::from_restored_four_wheel(graph.budget(),&ids,car,support,"#123456").unwrap();
+        sources.insert(Key::City(v.id()),&v.car,&v.support,false,false).unwrap();
+        assert_eq!(sources.bodies().count(),1);assert!(sources.source_live_at(1));
+        assert!(sources.body(Key::Original).is_some());
+        assert!(sources.actual_bytes()<=Sources::capacity_bytes(1));
+    }
+
 }

@@ -410,6 +410,7 @@ impl State {
         if let Some(car) = f.host.logical_car(Key::City(id)) {
             return Cart::from_car(id, car);
         }
+        if let Some(cart)=f.environment.retained_cart(id)?{return Ok(cart);}
         // Source Round retains a reference after Traffic/body retirement; its
         // last true car snapshot is policy geography, never an actor or mover.
         Ok(round.memo)

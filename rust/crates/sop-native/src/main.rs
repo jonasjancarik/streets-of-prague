@@ -3603,7 +3603,7 @@ impl App {
         // The last real job/Brigade/Fire reference releases its same inert leased
         // Source object here, after the accepted callbacks have dropped their borrows.
         if let Some(sources)=&mut self.fire.sources {
-            sources.prune_source_retired(self.fire.fires.as_deref_mut(),|key|self.fire.owner.as_ref().is_some_and(|b|b.references(key))||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)})))?;
+            sources.prune_source_retired(self.fire.fires.as_deref_mut(),|key|native_loose_life::service_references(self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.refuse.owner.as_deref(),key)||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)})))?;
         }
         self.update_satnav(dt);
         // A missing city graph/GPU bank may hold that phase, but cannot swallow
@@ -4082,7 +4082,7 @@ impl App {
             let prefix=if let Some(p)=self.fire.credit{anyhow::ensure!(p.epoch==self.scene_epoch&&p.dt==dt&&p.stamp==stamp,"Fire retained Source prefix");p}else{let p=native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,camera,radius,conditions};self.fire.credit=Some(p);p};
             let hosted=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?;
             let controlled=hosted.controlled_key();let player=hosted.game().driving||hosted.game().boarding.active();
-            sources.prune_retired(fires,|key|fire.references(key)||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)})))?;
+            sources.prune_retired(fires,|key|native_loose_life::service_references(hosted.police.as_deref(),hosted.medical.as_deref(),Some(fire),self.refuse.owner.as_deref(),key)||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)})))?;
             sources.collect(self.scene_epoch,stamp,native_fire_sources::Phase::Brigade,&hosted,traffic,motion,
                 |key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if hosted.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.rollover().is_some())))),
                 |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)))?;
@@ -4128,7 +4128,7 @@ impl App {
             let waits=std::mem::take(&mut self.refuse.waits);
             waits.borrow_mut().target=None;waits.borrow_mut().scene=None;
             let complete=(||->Result<bool>{
-                let environment=native_refuse_main::Environment{world:&world,stream,camera:prefix.camera,radius:prefix.radius,waits:&waits,tracks:self.police.tracks.as_ref()};
+                let environment=native_refuse_main::Environment{retired:self.fire.sources.as_deref().map_or(&[],|s|s.retired()),world:&world,stream,camera:prefix.camera,radius:prefix.radius,waits:&waits,tracks:self.police.tracks.as_ref()};
                 let physics=std::cell::RefCell::new(&mut self.physics);
                 let queries=native_sealed_placement::Queries::new(&physics,u64::from(self.scene_epoch))?;
                 let mut host=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?;
@@ -4722,7 +4722,7 @@ impl App {
                         let mut life_offscreen=|x:f64,y:f64|(x-camera.eye[0]).hypot(y+camera.eye[2])>radius;
                         let result=native_loose_life::run(life,stream.index(),self.scene_epoch,physical,&life_physics,&bodies,actual,motion,
                             parking.live.as_deref_mut(),self.shared_bikes.as_mut(),sources.as_deref_mut(),fires.as_deref_mut(),self.missions.as_ref(),
-                            |key|bodies.fire.as_deref().is_some_and(|f|f.references(key)),&mut life_offscreen,&mut prepare_original)
+                            |key|bodies.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}),&mut life_offscreen,&mut prepare_original)
                             .map_err(|error|{tracing::error!(%error,"Source loose-car maintenance");sop_core::network::NetworkError::Invalid("actual Source loose-car maintenance")})?;
                         if let Some(proof)=result{original_retirement=Some(proof);return Ok(false);}
                     }
@@ -4743,7 +4743,7 @@ impl App {
             let mut retired=|vehicle:sop_core::traffic::CityVehicle|{
                 let mut storage=life_sources.borrow_mut();let (sources,fires)=&mut *storage;
                 let key=sop_core::fire::Key::City(vehicle.id());
-                let referenced=bodies.fire.as_deref().is_some_and(|f|f.references(key))||self.missions.as_ref().is_some_and(|m|m.references_source_car(native_motion::Key::City(vehicle.id())));
+                let referenced=bodies.references_source_car(native_motion::Key::City(vehicle.id()))||self.missions.as_ref().is_some_and(|m|m.references_source_car(native_motion::Key::City(vehicle.id())));
                 if let Some(sources)=sources.as_deref_mut(){let driven=sources.driven(key);sources.retire_source(vehicle,fires.as_deref_mut(),referenced,driven)}
                 else{if referenced{return Err(sop_core::network::NetworkError::Invalid("Source semantic retirement owner absent"));}drop(vehicle);Ok(())}
             };
@@ -7520,12 +7520,13 @@ impl App {
             anyhow::ensure!(owner.owns(index),"mission foreign hospital map owner");Some(owner)
         }else{None};
         // Semantic Source references are independent of whether fire gameplay
-        // is enabled. One active mission references at most one City car.
+        // is enabled. With responders their real strong references may span
+        // the primary union; the same typed store is prepaid before publication.
         if let Some(stream)=&self.streaming {
             let scene_epoch=u32::try_from(epoch)?;
             let needs=self.fire.epoch!=Some(scene_epoch)||self.fire.sources.is_none();
             let next=if needs{Some(Box::new(native_fire_sources::Sources::new(&stream.navigation.drive,
-                if self.options.fire_brigade||self.options.player_helicopters{self.city_ids.as_ref().context("mission Source issuer absent")?.capacity()}else{1})?))}else{None};
+                if self.options.fire_brigade||self.options.player_helicopters||self.options.police||self.options.ambulances||self.options.refuse{self.city_ids.as_ref().context("mission Source issuer absent")?.capacity()}else{1})?))}else{None};
             if self.fire.epoch!=Some(scene_epoch){self.fire.replace_scene(scene_epoch);}
             if let Some(next)=next{self.fire.sources=Some(next);}
         }

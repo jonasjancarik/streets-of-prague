@@ -652,6 +652,7 @@ impl State {
         self.search.update([0.; 2], None, 0., false)?;
         Ok(())
     }
+    pub(crate) fn references_source_car(&self,id:CityActorId)->bool{self.officers.iter().any(|o|o.car==id)||self.crew.iter().any(|c|c.car==id)}
     pub fn vehicle(&self, id: CityActorId) -> Option<&CityVehicle> {
         self.cars
             .iter()
