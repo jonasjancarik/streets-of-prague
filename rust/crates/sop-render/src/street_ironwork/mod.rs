@@ -1,5 +1,4 @@
 //! Authored Source close ironwork, receiver-only and outside MIRROR_LAYER.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 pub mod assets;
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};

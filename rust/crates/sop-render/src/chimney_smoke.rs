@@ -1,5 +1,4 @@
 //! Page-owned Source chimney vapour. No new clock, texture, actor or registry.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};

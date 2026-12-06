@@ -1,5 +1,4 @@
 //! Source Basic lining and lit portals. Shares the actual scene camera/fog owner.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context,Result,ensure};

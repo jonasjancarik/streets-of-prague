@@ -290,8 +290,8 @@ async function prepareGraphics(kind){
   await acknowledgeSourceJob();
   if(contextLost||stopped||cancel.signal.aborted)throw Error('Graphics changed before shading preparation');
   sizing=true;sourceDraining=false;
-  if(kind==='sharpness')await game.prepare_pending_sharpness(cancel.signal);else await game.prepare_pending_ambient(cancel.signal);
- }catch(error){if(kind==='sharpness')game.cancel_pending_sharpness();else game.cancel_pending_ambient();if(!contextLost&&!cancel.signal.aborted)notify(sizingSnapshot?.settings?.lang==='cs'?'Zobrazení se nepodařilo změnit. Původní nastavení zůstalo.':'Could not change display. Kept the previous setting.');}
+  if(kind==='sharpness')await game.prepare_pending_sharpness(cancel.signal);else if(kind==='shadows')await game.prepare_pending_shadows(cancel.signal);else await game.prepare_pending_ambient(cancel.signal);
+ }catch(error){if(kind==='sharpness')game.cancel_pending_sharpness();else if(kind==='shadows')game.cancel_pending_shadows();else game.cancel_pending_ambient();if(!contextLost&&!cancel.signal.aborted)notify(sizingSnapshot?.settings?.lang==='cs'?'Zobrazení se nepodařilo změnit. Původní nastavení zůstalo.':'Could not change display. Kept the previous setting.');}
  finally{removeEventListener('keydown',abort,true);removeEventListener('pagehide',abort);sourceDraining=false;sizing=false;sizingSnapshot=null;previous=undefined;}
  if(contextLost)return;
  if(pendingRecovery){pendingRecovery=false;void recover();return;}
@@ -412,7 +412,8 @@ function renderSettings(raw){
   if(was==='FirstPerson'||was==='Sound')list.focus();
  }
  document.querySelector('#settings-message').textContent=it.message;document.querySelector('#settings-hints').textContent=it.hints.join(' · ');
- if(s.sharpness_pending!=null&&!sizing&&!sourceDraining&&!recovering)queueMicrotask(()=>void prepareGraphics('sharpness'));
+ if(s.shadow_pending&&!sizing&&!sourceDraining&&!recovering)queueMicrotask(()=>void prepareGraphics('shadows'));
+ else if(s.sharpness_pending!=null&&!sizing&&!sourceDraining&&!recovering)queueMicrotask(()=>void prepareGraphics('sharpness'));
  else if(s.ambient_pending!=null&&!sizing&&!sourceDraining&&!recovering)queueMicrotask(()=>void prepareGraphics('ambient'));
  return s;
 }

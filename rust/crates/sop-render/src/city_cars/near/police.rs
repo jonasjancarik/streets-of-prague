@@ -1,5 +1,4 @@
 //! Actual four Source police body pages. No ordinary-class model substitution.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyPoliceCars; legacy, source, legacy_beacons, source_beacons; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 mod filtering;
 use super::*;

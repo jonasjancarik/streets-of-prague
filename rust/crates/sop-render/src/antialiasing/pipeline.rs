@@ -1,35 +1,26 @@
 //! A bounded recipe attached to its existing colour pipeline. Handles refer to
 //! the SAME modules/layouts; no shader source, image, geometry or registry copy.
 //! Fullscreen output, HUD, shadow and post pipelines keep their own contracts.
-#[cfg(not(target_arch = "wasm32"))]
+#![cfg_attr(target_arch="wasm32",allow(clippy::arc_with_non_send_sync,reason="Immutable GPU recipe sharing on the single-thread browser owner; no Send/Sync assertion"))]
 use anyhow::{Context, Result, ensure};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
-#[cfg(not(target_arch = "wasm32"))]
 const BUFFERS: usize = 8;
-#[cfg(not(target_arch = "wasm32"))]
 const ATTRIBUTES: usize = 32;
-#[cfg(not(target_arch = "wasm32"))]
 const TARGETS: usize = 8;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SCRATCH_BYTES: usize =
     std::mem::size_of::<(Recipe, [Option<wgpu::VertexBufferLayout<'static>>; BUFFERS])>();
 // Arc's two reference counters precede this naturally pointer-aligned payload.
 // Include both counters in the same prepaid cold/candidate CPU envelope.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RECIPE_ALLOCATION_BYTES: usize =
-    std::mem::size_of::<Recipe>() + 2 * std::mem::size_of::<usize>();
-#[cfg(not(target_arch = "wasm32"))]
-const _: () = assert!(std::mem::align_of::<Recipe>() <= std::mem::align_of::<usize>());
+    std::mem::size_of::<Recipe>() + {let a=std::mem::align_of::<Recipe>();let h=2*std::mem::size_of::<usize>();(h+a-1)&!(a-1)};
+const _: () = assert!(std::mem::align_of::<Recipe>().is_power_of_two());
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 struct Name {
     bytes: [u8; 64],
     len: Option<u8>,
 }
-#[cfg(not(target_arch = "wasm32"))]
 impl Name {
     fn new(name: Option<&str>) -> Option<Self> {
         let mut bytes = [0; 64];
@@ -53,7 +44,6 @@ impl Name {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 struct Buffer {
     stride: u64,
@@ -62,7 +52,6 @@ struct Buffer {
     count: u8,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 struct Recipe {
     layout: wgpu::PipelineLayout,
@@ -84,7 +73,6 @@ struct Recipe {
     multiview: Option<std::num::NonZeroU32>,
     cache: Option<wgpu::PipelineCache>,
 }
-#[cfg(not(target_arch = "wasm32"))]
 impl Recipe {
     fn capture(d: &wgpu::RenderPipelineDescriptor<'_>, alpha: bool) -> Option<Self> {
         let fragment = d.fragment.as_ref();
@@ -196,25 +184,19 @@ impl Recipe {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) type Pipeline = wgpu::RenderPipeline;
-
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 pub(crate) struct Pipeline {
     raw: wgpu::RenderPipeline,
     world: bool,
+    #[cfg(not(target_arch="wasm32"))]
     depth_reader: bool,
     samples: u32,
     soft: Option<bool>,
-    #[cfg(not(target_arch = "wasm32"))]
-    // Keep Renderer and every async kit return small. Cloned installed handles
+        // Keep Renderer and every async kit return small. Cloned installed handles
     // share one immutable descriptor owner instead of copying its fixed arrays.
     recipe: Option<Arc<Recipe>>,
 }
-#[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(std::mem::size_of::<Pipeline>() <= 4 * std::mem::size_of::<usize>());
-#[cfg(not(target_arch = "wasm32"))]
 impl std::ops::Deref for Pipeline {
     type Target = wgpu::RenderPipeline;
     fn deref(&self) -> &Self::Target {
@@ -236,7 +218,6 @@ pub(crate) fn create_with_alpha(
 pub(crate) fn create_fixed(device:&wgpu::Device,d:&wgpu::RenderPipelineDescriptor<'_>)->Pipeline{
     create_kind(device,d,d.multisample.alpha_to_coverage_enabled,Some(false))
 }
-#[cfg(not(target_arch="wasm32"))]
 fn world_targets(targets:Option<&[Option<wgpu::ColorTargetState>]>,world_override:Option<bool>)->bool{
     world_override.unwrap_or_else(||targets.is_some_and(|targets|targets.iter().flatten().any(|t|t.format==crate::source_scene::SCENE_FORMAT)))
 }
@@ -259,21 +240,15 @@ fn create_kind(
     alpha: bool,
     world_override: Option<bool>,
 ) -> Pipeline {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (alpha, world_override);
-        device.create_render_pipeline(d)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let world=world_targets(d.fragment.as_ref().map(|f|f.targets),world_override);
         Pipeline {
             raw: device.create_render_pipeline(d),
             world,
+            #[cfg(not(target_arch="wasm32"))]
             depth_reader: false,
             samples: d.multisample.count,
             soft: None,
-            #[cfg(not(target_arch = "wasm32"))]
             recipe: if world {
                 Recipe::capture(d, alpha).map(Arc::new)
             } else {
@@ -282,12 +257,13 @@ fn create_kind(
         }
     }
 }
-#[cfg(not(target_arch = "wasm32"))]
 impl Pipeline {
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn compatible_samples(&self,expected:u32)->bool{samples_compatible(self.world,self.samples,expected)}
     pub(crate) fn samples(&self) -> u32 {
         self.samples
     }
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn is_depth_reader(&self) -> bool {
         self.depth_reader
     }
@@ -300,7 +276,7 @@ impl Pipeline {
     pub(crate) fn is_world(&self) -> bool {
         self.world
     }
-    #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn prepare_samples(
         &self,
         device: &wgpu::Device,
@@ -323,6 +299,7 @@ impl Pipeline {
     }
     pub(crate) fn filter_recorded(&self)->bool{!self.world||self.recipe.is_some()}
     pub(crate) fn publish_filter(&mut self,candidate:wgpu::RenderPipeline,soft:bool){self.raw=candidate;self.soft=Some(soft);}
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn prepare_depth_variant(
         &self,
         device: &wgpu::Device,
@@ -358,46 +335,26 @@ impl Pipeline {
             recipe: Some(Arc::new(recipe)),
         })
     }
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn publish_samples(&mut self, candidate: wgpu::RenderPipeline, samples: u32) {
         self.raw = candidate;
         self.samples = samples;
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn raw(pipeline: Pipeline) -> wgpu::RenderPipeline {
     pipeline.raw
 }
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn raw(pipeline: Pipeline) -> wgpu::RenderPipeline {
-    pipeline
-}
 
-pub(crate) fn create_depth_reader(
-    device: &wgpu::Device,
-    d: &wgpu::RenderPipelineDescriptor<'_>,
-) -> Pipeline {
-    #[allow(unused_mut)]
-    let mut pipeline = create_world(device, d);
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        pipeline.depth_reader = true;
-    }
+pub(crate) fn create_depth_reader(device:&wgpu::Device,d:&wgpu::RenderPipelineDescriptor<'_>)->Pipeline{
+    #[allow(unused_mut)] let mut pipeline=create_world(device,d);
+    #[cfg(not(target_arch="wasm32"))]{pipeline.depth_reader=true;}
     pipeline
 }
-pub(crate) fn fixed(pipeline: Pipeline) -> Pipeline {
-    #[cfg(target_arch = "wasm32")]
-    {
-        pipeline
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let mut pipeline = pipeline;
-        pipeline.world = false;
-        pipeline.depth_reader = false;
-        pipeline.recipe = None;
-        pipeline
-    }
+pub(crate) fn fixed(mut pipeline:Pipeline)->Pipeline{
+    pipeline.world=false;
+    #[cfg(not(target_arch="wasm32"))]{pipeline.depth_reader=false;}
+    pipeline.recipe=None;pipeline
 }
 
 #[cfg(all(test,not(target_arch="wasm32")))]

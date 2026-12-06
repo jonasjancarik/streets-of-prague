@@ -1,5 +1,4 @@
 //! Source bridgeStoneMap; same shared GRIT/weather, no geometry or physical owner.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; setts_pipeline, pipelines; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{Renderer, source_scene::SCENE_FORMAT};

@@ -10,7 +10,6 @@
 //! native frame chain stages the streaks for the camera it draws with (live
 //! frame and Photo capture alike); the draw writes them only for that same
 //! camera, so a stale staging is never shown from another view.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod frame;
 pub use frame::*;

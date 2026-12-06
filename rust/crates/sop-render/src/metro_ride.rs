@@ -1,6 +1,5 @@
 //! Retained Source underground.ts earth/tunnels/virtual train. No gameplay clock,
 //! actor ID, vehicle movement or terrain fallback is owned by this renderer.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyMetroRide; tunnel, train, earth_pipeline; owner,samples=>{owner.samples=samples;});
 use crate::{
     Renderer,

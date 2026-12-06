@@ -59,6 +59,11 @@ mod tests {
         let fallback=c.device_descriptor().required_limits;
         assert_eq!(fallback.max_storage_buffers_per_shader_stage,0);assert_eq!(fallback.max_storage_buffer_binding_size,0);
         assert_eq!(fallback.max_sampled_textures_per_shader_stage,16);assert!(fallback.check_limits(&c.available_limits));assert!(c.enabled_features().is_empty());
+        let mut q=crate::shadow_quality::Quality{sun_size:8192,soft:true,..Default::default()};
+        c.available_limits.max_texture_dimension_2d=8192;
+        let wanted=c.device_descriptor_for_shadows(q).unwrap();assert_eq!(wanted.required_limits.max_texture_dimension_2d,8192);
+        c.available_limits.max_texture_dimension_2d=6144;assert!(c.device_descriptor_for_shadows(q).is_err(),"saved shadow request must not silently clamp");
+        q.sun_size=2048;q.lamp_level=3;let wanted=c.device_descriptor_for_shadows(q).unwrap();assert_eq!(wanted.required_limits.max_texture_dimension_2d,6144);
     }
 }
 #[derive(Debug)]
@@ -96,6 +101,19 @@ impl Capabilities {
             },
             ..Default::default()
         }
+    }
+    /// Same descriptor, extended only for actual captured Source shadow images.
+    /// Existing Native/default constructors continue using device_descriptor.
+    pub fn device_descriptor_for_shadows(&self,q:crate::shadow_quality::Quality)->anyhow::Result<wgpu::DeviceDescriptor<'static>>{
+        q.validate()?;
+        let mut d=self.device_descriptor();
+        let need=d.required_limits.max_texture_dimension_2d.max(q.sun_size)
+            .max(if q.lamp_level>=3{6144}else{q.lamp_size});
+        anyhow::ensure!(need<=self.available_limits.max_texture_dimension_2d,
+            "actual Source shadow size {need} exceeds adapter limit {}",self.available_limits.max_texture_dimension_2d);
+        d.required_limits.max_texture_dimension_2d=need;
+        anyhow::ensure!(d.required_limits.check_limits(&self.available_limits),"Source shadow descriptor exceeds actual adapter limits");
+        Ok(d)
     }
     pub fn enabled_features(&self) -> wgpu::Features {
         if self.profile == Profile::NativeTimed {

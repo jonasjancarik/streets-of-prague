@@ -1,6 +1,5 @@
 //! Retained optional Source contact shade on actual final visible ground.
 //! No texture, clock, ground/support change or implicit renderer readiness.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{native_stone::ReadyNativeStone, native_windows::ReadyNativeWindow};
 use anyhow::{Context, Result, ensure};

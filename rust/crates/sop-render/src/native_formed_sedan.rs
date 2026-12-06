@@ -1,5 +1,4 @@
 //! Parent lifetime and draw routing only; no IO, clocks or per-actor resources.
-#[cfg(not(target_arch="wasm32"))]
 crate::antialiasing::visit::fields!(Installed; ready);
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats, formed_sedan::ReadyFormedSedan};
 use anyhow::{Context, Result, ensure};

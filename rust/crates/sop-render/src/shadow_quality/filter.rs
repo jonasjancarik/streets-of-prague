@@ -15,6 +15,7 @@ pub(super) struct Candidate {
     to: bool,
     slots: usize,
     rows: Vec<Row>,
+    #[cfg(not(target_arch="wasm32"))]
     probe: Option<crate::car_probe::FilterPipelines>,
 }
 pub(super) fn quote(r: &Renderer, soft: bool) -> Result<usize> {
@@ -22,6 +23,7 @@ pub(super) fn quote(r: &Renderer, soft: bool) -> Result<usize> {
         return Ok(0);
     }
     super::validate_filter_backend(r.device.adapter_info().backend, soft)?;
+    if super::portable::needed(&r.device){super::portable::limits(&r.device.limits())?;}
     r.check_source_owner(
         r.source_scene()
             .context("filter requires actual Source scene")?,
@@ -41,6 +43,7 @@ pub(super) fn quote(r: &Renderer, soft: bool) -> Result<usize> {
         slots > 0 && valid,
         "installed Source colour family has no compatible filter recipe; current kept"
     );
+    #[cfg(not(target_arch="wasm32"))]
     if let Some(probe) = &r.car_probe {
         probe.check(r)?;
         ensure!(
@@ -48,15 +51,11 @@ pub(super) fn quote(r: &Renderer, soft: bool) -> Result<usize> {
             "pending Source probe capture; current filter kept"
         );
     }
-    Ok(size_of::<Candidate>()
-        + slots * size_of::<Row>()
-        + crate::antialiasing::probe_scratch_bytes()
-        + if r.car_probe.is_some() {
-            size_of::<crate::car_probe::FilterPipelines>()
-                + crate::car_probe::filter_scratch_bytes()
-        } else {
-            0
-        })
+    #[cfg(not(target_arch="wasm32"))]
+    let probe_bytes=if r.car_probe.is_some(){size_of::<crate::car_probe::FilterPipelines>()+crate::car_probe::filter_scratch_bytes()}else{0};
+    #[cfg(target_arch="wasm32")]
+    let probe_bytes=0;
+    Ok(size_of::<Candidate>()+slots*size_of::<Row>()+crate::antialiasing::probe_scratch_bytes()+probe_bytes)
 }
 impl Candidate {
     pub(super) fn prepare(r: &Renderer, soft: bool) -> Result<Option<Self>> {
@@ -92,6 +91,7 @@ impl Candidate {
         if let Some(error) = failure {
             return Err(error);
         }
+        #[cfg(not(target_arch="wasm32"))]
         let probe = r
             .car_probe
             .as_ref()
@@ -105,6 +105,7 @@ impl Candidate {
             to: soft,
             slots,
             rows,
+            #[cfg(not(target_arch="wasm32"))]
             probe,
         }))
     }
@@ -128,10 +129,12 @@ impl Candidate {
             valid && slots == self.slots,
             "Source filter family changed during preparation; current kept"
         );
+        #[cfg(not(target_arch="wasm32"))]
         ensure!(
             self.probe.is_some() == r.car_probe.is_some(),
             "Source probe filter owner changed"
         );
+        #[cfg(not(target_arch="wasm32"))]
         if let (Some(probe), Some(current)) = (&self.probe, &r.car_probe) {
             probe.check(r)?;
             current.check(r)?;
@@ -143,8 +146,11 @@ impl Candidate {
         Ok(())
     }
     /// Called only after check(), the map transaction's ACK and all host guards.
-    pub(super) fn publish(mut self, r: &mut Renderer) {
-        if let Some(probe) = &mut self.probe {
+    pub(super) fn publish(self, r: &mut Renderer) {
+        #[cfg(not(target_arch="wasm32"))]
+        let mut probe=self.probe;
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(probe) = &mut probe {
             probe.visit_keys_mut(&mut |key| {
                 *key = self
                     .rows
@@ -165,7 +171,8 @@ impl Candidate {
                 p.publish_filter(row.new.clone(), self.to);
             }
         });
-        if let Some(probe) = self.probe {
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(probe) = probe {
             r.car_probe
                 .as_mut()
                 .expect("checked Source probe owner")

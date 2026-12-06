@@ -1,5 +1,4 @@
 //! Source kind13 printed Czech shop signs on original retained facade streams.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNativeShopSigns; pipeline);
 mod filtering;
 use crate::{

@@ -466,7 +466,9 @@ mod tests {
             ("post blur",crate::source_post::module_source(crate::source_post::Module::Blur,1,crate::grade::WGSL).unwrap()),
             ("post composite",crate::source_post::module_source(crate::source_post::Module::Composite,1,crate::grade::WGSL).unwrap()),
         ]) {
-            let source = crate::portable_depth::posed(source.into()).into_owned();
+            for soft in [false,true]{
+            let adapted=crate::shadow_quality::adapt(source.clone().into(),soft).unwrap_or_else(|e|panic!("{family} soft={soft} adaptation: {e:#}"));
+            let source=crate::shadow_quality::portable::adapt_source(crate::portable_depth::posed(adapted),&wgpu::Limits::downlevel_webgl2_defaults()).unwrap_or_else(|e|panic!("{family} soft={soft} resource census: {e:#}")).into_owned();
             if family=="M013"{
                 assert!(source.contains("city_top.w+city_bottom.w"),"Source dye-presence guard must read both original words");
                 assert!(source.contains("dyed(diffuse.rgb,in.uv,city_top,city_bottom)"),"Source dye calculation must receive those same words");
@@ -501,8 +503,10 @@ mod tests {
                 };
                 // Match the pinned wgpu GLES backend: select/compact the actual
                 // entry before reflecting the combined image/sampler union.
+                let mut constants=naga::back::PipelineConstants::default();
+                if module.overrides.iter().any(|(_,v)|v.name.as_deref()==Some(crate::shadow_quality::FILTER_OVERRIDE)){constants.insert(crate::shadow_quality::FILTER_OVERRIDE.into(),if soft{1.}else{0.});}
                 let (active, active_info) = naga::back::pipeline_constants::process_overrides(
-                    &module, &info, Some((entry.stage, &entry.name)), &Default::default(),
+                    &module, &info, Some((entry.stage, &entry.name)), &constants,
                 ).unwrap_or_else(|e| panic!("{family} {:?}/{} overrides: {e:?}", entry.stage, entry.name));
                 let unchecked = naga::proc::BoundsCheckPolicy::Unchecked;
                 let reflection = glsl::Writer::new(
@@ -529,6 +533,9 @@ mod tests {
                         }else if family=="local mist volume"&&binding(mapping.texture)==(2,0){
                             assert!(mapping.sampler.is_none(),"volume depth must use exact raw texelFetch");
                             assert!(output.contains(&format!("sampler2D {name};"))&&output.contains(&format!("texelFetch({name},")),"volume actual stored depth interface");
+                        }else if binding(mapping.texture)==(3,19){
+                            assert!(mapping.sampler.is_none(),"{family}: Source blocker search must retain raw depth fetch");
+                            assert!(output.contains(&format!("sampler2D {name};"))&&output.contains(&format!("texelFetch({name},")),"{family}: actual Source raw-depth alias");
                         }else if mapping.sampler.is_some(){
                             assert!(output.contains(&format!("sampler2DShadow {name};")),"{family}: unchanged Source comparison interface");
                         }
@@ -540,12 +547,13 @@ mod tests {
                     assert!(output.contains("uintBitsToFloat"));
                 }
             }
-            eprintln!("{family}: actual GLES combined image/sampler bindings {}",mappings.len());
+            eprintln!("{family} soft={soft}: actual GLES combined image/sampler bindings {}",mappings.len());
             assert!(
                 mappings.len() <= 16,
                 "{family} combined GLES image/sampler slot envelope: {}",
                 mappings.len()
             );
+            }
         }
     }
     #[test]

@@ -1,5 +1,4 @@
 //! Source kind0 masonry on original retained facade streams.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNativeMasonry; pipeline);
 mod filtering;
 use crate::{

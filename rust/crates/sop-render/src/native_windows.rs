@@ -1,6 +1,5 @@
 //! Source atlas glass1 and joinery5, within the explicit Native atmosphere profile.
 //! Opaque Lambert + emissive interiors/reflection. No scene/local-lamp claim.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(ReadyNativeWindow; pipeline, shell_pipeline, roof_pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{

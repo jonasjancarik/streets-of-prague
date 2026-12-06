@@ -1,6 +1,5 @@
 //! Genuine Source LIGHT_FX cones and car-roof glints. No texture, actor,
 //! blocker bank, terrain query or simulation clock; Source primary layer only.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 mod frame;
 mod geometry;

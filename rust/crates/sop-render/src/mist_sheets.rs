@@ -1,6 +1,5 @@
 //! Source WeatherFx's default world-anchored mist sheets. One retained alpha
 //! draw; no actor, collision, gameplay random stream or independent clock.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};

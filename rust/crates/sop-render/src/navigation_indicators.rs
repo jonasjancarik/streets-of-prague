@@ -3,7 +3,6 @@
 //! prepares it during cold renderer preparation (the browser host never does).
 //! Its single 96B uniform is staged on the CPU and written at most once per
 //! rendered frame, at the common render boundary before that frame's submit.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Kit; pipeline; owner,samples=>{owner.samples=samples;});
 use anyhow::{Context, Result, ensure};
 use std::{

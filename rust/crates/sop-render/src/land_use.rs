@@ -1,5 +1,4 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
-#[cfg(not(target_arch = "wasm32"))]
 crate::antialiasing::visit::fields!(Ready; base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context, Result, ensure};
