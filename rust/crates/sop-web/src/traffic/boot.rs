@@ -146,6 +146,7 @@ impl City {
             .chain(self.take.support_region().map(Ok))
             .chain(self.cycle_take.support_region().map(Ok))
             .chain(self.wanted.police().and_then(|p|p.take_support).map(Ok))
+            .chain(self.wanted.police().and_then(|p|p.inspector.as_deref()).and_then(|i|i.core.person.as_ref()).map(|p|Ok([[p.point[0]-8.,p.point[1]-8.],[p.point[0]+8.,p.point[1]+8.]])))
             .chain(self.witness_support.map(Ok))
             .chain(self.player_exit_support.map(Ok))
             .chain(self.wanted.police().into_iter().flat_map(|p|p.owner.support_regions()).map(|r|r.map_err(Into::into)))

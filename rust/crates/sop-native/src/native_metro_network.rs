@@ -3,12 +3,11 @@
 use crate::{assets::Assets, native_footfall};
 use anyhow::{Context, Result, ensure};
 use sop_core::{
-    metro_trip::{Line, Network, Stop, Track},
+    metro_trip::Network,
     network::{GraphBudget, GraphMemory, WalkGraph},
 };
 use sop_world::{
-    MapIndex, asset_hash::sha256, metro_markers::Catalogue, models::metro_ride::PreparedMetroRide,
-    timetables,
+    MapIndex, metro_markers::Catalogue, models::metro_ride::PreparedMetroRide,
 };
 use std::{
     mem::size_of,
@@ -17,9 +16,8 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-pub const JSON_LIMIT: usize = 1024 * 1024;
-const PARSE_NODES: usize = 16_384;
-const STAGING: usize = 8 * 1024 * 1024;
+pub const JSON_LIMIT: usize = sop_world::metro_network::JSON_LIMIT;
+const STAGING: usize = sop_world::metro_network::STAGING_BYTES;
 pub struct Work {
     epoch: u32,
     catalogue: Arc<Catalogue>,
@@ -111,93 +109,7 @@ impl Work {
         }
     }
     fn decode(&self, raw: &[u8]) -> Result<(Arc<Network>, Arc<PreparedMetroRide>)> {
-        ensure!(
-            !self.cancel.load(Ordering::Acquire),
-            "Metro preparation cancelled"
-        );
-        ensure!(
-            raw.len() <= JSON_LIMIT && sha256(raw) == self.catalogue.source_hash(),
-            "Metro source owner/digest"
-        );
-        let doc = timetables::parse_metro(
-            raw,
-            timetables::Limits {
-                bytes: JSON_LIMIT,
-                depth: 32,
-                nodes: PARSE_NODES,
-                lines: sop_core::metro_trip::MAX_LINES,
-            },
-        )?;
-        let mut lines = Vec::new();
-        lines.try_reserve_exact(doc.lines().len())?;
-        for (i, raw) in doc.lines().iter().enumerate() {
-            let pts = raw
-                .get("path")
-                .and_then(serde_json::Value::as_array)
-                .context("native paid Metro requires actual tracked line")?;
-            ensure!(
-                pts.len() <= sop_core::metro_trip::MAX_POINTS,
-                "Metro track profile bound"
-            );
-            let mut points = Vec::new();
-            points.try_reserve_exact(pts.len())?;
-            for p in pts {
-                let p = p
-                    .as_array()
-                    .filter(|p| p.len() == 2)
-                    .context("Metro track point")?;
-                points.push([
-                    p[0].as_f64().context("Metro track x")?,
-                    p[1].as_f64().context("Metro track y")?,
-                ]);
-            }
-            let source = raw["stations"].as_array().unwrap();
-            let mut stops = Vec::new();
-            stops.try_reserve_exact(source.len())?;
-            for s in source {
-                let p = s["at"].as_array().unwrap();
-                stops.push(Stop {
-                    name: s["name"].as_str().unwrap().into(),
-                    at: [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()],
-                    time: s["t"].as_f64().unwrap(),
-                    distance: s["d"]
-                        .as_f64()
-                        .context("native paid Metro requires real station track distances")?,
-                });
-            }
-            let colour = raw["colour"].as_str().context("Metro line colour")?;
-            ensure!(
-                colour.len() == 7 && colour.starts_with('#'),
-                "Metro colour profile"
-            );
-            lines.push(Line {
-                reference: raw["ref"].as_str().unwrap().into(),
-                colour: u32::from_str_radix(&colour[1..], 16)?,
-                stops,
-                track: Track::new(points)?,
-                schedule: doc.timetable(i)?,
-            });
-        }
-        let network = Arc::new(Network::prepare(&self.budget, lines)?);
-        ensure!(
-            network.stations().len() == self.catalogue.stations().len()
-                && network
-                    .stations()
-                    .iter()
-                    .zip(self.catalogue.stations())
-                    .all(|(a, b)| a.name == b.name),
-            "Metro canonical station order owner"
-        );
-        ensure!(
-            !self.cancel.load(Ordering::Acquire),
-            "Metro preparation cancelled"
-        );
-        let geometry = Arc::new(PreparedMetroRide::prepare(network.clone())?);
-        ensure!(
-            !self.cancel.load(Ordering::Acquire),
-            "Metro preparation cancelled"
-        );
-        Ok((network, geometry))
+        sop_world::metro_network::decode(&self.catalogue,raw,&self.budget,&||self.cancel.load(Ordering::Acquire))
     }
 }
 impl Finished {

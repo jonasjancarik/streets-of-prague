@@ -96,6 +96,7 @@ pub(crate) mod grounds;
 pub(crate) mod weather_grounds;
 mod police_air;
 mod police_people;
+mod metro;
 pub use job::{SourceJob,SourceResult};
 use job::{Work,Finished,Key};
 fn check_shell(tile:&PreparedTile,index:&Arc<MapIndex>)->Result<()>{
@@ -325,6 +326,8 @@ pub(crate) struct State {
     pub(crate) traffic:Option<Box<crate::traffic::City>>,
     pub(crate) density:Option<footfall::Prepared>,
     density_error:Option<String>,
+    pub(crate) metro:Option<Box<crate::metro::State>>,
+    metro_error:Option<String>,
     pub(crate) arrival_request:Option<arrival::Request>,
     pub(crate) arrival:Option<Box<arrival::Candidate>>,
     pub(crate) arrival_error:Option<String>,
@@ -341,6 +344,7 @@ impl Drop for State {
 }
 impl State {
     pub fn asset_base(&self)->&str{&self.base}
+    pub(crate) fn metro_pending(&self)->bool{self.traffic.is_some()&&self.metro.is_none()&&self.metro_error.is_none()}
     pub fn enable_weather_volume(&mut self)->Result<()>{ensure!(self.weather_grounds.is_none(),"weather projection owner already installed");self.weather_grounds=Some(weather_grounds::State::new(&self.cache,&self.index,self.order.as_ref())?);Ok(())}
     pub fn weather_volume_interest(&mut self,bounds:Option<[[f64;2];2]>){self.volume_interest=bounds;}
     pub(crate) fn density_error(&self)->Option<&String>{self.density_error.as_ref()}
@@ -490,7 +494,7 @@ impl State {
                 restore_target: None,
                 restore_parked: None,
                 materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,credit_pending:None,material_gpu:None,material_shadow:None,relief_gpu,
-                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,weather_grounds:None,volume_interest:None,traffic:None,density:None,density_error:None,arrival_request:None,arrival:None,arrival_error:None,arrival_credit:None,weather_requested:false,
+                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,weather_grounds:None,volume_interest:None,traffic:None,density:None,density_error:None,metro:None,metro_error:None,arrival_request:None,arrival:None,arrival_error:None,arrival_credit:None,weather_requested:false,
             },
             mvp,
         ))
@@ -723,6 +727,7 @@ impl State {
     /// Recovery calls this only after dropping the old renderer/device. It
     /// funds cold creation again before any replacement resource is allocated.
     pub fn begin_actor_recovery(&mut self)->Result<()>{
+        if let Some(metro)=self.metro.as_mut(){metro.renderer_dropped();}
         let cold=self.actor_gpu.checked_sub(self.police_gpu).and_then(|n|n.checked_mul(2)).and_then(|n|n.checked_sub(self.actor_queue_free)).context("actor recovery invoice")?;
         resize_gpu(&self.cache,self.actor_loan.as_mut().context("Source actor loan")?,cold,"Source actor recovery cold overlap")?;
         self.actor_queue=0;
@@ -734,7 +739,7 @@ impl State {
         // not only later when advance() tries to mutate the locked Scene.
         // The independent owned Source job continues to finish/repay it.
         self.physics.as_ref().is_none_or(|p|p.credit_ready())
-            &&!self.active.as_ref().is_some_and(|(key,_)|matches!(key,Key::PoliceAir(_)|Key::PolicePeople(_)))
+            &&!self.active.as_ref().is_some_and(|(key,_)|matches!(key,Key::PoliceAir(_)|Key::PolicePeople(_)|Key::Metro(_)))
             &&self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire))
     }
     pub fn begin_actor_frame(&mut self)->Result<()>{
@@ -843,7 +848,8 @@ impl State {
         if let Some(city)=self.traffic.as_mut(){
             if !city.held{city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};}
             if let Some(owner)=self.physics.as_ref().and_then(|p|p.owner.as_ref()){
-                self.grounds.as_mut().context("actual traffic ground owner")?.plan(&self.cache,&self.index,&self.coverage,city.regions(&owner.motion))?;
+                let metro=self.metro.as_ref().map(|m|m.regions()).transpose()?;
+                self.grounds.as_mut().context("actual traffic ground owner")?.plan(&self.cache,&self.index,&self.coverage,city.regions(&owner.motion).chain(metro.into_iter().flatten()))?;
             }
         }
         if let Some(a)=self.arrival.as_mut(){
@@ -954,11 +960,11 @@ impl State {
             // The single slot holds an optional (view) build while a required
             // tile is queued: cancel it once; its result is acknowledged and
             // requeued by `finish`, and the required tile is admitted first.
-            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()&&!r.cpu_required()),Key::PoliceAir(_)|Key::PolicePeople(_)=>false,Key::Roof(_)|Key::WeatherGround(_)=>true,Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>true};
+            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()&&!r.cpu_required()),Key::PoliceAir(_)|Key::PolicePeople(_)=>false,Key::Metro(k)=>matches!(k.purpose,crate::metro::Purpose::Assets|crate::metro::Purpose::Network|crate::metro::Purpose::Print),Key::Roof(_)|Key::WeatherGround(_)=>true,Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>true};
             let required_queued=self.cache.residents().any(|r|(r.required()||r.cpu_required())&&r.readiness==Readiness::Queued);
             if optional&&required_queued&&!c.flag.load(Ordering::Acquire)&&!matches!(ticket,Key::Page(t) if self.preempting==Some(*t)){
                 c.stop();
-                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::PoliceAir(_)|Key::PolicePeople(_)|Key::Roof(_)|Key::WeatherGround(_)|Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>None};
+                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::PoliceAir(_)|Key::PolicePeople(_)|Key::Metro(_)|Key::Roof(_)|Key::WeatherGround(_)|Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>None};
                 self.job_preemptions+=1;
             }
             return Ok(None);
@@ -1044,6 +1050,9 @@ impl State {
         if selected.is_none()&&let Some(renderer)=renderer&&let Some((key,permit,work))=self.police_air_job(renderer)?{
             selected=Some((Key::PoliceAir(key),permit,Work::PoliceAir(Box::new(work))));
         }
+        if selected.is_none()&&let Some(renderer)=renderer&&let Some((key,permit,work))=self.metro_job(renderer)?{
+            selected=Some((Key::Metro(key),permit,Work::Metro(Box::new(work))));
+        }
         if selected.is_none()&&self.weather_requested&&!hold_optional
             &&let Some(key)=self.roofs.next(&self.index,&self.sources,&self.cache)?{
                 if let Some(permit)=self.roof_worker_credit()?{selected=Some((Key::Roof(key),permit,Work::Roof));}
@@ -1108,6 +1117,10 @@ impl State {
             }
             drop(permit);drop(scope);return Ok(());
         }
+        if let Key::Metro(key)=ticket{
+            let result=result.and_then(|purpose|match purpose{Finished::Metro(value)=>Ok(value),_=>anyhow::bail!("Metro worker returned another purpose")});
+            self.finish_metro(key,result,permit,cancelled,renderer)?;drop(scope);return Ok(());
+        }
         if let Key::Footfall(key)=ticket{
             if cancelled||self.physics.as_ref().is_none_or(|p|p.epoch!=key.epoch)||self.traffic.is_none(){drop(result);drop(permit);drop(scope);return Ok(());}
             ensure!(self.density.is_none(),"Source Footfall single publication");
@@ -1171,6 +1184,7 @@ impl State {
             Ok(Finished::PolicePeople(ready))=>{drop(ready);drop(permit);anyhow::bail!("page worker returned Police role poses");}
             Ok(Finished::PoliceAir(ready))=>{drop(ready);drop(permit);anyhow::bail!("page worker returned Police aircraft poses");}
             Ok(Finished::Footfall(field))=>{drop(field);drop(permit);anyhow::bail!("page worker returned map Footfall");}
+            Ok(Finished::Metro(value))=>{drop(value);drop(permit);anyhow::bail!("page worker returned Metro purpose");}
             Ok(Finished::TrafficMetadata(metadata))=>{drop(metadata);drop(permit);anyhow::bail!("page worker returned traffic metadata");}
             Ok(Finished::TrafficGround{world,..})=>{drop(world);drop(permit);anyhow::bail!("page worker returned traffic ground");}
             Ok(Finished::WeatherGround{projection,..})=>{drop(projection);drop(permit);anyhow::bail!("page worker returned weather projection");}
@@ -1488,6 +1502,7 @@ impl State {
         status["traffic"]=serde_json::json!(self.traffic.as_ref().map(|t|t.status()));        if let Some(city)=self.traffic.as_ref(){
             status["traffic"]["starter_body"]=city.stock.id().and_then(|id|self.physics.as_ref()?.owner.as_ref()?.motion.vehicle(id)).map(|v|serde_json::json!({"id":v.id(),"x":v.car.x,"y":v.car.y,"h":v.car.h,"source_startup":v.is_source_startup_bike(),"kind":"bike"})).into();
         }
+        status["metro"]=serde_json::json!({"owner":self.metro.as_ref().map(|m|m.status()),"error":self.metro_error});
         status["footfall"]=serde_json::json!({"ready":self.density.is_some(),"owner":self.density.as_ref().map(footfall::Prepared::status),"error":self.density_error,"cold_bytes":footfall::COLD_BYTES});
         status["arrival_candidate"]=serde_json::json!({"pending":self.arrival_request.is_some()||self.arrival.is_some(),"candidate":self.arrival.as_ref().map(|a|a.status()),"error":self.arrival_error});
         status
@@ -1521,6 +1536,7 @@ impl State {
             ("weather_ground_donors",self.weather_grounds.as_ref().map_or(0,weather_grounds::State::bytes)),
             ("traffic_city",self.traffic.as_ref().map_or(0,|t|t.bytes())),
             ("traffic_graph",self.traffic.as_ref().map_or(0,|t|t.graph_bytes())),
+            ("source_metro",self.metro.as_ref().map_or(0,|m|m.bytes())),
             ("source_footfall",self.density.as_ref().map_or(0,footfall::Prepared::bytes)),
             ("arrival_candidate",self.arrival.as_ref().map_or(0,|a|a.cpu_bytes())+self.arrival_request.as_ref().map_or(0,|r|r.loan.bytes())),
             ("imported_scene_inputs",self.arrival_credit.as_ref().map_or(0,TemporaryCpu::bytes)),

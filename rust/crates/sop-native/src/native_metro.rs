@@ -108,6 +108,12 @@ pub struct Status<'a> {
     pub error: Option<&'a str>,
 }
 impl State {
+    #[cfg(target_arch="wasm32")]
+    pub fn preparation_bytes(prepared:&Prepared)->usize{
+        size_of::<Self>()+prepared.catalogue.entrances().len()*size_of::<sop_world::metro_markers::Placement>()
+            +MAX_VISIBLE*size_of::<Instance>()+2*size_of::<usize>()
+            +DETAIL_SLOTS*Print::retained_bytes_bound()+2*256*4
+    }
     pub fn new(prepared: Arc<Prepared>) -> Self {
         Self {
             placement: Placements::new(prepared.catalogue.clone()),
@@ -129,7 +135,7 @@ impl State {
         &self.prepared
     }
     pub fn source(&self) -> Option<&PreparedMetroMarkers> {
-        self.prepared.source.as_ref()
+        self.prepared().source.as_ref()
     }
     pub fn placements(&self) -> &Placements {
         &self.placement
@@ -139,6 +145,7 @@ impl State {
     }
     /// Source page-equivalent load resets pavement merging, not immutable assets.
     /// A real in-flight decode remains pending until its matching completion.
+    pub fn preflight_reset_scene(&self)->Result<()>{self.epoch.checked_add(1).context("metro scene serial")?;Ok(())}
     pub fn reset_scene(&mut self) -> Result<()> {
         self.epoch = self.epoch.checked_add(1).context("metro scene serial")?;
         self.placement.reset();
@@ -335,7 +342,7 @@ impl State {
             street,
             1.,
             dark as f32,
-            &self.instances,
+            self.instances(),
         )
     }
     fn record_error(&mut self, error: &anyhow::Error) {

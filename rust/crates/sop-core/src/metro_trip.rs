@@ -593,16 +593,22 @@ impl Trip {
             },
         })
     }
-    pub fn loaded_ahead(&self, ready: &mut dyn FnMut([f64; 2]) -> bool) -> Result<bool, Error> {
+    /// The exact Source readiness probes, borrowed for the same host's demand
+    /// publication. Enumerating interest does not certify any point as ready.
+    pub fn support_points(&self)->Result<impl Iterator<Item=Result<[f64;2],Error>>+'_,Error>{
         let s = self.picture()?;
         let track = &self.network.lines[s.line].track;
         let mut k = 0.;
-        while k <= 200f64.max(s.cruise * 2.5) {
-            let p = track.point(s.distance + s.direction * k, 0.)?;
-            if !ready([p.x, p.y]) {
+        Ok(std::iter::from_fn(move||{
+            if k>200f64.max(s.cruise*2.5){return None;}
+            let point=track.point(s.distance+s.direction*k,0.).map(|p|[p.x,p.y]);k+=100.;Some(point)
+        }))
+    }
+    pub fn loaded_ahead(&self, ready: &mut dyn FnMut([f64; 2]) -> bool) -> Result<bool, Error> {
+        for point in self.support_points()?{
+            if !ready(point?) {
                 return Ok(false);
             }
-            k += 100.;
         }
         Ok(true)
     }
@@ -752,6 +758,15 @@ mod tests {
         let mut t = Trip::begin(net.clone(), 0, 1, &clock, &mut || 0.)
             .unwrap()
             .unwrap();
+        let mut probes=[[0.;2];6];let mut count=0;
+        for point in t.support_points().unwrap(){assert!(count<probes.len());probes[count]=point.unwrap();count+=1;}
+        let before=(t.elapsed(),t.watched_step(),clock.t,net.budget.usage().bytes);
+        let mut visited=0;
+        assert!(t.loaded_ahead(&mut|p|{assert_eq!(p,probes[visited]);visited+=1;true}).unwrap());
+        assert_eq!(visited,count);
+        let mut refused=0;assert!(!t.loaded_ahead(&mut|p|{assert_eq!(p,probes[refused]);refused+=1;false}).unwrap());
+        assert_eq!(refused,1);
+        assert_eq!(before,(t.elapsed(),t.watched_step(),clock.t,net.budget.usage().bytes));
         t.tick(&mut clock, 1. / 60., &mut |_| false).unwrap();
         assert!(t.pace() < 1. && t.pace() > 0.15);
         assert_eq!(clock.t, 43_200.);

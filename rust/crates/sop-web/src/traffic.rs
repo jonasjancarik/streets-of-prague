@@ -167,9 +167,11 @@ impl City{
     }
     pub fn bytes(&self)->usize{self._credit.bytes()+self.pictures.as_ref().map_or(0,|p|p.bytes())+self.queued.as_ref().map_or(0,|(_,_,p)|p.bytes())}
     pub fn graph_bytes(&self)->usize{self._graph_credit.bytes()}
+    pub(crate) fn graph_owner(&self)->std::sync::Arc<sop_world::streaming::TemporaryCpu>{self._graph_credit.clone()}
     pub fn status(&self)->serde_json::Value{
         let mut v=serde_json::json!({"epoch":self.epoch,"namespace_capacity":self.ids.namespace_capacity(),"primary_capacity":self.ids.capacity(),"graph":self.graph.usage(),"graph_limit":GRAPH_BYTES,"cpu_bytes":self.bytes(),"metadata_pending":self.metadata,"ready_street_tiles":self.roads.ready_tiles(),"local_navigation":self.wanted.police().and_then(|p|p.metadata.as_ref()).map(|m|m.status()),"wait":self.wait,"error":self.error,"runtime":self.runtime.status()});
         v["police"]=self.wanted.police().map(|p|serde_json::json!({"runtime":p.owner.status(&self.runtime.traffic),"arrest":p.arrest.status(),"frozen":p.recovery.state.frozen,"wasted":p.recovery.wasted,"wasted_in":p.recovery.state.wasted_t,"air":p.owner.air().map(|a|a.status()),"selected_E":p.pending_take.as_ref().map(|q|serde_json::json!({"epoch":q.epoch,"id":q.id,"car":q.car,"walker":q.walker})),"entry_support":p.take_support,"remaining":["actual global/backend fit","full Native five-star caller qualification"]})).into();
+        v["inspector"]=self.wanted.police().and_then(|p|p.inspector.as_deref()).map(|i|i.status()).into();v["inspector_picture"]=self.wanted.police().and_then(|p|p.inspector_view.as_deref()).map(|i|i.status()).into();
         v["areas"]=self.pictures.as_ref().map(|p|p.areas.status()).into();v["cycle_take"]=self.cycle_take.status();v["take"]=self.take.status();v["held"]=self.held.into();v["wanted"]=serde_json::json!({"heat":self.wanted.heat(),"stars":self.wanted.stars(),"reports":self.wanted.reports()});
         v["cycles"]=serde_json::json!(self.view.as_ref().map(|v|v.status()));
         v["startup_stock"]=self.stock.status();v["arrival"]=self.arrival.status();v["crowd"]=self.crowd.status();

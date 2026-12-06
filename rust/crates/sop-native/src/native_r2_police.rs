@@ -5,7 +5,7 @@ use crate::{
     native_police_main,
     native_r2_host::PeoplePrimitives,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context,Result, ensure};
 use sop_core::{play::Ground, presentation::car_transform};
 
 /// Consume only the exact opaque Source retirement notices. Other queued
@@ -172,26 +172,13 @@ pub(super) fn append(
         }
     }
     if let Some(i) = police.inspector.as_ref()
-        && let (Some(id), Some(p)) = (i.id(), i.core.person.as_ref())
+        && let (Some(_), Some(p)) = (i.id(), i.core.person.as_ref())
         && near(p.point[0], p.point[1], p.velocity[0].hypot(p.velocity[1]))
     {
         if i.support.height.is_none() || !world.ready(p.point[0], p.point[1]) {
             return Ok(Some("actual_inspector_support"));
         }
-        let matrix = glam::DMat4::from_rotation_translation(
-            glam::DQuat::from_rotation_y(p.heading),
-            glam::DVec3::new(p.point[0], i.support.height.unwrap(), -p.point[1]),
-        )
-        .to_cols_array_2d();
-        input
-            .push(Snapshot {
-                key: Key::ExternalPerson(id),
-                primitive: people.primitive(p.down > 0., p.animation),
-                matrix,
-                velocity: [p.velocity[0], 0., -p.velocity[1]],
-                angular_velocity: [0.; 3],
-                mass: 0.,
-            })
+        input.push(i.rigid_snapshot(people)?.context("actual retained inspector rigid identity")?)
             .map_err(|e| anyhow::anyhow!("R2 local inspector envelope: {e:?}"))?;
     }
     Ok(None)

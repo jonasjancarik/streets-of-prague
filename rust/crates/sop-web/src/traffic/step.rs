@@ -19,6 +19,7 @@ pub(super) struct Pending {
     pub(super) started: bool,
     loose:bool,
     police:bool,
+    inspector:bool,
     scope: Scope,
     population: Option<shared::Population>,
     contacts: bool,
@@ -44,7 +45,7 @@ impl BirthWorkerScope{
 }
 impl Pending{
     fn sealed_police_birth(&self)->bool{
-        !self.started&&self.loose&&!self.police&&self.player_prepared
+        !self.started&&self.loose&&!self.police&&!self.inspector&&self.player_prepared
             &&self.population.is_none()&&!self.contacts&&!self.vehicle_contacts&&!self.updated
     }
 }
@@ -314,7 +315,7 @@ impl City {
                 vehicle_contacts:false,player_prepared:false,
                 updated: false,
                 started: false,
-                loose:false,police:false,
+                loose:false,police:false,inspector:false,
                 traffic,
             });
         }
@@ -356,6 +357,20 @@ impl City {
                     }
                 }
                 self.pending.as_mut().unwrap().police=true;
+            }
+            if !self.pending.as_ref().unwrap().inspector{
+                if let Some(police)=self.wanted.police_mut(){
+                    let owner=physics.owner.as_mut().context("same Inspector Source owner")?;
+                    if let Some(inspector)=police.inspector.as_deref().filter(|i|i.core.phase!=sop_core::inspector::Phase::Off){
+                        let point=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
+                        let heading=if game.driving{game.car.h}else{game.walker.h};
+                        let mut missing=inspector.core.person.as_ref().map(|p|p.point).filter(|p|!world.ready(p[0],p[1]));
+                        if inspector.core.person.is_none(){for side in [0.,1.,-1.]{let angle=heading+side*std::f64::consts::FRAC_PI_2;let d=if side==0.{0.}else{1.5};let p=[point[0]+angle.cos()*d,point[1]+angle.sin()*d];if !world.ready(p[0],p[1]){missing=Some(p);break;}}}
+                        if let Some(p)=missing{self.people_support=Some([[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]]);self.wait=Some("actual_source_inspector_support");return Ok(false);}
+                    }
+                    police.inspector_step(owner,game,&self.runtime.traffic,&self.crowd,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,&mvp.avatar,&assets.cycles.figures,world,scope,progress,random,1./60.,false)?;
+                }
+                self.pending.as_mut().unwrap().inspector=true;
             }
             let edges = self.roads.candidates(&self.coverage, self.at)?;
             let owner = physics
@@ -479,7 +494,7 @@ impl City {
                 let environment=crate::police::Environment{world,index:&mvp.world.index,coverage:&self.coverage,ids:&self.ids,scene:None,scope:None,signals:&police.signals,tracks:&assets.police.tracks,camera:scope.camera,radius:scope.radius,clock:scope.clock};
                 let mut base=owner.player.bodies(game);
                 let mut bodies=crate::native_police::Bodies::new(&mut base,&mut police.owner)?;
-                let mut contact_owner=crate::native_police::ContactOwner{inspector:None,bodies:&mut bodies,environment:&environment,traffic:&self.runtime.traffic,navigation:&self.roads,coverage:&self.coverage,dim:scope.dim};
+                let mut contact_owner=crate::native_police::ContactOwner{inspector:police.inspector.as_deref_mut(),bodies:&mut bodies,environment:&environment,traffic:&self.runtime.traffic,navigation:&self.roads,coverage:&self.coverage,dim:scope.dim};
                 crate::native_police::rigid_effects::apply(stamp,||physics.scene.r2_contacts(),&mut contact_owner,&mut self.people,&self.crowd,&owner.motion,world,&mut||random.draw())?;
                 self.people.step_owner(&mut self.crowd,&mut contact_owner,&self.runtime.traffic,&owner.motion,world,1./60.,pending.updated,&mut||random.draw())?;
             }
@@ -603,11 +618,11 @@ fn finish_cycle_exit(owner:&mut crate::van::Owner,game:&mut Game,world:&impl Gro
 #[cfg(test)]
 mod birth_credit_phase_tests{
     use super::*;
-    fn held()->Pending{Pending{scope:Scope{epoch:1,clock:0.,camera:Camera{eye:[0.,2.,0.],target:[0.,0.,1.],up:[0.,1.,0.],fov:60.,near:0.1},radius:100.,wardrobe:Default::default(),foot_before:[0.,0.],dim:1.,guns:Default::default()},started:false,loose:true,police:false,population:None,contacts:false,vehicle_contacts:false,player_prepared:true,updated:false,traffic:1.}}
+    fn held()->Pending{Pending{scope:Scope{epoch:1,clock:0.,camera:Camera{eye:[0.,2.,0.],target:[0.,0.,1.],up:[0.,1.,0.],fov:60.,near:0.1},radius:100.,wardrobe:Default::default(),foot_before:[0.,0.],dim:1.,guns:Default::default()},started:false,loose:true,police:false,inspector:false,population:None,contacts:false,vehicle_contacts:false,player_prepared:true,updated:false,traffic:1.}}
     #[test]
     fn shape_credit_boundary_is_only_the_retained_pre_contact_police_phase(){
         assert!(held().sealed_police_birth());
-        let changes:[fn(&mut Pending);7]=[|p|p.started=true,|p|p.loose=false,|p|p.police=true,|p|p.contacts=true,|p|p.vehicle_contacts=true,|p|p.player_prepared=false,|p|p.updated=true];
+        let changes:[fn(&mut Pending);8]=[|p|p.inspector=true,|p|p.started=true,|p|p.loose=false,|p|p.police=true,|p|p.contacts=true,|p|p.vehicle_contacts=true,|p|p.player_prepared=false,|p|p.updated=true];
         for change in changes{let mut p=held();change(&mut p);assert!(!p.sealed_police_birth());}
     }
 }

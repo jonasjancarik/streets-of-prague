@@ -1,6 +1,8 @@
 //! Source Metro modal/trip ownership. Existing Progress owns Clock/Wallet;
 //! existing Game/Crowd/Traffic own arrival. No replacement car or actor exists.
-use crate::native_metro_network::{self, Prepared};
+use crate::native_metro_network::Prepared;
+#[cfg(not(target_arch="wasm32"))]
+use crate::native_metro_network;
 use anyhow::{Context, Result, ensure};
 use sop_app::{
     persistence::{live::TicketCapture, preferences::Lang},
@@ -33,6 +35,7 @@ pub struct JobKey {
     serial: u64,
     epoch: u32,
 }
+
 struct Pending {
     key: JobKey,
     cancel: Arc<AtomicBool>,
@@ -125,12 +128,31 @@ impl Default for State {
     }
 }
 impl State {
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn selected_track_start(&self)->Result<Option<[f64;2]>>{
+        if self.phase!=Some(Phase::Pick){return Ok(None);}
+        let data=self.prepared.as_ref().context("Metro actual selected book")?;
+        let stop=&data.network.lines()[self.tab].stops[self.sel];
+        let dest=data.network.stations().iter().position(|s|s.name==stop.name).context("Metro canonical selected station")?;
+        if Some(dest)==self.from||!data.catalogue.stations()[dest].on_map{return Ok(None);}
+        let Some(plan)=data.network.plan(self.from.context("Metro actual origin")?,dest)?else{return Ok(None)};
+        let first=plan.legs().next().context("Metro actual first leg")?;
+        let line=&data.network.lines()[first.line];let p=line.track.point(line.stops[first.from].distance,0.)?;Ok(Some([p.x,p.y]))
+    }
+    /// Native's same bounded modal rows. The trip and network have their own
+    /// actual GraphMemory owners; these are only host/UI strings and headers.
+    #[cfg(target_arch="wasm32")]
+    pub const fn preparation_bytes()->usize{
+        std::mem::size_of::<Self>()+2*std::mem::size_of::<usize>()
+            +32*(std::mem::size_of::<String>()+128*4)+4*1024
+    }
     pub fn active(&self) -> bool {
         self.phase.is_some()
     }
     pub fn phase(&self) -> Option<Phase> {
         self.phase
     }
+    #[cfg(not(target_arch="wasm32"))]
     pub fn request(
         &mut self,
         epoch: u32,
@@ -139,19 +161,10 @@ impl State {
     ) -> Result<Option<(JobKey, native_metro_network::Work)>> {
         self.request_with_footfall(epoch, catalogue, graph, None)
     }
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn request_with_footfall(&mut self, epoch: u32, catalogue: Arc<Catalogue>, graph: &WalkGraph,
         field: Option<Arc<crate::native_footfall::Prepared>>) -> Result<Option<(JobKey, native_metro_network::Work)>> {
-        if self.epoch != epoch {
-            self.rebind(epoch);
-        }
-        if self.pending.is_some() || self.prepared.is_some() || self.error.is_some() {
-            return Ok(None);
-        }
-        let stamp = (epoch, graph.budget().usage().bytes);
-        if self.attempt == Some(stamp) {
-            return Ok(None);
-        }
-        self.attempt = Some(stamp);
+        if !self.preparation_available(epoch,graph){return Ok(None);}
         let prepared = if let Some(field) = field {
             native_metro_network::Work::reserve_with_footfall(catalogue, graph, epoch, Some(field))
         } else { native_metro_network::Work::reserve(catalogue, graph, epoch) };
@@ -174,19 +187,10 @@ impl State {
             }
         };
         ensure!(work.epoch() == epoch, "Metro worker epoch");
-        self.serial = self.serial.checked_add(1).context("Metro worker serial")?;
-        let key = JobKey {
-            owner: self.owner.clone(),
-            serial: self.serial,
-            epoch,
-        };
-        self.pending = Some(Pending {
-            key: key.clone(),
-            cancel: work.cancel_flag(),
-        });
-        self.hold = Some("Metro data is preparing");
+        let key=self.begin_preparation(epoch,work.cancel_flag())?;
         Ok(Some((key, work)))
     }
+    #[cfg(not(target_arch="wasm32"))]
     pub fn complete(
         &mut self,
         key: JobKey,
@@ -196,6 +200,31 @@ impl State {
         graph: &WalkGraph,
         catalogue: &Arc<Catalogue>,
     ) -> Result<bool> {
+        self.complete_preparation(key,epoch,index,graph,catalogue,||result.and_then(|finished|finished.publish(epoch,index,graph,catalogue)))
+    }
+    /// Both hosts reserve their real worker credit before asking this common
+    /// request state to advance. Refusal consumes no ticket/clock/random draw.
+    pub(crate) fn preparation_available(&mut self,epoch:u32,graph:&WalkGraph)->bool{
+        if self.epoch!=epoch{self.rebind(epoch);}
+        if self.pending.is_some()||self.prepared.is_some()||self.error.is_some(){return false;}
+        let stamp=(epoch,graph.budget().usage().bytes);
+        if self.attempt==Some(stamp){return false;}
+        self.attempt=Some(stamp);true
+    }
+    pub(crate) fn begin_preparation(&mut self,epoch:u32,cancel:Arc<AtomicBool>)->Result<JobKey>{
+        ensure!(epoch==self.epoch&&!self.active()&&self.pending.is_none()&&self.prepared.is_none(),"Metro one actual preparation owner");
+        self.serial=self.serial.checked_add(1).context("Metro worker serial")?;
+        let key=JobKey{owner:self.owner.clone(),serial:self.serial,epoch};
+        self.pending=Some(Pending{key:key.clone(),cancel});self.hold=Some("Metro data is preparing");Ok(key)
+    }
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn discard_preparation(&mut self,key:&JobKey){
+        if Arc::ptr_eq(&key.owner,&self.owner)&&self.pending.as_ref().is_some_and(|p|p.key.serial==key.serial&&p.key.epoch==key.epoch){self.pending=None;self.hold=None;self.attempt=None;}
+    }
+    /// The authenticated key is checked BEFORE a host constructs/publishes the
+    /// prepared wrapper; stale workers cannot allocate or replace live data.
+    #[allow(clippy::too_many_arguments,reason="Actual linear work key/epoch/map/Graph/catalogue and deferred publication")]
+    pub(crate) fn complete_preparation(&mut self,key:JobKey,epoch:u32,index:&Arc<MapIndex>,graph:&WalkGraph,catalogue:&Arc<Catalogue>,publish:impl FnOnce()->Result<Arc<Prepared>>)->Result<bool>{
         if !Arc::ptr_eq(&key.owner, &self.owner)
             || self
                 .pending
@@ -208,32 +237,25 @@ impl State {
         if key.epoch != epoch || epoch != self.epoch {
             return Ok(false);
         }
-        let result = result
-            .and_then(|f| f.publish(epoch, index, graph, catalogue))
-            .and_then(|p| {
-                ensure!(
-                    p.catalogue
-                        .stations()
-                        .iter()
-                        .all(|s| s.name.chars().count() <= 100),
-                    "Metro HUD station-name profile"
-                );
-                Ok(p)
-            });
+        let result = publish()
+            .and_then(|prepared|self.install_prepared(epoch,index,graph,catalogue,prepared));
         match result {
-            Ok(p) => {
-                self.prepared = Some(p);
-                self.gpu_owner = None;
-                self.gpu_error = None;
-                self.hold = None;
-                self.error = None;
-                Ok(true)
-            }
+            Ok(()) => Ok(true),
             Err(e) => {
                 self.error = Some(format!("{e:#}"));
                 Err(e)
             }
         }
+    }
+    /// Called only after the actual host's retained request/key/cancellation
+    /// checks. No fare, trip, clock, actor or RNG changes during installation.
+    pub fn install_prepared(&mut self,epoch:u32,index:&Arc<MapIndex>,graph:&WalkGraph,catalogue:&Arc<Catalogue>,prepared:Arc<Prepared>)->Result<()>{
+        ensure!(epoch==self.epoch&&!self.active()&&prepared.owns(index,graph,catalogue)
+            &&prepared.network.budget().same_owner(graph.budget())
+            &&Arc::ptr_eq(prepared.geometry.network(),&prepared.network),"Metro prepared actual map/graph/catalogue/epoch");
+        ensure!(self.prepared.as_ref().is_none_or(|old|Arc::ptr_eq(old,&prepared)),"Metro live prepared replacement refused");
+        ensure!(prepared.catalogue.stations().iter().all(|station|station.name.chars().count()<=100),"Metro HUD station-name profile");
+        self.prepared=Some(prepared);self.gpu_owner=None;self.gpu_error=None;self.hold=None;self.error=None;Ok(())
     }
     /// Presentation-only epoch transitions retain this actual trip/book. Cancelled
     /// physical work remains pending until matching completion acknowledgement.

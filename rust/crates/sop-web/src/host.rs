@@ -12,6 +12,7 @@ use sop_world::models::{ActionSample, BakedSample, PoseEvaluator};
 use wasm_bindgen::prelude::*;
 mod xr;
 mod arrival;
+mod metro;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Profile { Base, Source, Materials, Detailed, Rapier{materials:bool,detailed:bool}, Van, Ordinary, Formed(crate::van::Request), Bus(crate::van::Request), Traffic }
@@ -362,6 +363,7 @@ impl WebGame {
     }
 
     pub fn jump(&mut self) {
+        if self.metro_active(){return;}
         if !self.game.paused && !self.game.driving {
             self.jump_pending = true;
         }
@@ -537,6 +539,8 @@ impl WebGame {
     }
 
     pub fn interact(&mut self) -> bool {
+        if self.metro_active(){return self.metro_input("confirm",false).unwrap_or(false); }
+        match self.try_metro_entry(){Ok(true)=>return true,Ok(false)=>{},Err(error)=>{web_sys::console::error_1(&js_error(error));return false;}}
         if self.game.paused {
             return false;
         }
@@ -952,6 +956,7 @@ impl WebGame {
     }
 
     pub fn orbit(&mut self, yaw: f64, pitch: f64) -> Result<(), JsValue> {
+        if self.metro_active(){return Ok(());}
         if !yaw.is_finite() || !pitch.is_finite() {
             return Err(js_error("nonfinite orbit"));
         }
@@ -961,6 +966,7 @@ impl WebGame {
     /// An ordinary mouse/touch look by these angles (radians), turned by
     /// Source lookAround's Look sensitivity on foot in first person.
     pub fn look(&mut self, yaw: f64, pitch: f64) -> Result<(), JsValue> {
+        if self.metro_active(){return Ok(());}
         if !yaw.is_finite() || !pitch.is_finite() {
             return Err(js_error("nonfinite look"));
         }
@@ -1839,8 +1845,9 @@ impl WebGame {
             let ground=sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage};
             if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;return Ok(());}
         }
+        let metro_active=self.metro_tick(dt)?;
         let steps_before=self.steps;
-        if !self.game.paused {
+        if !self.game.paused&&!metro_active {
             self.accumulator += dt;
             while self.accumulator + 1e-12 >= 1. / 60. {
                 let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
@@ -1980,7 +1987,7 @@ impl WebGame {
             }
         }
         if self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.held){return Ok(());}
-        let presentation_dt=if self.game.paused{0.}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
+        let presentation_dt=if self.game.paused{0.}else if metro_active{dt}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
             (self.steps-steps_before)as f64/60.
         }else{dt};
         // The one-submission window recurring ribbon/indicator writes are paid for.
@@ -1988,9 +1995,9 @@ impl WebGame {
         let post=self.post_settings();
         let weather_detail=self.settings.as_ref().is_none_or(crate::settings::Settings::weather_detail);
         let input=Self::source_input(&self.session,&self.game);
-        let (ground,mut owner,mut weather,mut city,volume_sources)=if let Some(source)=self.source.as_mut(){
-            (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut(),source.weather_grounds.as_ref())
-        }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None,None)};
+        let (ground,mut owner,mut weather,mut city,volume_sources,mut metro)=if let Some(source)=self.source.as_mut(){
+            (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut(),source.weather_grounds.as_ref(),source.metro.as_deref_mut())
+        }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None,None,None)};
         if let Some(owner)=owner.as_deref_mut(){
             if let Some(city)=city.as_deref_mut()&&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
             owner.player.advance_presentation(&mut self.game,presentation_dt).map_err(|e|anyhow::anyhow!("same controlled cycle visual clock: {e:?}"))?;
@@ -2171,6 +2178,7 @@ impl WebGame {
             crate::cockpit::Decision::Chase => camera,
             crate::cockpit::Decision::Hold => self.last_camera.unwrap_or(camera),
         };
+        let camera=if let Some(metro)=metro.as_deref_mut(){metro.trip.camera(if self.game.paused{0.}else{dt},self.overhead_zoom.factor(),self.game.view!=View::Overhead)?.unwrap_or(camera)}else{camera};
         if let Some(o) = owner.as_deref_mut() {
             o.set_in_cab(self.cockpit.city().is_some_and(|id| Some(id) == o.id));
         }
@@ -2269,6 +2277,13 @@ impl WebGame {
             let view=self.mist.as_ref().and_then(|m|m.view(&self.mvp.world.index,epoch)).context("volume accepted Source view")?;
             volume.prepare(sources,epoch,view,weather.as_deref().context("volume existing visual phase")?.time,weather_detail&&input.weather.mist>0.01,&gpu.renderer)?
         }else{None};
+        let metro_ride=if let Some(metro)=metro{
+            let radius=self.overhead_zoom.offscreen_radius(camera.fov,gpu.config.width.max(1)as f64/gpu.config.height.max(1)as f64)?;
+            metro.interest=Some(([camera.eye[0],-camera.eye[2]],radius));
+            metro.markers.refresh(&ground,camera,radius,self.game.view!=View::Overhead,self.settings.as_ref().map_or_else(||sop_app::persistence::graphics::AUTO_TIER.settings().street.few_reach,|s|s.metro_few_reach()))?;
+            metro.markers.draw(&mut gpu.renderer,camera,gpu.config.width as f32/gpu.config.height as f32,self.game.view!=View::Overhead,post_sky.as_ref().map_or(0.,|s|s.lighting.dark))?;
+            if let Some(frame)=metro.trip.frame()?{let prepared=metro.trip.prepared.as_ref().context("Metro actual ride picture")?;gpu.renderer.update_metro_ride(&prepared.geometry,Some(frame))?;true}else{gpu.renderer.clear_metro_ride();false}
+        }else{false};
         self.last_camera=Some(camera);
         if let Some(city)=city{
             self.audio.doors(door_events,&self.game,camera)?;
@@ -2294,7 +2309,7 @@ impl WebGame {
                     let height=if input.street{100.}else{camera.eye[1]-camera.target[1]};
                     let radius=height*(camera.fov.to_radians()/2.).tan()*1f64.hypot(gpu.config.width as f64/gpu.config.height as f64)+15.;
                     if support.is_none(){weather.pending=true;}
-                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,mist_origin,(epoch,volume_bank),self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?,police_fade)?);
+                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,mist_origin,(epoch,volume_bank),self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?,police_fade,metro_ride)?);
                 }else{gpu.renderer.draw_frame(&view,gpu.depth.as_ref().context("legacy depth")?,camera,gpu.config.width,gpu.config.height,None);}
                 gpu.renderer.queue.present(output);
                 self.frames += 1;
