@@ -103,6 +103,7 @@ mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
 mod native_street_vegetation;
+mod native_street_ironwork;
 mod native_street_lamps;
 mod native_lamp_shadows;
 mod native_lamp_shadows_main;
@@ -746,6 +747,7 @@ struct Gpu {
     water_source:Option<Arc<sop_render::mapped_water::assets::Prepared>>,
     mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
     street_vegetation_source:Option<Arc<sop_render::street_vegetation::assets::Prepared>>,
+    ironwork_source:Option<native_street_ironwork::Images>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     passage_source:Option<Arc<sop_render::native_passages::assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
@@ -778,6 +780,7 @@ struct Gpu {
     target_credit:Option<native_render_targets::Credit>,
     target_failed_credit:Option<native_render_targets::Credit>,
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
+    ironwork_credit:Option<native_street_ironwork::GpuCredit>,
     police_credit:Option<native_police_gpu::Credit>,
     police_air_credit:Option<native_police_gpu::AirCredit>,
     police_air_failed_credit:Option<native_police_gpu::AirCredit>,
@@ -1104,6 +1107,7 @@ struct App {
     water_source:Option<Arc<sop_render::mapped_water::assets::Prepared>>,
     mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
     street_vegetation_source:Option<Arc<sop_render::street_vegetation::assets::Prepared>>,
+    ironwork_source:Option<native_street_ironwork::Images>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     passage_source:Option<Arc<sop_render::native_passages::assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
@@ -5317,6 +5321,7 @@ impl App {
         let cached_asphalt=self.asphalt_source.clone();
         let cached_water=self.water_source.clone();
         let cached_fences=self.mapped_fences_source.clone();
+        let cached_ironwork=self.ironwork_source.clone();
         let cached_vegetation=self.street_vegetation_source.clone();
         let vegetation_credit=self.streaming.as_ref().and_then(|s|s.street_vegetation.as_ref()).map(|s|s.asset_credit.clone());
         let cached_pavement=self.pavement_source.clone();
@@ -5324,6 +5329,8 @@ impl App {
         let cached_setts=self.setts_source.clone();
         let cached_standing=self.standing_source.clone();let cached_tree_pixels=self.standing_pixels.clone();
         let prepare_asphalt=self.options.stream&&source_atmosphere;
+        let ironwork_funding=(||->Result<_>{if !prepare_asphalt{return Ok((None,None));}let stream=self.streaming.as_ref().context("Source ironwork current Cache")?;let kit=native_street_ironwork::GpuCredit::reserve(&stream.cache)?;let cold=if cached_ironwork.is_none(){Some(stream.cache.reserve_temporary_cpu(sop_render::street_ironwork::assets::CPU_COLD_BYTES).context("ironwork canonical image cold CPU credit")?)}else{None};Ok((Some(kit),cold))})();
+        let(ironwork_credit,ironwork_cold)=match ironwork_funding{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source ironwork admission: {error:#}")));return;}};
         // Source High/Ultra post is prepared whenever it could be turned on, so a
         // later settings change never needs a pipeline build mid-play. Custom
         // ambient shading (GTAO) is prepared with it when asked for; recovery
@@ -5417,6 +5424,7 @@ impl App {
             let result: Result<Gpu> = async {
                 // Declared before Renderer: failed candidates drop resources first.
                 let mut target_credit=target_credit;
+                let mut ironwork_credit=ironwork_credit;
                 let mut city_people_credit = city_people_credit;
                 let mesh = if let Some(mvp) = &mvp {
                     &mvp.world.mesh
@@ -5522,6 +5530,7 @@ impl App {
                 let mut masonry_source = cached_masonry;
                 let mut asphalt_source=cached_asphalt;
                 let mut water_source=cached_water;let mut water_error=None;
+                let mut ironwork_source=cached_ironwork;
                 let mut street_vegetation_source=cached_vegetation;let mut mapped_fences_source=cached_fences;let mut mapped_fences_error=None;let mut static_tram_error=None;
                 let mut pavement_source=cached_pavement;
                 let mut passage_source=cached_passages;
@@ -5741,6 +5750,7 @@ impl App {
                     renderer.wait_source_preparation().await?;
                     if let Some(credit)=&mut target_credit{credit.prepared(&target)?;}
                     renderer.install_source_scene(ready)?;
+                    if prepare_asphalt{let ironwork_assets=assets::Assets::new(&material_assets)?;native_street_ironwork::prepare(&mut renderer,&mut ironwork_source,&ironwork_assets,ironwork_cold).await.context("actual Source close ironwork")?;ironwork_credit.as_mut().context("ironwork candidate kit credit")?.prepared(&renderer)?;}
                     // Spray authenticates the actual installed Source scene.
                     // This same preparation order is reused for GPU recovery.
                     if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?;renderer.prepare_chimney_smoke(4).await.context("required Source chimney vapour bank")?;renderer.prepare_light_fx(4).await.context("required Source LIGHT_FX bank")?; }
@@ -5915,6 +5925,7 @@ impl App {
                     pavement_source,
                     passage_source,
                     setts_source,
+                    ironwork_source,ironwork_credit,
                     setts_error,land_use_error,street_vegetation_source,mapped_fences_source,mapped_fences_error,static_tram_error,
                     standing_source,standing_pixels,standing_error,
                     pavement_error,
@@ -6426,6 +6437,7 @@ impl App {
         record["street_detail"]=self.street_vegetation_status();
         record["static_tram"]=self.static_tram_status();record["mapped_water"]=self.water_status();
         record["weather_fx"]=self.weather_status();
+        record["ironwork"]=self.street_ironwork_status();
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
         record["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
@@ -8671,6 +8683,7 @@ impl App {
             value["street_detail"]=self.street_vegetation_status();
             value["static_tram"]=self.static_tram_status();value["mapped_water"]=self.water_status();
             value["weather_fx"]=self.weather_status();
+            value["ironwork"]=self.street_ironwork_status();
             value["standing_trees"]=self.standing_tree_status();
             value["foot_shade"] = self.foot_shade_status();
             value["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
@@ -9672,6 +9685,7 @@ impl ApplicationHandler<Event> for App {
                 metro_source,
                 street_lamp_source,
             ) => {
+                let mut ironwork_handoff=None;
                 if let Some(result)=street_lamp_source {match result {Ok(source)=>self.street_lamp_source=Some(source),Err(error)=>self.street_lamp_error=Some(error)}}
                 if let Some(result) = metro_source {
                     match result {
@@ -9748,6 +9762,7 @@ impl ApplicationHandler<Event> for App {
                             // host staging or GPU Frame allocations, same Cache.
                             match stream.cache.reserve_temporary_cpu(sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Ordinary body picture CPU credit unavailable".into());return;}}
                             if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Ordinary body host picture allocation: {e}"));return;}
+                            match native_street_ironwork::CacheHandoff::prepare(&stream.cache,self.ironwork_source.as_ref(),self.gpu.as_deref()){Ok(h)=>ironwork_handoff=Some(h),Err(error)=>{self.fail(event_loop,format!("ironwork incoming Cache: {error:#}"));return;}}
                             if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));
@@ -9829,6 +9844,7 @@ impl ApplicationHandler<Event> for App {
                     );
                 }
                 self.mvp = Some(mvp);
+                if let Some(handoff)=ironwork_handoff{handoff.publish(self);}
                 // Source main.ts: setCentre(Old Town Square), then the area's
                 // districts for the cars' kinds of area (reflections.ts kindAt).
                 if let Some(m) = &self.mvp
@@ -10004,6 +10020,7 @@ impl ApplicationHandler<Event> for App {
                 if self.standing_pixels.is_none(){self.standing_pixels=gpu.standing_pixels.clone();}
                 if self.asphalt_source.is_none(){self.asphalt_source=gpu.asphalt_source.clone();}
                 if self.water_source.is_none(){self.water_source=gpu.water_source.clone();}
+                if self.ironwork_source.is_none(){self.ironwork_source=gpu.ironwork_source.clone();}
                 if self.street_vegetation_source.is_none(){self.street_vegetation_source=gpu.street_vegetation_source.clone();}
                 if let Some(state)=self.streaming.as_mut().and_then(|s|s.street_vegetation.as_mut())&&let Some(source)=self.street_vegetation_source.as_ref()&&let Err(error)=state.shrink_asset(source){self.fail(event_loop,format!("street vegetation actual retained source credit: {error:#}"));return;}
                 if self.mapped_fences_source.is_none(){self.mapped_fences_source=gpu.mapped_fences_source.clone();}
@@ -10601,6 +10618,7 @@ impl ApplicationHandler<Event> for App {
                 if let Err(error)=self.refresh_car_shade_picture(){self.fail(event_loop,format!("Source under-car picture: {error:#}"));return;}
                 // Source streaks.update after the lights as drawn, for this frame's camera.
                 self.refresh_streaks();
+                if let Err(error)=self.refresh_street_ironwork(){self.fail(event_loop,format!("Source close ironwork picture: {error:#}"));return;}
                 if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}
                 // Source car environment frame (strips on, street view, wet, snow).
                 self.refresh_car_environment();
@@ -11514,7 +11532,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         display_source: None,
         facade_atlas_source: None,
         masonry_source: None,
-        asphalt_source:None,water_source:None,mapped_fences_source:None,street_vegetation_source:None,
+        asphalt_source:None,water_source:None,mapped_fences_source:None,street_vegetation_source:None,ironwork_source:None,
         pavement_source:None,
         passage_source:None,
         setts_source:None,

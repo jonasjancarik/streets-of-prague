@@ -359,6 +359,7 @@ mod tests {
             ("Finish",Ok(crate::native_finish::shader())),
             ("ShopSigns",Ok(crate::native_shop_signs::shader())),
             ("Asphalt",crate::native_asphalt::shader()),
+            ("StreetIronwork",crate::street_ironwork::shader()),
             ("LandUse",crate::land_use::shader()),
             ("StaticTram",crate::static_tram::shader(false)),
             ("TramPavement",crate::static_tram::shader(true)),

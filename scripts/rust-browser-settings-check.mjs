@@ -23,7 +23,7 @@ export async function observeSettings(page,out,record){
  assert.equal(minimap,!!st.streaming&&st.minimap.capable,'minimap row must follow the actual streamed streets and renderer capability');
  assert(!s.open,'Settings open during play');assert.equal(s.handling,'physical');
  const glow=!!st.post?.ready&&!st.post.fixed,motion=!!st.post?.motion_blur_supported,ambient=!!st.post?.ambient_supported,originalAmbient=st.post?.ambient_level??0;
- assert.deepEqual(s.supports,{roof_quality:false,canopy:false,light_fx:false,first_person:true,motion_blur:motion,minimap,glow,ambient,reflections:false,water:false,shadows:false,materials:false,street_detail:false},'browser claims an owner it lacks');
+ assert.deepEqual(s.supports,{roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:!!st.resolution?.live_ready,textures:false,first_person:true,motion_blur:motion,minimap,glow,ambient,reflections:false,water:false,shadows:false,materials:false,street_detail:false},'browser claims an owner it lacks');
  if(minimap){
   // Source minimap.update with minimapOn(): drawn from the actual streamed streets.
   st=await page.evaluate(()=>__rust.step(30));
@@ -133,6 +133,10 @@ export async function observeSettings(page,out,record){
   if(row.row==='MotionBlur'&&motion){
    assert(row.selected&&row.editable);const original=row.value==='On';
    for(const wanted of [!original,original]){await page.keyboard.press('Enter');s=await settings();assert.equal(s.motion_blur,wanted);assert.equal(await page.evaluate(()=>localStorage.getItem('motionBlur')),wanted?'on':'off');}
+   await page.keyboard.press('ArrowDown');continue;
+  }
+  if(row.row==='Quality'&&st.resolution?.live_ready){
+   assert(row.selected&&row.editable);assert(!s.supports.materials&&!s.supports.shadows,'Sharpness must not unlock complete presets or materials');
    await page.keyboard.press('ArrowDown');continue;
   }
   assert(row.selected&&!row.editable,`${row.row} is editable without an owner`);
@@ -269,7 +273,7 @@ async function reloadAndRecover(page,out,record,minimap,values){
  assert.equal(st.camera.fov,values.fov,'stored Field of view not applied after reload');
  if(minimap){st=await page.evaluate(()=>__rust.step(30));assert(st.minimap.enabled&&st.minimap.picture.render.visible,'stored minimap not drawn after reload');}
  const post=st.post?.ready?{glow:st.post.glow,target:st.post.target_texture_bytes,custom:await page.evaluate(()=>localStorage.getItem('graphicsCustom')),ambient:st.post.ambient_ready,level:st.post.ambient_level,motion:st.post.motion_blur_supported,stored_motion:await page.evaluate(()=>localStorage.getItem('motionBlur'))}:null;
- if(post){assert.equal(post.target,bloomBytes(st.width,st.height)+(post.ambient?Math.max(1,Math.round(st.width*.5))*Math.max(1,Math.round(st.height*.5)):0));assert.equal(st.post.renderer.motion_blur,!!st.post.motion_blur_supported);if(post.ambient)assert(st.post.renderer.ambient);else assert.equal(st.post.renderer.ambient,null);}
+ if(post){assert.equal(post.target,bloomBytes(...(st.resolution?.render_extent??[st.width,st.height]))+(post.ambient?Math.max(1,Math.round((st.resolution?.render_extent?.[0]??st.width)*.5))*Math.max(1,Math.round((st.resolution?.render_extent?.[1]??st.height)*.5)):0));assert.equal(st.post.renderer.motion_blur,!!st.post.motion_blur_supported);if(post.ambient)assert(st.post.renderer.ambient);else assert.equal(st.post.renderer.ambient,null);}
  const environment=carEnvironment(st);
  const backend=st.backend,generation=st.graphics.generation;
  await page.evaluate(()=>__rust.pause(true));
@@ -350,4 +354,49 @@ async function restoreAmbient(page,settings,wanted){
  assert.equal(s.selected,'Graphics');await page.evaluate(()=>__rust.settings.key('activate'));for(let i=0;i<2;i++)await page.evaluate(()=>__rust.settings.key('down'));
  for(let i=0;i<4;i++){s=await settings();if(s.graphics.ambient===wanted)break;await page.keyboard.press(s.graphics.ambient<wanted?'ArrowRight':'ArrowLeft');}
  assert.equal((await settings()).graphics.ambient,wanted);await page.keyboard.press('Escape');await page.keyboard.press('Escape');
+}
+
+// The existing browser route's optional live-resolution check. All changes use
+// the ordinary shared Settings keyboard/pointer UI; no world/actor placement.
+export async function observeSharpness(page,out,record){
+ const state=()=>page.evaluate(()=>__rust.settings.state());const status=()=>page.evaluate(()=>__rust.status());
+ const focus=async row=>{for(let n=0;n<32;n++){const s=await state();if(s.items.rows.find(r=>r.selected)?.row===row)return s;await page.keyboard.press('ArrowDown');}throw Error('Settings row not reachable: '+row);};
+ const settled=()=>page.waitForFunction(()=>{const c=__rust.contextStatus();return !c.resizing&&!c.draining&&!c.recovering&&__rust.settings.state().sharpness_pending==null;},null,{timeout:45000});
+ let st=await status();assert(st.resolution?.live_ready,'actual Source target/credit absent');
+ assert.equal(st.resolution.fixed_ratio,null,'live Sharpness needs an unfixed Source ratio');
+ await page.evaluate(()=>__rust.settings.open());await focus('Graphics');await page.keyboard.press('Enter');
+ await focus('Quality');await page.keyboard.press('Enter');assert.equal((await state()).items.page,'Materials');
+ await focus('RoofControls');await page.keyboard.press('Enter');assert.equal((await state()).items.page,'Roofs');
+ await focus('Sharpness');let s=await state();assert(s.items.rows.find(r=>r.row==='Sharpness').editable);
+ for(const row of s.items.rows.filter(r=>!['Sharpness','RoofBack'].includes(r.row)))assert(!row.editable,row.row+' was unlocked with Sharpness');
+ const held=(await status()).game,clock=(await status()).progress.clock;
+ const source=await page.evaluate(()=>__rust.exportSource(1700000000031));
+ const opaque=await page.evaluate(()=>{try{return JSON.parse(localStorage.getItem('graphicsCustom'));}catch{return null;}});
+ const chips=[.75,1,1.5,2,3],pictures=[];
+ for(let wanted=0;wanted<chips.length;wanted++){
+  // Existing shared chips cycle; pointer activates the same selected row.
+  for(let n=0;n<6&&(await state()).graphics.sharpness!==wanted;n++){
+   if(n%2===0)await page.locator('#settings-rows [aria-selected=true]').click();else await page.keyboard.press('Enter');
+   await settled();
+  }
+  s=await state();st=await status();const r=st.resolution;
+  assert.equal(s.graphics.sharpness,wanted,'Sharpness request refused: '+JSON.stringify(r));assert.equal(r.max_ratio,chips[wanted]);
+  assert.deepEqual(st.game,held);assert.equal(st.progress.clock,clock);
+  assert.deepEqual(r.viewport,r.display_extent);assert.deepEqual([st.width,st.height],r.display_extent);
+  assert.deepEqual(r.render_extent,r.display_extent.map(n=>Math.max(1,Math.floor(n/r.device_ratio*Math.min(r.device_ratio,chips[wanted])))));
+  assert.equal(r.current_credit[1],r.target_owned_gpu_bytes);assert.equal(r.unacknowledged_credit,null);
+  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('graphicsCustom')));assert.equal(saved.maxRatio,chips[wanted]);
+  if(opaque)for(const [key,value]of Object.entries(opaque))if(key!=='maxRatio')assert.deepEqual(saved[key],value,'opaque Custom changed: '+key);
+  assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000031)),source,'Sharpness altered the Source game save');
+  await page.screenshot({path:join(out,'settings-sharpness-'+wanted+'.png')});pictures.push({maxRatio:r.max_ratio,display:r.display_extent,world:r.render_extent,credit:r.current_credit});
+ }
+ // Leave a genuinely scaled world for the existing Settings/reload/recovery
+ // continuation, while HUD and pointer coordinates keep their physical canvas.
+ await page.keyboard.press('Enter');await settled();assert.equal((await status()).resolution.max_ratio,.75);
+ const resized=()=>page.waitForFunction(()=>{const s=__rust.status(),c=__rust.contextStatus();return !c.resizing&&!c.draining&&s.width===Math.min(4096,Math.round(innerWidth*devicePixelRatio))&&s.height===Math.min(4096,Math.round(innerHeight*devicePixelRatio));},null,{timeout:45000});
+ const size=page.viewportSize();await page.setViewportSize({width:840,height:600});await resized();
+ st=await status();assert.deepEqual(st.resolution.viewport,[st.width,st.height]);assert.equal(st.resolution.max_ratio,.75);assert.deepEqual(st.game,held);
+ await page.setViewportSize(size);await resized();
+ for(let n=0;n<4&&(await state()).open;n++)await page.keyboard.press('Escape');
+ return record('settings-sharpness',{pictures,scaled:(await status()).resolution,sourceSaveUnchanged:true});
 }

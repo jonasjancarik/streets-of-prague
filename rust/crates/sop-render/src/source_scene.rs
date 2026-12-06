@@ -760,6 +760,7 @@ impl Renderer {
         self.source_scene.as_ref()
     }
     pub fn deactivate_source_scene(&mut self) {
+        self.street_ironwork=None;
         self.furniture_bins = None;
         self.refuse_bins = None;
         self.furniture_benches = None;
@@ -1221,6 +1222,7 @@ impl Renderer {
     }
     pub fn install_source_scene(&mut self, scene: ReadySourceScene) -> Result<()> {
         self.check_source_owner(&scene)?;
+        self.street_ironwork=None;
         self.furniture_bins = None;
         self.refuse_bins = None;
         self.furniture_benches = None;
@@ -1741,6 +1743,7 @@ impl Renderer {
             volume_upload=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).context("mist depth capability absent")?.flush(self,input)?;
         }
         if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=crate::precipitation::FRAME_UPLOAD_BYTES;stats.upload_calls+=2;}
+        let ironwork_upload=self.flush_street_ironwork(&camera)?;stats.upload_bytes+=ironwork_upload.0;stats.upload_calls+=ironwork_upload.1;
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
         if let Some((p, _, frame)) = post {
@@ -2193,6 +2196,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if self.ground_picture_street&&let Some(kit)=&self.street_ironwork{kit.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
             if let Some(people) = &self.city_avatars {
                 people.draw(&mut pass, &mut stats, true);
                 // The next canopy/simple actor family keeps an explicitly

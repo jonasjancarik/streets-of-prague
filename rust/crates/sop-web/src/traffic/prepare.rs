@@ -18,6 +18,8 @@ impl City {
         game: &Game,
         world: &impl Ground,
     ) -> Result<bool> {
+        if !physics.credit_ready(){self.wait=Some("capturing_worker_shape_credit");return Ok(false);}
+
         ensure!(
             self.epoch == physics.epoch && !physics.scene.r2_pending_contacts(),
             "actual traffic pre-solve epoch/phase"
@@ -146,7 +148,7 @@ impl City {
             None
         };
         physics
-            .scene
+            .scene.checked_mut()?
             .begin_r2_person_queries(self.epoch, &self.plan.plan, original.is_some(), owner.id)
             .map_err(|e| anyhow::anyhow!("traffic actual person query: {e:?}"))?;
         for (id, c, m) in original
@@ -155,7 +157,7 @@ impl City {
             .chain(owned.map(|(id, c, m)| (Some(id), c, m)))
         {
             physics
-                .scene
+                .scene.checked_mut()?
                 .r2_person_query_cold_car(self.epoch, id, c, Some(m[3][1]))
                 .map_err(|e| anyhow::anyhow!("actual primary person query: {e:?}"))?;
         }
@@ -167,7 +169,7 @@ impl City {
                 .or_else(|| owner.motion.vehicle(id)).or_else(||self.wanted.police()?.owner.vehicle(id))
                 .context("actual finite person query owner")?;
             physics
-                .scene
+                .scene.checked_mut()?
                 .r2_person_query_cold_car(self.epoch, Some(id), &v.car, v.support.height)
                 .map_err(|e| anyhow::anyhow!("actual finite person query: {e:?}"))?;
         }
@@ -180,14 +182,14 @@ impl City {
                     .or_else(|| owner.motion.vehicle(id)).or_else(||self.wanted.police()?.owner.vehicle(id))
                     .context("actual proxy person query owner")?;
                 physics
-                    .scene
+                    .scene.checked_mut()?
                     .r2_person_query_cold_car(self.epoch, Some(id), &v.car, Some(s.matrix[3][1]))
                     .map_err(|e| anyhow::anyhow!("actual proxy person query: {e:?}"))?;
             }
         }
         if let Some(w) = &walker {
             physics
-                .scene
+                .scene.checked_mut()?
                 .r2_person_query_snapshot(self.epoch, w)
                 .map_err(|e| anyhow::anyhow!("actual walker query: {e:?}"))?;
         }
@@ -261,15 +263,15 @@ impl City {
             .plan
             .prepared(&self.runtime.traffic, &owner.motion,self.wanted.police().map(|p|&*p.owner),world)?;
         physics
-            .scene
+            .scene.checked_mut()?
             .set_r2_ridden_footprints(&prepared)
             .map_err(|e| anyhow::anyhow!("actual finite footprints: {e:?}"))?;
-        if !owner.ready(&mut physics.scene, game, world, &physics.input)? {
+        if !owner.ready(physics.scene.checked_mut()?, game, world, &physics.input)? {
             self.wait = Some("actual_traffic_scene_support");
             return Ok(false);
         }
         match physics
-            .scene
+            .scene.checked_mut()?
             .prepare_r2_ridden(self.epoch, &prepared, &self.plan.plan.retired[..])
         {
             Ok(()) => {}

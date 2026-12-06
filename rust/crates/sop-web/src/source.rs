@@ -286,12 +286,14 @@ pub(crate) struct State {
     job_preemptions:u64,
     upload_preemptions:u64,
     preempting:Option<Ticket>,
+    /// A completed packet that cannot yet return borrowed shape credit keeps
+    /// its actual payload AND permit. No partial publication or retry/reroll.
+    credit_pending:Option<SourceResult>,
     /// Material fixed resources for the actual shadow request, HDR target and
     /// relief atlas (+ the atlas upload overlap while preparing).
     material_gpu:Option<TemporaryGpu>,
     material_shadow:Option<sop_render::shadow_quality::Quality>,
     /// The new HDR target while old and new coexist during a resize.
-    target_candidate:Option<TemporaryGpu>,
     /// The Source material profile's relief/sky-view atlas (renderer-owned).
     relief_gpu:usize,
     /// Renderer-retained presentation families (the minimap): exact resident
@@ -399,6 +401,10 @@ impl State {
             // uniform image (the atlas itself is in the material GPU charge).
             + if materials { sop_render::ground_relief::CPU_ALLOWANCE_BYTES+sop_render::source_post::GLOW_CPU_RETAINED_BYTES+crate::post::CPU_BYTES } else { 0 }
             + METADATA
+            + std::mem::size_of::<Option<SourceResult>>()
+            + std::mem::size_of::<SourceJob>()
+            + std::mem::size_of::<sop_render::render_resolution::Resolution>()
+            + std::mem::size_of::<Option<crate::settings::Settings<crate::host::WebStorage>>>()
             + std::mem::size_of::<usize>()+std::mem::size_of::<Option<Arc<actor::Flight>>>()
             + std::mem::size_of::<Arc<AtomicUsize>>()+2*std::mem::size_of::<usize>()+std::mem::size_of::<AtomicUsize>()
             // Host's retained renderer is boxed, keeping every WebGame/result
@@ -420,8 +426,8 @@ impl State {
         ensure!(bytes<=cold.bytes(),"Source initial packet exceeds cold credit");
         if let Some(state)=physics.as_mut(){
             let cooked=crate::rapier::cook(&tile,||false)?;
-            state.scene.expect(state.epoch,ticket).map_err(|e|anyhow::anyhow!("Source initial Scene ticket: {e:?}"))?;
-            let token=state.scene.prepare_install(state.epoch,ticket,cooked).map_err(|e|anyhow::anyhow!("Source initial Scene admission: {e:?}"))?;
+            state.scene.checked_mut()?.expect(state.epoch,ticket).map_err(|e|anyhow::anyhow!("Source initial Scene ticket: {e:?}"))?;
+            let token=state.scene.checked_mut()?.prepare_install(state.epoch,ticket,cooked).map_err(|e|anyhow::anyhow!("Source initial Scene admission: {e:?}"))?;
             cache.finish_prepared_then(ticket,Ok((tile,bytes)),cold,|admitted|{if admitted{token.publish();}else{drop(token);}});
         }else{cache.finish_prepared(ticket,Ok((tile,bytes)),cold);}
         ensure!(
@@ -457,7 +463,7 @@ impl State {
                 holds: 0,
                 restore_target: None,
                 restore_parked: None,
-                materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,material_gpu:None,material_shadow:None,target_candidate:None,relief_gpu,
+                materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,credit_pending:None,material_gpu:None,material_shadow:None,relief_gpu,
                 presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,weather_grounds:None,volume_interest:None,traffic:None,density:None,density_error:None,arrival_request:None,arrival:None,arrival_error:None,arrival_credit:None,weather_requested:false,
             },
             mvp,
@@ -527,6 +533,7 @@ impl State {
     /// Retire every optional (view) resident: required pages and the Scene's
     /// support stay. Used when a required owner is refused room.
     fn shed_optional(&mut self)->Result<Vec<Ticket>>{
+        if self.physics.as_ref().is_some_and(|p|!p.credit_ready()){return Ok(Vec::new());}
         // Recovery only: the lost renderer's upload/Queue copies went with it.
         ensure!(self.upload.is_none()&&self.queue_hold.is_none(),"Source optional retirement during an upload");
         let mut demand:Vec<Demand>=self.cache.residents().filter(|r|r.required()||r.cpu_required()).map(|r|Demand{ cpu_required:r.cpu_required(),gpu_requested:r.gpu_requested(),tile:r.ticket.tile,priority:r.priority(),required:r.required()}).collect();
@@ -569,7 +576,6 @@ impl State {
         }
         Ok(permit)
     }
-    pub fn post_target_preparation_credit(&self)->Result<TemporaryCpu>{self.cache.reserve_temporary_cpu(sop_render::source_post::GLOW_TARGET_CPU_COLD_BYTES).context("Source glow target mapped/kernel CPU credit")}
     pub fn precipitation_preparation_credit(&self)->Result<TemporaryCpu>{self.cache.reserve_temporary_cpu(sop_render::precipitation::PREPARATION_CPU_BYTES).context("Source rain snow preparation CPU credit")}
     pub fn actor_preparation_credit(&self)->Result<TemporaryCpu>{
         self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES)
@@ -586,7 +592,6 @@ impl State {
     pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize,shadow:sop_render::shadow_quality::Quality)->Result<TemporaryCpu>{
         let current=self.actor_gpu.checked_sub(deferred).context("deferred road GPU exceeds actual actor recipe")?;
         let charge=material_bound(shadow)?.checked_add(usize::try_from(sop_render::source_material_assets::Prepared::upload_overlap_bound())?).and_then(|n|n.checked_add(target_bytes)).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
-        self.target_candidate=None;
         self.material_gpu=None;
         // prepare_world has acknowledged every initial actor write. Deferred
         // families do not exist yet; their real uploads get individual loans.
@@ -618,17 +623,13 @@ impl State {
         let bytes=usize::try_from(sop_render::source_post::GLOW_GPU_BYTES+sop_render::source_post::AMBIENT_GPU_BYTES+sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES)?;
         Ok((cpu,reserve_gpu(&self.cache,bytes,"Source AO current/candidate/noise Queue")?))
     }
-    /// Both transfers validate while old/new resources are still funded. Their
-    /// infallible publication occurs only after the matching renderer swap.
-    pub fn prepare_ambient_publication<'a>(&'a mut self,bytes:usize,post:&'a mut TemporaryGpu)->Result<(sop_world::streaming::GpuTransfer<'a>,sop_world::streaming::GpuTransfer<'a>)>{
-        let shadow=self.material_shadow.context("Source AO material recipe")?;
-        let retained=material_bound(shadow)?.checked_add(bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source AO target invoice")?;
-        let target=self.target_candidate.as_mut().context("Source AO target reservation")?;
-        let material=self.material_gpu.as_mut().context("Source AO material reservation")?;
+    /// TargetCredit separately owns the complete target. This transfer funds
+    /// only the actual new AO post kit; the static material owner is unchanged.
+    pub fn prepare_ambient_publication<'a>(&'a mut self,post:&'a mut TemporaryGpu)->Result<sop_world::streaming::GpuTransfer<'a>>{
         let presentation=self.presentation_gpu.as_mut().context("Source AO presentation reservation")?;
         let extra=usize::try_from(sop_render::source_post::AMBIENT_GPU_BYTES+sop_render::source_post::AMBIENT_QUEUE_BYTES)?;
         let total=presentation.bytes().checked_add(extra).context("Source AO retained invoice")?;
-        Ok((material.prepare_transfer(target,retained)?,presentation.prepare_transfer(post,total)?))
+        presentation.prepare_transfer(post,total)
     }
     /// A saved road/bus family's actual GPU, added to the actor recipe (x2)
     /// before the renderer creating it exists. `queue_free` of those bytes are
@@ -707,16 +708,13 @@ impl State {
     pub fn submit_actor_frame(&self,queue:&wgpu::Queue){if let Some(f)=&self.actor_frame{actor::Flight::submit(f,queue);}}
     /// Includes an old-device callback while its last real owner still lives.
     pub fn actor_frame_cpu_bytes(&self)->usize{self.actor_frame_cpu.load(Ordering::Acquire)}
-    /// The material preparation finished (overlap returned) or a resize's new
-    /// target replaced the old one (moved from its candidate, no gap).
+    /// Static material preparation finished. TargetCredit separately retains
+    /// target resources and their current/candidate/acknowledgement ownership.
     pub fn material_ready(&mut self,target_bytes:usize)->Result<()>{
         let shadow=self.material_shadow.context("Source material shadow request absent")?;
         let retained=material_bound(shadow)?.checked_add(target_bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
         let loan=self.material_gpu.as_mut().context("Source material GPU loan absent")?;
-        match self.target_candidate.take(){
-            Some(mut candidate)=>loan.prepare_transfer(&mut candidate,retained)?.publish(),
-            None=>resize_gpu(&self.cache,loan,retained,"Source retained material")?,
-        }
+        resize_gpu(&self.cache,loan,retained,"Source retained material")?;
         Ok(())
     }
     /// The prepared atmosphere is exactly what the material loan assumed for
@@ -727,12 +725,6 @@ impl State {
         ensure!((sun,lamp)==(shadow.sun_size,shadow.lamp_size),"Source atmosphere maps {sun}/{lamp} differ from the paid request {}/{}",shadow.sun_size,shadow.lamp_size);
         Ok(())
     }
-    /// Pay the new HDR target while the old one still exists.
-    pub fn begin_target(&mut self,new_bytes:usize)->Result<()>{
-        ensure!(self.material_gpu.is_some(),"Source HDR target resize before materials");
-        self.target_candidate=Some(reserve_gpu(&self.cache,new_bytes,"Source HDR target old/current overlap")?);Ok(())
-    }
-    pub fn target_failed(&mut self){self.target_candidate=None;}
     pub async fn enable_traffic(&mut self,mvp:&sop_app::mvp::Mvp,game:&Game,assets:&crate::traffic::assets::Assets)->Result<()>{
         ensure!(self.traffic.is_none()&&self.grounds.is_none(),"traffic city already prepared");
         let physics=self.physics.as_mut().context("traffic requires the actual Physical Scene")?;
@@ -750,6 +742,7 @@ impl State {
     }
     #[allow(clippy::too_many_arguments,reason="Actual retained city, camera policy and one session constructor cursor")]
     pub fn traffic_boot(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,renderer:&sop_render::Renderer,camera:sop_core::Camera,radius:f64,clock:f64,wardrobe:sop_core::crowd::Wardrobe,random:&mut sop_core::random::SessionRandom)->Result<bool>{
+        if self.physics.as_ref().is_some_and(|p|!p.credit_ready()){return Ok(false);}
         let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
         let city=self.traffic.as_mut().context("actual city owner")?;
         let Some(field)=self.density.as_ref()else{city.wait=Some("actual_source_footfall");return Ok(false);};
@@ -762,6 +755,7 @@ impl State {
     }
     #[allow(clippy::too_many_arguments,reason="Actual same-Scene accepted step and sealed Source continuation")]
     pub fn traffic_step(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,scope:crate::traffic::Scope,random:&mut sop_core::random::SessionRandom,progress:&mut sop_app::progress::Progress,renderer:&sop_render::Renderer,audio:&mut crate::audio::Audio)->Result<bool>{
+        if self.physics.as_ref().is_some_and(|p|!p.credit_ready()){return Ok(false);}
         let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
         let field=self.density.as_ref().context("actual Source Footfall before city step")?.map(&self.index)?;
         self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random,progress,renderer,field,audio)
@@ -781,6 +775,10 @@ impl State {
         eye: Option<[f64; 2]>,
         renderer: &mut sop_render::Renderer,
     ) -> Result<()> {
+        // Keep the accepted topology/support set intact while the missing
+        // required page owns unused shape allowance. Camera pictures may read
+        // it, but no retirement/reconciliation can mutate the held Scene.
+        if self.physics.as_ref().is_some_and(|p|!p.credit_ready()){return Ok(());}
         let p=eye.unwrap_or(if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]});
         self.roofs.plan(&self.index,&self.coverage,p,self.weather_requested)?;
         if let Some(weather)=self.weather_grounds.as_mut(){weather.plan(&self.index,&self.coverage,self.physics.as_ref().map(|p|p.epoch),if self.arrival.is_none(){self.volume_interest}else{None})?;}
@@ -889,6 +887,12 @@ impl State {
         }
     }
     pub fn job(&mut self, hold_optional: bool, renderer:Option<&sop_render::Renderer>) -> Result<Option<SourceJob>> {
+        if let Some(result)=self.credit_pending.take(){
+            // Only a Page build can borrow. Its completion has no renderer
+            // mutation; GPU publication follows through the ordinary uploader.
+            self.finish(result,None)?;
+            if self.credit_pending.is_some(){self.cold_wait=true;return Ok(None);}
+        }
         if let Some((ticket,c))=&self.active {
             // The single slot holds an optional (view) build while a required
             // tile is queued: cancel it once; its result is acknowledged and
@@ -928,13 +932,25 @@ impl State {
             // The loan is the exact recipe the worker builds with (Work::Build
             // carries it); the job re-checks the pairing before any phase.
             let traffic_requested=self.traffic.is_some();
+            let credit_boundary=self.traffic.as_ref().is_none_or(|c|c.scene_credit_boundary());
+            let physics=&mut self.physics;let mut credit_error=None;
             let tickets=self.cache.requests_admitted(0,|cache,ticket|{
+                if credit_error.is_some(){return false;}
                 let required=cache.resident(ticket.tile).is_some_and(|r|r.required()||r.cpu_required());
                 if (hold_optional||self.weather_requested||traffic_requested)&&!required{return false;}
                 permit=cache.reserve_temporary_cpu(JOB);
+                if permit.is_none()&&required&&credit_boundary&&let Some(physics)=physics.as_mut(){
+                    let deficit=JOB.saturating_sub(cache.cpu_headroom());
+                    if let Some(mut candidate)=cache.reserve_temporary_cpu(JOB-deficit){
+                        match physics.lend_worker_credit(&mut candidate,deficit){
+                            Ok(true)=>permit=Some(candidate),Ok(false)=>{},Err(error)=>credit_error=Some(error),
+                        }
+                    }
+                }
                 refused_required|=permit.is_none()&&required;
                 permit.is_some()
             });
+            if let Some(error)=credit_error{return Err(error);}
             if let Some(ticket)=tickets.first().copied(){
                 let install=self.physics.as_ref().is_some_and(|p|p.demands().any(|d|d.tile==ticket.tile));
                 selected=Some((Key::Page(ticket),permit.context("Source admitted loan")?,Work::Build{physics:self.physics.is_some(),install,recipe:RECIPE}));
@@ -981,14 +997,27 @@ impl State {
         self.active_loan=permit.bytes();
         Ok(Some(SourceJob{ticket,index:self.index.clone(),sources:self.sources.clone(),scene:Arc::downgrade(&self.scene),flag,
             data:Data{base:crate::browser::FetchAssets(self.base.clone()),signal:Some(signal)},
-            materials:self.materials_requested,epoch:self.job_epoch(ticket),work,scope:self._retained.clone(),permit}))
+            materials:self.materials_requested,epoch:self.job_epoch(ticket),work,scope:self._retained.clone(),permit:match self.physics.as_ref(){Some(physics)=>physics.worker_credit(permit),None=>crate::rapier::WorkerCredit::new(permit,None)}}))
     }
-    pub fn finish(&mut self,r:SourceResult,renderer:Option<&mut sop_render::Renderer>)->Result<()> {
+    pub fn finish(&mut self,mut r:SourceResult,renderer:Option<&mut sop_render::Renderer>)->Result<()> {
         ensure!(r.scene.ptr_eq(&Arc::downgrade(&self.scene)),"foreign Source scene result");
         ensure!(self.active.as_ref().is_some_and(|(t,_)|*t==r.ticket),"foreign Source worker ticket");
+        if r.permit.borrowed()!=0 {
+            ensure!(matches!(r.ticket,Key::Page(_))&&r.build,"borrowed Scene credit has one capturing Page owner");
+            let cancelled=self.active.as_ref().is_some_and(|(_,c)|c.flag.load(Ordering::Acquire))||r.epoch!=self.job_epoch(r.ticket)
+                ||self.cache.resident(r.ticket.tile()?).is_none_or(|p|Key::Page(p.ticket)!=r.ticket);
+            let live=if cancelled{
+                // Drop all geometry/shape payloads BEFORE any credit returns.
+                r.result=Err(anyhow::anyhow!("Source capturing page cancelled"));
+                METADATA
+            }else{match r.result.as_ref(){Ok(page)=>page.page_live_bytes()?,Err(_)=>METADATA}};
+            if !r.permit.restore(live)?{
+                self.credit_pending=Some(r);self.cold_wait=true;return Ok(());
+            }
+        }
         // Declare the guards first: reverse local-drop order also protects all
         // early `?` paths below, not only the ordinary successful publication.
-        let epoch=r.epoch;let permit=r.permit;let scope=r.scope;let ticket=r.ticket;let build=r.build;let result=r.result;
+        let epoch=r.epoch;let permit=r.permit.into_inner();let scope=r.scope;let ticket=r.ticket;let build=r.build;let result=r.result;
         let cancelled=self.active.as_ref().is_some_and(|(_,c)|c.flag.load(Ordering::Acquire))
             ||epoch!=self.job_epoch(ticket);
         self.active=None;
@@ -1070,19 +1099,19 @@ impl State {
             Ok(Finished::Roof{roof,..})=>{drop(roof);drop(permit);anyhow::bail!("page worker returned roof projection");}
             Ok(Finished::Build{tile,bytes,cooked:Some(cooked)})=>{
                 let physics=self.physics.as_mut().context("Source Scene owner absent")?;
-                physics.scene.expect(physics.epoch,ticket).map_err(|e|anyhow::anyhow!("Source Scene ticket: {e:?}"))?;
-                let token=physics.scene.prepare_install(physics.epoch,ticket,cooked).map_err(|e|anyhow::anyhow!("Source Scene admission: {e:?}"))?;
+                physics.scene.checked_mut()?.expect(physics.epoch,ticket).map_err(|e|anyhow::anyhow!("Source Scene ticket: {e:?}"))?;
+                let token=physics.scene.checked_mut()?.prepare_install(physics.epoch,ticket,cooked).map_err(|e|anyhow::anyhow!("Source Scene admission: {e:?}"))?;
                 let mut installed=false;
                 self.cache.finish_prepared_then(ticket,Ok((tile,bytes)),permit,|admitted|{if admitted{token.publish();installed=true;}else{drop(token);}});
-                if !installed {physics.scene.cancel_expected(physics.epoch,ticket).map_err(|e|anyhow::anyhow!("Source Scene cancelled admission: {e:?}"))?;}
+                if !installed {physics.scene.checked_mut()?.cancel_expected(physics.epoch,ticket).map_err(|e|anyhow::anyhow!("Source Scene cancelled admission: {e:?}"))?;}
             },
             Ok(Finished::Build{tile,bytes,cooked:None})=>{self.cache.finish_prepared(ticket,Ok((tile,bytes)),permit);},
             Ok(Finished::Cook{source,cooked})=>{
                 let actual=self.cache.resident(ticket.tile).and_then(|r|r.payload.as_ref()).and_then(|p|p.physics.as_ref().ok()).and_then(Option::as_ref).context("Source cook current IR")?;
                 ensure!(Arc::ptr_eq(actual,&source),"Source cook current World/IR owner changed");
                 let physics=self.physics.as_mut().context("Source Scene owner absent")?;
-                physics.scene.expect(physics.epoch,ticket).map_err(|e|anyhow::anyhow!("Source Scene cook ticket: {e:?}"))?;
-                physics.scene.prepare_install(physics.epoch,ticket,cooked).map_err(|e|anyhow::anyhow!("Source Scene cook admission: {e:?}"))?.publish();
+                physics.scene.checked_mut()?.expect(physics.epoch,ticket).map_err(|e|anyhow::anyhow!("Source Scene cook ticket: {e:?}"))?;
+                physics.scene.checked_mut()?.prepare_install(physics.epoch,ticket,cooked).map_err(|e|anyhow::anyhow!("Source Scene cook admission: {e:?}"))?.publish();
                 drop(source);drop(permit);
             },
             Err(e)=>{if build{self.cache.finish_prepared(ticket,Err(e),permit);}else{drop(permit);return Err(e);}}
@@ -1295,7 +1324,7 @@ impl State {
         Ok(())
     }
     pub fn restore_ready(&self) -> bool {
-        self.restore_target.is_some()
+        self.physics.as_ref().is_none_or(|p|p.credit_ready())&&self.restore_target.is_some()
             && [self.restore_target, self.restore_parked]
                 .into_iter()
                 .flatten()
@@ -1318,7 +1347,6 @@ impl State {
         // A late old-device callback owns its own credit and cannot signal a
         // new device's receipt after recovery.
         self.actor_frame=None;
-        self.target_candidate = None;
         self.material_gpu = None;
         self.gpu_wait = None;
         self.cache.reset_render();
@@ -1352,7 +1380,7 @@ impl State {
         // Bound each macro expansion independently; the snapshot schema and
         // values stay identical. The CPU ledger below is unchanged.
         let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
-        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"target_candidate_gpu":self.target_candidate.as_ref().map_or(0,TemporaryGpu::bytes),"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
         let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
             "resident_tickets":resident_tickets,"remaining_native_parity":true});

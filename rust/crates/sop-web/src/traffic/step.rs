@@ -27,6 +27,7 @@ pub(super) struct Pending {
     updated: bool,
 }
 impl City {
+    pub(crate) fn scene_credit_boundary(&self)->bool{self.pending.is_none()}
     /// The sole solve has finished, but no Source prelude/iterator/contact or
     /// population batch has begun. Genuine streets needed by that prelude may
     /// publish here; all later continuation phases keep their topology sealed.
@@ -56,6 +57,8 @@ impl City {
         field:&sop_world::ambience_spatial::FootfallMap,
         audio: &mut crate::audio::Audio,
     ) -> Result<bool> {
+        if !physics.credit_ready(){self.wait=Some("capturing_worker_shape_credit");return Ok(false);}
+
         ensure!(
             scope.epoch == self.epoch && self.epoch == physics.epoch,
             "actual city/Scene epoch"
@@ -113,7 +116,7 @@ impl City {
             self.held = true;
             if let Some(police)=self.wanted.police_mut(){
                 let owner=physics.owner.as_mut().context("same Police player prefix owner")?;
-                if !police.player_prefix(&mut physics.scene,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,world,scope,progress,random,&mut self.police_prefix,&mut self.police_frozen)?{
+                if !police.player_prefix(physics.scene.checked_mut()?,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,world,scope,progress,random,&mut self.police_prefix,&mut self.police_frozen)?{
                     self.wait=Some("actual_police_player_arrival");return Ok(false);
                 }
                 let mut clock=progress.clock;clock.advance(1./60.);scope.clock=clock.t;
@@ -184,7 +187,7 @@ impl City {
                 )?;
                 let mut published = None;
                 crate::van::solve_with_player_policy(
-                    &mut physics.scene,
+                    physics.scene.checked_mut()?,
                     game,
                     world,
                     &mut owner.player,
@@ -304,7 +307,7 @@ impl City {
             if !self.pending.as_ref().unwrap().police{
                 if let Some(police)=self.wanted.police_mut(){
                     let owner=physics.owner.as_mut().context("same Police Source owner")?;
-                    if !police.update(&mut physics.scene,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.bridge,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,renderer,world,scope,road,progress,random,audio)?{
+                    if !police.update(physics.scene.checked_mut()?,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.bridge,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,renderer,world,scope,road,progress,random,audio)?{
                         self.wait=Some("actual_source_police");return Ok(false);
                     }
                 }
@@ -502,7 +505,7 @@ impl City {
         }
         {
             let props = physics
-                .scene
+                .scene.checked_mut()?
                 .take_r2_prop_impacts(self.epoch)
                 .map_err(|e| anyhow::anyhow!("actual city prop effects: {e:?}"))?;
             ensure!(
@@ -513,7 +516,7 @@ impl City {
         // The same finite NPC body can hit a wall even when the controlled
         // Hatch has no contact. Consume its genuine notices once before ACK;
         // the complete temporary batch was funded when this City was created.
-        let npcs = physics.scene.take_r2_npc_prop_impacts(self.epoch)
+        let npcs = physics.scene.checked_mut()?.take_r2_npc_prop_impacts(self.epoch)
             .map_err(|e| anyhow::anyhow!("actual city NPC impacts: {e:?}"))?;
         let stamp = physics.scene.r2_contacts_stamp()
             .map_err(|e| anyhow::anyhow!("actual city NPC stamp: {e:?}"))?;
@@ -522,7 +525,7 @@ impl City {
         audio.npc_impacts(&npcs, crate::audio::Audio::listener(game, key, Some(scope.camera)))?;
         drop(npcs);
         physics
-            .scene
+            .scene.checked_mut()?
             .acknowledge_r2(self.epoch)
             .map_err(|e| anyhow::anyhow!("actual city acknowledge: {e:?}"))?;
         owner

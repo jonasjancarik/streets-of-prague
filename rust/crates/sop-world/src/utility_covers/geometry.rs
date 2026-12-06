@@ -1,7 +1,7 @@
 //! Pure Source map/utility.ts templates and ordered height queries.
 use anyhow::{Result,ensure};
 pub type Mark=[f64;3];
-fn angle(segments:&[[f64;4]],x:f64,y:f64)->f64{
+pub(crate) fn angle(segments:&[[f64;4]],x:f64,y:f64)->f64{
  let mut best=625.;let mut angle=0.;for &[ax,ay,bx,by]in segments{let dx=bx-ax;let dy=by-ay;
   if x<ax.min(bx)-25.||x>ax.max(bx)+25.||y<ay.min(by)-25.||y>ay.max(by)+25.{continue;}
   let len=dx*dx+dy*dy;let t=if len!=0.{((x-ax)*dx+(y-ay)*dy)/len}else{0.}.clamp(0.,1.);

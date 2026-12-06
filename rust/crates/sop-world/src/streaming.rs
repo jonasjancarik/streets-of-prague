@@ -1,7 +1,7 @@
 //! Host-independent tile lifetime. Jobs return owned data and generation tickets;
 //! the application installs at a frame boundary, never from a worker callback.
 use crate::{MAX_ASSET_BYTES, MapIndex};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
@@ -129,6 +129,16 @@ pub struct TemporaryCpu {
 }
 impl TemporaryCpu {
     pub fn bytes(&self)->usize { self.bytes }
+    /// Move already paid credit between two exclusive SAME-cache owners.
+    /// Their aggregate charge never changes; neither owner can clone a loan.
+    /// The caller must preflight the complete live payload before reducing it.
+    pub fn move_bytes_to(&mut self, target: &mut Self, bytes: usize) -> Result<()> {
+        ensure!(Arc::ptr_eq(&self.used,&target.used),"foreign CPU reservation transfer");
+        ensure!(bytes<=self.bytes,"CPU transfer exceeds current owner");
+        let next=target.bytes.checked_add(bytes).context("CPU transfer overflow")?;
+        self.bytes-=bytes;target.bytes=next;
+        Ok(())
+    }
     /// Return a completed phase's unused credit while retaining the SAME
     /// cache owner. This cannot grow/relabel a loan and requires exclusive
     /// ownership, before a retained receipt is shared with workers/readers.
