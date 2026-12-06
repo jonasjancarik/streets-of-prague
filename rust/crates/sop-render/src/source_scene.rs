@@ -2658,7 +2658,7 @@ impl Renderer {
   // reflected camera's own culling, so what the scene camera leaves out (above
   // the top of the screen) still shows in the puddles.
   let mut facade_state=None;
-  for chunk in self.pages.values().filter(|p|p.renderable()).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|&p.chunk))){
+  for chunk in self.pages.values().filter(|p|p.ready).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|&p.chunk))){
    if !chunk.visibility.visible(self.world_view.0,self.world_view.1){continue;}
    if !chunk.visible(vp){culled+=1;continue;}
    use sop_world::facade_route::FacadeFamily as F;

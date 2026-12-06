@@ -418,7 +418,7 @@ impl Renderer {
         d: &mut crate::diagnostics::DrawStats,
     ) {
         let mut bound = None;
-        for page in self.pages.values().filter(|p| p.renderable()) {
+        for page in self.pages.values().filter(|p| p.ready) {
             for chunk in page.chunks.iter().filter(|c| c.role == sop_world::render_roles::Role::BridgeSlab) {
                 if !chunk.visibility.visible(self.world_view.0, self.world_view.1) {
                     continue;
