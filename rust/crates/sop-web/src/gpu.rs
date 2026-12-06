@@ -170,6 +170,9 @@ impl BrowserGpu {
         let old=self.target.replace(target);drop(old); // resources before old credit
         self.target_credit=self.target_failed_credit.take();
     }
+    pub fn target_admission_owner(&self)->serde_json::Value{
+        serde_json::json!({"physical":[self.config.width,self.config.height],"world":self.target.as_ref().map(|t|[t.extent().width(),t.extent().height()]),"resource_bytes":self.target.as_ref().map(|t|t.resource_bytes()),"current_credit":self.target_credit.as_ref().map(|c|c.bytes()),"candidate_credit":self.target_failed_credit.as_ref().map(|c|c.bytes())})
+    }
     pub async fn resize_materials(&mut self,display:[u32;2],canvas:&web_sys::HtmlCanvasElement,resolution:sop_render::render_resolution::Resolution,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,cancel:Option<&js_sys::Object>)->Result<()> {
         let [width,height]=display;
         ensure!(self.target_failed_credit.is_none(),"previous Source target acknowledgement awaits device recovery");

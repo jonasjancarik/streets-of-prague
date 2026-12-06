@@ -1032,7 +1032,7 @@ impl WebGame {
             let generation=self.graphics_generation+1;
             if let Some(d)=self.directions.as_deref_mut()&&d.gpu_funded()&&d.prepare_gpu(&source.cache,&mut next.renderer,generation).await.is_err(){d.refuse("prepare");}
         }
-        if let Some(source)=self.source.as_mut(){source.actors_ready(&next.renderer).map_err(js_error)?;if self.materials{next.prepare_material_target(self.resolution,&source.cache).await.map_err(js_error)?;}source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
+        if let Some(source)=self.source.as_mut(){source.actors_ready(&next.renderer).map_err(js_error)?;if self.materials{next.prepare_material_target(self.resolution,&source.cache).await.map_err(js_error)?;}source.restore_pages(&mut next.renderer).await.with_context(||format!("cold/recovery Source target owner {}",next.target_admission_owner())).map_err(js_error)?;}
         if let Some(umbrellas)=self.umbrellas.as_ref(){
             let source=self.source.as_ref().ok_or_else(||js_error("Source umbrella recovery Cache"))?;
             let city=source.traffic.as_ref().ok_or_else(||js_error("Source umbrella recovery cohort"))?;
@@ -1400,7 +1400,7 @@ impl WebGame {
         }
         // Initial page is small and uses the same bounded upload batches. Yield
         // to the browser between them; no Game is published without real floor.
-        if let Some(s)=source.as_mut(){s.actors_ready(&gpu.renderer)?;if materials{gpu.prepare_material_target(resolution,&s.cache).await?;}s.restore_pages(&mut gpu.renderer).await?;}
+        if let Some(s)=source.as_mut(){s.actors_ready(&gpu.renderer)?;if materials{gpu.prepare_material_target(resolution,&s.cache).await?;}s.restore_pages(&mut gpu.renderer).await.with_context(||format!("cold Source target owner {}",gpu.target_admission_owner()))?;}
         let avatar = mvp.avatar.evaluator();
         let car = mvp.car.evaluator();
         // Paid from the same Source cache before any picture storage exists;
