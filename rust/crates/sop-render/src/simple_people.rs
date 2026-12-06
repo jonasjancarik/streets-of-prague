@@ -61,6 +61,7 @@ pub(crate) struct Packed {
 const _: () = assert!(size_of::<Packed>() == INSTANCE_BYTES);
 /// Same FigureKit payload for a role's already-paid mixed pose bank. Validation
 /// is shared with the ordinary stream; there is no second animation evaluator.
+#[cfg(not(target_arch="wasm32"))]
 pub(crate) fn pack(i:&Instance,rows:u32)->Result<Packed>{
     let m=crate::city_cycles::affine(i.frame)?;
     for a in 0..3{for b in a..3{ensure!((m.col(a).truncate().dot(m.col(b).truncate())-if a==b{1.}else{0.}).abs()<0.001,"simple person requires original rigid frame");}}
