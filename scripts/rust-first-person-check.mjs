@@ -258,6 +258,26 @@ export async function checkSettings({call,step,shot,mark,profile}) {
   return {state,receipt};
 }
 
+// UI policy checks at an admitted finite map edge cannot wait for unavailable
+// outside-map casters. Preserve full coverage=false and distinguish that bounded
+// scope, while refusing any missing declared tile, owner/epoch/interest mismatch.
+export function peopleShadowReadiness(s,view){
+  const g=s.sun_shadows?.gpu,c=s.sun_shadows?.coverage;
+  const validInterest=i=>!!i&&Array.isArray(i.centre)&&i.centre.length===2&&i.centre.every(Number.isFinite)
+    &&Array.isArray(i.bounds)&&i.bounds.length===2&&i.bounds.every(b=>Array.isArray(b)&&b.length===2&&b.every(Number.isFinite))
+    &&i.bounds[0].every((v,a)=>v<=i.bounds[1][a]);
+  const sameInterest=validInterest(g?.interest)&&validInterest(c?.interest)&&JSON.stringify(g.interest)===JSON.stringify(c.interest);
+  const current=!!(g?.active&&Number.isSafeInteger(g.map_passes)&&g.map_passes>0&&c?.requested&&c.current_owner&&c.current_epoch&&c.bounds_valid
+    &&Number.isSafeInteger(g.owner_epoch)&&g.owner_epoch===c.epoch&&sameInterest);
+  const declared=!!(c&&Number.isSafeInteger(c.tiles)&&c.tiles>0&&c.undeclared_cells===0&&c.resident===c.tiles&&c.ready===c.tiles);
+  const full=current&&declared&&c.clipped_map_edges===false&&c.coverage_ready===true&&g.coverage_ready===true;
+  const bounded=current&&declared&&c.clipped_map_edges===true&&c.coverage_ready===false&&g.coverage_ready===false;
+  const simple=s.settings?.graphics?.source_inputs?.people_simple;
+  const policy=typeof simple==='boolean'&&g?.people_simple===(simple&&view==='overhead');
+  return {ready:policy&&(full||bounded),policy,coverage_scope:full?'full':bounded?'finite_map_edge':'pending',
+    full_coverage:g?.coverage_ready??false,clipped_map_edges:c?.clipped_map_edges??false,
+    epoch:c?.epoch??null,tiles:c?.tiles??0,ready_tiles:c?.ready??0,undeclared_cells:c?.undeclared_cells??0,interest:c?.interest??null};
+}
 const GRAPHICS_KEYS=['graphics','graphicsCustom','reflections','water'];
 // Settings > Graphics (Source Display rows) under the same held pause. The
 // level remains gated; ready Water edits its independent Source key, while
@@ -295,7 +315,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   if(g().shadow_live_map_swap_ready){
     assert.equal(state.settings.page,'Shadows');
     if(g().people_shadows?.ready){
-      await select('PeopleShadows');const initial=g().source_inputs.people_simple,initialView=state.game.view;let refused=null;
+      await select('PeopleShadows');const initial=g().source_inputs.people_simple,initialView=state.game.view;let refused=null;const coverage=[];
       for(let i=0;i<2;i++){
         const before=stored(),n=g().refusals;await act('activate');
         if(g().refusals>n){assert.equal(view().refused,'PeopleShadows');assert.deepEqual(stored(),before,'refused people shadows wrote preferences');refused=g().last_error;break;}
@@ -303,15 +323,16 @@ async function checkGraphics({call,held,shot,profile,state}) {
         if(simple){
           for(const camera of ['overhead','eye','third']){
             state=await call({op:'view',view:camera});const until=Date.now()+90000;
-            while(!state.sun_shadows?.gpu?.active||!state.sun_shadows.gpu.coverage_ready||state.sun_shadows.gpu.people_simple!==(camera==='overhead')){
-              assert.deepEqual(freeze(state),held,'people shadow view advanced the paused game');assert(Date.now()<until,'actual people sun-map policy/coverage readiness');await new Promise(r=>setTimeout(r,30));state=await call({op:'status'});
+            while(!peopleShadowReadiness(state,camera).ready){
+              assert(!state.error,state.error);assert.deepEqual(freeze(state),held,'people shadow view advanced the paused game');assert(Date.now()<until,'actual people sun-map policy/declared-caster readiness');await new Promise(r=>setTimeout(r,30));state=await call({op:'status'});
             }
+            coverage.push({view:camera,...peopleShadowReadiness(state,camera)});
             assert.equal(g().source_inputs.people_simple,true,'street override rewrote Source preference');await shot('settings-people-simple-'+camera);
           }
           state=await call({op:'view',view:initialView});assert.deepEqual(freeze(state),held);
         }
       }
-      people={simple:g().source_inputs.people_simple,refused};if(!refused)assert.equal(people.simple,initial,'people shadow chips did not restore initial choice');
+      people={simple:g().source_inputs.people_simple,refused,coverage};if(!refused)assert.equal(people.simple,initial,'people shadow chips did not restore initial choice');
     }
     if(g().car_probe?.live_ready){
       await select('CarProbe');const initial=g().source_inputs.probe,initialView=state.game.view;let refused=null;
