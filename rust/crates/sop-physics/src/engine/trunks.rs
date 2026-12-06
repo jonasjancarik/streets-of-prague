@@ -233,117 +233,121 @@ enum TreeNeed {
 }
 #[derive(Clone,Copy)]
 struct RootPolicy {ground:f64,reach:Option<f64>}
+const BODY_CAPACITY: usize = 34+super::ridden::CAPACITY;
+#[derive(Clone, Copy, Default)]
+struct BodyRow { first: u16, end: u16 }
+struct BodyScratch {
+    bodies: [Bounds; BODY_CAPACITY],
+    rows: [BodyRow; BODY_CAPACITY],
+    len: usize,
+}
+impl BodyScratch {
+    fn new() -> Self {
+        Self { bodies: [UpperNode::EMPTY.branches; BODY_CAPACITY], rows: [BodyRow::default(); BODY_CAPACITY], len: 0 }
+    }
+    fn push(&mut self, body: Bounds) -> Result<(), Error> {
+        let at=self.bodies.get_mut(self.len).ok_or(Error::Limit)?;
+        *at=body;self.len+=1;Ok(())
+    }
+}
 struct BodyQuery<'a> {
-    bodies: &'a [Option<Bounds>],
+    bodies: &'a [Bounds],
+    rows: &'a [BodyRow],
     half_x: f64,
     half_z: f64,
 }
+// All scratch, slice/cursor headers and four simultaneously live iterator
+// copies fit inside the previous paid Option<Bounds>[1058] array alone.
+const _: () = assert!(BODY_CAPACITY<=u16::MAX as usize
+    && std::mem::size_of::<BodyScratch>()+std::mem::size_of::<BodyQuery<'static>>()
+        +4*std::mem::size_of::<BodyCandidates<'static>>()
+        <=std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>());
 // Internal partition only: no Source/grid/collider geometry is quantized.
 // Both query axes retain actual f64 bounds and conservative roundoff padding.
 const BODY_ROW: f64 = 32.;
 fn centre_x(b: &Bounds) -> f64 { b.min.x * 0.5 + b.max.x * 0.5 }
 fn body_row(b: &Bounds) -> f64 { ((b.min.z * 0.5 + b.max.z * 0.5) / BODY_ROW).floor() }
-fn body_query<'a>(
-    bodies: &'a mut [Option<Bounds>],
-    work: &mut usize,
-) -> Result<BodyQuery<'a>, Error> {
-    let mut half_x = 0_f64;
-    let mut half_z = 0_f64;
-    let mut count = 0;
-    for b in bodies.iter().flatten() {
-        if !b.min.is_finite() || !b.max.is_finite() || !b.min.cmple(b.max).all() {
-            return Err(Error::Invalid);
-        }
+fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<BodyQuery<'a>, Error> {
+    let bodies=&mut scratch.bodies[..scratch.len];
+    let mut half_x = 0_f64;let mut half_z = 0_f64;
+    for b in bodies.iter() {
+        *work += 1;
+        if !b.min.is_finite() || !b.max.is_finite() || !b.min.cmple(b.max).all() {return Err(Error::Invalid);}
         half_x = half_x.max((b.max.x - b.min.x) * 0.5);
         half_z = half_z.max((b.max.z - b.min.z) * 0.5);
-        count += 1;
-        *work += 1;
     }
-    bodies.sort_unstable_by(|a, b| {
+    bodies.sort_unstable_by(|a,b| {
         *work += 1;
-        match (a, b) {
-            (Some(a), Some(b)) => {
-                body_row(a).total_cmp(&body_row(b)).then_with(|| centre_x(a).total_cmp(&centre_x(b)))
-            }
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        }
+        body_row(a).total_cmp(&body_row(b)).then_with(|| centre_x(a).total_cmp(&centre_x(b)))
     });
-    if !half_x.is_finite() || !half_z.is_finite() { return Err(Error::Invalid); }
-    if *work > 65536 {
-        return Err(Error::Limit);
+    let mut count=0;let mut previous=f64::NEG_INFINITY;
+    for (i,b) in bodies.iter().enumerate() {
+        *work += 2; // Actual bounds read plus row-key comparison.
+        let key=body_row(b);
+        if key!=previous {
+            scratch.rows[count]=BodyRow {first:u16::try_from(i).map_err(|_|Error::Limit)?,end:0};count+=1;previous=key;
+        }
+        scratch.rows[count-1].end=u16::try_from(i+1).map_err(|_|Error::Limit)?;
     }
-    Ok(BodyQuery {
-        bodies: &bodies[..count],
-        half_x,
-        half_z,
-    })
+    if !half_x.is_finite() || !half_z.is_finite() { return Err(Error::Invalid); }
+    if *work > 65536 {return Err(Error::Limit);}
+    Ok(BodyQuery {bodies, rows:&scratch.rows[..count], half_x, half_z})
 }
 #[derive(Clone, Copy)]
 struct BodyCandidates<'a> {
-    bodies: &'a [Option<Bounds>],
+    bodies: &'a [Bounds],
+    rows: &'a [BodyRow],
     cursor: usize,
-    end: usize,
     at: usize,
     until: usize,
     lower: f64,
     upper: f64,
+    upper_row: f64,
     clip: [f64;4],
 }
 impl<'a> BodyCandidates<'a> {
     fn next(&mut self, work: &mut usize) -> Result<Option<&'a Bounds>, Error> {
         loop {
             if self.at < self.until {
-                let b = self.bodies[self.at].as_ref().unwrap();
-                self.at += 1;
+                let b = &self.bodies[self.at];self.at += 1;
                 *work += 1; // Each actual bounds read, including cheap 2D misses.
                 if *work > 65536 { return Err(Error::Limit); }
                 if b.min.x <= self.clip[2] && b.max.x >= self.clip[0]
-                    && b.min.z <= self.clip[3] && b.max.z >= self.clip[1] {
-                    return Ok(Some(b));
-                }
+                    && b.min.z <= self.clip[3] && b.max.z >= self.clip[1] {return Ok(Some(b));}
                 continue;
             }
-            if self.cursor == self.end { return Ok(None); }
-            // Jump directly to the next occupied row; huge empty map intervals
-            // never turn into a loop over cells or a new scratch allocation.
-            let row = body_row(self.bodies[self.cursor].as_ref().unwrap());
-            let row_end = self.cursor + self.bodies[self.cursor..self.end].partition_point(|b| {
-                *work += 1; body_row(b.as_ref().unwrap()) == row
-            });
-            let bodies = &self.bodies[self.cursor..row_end];
-            let start = bodies.partition_point(|b| { *work += 1; centre_x(b.as_ref().unwrap()) < self.lower });
-            let end = bodies.partition_point(|b| { *work += 1; centre_x(b.as_ref().unwrap()) <= self.upper });
-            if *work > 65536 { return Err(Error::Limit); }
-            self.at = self.cursor + start;
-            self.until = self.cursor + end;
-            self.cursor = row_end;
+            if self.cursor == self.rows.len() {return Ok(None);}
+            *work += 2; // Actual row span AND its first-body row-key read.
+            if *work > 65536 {return Err(Error::Limit);}
+            let row=self.rows[self.cursor];self.cursor+=1;
+            // Occupied rows are ordered. This exact upper guard replaces a
+            // second global binary search, including when the window is empty.
+            if body_row(&self.bodies[usize::from(row.first)])>self.upper_row {
+                self.cursor=self.rows.len();return Ok(None);
+            }
+            let first=usize::from(row.first);let bodies=&self.bodies[first..usize::from(row.end)];
+            let start = bodies.partition_point(|b| {*work+=1;centre_x(b)<self.lower});
+            let end = bodies.partition_point(|b| {*work+=1;centre_x(b)<=self.upper});
+            if *work > 65536 {return Err(Error::Limit);}
+            self.at=first+start;self.until=first+end;
         }
     }
 }
 impl BodyQuery<'_> {
     fn candidates(&self, clip: [f64;4], work: &mut usize) -> Result<BodyCandidates<'_>, Error> {
         let [lo, bottom, hi, top] = clip;
-        if clip.iter().any(|v|!v.is_finite()) || lo>hi || bottom>top { return Err(Error::Invalid); }
-        let pad = 64. * f64::EPSILON * (lo.abs() + hi.abs() + bottom.abs() + top.abs() + self.half_x + self.half_z + 1.);
-        if !pad.is_finite() { return Err(Error::Invalid); }
-        let lower_row = ((bottom - self.half_z - pad) / BODY_ROW).floor();
-        let upper_row = ((top + self.half_z + pad) / BODY_ROW).floor();
-        let start = self.bodies.partition_point(|b| {
-            *work += 1;
-            body_row(b.as_ref().unwrap()) < lower_row
+        if clip.iter().any(|v|!v.is_finite()) || lo>hi || bottom>top {return Err(Error::Invalid);}
+        let pad=64.*f64::EPSILON*(lo.abs()+hi.abs()+bottom.abs()+top.abs()+self.half_x+self.half_z+1.);
+        if !pad.is_finite() {return Err(Error::Invalid);}
+        let lower_row=((bottom-self.half_z-pad)/BODY_ROW).floor();
+        let upper_row=((top+self.half_z+pad)/BODY_ROW).floor();
+        let start=self.rows.partition_point(|r| {
+            *work+=2; // Row-span read AND actual first-body bounds read.
+            body_row(&self.bodies[usize::from(r.first)])<lower_row
         });
-        let end = self.bodies.partition_point(|b| {
-            *work += 1;
-            body_row(b.as_ref().unwrap()) <= upper_row
-        });
-        if *work > 65536 {
-            return Err(Error::Limit);
-        }
-        Ok(BodyCandidates { bodies:self.bodies,cursor:start,end,at:0,until:0,
-            lower:lo-self.half_x-pad,upper:hi+self.half_x+pad,
-            clip:[lo-pad,bottom-pad,hi+pad,top+pad] })
+        if *work>65536 {return Err(Error::Limit);}
+        Ok(BodyCandidates {bodies:self.bodies,rows:&self.rows[start..],cursor:0,at:0,until:0,
+            lower:lo-self.half_x-pad,upper:hi+self.half_x+pad,upper_row,clip:[lo-pad,bottom-pad,hi+pad,top+pad]})
     }
 }
 fn required_tree(
@@ -1335,14 +1339,14 @@ impl Scene {
         let bank = self.trunks.as_ref().or(cold.as_ref()).unwrap();
         let peer=input.iter().map(|p|DVec3::from_array(p.velocity).length()).fold(0.,f64::max);
         let primary_speed=original.map_or_else(||owned.map_or(0.,|(c,_)|c.speed()).max(ridden.iter().flatten().map(|p|p.vehicle.car.speed()).fold(0.,f64::max)),|(c,_)|c.speed());
-        let mut bodies=[None;34+super::ridden::CAPACITY];
+        let mut bodies=BodyScratch::new();
         if let Some((car,matrix))=original{
             let d=car.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
             let spin=car.external_motion.map_or(car.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
             let accel=car.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel.abs();
             let margin=(car.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
             if !margin.is_finite()||margin>5.{tracing::error!(target:"sop_physics::standing",margin,peer,spin,speed=car.speed(),"standing Original sweep exceeds supported bound");return Err(Error::Limit);}
-            bodies[0]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|[0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z)))))).expand(margin));
+            bodies.push(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|[0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z)))))).expand(margin))?;
         }
         if let Some((c,matrix))=owned{
             let d=c.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
@@ -1350,11 +1354,10 @@ impl Scene {
             let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
             let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
             if !extra.is_finite()||extra>5.{tracing::error!(target:"sop_physics::standing",extra,peer,spin,speed=c.speed(),"standing owned sweep exceeds supported bound");return Err(Error::Limit);}
-            bodies[1]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
+            bodies.push(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
-            })).expand(extra));
+            })).expand(extra))?;
         }
-        let mut next=if owned.is_some(){2}else{1};
         for p in ridden.iter().flatten(){
             let c=&p.vehicle.car;let d=c.dimensions();let m=DMat4::from_cols_array_2d(&p.matrix);
             RigidPose::from_matrix(p.matrix)?;
@@ -1363,14 +1366,11 @@ impl Scene {
             let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
             let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
             if !extra.is_finite()||extra>5.{tracing::error!(target:"sop_physics::standing",extra,peer,spin,speed=c.speed(),id=?p.vehicle.id(),"standing peer sweep exceeds supported bound");return Err(Error::Limit);}
-            bodies[next]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
+            bodies.push(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
-            })).expand(extra));next+=1;
+            })).expand(extra))?;
         }
-        for (n, p) in (next..).zip(self.props.iter().filter(|p| p.detached)) {
-            if n == bodies.len() {
-                return Err(Error::Limit);
-            }
+        for p in self.props.iter().filter(|p| p.detached) {
             let c = &self.backend.world.colliders[p.body.collider];
             let at = *self.backend.world.bodies[p.body.body].position()
                 * *c.position_wrt_parent().ok_or(Error::Backend)?;
@@ -1382,13 +1382,13 @@ impl Scene {
                 tracing::error!(target:"sop_physics::standing",extra,velocity,omega,primary_speed,"standing prop sweep exceeds supported bound");
                 return Err(Error::Limit);
             }
-            bodies[n] = Some(
+            bodies.push(
                 Bounds {
                     min: DVec3::from_array(aabb.mins.to_array()),
                     max: DVec3::from_array(aabb.maxs.to_array()),
                 }
                 .expand(extra),
-            );
+            )?;
         }
         let mut selected: [Option<Candidate>; CAPACITY] = [None; CAPACITY];
         // The entire retained node arrays are paid by records_bytes above;
