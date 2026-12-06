@@ -875,3 +875,13 @@ fn next_start_texture_row_uses_published_pointer_and_keeps_active_policy_separat
  for lang in [Lang::Cs,Lang::En]{p.set_language(lang);assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));assert_eq!(p.pointer_item(FIRST_ROW+6),Some(6));assert!(p.items(s).rows[6].editable);}
  s.supports.textures=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);s.supports.textures=true;s.graphics.ground_preparing=true;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
 }
+
+#[test]
+fn browser_sharpness_is_reachable_without_unlocking_other_materials_or_presets(){
+ let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports.shadows=false;s.supports.materials=false;s.supports.sharpness=true;
+ assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert_eq!(p.page(),Page::Materials);
+ assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert!(!p.items(s).rows[0].editable);
+ select(&mut p,Row::RoofControls);p.input(Key::Activate,s);assert_eq!(p.page(),Page::Roofs);
+ select(&mut p,Row::Sharpness);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Sharpness(4)));
+ s.graphics.sharpness_fixed=true;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+}

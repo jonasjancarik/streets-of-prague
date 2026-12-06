@@ -44,8 +44,13 @@ function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visi
 // Platform readings Rust applies: the minimap's pixel ratio and the live
 // reduce-motion request Source's "Use device setting" walking camera follows.
 // Sent from the frame path only, never while an async Rust borrow is held.
-const reduceMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');let deviceSent='';
-function syncDevice(){const r=reduceMotion&&reduceMotion.media!=='not all'?reduceMotion.matches:undefined,d=Math.min(devicePixelRatio||1,2),key=r+':'+d;if(key===deviceSent)return;game.set_pixel_ratio(d);game.settings_reduced_motion(r);deviceSent=key;if(settingsShown)renderSettings(game.settings_state());}
+const reduceMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');let deviceSent='',deviceRatioSent=null;
+function syncDevice(){const r=reduceMotion&&reduceMotion.media!=='not all'?reduceMotion.matches:undefined,d=windowRatio(),key=r+':'+d;if(key===deviceSent)return;
+ const changed=deviceRatioSent!==null&&deviceRatioSent!==d;game.set_pixel_ratio(d);game.settings_reduced_motion(r);deviceSent=key;deviceRatioSent=d;
+ // A DPR move changes the world policy even when the4096 physical guard kept
+ // the same canvas size. Queue after this synchronous Rust frame borrow.
+ if(sourceMaterials&&(changed||extent().some((n,i)=>n!==[canvas.width,canvas.height][i]))){pendingSize=extent();queueMicrotask(()=>void resizeMaterials());}
+ if(settingsShown)renderSettings(game.settings_state());}
 let arrivalShown=false,arrivalPaint=0;
 let arrivalCanceled=false;
 function showArrival(){
@@ -109,14 +114,15 @@ function contextRestore(){if(!contextLost)return;contextLost=false;contextRestor
 canvas.addEventListener('webglcontextlost',contextLoss);
 canvas.addEventListener('webglcontextrestored',contextRestore);
 addEventListener('pagehide',event=>{if(xr.session)void xr.session.end();clearCamera();touch.clear();haptics.stop();if(!event.persisted)haptics.dispose();audio.dispose();if(!event.persisted){if(game&&!recovering&&!sourceDraining&&!xrPreparing&&!sizing)game.source_cancel();canvas.removeEventListener('webglcontextlost',contextLoss);canvas.removeEventListener('webglcontextrestored',contextRestore);}});
-function extent(){const d=Math.min(devicePixelRatio||1,2);return [Math.max(1,Math.min(4096,Math.round(innerWidth*d))),Math.max(1,Math.min(4096,Math.round(innerHeight*d)))];}
+function windowRatio(){const d=globalThis.devicePixelRatio||1;return Number.isFinite(d)&&d>0?d:1;}
+function extent(){const d=sourceMaterials?windowRatio():Math.min(windowRatio(),2);return [Math.max(1,Math.min(4096,Math.round(innerWidth*d))),Math.max(1,Math.min(4096,Math.round(innerHeight*d)))];}
 function resize(){const [w,h]=extent();if(sourceMaterials&&game){pendingSize=[w,h];void resizeMaterials();return;}canvas.width=w;canvas.height=h;if(game&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing)game.resize(w,h);}
 async function resizeMaterials(){
  if(!pendingSize||sizing||recovering||sourceDraining||xrPreparing||contextLost||stopped)return;
  const [w,h]=pendingSize;pendingSize=null;sizingSnapshot=JSON.parse(game.status());
  cancelAnimationFrame(raf);game.pause(true);sizing=true;keys.clear();touch.clear();clearCamera();audioGate();
  try{await game.resize_materials(w,h);}
- catch(e){sizing=false;fail(e);return;}
+ catch(e){notify(czech()?"Velikost obrazu se nepodařilo změnit. Původní obraz zůstal.":"Could not resize the world. Kept the previous picture.");}
  finally{sizing=false;sizingSnapshot=null;previous=undefined;}
  if(contextLost)return;
  if(pendingRecovery){pendingRecovery=false;void recover();return;}
@@ -126,7 +132,7 @@ async function resizeMaterials(){
 }
 // The same graphics hold/drain as recovery: first acknowledge the one owned
 // Source job, then take the mutable GPU borrow. No new scheduler or tile owner.
-async function prepareAmbient(){
+async function prepareGraphics(kind){
  if(!game||sizing||recovering||sourceDraining||contextLost||stopped||sourceRestoring)return;
  sizingSnapshot=JSON.parse(game.status());sizingSnapshot.settings=JSON.parse(game.settings_state());
  const cancel=new AbortController(),abort=e=>{if(e.type==='pagehide'||e.key==='Escape'){if(e.type==='keydown'){e.preventDefault();e.stopImmediatePropagation();}cancel.abort();}};
@@ -136,8 +142,8 @@ async function prepareAmbient(){
   await acknowledgeSourceJob();
   if(contextLost||stopped||cancel.signal.aborted)throw Error('Graphics changed before shading preparation');
   sizing=true;sourceDraining=false;
-  await game.prepare_pending_ambient(cancel.signal);
- }catch(error){game.cancel_pending_ambient();if(!contextLost&&!cancel.signal.aborted)notify(sizingSnapshot?.settings?.lang==='cs'?'Stínování se nepodařilo změnit. Původní nastavení zůstalo.':'Could not change shading. Kept the previous setting.');}
+  if(kind==='sharpness')await game.prepare_pending_sharpness(cancel.signal);else await game.prepare_pending_ambient(cancel.signal);
+ }catch(error){if(kind==='sharpness')game.cancel_pending_sharpness();else game.cancel_pending_ambient();if(!contextLost&&!cancel.signal.aborted)notify(sizingSnapshot?.settings?.lang==='cs'?'Zobrazení se nepodařilo změnit. Původní nastavení zůstalo.':'Could not change display. Kept the previous setting.');}
  finally{removeEventListener('keydown',abort,true);removeEventListener('pagehide',abort);sourceDraining=false;sizing=false;sizingSnapshot=null;previous=undefined;}
  if(contextLost)return;
  if(pendingRecovery){pendingRecovery=false;void recover();return;}
@@ -258,7 +264,8 @@ function renderSettings(raw){
   if(was==='FirstPerson'||was==='Sound')list.focus();
  }
  document.querySelector('#settings-message').textContent=it.message;document.querySelector('#settings-hints').textContent=it.hints.join(' · ');
- if(s.ambient_pending!=null&&!sizing&&!sourceDraining&&!recovering)queueMicrotask(()=>void prepareAmbient());
+ if(s.sharpness_pending!=null&&!sizing&&!sourceDraining&&!recovering)queueMicrotask(()=>void prepareGraphics('sharpness'));
+ else if(s.ambient_pending!=null&&!sizing&&!sourceDraining&&!recovering)queueMicrotask(()=>void prepareGraphics('ambient'));
  return s;
 }
 function openSettings(){if(!game||settingsShown||sourceRestoring||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||xr.active||xr.busy)return;pause(true);const s=renderSettings(game.settings_open());document.querySelector('#settings-rows').focus();return s;}
