@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use sop_world::traffic_signs::post::Part;
 use sop_world::{
     models::road_signs::{Image, Role},
-    streaming::{Cache, TemporaryCpu, TemporaryGpu, Ticket},
+    streaming::{Cache, Readiness, TemporaryCpu, TemporaryGpu, Ticket},
     tile_job::PreparedTile,
     traffic_signs::{Source, post::Post},
 };
@@ -33,6 +33,7 @@ pub struct State {
     pub error: Option<String>,
     pub waiting: bool,
     uploads: u64,
+    props_ready: bool,
 }
 fn mip(w: u32, h: u32) -> usize {
     (0..32 - w.max(h).leading_zeros())
@@ -48,7 +49,12 @@ fn art_bound(source: &Source, role: Role, ids: &[u32]) -> Result<usize> {
 fn image(source: &Source, role: Role, ids: &[u32], available: usize) -> Result<Option<Image>> {
     source.art().image(role, ids, available, &|| false)
 }
+fn standing_page(readiness: Readiness) -> bool {
+    matches!(readiness, Readiness::Coarse | Readiness::Fine)
+}
 impl State {
+    #[cfg(feature = "rapier-physics")]
+    pub fn props_ready(&self) -> bool { self.props_ready }
     fn cpu(cache: &Cache<PreparedTile>, bytes: usize) -> Result<TemporaryCpu> {
         cache
             .reserve_temporary_cpu(bytes)
@@ -83,7 +89,7 @@ impl State {
         cache: &Cache<PreparedTile>,
         renderer: Option<&sop_render::Renderer>,
     ) -> serde_json::Value {
-        serde_json::json!({"waiting":self.waiting,"error":self.error,"uploads":self.uploads,"cpu_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes)+self.pages.iter().map(|p|p._cpu.bytes()).sum::<usize>(),"gpu_bytes":self.gpu.as_ref().map_or(0,TemporaryGpu::bytes),"renderer":renderer.and_then(|r|r.road_signs_status()),"tiles":cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"requested":p.world.traffic_signs_requested,"ready":p.world.traffic_signs.get().is_some(),"error":p.world.traffic_signs_error.get(),"source":p.world.traffic_signs.get().map(|s|s.counts)}))).collect::<Vec<_>>()})
+        serde_json::json!({"waiting":self.waiting,"props_ready":self.props_ready,"error":self.error,"uploads":self.uploads,"cpu_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes)+self.pages.iter().map(|p|p._cpu.bytes()).sum::<usize>(),"gpu_bytes":self.gpu.as_ref().map_or(0,TemporaryGpu::bytes),"renderer":renderer.and_then(|r|r.road_signs_status()),"tiles":cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"requested":p.world.traffic_signs_requested,"ready":p.world.traffic_signs.get().is_some(),"error":p.world.traffic_signs_error.get(),"source":p.world.traffic_signs.get().map(|s|s.counts)}))).collect::<Vec<_>>()})
     }
     #[allow(
         clippy::too_many_arguments,
@@ -99,6 +105,7 @@ impl State {
         walker: Option<[f64; 2]>,
         street: bool,
     ) -> Result<bool> {
+        self.props_ready = false;
         if self.epoch != epoch {
             #[cfg(feature = "rapier-physics")]
             self.kept.clear();
@@ -137,6 +144,7 @@ impl State {
         for resident in cache.residents() {
             if let Some(tile) = &resident.payload
                 && tile.world.traffic_signs_requested
+                && standing_page(resident.readiness)
             {
                 ensure!(len < PAGES, "sign exact current Source page envelope");
                 tickets[len] = Some(resident.ticket);
@@ -146,8 +154,27 @@ impl State {
         let mut live = Vec::new();
         live.try_reserve_exact(PAGES)?;
         live.extend(tickets[..len].iter().flatten().copied());
+        let old_gpu = renderer.road_signs_gpu_bytes();
         renderer.retire_road_sign_pages(&live);
         self.pages.retain(|p| live.contains(&p.ticket));
+        if renderer.road_signs_gpu_bytes() < old_gpu {
+            // Removed buffers/atlases can still belong to an earlier submitted
+            // draw. Keep their exact loan until the actual Queue acknowledges.
+            runtime.block_on(renderer.wait_source_preparation())?;
+            let mut candidate = Self::gpu(cache, 0)?;
+            self.finish_gpu(cache, &mut candidate, renderer)?;
+        }
+        // CPU-only constructor/support pages are not standing GPU pages. Their
+        // actual Scene tickets still contribute selected physical posts below.
+        #[cfg(feature = "rapier-physics")]
+        if physics.sign_posts_requested() {
+            self.props_ready = physics.post_sources_initialized(epoch)?
+                && self.update_props(epoch, cache, renderer, runtime, physics, walker, street)?;
+        }
+        #[cfg(feature = "rapier-physics")]
+        if !physics.sign_posts_requested() { self.props_ready = true; }
+        #[cfg(not(feature = "rapier-physics"))]
+        { self.props_ready = true; }
         for ticket in live {
             let tile = cache
                 .resident(ticket.tile)
@@ -232,6 +259,8 @@ impl State {
                 direction.as_ref(),
             ))?;
             renderer.install_road_sign_page(page)?;
+            #[cfg(feature = "rapier-physics")]
+            if self.props_ready { self.update_poses(epoch, renderer, physics, street)?; }
             self.finish_gpu(cache, &mut candidate, renderer)?;
             self.pages.push(PageCredit {
                 ticket,
@@ -241,10 +270,7 @@ impl State {
             self.waiting = true;
             return Ok(false);
         }
-        #[cfg(feature = "rapier-physics")]
-        if physics.sign_posts_requested()
-            && !self.update_props(epoch, cache, renderer, runtime, physics, walker, street)?
-        {
+        if !self.props_ready {
             self.waiting = true;
             return Ok(false);
         }
@@ -305,10 +331,9 @@ impl State {
             let Some(p) = tile.world.traffic_signs.get() else {
                 continue;
             };
-            ensure!(
-                renderer.road_signs_current(ticket, p),
-                "sign standing Source geometry upload pending"
-            );
+            // The same CPU World is authoritative even when its render page
+            // is not resident. Selected detached geometry has its own art/mesh
+            // transaction; it never relies on a far standing-page upload.
             let parts = p
                 .worker()
                 .groups
@@ -473,16 +498,23 @@ impl State {
         self.kept
             .retain(|k| wanted.iter().any(|p| Arc::ptr_eq(p, &k.post)));
         self.kept.extend(additions);
+        self.kept.sort_by_key(|k| wanted.iter().position(|p| Arc::ptr_eq(p, &k.post)));
+        self.update_poses(epoch, renderer, physics, street)?;
+        Ok(true)
+    }
+    #[cfg(feature = "rapier-physics")]
+    fn update_poses(&self, epoch: u64, renderer: &mut sop_render::Renderer, physics: &crate::native_physics_main::State, street: bool) -> Result<()> {
         let mut poses = Vec::new();
         poses.try_reserve_exact(CAP)?;
-        for p in &wanted {
+        for kept in &self.kept {
+            let p = &kept.post;
             let (down, matrix, _) = physics
                 .sign_post_state(epoch, p)?
                 .context("sign actual published authority absent")?;
             poses.push((p.clone(), down, matrix));
         }
         renderer.update_road_sign_poses(street, &poses)?;
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -502,5 +534,19 @@ impl crate::App {
             );
         }
         Ok(packet.with_standing_signs(enabled))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn collision_support_does_not_request_standing_sign_art() {
+        assert!(!standing_page(Readiness::Collision));
+        assert!(!standing_page(Readiness::Queued));
+        assert!(!standing_page(Readiness::Loading));
+        assert!(!standing_page(Readiness::Failed));
+        assert!(standing_page(Readiness::Coarse));
+        assert!(standing_page(Readiness::Fine));
     }
 }
