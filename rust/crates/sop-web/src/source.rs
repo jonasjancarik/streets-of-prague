@@ -15,8 +15,17 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use wasm_bindgen::{JsCast, prelude::*};
-/// Material decode's cold child envelope (`load_materials`), unchanged.
+/// Maximum material cold child envelope, never the default reservation.
+/// The exact authenticated sequential material phase is quoted below.
 pub(crate) const COLD: usize = 384 * 1024 * 1024;
+fn material_decode_bytes()->Result<usize>{
+    let bytes=sop_render::source_material_assets::Prepared::cold_bound()
+        .checked_add(sop_render::source_material_assets::META_CPU_BYTES)
+        .context("Source sequential material cold quote overflow")?;
+    ensure!(bytes<=COLD,"Source sequential material quote exceeds existing384MiB child limit");
+    Ok(bytes)
+}
+
 /// The Source tile worker recipe. This browser never fetches the offline facade
 /// cache, so it holds World's existing qualified no-facade recipe (capture
 /// 336MiB + Source pavement scratch 32MiB), exactly as native's
@@ -476,7 +485,8 @@ impl State {
     pub async fn load_materials(&mut self,assets:&crate::browser::FetchAssets,tunnels:&[Vec<u8>;2])->Result<()> {
         ensure!(self.materials_requested&&self.material.is_none(),"Source materials request/owner");
         ensure!(assets.0.len()<=2048,"Source asset URL exceeds bounded host metadata");
-        let cold=self.cache.reserve_temporary_cpu(COLD).with_context(||self.refusal("Source material decode cold credit",COLD))?;
+        let bytes=material_decode_bytes()?;
+        let cold=self.cache.reserve_temporary_cpu(bytes).with_context(||self.refusal("Source material decode cold credit",bytes))?;
         self.material_assets=Some(assets.0.clone());
         self.decode_materials(assets,tunnels,cold).await
     }
@@ -491,9 +501,10 @@ impl State {
         if self.material.is_some(){return Ok(());}
         ensure!(self.materials_requested&&self.active.is_none(),"Source material recovery owner/job (drain the job before recovery)");
         let assets=crate::browser::FetchAssets(self.material_assets.clone().context("Source material asset base absent")?);
-        let cold=match self.cache.reserve_temporary_cpu(COLD){
+        let bytes=material_decode_bytes()?;
+        let cold=match self.cache.reserve_temporary_cpu(bytes){
             Some(c)=>c,
-            None=>{self.shed_optional()?;self.cache.reserve_temporary_cpu(COLD).with_context(||self.refusal("Source material recovery decode (optional pages retired)",COLD))?}
+            None=>{self.shed_optional()?;self.cache.reserve_temporary_cpu(bytes).with_context(||self.refusal("Source material recovery decode (optional pages retired)",bytes))?}
         };
         self.decode_materials(&assets,tunnels,cold).await
     }
@@ -503,7 +514,7 @@ impl State {
         format!("{what}: {bytes} B refused (cache used {} of {}, residents {resident} B)",c.cpu_bytes,self.cache.cpu_limit())
     }
     async fn decode_materials(&mut self,assets:&crate::browser::FetchAssets,tunnels:&[Vec<u8>;2],mut cold:TemporaryCpu)->Result<()> {
-        ensure!(sop_render::source_material_assets::Prepared::cold_bound()<COLD,"Source material cold child envelope");
+        ensure!(self.cache.owns_temporary_cpu(&cold)&&cold.bytes()==material_decode_bytes()?,"Source exact same-cache material phase credit before IO/decode");
         sop_render::source_material_assets::Prepared::validate_tunnels(tunnels)?;
         let pixels=Arc::new(sop_render::source_material_assets::Prepared::fetch(assets,4096).await?);
         self.material_decodes=self.material_decodes.saturating_add(1);
@@ -1380,7 +1391,7 @@ impl State {
         // Bound each macro expansion independently; the snapshot schema and
         // values stay identical. The CPU ledger below is unchanged.
         let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
-        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":material_decode_bytes().ok(),"material_cold_limit_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
         let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
             "resident_tickets":resident_tickets,"remaining_native_parity":true});
