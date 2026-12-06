@@ -58,6 +58,13 @@ pub enum Error {
     },
     LocalCandidates,
     Ambiguous,
+    /// Same strict refusal, with bounded provenance for a real failed projection.
+    AmbiguousDetail {
+        stage: &'static str,
+        face: usize,
+        orders: [u32;2],
+        range: [f64;2],
+    },
     Foreign,
     ProjectionLimit {
         stage: &'static str,

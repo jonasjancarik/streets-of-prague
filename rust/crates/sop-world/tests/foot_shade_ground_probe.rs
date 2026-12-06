@@ -296,8 +296,34 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
         ),
         Err(facade_shade::Error::Limit)
     ));
-    let projected = facade_shade::prepare(&source, &grounds, Limits::default(), &|| false)
-        .context("actual full decal")?;
+    let projected = match facade_shade::prepare(&source, &grounds, Limits::default(), &|| false) {
+        Ok(p)=>p,
+        Err(error)=>{
+            if let facade_shade::Error::AmbiguousDetail{stage,face,orders,range}=error {
+                eprintln!("actual strict shade refusal stage={stage} face={face} ground_orders={orders:?} range={range:?} source={:?}",face.checked_sub(1).and_then(|i|facade_shade::source_triangles(&facade).nth(i)));
+                if stage=="plane crossing" {
+                    // Read ONLY the already accepted actual owners in the exact
+                    // index scan order. No alternate mesh/projection is built.
+                    let mut order=0u32;
+                    for tile in &tiles {
+                        for (chunk,c) in tile.chunks.iter().enumerate().filter(|(_,c)|c.role.ground_level()==Some(0)&&c.visibility.visible(true,false)) {
+                            for (first,t) in c.indices.as_chunks::<3>().0.iter().enumerate() {
+                                let points=t.map(|i|c.vertices[i as usize].position.map(f64::from));
+                                let [a,b,c0]=points;
+                                if ((b[0]-a[0])*(c0[2]-a[2])-(b[2]-a[2])*(c0[0]-a[0])).abs()<=1e-14 { continue; }
+                                if orders.contains(&order) {
+                                    let m=&tile.world.tiles[0].metadata;
+                                    eprintln!("actual crossing ground order={order} tile={:?} chunk={chunk} first={first} role={:?} points={points:?}",TileId(m.i,m.j),c.role);
+                                }
+                                order+=1;
+                            }
+                        }
+                    }
+                }
+            }
+            return Err(anyhow::Error::new(error).context("actual full decal"));
+        }
+    };
     eprintln!(
         "actual decal vertices={} bytes={} work={}",
         projected.vertices().len(),
