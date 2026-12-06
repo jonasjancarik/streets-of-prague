@@ -72,3 +72,5 @@ Owned Rust/Node parser and source-contract checks are completed before handoff;
 authoritative typing, Naga execution, actual old/new fit and device appearance
 remain integration gates. This slice does not establish whole presets/Auto,
 browser soft filtering, full scene/platform coverage or performance acceptance.
+
+R150b integration correction: Native override declaration is inserted after the actual leading WGSL diagnostic/enable/requires directive sequence using the existing allocation-free comment-aware tokenizer. Leading source bytes and all filter math remain unchanged; a real existing declaration is reused. The existing complete shader census checks repeated creation and both requested constants. Pinned Naga30 explicitly restores override metadata after replacing uses (pipeline_constants.rs:280), so specialization proof now checks that no global/function/entry expression remains an Override, verifies the exact requested boolean in resolved constants/metadata, and uses resolved-override validation. Arena emptiness is not a runtime-specialization proof. Root's same coherent Naga gate remains authoritative; no local shader/device execution is claimed.
