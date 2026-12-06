@@ -75,7 +75,7 @@ impl AssetSource for Capped<'_> {
         } else if path == "districts.json" {
             1024 * 1024
         } else if path.starts_with("tiles/") {
-            256 * 1024
+            building_close::labels::TILE_INPUT_BYTES
         } else {
             512 * 1024
         };

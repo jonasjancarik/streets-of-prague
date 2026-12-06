@@ -46,7 +46,7 @@ pub async fn prepare_complete_bounded(
         primary.facade.accounting().retained_bytes
             + primary.retained_aux_bytes()
             + primary.source.bytes
-            + 24 * 1024 * 1024
+            + labels::INPUT_PHASE_BYTES
             <= limit,
         "close bounded label decode/input phase"
     );
@@ -76,6 +76,12 @@ pub async fn prepare_complete_bounded(
     );
     let mut peak = primary
         .peak_bytes
+        .max(
+            primary.facade.accounting().retained_bytes
+                + primary.retained_aux_bytes()
+                + primary.source.bytes
+                + input.peak_bytes,
+        )
         .max(
             primary.facade.accounting().retained_bytes
                 + primary.retained_aux_bytes()

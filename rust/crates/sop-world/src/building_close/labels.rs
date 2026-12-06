@@ -3,10 +3,15 @@ use super::*;
 use crate::{AssetSource, building_stone::CompleteFacade, roads::Street, streaming::TileId};
 #[derive(serde::Deserialize)]
 pub struct Address(pub f64, pub f64, pub f64, pub f64, pub String, pub String);
+mod input;
+pub use input::{INPUT_PHASE_BYTES, TILE_INPUT_BYTES};
 pub struct Inputs {
     pub addresses: Vec<Address>,
     pub roads: Vec<Street>,
     pub bytes: usize,
+    pub peak_bytes: usize,
+    pub tile_json_bytes: usize,
+    pub road_json_bytes: usize,
     pub digest: [u8; 32],
 }
 pub struct House {
@@ -26,127 +31,7 @@ pub struct Resolved {
     pub streets: Vec<StreetOffer>,
 }
 impl Inputs {
-    pub async fn fetch(
-        source: &impl AssetSource,
-        index: &Arc<MapIndex>,
-        id: TileId,
-    ) -> Result<Self> {
-        #[derive(serde::Deserialize)]
-        struct Manifest {
-            cell: f64,
-            cells: Vec<String>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Roads {
-            drive: Vec<Street>,
-            walk: Vec<Street>,
-        }
-        let mut hashes = Vec::new();
-        let raw = source.read("addresses.json").await?;
-        ensure!(raw.len() <= 64 * 1024, "address manifest byte bound");
-        hashes.extend(crate::asset_hash::sha256(&raw));
-        let manifest: Manifest = serde_json::from_slice(&raw)?;
-        ensure!(
-            manifest.cell.is_finite() && manifest.cell >= 100. && manifest.cells.len() <= 4096,
-            "actual address cell envelope"
-        );
-        drop(raw);
-        let x = f64::from(id.0) * index.tile - index.origin[0];
-        let y = f64::from(id.1) * index.tile - index.origin[1];
-        let mut addresses = Vec::new();
-        let mut roads = Vec::new();
-        for cx in ((x - 20.) / manifest.cell).floor() as i32
-            ..=((x + index.tile + 20.) / manifest.cell).floor() as i32
-        {
-            for cy in ((y - 20.) / manifest.cell).floor() as i32
-                ..=((y + index.tile + 20.) / manifest.cell).floor() as i32
-            {
-                let key = format!("{cx}_{cy}");
-                if !manifest.cells.contains(&key) {
-                    continue;
-                }
-                let raw = source.read(&format!("addresses/{key}.json")).await?;
-                ensure!(raw.len() <= 512 * 1024, "actual address cell byte bound");
-                hashes.extend(crate::asset_hash::sha256(&raw));
-                let next: Vec<Address> = serde_json::from_slice(&raw)?;
-                ensure!(
-                    addresses.len() + next.len() <= 32768,
-                    "actual address row envelope"
-                );
-                addresses.extend(next);
-            }
-        }
-        for tile in index.local_tile_ids(id) {
-            let (i, j) = (tile.0, tile.1);
-            if (i64::from(i) - i64::from(id.0)).abs() > 1
-                || (i64::from(j) - i64::from(id.1)).abs() > 1
-            {
-                continue;
-            }
-            let raw = source.read(&format!("tiles/{i}_{j}.json")).await?;
-            ensure!(
-                raw.len() <= 256 * 1024,
-                "close real junction metadata bytes"
-            );
-            drop(crate::TileMetadata::decode(&raw, index, i, j)?);
-            hashes.extend(crate::asset_hash::sha256(&raw));
-            let r: Roads = serde_json::from_slice(&raw)?;
-            for edge in r.drive.into_iter().chain(r.walk) {
-                if edge.name.as_ref().is_none_or(String::is_empty)
-                    || edge.bridge
-                    || edge.tunnel
-                    || edge.level.is_some_and(|l| l != 0)
-                    || edge.hw == "steps"
-                    || roads.iter().any(|e: &Street| e.id == edge.id)
-                {
-                    continue;
-                }
-                ensure!(roads.len() < 8192, "actual junction edge envelope");
-                roads.push(edge);
-            }
-        }
-        let bytes = size_of::<Self>()
-            + addresses.capacity() * size_of::<Address>()
-            + addresses
-                .iter()
-                .map(|a| a.4.capacity() + a.5.capacity())
-                .sum::<usize>()
-            + roads.capacity() * size_of::<Street>()
-            + roads
-                .iter()
-                .map(|r| {
-                    r.id.capacity()
-                        + r.hw.capacity()
-                        + r.pts.capacity() * 16
-                        + r.name.as_ref().map_or(0, String::capacity)
-                        + r.u.as_ref().map_or(0, String::capacity)
-                        + r.v.as_ref().map_or(0, String::capacity)
-                        + r.levels
-                            .as_ref()
-                            .map_or(0, |p| p.capacity() * size_of::<(f64, i32)>())
-                        + r.deck.as_ref().map_or(0, |p| p.capacity() * 32)
-                        + r.surface.as_ref().map_or(0, String::capacity)
-                })
-                .sum::<usize>();
-        ensure!(
-            bytes <= 8 * 1024 * 1024,
-            "actual labels retained input envelope"
-        );
-        ensure!(
-            addresses
-                .iter()
-                .all(|a| [a.0, a.1, a.2, a.3].into_iter().all(f64::is_finite)
-                    && a.4.len() <= 32
-                    && a.5.len() <= 32),
-            "address actual data validity"
-        );
-        Ok(Self {
-            addresses,
-            roads,
-            bytes,
-            digest: crate::asset_hash::sha256(&hashes),
-        })
-    }
+    pub async fn fetch(source: &impl AssetSource, index: &Arc<MapIndex>, id: TileId) -> Result<Self> { input::fetch(source,index,id).await }
     pub fn resolve(
         &self,
         w: &Wall,

@@ -11,6 +11,10 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Waker},
 };
+#[path="support/label_heap.rs"]
+mod label_heap;
+#[global_allocator]
+static LABEL_HEAP:label_heap::Heap=label_heap::Heap;
 struct Disk(PathBuf);
 impl AssetSource for Disk {
     async fn read_optional(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
@@ -27,6 +31,17 @@ impl AssetSource for Disk {
         }
     }
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+        if p.starts_with("tiles/") && p.ends_with(".json") {
+            use std::io::Read;
+            let file = std::fs::File::open(self.0.join(p))?;
+            let limit = close::labels::TILE_INPUT_BYTES;
+            let length = usize::try_from(file.metadata()?.len())?;
+            anyhow::ensure!(length <= limit, "actual bounded neighbor JSON {p}");
+            let mut out = Vec::with_capacity(length);
+            file.take((limit + 1) as u64).read_to_end(&mut out)?;
+            anyhow::ensure!(out.len() <= limit, "actual bounded neighbor JSON {p}");
+            return Ok(out);
+        }
         Ok(std::fs::read(self.0.join(p))?)
     }
 }
@@ -60,6 +75,21 @@ fn main() -> anyhow::Result<()> {
     let disk = Disk(PathBuf::from(&args[1]));
     let index_raw=block(disk.read("index.json"))?;
     let index = Arc::new(MapIndex::decode(&index_raw)?);
+    if args.iter().any(|a|a=="--label-inputs-only") {
+        let tiles=selected_tiles(&index,&args[3..])?;
+        let mut rows=Vec::new();
+        for tile in &tiles {
+            let (i,j)=tile.split_once('_').unwrap();let id=TileId(i.parse()?,j.parse()?);
+            let raw=block(disk.read(&format!("tiles/{tile}.json")))?;
+            let (old,full)=label_heap::measure(||sop_world::TileMetadata::decode(&raw,&index,id.0,id.1))?;
+            let full_roads=old.drive.len()+old.walk.len();drop(old);
+            let (labels,projected)=label_heap::measure(||block(close::labels::Inputs::fetch(&disk,&index,id)))?;
+            anyhow::ensure!(projected.peak<=labels.peak_bytes,"actual input allocation peak exceeds prepaid bound");
+            rows.push(serde_json::json!({"tile":tile,"raw_json_bytes":raw.len(),"all_home_roads":full_roads,"full_home_metadata_heap":full,"projected_neighborhood_heap":projected,"label_input_retained":labels.bytes,"label_input_peak_bound":labels.peak_bytes,"neighbor_json_bytes":labels.tile_json_bytes,"road_json_bytes":labels.road_json_bytes,"eligible_neighborhood_roads":labels.roads.len(),"input_digest":hex(labels.digest)}));
+        }
+        let output=serde_json::json!({"kind":"actual label input only; no World, artwork or device claim","index_sha256":hex(sop_world::asset_hash::sha256(&index_raw)),"tiles":rows});
+        std::fs::write(&args[2],serde_json::to_vec_pretty(&output)?)?;println!("{output}");return Ok(());
+    }
     // Use the same positively known effective inputs as the live tile worker.
     // Shelters and landmark exclusions cannot be checked with unknown context.
     let sources = Arc::new(block(sop_world::tile_sources::TileSources::fetch(&disk))?);
@@ -86,6 +116,7 @@ fn main() -> anyhow::Result<()> {
         provenance.push(serde_json::json!({"tile":tile,"source_digest":hex(p.source_digest),"close_digest":hex(source.digest),"close":true,"walls":source.walls.len(),"context_work":source.context_work,"context_input_groups":source.context_inputs[0],"context_split_triangles":source.context_inputs[1],"context_rays":source.context_inputs[2],"context_old_scan_quote_saturated":source.context_inputs[3]}));
         let labels = block(close::labels::Inputs::fetch(&disk, &index, id))
             .map_err(|error|anyhow::anyhow!("actual tile{tile} close label inputs: {error:#}"))?;
+        eprintln!("{}", serde_json::json!({"tile":tile,"label_input_retained":labels.bytes,"label_input_peak_bound":labels.peak_bytes,"label_neighbor_json_bytes":labels.tile_json_bytes,"label_road_json_bytes":labels.road_json_bytes,"label_roads":labels.roads.len()}));
         for text in args.iter().filter_map(|a| a.strip_prefix("--point=")) {
             let (x, y) = text
                 .split_once(',')
