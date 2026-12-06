@@ -445,9 +445,11 @@ impl Renderer {
         ))
         .then(|| minimap::Gpu::new(&device, format));
         #[cfg(not(target_arch="wasm32"))]
-        car_probe::validate_adapter(&adapter)?;
+        let probe_supported=car_probe::validate_adapter(&adapter).is_ok();
         let car_environment =
-            car_environment::CarEnvironment::stand_in(&device, &queue, &lighting_owner);
+            car_environment::CarEnvironment::stand_in(&device, &queue, &lighting_owner,
+                #[cfg(not(target_arch="wasm32"))]probe_supported,
+            );
         if let Some(error) = scope.pop().await {
             anyhow::bail!("mesh pipeline validation: {error}");
         }

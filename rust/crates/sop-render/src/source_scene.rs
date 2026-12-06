@@ -930,14 +930,14 @@ impl Renderer {
         let modules: Vec<_> = modules
             .into_iter()
             .map(|source| {
-                crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+                self.create_car_shader(wgpu::ShaderModuleDescriptor {
                         label: Some(if atmosphere.is_some() {
                             "BaseLightingAtmosphereNoPost source family"
                         } else {
                             "BaseLightingNoPost source family"
                         }),
                         source: wgpu::ShaderSource::Wgsl(source.into()),
-                    },self.shadow_quality())
+                    })
             })
             .collect();
         let build = |module: usize,

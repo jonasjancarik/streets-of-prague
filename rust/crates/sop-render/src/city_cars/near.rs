@@ -674,7 +674,7 @@ pub struct ReadyNearCityCars {
     /// The car environment whose views the material group embeds.
     environment: Arc<()>,
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) probe_sampling:Arc<crate::car_probe::Sampling>,
+    pub(crate) probe_sampling:Option<Arc<crate::car_probe::Sampling>>,
 }
 impl ReadyNearCityCars {
     pub(super) fn model_identity(&self)->&ModelIdentity{&self.owner}
@@ -890,10 +890,10 @@ fn pipelines(
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-    let shader = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
+    let shader = r.create_car_shader(wgpu::ShaderModuleDescriptor {
         label: Some("source near traffic instanced hatch material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
-    },r.shadow_quality());
+    });
     [false, true].map(|glass| {
         crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("retained actual near ordinary car"),
@@ -1038,7 +1038,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("near traffic shared existing registration atlas"),
-                    entries: &crate::car_environment::with_entries(&[
+                    entries: &self.car_environment()?.material_layout_entries(&[
                         wgpu::BindGroupLayoutEntry {
                             binding: 0,
                             visibility: wgpu::ShaderStages::FRAGMENT,

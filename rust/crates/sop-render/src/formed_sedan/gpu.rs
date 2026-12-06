@@ -323,7 +323,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("formed shared genuine plate/instrument/weave"),
-                    entries: &crate::car_environment::with_entries(&[
+                    entries: &self.car_environment()?.material_layout_entries(&[
                         texture_entry(0),
                         sampler_entry(1),
                         texture_entry(2),
@@ -369,10 +369,10 @@ impl Renderer {
                 },
             ]),
         });
-        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+        let shader = self.create_car_shader(wgpu::ShaderModuleDescriptor {
                 label: Some("source formed NativeSunHemi forward shader"),
                 source: wgpu::ShaderSource::Wgsl(source_code.into()),
-            },self.shadow_quality());
+            });
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

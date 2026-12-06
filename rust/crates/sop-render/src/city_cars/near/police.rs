@@ -184,7 +184,7 @@ pub struct ReadyPoliceCars {
     /// The car environment whose views the material group embeds.
     environment: Arc<()>,
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) probe_sampling:Arc<crate::car_probe::Sampling>,
+    pub(crate) probe_sampling:Option<Arc<crate::car_probe::Sampling>>,
 }
 impl ReadyPoliceCars {
     pub(super) fn driver_inputs(&self) -> impl Iterator<Item = (CityActorId, HatchPose, &[f64])> {
@@ -436,7 +436,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("police shared existing registration atlas"),
-                    entries: &crate::car_environment::with_entries(&[
+                    entries: &self.car_environment()?.material_layout_entries(&[
                         wgpu::BindGroupLayoutEntry {
                             binding: 0,
                             visibility: wgpu::ShaderStages::FRAGMENT,

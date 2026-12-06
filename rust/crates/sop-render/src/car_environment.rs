@@ -78,14 +78,7 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
     ]
 }
 /// `layout_entries` appended to a family's own group-2 entries.
-pub fn with_entries(own: &[wgpu::BindGroupLayoutEntry]) -> Vec<wgpu::BindGroupLayoutEntry> {
-    let mut v = Vec::with_capacity(own.len()+3+if cfg!(not(target_arch="wasm32")){3}else{0});
-    v.extend_from_slice(own);
-    v.extend(layout_entries());
-    #[cfg(not(target_arch="wasm32"))]
-    v.extend(crate::car_probe::Sampling::layouts());
-    v
-}
+pub fn with_entries(own:&[wgpu::BindGroupLayoutEntry])->Vec<wgpu::BindGroupLayoutEntry>{let mut all=Vec::with_capacity(own.len()+3);all.extend_from_slice(own);all.extend(layout_entries());all}
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
@@ -121,12 +114,12 @@ pub struct CarEnvironment {
     uploads: u64,
     shared_with_displays: bool,
     #[cfg(not(target_arch="wasm32"))]
-    probe:Arc<crate::car_probe::Sampling>,
+    probe:Option<Arc<crate::car_probe::Sampling>>,
 }
 impl CarEnvironment {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn with_probe_sampling(&self,device:&wgpu::Device,probe:Arc<crate::car_probe::Sampling>)->Self{
-        let mut next=Self{token:Arc::clone(&self.token),owner:Arc::clone(&self.owner),uniform:self.uniform.clone(),sampler:self.sampler.clone(),texture:self.texture.clone(),view:self.view.clone(),strips:self.strips,layout:self.layout.clone(),bind:self.bind.clone(),last:self.last,uploads:self.uploads,shared_with_displays:self.shared_with_displays,probe};
+        let mut next=Self{token:Arc::clone(&self.token),owner:Arc::clone(&self.owner),uniform:self.uniform.clone(),sampler:self.sampler.clone(),texture:self.texture.clone(),view:self.view.clone(),strips:self.strips,layout:self.layout.clone(),bind:self.bind.clone(),last:self.last,uploads:self.uploads,shared_with_displays:self.shared_with_displays,probe:Some(probe)};
         next.bind=device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source probe staged shared car environment"),layout:&next.layout,entries:&next.binding_entries(&[])});next
     }
     fn new(
@@ -148,10 +141,10 @@ impl CarEnvironment {
         let view = texture.create_view(&Default::default());
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Source car environment group 2"),
-            entries: &with_entries(&[]),
+            entries: &Self::owner_layout_entries(&[],#[cfg(not(target_arch="wasm32"))]probe.is_some()),
         });
         #[cfg(not(target_arch="wasm32"))]
-        let entries={let mut entries=Self::entries_of(&uniform,&view,&sampler).to_vec();entries.extend(probe.entries());entries};
+        let entries={let mut entries=Self::entries_of(&uniform,&view,&sampler).to_vec();if let Some(probe)=&probe{entries.extend(probe.entries());}entries};
         #[cfg(target_arch="wasm32")]
         let entries=Self::entries_of(&uniform,&view,&sampler);
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -200,11 +193,24 @@ impl CarEnvironment {
     pub(crate) fn entries(&self) -> [wgpu::BindGroupEntry<'_>; 3] {
         Self::entries_of(&self.uniform, &self.view, &self.sampler)
     }
-    pub(crate) fn binding_entries<'a>(&'a self,own:&[wgpu::BindGroupEntry<'a>])->Vec<wgpu::BindGroupEntry<'a>>{let mut all=Vec::with_capacity(own.len()+3+if cfg!(not(target_arch="wasm32")){3}else{0});all.extend_from_slice(own);all.extend(self.entries());#[cfg(not(target_arch="wasm32"))] all.extend(self.probe.entries());all}
+    fn owner_layout_entries(own:&[wgpu::BindGroupLayoutEntry],#[cfg(not(target_arch="wasm32"))]probe:bool)->Vec<wgpu::BindGroupLayoutEntry>{
+        #[cfg(not(target_arch="wasm32"))]let extra=usize::from(probe)*3;
+        #[cfg(target_arch="wasm32")]let extra=0;
+        let mut all=Vec::with_capacity(own.len()+3+extra);all.extend_from_slice(own);all.extend(layout_entries());
+        #[cfg(not(target_arch="wasm32"))]
+        if probe{all.extend(crate::car_probe::Sampling::layouts());}all
+    }
+    pub(crate) fn material_layout_entries(&self,own:&[wgpu::BindGroupLayoutEntry])->Vec<wgpu::BindGroupLayoutEntry>{Self::owner_layout_entries(own,#[cfg(not(target_arch="wasm32"))]self.probe.is_some())}
+    pub(crate) fn binding_entries<'a>(&'a self,own:&[wgpu::BindGroupEntry<'a>])->Vec<wgpu::BindGroupEntry<'a>>{
+        #[cfg(not(target_arch="wasm32"))]let extra=usize::from(self.probe.is_some())*3;
+        #[cfg(target_arch="wasm32")]let extra=0;
+        let mut all=Vec::with_capacity(own.len()+3+extra);all.extend_from_slice(own);all.extend(self.entries());
+        #[cfg(not(target_arch="wasm32"))]if let Some(probe)=&self.probe{all.extend(probe.entries());}all
+    }
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn probe_sampling(&self)->Arc<crate::car_probe::Sampling>{Arc::clone(&self.probe)}
+    pub(crate) fn probe_sampling(&self)->Option<Arc<crate::car_probe::Sampling>>{self.probe.clone()}
     /// Source's stand-in: one transparent sRGB texel (STRIPS_ON stays 0).
-    pub(crate) fn stand_in(device: &wgpu::Device, queue: &wgpu::Queue, owner: &Arc<()>) -> Self {
+    pub(crate) fn stand_in(device: &wgpu::Device, queue: &wgpu::Queue, owner: &Arc<()>,#[cfg(not(target_arch="wasm32"))]probe:bool) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Source car strips stand-in"),
             size: wgpu::Extent3d {
@@ -240,7 +246,7 @@ impl CarEnvironment {
         );
         Self::new(device, owner, texture, false,
             #[cfg(not(target_arch="wasm32"))]
-            crate::car_probe::Sampling::off(device,queue),
+            probe.then(||crate::car_probe::Sampling::off(device,queue)),
         )
     }
     pub(crate) fn check(&self, owner: &Arc<()>) -> Result<()> {
@@ -266,6 +272,18 @@ impl CarEnvironment {
 }
 
 impl crate::Renderer {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn car_probe_supported(&self)->bool{self.car_environment.as_ref().is_some_and(|e|e.probe.is_some())}
+    pub(crate) fn create_car_shader(&self,desc:wgpu::ShaderModuleDescriptor<'_>)->wgpu::ShaderModule{
+        #[cfg(not(target_arch="wasm32"))]
+        if self.car_environment.as_ref().is_some_and(|e|e.probe.is_some()){
+            let mut desc=desc;
+            desc.source=match desc.source{wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(match crate::shadow_quality::adapt(source,self.shadow_quality().soft).and_then(crate::car_probe::installed_shader){Ok(s)=>s,Err(error)=>std::borrow::Cow::Owned(format!("// Source probe refused: {error:#}\n@fragment fn source_probe_refused()->@location(0) vec4<f32>{{return SOURCE_PROBE_PREPARATION_REFUSED;}}"))}),other=>other};
+            return crate::portable_depth::create(&self.device,desc);
+        }
+        crate::portable_depth::create_with_quality(&self.device,desc,self.shadow_quality())
+    }
+
     /// Cold, at startup and after GPU recovery, BEFORE any car family and the
     /// facade displays: prepares the canonical strips (with their mips) once.
     /// `None` keeps the stand-in (Source "no strips: the made-up street
@@ -467,7 +485,11 @@ mod tests {
     }
     #[cfg(not(target_arch="wasm32"))]
     #[test]
-    fn source_probe_keeps_cadence_roles_warmup_and_namespace_ownership(){crate::car_probe::assert_source_rules();}
+    fn source_probe_keeps_cadence_roles_warmup_and_namespace_ownership(){
+      crate::car_probe::assert_source_rules();
+      let base=super::CarEnvironment::owner_layout_entries(&[],false);assert_eq!(base.len(),3);assert!(base.iter().all(|e|super::BINDINGS.contains(&e.binding)));
+      let capable=super::CarEnvironment::owner_layout_entries(&[],true);assert_eq!(capable.len(),6);assert!(capable.iter().any(|e|matches!(e.ty,wgpu::BindingType::Texture{view_dimension:wgpu::TextureViewDimension::CubeArray,..})));
+    }
     #[test]
     fn kinds_of_area_follow_reflections_ts() {
         let c = [100., -50.];

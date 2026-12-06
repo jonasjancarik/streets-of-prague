@@ -235,6 +235,7 @@ pub(crate) struct Advance {
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Status {
+    pub supported:bool,
     pub prepared: bool,
     pub completed: u64,
     pub face: u32,
@@ -538,19 +539,19 @@ impl Renderer {
         // All preparation, owner checks and ACKs precede this infallible publication.
         if let (Some(c), Some(bind)) = (&mut self.near_city_cars, near) {
             c.publish_filtering(bind);
-            c.probe_sampling = Arc::clone(&ready.sampling);
+            c.probe_sampling = Some(Arc::clone(&ready.sampling));
         }
         if let (Some(c), Some(bind)) = (&mut self.police_cars, police) {
             c.publish_filtering(bind);
-            c.probe_sampling = Arc::clone(&ready.sampling);
+            c.probe_sampling = Some(Arc::clone(&ready.sampling));
         }
         if let (Some(c), Some(bind)) = (&mut self.formed_sedan, sedan) {
             c.ready.publish_filtering(bind);
-            c.ready.probe_sampling = Arc::clone(&ready.sampling);
+            c.ready.probe_sampling = Some(Arc::clone(&ready.sampling));
         }
         if let (Some(c), Some(bind)) = (&mut self.formed_coupe, coupe) {
             c.ready.publish_filtering(bind);
-            c.ready.probe_sampling = Arc::clone(&ready.sampling);
+            c.ready.probe_sampling = Some(Arc::clone(&ready.sampling));
         }
         self.car_environment = Some(environment);
         self.car_probe = Some(Box::new(ready));
@@ -563,6 +564,7 @@ impl Renderer {
         let ready = self.car_probe.as_ref();
         let state = ready.map(|r| *r.state.lock().unwrap());
         Status {
+            supported:self.car_probe_supported(),
             prepared: ready.is_some(),
             completed: state.map_or(0, |s| s.completed()),
             face: state.map_or(0, |s| s.next_face()),

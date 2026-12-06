@@ -239,7 +239,7 @@ pub struct ReadyFormedSedan {
     /// The car environment whose views the material group embeds.
     environment: Arc<()>,
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) probe_sampling:Arc<crate::car_probe::Sampling>,
+    pub(crate) probe_sampling:Option<Arc<crate::car_probe::Sampling>>,
 }
 impl ReadyFormedSedan {
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
