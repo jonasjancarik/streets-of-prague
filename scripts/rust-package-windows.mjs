@@ -999,7 +999,7 @@ export function launcherText(launcher,area,prepared=[],start=null,inputs={}){
 
 function platformLauncher(launcher,area,prepared,start,inputs,target){
   if(target===WINDOWS_TARGET)return launcherText(launcher,area,prepared,start,inputs);
-  const args=launcherArguments(launcher,area,prepared,start,inputs).map(a=>a.startsWith('\"')?a.slice(1,-1).replaceAll('\\','/'):a);
+  const args=launcherArguments(launcher,area,prepared,start,inputs).map(a=>a[0]==='"'?a.slice(1,-1).replaceAll('\\','/'):a);
   return posixLauncher(launcher,args);
 }
 function packageLaunchers(spec,included,target){return spec.launchers.map(l=>({...describeLauncher(l,included),file:launcherFile(l.file,target)}));}

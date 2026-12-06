@@ -125,7 +125,7 @@ const GAPS = [
   'Missing text requires review. A licence expression or download URL is not replacement licence text.',
   'Project AGPL obligations, corresponding source and build/install information are separate release work; source archives are not included.',
   'Keep existing project, asset, audio/DSP, Chromium, Skia, V8 and Three notices. This bundle neither replaces nor audits those inputs.',
-  'Compiler, Rust sysroot, linker/runtime redistributables and PE/system-DLL dependency qualification remain separate.',
+  'Compiler, Rust sysroot, linker/runtime redistributables and actual host system-library dependency qualification remain separate.',
 ];
 
 export const collectionCommand = (selection,target=TARGET) => 'cargo metadata --format-version 1 --locked --offline --filter-platform '
@@ -267,7 +267,12 @@ export function writeNotices(plan, output) {
   return plan.manifest.totals;
 }
 
-export function collectMetadata(repo, selection = null) {
+export function collectMetadata(repo, selection = null, target = TARGET) {
+  const platform=nativePlatform(target);
+  if(target!==TARGET){
+    check(process.platform===platform.os && process.arch===platform.arch,'Notice collection requires the actual selected host/architecture');
+    return execFileSync('cargo',['metadata','--format-version','1','--locked','--offline','--filter-platform',target,...(selection?.cargoArgs??[])],{cwd:join(repo,'rust'),timeout:60000,maxBuffer:LIMITS.metadata,stdio:['ignore','pipe','pipe']});
+  }
   check(process.platform === 'win32', 'This audited collection profile requires a Windows build host');
   return execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', join(repo, 'scripts', 'rust.ps1'),
     'metadata', '--format-version', '1', '--locked', '--offline', '--filter-platform', TARGET,...(selection?.cargoArgs??[])],
