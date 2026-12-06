@@ -225,6 +225,7 @@ impl App {
             Edit::LightFx(on)=>self.graphics_light_fx(on),
             Edit::Filtering(chip)=>self.graphics_filtering(chip),
             Edit::Sharpness(chip)=>self.graphics_sharpness(chip),
+            Edit::Textures(half)=>self.graphics_textures(half),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
             Edit::StreetDetail(on)=>self.graphics_street_detail(on),
             Edit::CloseRelief(on)=>self.graphics_close_relief(on),
@@ -396,6 +397,12 @@ impl App {
         match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_street_detail(on);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
             Err(error)=>{self.graphics_settings.refuse(Row::StreetDetail,&error);None}}
     }
+    fn texture_resolution_status(&self)->serde_json::Value{serde_json::json!({"live_ready":self.texture_setting_available(),"active":self.image_quality,"requested_half":self.audio_preferences.graphics().texture_choice(),"next_start":self.audio_preferences.graphics().texture_choice().is_some_and(|half|half!=self.image_quality.half()),"row_cpu_bytes":if self.image_quality.half(){sop_render::texture_resolution::ROW_BYTES}else{0},"images":self.gpu.as_ref().map(|g|g.renderer.picture_status())})}
+    pub(super) fn texture_setting_available(&self)->bool{self.options.source_atmosphere&&self.game.paused&&!self.initializing&&!self.suspended&&!self.menu_loading&&self.pending_restore.is_none()&&self.menu_candidate.is_none()&&self.cold_startup.is_none()&&self.graphics_settings.pending_ground.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.source_scene().is_some())}
+    fn graphics_textures(&mut self,half:bool)->Option<Persistence>{
+        let request=(||->Result<Effective>{anyhow::ensure!(self.texture_setting_available(),"Source image setting is busy or unavailable");let next=self.audio_preferences.graphics().with_textures(half).effective().map_err(anyhow::Error::msg)?;let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.half_textures=old.half_textures;anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current pictures kept");Ok(next)})();
+        match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_textures(half);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},Err(error)=>{self.graphics_settings.refuse(Row::TextureResolution,&error);None}}
+    }
     pub(super) fn sharpness_edit_available(&self)->bool{
         self.options.source_atmosphere&&self.game.paused&&!self.initializing&&!self.suspended&&!self.menu_loading
         &&self.menu_candidate.is_none()&&self.pending_restore.is_none()&&self.cold_startup.is_none()
@@ -535,6 +542,7 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some(),
+            textures_requested_half:prefs.texture_choice(),textures_active_half:Some(self.image_quality.half()),
             sharpness:sop_app::persistence::graphics::sharpness_chip(self.graphics_settings.inputs.max_ratio),
             sharpness_fixed:self.options.dpr.is_some_and(|r|r!=0.),
             filtering:sop_app::persistence::graphics::filtering_chip(renderer.map_or(self.graphics_settings.inputs.aniso,|r|r.texture_filtering().scale())),
@@ -592,6 +600,7 @@ impl App {
             "whole_preset_ready": false,
             "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],
             "input_cpu_bytes": INPUT_CPU_BYTES,
+            "texture_resolution":self.texture_resolution_status(),
             "resolution":self.sharpness_status(),
             "texture_filtering":self.gpu.as_ref().map(|g|g.renderer.texture_filtering_status()),
             "filtering_live_ready":self.filtering_edit_available(),

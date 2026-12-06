@@ -107,17 +107,10 @@ impl crate::Renderer {
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let scan_picture=self.picture(source.scan(),[assets::WIDTH,assets::WIDTH],true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let scan = crate::native_asphalt::image::prepare_image(
-            &self.device,
-            &self.queue,
-            source.close(),
-            assets::WIDTH,
-            assets::WIDTH,
-            wgpu::TextureFormat::Rgba8Unorm,
-            4,
-        );
+        let scan = scan_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
         let entries = [
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -323,11 +316,7 @@ impl crate::Renderer {
         self.native_setts.is_some()
     }
     pub fn retained_native_setts_gpu_bytes(&self) -> u64 {
-        if self.native_setts.is_some() {
-            GPU_BYTES
-        } else {
-            0
-        }
+        self.native_setts.as_ref().map_or(0,|r|crate::texture_resolution::rgba_texture_bytes(&r._texture))
     }
     pub fn world_setts_chunks(&self) -> usize {
         self.pages

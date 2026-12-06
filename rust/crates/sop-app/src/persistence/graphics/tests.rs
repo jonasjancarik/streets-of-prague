@@ -449,3 +449,13 @@ fn sharpness_chips_keep_opaque_source_members_and_only_canonical_max_ratio(){
  for(chip,ratio)in SHARPNESS_CHIPS.into_iter().enumerate(){assert_eq!(prefs.edit_sharpness(chip as u8,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().max_ratio,ratio);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
  let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();assert!(prefs.with_sharpness(5).is_err());assert_eq!(prefs.edit_sharpness(5,&mut saved),PersistenceOutcome::Failed);assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);assert!(!saved.map.contains_key("maxRatio"));
 }
+
+#[test]
+fn next_start_textures_preserve_source_opaque_members_and_do_not_change_other_consumers(){
+ let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
+ let active=prefs.textures_at_start();assert!(!active);let before=prefs.effective().unwrap();let preview=prefs.with_textures(true);let mut expected=before;expected.tier=Tier::Ultra;expected.half_textures=true;assert_eq!(preview.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),before);
+ assert_eq!(prefs.edit_textures(true,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"textures"),r#""half""#);assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);assert!(!active,"current process policy was a captured value");assert!(GraphicsPrefs::load(&saved).textures_at_start());
+ assert_eq!(prefs.edit_textures(false,&mut saved),PersistenceOutcome::Stored);assert_eq!(member(prefs.custom().unwrap(),"textures"),r#""full""#);assert!(!GraphicsPrefs::load(&saved).textures_at_start());assert!(!saved.map.contains_key("textures"));
+ for tier in [Tier::Lowest,Tier::Low,Tier::Medium,Tier::High,Tier::Ultra]{let p=GraphicsPrefs::load(&store(&[("graphics",tier.as_str())]));assert_eq!(p.textures_at_start(),tier==Tier::Lowest);}
+ let unsupported=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"textures":"future","future":{"keep":7}}"#)]));assert_eq!(unsupported.texture_choice(),None);assert!(!unsupported.textures_at_start());assert_eq!(unsupported.custom(),Some(r#"{"textures":"future","future":{"keep":7}}"#));
+}

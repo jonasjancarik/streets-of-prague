@@ -113,17 +113,11 @@ impl crate::Renderer {
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let scan_picture=self.picture(source.close(),[assets::CLOSE_WIDTH,assets::CLOSE_WIDTH],true)?;
+        let relief_picture=self.picture(source.relief(),[assets::RELIEF_WIDTH,assets::RELIEF_WIDTH],true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let scan = crate::native_asphalt::image::prepare_image(
-            &self.device,
-            &self.queue,
-            source.close(),
-            assets::CLOSE_WIDTH,
-            assets::CLOSE_WIDTH,
-            wgpu::TextureFormat::Rgba8Unorm,
-            4,
-        );
+        let scan = scan_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
         let far = crate::native_asphalt::image::prepare_image(
             &self.device,
             &self.queue,
@@ -133,15 +127,7 @@ impl crate::Renderer {
             wgpu::TextureFormat::Rgba8Unorm,
             4,
         );
-        let relief = crate::native_asphalt::image::prepare_image(
-            &self.device,
-            &self.queue,
-            source.relief(),
-            assets::RELIEF_WIDTH,
-            assets::RELIEF_WIDTH,
-            wgpu::TextureFormat::Rgba8Unorm,
-            4,
-        );
+        let relief = relief_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
         let mut entries = vec![
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -364,11 +350,7 @@ impl crate::Renderer {
         self.native_pavement.is_some()
     }
     pub fn retained_native_pavement_gpu_bytes(&self) -> u64 {
-        if self.native_pavement.is_some() {
-            GPU_BYTES
-        } else {
-            0
-        }
+        self.native_pavement.as_ref().map_or(0,|r|r._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum())
     }
     pub fn world_pavement_chunks(&self) -> usize {
         self.pages

@@ -542,6 +542,15 @@ impl GraphicsPrefs {
         let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
         if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }
+    /// textureQuality.ts savedHalf(), independent of unprepared live controls.
+    pub fn textures_at_start(&self)->bool{self.choice==Choice::Lowest||(self.choice==Choice::Custom&&self.texture_choice()==Some(true))}
+    pub fn texture_choice(&self)->Option<bool>{
+        if self.choice!=Choice::Custom{return Some(self.choice==Choice::Lowest);}
+        let o=object(self.custom.as_deref()?)?;match json::string(o.get("textures")?.get())?.as_str(){"half"=>Some(true),"full"=>Some(false),_=>None}
+    }
+    pub fn with_textures(&self,half:bool)->Self{let mut next=self.clone();next.textures_memory(half);next}
+    fn textures_memory(&mut self,half:bool)->bool{let switched=self.custom_memory(CustomEdit::default());let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");o.set("textures",raw(if half{r#""half""#}else{r#""full""#})).expect("Source textures key");self.custom=Some(o.encode());self.refresh();switched}
+    pub fn edit_textures(&mut self,half:bool,store:&mut impl Storage)->PersistenceOutcome{let switched=self.textures_memory(half);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}}
     pub fn with_sharpness(&self,chip:u8)->Result<Self,&'static str>{let mut next=self.clone();next.sharpness_memory(chip)?;Ok(next)}
     fn sharpness_memory(&mut self,chip:u8)->Result<bool,&'static str>{
         let ratio=*SHARPNESS_CHIPS.get(usize::from(chip)).ok_or("Source sharpness chip")?;

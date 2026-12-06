@@ -261,6 +261,7 @@ impl Renderer {
             .context("formed genuine plate atlas missing")?;
         let (registration, registration_sampler, shared_registration_bytes) =
             hatch.registration_resources();
+        let weave_picture=self.picture(&bases.upholstery,[512,512],true)?;
         let source_code = crate::road_pose::sedan(shader(scene.profile()),mode)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -277,14 +278,7 @@ impl Renderer {
             256,
             wgpu::TextureFormat::Rgba8UnormSrgb,
         );
-        let weave = upload_mips(
-            self,
-            &mut encoder,
-            &bases.upholstery,
-            512,
-            512,
-            wgpu::TextureFormat::Rgba8Unorm,
-        );
+        let weave = weave_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
         let storage_bytes = (MAX_INSTANCES * POSE_BYTES) as u64;
         let poses=crate::road_pose::Bank::new(&self.device,"formed actual source poses416",storage_bytes,mode)?;
         let weather = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -489,7 +483,7 @@ impl Renderer {
             environment: environment.token.clone(),
         };
         ensure!(
-            ready.retained_gpu_bytes() == OWNED_GPU_BYTES,
+            ready.retained_gpu_bytes() == OWNED_GPU_BYTES-textures::GPU_BYTES+ready._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>(),
             "formed exact owned GPU accounting"
         );
         ready.check(self, s)?;

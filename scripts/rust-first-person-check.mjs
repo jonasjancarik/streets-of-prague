@@ -394,7 +394,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   await reflect(r0);
   // Genuine Source image filtering, same Settings commands and existing pause.
   // Five accepted chips, or an honest busy/credit refusal with no key write.
-  let filtering=null,sharpness=null;
+  let filtering=null,sharpness=null,textures=null;
   if(g().texture_filtering&&g().material_controls?.ready!==false){
     const source=structuredClone(g().source_inputs),initial=g().texture_filtering.scale;
     await select('Quality');await act('right');
@@ -448,6 +448,23 @@ async function checkGraphics({call,held,shot,profile,state}) {
         sharpness={max_ratio:resolution().max_ratio,changed,refused};
         if(!refused)assert.equal(sharpness.max_ratio,first,'five Source Sharpness chips failed to restore starting value');
       }
+      if(g().texture_resolution){
+        await select('TextureResolution');
+        const initial=structuredClone(g().texture_resolution),before=stored(),n=g().refusals;
+        if(initial.live_ready&&initial.requested_half!==null){
+        await act('activate');assert.deepEqual(freeze(state),held);
+        if(g().refusals>n){assert.equal(view().refused,'TextureResolution');assert.deepEqual(stored(),before,'refused texture choice wrote Source keys');}
+        else{
+          assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).textures,initial.requested_half?'full':'half');
+          assert.equal(g().texture_resolution.active,initial.active,'next-start choice changed this process');
+          assert.deepEqual(g().texture_resolution.images,initial.images,'next-start choice rebuilt current images');
+          await shot('settings-textures-next-start');await act('activate');
+          assert.equal(g().texture_resolution.requested_half,initial.requested_half);assert.equal(g().texture_resolution.active,initial.active);
+        }
+        }
+        textures=structuredClone(g().texture_resolution);
+        if(textures.images?.cloud_size)assert.deepEqual(textures.images.cloud_size,textures.active==='Half'?[1380,805]:[2760,1610],'actual cloud image ignored captured Source texture policy');
+      }
       await act('back');await act('back');assert.equal(state.settings.page,'Graphics');
     }
   }
@@ -469,7 +486,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
   // Escape/B: Graphics -> Settings, still paused, focus on its row.
   await act('back');
   assert.equal(state.settings.page,'Main');assert.equal(state.settings.selected,'Graphics');
-  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness}};
+  return {state,receipt:{...stored(),live:true,drawn:g().stored.drawn,filtering,sharpness,textures}};
 }
 // After a game save/load, a fresh process or GPU recovery: the same Source
 // graphics keys, read back into the same owner state and prepared again.
@@ -481,6 +498,7 @@ function retainedGraphics(s,r,profile) {
   assert.deepEqual(g.stored.drawn,r.drawn,'graphics choice reloaded differently');
   if(!r.live)return;
   if(r.sharpness){assert.equal(g.resolution?.max_ratio,r.sharpness.max_ratio,'accepted Source Sharpness was not restored');assert.equal(g.resolution.current_credit?.[1],g.resolution.target_owned_gpu_bytes,'recovered target credit mismatch');}
+  if(r.textures){assert.equal(g.texture_resolution?.active,r.textures.active,'same-process recovery changed captured texture policy');assert.equal(g.texture_resolution?.requested_half,r.textures.requested_half);assert.deepEqual(g.texture_resolution?.images?.cloud_size,r.textures.images?.cloud_size,'recovery changed actual cloud texture dimensions');}
   if(r.filtering)assert.equal(g.texture_filtering?.scale,r.filtering.scale,'GPU/scene recovery did not prepare accepted Source filtering');
   if(s.shared_lighting.post.state.asked===null)assert.equal(s.shared_lighting.post.state.tier_glow,r.drawn.glow,'reload did not hand the glow to its owner');
   assert.equal(s.shared_lighting.post.state.ao_level,r.drawn.ao,'reload did not hand the AO to its owner');

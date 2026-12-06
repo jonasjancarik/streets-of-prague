@@ -118,10 +118,12 @@ impl ReadyNativeDisplay {
         shared_layout: &wgpu::BindGroupLayout,
         shared: &Arc<()>,
         stone: &ReadyNativeStone,
-        assets: &CanonicalDisplayTextures,
+        _assets: &CanonicalDisplayTextures,
         initial: &NativeDisplayFrame,
         shared_strips: Option<&wgpu::Texture>,
         filtering:crate::texture_filtering::Filtering,
+        shops_picture:crate::texture_resolution::Picture<'_>,
+        strips_picture:Option<crate::texture_resolution::Picture<'_>>,
     ) -> Result<Self> {
         validate_limits(&device.limits())?;
         stone.check(owner, shared)?;
@@ -133,11 +135,11 @@ impl ReadyNativeDisplay {
         )?;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shops = prepare_image(device, queue, assets.shops(), 1024, 1024);
+        let shops = shops_picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);
         // One canonical strips texture: the car environment's when it has it.
         let strips = match shared_strips {
             Some(t) => t.clone(),
-            None => prepare_image(device, queue, assets.strips(), 1024, 896),
+            None => strips_picture.expect("preflighted unshared strips").prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb),
         };
         let frame = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("display frame32"),
@@ -316,149 +318,6 @@ impl ReadyNativeDisplay {
 
 // Same source TexturePassUtils array-layer shader, now rendered to sRGB as
 // source getFormat(RGBAFormat,UnsignedByteType,SRGBColorSpace) specifies.
-pub(crate) fn prepare_image(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    rgba: &[u8],
-    width: u32,
-    height: u32,
-) -> wgpu::Texture {
-    let levels = 32 - width.max(height).leading_zeros();
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("source display canonical sRGB mip chain"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: levels,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: crate::building_plaster_mips::USAGES,
-        view_formats: &[],
-    });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(width * 4),
-            rows_per_image: Some(height),
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("source sRGB mip preparation"),
-        entries: &crate::building_plaster_mips::layout_entries(),
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("display source mip pipeline layout"),
-        bind_group_layouts: &[Some(&layout)],
-        immediate_size: 0,
-    });
-    let shader = device.create_shader_module( wgpu::ShaderModuleDescriptor {
-        label: Some("literal Three187 mip shader"),
-        source: wgpu::ShaderSource::Wgsl(crate::building_plaster_mips::WGSL.into()),
-    });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("display source linear-filter sRGB mip output"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("mainVS"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("main_2d_array"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        multiview_mask: None,
-        cache: None,
-    });
-    let sampler = device.create_sampler(&crate::building_plaster_mips::mip_sampler());
-    let no_flip = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("source zero noFlip16"),
-        size: crate::building_plaster_mips::NO_FLIP_BYTES,
-        usage: wgpu::BufferUsages::UNIFORM,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("source ordered sRGB mip passes"),
-    });
-    for level in 1..levels {
-        let source = texture.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            base_mip_level: level - 1,
-            mip_level_count: Some(1),
-            array_layer_count: Some(1),
-            ..Default::default()
-        });
-        let destination = texture.create_view(&wgpu::TextureViewDescriptor {
-            base_mip_level: level,
-            mip_level_count: Some(1),
-            ..Default::default()
-        });
-        let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("source previous sRGB mip"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&source),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: no_flip.as_entire_binding(),
-                },
-            ],
-        });
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("source sRGB mip"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &destination,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, &binding, &[]);
-        pass.draw(0..3, 0..1);
-    }
-    queue.submit([encoder.finish()]);
-    texture
-}
 impl crate::Renderer {
     /// Cold only, AFTER Stone/Atmosphere and BEFORE preparing SourceScene.
     /// Retained geometry continues using FlatLit if this optional kit is absent.
@@ -502,6 +361,8 @@ impl crate::Renderer {
                 .as_ref()
                 .and_then(crate::car_environment::CarEnvironment::strips_texture),
             self.texture_filtering,
+            self.picture(assets.shops(),[1024,1024],true)?,
+            self.car_environment.as_ref().and_then(crate::car_environment::CarEnvironment::strips_texture).is_none().then(||self.picture(assets.strips(),[1024,896],true)).transpose()?,
         )
         .await?;
         let shared = ready.strips_shared;
@@ -518,16 +379,7 @@ impl crate::Renderer {
     pub fn retained_native_display_buffer_bytes(&self) -> u64 {
         if self.native_display.is_some() { 32 } else { 0 }
     }
-    pub fn retained_native_display_texture_bytes(&self) -> u64 {
-        match &self.native_display {
-            Some(d) if d.strips_shared => {
-                crate::display_textures::GPU_TEXTURE_BYTES
-                    - crate::car_environment::STRIP_TEXTURE_BYTES
-            }
-            Some(_) => crate::display_textures::GPU_TEXTURE_BYTES,
-            None => 0,
-        }
-    }
+    pub fn retained_native_display_texture_bytes(&self)->u64{self.native_display.as_ref().map_or(0,|d|d._textures.iter().take(if d.strips_shared{1}else{2}).map(crate::texture_resolution::rgba_texture_bytes).sum())}
     pub fn retained_native_display_bytes(&self) -> u64 {
         self.retained_native_display_buffer_bytes() + self.retained_native_display_texture_bytes()
     }

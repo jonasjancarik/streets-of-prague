@@ -235,11 +235,7 @@ impl CarEnvironment {
         self.strips.then_some(&self.texture)
     }
     pub fn texture_bytes(&self) -> u64 {
-        if self.strips {
-            STRIP_TEXTURE_BYTES
-        } else {
-            STAND_IN_TEXTURE_BYTES
-        }
+        crate::texture_resolution::rgba_texture_bytes(&self.texture)
     }
     pub fn buffer_bytes(&self) -> u64 {
         frame::UNIFORM_BYTES
@@ -286,10 +282,10 @@ impl crate::Renderer {
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let strips_picture=self.picture(displays.strips(),[1024,896],true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let texture =
-            crate::native_display::prepare_image(&self.device, &self.queue, displays.strips(), 1024, 896);
+        let texture = strips_picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);
         let ready = CarEnvironment::new(&self.device, &self.lighting_owner, texture, true);
         let submission = self.queue.submit([]);
         let validation = validation.pop();

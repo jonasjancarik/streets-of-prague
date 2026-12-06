@@ -38,7 +38,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
-        roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,
+        roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,
         first_person: true,
         motion_blur: false,
         minimap,
@@ -519,7 +519,7 @@ impl<S: Storage> Settings<S> {
             }
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Sharpness(_),
+                Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Sharpness(_) | Edit::Textures(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -550,6 +550,7 @@ impl<S: Storage> Settings<S> {
 
         Graphics {
             choice: g.choice,
+            textures_requested_half:g.texture_choice(),
             sharpness:g.effective().ok().and_then(|e|sop_app::persistence::graphics::sharpness_chip(e.max_ratio)),
             auto_tier: AUTO_TIER,
             glow: self.glow(),

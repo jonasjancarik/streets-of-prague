@@ -30,9 +30,11 @@ impl crate::Renderer{
         let limits=self.device.limits();ensure!(limits.max_texture_dimension_2d>=assets::WIDTH&&limits.max_bind_groups>=4,"passage resource limits");
         for format in[wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureFormat::Rgba8UnormSrgb]{crate::building_plaster_mips::validate_format(self.adapter.get_texture_format_features(format),self.adapter.get_downlevel_capabilities().flags)?;}
         let code=shader()?;self.device_loss.poll_and_check(&self.device,&self.lighting_owner)?;
+        let passage_picture=self.picture(&source.passage,[assets::WIDTH,assets::WIDTH],true)?;
+        let shops_picture=self.picture(&source.shops,[assets::WIDTH,assets::WIDTH],true)?;
         let oom=self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);let validation=self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let passage=crate::native_asphalt::image::prepare_image(&self.device,&self.queue,&source.passage,assets::WIDTH,assets::WIDTH,wgpu::TextureFormat::Rgba8Unorm,4);
-        let shops=crate::native_asphalt::image::prepare_image(&self.device,&self.queue,&source.shops,assets::WIDTH,assets::WIDTH,wgpu::TextureFormat::Rgba8UnormSrgb,4);
+        let passage=passage_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
+        let shops=shops_picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);
         let texture=|binding|wgpu::BindGroupLayoutEntry{binding,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None};
         let layout=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source passage two actual atlases and finish"),entries:&[
             wgpu::BindGroupLayoutEntry{binding:0,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:std::num::NonZeroU64::new(16)},count:None},texture(1),texture(2),
@@ -56,5 +58,5 @@ impl crate::Renderer{
         self.native_passages=Some(Ready{owner:self.lighting_owner.clone(),shared:shared.token.clone(),samples,pipeline,binds,_textures:[passage,shops],_finish:finish});self.source_generation=generation;Ok(())
     }
     pub fn native_passages_ready(&self)->bool{self.native_passages.is_some()}
-    pub fn retained_native_passage_gpu_bytes(&self)->u64{if self.native_passages.is_some(){assets::GPU_BYTES}else{0}}
+    pub fn retained_native_passage_gpu_bytes(&self)->u64{self.native_passages.as_ref().map_or(0,|r|r._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>()+r._finish.iter().map(wgpu::Buffer::size).sum::<u64>())}
 }

@@ -184,17 +184,10 @@ impl crate::Renderer {
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let scan_picture=self.picture(source.scan(),[assets::WIDTH,assets::WIDTH],true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let scan = image::prepare_image(
-            &self.device,
-            &self.queue,
-            source.scan(),
-            assets::WIDTH,
-            assets::WIDTH,
-            wgpu::TextureFormat::Rgba8Unorm,
-            4,
-        );
+        let scan = scan_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
         let grit = image::prepare_image(
             &self.device,
             &self.queue,
@@ -425,17 +418,13 @@ impl crate::Renderer {
         self.native_asphalt.is_some()
     }
     pub fn retained_native_asphalt_gpu_bytes(&self) -> u64 {
-        if self.native_asphalt.is_some() {
-            GPU_BYTES
-        } else {
-            0
-        }
+        self.retained_native_asphalt_texture_bytes()+self.retained_native_asphalt_uniform_bytes()
     }
     pub(crate) fn retained_native_asphalt_uniform_bytes(&self) -> u64 {
         self.native_asphalt.as_ref().map_or(0, |ready| ready.uniform.size())
     }
     pub(crate) fn retained_native_asphalt_texture_bytes(&self) -> u64 {
-        self.native_asphalt.as_ref().map_or(0, |_| assets::GPU_BYTES)
+        self.native_asphalt.as_ref().map_or(0, |r|crate::texture_resolution::rgba_texture_bytes(&r._textures[0])+crate::texture_resolution::rgba_texture_bytes(&r._textures[1])/2)
     }
     pub fn world_asphalt_chunks(&self) -> usize {
         self.pages

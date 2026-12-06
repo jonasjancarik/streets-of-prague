@@ -82,8 +82,9 @@ impl ReadyNativeMasonry {
         stone: &ReadyNativeStone,
         display: &ReadyNativeDisplay,
         windows: &ReadyNativeWindow,
-        assets: &CanonicalMasonryMask,
+        _assets: &CanonicalMasonryMask,
         filtering:crate::texture_filtering::Filtering,
+        picture:crate::texture_resolution::Picture<'_>,
     ) -> Result<Self> {
         validate_limits(&device.limits())?;
         ensure!(
@@ -98,13 +99,7 @@ impl ReadyNativeMasonry {
         )?;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mask = prepare_image(
-            device,
-            queue,
-            assets.rgba(),
-            masonry_mask::WIDTH,
-            masonry_mask::HEIGHT,
-        );
+        let mask = picture.prepare_mips(MASK_FORMAT);
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("retained source masonry material"),
             entries: &entries(),
@@ -476,6 +471,7 @@ impl crate::Renderer {
             windows,
             mask,
             self.texture_filtering,
+            self.picture(mask.rgba(),[masonry_mask::WIDTH,masonry_mask::HEIGHT],true)?,
         )
         .await?;
         self.native_masonry = Some(ready);
@@ -486,10 +482,6 @@ impl crate::Renderer {
         self.native_masonry.is_some()
     }
     pub fn retained_native_masonry_texture_bytes(&self) -> u64 {
-        if self.native_masonry.is_some() {
-            masonry_mask::GPU_BYTES
-        } else {
-            0
-        }
+        self.native_masonry.as_ref().map_or(0,|r|crate::texture_resolution::rgba_texture_bytes(&r._texture))
     }
 }

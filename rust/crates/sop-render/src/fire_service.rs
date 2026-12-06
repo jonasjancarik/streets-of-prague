@@ -390,10 +390,11 @@ impl Renderer {
             "fire_engine livery dimensions"
         );
         let image = image::load_from_memory(source.livery())?.to_rgba8();
+        let pixels=image.into_raw();
+        let picture=self.picture(&pixels,[w,h],true)?;
+        let image_quote=picture.quote;
         let mip_levels = w.max(h).ilog2() + 1;
-        let textures = (0..mip_levels)
-            .map(|m| u64::from((w >> m).max(1)) * u64::from((h >> m).max(1)) * 4)
-            .sum::<u64>();
+        let textures = image_quote.texture_bytes;
         let buffers = (source.indices(false).len()
             + source.indices(true).len()
             + source.vertices(false).len()
@@ -401,7 +402,7 @@ impl Renderer {
             + CAPACITY * 2 * size_of::<Packed>()
             + size_of::<Mounts>()) as u64;
         let retained = self.fire_service.as_ref().map_or(0, |p| p.buffers + p.textures);
-        let upload = (u64::from(w) * u64::from(h) * 4).max(source.vertices(false).len().max(source.vertices(true).len()) as u64);
+        let upload = (if image_quote.size==[w,h]{textures}else{image_quote.queue_bytes}).max(source.vertices(false).len().max(source.vertices(true).len()) as u64);
         ensure!(
             retained + buffers + textures + upload <= GPU_BYTES
                 && (CAPACITY * 2 * size_of::<Packed>()) as u64
@@ -462,6 +463,8 @@ impl Renderer {
             bytemuck::bytes_of(&mounts),
             wgpu::BufferUsages::UNIFORM,
         )?;
+        let texture=if image_quote.size==[w,h]{
+        picture.full_chain();
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("authentic fire_engine livery"),
             size: wgpu::Extent3d {
@@ -476,7 +479,7 @@ impl Renderer {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let mut pixels = image.into_raw();
+        let mut pixels = pixels;
         let (mut mw, mut mh) = (w, h);
         for mip in 0..mip_levels {
             self.queue.write_texture(
@@ -504,6 +507,8 @@ impl Renderer {
                 mh = (mh / 2).max(1);
             }
         }
+        texture
+        }else{picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb)};
         let view = texture.create_view(&Default::default());
         let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Source fire_engine livery"),
