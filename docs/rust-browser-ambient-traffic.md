@@ -86,3 +86,51 @@ After all kits acknowledge, the resident loan additionally funds one mutable act
 The existing accelerated ordinary-control helper now yields for the read-only Queue poll between requested frames and before returning status; no mutable Rust host borrow crosses that await. Existing view shots await this same helper. The Traffic and paused recovery checks assert resident-plus-packet credit and actual completion. Focused metadata checks do not certify GPU fit or a device route; Root owns the combined Native/Wasm/backend execution. Opaque backend metadata remains separate from these logical byte invoices.
 
 The Traffic profile's boundary observer no longer points the genuinely south-facing stock straight north against its lane. A bounded query of the same fourteen actual Source DriveGraph rows selects connected forward streets; Source's own Route supplies junction curves, and the existing pursuit/driveLeg sends ordinary input. The CPU preflight from the real stock produces an eight-edge, 373.21 m approach through Zborovská, Petřínská, Janáčkovo nábřeží and Vítězná, then rejoins the existing west/north/east 2_2→1_2→1_3→2_3 route. Existing stepping, readiness, playable-page, same-body, clock, ledger and obstruction guards remain. The standalone owned-profile seed still comes from its actual Hatch exit and keeps its existing separate north-facing baseline; those profiles are not silently relabeled Traffic stock. This is data/route preflight, not a physical driving or device pass.
+
+## Live pedestrian graph ownership
+
+The preserved moving receipt `1796526693623-30012` reached 9,336 steps, then
+reported the old generic `actual Source pedestrian life` error. Its cold graph
+had fourteen metadata rows; the failed frame had nineteen. The package predates
+the adapter which preserves the underlying error, so it cannot identify that
+old error's exact inner branch. Source inspection nevertheless establishes a
+real failure: browser metadata added live walk edges without refreshing Crowd's
+cold nearest/placement index. An indoor scatter choice on a newly admitted edge
+could therefore fail `spawn cursor selected edge`. New nearest/ejection choices
+also lacked those actual live segments.
+
+Metadata publication now refreshes the same Crowd/WalkGraph index before the
+next Source callback. Existing sealed metadata rules remain; a suspended spawn
+cursor retains its original copied edge/adjacency cohort, serial and clock.
+No selection, constructor, movement or RNG call is added by refresh. The existing
+error-context adapter is retained for any distinct remaining route failure.
+
+Blindly duplicating the former index would exceed the 32 MiB browser Graph
+budget. The shared index instead retains one 24-byte record per genuine segment:
+its spatial cell, original f64 accumulated station and checked u16 edge, point
+and original segment ordinals. It borrows the existing indexed Arc/Polyline;
+positions are not copied. Sorting `(cell, original ordinal)` in place reproduces
+the old bucket insertion/tie order. Nearest and ejection support preflight use
+that same ordered view. Segment length uses the identical distance expression
+when a nearer result is accepted; station arithmetic is unchanged. The existing
+65,536-segment and 8,192-edge limits stay; ordinal 65,535 is valid.
+
+The actual 25 `public/data/ujezd_now/tiles/*.json` files, applying WalkGraph's
+existing no-strolling filter and first-ID ownership, contain 1,873 unique walk
+edges / 2,052 occurrences / 3,907 segments. The former index quote is 1,490,240 B.
+The replacement is 101,516 B on wasm32, 109,008 B on 64-bit Native, including
+the retained 256-byte header allowance. Even two complete new indices need only
+203,032 B on wasm32, below the captured 415,557 B Graph headroom. New storage is
+reserved before either Vec allocation, actual capacities are checked before
+publication, and the old index/lease survives until replacement is complete.
+No Cache/Graph/Scene/GPU ceiling is increased.
+
+Focused existing Core coverage adds
+`live_walk_graph_refresh_keeps_held_cursor_and_admits_new_indoor_scatter_edge`
+and `compact_spatial_index_keeps_original_bucket_ties_and_exact_stations` beside
+the existing Source reuse cases. They cover same-ID relocation, a held choice
+across live graph growth without extra constructor draws, actual new-edge
+nearest selection, and exact old bucket/tie/station/work parity. Source/parser
+and actual-data quote checks were run in the lane; Rust declaration/execution
+and the unchanged ordinary browser moving route belong to Root's combined
+batch. This is not a new device or performance pass.

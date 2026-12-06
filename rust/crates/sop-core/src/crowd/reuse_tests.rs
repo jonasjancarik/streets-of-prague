@@ -33,3 +33,82 @@ fn full_source_room_reuses_same_person_after_eight_protected_retries_without_con
     assert!(!p.kept&&p.hurt.is_none()&&!p.grave&&p.hold.is_none());assert_eq!(p.state,State::Walk);
     assert_ne!(crowd.people[0].pose_revision(),revision);
 }
+
+#[test]
+fn live_walk_graph_refresh_keeps_held_cursor_and_admits_new_indoor_scatter_edge() {
+    let mut graph=WalkGraph::default();
+    let first=graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"first","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,0],[20,0]]}
+    ])).unwrap()).unwrap();
+    let mut crowd=Crowd::new(&graph,Limits{people:2,..Default::default()}).unwrap();
+    let ids=CityIds::new(graph.budget(),2).unwrap();
+    let original=first.edges()[0].clone();
+    let mut cursor=crowd.begin_population_add(&graph,Spot{edge:original.clone(),station:5.}).unwrap();
+    let mut draws=0;
+    assert!(matches!(crowd.advance_spawn_at_cursor(&mut cursor,&Clear,Wardrobe::default(),&mut||{draws+=1;0.4},&mut |_|false).unwrap(),SpawnProgress::Support(_)));
+    let before=draws;
+    let second=graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"second","u":"c","v":"d","hw":"footway","width":4,"pts":[[100,0],[120,0]]}
+    ])).unwrap()).unwrap();
+    let before_index=crowd.retained_bytes();
+    let index_quote=2*std::mem::size_of::<IndexedSegment>()+2*std::mem::size_of::<Arc<WalkEdge>>()+256;
+    let remaining=graph.budget().limits().bytes-graph.budget().usage().bytes;
+    let blocker=graph.budget().reserve_memory(remaining-index_quote+1).unwrap();
+    assert_eq!(crowd.sync_graph(&graph),Err(Error::Limit("retained graph budget")));
+    assert_eq!(crowd.retained_bytes(),before_index,"refusal retains the complete old index");
+    assert!(Arc::ptr_eq(&crowd.nearest(&Clear,10.,0.).unwrap().unwrap().edge,&original));
+    drop(blocker);
+    crowd.sync_graph(&graph).unwrap();
+    let found=crowd.nearest(&Clear,110.,0.).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&found.edge,&second.edges()[0]));assert_eq!(found.station,10.);
+    assert_eq!(crowd.advance_spawn_at_cursor(&mut cursor,&Clear,Wardrobe::default(),&mut||{draws+=1;0.4},&mut |_|true).unwrap(),SpawnProgress::Ready);
+    assert_eq!(draws,before,"resuming the original constructor does not draw again");
+    assert!(Arc::ptr_eq(&crowd.pending().unwrap().edge,&original));
+    let id=crowd.admit(&ids,&mut |_|true).unwrap().unwrap();
+    struct IndoorNew;
+    impl Environment for IndoorNew {
+        fn cell(&self,x:f64,_:f64)->Result<u8,Error>{Ok(if x>90.{255}else{0})}
+        fn fence(&self,_:f64,_:f64,_:f64,_:f64)->Result<bool,Error>{Ok(false)}
+        fn road(&self,_:f64,_:f64)->Result<Option<bool>,Error>{Ok(None)}
+        fn obstacles(&self,_:f64,_:f64,_:f64,_:&mut dyn FnMut(Obstruction))->Result<(),Error>{Ok(())}
+    }
+    let mut relocate=crowd.begin_population_relocate(&graph,id,Spot{edge:second.edges()[0].clone(),station:5.}).unwrap();
+    assert_eq!(crowd.advance_spawn_at_cursor(&mut relocate,&IndoorNew,Wardrobe::default(),&mut||0.1,&mut |_|true).unwrap(),SpawnProgress::Ready);
+    assert_eq!(crowd.people()[0].id(),id);
+    assert!(Arc::ptr_eq(&crowd.people()[0].person().edge,&original),"actual indoor fallback uses the refreshed same graph cohort");
+}
+
+#[test]
+fn compact_spatial_index_keeps_original_bucket_ties_and_exact_stations() {
+    let mut graph=WalkGraph::default();
+    let _batch=graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"first","u":"a","v":"b","hw":"footway","width":4,"pts":[[-20,0],[0,0],[20,0],[40,20]]},
+        {"id":"tie","u":"c","v":"d","hw":"footway","width":4,"pts":[[-20,0],[0,0],[20,0],[40,20]]},
+        {"id":"other","u":"e","v":"f","hw":"footway","width":4,"pts":[[-35,-30],[3,-7],[30,45]]}
+    ])).unwrap()).unwrap();
+    let mut crowd=Crowd::new(&graph,Limits::default()).unwrap();
+    type ReferenceSegment=(Arc<WalkEdge>,[f64;2],[f64;2],f64,f64);
+    let mut buckets=BTreeMap::<(i32,i32),Vec<ReferenceSegment>>::new();
+    for edge in graph.edges(){let mut start=0.;for p in edge.path().pts().windows(2){
+        let length=distance(p[1][0]-p[0][0],p[1][1]-p[0][1]);
+        let key=(((p[0][0]+p[1][0])/2./16.).floor() as i32,((p[0][1]+p[1][1])/2./16.).floor() as i32);
+        buckets.entry(key).or_default().push((edge.clone(),p[0],p[1],start,length));start+=length;
+    }}
+    for x in (-50..=60).step_by(5){for y in (-50..=60).step_by(5){
+        let (x,y)=(f64::from(x),f64::from(y));let mut best=None;let mut best_d=f64::INFINITY;let mut work=0;
+        let (cx,cy)=((x/16.).floor() as i32,(y/16.).floor() as i32);
+        for radius in 1..=4{if best.is_some(){break;}for i in -radius..=radius{for j in -radius..=radius{
+            if let Some(rows)=buckets.get(&(cx+i,cy+j)){for (edge,a,b,start,length) in rows{
+                work+=1;let (dx,dy)=(b[0]-a[0],b[1]-a[1]);let den=dx*dx+dy*dy;
+                let t=clamp(((x-a[0])*dx+(y-a[1])*dy)/if den==0.{1.}else{den},0.,1.);
+                let d=distance(x-a[0]-dx*t,y-a[1]-dy*t);
+                if d<best_d{best_d=d;best=Some((edge,start+t*length));}
+            }}
+        }}}
+        let actual=crowd.nearest(&Clear,x,y).unwrap();
+        match (actual,best){(Some(a),Some((e,s)))=>{assert!(Arc::ptr_eq(&a.edge,e));assert_eq!(a.station.to_bits(),s.to_bits());},(None,None)=>{},_=>panic!("nearest presence changed")}
+        assert_eq!(crowd.last_work(),work);
+    }}
+    assert_eq!(std::mem::size_of::<IndexedSegment>(),24);
+    assert!(u16::try_from(65_535usize).is_ok());assert!(u16::try_from(65_536usize).is_err());
+}

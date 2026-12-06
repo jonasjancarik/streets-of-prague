@@ -24,38 +24,44 @@ impl Crowd {
         if count > self.limits.segments {
             return Err(Error::Limit("crowd indexed segments"));
         }
-        let allocation = graph
-            .budget()
-            .reserve_owned(0, count * 320 + graph.edges().len() * 128 + 256)?;
-        let mut segments = BTreeMap::<(i32, i32), Vec<Segment>>::new();
+        // Reserve replacement storage while the complete old index still owns
+        // its lease. Sorting is in place and never copies point geometry.
+        let index_bytes = count * std::mem::size_of::<IndexedSegment>()
+            + graph.edges().len() * std::mem::size_of::<Arc<WalkEdge>>() + 256;
+        let allocation = graph.budget().reserve_owned(0, index_bytes)?;
+        let mut segments = Vec::new();
+        segments.try_reserve_exact(count).map_err(|_| Error::Limit("crowd segment allocation"))?;
         let mut indexed = Vec::new();
         indexed
             .try_reserve_exact(graph.edges().len())
             .map_err(|_| Error::Limit("crowd index allocation"))?;
-        for e in graph.edges() {
+        if segments.capacity() * std::mem::size_of::<IndexedSegment>()
+            + indexed.capacity() * std::mem::size_of::<Arc<WalkEdge>>() + 256 > index_bytes {
+            return Err(Error::Limit("crowd index actual allocation"));
+        }
+        for (edge, e) in graph.edges().iter().enumerate() {
+            let edge = u16::try_from(edge).map_err(|_| Error::Limit("crowd index edge ordinal"))?;
             let mut acc = 0.;
-            for p in e.path().pts().windows(2) {
+            for (point, p) in e.path().pts().windows(2).enumerate() {
                 let a = p[0];
                 let b = p[1];
                 let length = distance(b[0] - a[0], b[1] - a[1]);
-                let key = (
+                let cell = [
                     ((a[0] + b[0]) / 2. / 16.).floor() as i32,
                     ((a[1] + b[1]) / 2. / 16.).floor() as i32,
-                );
-                let list = segments.entry(key).or_default();
-                list.try_reserve_exact(1)
-                    .map_err(|_| Error::Limit("crowd segment allocation"))?;
-                list.push(Segment {
-                    edge: e.clone(),
-                    a,
-                    b,
+                ];
+                segments.push(IndexedSegment {
+                    cell,
+                    edge,
+                    point: u16::try_from(point).map_err(|_| Error::Limit("crowd index point ordinal"))?,
+                    ordinal: u16::try_from(segments.len()).map_err(|_| Error::Limit("crowd index segment ordinal"))?,
                     start: acc,
-                    length,
                 });
                 acc += length;
             }
             indexed.push(e.clone());
         }
+        segments.sort_unstable_by_key(|s| (s.cell, s.ordinal));
         self.sides
             .retain(|serial, _| graph.edges().iter().any(|e| e.serial().0 == *serial));
         for m in self.sides.values_mut() {
@@ -73,6 +79,15 @@ impl Crowd {
         }
         self.index_allocation = Some(allocation);
         Ok(())
+    }
+    pub(super) fn segments_in_cell(&self, cell: [i32; 2]) -> impl Iterator<Item = Segment<'_>> {
+        let start = self.segments.partition_point(|s| s.cell < cell);
+        self.segments[start..].iter().take_while(move |s| s.cell == cell).map(|s| {
+            let edge = &self.indexed[usize::from(s.edge)];
+            let points = edge.path().pts();
+            let point = usize::from(s.point);
+            Segment { edge, a: points[point], b: points[point + 1], start: s.start }
+        })
     }
     pub fn nearest(
         &mut self,
@@ -107,33 +122,31 @@ impl Crowd {
             }
             for i in -radius..=radius {
                 for j in -radius..=radius {
-                    if let Some(segments) = self.segments.get(&(cx + i, cy + j)) {
-                        for s in segments {
-                            if !q.charge() {
-                                return best;
-                            }
-                            let dx = s.b[0] - s.a[0];
-                            let dy = s.b[1] - s.a[1];
-                            let den = dx * dx + dy * dy;
-                            let t = clamp(
-                                ((x - s.a[0]) * dx + (y - s.a[1]) * dy)
-                                    / if den == 0. { 1. } else { den },
-                                0.,
-                                1.,
-                            );
-                            let d = distance(x - s.a[0] - dx * t, y - s.a[1] - dy * t);
-                            if d < best_d
-                                && !self
-                                    .sides
-                                    .get(&s.edge.serial().0)
-                                    .is_some_and(|m| s.edge.path().length() >= 2. && m.inside > 0.3)
-                            {
-                                best_d = d;
-                                best = Some(Spot {
-                                    edge: s.edge.clone(),
-                                    station: s.start + t * s.length,
-                                });
-                            }
+                    for s in self.segments_in_cell([cx + i, cy + j]) {
+                        if !q.charge() {
+                            return best;
+                        }
+                        let dx = s.b[0] - s.a[0];
+                        let dy = s.b[1] - s.a[1];
+                        let den = dx * dx + dy * dy;
+                        let t = clamp(
+                            ((x - s.a[0]) * dx + (y - s.a[1]) * dy)
+                                / if den == 0. { 1. } else { den },
+                            0.,
+                            1.,
+                        );
+                        let d = distance(x - s.a[0] - dx * t, y - s.a[1] - dy * t);
+                        if d < best_d
+                            && !self
+                                .sides
+                                .get(&s.edge.serial().0)
+                                .is_some_and(|m| s.edge.path().length() >= 2. && m.inside > 0.3)
+                        {
+                            best_d = d;
+                            best = Some(Spot {
+                                edge: Arc::clone(s.edge),
+                                station: s.start + t * distance(dx, dy),
+                            });
                         }
                     }
                 }

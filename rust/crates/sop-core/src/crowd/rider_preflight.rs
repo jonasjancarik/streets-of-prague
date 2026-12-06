@@ -105,31 +105,29 @@ impl Crowd {
                         }
                         for i in -radius..=radius {
                             for j in -radius..=radius {
-                                if let Some(segments) = self.segments.get(&(cx + i, cy + j)) {
-                                    for s in segments {
-                                        if !q.charge() {
-                                            return Err(Error::Limit("rider nearest work"));
+                                for s in self.segments_in_cell([cx + i, cy + j]) {
+                                    if !q.charge() {
+                                        return Err(Error::Limit("rider nearest work"));
+                                    }
+                                    if !self.probe_spawn_edge(
+                                        q,
+                                        s.edge,
+                                        ready,
+                                        &mut probes,
+                                        &mut probe_count,
+                                    )? {
+                                        found = true;
+                                    }
+                                    if !edges[..count]
+                                        .iter()
+                                        .flatten()
+                                        .any(|e| Arc::ptr_eq(e, s.edge))
+                                    {
+                                        if count == edges.len() {
+                                            return Err(Error::Limit("rider nearest edges"));
                                         }
-                                        if !self.probe_spawn_edge(
-                                            q,
-                                            &s.edge,
-                                            ready,
-                                            &mut probes,
-                                            &mut probe_count,
-                                        )? {
-                                            found = true;
-                                        }
-                                        if !edges[..count]
-                                            .iter()
-                                            .flatten()
-                                            .any(|e| Arc::ptr_eq(e, &s.edge))
-                                        {
-                                            if count == edges.len() {
-                                                return Err(Error::Limit("rider nearest edges"));
-                                            }
-                                            edges[count] = Some(s.edge.clone());
-                                            count += 1;
-                                        }
+                                        edges[count] = Some(Arc::clone(s.edge));
+                                        count += 1;
                                     }
                                 }
                             }
