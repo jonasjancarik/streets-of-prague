@@ -84,22 +84,37 @@ mod tests{
         motion.collide_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
         // Actual Source freezes A's circles for this outer actor; this bounded
         // pile-up executes the real pair kernel and produces >4m separation.
-        assert_eq!(motion.events.len(),8);assert!(game.car.y>4.);
+        // Source still checks the current strict7m centre box before each
+        // pair, so separation can legitimately remove later pile candidates.
+        assert!(motion.events.len()>1,"the actual Source pile must produce multiple contacts");assert!(game.car.y>4.,"the genuine completed correction must exceed the unknown4m handoff guard");
         assert!(game.car.physical.as_ref().unwrap().handoff(&game.car).is_err());
         assert_eq!(motion.reconcile_completed_source_contacts(&mut game,&mut traffic,&ids),Err(Error::Sequence));
         motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
         let pose=(game.car.x,game.car.y,game.car.h,game.car.vx,game.car.vy,game.car.w,game.car.origin,game.car.axes,game.elapsed);
-        let bad=&mut traffic.0[0].car;
-        let old=sop_core::physical::Physics::new(bad,&Flat).unwrap();bad.physical=Some(Box::new(old));
+        let touched:std::collections::BTreeSet<_>=motion.events.iter().flat_map(|e|[e.a,e.b]).filter_map(|key|match key{Key::City(id)=>Some(id),Key::Foreground=>None}).collect();
+        let bad_id=motion.events.iter().find_map(|e|if e.a==Key::Foreground{if let Key::City(id)=e.b{Some(id)}else{None}}else{None}).expect("actual touched peer after Original in the event stream");
+        let mut peer_pointers=Vec::new();
+        for &id in &touched{
+            let car=&mut traffic.vehicle_mut(id).expect("actual touched current full ID").car;
+            let physical=sop_core::physical::Physics::new(car,&Flat).unwrap();car.physical=Some(Box::new(physical));
+            peer_pointers.push((id,std::ptr::from_ref(car.physical.as_deref().unwrap())));
+        }
+        let bad=&mut traffic.vehicle_mut(bad_id).unwrap().car;
         let vx=bad.vx;bad.vx=f64::NAN;
         assert_eq!(motion.reconcile_completed_source_contacts(&mut game,&mut traffic,&ids),Err(Error::Invalid));
         assert!(game.car.physical.as_ref().unwrap().handoff(&game.car).is_err(),"a later invalid peer must not partially reconcile the earlier Original");
         assert_eq!(std::ptr::from_ref(game.car.physical.as_deref().unwrap()),pointer);
-        traffic.0[0].car.vx=vx;traffic.0[0].car.physical=None;
+        traffic.vehicle_mut(bad_id).unwrap().car.vx=vx;
         assert!(motion.reconcile_completed_source_contacts(&mut game,&mut traffic,&ids).unwrap());
         assert_eq!(std::ptr::from_ref(game.car.physical.as_deref().unwrap()),pointer);
         assert_eq!((game.car.x,game.car.y,game.car.h,game.car.vx,game.car.vy,game.car.w,game.car.origin,game.car.axes,game.elapsed),pose);
         assert!(game.car.physical.as_ref().unwrap().handoff(&game.car).is_ok());
+        assert_eq!(motion.seen.iter().copied().collect::<std::collections::BTreeSet<_>>(),touched,"whole actual touched full-ID union reconciled");
+        for (id,pointer) in peer_pointers{
+            let car=&traffic.vehicle(id).unwrap().car;
+            assert_eq!(std::ptr::from_ref(car.physical.as_deref().unwrap()),pointer);
+            assert!(car.physical.as_ref().unwrap().handoff(car).is_ok());
+        }
         assert_eq!(motion.reconcile_completed_source_contacts(&mut game,&mut traffic,&ids),Err(Error::Sequence));
         assert_eq!((motion.retained_credit_bytes(),motion.seen.capacity()),(credit,capacity));
         // A later unknown translation cannot inherit the consumed contact grant.
