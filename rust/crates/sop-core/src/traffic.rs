@@ -367,6 +367,7 @@ pub struct CityVehicleOwner {
     allocation: OwnedAllocation,
 }
 impl CityVehicleOwner {
+    pub fn has_road_peer_owner(&self,primary:&CityIds)->bool{self.identity.road_peer_owned(primary)}
     pub fn source_police_taken(&self)->bool{matches!(self.cabin,CabinProvenance::SourcePoliceTaken)}
     pub fn id(&self) -> CityActorId {
         self.identity.id()
@@ -408,6 +409,8 @@ impl CityVehicle {
         self.source_parked_origin()&&matches!(self.cabin,CabinProvenance::SourceParkedReturned{epoch:e,sequence:s}|CabinProvenance::SourcePavementDriverReturned{epoch:e,sequence:s} if e==epoch&&s<=sequence&&self.car.external_motion.is_some_and(|m|m.owner==e&&m.sequence==s&&m.sleeping&&m.valid_wheels()&&m.linear_velocity==[0.;3]&&m.angular_velocity==[0.;3]))
     }
     pub fn has_city_owner(&self,ids:&CityIds)->bool{ids.owns(&self.identity)}
+    /// Read-only collision-peer union; constructor admission stays pool-specific.
+    pub fn has_road_peer_owner(&self,primary:&CityIds)->bool{self.identity.road_peer_owned(primary)}
     pub fn police_body_key(&self) -> Option<crate::police::BodyKey> {
         Self::police_body_key_for(&self.car,self.paint())
     }

@@ -304,6 +304,9 @@ impl HostBodies for Bodies<'_> {
         .then_some(self.player.return_motion.source_index)
         .flatten()
     }
+    fn road_peer_owned(&self,key:Key,primary:&sop_core::city_identity::CityIds)->bool{
+        self.player.city.as_ref().is_some_and(|owner|key==Key::City(owner.id()) && owner.has_road_peer_owner(primary))
+    }
     fn body(&self, key: Key) -> Option<Body<'_>> {
         let (car, support) = self.player.body(self.game, key)?;
         Some(Body {
@@ -391,5 +394,46 @@ impl HostBodies for Bodies<'_> {
             self.game.last_impact = self.game.last_impact.max(hit);
             self.game.collisions = self.game.collisions.saturating_add(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod peer_owner_tests {
+    use super::*;
+    use sop_core::{city_identity::CityIds,network::GraphBudget,traffic::{ParkedCar,source_constructor_profile}};
+    #[test]
+    fn actual_taken_parked_peer_keeps_issuer_and_full_id_through_host_and_return(){
+        let budget=GraphBudget::new(Default::default());
+        let ids=CityIds::new_with_parked_pool(&budget,1,1,1).unwrap();
+        let foreign=CityIds::new_with_parked_pool(&budget,1,1,1).unwrap();
+        let parked=ids.parked_pool().unwrap();
+        let mut player=NativePlayerVehicle::default();let mut game=Game::default();
+        let activate=||{
+            let mut capacity=parked.reserve_capacity(1).unwrap();
+            let (profile,paint)=source_constructor_profile(FourWheelClass::Hatch,&mut||0.5).unwrap();
+            let car=Car::from_profile(profile,1.,2.,0.).unwrap();
+            let logical=ParkedCar::from_prepared(&parked,&mut capacity,car,Support::default(),paint).unwrap();
+            let proof=logical.prepare_activation(&budget).unwrap();
+            logical.activate(proof).unwrap_or_else(|_|panic!("actual same-lease activation"))
+        };
+        let vehicle=activate();let id=vehicle.id();
+        player.take_unreserved_control(&mut game,vehicle).unwrap();
+        {
+            let host=player.bodies(&mut game);
+            assert!(host.body(Key::City(id)).is_some());
+            assert!(host.road_peer_owned(Key::City(id),&ids));
+            assert!(!host.road_peer_owned(Key::City(id),&foreign));
+            assert!(!host.road_peer_owned(Key::City(id),&ids.crowd_pool().unwrap()));
+            assert!(!host.road_peer_owned(Key::Foreground,&ids));
+        }
+        let returned=player.release_unreserved_control(&mut game).unwrap();
+        assert!(returned.has_road_peer_owner(&ids));assert!(!returned.has_city_owner(&ids));
+        assert!(!player.bodies(&mut game).road_peer_owned(Key::City(id),&ids));
+        drop(returned);assert!(!ids.is_live(id));
+        let reused=activate();assert_eq!(reused.id().slot(),id.slot());assert_ne!(reused.id(),id);
+        let next=reused.id();player.take_unreserved_control(&mut game,reused).unwrap();
+        let host=player.bodies(&mut game);
+        assert!(host.road_peer_owned(Key::City(next),&ids));
+        assert!(!host.road_peer_owned(Key::City(id),&ids),"stale full-ID/ABA cannot name the new hosted body");
     }
 }
