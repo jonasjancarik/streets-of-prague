@@ -10791,7 +10791,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         .json()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                "sop_native=info,sop_app=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn".into()
+                "sop_native=info,sop_app=info,sop_render=info,sop_physics::standing=warn,wgpu_core=warn,wgpu_hal=warn".into()
             }),
         )
         .init();
