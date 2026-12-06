@@ -1393,7 +1393,7 @@ impl WebGame {
         self.source.is_some()&&!self.graphics_lost()&&self.xr_graphics.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.image_quality()==self.image_quality&&(!self.image_quality.half()||g.renderer.picture_status().paid_row_bytes==sop_render::texture_resolution::ROW_BYTES))
     }
     fn texture_resolution_status(&self)->serde_json::Value{
-        let gpu=self.gpu.as_ref().or_else(||self.xr_graphics.as_ref().map(|x|&x.gpu));let requested=self.settings.as_ref().and_then(|s|s.requested_half());
+        let gpu=self.gpu.as_deref().or_else(||self.xr_graphics.as_ref().map(|x|&x.gpu));let requested=self.settings.as_ref().and_then(|s|s.requested_half());
         serde_json::json!({"live_ready":self.texture_setting_available(),"source_scope":self.source.is_some(),"active":self.image_quality,"page_policy":crate::textures::captured(),"requested_half":requested,
             "next_start":self.source.is_some()&&requested.is_some_and(|half|half!=self.image_quality.half()),"row_cpu_bytes":gpu.map_or(0,|g|g.renderer.picture_status().paid_row_bytes),"images":gpu.map(|g|g.renderer.picture_status())})
     }
