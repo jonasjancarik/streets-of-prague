@@ -362,7 +362,8 @@ impl Streaming {
         if before!=self.required_sign_gpu_wait{self.last_demand=None;}
         #[cfg(feature="rapier-physics")] physics.hold_sign_posts(!self.road_signs.props_ready()||!physics.post_sources_initialized(epoch)?);
         self.road_signs.error=result.as_ref().err().map(|e|format!("{e:#}"));
-        anyhow::ensure!(result?,"Source standing signs actual page/support preparation pending");Ok(())
+        let complete=result?;
+        anyhow::ensure!(complete||self.road_signs.props_ready(),"Source physical signs actual page/support preparation pending");Ok(())
     }
     pub fn index(&self) -> &Arc<MapIndex> {
         &self.index

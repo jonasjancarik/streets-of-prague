@@ -32,6 +32,7 @@ pub struct State {
     kept: Vec<Kept>,
     pub error: Option<String>,
     pub waiting: bool,
+    detail_budget_wait: Option<&'static str>,
     uploads: u64,
     props_ready: bool,
 }
@@ -53,7 +54,6 @@ fn standing_page(readiness: Readiness) -> bool {
     matches!(readiness, Readiness::Coarse | Readiness::Fine)
 }
 impl State {
-    #[cfg(feature = "rapier-physics")]
     pub fn props_ready(&self) -> bool { self.props_ready }
     fn cpu(cache: &Cache<PreparedTile>, bytes: usize) -> Result<TemporaryCpu> {
         cache
@@ -89,7 +89,7 @@ impl State {
         cache: &Cache<PreparedTile>,
         renderer: Option<&sop_render::Renderer>,
     ) -> serde_json::Value {
-        serde_json::json!({"waiting":self.waiting,"props_ready":self.props_ready,"error":self.error,"uploads":self.uploads,"cpu_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes)+self.pages.iter().map(|p|p._cpu.bytes()).sum::<usize>(),"gpu_bytes":self.gpu.as_ref().map_or(0,TemporaryGpu::bytes),"renderer":renderer.and_then(|r|r.road_signs_status()),"tiles":cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"requested":p.world.traffic_signs_requested,"ready":p.world.traffic_signs.get().is_some(),"error":p.world.traffic_signs_error.get(),"source":p.world.traffic_signs.get().map(|s|s.counts)}))).collect::<Vec<_>>()})
+        serde_json::json!({"waiting":self.waiting,"props_ready":self.props_ready,"detail_budget_wait":self.detail_budget_wait,"error":self.error,"uploads":self.uploads,"cpu_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes)+self.pages.iter().map(|p|p._cpu.bytes()).sum::<usize>(),"gpu_bytes":self.gpu.as_ref().map_or(0,TemporaryGpu::bytes),"renderer":renderer.and_then(|r|r.road_signs_status()),"tiles":cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"requested":p.world.traffic_signs_requested,"ready":p.world.traffic_signs.get().is_some(),"error":p.world.traffic_signs_error.get(),"source":p.world.traffic_signs.get().map(|s|s.counts)}))).collect::<Vec<_>>()})
     }
     #[allow(
         clippy::too_many_arguments,
@@ -108,6 +108,7 @@ impl State {
     ) -> Result<bool> {
         self.props_ready = false;
         self.waiting = true;
+        self.detail_budget_wait = None;
         if self.epoch != epoch {
             // Cancel only this owner's unused prior-Scene reservation.
             drop(actor_gpu(0));
@@ -221,8 +222,17 @@ impl State {
                 .checked_add(3 * 32 * 1024 * 1024 + tables * 2 + 1024 * 1024)
                 .context("sign cold page bytes")?;
             ensure!(cold <= COLD, "sign existing bounded upload phase");
-            let _cold = Self::cpu(cache, cold)?;
-            let page_credit = Self::cpu(cache, tables)?;
+            // This standing picture is optional once the physical posts are
+            // ready. Retain the accepted picture and retry before decoding or
+            // allocating anything when the shared cache cannot fund detail.
+            let Some(_cold) = cache.reserve_temporary_cpu(cold) else {
+                self.detail_budget_wait = Some("standing page cold CPU");
+                return Ok(false);
+            };
+            let Some(page_credit) = cache.reserve_temporary_cpu(tables) else {
+                self.detail_budget_wait = Some("standing page retained CPU");
+                return Ok(false);
+            };
             let atlas = (if need_base {
                 art_bound(&source, Role::Base, &[])? + art_bound(&source, Role::Emissive, &[])?
             } else {
@@ -232,7 +242,10 @@ impl State {
             } else {
                 0
             });
-            let mut candidate = Self::gpu(cache, 2 * (atlas + geometry))?;
+            let Some(mut candidate) = cache.reserve_temporary_gpu(2 * (atlas + geometry)) else {
+                self.detail_budget_wait = Some("standing page current/candidate/Queue GPU");
+                return Ok(false);
+            };
             let base = if need_base {
                 image(&source, Role::Base, &[], cold)?
             } else {
