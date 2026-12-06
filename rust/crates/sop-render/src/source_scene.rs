@@ -1835,9 +1835,9 @@ impl Renderer {
             Some((_, _, _, false)) => stats.river_mirror_reused = 1,
             None => {}
         }
-        if let (Some((m, mt, frame, _)), Some(families)) = (mirror, mirror_families.as_ref()) {
-            self.encode_mirror(&mut encoder, source, m, mt, frame, families, packet, MirrorFacades { stone, display, windows, masonry, metals, finish, paint, shop_signs }, &mut stats)?;
-        }
+        let mirror_driver_instances=if let (Some((m, mt, frame, _)), Some(families)) = (mirror, mirror_families.as_ref()) {
+            self.encode_mirror(&mut encoder, source, m, mt, frame, families, packet, MirrorFacades { stone, display, windows, masonry, metals, finish, paint, shop_signs }, &mut stats)?
+        }else{0};
         {
             let bg = packet.background;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2470,6 +2470,7 @@ impl Renderer {
         #[cfg(not(target_arch="wasm32"))]
         if let (Some(p),Some(a))=(&self.car_probe,&probe_advance){let(b,c)=p.upload(self,a);stats.upload_bytes+=b;stats.upload_calls+=c;}
         let submission=self.queue.submit([encoder.finish()]);
+        if let Some(m)=&self.source_mirror{m.submitted_drivers(mirror_driver_instances);}
         #[cfg(not(target_arch="wasm32"))]
         if let (Some(p),Some(a))=(&self.car_probe,probe_advance){p.submitted(a,submission);}
         #[cfg(target_arch="wasm32")]
@@ -2627,12 +2628,12 @@ impl Renderer {
  /// project through their own uniforms (facade StoneTransforms, signal View)
  /// read the reflected copies the mirror owner wrote, never the scene's.
  #[allow(clippy::too_many_arguments, reason = "the scene pass's resolved owners, passed through unchanged")]
- fn encode_mirror(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,mt:&crate::source_mirror::MirrorTarget,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<()>{
+ fn encode_mirror(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,mt:&crate::source_mirror::MirrorTarget,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<u64>{
   let shared=self.shared_atmosphere.as_ref().map(|a|&a.bind).context("mirror shared atmosphere owner absent")?;
   self.encode_secondary(encoder,source,m,SecondaryTarget{colour:&mt.color,resolve:mt.resolve.as_ref(),depth:&mt.depth,shared,#[cfg(not(target_arch="wasm32"))]probe:None},frame,families,packet,kits,stats)
  }
  #[allow(clippy::too_many_arguments,reason="same checked Source MIRROR layer and dedicated target owners")]
- fn encode_secondary(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,secondary:SecondaryTarget<'_>,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<()>{
+ fn encode_secondary(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,secondary:SecondaryTarget<'_>,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<u64>{
   let shared=secondary.shared;
   let vp=frame.view_projection;let mut d=DrawStats::default();let(mut facades,mut culled,mut typed_draws)=(0u64,0u64,0u64);
   let MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs}=kits;
@@ -2708,6 +2709,10 @@ impl Renderer {
   if let Some(cycles)=&self.city_cycles{cycles.draw(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_mirror_hatch(&mut pass,source,false,&mut d)?{pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   }
+  // SeatedDrivers meshes join Source MIRROR_LAYER. They reuse the SAME
+  // accepted ranges under group0's reflected camera; CarPool.allMeshes hides
+  // them from probe capture, just like every other road-car mesh.
+  if !secondary.is_probe()&&let Some(drivers)=&self.near_city_drivers{drivers.draw(&mut pass,&mut d,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Trees (vegetation.ts).
   if let Some(trees)=&self.standing_trees{secondary.draw_trees(trees,&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Glazing, then the lamps' panes and upward glows (mirroredGlow), last as in the scene.
@@ -2724,7 +2729,7 @@ impl Renderer {
   stats.mirror_passes=1;stats.mirror_facade_draws=facades;stats.mirror_culled=culled;stats.mirror_triangles=d.triangles;
   stats.mirror_typed_facade_draws=typed_draws;stats.mirror_lamp_glows=d.street_lamp_glows;stats.mirror_cycle_instances=d.city_cycle_instances;
   }
-  Ok(())
+  Ok(d.near_city_driver_instances)
  }
  /// Same two independent Hatch owners and cockpit masks as the main pass.
  fn draw_mirror_hatch<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,source:&'a ReadySourceScene,glass:bool,d:&mut DrawStats)->Result<bool>{

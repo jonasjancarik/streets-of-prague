@@ -49,11 +49,16 @@ export function mirrorPicture(s, label) {
     // Typed facade kits only through the reflected StoneTransforms (never the scene's).
     assert((d.mirror_typed_facade_draws ?? 0) <= (d.mirror_facade_draws ?? 0), `typed facade draws within facade draws at ${label}`);
   } else assert.equal(d.ground_mirror_binds ?? 0, 0, 'dry ground keeps the sky only');
+  // Source SeatedDrivers use the SAME authenticated ranges in main and wet
+  // mirror. No additional gather or invented occupant is needed for the check.
+  const drivers=m.renderer.driver_instances;
+  assert(Number.isSafeInteger(drivers)&&drivers>=0,'submitted mirror-driver counter missing');
+  assert.equal(drivers,due?(d.near_city_driver_instances??0):0,'wet mirror omitted/duplicated accepted seated-driver rows');
   // Retained with the owner: reflected StoneTransforms 320 B + signal View 80 B.
   assert.equal(m.renderer.family_uniform_bytes, 400, `mirror family uniforms at ${label}`);
   return {label, wet, plane: m.plane, passes: d.mirror_passes ?? 0, facade_draws: d.mirror_facade_draws ?? 0, culled: d.mirror_culled ?? 0,
     typed_facade_draws: d.mirror_typed_facade_draws ?? 0, signal_heads: d.mirror_signal_heads ?? 0, lamp_glows: d.mirror_lamp_glows ?? 0,
-    cycle_instances: d.mirror_cycle_instances ?? 0, family_binds_made: m.renderer.family_binds_made ?? 0,
+    driver_instances:drivers,cycle_instances: d.mirror_cycle_instances ?? 0, family_binds_made: m.renderer.family_binds_made ?? 0,
     triangles: d.mirror_triangles ?? 0, ground_binds: d.ground_mirror_binds ?? 0, target_bytes: m.target_bytes};
 }
 // Source streaks.ts ("Lights reflect", the default reflections): STREAKS_ON = look &&
@@ -259,19 +264,20 @@ export function selfTest() {
   assert.equal(mirrorBytes(960, 640), 480 * 320 * 56);
   assert.equal(mirrorBytes(1920, 1080), 29030400);
   const mirrorState = {reflections: 'mirror', mirror_on: true, ground_hook: true, renderer_ready: true,
-    renderer: {samples: 4, family_uniform_bytes: 400, family_binds_made: 2}, target_ready: true,
+    renderer: {samples: 4, family_uniform_bytes: 400, family_binds_made: 2, driver_instances:3}, target_ready: true,
     target_extent: [480, 320], target_bytes: mirrorBytes(960, 640), plane: 212.3, drawn: true};
   const wet = {...s, progress: {weather: {conditions: {wet: 0.6}}}, shared_lighting: {...s.shared_lighting, mirror: mirrorState},
     capture_draw: {...draw, mirror_passes: 1, ground_mirror_binds: 4, mirror_triangles: 90000, mirror_facade_draws: 30,
-      mirror_typed_facade_draws: 24, mirror_signal_heads: 3, mirror_lamp_glows: 12, mirror_cycle_instances: 1}};
+      mirror_typed_facade_draws: 24, mirror_signal_heads: 3, mirror_lamp_glows: 12, mirror_cycle_instances: 1, near_city_driver_instances:3}};
   const seen = mirrorPicture(wet, 'self-mirror');
-  assert.equal(seen.typed_facade_draws, 24);
+  assert.equal(seen.typed_facade_draws, 24);assert.equal(seen.driver_instances,3);
+  assert.throws(()=>mirrorPicture({...wet,capture_draw:{...wet.capture_draw,near_city_driver_instances:4}},'missing driver row'));
   assert.throws(() => mirrorPicture({...wet, capture_draw: {...wet.capture_draw, mirror_typed_facade_draws: 31}}, 'typed beyond drawn'));
   assert.throws(() => mirrorPicture({...wet, shared_lighting: {...wet.shared_lighting, mirror: {...mirrorState, renderer: {samples: 4}}}}, 'family uniforms'));
   assert.throws(() => mirrorPicture({...wet, capture_draw: {...wet.capture_draw, mirror_passes: 0}}, 'missing mirror'));
   assert.throws(() => mirrorPicture({...wet, capture_draw: {...wet.capture_draw, ground_mirror_binds: 0}}, 'unread mirror'));
   assert.throws(() => mirrorPicture({...wet, shared_lighting: {...wet.shared_lighting, mirror: {...mirrorState, target_bytes: 1}}}, 'bytes'));
-  const dry = {...wet, progress: {weather: {conditions: {wet: 0.02}}}, capture_draw: {...draw, mirror_passes: 0, ground_mirror_binds: 0}};
+  const dry = {...wet,shared_lighting:{...wet.shared_lighting,mirror:{...mirrorState,renderer:{...mirrorState.renderer,driver_instances:0}}}, progress: {weather: {conditions: {wet: 0.02}}}, capture_draw: {...draw, mirror_passes: 0, ground_mirror_binds: 0}};
   mirrorPicture(dry, 'self-dry');
   assert.throws(() => mirrorPicture({...dry, capture_draw: {...dry.capture_draw, mirror_passes: 1}}, 'dry mirror'));
   const gather = {offered: 40, drawn: 22, unlit: 2, far: 10, low: 5, pending: 1, capped: 0};

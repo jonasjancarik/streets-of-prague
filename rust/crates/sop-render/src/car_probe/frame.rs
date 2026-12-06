@@ -215,9 +215,9 @@ pub(crate) fn assert_source_rules() {
         }
         assert_eq!(state.uniform.at[3]>0.5,tick>=36);
     }
-    assert_eq!(layers, [12, 13, 14, 15, 16, 17, 0, 1, 2, 3, 4, 5]);
+    assert_eq!(layers, [12, 13, 14, 15, 16, 17, 6, 7, 8, 9, 10, 11]);
     assert_eq!(state.completed(), 2);
-    assert_eq!(state.uniform.layers, [0, 2, 0, 0]);
+    assert_eq!(state.uniform.layers, [1, 2, 0, 0]);
     assert_eq!(state.uniform.fade, [0., 1.2, 70., 35.]);
     let before = state;
     let mut unpublished = state;
