@@ -5,9 +5,12 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {test} from 'node:test';
-import {MIN_FREE, guardDisk, buildStages, matchCase, artifacts, monitoredChild, packageHashes, runtimeCommitted} from './rust-candidate.mjs';
+import {MIN_FREE, guardDisk, buildStages, matchCase, artifacts, monitoredChild, packageHashes, runtimeCommitted, frozenProfile} from './rust-candidate.mjs';
 
 test('25GiB hard boundary and identical -j1/offline command plan', () => {
+  assert.deepEqual(frozenProfile('native', true), {correctnessOnly: true, optLevel: 1});
+  assert.deepEqual(frozenProfile('wasm', true), {correctnessOnly: false, optLevel: 3});
+  assert.deepEqual(frozenProfile('native', false), {correctnessOnly: false, optLevel: 3});
   assert.throws(() => guardDisk('.', () => MIN_FREE - 1), /disk guard/);
   assert.equal(guardDisk('.', () => MIN_FREE).bytes, MIN_FREE);
   const stages = buildStages('C:/fixed slot/rust/Cargo.toml');

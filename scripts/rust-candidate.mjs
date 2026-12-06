@@ -6,6 +6,7 @@ import {spawn, spawnSync, execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 export const MIN_FREE = 25 * 1024 ** 3;
+export const frozenProfile = (mode, practical) => ({correctnessOnly: mode === 'native' && practical, optLevel: mode === 'native' && practical ? 1 : 3});
 const json = p => JSON.parse(fs.readFileSync(p, 'utf8'));
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const hash = p => sha(fs.readFileSync(p));
@@ -248,7 +249,7 @@ async function freeze(c, r, mode) {
     if (hash(input) !== digest) throw Error('Wasm artifact changed while packaging');
   }
   if (!equalSource(r.source, sourceIdentity(c.source))) throw Error('source moved while freezing');
-  const receipt = {source: r.source, input, inputSha256: digest, dest, files: packageHashes(dest), createdAt: utc(), performanceQualified: false, correctnessOnly: r.practical, optLevel: r.practical ? 1 : 3};
+  const receipt = {source: r.source, input, inputSha256: digest, dest, files: packageHashes(dest), createdAt: utc(), performanceQualified: false, ...frozenProfile(mode, r.practical)};
   write(path.join(c.base, mode + '-frozen.json'), receipt);
   console.log(JSON.stringify(receipt));
 }
