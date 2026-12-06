@@ -189,7 +189,7 @@ impl DepartureContext<'_>{
         if self.ground.solid(a[0],a[1])||self.ground.solid(b[0],b[1]){return Ok(Some(false));}
         let mut covered=false;let radius=half+0.2;
         for resident in self.stream.cache.residents(){let Some(prepared)=&resident.payload else{continue;};let bounds=prepared.world.bounds;if p[0]+radius<bounds[0]-10.||p[1]+radius<bounds[1]-10.||p[0]-radius>bounds[2]+10.||p[1]-radius>bounds[3]+10.{continue;}
-            if !self.stream.cache.playable(resident.ticket.tile){continue;}
+            // Current CPU payloads are authenticated below independently of GPU art.
             if !self.lamps.parking_recipe_ready(source,&prepared.world){return Ok(None);}
             let page=Page::from_prepared(self.stream.index(),resident.ticket,prepared)?;let Some(wire)=self.stream.parking_wire_receipt(resident.ticket)else{return Ok(None);};
             if p[0]>=bounds[0]&&p[0]<bounds[2]&&p[1]>=bounds[1]&&p[1]<bounds[3]{covered=true;}

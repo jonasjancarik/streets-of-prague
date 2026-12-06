@@ -904,6 +904,18 @@ impl Streaming {
             // A refused mandatory actor transaction needs residency room, not
             // the source cooker's entire worker reservation. The typed exact
             // byte request remains with its real owner until admission.
+            if self.required_actor_gpu_wait.is_some() {
+                // Keep actual submitted page owners until the existing render-only
+                // retirement path transfers their bytes to its Queue fence. These
+                // are current payloads, not extra source jobs or actor support.
+                for resident in self.cache.residents().filter(|r|r.gpu_bytes!=0) {
+                    if let Some(row)=demand.iter_mut().find(|d|d.tile==resident.ticket.tile) {
+                        row.cpu_required=true;
+                    } else {
+                        demand.push(sop_world::streaming::Demand{tile:resident.ticket.tile,priority:0,required:false,cpu_required:true,gpu_requested:false});
+                    }
+                }
+            }
             let mandatory_residency=self.required_actor_gpu_wait.is_some()||self.parking_wire_priority().is_some()||!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
             if mandatory_residency {
                 let pinned=self.upgrades.render_pin().map(|t|t.tile);
