@@ -79,6 +79,7 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
             "E" => KeyCode::KeyE,
             "C" => KeyCode::KeyC,
             "W" => KeyCode::KeyW,
+            "U" => KeyCode::KeyU,
             "N" => KeyCode::KeyN,
             "F" => KeyCode::KeyF,
             "B" => KeyCode::KeyB,
@@ -575,6 +576,7 @@ mod tests {
         assert_eq!(shortcut("VLEVO VPRAVO ZMĚNA", 8), Some(KeyCode::ArrowRight));
         assert_eq!(shortcut("NAHORU DOLŮ VÝBĚR", 2), Some(KeyCode::ArrowUp));
         assert_eq!(shortcut("F PREPARE NATIVE FEEDBACK",0),Some(KeyCode::KeyF));
+        assert_eq!(shortcut("U BUILD IDENTITY AND PUBLISHED VERSION",0),Some(KeyCode::KeyU));
         assert_eq!(shortcut("B ZKONTROLOVAT A ODESLAT",0),Some(KeyCode::KeyB));
         assert_eq!(shortcut("NOT A FOOTER", 0), None);
     }

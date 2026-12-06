@@ -6,7 +6,7 @@ pub fn rows(lang:Lang)->[&'static str;15]{
  [if cs{"WEBOVÉ SLUŽBY"}else{"WEB SERVICES"},"",
  if cs{"N NOVINKY E-MAILEM"}else{"N NEWS BY EMAIL"},
  if cs{"Formulář a ověření vyplníte v prohlížeči."}else{"Your browser handles the form and verification."},
- if cs{"Pak potvrďte přihlášení odkazem v e-mailu."}else{"Then confirm using the link in your email."},"",
+ if cs{"Pak potvrďte přihlášení odkazem v e-mailu."}else{"Then confirm using the link in your email."},if cs{"U IDENTITA SESTAVY A ZVEŘEJNĚNÁ VERZE"}else{"U BUILD IDENTITY AND PUBLISHED VERSION"},
  if cs{"F PŘIPRAVIT ZPĚTNOU VAZBU"}else{"F PREPARE NATIVE FEEDBACK"},
  if cs{"Uloží obrázek a zprávu o této scéně."}else{"Save a picture and report of this Native scene."},
  if cs{"B ZKONTROLOVAT A ODESLAT V PROHLÍŽEČI"}else{"B REVIEW AND SEND IN YOUR BROWSER"},

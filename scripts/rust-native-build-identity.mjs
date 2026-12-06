@@ -18,6 +18,9 @@ export function nativeBuildRecord(value){
   if(PREFIX.length+bytes.length+1>=RECORD_BYTES-END.length)throw Error('Native identity record bound');
   const out=Buffer.alloc(RECORD_BYTES);PREFIX.copy(out);bytes.copy(out,PREFIX.length);END.copy(out,RECORD_BYTES-END.length);return out;
 }
+export function nativeBuildVersion(identity){
+  return identity?`${identity.native} (game ${identity.game??'unknown'}; self-reported source)`:'unversioned: executable has no embedded build identity; identify it by sha256';
+}
 export function nativeBuildIdentity(bytes){
   let found=null,at=-1;
   while((at=bytes.indexOf(PREFIX,at+1))>=0){

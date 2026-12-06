@@ -25,7 +25,7 @@ pub struct Context {
     pub radio: bool,
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Page { Controls, Credits, Services }
+enum Page { Controls, Credits, Services, Updates }
 const _:()=assert!(std::mem::size_of::<Page>()==std::mem::size_of::<bool>());
 pub struct Panel {
     open: bool,
@@ -224,6 +224,10 @@ impl Panel {
         }
     }
     pub fn services_open(&self)->bool {self.open&&self.page==Page::Services}
+    pub fn updates_open(&self)->bool{self.open&&self.page==Page::Updates}
+    pub fn show_updates(&mut self,state:&crate::native_update::State){
+        if let Some(context)=self.context{self.page=Page::Updates;state.rows(&mut self.lines,context.lang==Lang::Cs);}
+    }
     pub fn toggle_services(&mut self){
         let Some(context)=self.context else{return;};
         if self.page==Page::Services {self.open(self.prior_pause,context);return;}
@@ -233,7 +237,7 @@ impl Panel {
     pub fn show_controls(&mut self){if let Some(context)=self.context{self.open(self.prior_pause,context);}}
     pub fn accepts_link(&self,destination:Option<sop_app::credits::Destination>)->bool {
         use sop_app::credits::Destination;
-        match destination {Some(Destination::Newsletter|Destination::Feedback)=>self.services_open(),Some(Destination::Credits|Destination::Source|Destination::Audio)=>self.credits_open(),None=>false}
+        match destination {Some(Destination::Newsletter|Destination::Feedback)=>self.services_open(),Some(Destination::PublishedGame)=>self.updates_open(),Some(Destination::Credits|Destination::Source|Destination::Audio)=>self.credits_open(),None=>false}
     }
     pub fn report_service_link(&mut self,destination:sop_app::credits::Destination,opened:bool){self.lines[13].clear();self.lines[13].push_str(destination.url());self.report_link(opened);}
     pub fn report_link(&mut self, opened: bool) {
@@ -258,13 +262,13 @@ impl Panel {
         self.open = false;
     }
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (self.open&&match self.page{Page::Credits=>matches!(row,11|12|14),Page::Services=>matches!(row,2|6|8|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
+        (self.open&&match self.page{Page::Credits=>matches!(row,11|12|14),Page::Services=>matches!(row,2|5|6|8|14),Page::Updates=>matches!(row,11|12|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
     }
     pub fn rows(&self) -> &[String] {
         &self.lines
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"open":self.open,"credits":self.credits_open(),"services":self.services_open(),"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
+        serde_json::json!({"open":self.open,"credits":self.credits_open(),"services":self.services_open(),"updates":self.updates_open(),"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
     }
 }
 
@@ -276,7 +280,9 @@ impl crate::App {
         self.pointer.invalidate();
         use sop_app::mvp::ControlsHelpAction;
         match action {
+            ControlsHelpAction::Updates|ControlsHelpAction::CheckUpdates|ControlsHelpAction::OpenPublishedGame=>return self.version_notice_action(action),
             ControlsHelpAction::Services => {
+                self.update_notice.cancel();
                 anyhow::ensure!(self.controls_help.is_open(), "open help first");
                 self.controls_help.toggle_services();
                 self.clear_play_input();
@@ -300,7 +306,8 @@ impl crate::App {
             }
             ControlsHelpAction::Credits => {
                 anyhow::ensure!(self.controls_help.is_open(), "open help first");
-                if self.controls_help.services_open(){self.controls_help.show_controls();}else{self.controls_help.toggle_credits();}
+                self.update_notice.cancel();
+                if self.controls_help.services_open()||self.controls_help.updates_open(){self.controls_help.show_controls();}else{self.controls_help.toggle_credits();}
                 self.clear_play_input();
                 return Ok(());
             }
@@ -320,6 +327,7 @@ impl crate::App {
             _ => {}
         }
         if self.controls_help.is_open() {
+            self.update_notice.cancel();
             if let Some(paused) = self.controls_help.close() {
                 self.game.paused = paused;
             }
@@ -400,6 +408,13 @@ mod service_tests {
             panel.report_service_link(sop_app::credits::Destination::Feedback,false);assert!(panel.accepts_link(Some(sop_app::credits::Destination::Feedback)));
             panel.toggle_credits();assert!(panel.credits_open());assert!(!panel.services_open());
             panel.toggle_services();assert!(panel.services_open());
+            assert!(panel.pointer_footer(5).unwrap().starts_with("U "));
+            panel.show_updates(&crate::native_update::State::default());assert!(panel.updates_open());
+            assert!(panel.accepts_link(Some(sop_app::credits::Destination::PublishedGame)));
+            assert!(!panel.accepts_link(Some(sop_app::credits::Destination::Newsletter)));
+            assert!(panel.pointer_footer(11).unwrap().starts_with("R "));
+            assert!(panel.pointer_footer(12).unwrap().starts_with("B "));
+            panel.report_link(false);assert_eq!(panel.lines[13],sop_app::credits::Destination::PublishedGame.url());
             panel.show_controls();assert!(!panel.services_open()&&!panel.credits_open());
             assert_eq!(panel.lines.iter().map(String::capacity).sum::<usize>(),retained,"same prepaid panel rows; no new form owner");
             assert_eq!(panel.close(),Some(prior));assert!(!panel.is_open());
