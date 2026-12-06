@@ -3,6 +3,8 @@
 //! Fullscreen output, HUD, shadow and post pipelines keep their own contracts.
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::{Context, Result, ensure};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
 const BUFFERS: usize = 8;
@@ -13,6 +15,13 @@ const TARGETS: usize = 8;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SCRATCH_BYTES: usize =
     std::mem::size_of::<(Recipe, [Option<wgpu::VertexBufferLayout<'static>>; BUFFERS])>();
+// Arc's two reference counters precede this naturally pointer-aligned payload.
+// Include both counters in the same prepaid cold/candidate CPU envelope.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RECIPE_ALLOCATION_BYTES: usize =
+    std::mem::size_of::<Recipe>() + 2 * std::mem::size_of::<usize>();
+#[cfg(not(target_arch = "wasm32"))]
+const _: () = assert!(std::mem::align_of::<Recipe>() <= std::mem::align_of::<usize>());
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
@@ -196,8 +205,12 @@ pub(crate) struct Pipeline {
     depth_reader: bool,
     samples: u32,
     #[cfg(not(target_arch = "wasm32"))]
-    recipe: Option<Recipe>,
+    // Keep Renderer and every async kit return small. Cloned installed handles
+    // share one immutable descriptor owner instead of copying its fixed arrays.
+    recipe: Option<Arc<Recipe>>,
 }
+#[cfg(not(target_arch = "wasm32"))]
+const _: () = assert!(std::mem::size_of::<Pipeline>() <= 4 * std::mem::size_of::<usize>());
 #[cfg(not(target_arch = "wasm32"))]
 impl std::ops::Deref for Pipeline {
     type Target = wgpu::RenderPipeline;
@@ -254,7 +267,7 @@ fn create_kind(
             samples: d.multisample.count,
             #[cfg(not(target_arch = "wasm32"))]
             recipe: if world {
-                Recipe::capture(d, alpha)
+                Recipe::capture(d, alpha).map(Arc::new)
             } else {
                 None
             },
@@ -312,8 +325,9 @@ impl Pipeline {
         );
         let mut recipe = self
             .recipe
-            .clone()
-            .context("current Source depth-reader recipe unavailable")?;
+            .as_deref()
+            .context("current Source depth-reader recipe unavailable")?
+            .clone();
         recipe.layout = layout;
         recipe.vertex = module.clone();
         recipe.fragment = Some(module);
@@ -323,7 +337,9 @@ impl Pipeline {
             world: true,
             depth_reader: true,
             samples,
-            recipe: Some(recipe),
+            // This independently specialized descriptor is paid in AA_CPU_BYTES
+            // before preparation; the installed recipe remains immutable/alive.
+            recipe: Some(Arc::new(recipe)),
         })
     }
     pub(crate) fn publish_samples(&mut self, candidate: wgpu::RenderPipeline, samples: u32) {
