@@ -279,6 +279,9 @@ impl NativeCrowd {
             .unwrap();
         *self.core.people_mut()[i].support_mut() = supported;
         self.held[i] = false;
+        // The same Source phase can contact this newly published person before
+        // its deferred render refresh. Publish the full-ID lookup with it.
+        self.indices[id.slot() as usize] = i as u32;
         if b.kind == SourceBirthKind::FireDriver {
             self.note_shared_person(id, super::shared_admission::Role::FireDriver)?;
         }
@@ -460,6 +463,9 @@ mod tests {
         let id = c
             .publish_source_birth_flee(&mut birth, key, &world, [5., 0.], 3.)
             .unwrap();
+        let (contact, held) = c.contact_person(id).expect("published Source person is immediately contactable");
+        assert!(!held);
+        assert_eq!((contact.state, contact.vx, contact.vy), (crowd::State::Flee, 5., 0.));
         assert_eq!(draws, prepared);
         assert_eq!(ids.available(), baseline - 1);
         let person = c

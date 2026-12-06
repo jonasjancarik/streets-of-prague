@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R126 on 6 December
+
+Candidate b8aa59f8 integrates complete parked mission membership/insertion order,
+logical Fire references and pre-solve blast promotion, native full/simple people
+shadows, browser Police-pose demand growth/actor-before-target sequencing, and
+independent required sign GPU priority. Native feature/default and Wasm strict
+gates pass together. Affected ownership/data builds and both executables are in
+one combined batch; the two missed posed-shadow call sites are corrected. That
+batch now passes both builds and16 executed cases: seven shared data/settings/
+geometry cases and nine Native Fire/loan/address cases. Frozen f9b6281b and browser
+3031a13b preserve sourceb8aa; actual full-profile browser acceptance is running.
+
+Native f9b6281b clears the sign hold, reaches177 steps/5.039m walking, then its
+whole route1796553224164-26948 fails on a civilian contact lookup. Immediate
+Source births/alighters published their actor before their deferred render
+refresh rebuilt the full-ID index. The correction publishes that index with the
+actual admission (no extra scan/allocation); the existing callback test now
+requires immediate contact lookup before refresh. Corrected runtime pending.
+
+The AA heap fix is visibly through cold TPV and overhead in frozen5baaaead/source
+ac530. Its whole route1796551358203-18696 remains failed:132 steps/3.318m walking,
+then required sign actors cannot prepay while optional page GPU residency fills
+the available envelope. c20/b8aa now gives that exact sign loan independent
+priority and truthful wait diagnostics, retaining real Queue acknowledgements.
+Actual corrected moving acceptance remains pending; no FPS gain is claimed.
+
+R125e's repaired ninth Settings row and bounded AA-wrapper cases both pass. The
+earlier three preference/shader/CarAreas passes are reused. Browser address search
+passes strict Wasm after precise owned-closure capture613e. Browser Police growth
+saves10,952,704 cold GPU bytes by the canonical helper; identical target creation
+waits until actor uploads acknowledge. Full DPR2 moving/recovery fit remains an
+actual device gate. Riverbank geometry, Native scene probe and clean release
+recipe are the current independent owners' next complete slices.
+
 ## Current integration, R125 on 6 December
 
 Whole native AA and retained-Cache handoffs are integrated. Source f68 passes
@@ -1330,7 +1364,7 @@ Nine synthetic Node adapter checks pass; new Wasm, real browser and physical hap
 qualification remain open. See [browser haptics](rust-browser-haptics.md).
 
 Earlier 3 December checkpoints below retain their original scope; future-tense
-assignment statements there are superseded by [the current critical path](rust-parallel-work.md#current-critical-path-3-december).
+assignment statements there are superseded by [the current critical path](rust-parallel-work.md#current-critical-path-and-owners-r126-on-6-december).
 
 
 Whole ambulance policy/runtime/render/audio/HUD/save wiring is merged as

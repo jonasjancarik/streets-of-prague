@@ -143,6 +143,7 @@ impl NativeCrowd {
             .unwrap();
         *self.core.people_mut()[i].support_mut() = support;
         self.held[i] = false;
+        self.indices[id.slot() as usize] = i as u32;
         self.note_shared_person(id, super::shared_admission::Role::TramAlighter)?;
         self.tram_spawn = None;
         self.tram_reserved=self.tram_reserved.checked_sub(1).ok_or(NetworkError::Invalid("tram wave credit"))?;
