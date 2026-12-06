@@ -733,10 +733,10 @@ impl State {
         city.boot(game,owner,Some(&physics.scene),&ground,mvp,assets,roads,camera,radius,clock,wardrobe,random,field.map(&self.index)?)
     }
     #[allow(clippy::too_many_arguments,reason="Actual same-Scene accepted step and sealed Source continuation")]
-    pub fn traffic_step(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,scope:crate::traffic::Scope,random:&mut sop_core::random::SessionRandom,health:&mut sop_core::health::Health)->Result<bool>{
+    pub fn traffic_step(&mut self,mvp:&sop_app::mvp::Mvp,game:&mut Game,assets:&crate::traffic::assets::Assets,roads:&crate::van::Assets,controls:sop_core::driving::Controls,road:sop_core::vehicle::RoadConditions,scope:crate::traffic::Scope,random:&mut sop_core::random::SessionRandom,health:&mut sop_core::health::Health,audio:&mut crate::audio::Audio)->Result<bool>{
         let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
         let field=self.density.as_ref().context("actual Source Footfall before city step")?.map(&self.index)?;
-        self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random,health,field)
+        self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random,health,field,audio)
     }
     pub fn weather_interest(&mut self,active:bool){self.weather_requested=self.materials_requested&&active;}
     pub fn weather_reset(&mut self)->Result<()>{self.cancel();self.roofs.reset()?;self.weather.reset();Ok(())}

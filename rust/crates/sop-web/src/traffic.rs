@@ -58,6 +58,7 @@ pub(crate) struct City{
     pub wait:Option<&'static str>,pub error:Option<String>,_credit:sop_world::streaming::TemporaryCpu,
     pub stock:stock::State,arrival:people::Arrival,pub people_support:Option<[[f64;2];2]>,
     _graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>,
+    _npc_impact_credit:sop_core::network::GraphMemory,
 }
 impl City{
     pub fn ready(&self)->bool{self.arrival.ready}
@@ -89,10 +90,11 @@ impl City{
         let plan=ridden::State::new(&graph)?;
         let wanted=sop_core::police::Wanted::new(&graph,0.)?;
         let stock=stock::State::new(&graph)?;
+        let npc_impact_credit=graph.reserve_memory(crate::audio::NPC_IMPACT_BYTES)?;
         // Both components are paid: graph-owned banks once, wrapper-only
         // arrays separately. Vec growth cannot hide behind an idle allowance.
         ensure!(runtime.traffic.wrapper_retained_bytes()<=wrapper,"traffic actual wrapper allocation invoice");
-        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,hurt:0.,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit}))
+        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,hurt:0.,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit,_npc_impact_credit:npc_impact_credit}))
     }
     pub fn metadata_current(&self,key:super::source::grounds::Key)->bool{key.epoch==self.epoch&&self.metadata==Some(key)}
     pub fn next_metadata(&mut self,coverage:&sop_world::streaming::Coverage)->Result<Option<super::source::grounds::Key>>{

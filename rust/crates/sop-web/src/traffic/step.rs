@@ -41,6 +41,7 @@ impl City {
         random: &mut SessionRandom,
         health: &mut sop_core::health::Health,
         field:&sop_world::ambience_spatial::FootfallMap,
+        audio: &mut crate::audio::Audio,
     ) -> Result<bool> {
         ensure!(
             scope.epoch == self.epoch && self.epoch == physics.epoch,
@@ -425,6 +426,18 @@ impl City {
             props.records().next().is_none(),
             "actual additional prop effect consumer required"
         );
+        drop(props);
+        // The same finite NPC body can hit a wall even when the controlled
+        // Hatch has no contact. Consume its genuine notices once before ACK;
+        // the complete temporary batch was funded when this City was created.
+        let npcs = physics.scene.take_r2_npc_prop_impacts(self.epoch)
+            .map_err(|e| anyhow::anyhow!("actual city NPC impacts: {e:?}"))?;
+        let stamp = physics.scene.r2_contacts_stamp()
+            .map_err(|e| anyhow::anyhow!("actual city NPC stamp: {e:?}"))?;
+        ensure!(npcs.epoch() == stamp.0 && npcs.sequence() == stamp.1, "actual city NPC notice owner");
+        let key = owner.id.map_or(audio.hatch_key(), |id| id.encoded());
+        audio.npc_impacts(&npcs, crate::audio::Audio::listener(game, key, Some(scope.camera)))?;
+        drop(npcs);
         physics
             .scene
             .acknowledge_r2(self.epoch)
