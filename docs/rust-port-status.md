@@ -1,5 +1,35 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R135 on 6 December
+
+Candidate2f77a241 combines same-body City/Police controller handback, exact
+browser Police CPU picture/retirement/search funding, independent retained Look
+name loans, indexed/raw quay upload validation, reflected seated road drivers,
+and complete accepted light/shade retention through authenticated Source phases.
+The ordinary two-car path retains actual body handles and Source save owners;
+no second solver, actor cap reduction or geometry replacement is introduced.
+
+R134 Native feature/default and Wasm strict pass. R133 App/Render unit build and
+four actual cases pass: complete shader census, production car WGSL/resource
+union, probe Settings row and raw/indexed quay upload validation. Two failed
+probe expectations are preserved; their Source rotation/truthiness corrections
+are included in R135, pending executed rerun. R135 batches the affected Core,
+Physics, App, Render and Native unit/build gates with both runtime candidates.
+
+Frozen Native d152/source7e clears cold TPV/top and605 fixed steps, then fails
+at606: Scene has advanced while an authenticated Police continuation still owns
+the Source tail and Traffic/bridge pictures remain at605. Exact shade pose guards
+correctly reject the mixed join. The shared resume/retained-picture scope now
+keeps the previous complete light/shade/spray roster until that tail commits.
+Receipt1796559605146-18140 remains failed; no GPU recovery pass is inferred.
+
+Existing saved-foot UI-only run1796560262188-8216 stops before probe controls on
+people sun-map coverage readiness. Its partial pictures/last/native log and
+external error log are preserved. Presentation owns the readiness diagnosis;
+actual probe On/Off/warmup/recovery and quay views remain unaccepted. Browser
+86d3 still fails original Police graph startup; corrected R135 execution is next.
+Artic support/pins and Unix packaging are independent active follow-ons.
+
 ## Current integration, R131 on 6 December
 
 The complete native scene/car probe is integrated with actual Mirror content,

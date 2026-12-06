@@ -2,23 +2,25 @@
 
 ## Current critical path and owners
 
-1. Integration owns the corrected ordinary native route, combined scene-probe
-   gates and actual quay views. R130 builds and retained-city recovery case pass;
-   R131 Native feature/default strict pass. Optional sign-detail deferral is
-   integrated; Wasm probe alias correction is returned by its owner next.
-2. Physics owner bus_recovery owns actual two-car controller handback and Police
-   admission in rust-r2-owned-handback. Next observable behavior: exit one City
-   car and enter another using the same real bodies. Artic support/pins follow.
-3. Presentation owner lighting_recovery returned whole scene probe1b416886,
-   integrated. Correct remaining cross-target pipeline borrowing before the next
-   complete combined build; actual Settings warmup/visual/recovery is Root-owned.
-4. Browser/platform owner sedan_recovery traces the actual full-profile Police
-   graph-budget startup failure1796558739074-22728. Cycle GPU sharing clears the
-   previous page refusal. Unix native package adapters remain a ready follow-on;
-   real target SDK/device acceptance is separately required.
-5. Claude Opus high completed authorized address lookup, now integrated. F1 help
-   is prepared but not running pending separate task-specific source approval.
-   Configured agent cap8; current runtime allocation4 including integration.
+1. Integration owns R135 combined candidate2f77: handback/Police ownership,
+   exact browser Police graph funding, quay upload and wet-driver presentation.
+   R134 all strict gates pass. Batch one build/affected cases, then serialize
+   ordinary native, browser full-profile and visual checks; reuse unchanged data.
+2. Physics owner bus_recovery returned1143, integrated. Its next observable
+   feature is real Artic owned/ridden support using the existing canonical
+   readiness extent and unchanged Pins64. Police16/full mode and legacy Physical
+   import remain explicit required follow-ons.
+3. Presentation owner lighting_recovery returned reflected seated drivers and
+   Source probe expectations, integrated. It now owns the actual people sun-map
+   coverage timeout that stops Settings before probe acceptance. No probe On/Off,
+   complete mirror family or visual/performance completion is claimed.
+4. Browser/platform owner sedan_recovery returned whole CPU Police picture,
+   retirement/Search funding and independent Look name lifetime, integrated.
+   Corrected full browser run is Root-owned. Resume preserved Unix packaging
+   drafts after actual integration failures are resolved; SDK/device gates stay.
+5. Claude Opus high completed authorized address lookup. F1 help is prepared,
+   not running, pending separate task-specific private-source approval.
+   Configured cap8; current runtime allocation4 including integration.
 
 Never perform Git sparse/merge/checkout operations while tracked input paths are
 junctions into another worktree. Remove only verified link entries nonrecursively
