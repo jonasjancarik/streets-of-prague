@@ -346,7 +346,7 @@ fn pair(q: &str, places: usize) -> Option<[f64; 2]> {
 /// Source `new URL(q).searchParams.get(key)` (first value): Native's URL
 /// parser; the browser host (wasm32) uses the page's own URL, as Source does.
 #[cfg(not(target_arch = "wasm32"))]
-fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String>> {
+fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String> + use<>> {
     let url = reqwest::Url::parse(q).ok()?;
     Some(move |key: &str| {
         url.query_pairs()
@@ -355,7 +355,7 @@ fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String>> {
     })
 }
 #[cfg(target_arch = "wasm32")]
-fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String>> {
+fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String> + use<>> {
     let params = web_sys::Url::new(q).ok()?.search_params();
     Some(move |key: &str| params.get(key))
 }
