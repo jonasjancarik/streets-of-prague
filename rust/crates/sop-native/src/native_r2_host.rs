@@ -175,11 +175,11 @@ impl App {
         if let Some(id)=self.physics.r2_owned_id().filter(|_|self.player_vehicle.city_id().is_none()){
             let v=self.city_motion.as_ref().and_then(|m|m.0.vehicle(id)).context("R2 exited owner publication missing actual Motion lease")?;
             if !sop_core::play::native_car::ready(&v.car,&world,native_physics_dt()){hold!("actual_owned_handback_support");}
-            let matrix=match car_transform(&v.car,&v.support,&world){
+            let matrix=if v.car.physical.is_some(){crate::native_ridden_host::matrix(&v.car,&v.support,&world)?}else{match car_transform(&v.car,&v.support,&world){
                 Ok(p)=>p.render_matrix_f64().to_cols_array_2d(),
                 Err(sop_core::presentation::ExtractError::Unready)=>hold!("actual_owned_handback_support"),
                 Err(e)=>anyhow::bail!("R2 exited owner pose: {e:?}"),
-            };
+            }};
             if !self.physics.handback_r2_owned(u64::from(self.scene_epoch),id,&v.car,matrix)?{hold!("actual_owned_handback_capacity");}
         }
         crate::native_r2_police::return_far(&mut self.physics,self.police.owner.as_mut(),self.city_motion.as_mut().map(|m|&mut m.0),[source_at,source_owned],&world,u64::from(self.scene_epoch))?;
@@ -188,10 +188,9 @@ impl App {
         let original_body=self.player_vehicle.body(&self.game,Key::Foreground);
         let previous_owned=self.physics.r2_owned_id();
         let owned_id=self.player_vehicle.city_id().filter(|_|{
-            // Cold source-restored cars can transfer directly. An already
-            // legacy-simulated takeover keeps its existing authority until the
-            // explicit hot handoff is implemented; never erase its state.
-            ((sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)||self.player_vehicle.source_police_taken()&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car))&&self.game.car.physical.is_none())||matches!(self.game.car.kind(),sop_core::driving::VehicleKind::TwoWheel(_))
+            // Cold source bodies and a validated existing Source Physical handoff
+            // use the same prepared controller; readiness never drops the old solver.
+            ((sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)||self.player_vehicle.source_police_taken()&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car))&&self.game.car.physical.as_ref().is_none_or(|p|p.handoff(&self.game.car).is_ok()))||matches!(self.game.car.kind(),sop_core::driving::VehicleKind::TwoWheel(_))
         }).or(previous_owned);
         let handback_id=previous_owned.filter(|id|Some(*id)!=owned_id);
         if owned_id.is_some()&&self.player_vehicle.city_id().is_some_and(|id|Some(id)!=owned_id){hold!("actual_second_owned_vehicle_unsupported");}
@@ -200,11 +199,11 @@ impl App {
                 self.city_motion.as_ref().and_then(|m|m.0.vehicle(id)).map(|v|(&v.car,&v.support))
             }).context("R2 actual owned vehicle lease disappeared")?;
             if !sop_core::play::native_car::ready(car,&world,native_physics_dt()){hold!("actual_owned_vehicle_support");}
-            let pose=match car_transform(car,support,&world){
+            let pose=if car.physical.is_some(){crate::native_ridden_host::matrix(car,support,&world)?}else{match car_transform(car,support,&world){
                 Ok(p)=>p.render_matrix_f64().to_cols_array_2d(),
                 Err(sop_core::presentation::ExtractError::Unready)=>hold!("actual_owned_vehicle_support"),
                 Err(e)=>anyhow::bail!("R2 actual owned vehicle pose: {e:?}"),
-            };
+            }};
             Some((id,car,pose))
         }else{None};
         let original=if let Some((car,support))=original_body{Some((car,match car_transform(car,support,&world){
@@ -512,15 +511,16 @@ impl App {
                 input.push(crate::native_physics::Scene::player_air_query(key,before,after).map_err(|e|anyhow::anyhow!("actual aircraft query: {e:?}"))?).map_err(|e|anyhow::anyhow!("actual aircraft query capacity: {e:?}"))?;
             }
         }
-        // Borrow the role-exchange witness after the mutable responder query
-        // preparation; it remains the same live lease and current Car.
+
+        // Borrow the role-exchange witness after mutable responder preparation
+        // (Root2931); validate the SAME live Source/rigid owner here.
         let previous=if let Some(id)=handback_id {
             let v=self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id))).context("R2 previous owned lease must remain live")?;
-            let matrix=match car_transform(&v.car,&v.support,&world){
+            let matrix=if v.car.physical.is_some(){crate::native_ridden_host::matrix(&v.car,&v.support,&world)?}else{match car_transform(&v.car,&v.support,&world){
                 Ok(p)=>p.render_matrix_f64().to_cols_array_2d(),
                 Err(sop_core::presentation::ExtractError::Unready)=>hold!("actual_owned_handback_support"),
                 Err(e)=>anyhow::bail!("R2 previous owned pose: {e:?}"),
-            };
+            }};
             Some((id,&v.car,matrix))
         }else{None};
         let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;

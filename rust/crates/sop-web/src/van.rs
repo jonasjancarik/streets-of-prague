@@ -577,10 +577,12 @@ impl Owner {
             .transpose()
             .map_err(player_error)?;
         let (car, support) = self.body(game)?;
-        let pose = sop_core::presentation::car_transform(car, support, ground)
-            .map_err(player_error)?
-            .render_matrix_f64()
-            .to_cols_array_2d();
+        let pose=if let Some(source)=&car.physical{
+            let Ok(frame)=source.handoff(car)else{return Ok(false);};
+            sop_core::presentation::Transform{origin:frame.origin,axes:frame.axes}.render_matrix_f64().to_cols_array_2d()
+        }else{
+            sop_core::presentation::car_transform(car,support,ground).map_err(player_error)?.render_matrix_f64().to_cols_array_2d()
+        };
         if !sop_core::play::native_car::ready(car, ground, 1. / 60.) {
             return Ok(false);
         }

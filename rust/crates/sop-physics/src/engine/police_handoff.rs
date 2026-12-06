@@ -1,4 +1,4 @@
-//! Actual Source police/medical authority transfer. Old motion is retained until a real
+//! Actual canonical Source four-wheel authority transfer. Old motion is retained until a real
 //! replacement body exists; return is limited to genuine Source ground support.
 use super::*;
 use sop_core::{
@@ -17,15 +17,17 @@ fn matrix(frame: &Handoff) -> [[f64; 4]; 4] {
     .to_cols_array_2d()
 }
 impl Hatch {
-    pub(in super::super) fn insert_responder(
+    pub(in super::super) fn insert_responder(backend:&mut Backend,car:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        if !(super::super::ridden::responder_profile(car)||super::super::ridden::live_burn_profile(car)){return Err(Error::ForeignSource);}
+        Self::insert_source_four_wheel(backend,car,m,sequence)
+    }
+    pub(in super::super) fn insert_source_four_wheel(
         backend: &mut Backend,
         car: &Car,
         m: [[f64; 4]; 4],
         sequence: u64,
     ) -> Result<Self, Error> {
-        if !(super::super::ridden::responder_profile(car)||super::super::ridden::live_burn_profile(car)) {
-            return Err(Error::ForeignSource);
-        }
+        if !super::super::ridden::four_wheel_profile(car){return Err(Error::ForeignSource);}
         let frame = car
             .physical
             .as_ref()
@@ -90,7 +92,7 @@ impl Hatch {
             };
         }
         if !self.matches(car)
-            || !(super::super::ridden::responder_profile(car)||super::super::ridden::live_burn_profile(car))
+            || !super::super::ridden::four_wheel_profile(car)
             || car.external_motion.is_some()
         {
             return Err(Error::ForeignSource);
@@ -106,7 +108,9 @@ impl Hatch {
         let (_, q, t) = wanted.to_scale_rotation_translation();
         let actual = b.position();
         let velocity = b.velocity_at_point(actual.translation);
-        if (Vector::from_array(t.to_array()) - actual.translation).length() > 1e-8
+        if [self.reference_up-frame.reference_up,self.steer-frame.steer,self.pedal-frame.pedal,self.gear-frame.gear,self.reverse_wait-frame.reverse_wait].into_iter().any(|v|v.abs()>1e-8)
+            ||self.had_ground!=frame.contact.into_iter().any(|v|v)
+            || (Vector::from_array(t.to_array()) - actual.translation).length() > 1e-8
             || (Rotation::from_array(q.to_array()) * Vector::X - actual.rotation * Vector::X)
                 .length()
                 > 1e-8
@@ -117,6 +121,15 @@ impl Hatch {
             || (b.angvel() - render(frame.angular_velocity)).length() > 1e-8
         {
             return Err(Error::ForeignSource);
+        }
+        Ok(())
+    }
+    pub(in super::super) fn validate_import_at(&self,backend:&Backend,car:&Car,m:[[f64;4];4])->Result<(),Error>{
+        self.validate_import(backend,car)?;
+        if self.importing{
+            let b=&backend.world.bodies[self.body()];
+            let actual=glam::DMat4::from_rotation_translation(glam::DQuat::from_array(b.rotation().to_array()),glam::DVec3::from_array(b.position().translation.to_array())).to_cols_array_2d();
+            if actual.into_iter().flatten().zip(m.into_iter().flatten()).any(|(a,b)|!b.is_finite()||(a-b).abs()>1e-8){return Err(Error::ForeignSource);}
         }
         Ok(())
     }
