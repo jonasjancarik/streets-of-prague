@@ -11885,8 +11885,15 @@ mod startup_tests {
         assert!(Options::try_parse_from(args).unwrap().validate_resume().is_err());
         let mut complete=args.to_vec();complete.push("--rapier-r2");
         assert!(Options::try_parse_from(complete.clone()).unwrap().validate_resume().is_ok());
+        let mut missing_bank=complete.clone();missing_bank.push("--trams");
+        assert!(Options::try_parse_from(missing_bank).is_err(),"the complete scheduled Tram model bank remains required");
+        let mut missing_service=complete.clone();missing_service.extend(["--tram-model-cache","trams.bin"]);
+        assert!(Options::try_parse_from(missing_service).is_err(),"a model cache alone cannot activate the Tram service");
         complete.extend(["--trams","--tram-model-cache","trams.bin"]);
-        assert!(Options::try_parse_from(complete).is_err(),"real rail bank remains required");
+        // The complete five-kind/full-route bank is loaded and authenticated by
+        // NativeTram's actual prepared-service worker. Parsing a filename does
+        // not qualify its contents, but all real consumer flags now exist.
+        assert!(Options::try_parse_from(complete).unwrap().validate_resume().is_ok());
     }
 
     #[test]
