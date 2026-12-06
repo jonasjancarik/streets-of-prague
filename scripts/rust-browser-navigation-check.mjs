@@ -5,6 +5,24 @@
 // only: no performance, visual or device qualification is claimed here.
 import assert from 'node:assert/strict';
 
+// Serialized directly by Playwright: the map canvas publishes synchronously
+// even when __rust.step has deliberately stopped the world animation loop.
+export function mapPicturePublished(){
+ const m=globalThis.__rust?.map;if(!m?.shown()||!m.paused())return false;
+ const v=m.view(),s=m.segments(),c=m.canvas(),p=v?.picture;
+ return Number.isSafeInteger(p?.revision)&&p.revision>=0
+  &&Number.isSafeInteger(p.segments)&&p.segments>0&&s?.length===4*p.segments
+  &&Number.isFinite(c?.width)&&c.width>1&&Number.isFinite(c.height)&&c.height>1
+  &&c.backing?.[0]>1&&c.backing?.[1]>1;
+}
+export function assertMapClockHeld(before,after){
+ assert(before.game.paused&&after.game.paused,'the map keeps the actual Game paused');
+ assert(Number.isSafeInteger(before.fixed_steps)&&Number.isFinite(before.game.elapsed)&&Number.isFinite(before.progress.clock),'actual fixed-step/Game/Source clocks');
+ assert.equal(after.fixed_steps,before.fixed_steps,'map pause advanced fixed steps');
+ assert.equal(after.game.elapsed,before.game.elapsed,'map pause advanced Game time');
+ assert.equal(after.progress.clock,before.progress.clock,'map pause advanced Source time');
+}
+
 // Source satnav.ts signal() recomputed from the published turns/station/speed.
 function sourceSignal(turns,station,speed){
  if(!Number.isFinite(station)||!Number.isFinite(speed))return null;
@@ -257,8 +275,10 @@ export async function observeNavigation(page,out,record){
   await page.keyboard.press('KeyN');
   await page.waitForFunction(()=>__rust.map.shown(),null,{timeout:10000});
   assert(await page.evaluate(()=>__rust.map.paused()),'map holds the page-owned pause');
-  const frames=(await status()).frames;
-  await page.waitForFunction(f=>__rust.status().frames>f+2&&__rust.map.segments(),frames,{timeout:20000});
+  const held=await status();
+  const publication=await page.evaluate(()=>({picture:__rust.map.view()?.picture,segment_floats:__rust.map.segments()?.length??null,canvas:__rust.map.canvas()}));
+  record('navigation-map-opened',{attempt,frames:held.frames,fixed_steps:held.fixed_steps,elapsed:held.game.elapsed,clock:held.progress.clock,...publication});
+  await page.waitForFunction(mapPicturePublished,null,{timeout:20000});
   const pick=await page.evaluate(attempt=>{
    const v=__rust.map.view(),seg=__rust.map.segments(),c=__rust.map.canvas();
    const k=c.height/(2*v.half_height),[cx,cy]=v.picture.centre,want=[320,420,250][attempt]??300;let best=null;
@@ -277,10 +297,11 @@ export async function observeNavigation(page,out,record){
   const view=await page.evaluate(()=>__rust.map.view());
   const err=Math.hypot(view.selected.point[0]-pick.point[0],view.selected.point[1]-pick.point[1]);
   assert(err<=2*pick.metres_per_px,'CSS-pixel hit test lands on the clicked map point: '+err);
+  assertMapClockHeld(held,await status());
   await page.click('#map-go');
   await page.waitForFunction(()=>!__rust.map.shown(),null,{timeout:10000});
   assert(!(await page.evaluate(()=>__rust.map.paused())),'closing the map restores the previous (running) pause');
-  report.picks.push({pick,selected:view.selected,hit_error_m:err});
+  report.picks.push({pick,selected:view.selected,hit_error_m:err,publication});
   return view.selected;
  }
 
@@ -337,10 +358,15 @@ export async function observeNavigation(page,out,record){
  // The map over a pending route: rendering and the ribbon stay; Escape restores play.
  await page.keyboard.press('KeyN');
  await page.waitForFunction(()=>__rust.map.shown(),null,{timeout:10000});
- const mapFrames=(await status()).frames;
+ const mapHeld=await status(),mapFrames=mapHeld.frames;
+ // Unlike choose(), this checks actual world presentation under the paused
+ // map. Restart that loop explicitly; the next existing step() stops it again.
+ await page.evaluate(()=>__rust.resume());
  await page.waitForFunction(f=>__rust.status().frames>f+3,mapFrames,{timeout:20000});
  s=await status();
+ assertMapClockHeld(mapHeld,s);
  assert(s.directions.satnav.goal&&s.directions.ribbon.visible,'route stays shown while the map is up');
+ report.map_pause={frames:[mapFrames,s.frames],fixed_steps:s.fixed_steps,elapsed:s.game.elapsed,clock:s.progress.clock};
  await page.keyboard.press('Escape');
  await page.waitForFunction(()=>!__rust.map.shown(),null,{timeout:10000});
  assert(!(await page.evaluate(()=>__rust.map.paused())));
