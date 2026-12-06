@@ -317,6 +317,8 @@ impl Renderer {
         }
         Ok(())
     }
+    /// Exact current published geometry receipt; CPU-only support is not drawn.
+    pub fn source_tile_drawn(&self,ticket:Ticket)->bool{self.pages.get(&ticket).is_some_and(|p|p.ready)}
     pub fn commit_tile(&mut self, ticket: Ticket) {
         if let Some(page) = self.pages.get_mut(&ticket) {
             assert!(
