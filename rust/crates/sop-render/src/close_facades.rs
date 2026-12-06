@@ -7,6 +7,9 @@ use sop_world::{
     streaming::Ticket,
 };
 use std::sync::{Arc, Weak};
+/// Complete selected Source Max walls plus the unchanged physical held-flight envelope.
+pub const HELD_FLIGHT_GROUPS:usize=16;
+pub const MAX_GROUPS:usize=sop_world::building_close::MAX_SOURCE_WALLS+HELD_FLIGHT_GROUPS;
 pub struct Group<'a> {
     pub wall: u32,
     pub replace_wall: bool,
@@ -107,7 +110,7 @@ impl Renderer {
             .filter(|p| p.ready)
             .context("close current committed page absent")?;
         ensure!(
-            source.tile == ticket.tile && groups.len() <= 40,
+            source.tile == ticket.tile && groups.len() <= MAX_GROUPS,
             "close real source/page/group limit"
         );
         if let Some(old) = &page.close {

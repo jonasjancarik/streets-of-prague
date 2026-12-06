@@ -488,3 +488,18 @@ fn actual_probe_custom_boolean_preserves_opaque_members_and_other_consumers(){
  assert!(!saved.map.contains_key("probe"));let unsupported=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"probe":"future","future":{"keep":7}}"#)]));// Source graphics.ts uses own.probe ?1:0; opaque nonempty strings are truthy.
  assert!(unsupported.effective().unwrap().probe);assert_eq!(member(unsupported.custom().unwrap(),"probe"),r#""future""#);assert_eq!(member(unsupported.custom().unwrap(),"future"),r#"{"keep":7}"#);
 }
+
+#[test]
+fn actual_close_facade_tiers_follow_cached_effective_and_preserve_opaque_custom(){
+    for (key,walls,reach) in [("lowest",0,0.),("low",8,20.),("medium",12,27.),("high",24,42.),("ultra",36,56.),("max",54,84.)]{
+        let saved=store(&[("graphics","custom"),("graphicsCustom",&format!(r#"{{"street":"{key}","future":{{"keep":7}}}}"#))]);
+        let prefs=GraphicsPrefs::load(&saved);let actual=prefs.effective().unwrap().street;
+        let q=actual.close_facades().unwrap();assert_eq!((q.walls,q.reach,q.keep()),(walls,reach,reach+8.));
+        assert!(saved.log.is_empty());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
+        let mut foreign=actual;foreign.wall_reach+=0.1;assert!(foreign.close_facades().is_none());
+        let mut foreign=actual;foreign.walls=55;assert!(foreign.close_facades().is_none());
+        let mut foreign=actual;foreign.wall_reach=f64::NAN;assert!(foreign.close_facades().is_none());
+    }
+    let opaque=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"street":"future","future":{"keep":7}}"#)]));
+    assert_eq!(member(opaque.custom().unwrap(),"future"),r#"{"keep":7}"#);
+}

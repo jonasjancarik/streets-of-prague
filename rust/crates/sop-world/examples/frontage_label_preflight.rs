@@ -38,31 +38,48 @@ fn block<T>(f: impl Future<Output = T>) -> T {
         Poll::Pending => panic!("disk future unexpectedly pending"),
     }
 }
+fn selected_tiles(index:&MapIndex,args:&[String])->anyhow::Result<Vec<String>>{
+    let explicit=args.iter().filter(|a|!a.starts_with("--")).cloned().collect::<Vec<_>>();
+    let tiles=if args.iter().any(|a|a=="--all"){
+        anyhow::ensure!(explicit.is_empty(),"--all cannot silently replace explicit source tiles");
+        index.tile_ids().map(|t|format!("{}_{}",t.0,t.1)).collect()
+    }else{explicit};
+    anyhow::ensure!(!tiles.is_empty(),"actual indexed tiles required");
+    let mut seen=BTreeSet::new();
+    for key in &tiles{
+        let (i,j)=key.split_once('_').ok_or_else(||anyhow::anyhow!("actual source tile i_j"))?;
+        let tile=TileId(i.parse()?,j.parse()?);
+        anyhow::ensure!(index.contains_tile(tile)&&seen.insert(tile),"unknown or duplicate actual source tile");
+    }
+    Ok(tiles)
+}
+fn hex(hash:[u8;32])->String{hash.iter().map(|b|format!("{b:02x}")).collect()}
 fn main() -> anyhow::Result<()> {
     let args = std::env::args().collect::<Vec<_>>();
     anyhow::ensure!(args.len() >= 4, "DATA OUTPUT TILE...");
     let disk = Disk(PathBuf::from(&args[1]));
-    let index = Arc::new(MapIndex::decode(&block(disk.read("index.json"))?)?);
+    let index_raw=block(disk.read("index.json"))?;
+    let index = Arc::new(MapIndex::decode(&index_raw)?);
+    let tiles=selected_tiles(&index,&args[3..])?;
+    let mut provenance=Vec::new();
     let mut rows = Vec::new();
     let mut failures = BTreeMap::<String, usize>::new();
     let mut refused_profiles = BTreeMap::<String, usize>::new();
     let mut refused_clusters = Vec::new();
     let mut requests = BTreeSet::<(String, String)>::new();
-    for tile in args[3..].iter().filter(|a| !a.starts_with("--")) {
+    for tile in &tiles {
         let (i, j) = tile.split_once('_').unwrap();
         let id = TileId(i.parse()?, j.parse()?);
         let mut bytes = block(TileBytes::fetch(&disk, &index, id))?;
         block(bytes.fetch_shell(&disk, &index, building_shell::Request::Requested));
         let p = bytes.build_r1(index.clone(), None, None, || false)?;
-        let source = p
-            .shell
-            .as_ref()
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-            .as_ref()
-            .unwrap()
-            .close
-            .as_ref()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let shell=p.shell.as_ref().map_err(|e|anyhow::anyhow!("actual tile{tile} shell: {e}"))?;
+        let Some(shell)=shell else{
+            provenance.push(serde_json::json!({"tile":tile,"source_digest":hex(p.source_digest),"close":false,"reason":"actual Source shell absent"}));
+            continue;
+        };
+        let source=shell.close.as_ref().map_err(|e|anyhow::anyhow!("actual tile{tile} close source: {e}"))?;
+        provenance.push(serde_json::json!({"tile":tile,"source_digest":hex(p.source_digest),"close_digest":hex(source.digest),"close":true,"walls":source.walls.len()}));
         let labels = block(close::labels::Inputs::fetch(&disk, &index, id))?;
         for text in args.iter().filter_map(|a| a.strip_prefix("--point=")) {
             let (x, y) = text
@@ -132,7 +149,11 @@ fn main() -> anyhow::Result<()> {
                     );
                 }
             }
+            let mut missing_street=0;
             for street in &resolved.streets {
+                let text=street.name.to_uppercase()+"\n"+&street.caption.as_ref().unwrap().to_uppercase();
+                let hash=hex(sop_world::asset_hash::sha256(format!("street\0{text}").as_bytes()));
+                missing_street+=usize::from(!disk.0.join(format!("native-frontage-art/{hash}.json")).is_file());
                 requests.insert((
                     "street".into(),
                     street.name.to_uppercase()
@@ -159,14 +180,36 @@ fn main() -> anyhow::Result<()> {
             } else {
                 serde_json::Value::Null
             };
-            rows.push(serde_json::json!({"tile":tile,"wall":w.id,"parents":w.parents,"style":style,"look":look,"bounds":w.bounds,"normal":w.normal,"complete":complete,"street_offers":offers,"caption_bytes":caption_bytes,"caption_work":caption_work,"required_house_artworks":required,"missing_house_artworks":missing,"houses":resolved.houses.iter().map(|h|serde_json::json!({"cp":h.cp,"co":h.co,"mount":h.mount})).collect::<Vec<_>>(),"streets":resolved.streets.iter().map(|s|serde_json::json!({"name":s.name,"caption":s.caption,"key":s.key,"distance":s.distance,"mount":s.mount,"at":prepared.facade.complete().plate_mounts()[s.mount]})).collect::<Vec<_>>(),"memorial_mounts":prepared.facade.complete().plaque_mounts(),"primary_triangles":prepared.facade.triangle_counts(),"work":prepared.work,"peak_bytes":prepared.peak_bytes}));
+            rows.push(serde_json::json!({"tile":tile,"wall":w.id,"parents":w.parents,"style":style,"look":look,"bounds":w.bounds,"normal":w.normal,"complete":complete,"street_offers":offers,"caption_bytes":caption_bytes,"caption_work":caption_work,"required_house_artworks":required,"missing_house_artworks":missing,"required_street_artworks":resolved.streets.len(),"missing_street_artworks":missing_street,"houses":resolved.houses.iter().map(|h|serde_json::json!({"cp":h.cp,"co":h.co,"mount":h.mount})).collect::<Vec<_>>(),"streets":resolved.streets.iter().map(|s|serde_json::json!({"name":s.name,"caption":s.caption,"key":s.key,"distance":s.distance,"mount":s.mount,"at":prepared.facade.complete().plate_mounts()[s.mount]})).collect::<Vec<_>>(),"memorial_mounts":prepared.facade.complete().plaque_mounts(),"primary_triangles":prepared.facade.triangle_counts(),"work":prepared.work,"peak_bytes":prepared.peak_bytes}));
         }
     }
-    let result = serde_json::json!({"area":index.area,"source_tiles":&args[3..],"refused_profiles":refused_profiles,"refused_clusters":refused_clusters,"supported_clusters":rows.len(),"primary_refusals":failures,"missing_house_clusters":rows.iter().filter(|r|r["missing_house_artworks"].as_u64().unwrap()>0).count(),"street_clusters":rows.iter().filter(|r|!r["streets"].as_array().unwrap().is_empty()).count(),"memorial_clusters":rows.iter().filter(|r|!r["memorial_mounts"].as_array().unwrap().is_empty()).count(),"requests":requests.iter().map(|(role,text)|serde_json::json!({"role":role,"text":text})).collect::<Vec<_>>(),"clusters":rows});
-    std::fs::write(&args[2], serde_json::to_vec_pretty(&result)?)?;
+    let result = serde_json::json!({"area":index.area,"version":2,"source_index_sha256":hex(sop_world::asset_hash::sha256(&index_raw)),"source_tiles":tiles,"source_receipts":provenance,"all_indexed":args.iter().any(|a|a=="--all"),"refused_profiles":refused_profiles,"refused_clusters":refused_clusters,"supported_clusters":rows.len(),"primary_refusals":failures,"missing_house_clusters":rows.iter().filter(|r|r["missing_house_artworks"].as_u64().unwrap()>0).count(),"missing_street_clusters":rows.iter().filter(|r|r["missing_street_artworks"].as_u64().unwrap()>0).count(),"street_clusters":rows.iter().filter(|r|!r["streets"].as_array().unwrap().is_empty()).count(),"memorial_clusters":rows.iter().filter(|r|!r["memorial_mounts"].as_array().unwrap().is_empty()).count(),"requests":requests.iter().map(|(role,text)|serde_json::json!({"role":role,"text":text})).collect::<Vec<_>>(),"clusters":rows});
+    let report=serde_json::to_vec_pretty(&result)?;
+    std::fs::write(&args[2], &report)?;
+    if let Some(path)=args.iter().find_map(|a|a.strip_prefix("--requests=")){
+        anyhow::ensure!(path!=args[2],"requests must not overwrite the actual inventory");
+        let request=serde_json::json!({"version":2,"source_index_sha256":result["source_index_sha256"],"inventory_sha256":hex(sop_world::asset_hash::sha256(&report)),"source_tile_count":tiles.len(),"all_indexed":result["all_indexed"],"requests":result["requests"]});
+        let request=serde_json::to_vec(&request)?;
+        anyhow::ensure!(request.len()<=2*1024*1024&&requests.len()<=8192,"actual resolved artwork request bound; inventory remains required");
+        std::fs::write(path,request)?;
+    }
     println!(
         "{}",
         serde_json::json!({"supported_clusters":result["supported_clusters"],"primary_refusals":result["primary_refusals"],"missing_house_clusters":result["missing_house_clusters"],"street_clusters":result["street_clusters"],"memorial_clusters":result["memorial_clusters"],"output":args[2]})
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn all_selection_uses_actual_index_order_and_rejects_mixed_unknown_duplicate_tiles(){
+        let index=MapIndex::decode(include_bytes!("../../../tests/fixtures/ujezd/index.json")).unwrap();
+        let all=selected_tiles(&index,&["--all".into(),"--complete".into()]).unwrap();
+        assert_eq!(all,index.tile_ids().map(|t|format!("{}_{}",t.0,t.1)).collect::<Vec<_>>());
+        assert!(!all.is_empty());assert!(selected_tiles(&index,&["--all".into(),all[0].clone()]).is_err());
+        assert!(selected_tiles(&index,&[all[0].clone(),all[0].clone()]).is_err());
+        assert!(selected_tiles(&index,&["-1_-1".into()]).is_err());assert!(selected_tiles(&index,&["--complete".into()]).is_err());
+    }
 }

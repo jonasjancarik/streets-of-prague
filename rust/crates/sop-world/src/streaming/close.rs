@@ -7,7 +7,7 @@ impl Cache<crate::tile_job::PreparedTile> {
         source: &Arc<crate::building_close::Source>,
         next: Arc<Vec<Arc<crate::building_close::Complete>>>,
     ) -> Result<Arc<Vec<Arc<crate::building_close::Complete>>>> {
-        ensure!(next.len() <= 24, "Source close wall cap");
+        ensure!(next.len() <= crate::building_close::MAX_SOURCE_WALLS, "Source close wall cap");
         let row = self
             .entries
             .get_mut(&ticket.tile)

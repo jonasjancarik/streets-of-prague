@@ -350,3 +350,108 @@ batch. The production host retains 1_0 through cleanup and the next real support
 refresh, then releases it after a genuinely empty canonical selection. Cache
 credit and simulation time do not change. Native GPU and ordinary route
 acceptance remain owned by the combined integration candidate.
+
+
+## Canonical Source close-detail tier consumer
+
+Native close-interest now consumes the already cached Effective.street row.
+The authentic rows are Lowest0walls/0m, Low8/20m, Medium12/27m, High24/42m,
+Ultra36/56m and Max54/84m. New interest uses reach, an accepted fine wall keeps
+reach+8m and receives the same3m priority; movement refresh stays3m. A changed
+canonical row invalidates selection without requiring movement. Facing,
+Source wall geometry/parents, stable Native ticket/wall tie order and the actual
+current MapIndex/World/Source/ticket gates remain. No new preset/Street/Auto
+control is enabled: those whole-feature gates remain closed until other consumers
+are complete. No new save field or individual wall slider exists.
+
+The global54 selection envelope is the genuine Source Max count. Per-tile cold
+complete banks, contact-shade key admission and native rows all use that same
+constant. Renderer replacement metadata accepts54complete groups plus the
+unchanged16 independently supported stair groups =70. Physical stair/board/body
+banks remain unchanged; whole clusters that cannot enter those banks are deferred,
+not split. The existing two optional workers each retain the same64MiB job limit
+including actual Source/World input pins, decoding, production and returned result.
+All complete material/page/current-Source/support requirements remain mandatory.
+
+The retained Cache metadata quote preserves the entire historical24-wall formula
+and pays its54-wall form plus each extra row, two interest-staging envelopes,
+six complete-owner Arc slots, one renderer Group and four pointer slots for every
+extra semantic wall. Both accepted/requested typed inputs and cached Street row
+are paid too. The native status reports the compiled item sizes, total and delta;
+the focused Native typed-envelope test prints those exact target-layout numbers.
+Those numbers require Root's real compilation; this lane does not substitute
+host-inferred sizes. Allocation admission precedes replacement Vec creation and
+input publication; allocation/credit refusal retains the old accepted selection.
+Actual buffers drop before their retained metadata credit. Existing fine page and
+GPU replacement reservations still pay old/new/Queue overlap; failure keeps the
+old/coarse page. GPU recovery resets visibility and republishes only matching
+current Source owners, using the same cached canonical input.
+
+Existing ordinary observer commands stay:
+
+~~~powershell
+node scripts/rust-building-shell-smoke.mjs --close --binary=FROZEN.exe
+node scripts/rust-building-shell-smoke.mjs --praha --plates --binary=FROZEN.exe
+~~~
+
+Their normal Eye/third-person/overhead pictures now check the actual cached
+street input against close selection, paid metadata54/70 envelopes and unchanged
+16-flight limits. The existing paused recovery route checks its real accepted
+wall subset. An imported genuine Source Custom can be exercised through the
+existing rust-route-smoke --ui-only --first-person-check --seed-profile=PATH
+--seed-graphics route; this does not unlock a product preset or manufacture a
+new quality control. The observer retains all error rows for actual data issues.
+
+## Complete artwork inventory and current data limits
+
+The former route-only inventory is insufficient for all current Source walls.
+R140's missing key ed5f7c9d53ea0c0731cfa65484b41e0ca95475c4e2dbd4286057cc128cd19abd
+is the genuine complete house text84: SHA256(house + NUL +84), present in Home
+addresses/-1_-1.json (cell SHA256f9a5b2255ab32a0c159b40213504690157fa08a77f60fa99029e5d0de1716878).
+The present Home manifest has132artworks and Praha111. Their full indexed scopes
+are25 and14,595tiles respectively; these are actual source inventories, not a
+claim that all labels have already been produced.
+
+The existing CPU frontage_label_preflight example accepts --all, preserving the
+actual index's tile order. It records the exact index hash, actual tile
+Source digest, close Source digest and any actual absent-shell receipt. Unknown,
+duplicate or mixed --all/explicit tile requests refuse. Actual source/IO failure
+still errors; it is never interpreted as an empty wall. Its separate requests
+output is bounded by the generator's unchanged2MiB/8192 limits and authenticates
+the inventory hash and map index. A census exceeding those bounds is a real
+remaining data/workflow admission issue, not permission to clip labels or raise
+runtime budgets. The complete inventory is retained even on request-file refusal.
+
+Run the existing example once on Root's coherent graph with fresh output paths,
+then the canonical generator, then the same complete preparation again:
+
+~~~powershell
+# Root coordinates the build; the lane ran no Cargo or World production.
+cargo run --manifest-path rust/Cargo.toml -p sop-world --example frontage_label_preflight -- public/data/ujezd_now OWN/home-inventory.json --all --requests=OWN/home-requests.json --complete
+./scripts/rust-generate-frontage-art.ps1 -Requests OWN/home-requests.json -Data public/data/ujezd_now
+cargo run --manifest-path rust/Cargo.toml -p sop-world --example frontage_label_preflight -- public/data/ujezd_now OWN/home-after.json --all --complete
+# Repeat with the actual Praha index/data and fresh owned inventory paths.
+~~~
+
+The generator now consumes either the historical explicit request array or the
+canonical typed inventory/requests object. It verifies the actual map index and
+both pinned source/font profiles BEFORE any output mutation; those four hashes
+match in this lane. By default it never rewrites the tracked profile. Explicit
+-RegenerateProfile remains a separate reviewed source/font-profile operation.
+No font binary or reusable glyph inventory is introduced. Required artwork still
+refuses as a complete group when absent/mismatched; coarse appearance remains.
+
+The real wall5208 'Source modeled wall absent' remains explicitly unclassified
+until the actual source input/cluster inventory is executed. Source's producer
+returns null at !modeled || !pos.length, and Native has the corresponding guard;
+that structural match alone does not prove why this actual wall failed. Do not
+relabel it as supported or silently suppress the recorded error. All-map artwork
+production, actual sizeof/test execution, full Source54 selected fit and ordinary
+views/recovery remain Root's required acceptance. This source return does not
+claim all-map assets, global budget fit, performance or device qualification.
+
+Focused existing-module filters added: App
+persistence::graphics::tests::actual_close_facade_tiers_follow_cached_effective_and_preserve_opaque_custom;
+Native native_close_facades::quality_tests::source_max_close_metadata_pays_current_candidate_and_held_group_envelope;
+World example frontage_label_preflight test
+all_selection_uses_actual_index_order_and_rejects_mixed_unknown_duplicate_tiles.

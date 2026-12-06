@@ -1,9 +1,9 @@
 # Whole resolved label artwork, never reusable font/glyph software. Source uses
 # these installed system fonts. The source and font bytes are pinned in each
 # artwork receipt; no font binary is copied. Ordinary generated graphic use only.
-param([Parameter(Mandatory=$true)][string]$Requests,[Parameter(Mandatory=$true)][string]$Data)
+param([Parameter(Mandatory=$true)][string]$Requests,[Parameter(Mandatory=$true)][string]$Data,[switch]$RegenerateProfile)
 $ErrorActionPreference='Stop'
-if($PSVersionTable.PSEdition -eq 'Core'){ & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Requests $Requests -Data $Data; exit $LASTEXITCODE }
+if($PSVersionTable.PSEdition -eq 'Core'){ $extra=@();if($RegenerateProfile){$extra+='-RegenerateProfile'}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Requests $Requests -Data $Data @extra; exit $LASTEXITCODE }
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System;
@@ -49,10 +49,18 @@ public static class SourceFrontageArtwork {
 $repo=Split-Path $PSScriptRoot -Parent
 $requestPath=(Resolve-Path -LiteralPath $Requests).Path
 if((Get-Item -LiteralPath $requestPath).Length -gt 2MB){throw 'actual resolved request byte bound'}
-$rows=Get-Content -LiteralPath $requestPath -Encoding UTF8 -Raw|ConvertFrom-Json
+$inputRequests=Get-Content -LiteralPath $requestPath -Encoding UTF8 -Raw|ConvertFrom-Json
+# Accept the canonical actual-source preflight, or the historical explicit array.
+$inventory=$inputRequests.PSObject.Properties['requests']
+$rows=if($inventory){@($inputRequests.requests)}else{@($inputRequests)}
+if($inventory){
+ if($inputRequests.version -ne 2 -or $inputRequests.source_index_sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'actual frontage inventory provenance'}
+ $indexHash=(Get-FileHash -LiteralPath (Join-Path $Data 'index.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+ if($indexHash -cne $inputRequests.source_index_sha256){throw 'actual frontage inventory belongs to another map index'}
+}
 if($rows.Count -gt 8192){throw 'resolved artwork request count'}
 $output=Join-Path (Resolve-Path -LiteralPath $Data).Path 'native-frontage-art'
-New-Item -ItemType Directory -Force -Path $output|Out-Null
+# Validate the pinned production profile before any output mutation.
 $receipts=@();$total=0
 $profile=@{}
 foreach($role in @('house','street')){
@@ -60,7 +68,17 @@ foreach($role in @('house','street')){
  $source=if($role -eq 'house'){'src/houseNumbers.ts'}else{'src/streetPlates.ts'}
  $profile[$role]=@{fontSha256=(Get-FileHash -LiteralPath $font -Algorithm SHA256).Hash.ToLowerInvariant();sourceSha256=(Get-FileHash -LiteralPath (Join-Path $repo $source) -Algorithm SHA256).Hash.ToLowerInvariant()}
 }
-[IO.File]::WriteAllText((Join-Path $repo 'rust/assets/frontage-art-profile-v1.json'),(ConvertTo-Json -InputObject $profile -Depth 4 -Compress),[Text.UTF8Encoding]::new($false))
+$profilePath=Join-Path $repo 'rust/assets/frontage-art-profile-v1.json'
+if($RegenerateProfile){
+ # Deliberate source/font profile changes require an explicit separate review.
+ [IO.File]::WriteAllText($profilePath,(ConvertTo-Json -InputObject $profile -Depth 4 -Compress),[Text.UTF8Encoding]::new($false))
+}else{
+ $pinned=Get-Content -LiteralPath $profilePath -Encoding UTF8 -Raw|ConvertFrom-Json
+ foreach($role in @('house','street')){foreach($key in @('fontSha256','sourceSha256')){
+  if($pinned.$role.$key -cne $profile[$role][$key]){throw ('pinned frontage '+$role+' '+$key+' mismatch; profile unchanged')}
+ }}
+}
+New-Item -ItemType Directory -Force -Path $output|Out-Null
 foreach($row in $rows){
  $role=[string]$row.role;$text=[string]$row.text
  if($role -notin @('house','street') -or !$text -or $text.Length -gt 160){throw 'actual label request shape'}
