@@ -107,7 +107,7 @@ impl crate::Renderer {
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let scan_picture=self.picture(source.scan(),[assets::WIDTH,assets::WIDTH],true)?;
+        let scan_picture=self.picture(source.close(),[assets::WIDTH,assets::WIDTH],true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let scan = scan_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
