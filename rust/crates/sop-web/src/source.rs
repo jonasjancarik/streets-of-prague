@@ -761,7 +761,7 @@ impl State {
         ensure!(self.traffic.is_none()&&self.grounds.is_none(),"traffic city already prepared");
         let physics=self.physics.as_mut().context("traffic requires the actual Physical Scene")?;
         let epoch=physics.epoch;
-        let mut city=crate::traffic::City::new(&self.cache,&self.index,&self.coverage,epoch)?;
+        let mut city=crate::traffic::City::new(&self.cache,&self.index,&self.coverage,epoch,assets.start_population())?;
         city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
         city.view=Some(Box::new(assets.view(mvp,&city.graph)?));
         let source=crate::browser::FetchAssets(self.base.clone());
