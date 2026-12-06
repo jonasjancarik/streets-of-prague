@@ -24,9 +24,11 @@ impl ViewOrigin {
     pub const fn epoch(&self) -> Option<u32> {
         self.epoch
     }
-    /// Genuine same-map Scene publication may retain this accepted Source view.
+    /// Genuine same-map Scene publication may retain an already accepted view.
+    /// A cold owner has no view to retain: leave it uninitialized so its first
+    /// update still installs the actual actor point and Source height100.
     pub fn rebind_epoch(&mut self, epoch: u32) {
-        self.epoch = Some(epoch);
+        self.epoch = self.epoch.map(|_| epoch);
     }
 
     /// Existing accepted camera dt (zero while held), not Clock/Game elapsed.
@@ -90,5 +92,58 @@ impl ViewOrigin {
             radius,
             box_xy: (!street && photo.is_none()).then_some([half * aspect + 6., half + 6.]),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cold_publication_rebind_preserves_first_source_view_initialization() {
+        let actor = Actor {
+            point: [-4.871159071578785, -241.0456719457111],
+            velocity: [0., 0.],
+            height: 100.,
+            lead: 0.3,
+        };
+        let mut cold = ViewOrigin::default();
+        cold.rebind_epoch(7);
+        assert_eq!(cold.epoch(), None);
+        let view = cold.update(7, actor, 1., None, true, 55., 1.5, 0.).unwrap();
+        let fresh = ViewOrigin::default()
+            .update(7, actor, 1., None, true, 55., 1.5, 0.)
+            .unwrap();
+        assert_eq!(cold.epoch(), Some(7));
+        assert_eq!(view.point, actor.point);
+        assert_eq!(view.height, 100.);
+        assert_eq!(view.radius.to_bits(), fresh.radius.to_bits());
+        assert_eq!(view.box_xy, fresh.box_xy);
+    }
+
+    #[test]
+    fn stopped_same_map_rebind_keeps_the_accepted_follow_recipe() {
+        let actor = Actor {
+            point: [35., -120.],
+            velocity: [8., -3.],
+            height: 160.,
+            lead: 0.7,
+        };
+        let mut origin = ViewOrigin::default();
+        let accepted = origin
+            .update(3, actor, 1.5, None, false, 55., 1.5, 0.1)
+            .unwrap();
+        origin.rebind_epoch(4);
+        assert_eq!(origin.epoch(), Some(4));
+        let held = origin
+            .update(4, actor, 1.5, None, false, 55., 1.5, 0.)
+            .unwrap();
+        assert_eq!(
+            held.point.map(f64::to_bits),
+            accepted.point.map(f64::to_bits)
+        );
+        assert_eq!(held.height.to_bits(), accepted.height.to_bits());
+        assert_eq!(held.radius.to_bits(), accepted.radius.to_bits());
+        assert_eq!(held.box_xy, accepted.box_xy);
     }
 }
