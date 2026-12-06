@@ -184,7 +184,7 @@ impl Riders {
                 .ok_or(Error::ForeignSource)?;
             r.bike.commit_import(backend,&mut p.vehicle.car)?;
             let ctl = controls(&p.vehicle.car, p.intent)?;
-            let tires = r.bike.tire_targets(road, ctl.is_some())?;
+            let tires = r.bike.tire_targets(&p.vehicle.car,road, ctl.is_some())?;
             r.bike.update(
                 backend,
                 ctl,

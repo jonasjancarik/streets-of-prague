@@ -20,6 +20,7 @@ pub struct Hatch {
     vehicle: RaycastVehicle,
     spec: sop_core::vehicle::PhysicalSpec,
     tires: super::tires::Tires,
+    wheel_damage:Option<super::wheel_damage::Cache>,
     axles: sop_core::vehicle::Axles,
     mass: f64,
     base_props:rapier3d_f64::prelude::MassProperties,
@@ -199,6 +200,7 @@ impl Hatch {
             vehicle,
             spec,
             tires,
+            wheel_damage:None,
             axles,
             mass,
             base_props,
@@ -245,8 +247,15 @@ impl Hatch {
         }
         self.tires.targets(self.spec, road, driven)
     }
+    pub(super) fn source_tire_targets(&self,car:&Car,road:sop_core::vehicle::RoadConditions,driven:bool)->Result<super::tires::Targets,Error>{
+        let damage=super::wheel_damage::Cache::preview(self.wheel_damage,car)?;
+        let mut target=self.tire_targets(road,driven)?;
+        for (f,w) in target.friction_slip.iter_mut().zip(damage.wheels){*f*=w.grip;}
+        Ok(target)
+    }
     pub(super) fn tires_status(&self) -> serde_json::Value {
-        self.tires.status()
+        let mut value=self.tires.status();
+        value["source_wheel_damage"]=self.wheel_damage.map(|c|serde_json::json!({"version":c.version,"wheels":c.wheels})).unwrap_or(serde_json::Value::Null);value
     }
     pub(in super::super) fn validate_controls(controls:Option<Controls>)->Result<(),Error>{
         if ![
@@ -266,8 +275,10 @@ impl Hatch {
         backend: &mut Backend,
         controls: Option<Controls>,
         tires: super::tires::Targets,
+        source:&Car,
     ) -> Result<(), Error> {
         Self::validate_controls(controls)?;
+        let damage=super::wheel_damage::Cache::preview(self.wheel_damage,source)?;
         if self.tires.apply(self.vehicle.controller_mut(), tires)? {
             backend.world.wake_up(self.body(), true);
         }
@@ -343,7 +354,7 @@ impl Hatch {
             Drive::Awd => 0.48,
         };
         let command = VehicleCommand {
-            steering: [self.steer, self.steer, 0., 0.],
+            steering: std::array::from_fn(|i|if i<2{self.steer+damage.wheels[i].toe}else{damage.wheels[i].toe}),
             engine_force: std::array::from_fn(|i| {
                 // Rapier chooses engine_force INSTEAD OF brake when nonzero.
                 // Logical pedal smoothing stays intact; the real rear handbrake
@@ -365,6 +376,8 @@ impl Hatch {
         self.vehicle
             .update_before_step(&mut backend.world, FIXED_DT, &command)
             .map_err(|_| Error::Backend)?;
+        super::wheel_damage::scrub(&mut self.vehicle,&mut backend.world,damage.wheels,self.mass,if self.spec.drive==Drive::Fwd{0.6}else if self.spec.drive==Drive::Rwd{0.51}else{0.55})?;
+        self.wheel_damage=Some(damage);
         self.landing = None;
         let wheels = self.vehicle.controller().wheels();
         let ground = wheels.iter().any(|w| w.raycast_info().is_in_contact);
@@ -477,7 +490,7 @@ mod tests {
     }
     fn step(b: &mut Backend, h: &mut Hatch, c: &mut Car, ctl: Option<Controls>) {
         let tires = h.tire_targets(Default::default(), ctl.is_some()).unwrap();
-        h.update(b, ctl, tires).unwrap();
+        h.update(b, ctl, tires,c).unwrap();
         b.step();
         h.publish(b, 7, c).unwrap();
     }

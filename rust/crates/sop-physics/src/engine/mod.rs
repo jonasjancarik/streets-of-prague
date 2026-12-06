@@ -23,6 +23,7 @@ mod steps;
 pub mod prop_impacts;
 pub mod npc_prop_impacts;
 mod tires;
+mod wheel_damage;
 mod raycast_vehicle;
 #[allow(unused_imports)]
 // Public CPU carrier error type also remains usable by independent cook callers.

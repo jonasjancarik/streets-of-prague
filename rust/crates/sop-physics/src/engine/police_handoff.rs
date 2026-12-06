@@ -48,6 +48,7 @@ impl Hatch {
         let mut h = Self::insert_class(backend, car, m, car.four_wheel().ok_or(Error::ForeignSource)?.class, frame.is_some())?;
         h.sequence = sequence;
         if let Some(frame) = frame {
+            h.wheel_damage=frame.bent_by.map(|version|super::super::wheel_damage::Cache{version,wheels:frame.wheel_damage});
             h.reference_up = frame.reference_up;
             h.steer = frame.steer;
             h.pedal = frame.pedal;
@@ -69,7 +70,7 @@ impl Hatch {
                 .iter_mut()
                 .enumerate()
             {
-                w.steering = if i < 2 { frame.steer } else { 0. };
+                w.steering = if i < 2 { frame.steer+frame.wheel_damage[i].toe } else { frame.wheel_damage[i].toe };
             }
         }
         Ok(h)
@@ -103,6 +104,7 @@ impl Hatch {
             .ok_or(Error::ForeignSource)?
             .handoff(car)
             .map_err(|_| Error::ForeignSource)?;
+        if self.wheel_damage.map(|c|c.version)!=frame.bent_by||self.wheel_damage.map_or([sop_core::damage::WheelDamage::default();4],|c|c.wheels)!=frame.wheel_damage{return Err(Error::ForeignSource);}
         let b = &backend.world.bodies[self.body()];
         let wanted = glam::DMat4::from_cols_array_2d(&matrix(&frame));
         let (_, q, t) = wanted.to_scale_rotation_translation();
@@ -194,6 +196,8 @@ impl Hatch {
                 }
             }),
             contact: s.wheels.map(|w| w.in_contact),
+            wheel_damage:self.wheel_damage.map_or([sop_core::damage::WheelDamage::default();4],|c|c.wheels),
+            bent_by:self.wheel_damage.map(|c|c.version),
         };
         frame.validate(car).map_err(|_| Error::Invalid)?;
         Ok(frame)

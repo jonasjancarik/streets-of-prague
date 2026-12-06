@@ -2,6 +2,22 @@
 use crate::interaction::distance;
 use serde::{Deserialize, Serialize};
 pub const CAPACITY: usize = 8;
+/// Source physicalHandling.bend outputs, in the canonical four-wheel order.
+/// Geometry displacement stays in DentState; these are driving coefficients.
+#[derive(Clone,Copy,Debug,PartialEq,Serialize)]
+pub struct WheelDamage {pub toe:f64,pub grip:f64,pub scrub:f64}
+impl Default for WheelDamage{fn default()->Self{Self{toe:0.,grip:1.,scrub:0.}}}
+impl WheelDamage{
+    pub fn from_shift(shift:[f64;3],side:f64,track:f64)->Result<Self,DamageError>{
+        if !shift.into_iter().chain([side,track]).all(f64::is_finite)||track<=0.{return Err(DamageError::Invalid);}
+        let l=length3(shift[0],shift[1],shift[2]);
+        let out=Self{toe:(1.5*(-shift[0]*sign(side)).atan2(track)).clamp(-0.12,0.12),grip:0.5_f64.max(1.-2.5*l),scrub:0.35_f64.min(1.5*l)};
+        out.validate()?;Ok(out)
+    }
+    pub fn validate(self)->Result<(),DamageError>{
+        if ![self.toe,self.grip,self.scrub].into_iter().all(f64::is_finite)||self.toe.abs()>0.12||!(0.5..=1.).contains(&self.grip)||!(0. ..=0.35).contains(&self.scrub){return Err(DamageError::Invalid);}Ok(())
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Blow {
     pub x: f64,
@@ -292,6 +308,15 @@ impl DentState {
             |d| 1.4_f64.min(1.2 + 1.6 * d * 0.5),
             0.35,
         )
+    }
+    pub fn wheel_dynamics(&self,axles:crate::vehicle::Axles)->Result<[WheelDamage;4],DamageError>{
+        let mut out=[WheelDamage::default();4];
+        for (i,w) in out.iter_mut().enumerate(){
+            let x=if i<2{axles.front}else{axles.rear};let side=if i%2==0{axles.track/2.}else{-axles.track/2.};
+            let b=self.wheel_bend(x,axles.radius,-side);
+            *w=WheelDamage::from_shift([b[0],-b[2],b[1]],side,axles.track)?;
+        }
+        Ok(out)
     }
     pub fn wheel_bend(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
         let m = self.displacement(x, y, z);
