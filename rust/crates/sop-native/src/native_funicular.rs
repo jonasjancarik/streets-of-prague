@@ -208,6 +208,7 @@ impl State {
         clock: f64,
         camera: sop_core::Camera,
         street: bool,
+        quality:sop_app::persistence::graphics::Street,
     ) -> Result<()> {
         let Some(p) = &self.prepared else {
             return Ok(());
@@ -228,12 +229,7 @@ impl State {
             {
                 continue;
             }
-            let range = 50. * 1.25 * if self.close[id] { 1.15 } else { 1. };
-            self.close[id] = street
-                && (glam::DVec3::new(pose.point[0], pose.height, -pose.point[1])
-                    - glam::DVec3::from_array(camera.eye))
-                .length_squared()
-                    < range * range;
+            self.close[id]=street&&quality.few_near(self.close[id],(glam::DVec3::new(pose.point[0],pose.height,-pose.point[1])-glam::DVec3::from_array(camera.eye)).length_squared(),50.);
             let model = p.body_matrix(id,&pose);
             self.instances.push(sop_render::funicular::Instance {
                 car: id,
@@ -313,6 +309,8 @@ impl App {
             .funicular
             .status(self.gpu.as_ref().map(|g| &g.renderer));
         v["requested"] = self.options.funiculars.into();
+        let q=self.graphics_settings.inputs().street;
+        v["source_detail_policy"]=serde_json::json!({"few_reach":q.few_reach,"enter_m":50.*q.few_reach,"keep_m":50.*q.few_reach*1.15});
         v["time"] = self.tram_service.status(None)["time"].clone();
         v["near"] = self
             .funicular

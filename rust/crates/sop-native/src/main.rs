@@ -7867,7 +7867,7 @@ impl App {
         if self.camera.is_none() {
             return;
         }
-        if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,self.camera.unwrap(),tram_detail,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
+        if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,self.camera.unwrap(),tram_detail,self.graphics_settings.inputs().street.few_reach,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
         self.car_areas.begin();
         if let (Some(bus),Some(traffic),Some((motion,_)),Some(gpu))=(&mut self.bus_service.owner,&self.city_traffic,&self.city_motion,&mut self.gpu)&&let Err(error)=bus.update_pictures(&mut gpu.renderer,traffic,motion,&world,self.camera.unwrap(),tram_detail,40.,self.progress.clock.night(),self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)).and_then(|id|self.player_vehicle.retained_transform(native_motion::Key::City(id)).map(|pose|(id,&self.game.car,pose,self.bus_service.driver.is_some()))),match self.cockpit.map(|c|c.body){Some(CockpitBody::Bus(id))=>Some(id),_=>None},&mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world)){self.bus_service.gpu_error=Some(format!("{error:#}"));}
         // Source main applies this horizontal jitter only to the overhead camera.
@@ -8318,9 +8318,9 @@ impl App {
             if let Err(error)=result{self.stop_bank.error=Some(format!("stop bank presentation: {error:#}"));}
             if let Some(stream)=&self.streaming{for _ in 0..2{match owner.work(&stream.cache){Ok(Some(work))=>{let proxy=self.proxy.clone();self.runtime.spawn_blocking(move||{let done=work.run();let _=proxy.send_event(Event::StopImagePrepared(Box::new(done)));});},Ok(None)=>break,Err(e)=>{self.stop_bank.error=Some(format!("stop image reservation: {e:#}"));break;}}}}
         }
-        if self.options.ferries&&let Err(e)=self.ferries.picture(&mut gpu.renderer,&world,self.camera.unwrap(),render_detail){self.ferries.gpu_error=Some(format!("{e:#}"));}
-        if self.options.boats&&let Err(e)=self.boats.picture(&mut gpu.renderer,self.camera.unwrap(),render_detail){self.boats.gpu_error=Some(format!("{e:#}"));}
-        if self.options.funiculars&&let Err(e)=self.funicular.picture(&mut gpu.renderer,&world,self.progress.clock.t,self.camera.unwrap(),render_detail){self.funicular.gpu_error=Some(format!("{e:#}"));}
+        if self.options.ferries&&let Err(e)=self.ferries.picture(&mut gpu.renderer,&world,self.camera.unwrap(),render_detail,self.graphics_settings.inputs().street){self.ferries.gpu_error=Some(format!("{e:#}"));}
+        if self.options.boats&&let Err(e)=self.boats.picture(&mut gpu.renderer,self.camera.unwrap(),render_detail,self.graphics_settings.inputs().street){self.boats.gpu_error=Some(format!("{e:#}"));}
+        if self.options.funiculars&&let Err(e)=self.funicular.picture(&mut gpu.renderer,&world,self.progress.clock.t,self.camera.unwrap(),render_detail,self.graphics_settings.inputs().street){self.funicular.gpu_error=Some(format!("{e:#}"));}
         let c = &g.car;
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by

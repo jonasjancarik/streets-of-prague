@@ -509,3 +509,20 @@ fn actual_close_facade_tiers_follow_cached_effective_and_preserve_opaque_custom(
     let opaque=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"street":"future","future":{"keep":7}}"#)]));
     assert_eq!(member(opaque.custom().unwrap(),"future"),r#"{"keep":7}"#);
 }
+
+#[test]
+fn large_source_models_keep_exact_street_near_hysteresis_and_reject_invalid_distances(){
+    for key in ["lowest","low","medium","high","ultra","max"]{
+        let q=Street::from_source(key).unwrap();
+        for base in [12.,32.,50.,60.]{
+            let enter=base*q.few_reach;let keep=enter*1.15;
+            assert!(q.few_near(false,(enter-1.).powi(2),base));
+            assert!(!q.few_near(false,enter*enter,base));
+            assert!(q.few_near(true,(keep-1.).powi(2),base));
+            assert!(!q.few_near(true,keep*keep,base));
+        }
+        assert!(!q.few_near(true,f64::INFINITY,50.));assert!(!q.few_near(true,f64::NAN,50.));
+        assert!(!q.few_near(true,-1.,50.));assert!(!q.few_near(true,1.,f64::INFINITY));
+        assert!(!q.few_near(true,1.,-50.));let mut invalid=q;invalid.few_reach=f64::NAN;assert!(!invalid.few_near(false,0.,50.));
+    }
+}

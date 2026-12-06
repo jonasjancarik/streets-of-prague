@@ -78,6 +78,15 @@ pub struct Street {
 pub struct CloseFacades{pub walls:usize,pub reach:f64}
 impl CloseFacades{pub const fn keep(self)->f64{self.reach+8.}}
 impl Street{
+    /// streetQuality.ts streetNear: exact strict squared-distance hysteresis.
+    /// Above/invalid distances cannot reveal detail; canonical cached rows and
+    /// finite nonnegative model reaches are the live input domain.
+    pub fn few_near(self,shown:bool,distance2:f64,base:f64)->bool{
+        if !distance2.is_finite()||distance2<0.||!base.is_finite()||base<0.||!self.few_reach.is_finite()||self.few_reach<0.{return false;}
+        let reach=base*self.few_reach*if shown{1.15}else{1.};
+        let limit=reach*reach;limit.is_finite()&&distance2<limit
+    }
+
     /// Validate only at admission/change; render/selection reads this typed row.
     pub fn close_facades(self)->Option<CloseFacades>{
         ["lowest","low","medium","high","ultra","max"].into_iter()

@@ -1,5 +1,6 @@
 // Real Source moorings + ordinary walking/pedalling. No actor/boat pose commands.
 import assert from 'node:assert/strict';
+import {sourceDetailPolicy,detailShots} from './rust-source-detail-reach.mjs';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
 import {trafficDetours} from './rust-bus-traffic-walk.mjs';
 import {treeDetours} from './rust-rapier-underpass-tree-walk.mjs';
@@ -9,7 +10,8 @@ export function boat(s){const b=s.boat;assert(b?.requested&&b.ready&&!b.error&&!
 function seated(s,id){const b=boat(s);assert(b.active&&b.rider===id);const p=b.boats[id];assert(p.live&&p.kind!=='cruise'&&Number.isFinite(p.z));assert.equal(s.game.walker.x,p.x);assert.equal(s.game.walker.y,p.y);assert.equal(s.game.walker.h,p.h);assert.equal(s.game.walker.vx,0);assert.equal(s.game.walker.vy,0);return p;}
 export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,recordWalkRoute,kinds=['pedal','swan']}){
  assert(kinds.length>0&&kinds.length<=2&&new Set(kinds).size===kinds.length&&kinds.every(k=>k==='pedal'||k==='swan'));
- let s=await call({op:'status'});boat(s);const money=s.progress.money,completed=[];let quayRefusal=null;const trafficBypass=trafficDetours({controlBatch:3}),treeBypass=treeDetours();
+ shot=detailShots(shot,'boat',50,undefined);
+ let s=await call({op:'status'});boat(s);sourceDetailPolicy(s,'boat',50,undefined);const money=s.progress.money,completed=[];let quayRefusal=null;const trafficBypass=trafficDetours({controlBatch:3}),treeBypass=treeDetours();
  const onObstruction=async context=>(await trafficBypass.onObstruction(context))||(await treeBypass.onObstruction(context));
  // Authenticated existing footway points and dry lower-quay corridors. The
  // nearest graph endpoint is ABOVE a real retaining wall; it is not a landing.
