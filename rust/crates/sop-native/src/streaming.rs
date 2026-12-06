@@ -51,7 +51,7 @@ const POLE_NATIVE_BYTES:usize=0;
 /// Ground relief/sky-view atlas slots: the 49 resident pages, the one R1
 /// replacement page that coexists with its old page, and one spare.
 pub(crate) const GROUND_RELIEF_CAPACITY:u32=51;
-const CPU_ADMISSION_BYTES:usize=sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
+const CPU_ADMISSION_BYTES:usize=sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* independent required sign quote and unused loan */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* prepaid waiting actor buffer */
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
@@ -134,6 +134,8 @@ pub struct Streaming {
     last_demand: Option<Instant>,
     required_actor_gpu_wait: Option<usize>,
     reserved_actor_gpu: Option<sop_world::streaming::TemporaryGpu>,
+    required_sign_gpu_wait: Option<usize>,
+    reserved_sign_gpu: Option<sop_world::streaming::TemporaryGpu>,
     ready: bool,
     sources: Option<Arc<sop_world::tile_sources::TileSources>>,
     bin_catalogue: Option<Arc<sop_world::native_bins::Catalogue>>,
@@ -353,9 +355,11 @@ impl Streaming {
         self.route_error=None;self.start_navigation(runtime,proxy);
     }
     pub fn signs_requested(&self)->bool{self.signs_requested}
-    pub fn road_signs_status(&self,renderer:Option<&Renderer>)->serde_json::Value{self.road_signs.status(&self.cache,renderer)}
+    pub fn road_signs_status(&self,renderer:Option<&Renderer>)->serde_json::Value{let mut status=self.road_signs.status(&self.cache,renderer);status["actor_gpu_wait_bytes"]=serde_json::json!(self.required_sign_gpu_wait);status["reserved_actor_gpu_bytes"]=serde_json::json!(self.reserved_sign_gpu.as_ref().map(sop_world::streaming::TemporaryGpu::bytes));status}
     pub fn update_road_signs(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,walker:Option<[f64;2]>,street:bool)->Result<()>{
-        let result=self.road_signs.update(epoch,&self.cache,renderer,runtime,physics,walker,street);
+        let before=self.required_sign_gpu_wait;
+        let result=self.road_signs.update(epoch,&self.cache,renderer,runtime,physics,walker,street,&mut|bytes|reserve_actor_gpu_for(&self.cache,&mut self.required_sign_gpu_wait,&mut self.reserved_sign_gpu,bytes));
+        if before!=self.required_sign_gpu_wait{self.last_demand=None;}
         #[cfg(feature="rapier-physics")] physics.hold_sign_posts(!self.road_signs.props_ready()||!physics.post_sources_initialized(epoch)?);
         self.road_signs.error=result.as_ref().err().map(|e|format!("{e:#}"));
         anyhow::ensure!(result?,"Source standing signs actual page/support preparation pending");Ok(())
@@ -648,6 +652,8 @@ impl Streaming {
             last_demand: None,
             required_actor_gpu_wait: None,
             reserved_actor_gpu: None,
+            required_sign_gpu_wait: None,
+            reserved_sign_gpu: None,
             ready: false,
             sources,
             bin_catalogue,
@@ -726,7 +732,7 @@ impl Streaming {
             "facade_max_upload_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).max().unwrap_or(0),
             "land_use_max_upload_bytes":tile.land_use.as_ref().ok().and_then(Option::as_ref).and_then(|p|p.parts.iter().map(|p|p.gpu_bytes()).max()).unwrap_or(0)
         }))).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"coarse_pending":coarse,"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":self.constructor_required,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"required_sign_gpu_wait_bytes":self.required_sign_gpu_wait,"coarse_pending":coarse,"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":self.constructor_required,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),
@@ -751,17 +757,12 @@ impl Streaming {
         }
     }
     pub(crate) fn reserve_actor_gpu(&mut self, bytes:usize)->Option<sop_world::streaming::TemporaryGpu>{
-        if let Some(credit)=self.reserved_actor_gpu.take(){
-            if credit.bytes()==bytes{
-                debug_assert!(self.cache.owns_temporary_gpu(&credit));
-                self.required_actor_gpu_wait=None;
-                self.last_demand=None;
-                return Some(credit);
-            }
-            drop(credit);
-        }
-        self.cache.reserve_temporary_gpu(bytes)
+        let before=self.required_actor_gpu_wait;
+        let credit=reserve_actor_gpu_for(&self.cache,&mut self.required_actor_gpu_wait,&mut self.reserved_actor_gpu,bytes);
+        if before!=self.required_actor_gpu_wait{self.last_demand=None;}
+        credit
     }
+    fn actor_gpu_waiting(&self)->bool{self.required_actor_gpu_wait.is_some()||self.required_sign_gpu_wait.is_some()}
     pub fn invalidate(&mut self) {
         self.last_demand = None;
     }
@@ -821,6 +822,12 @@ impl Streaming {
         // still prevents the parking caller from retrying. Hold the exact loan
         // first, then let its real static-picture dependencies upload again.
         // Optional uploads cannot steal this space before the caller consumes it.
+        if let Some(bytes)=self.required_sign_gpu_wait
+            && let Some(credit)=self.cache.reserve_temporary_gpu(bytes){
+            self.reserved_sign_gpu=Some(credit);
+            self.required_sign_gpu_wait=None;
+            self.last_demand=None;
+        }
         if let Some(bytes)=self.required_actor_gpu_wait
             && let Some(credit)=self.cache.reserve_temporary_gpu(bytes){
             self.reserved_actor_gpu=Some(credit);
@@ -933,7 +940,7 @@ impl Streaming {
             // A refused mandatory actor transaction needs residency room, not
             // the source cooker's entire worker reservation. The typed exact
             // byte request remains with its real owner until admission.
-            if self.required_actor_gpu_wait.is_some() {
+            if self.actor_gpu_waiting() {
                 // Keep actual submitted page owners until the existing render-only
                 // retirement path transfers their bytes to its Queue fence. These
                 // are current payloads, not extra source jobs or actor support.
@@ -945,11 +952,11 @@ impl Streaming {
                     }
                 }
             }
-            let mandatory_residency=self.required_actor_gpu_wait.is_some()||self.parking_wire_priority().is_some()||!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
+            let mandatory_residency=self.actor_gpu_waiting()||self.parking_wire_priority().is_some()||!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
             if mandatory_residency {
                 let pinned=self.upgrades.render_pin().map(|t|t.tile);
                 demand.retain(|d| d.required || d.cpu_required || pinned==Some(d.tile));
-                if self.worker_pool.priority()||self.required_actor_gpu_wait.is_some(){
+                if self.worker_pool.priority()||self.actor_gpu_waiting(){
                     // A CPU support pin may also occur in the ordinary optional
                     // camera ring. The same applies to a refused actual actor
                     // buffer quote: its next real loan precedes optional art.
@@ -1282,6 +1289,8 @@ impl Streaming {
         // CPU geometry, collision and source jobs keep their existing owners.
         self.required_actor_gpu_wait=None;
         self.reserved_actor_gpu=None;
+        self.required_sign_gpu_wait=None;
+        self.reserved_sign_gpu=None;
         self.last_demand=None;
         self.shadow_failed_gpu=None;
         self.uploads.clear();
@@ -1979,11 +1988,51 @@ impl sop_core::boats::Waters for BoatWaters<'_,'_>{
  fn fences_block(&self,x:f64,y:f64,r:f64,up:f64)->bool{sop_world::models::boats::WaterView{world:|x,y|self.ground.boat_world(x,y)}.fences_block(x,y,r,up)}
 }
 
+/// A loan here is still unused: no GPU resource has been allocated. Matching
+/// consumption never touches another owner's wait/reservation. Live current or
+/// Queue-owned resource credit is retained by its existing publication owner.
+fn reserve_actor_gpu_for<T>(cache:&sop_world::streaming::Cache<T>,wait:&mut Option<usize>,reserved:&mut Option<sop_world::streaming::TemporaryGpu>,bytes:usize)->Option<sop_world::streaming::TemporaryGpu>{
+    if let Some(credit)=reserved.take(){
+        if credit.bytes()==bytes&&cache.owns_temporary_gpu(&credit){*wait=None;return Some(credit);}
+        drop(credit);
+    }
+    let credit=cache.reserve_temporary_gpu(bytes);
+    *wait=if credit.is_none(){Some(bytes)}else{None};
+    credit
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use sop_core::play::{Game, PlayOptions};
     use sop_world::streaming::{Demand, TileId};
+
+    #[test]
+    fn sign_and_parking_actor_gpu_waits_preserve_independent_exact_loans(){
+        let cache=Cache::<()>::new(sop_world::streaming::Budget{gpu_bytes:128,..Default::default()}).unwrap();
+        let mut parking=cache.reserve_temporary_gpu(8);let mut parking_wait=Some(8);
+        let optional=cache.reserve_temporary_gpu(80).unwrap();
+        let mut signs=None;let mut sign_wait=None;
+        assert!(reserve_actor_gpu_for(&cache,&mut sign_wait,&mut signs,64).is_none());
+        assert_eq!(sign_wait,Some(64));assert_eq!(parking.as_ref().unwrap().bytes(),8);
+        // The real render retirement path keeps this loan until its Queue ACK.
+        drop(optional);signs=cache.reserve_temporary_gpu(64);assert!(signs.is_some());
+        assert!(cache.reserve_temporary_gpu(64).is_none(),"optional uploads cannot steal the chosen actor room");
+        drop(reserve_actor_gpu_for(&cache,&mut parking_wait,&mut parking,0));
+        assert_eq!(parking_wait,None);assert_eq!(signs.as_ref().unwrap().bytes(),64);
+        let current=reserve_actor_gpu_for(&cache,&mut sign_wait,&mut signs,64).unwrap();
+        assert_eq!(sign_wait,None);assert!(signs.is_none());assert_eq!(cache.gpu_limit(),64);
+        assert!(reserve_actor_gpu_for(&cache,&mut sign_wait,&mut signs,80).is_none());
+        assert_eq!(sign_wait,Some(80));assert_eq!(current.bytes(),64,"current actor is retained on replacement refusal");
+        drop(current);let replacement=reserve_actor_gpu_for(&cache,&mut sign_wait,&mut signs,80).unwrap();
+        assert_eq!(sign_wait,None);let queued=cache.reserve_temporary_gpu(32).unwrap();
+        assert!(reserve_actor_gpu_for(&cache,&mut sign_wait,&mut signs,32).is_none());
+        drop(queued);let next=reserve_actor_gpu_for(&cache,&mut sign_wait,&mut signs,32).unwrap();
+        assert_eq!(cache.gpu_limit(),16);drop(next);drop(replacement);assert_eq!(cache.gpu_limit(),128);
+        let foreign=Cache::<()>::new(sop_world::streaming::Budget{gpu_bytes:128,..Default::default()}).unwrap();
+        signs=foreign.reserve_temporary_gpu(64);let authentic=reserve_actor_gpu_for(&cache,&mut sign_wait,&mut signs,64).unwrap();
+        assert!(cache.owns_temporary_gpu(&authentic));assert_eq!(foreign.gpu_limit(),128);
+    }
 
     fn test_coverage(cols: u32, rows: u32, tile: f64) -> Coverage {
         let tiles: Vec<_> = (0..cols)

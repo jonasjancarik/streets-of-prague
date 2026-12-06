@@ -104,9 +104,13 @@ impl State {
         physics: &mut crate::native_physics_main::State,
         walker: Option<[f64; 2]>,
         street: bool,
+        actor_gpu: &mut impl FnMut(usize)->Option<TemporaryGpu>,
     ) -> Result<bool> {
         self.props_ready = false;
+        self.waiting = true;
         if self.epoch != epoch {
+            // Cancel only this owner's unused prior-Scene reservation.
+            drop(actor_gpu(0));
             #[cfg(feature = "rapier-physics")]
             self.kept.clear();
             // Same Cache keeps its current GPU/metadata credit across semantic resets.
@@ -135,7 +139,7 @@ impl State {
         }
         if renderer.road_signs_status().is_none() {
             let _cold = Self::cpu(cache, 2 * 1024 * 1024)?;
-            let mut candidate = Self::gpu(cache, FRAME_GPU)?;
+            let Some(mut candidate) = actor_gpu(FRAME_GPU) else {return Ok(false);};
             runtime.block_on(renderer.prepare_road_signs())?;
             self.finish_gpu(cache, &mut candidate, renderer)?;
         }
@@ -170,12 +174,15 @@ impl State {
         #[cfg(feature = "rapier-physics")]
         if physics.sign_posts_requested() {
             self.props_ready = physics.post_sources_initialized(epoch)?
-                && self.update_props(epoch, cache, renderer, runtime, physics, walker, street)?;
+                && self.update_props(epoch, cache, renderer, runtime, physics, walker, street, actor_gpu)?;
         }
         #[cfg(feature = "rapier-physics")]
         if !physics.sign_posts_requested() { self.props_ready = true; }
         #[cfg(not(feature = "rapier-physics"))]
         { self.props_ready = true; }
+        // Optional standing art must not refill space ahead of the selected
+        // physical transaction that is holding the sole next solve.
+        if !self.props_ready {return Ok(false);}
         for ticket in live {
             let tile = cache
                 .resident(ticket.tile)
@@ -301,6 +308,7 @@ impl State {
         physics: &mut crate::native_physics_main::State,
         walker: Option<[f64; 2]>,
         street: bool,
+        actor_gpu: &mut impl FnMut(usize)->Option<TemporaryGpu>,
     ) -> Result<bool> {
         use crate::native_physics::sign_posts::LiveSource;
         if !physics.post_sources_initialized(epoch)? { return Ok(true); }
@@ -418,7 +426,7 @@ impl State {
                     4
                 };
             let _cpu = Self::cpu(cache, 2 * 32 * 1024 * 1024)?;
-            let mut candidate = Self::gpu(cache, 2 * bound)?;
+            let Some(mut candidate) = actor_gpu(2 * bound) else {return Ok(false);};
             let base = image(&source, role, ids, 64 * 1024 * 1024)?
                 .context("retained Source sign art absent")?;
             let emit = if ids.is_empty() {
@@ -450,7 +458,7 @@ impl State {
             .map(|p| std::mem::size_of_val(p.vertices()))
             .sum::<usize>();
         let picture_changed = !renderer.road_signs_actors_current(&wanted);
-        let mut candidate = Self::gpu(cache, if picture_changed { 2 * bytes } else { 0 })?;
+        let Some(mut candidate) = actor_gpu(if picture_changed { 2 * bytes } else { 0 }) else {return Ok(false);};
         let mut sources = Vec::new();
         sources.try_reserve_exact(CAP)?;
         for p in &wanted {
