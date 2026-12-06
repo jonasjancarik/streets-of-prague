@@ -1,17 +1,10 @@
-#[allow(dead_code)] // Same cold acknowledgement used by the included mip producer.
-#[path = "../src/gpu_ready.rs"]
-mod gpu_ready;
-#[path = "../src/building_plaster_base.rs"]
-mod building_plaster_base;
-#[path = "../src/building_plaster_mips.rs"]
-mod building_plaster_mips;
+use sop_render::{building_plaster_base, building_plaster_mips as m};
 #[path = "../src/canonical_hash.rs"]
 mod canonical_hash;
 #[allow(dead_code)] // include-only carrier exercises a subset of device-loss helpers
 #[path = "../src/device_loss.rs"]
 mod device_loss;
 use building_plaster_base::*;
-use building_plaster_mips as m;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -247,15 +240,12 @@ fn gpu_api_owner_accessors_and_send_are_compile_checked_without_a_device() {
         let _ = (r.texture(), r.mip_count(), r.source_version(), r.plan());
     }
     fn signature(
-        d: &wgpu::Device,
-        q: &wgpu::Queue,
-        o: &Arc<()>,
-        loss: &device_loss::DeviceLossState,
+        renderer: &sop_render::Renderer,
         b: &CanonicalPlasterBase,
     ) {
         #[cfg(not(target_arch = "wasm32"))]
         fn send<T: Send>(_: T) {}
-        let future = m::prepare(d, q, o, loss, b, format(), wgpu::DownlevelFlags::all());
+        let future = renderer.prepare_stone_plaster(b);
         #[cfg(not(target_arch = "wasm32"))]
         send(future);
         #[cfg(target_arch = "wasm32")]
