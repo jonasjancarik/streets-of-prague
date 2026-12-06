@@ -1,6 +1,12 @@
 # Rust engine port: remaining-stage ledger
 
-## Combined R110 integration, 6 December
+## Current R111 integration, 6 December
+
+Whole Source filtering52a8ac94 and Native build identity/version notice9f12272c
+are integrated. Their prior coherent production/default/test declarations and
+the unchanged packaging33-pass/11-asset-skip evidence are reused. The combined
+Native production and ordinary settings/identity acceptance remain pending;
+no Native update feed, automatic download or live version request is claimed.
 
 Browser18279636/source43a1a8d7 passes cold walking, Original Hatch boarding,
 real engine/tyre/horn audio, a muted horn causing actual pedestrian reaction,
@@ -17,23 +23,34 @@ Nativebe4695db/source43a1a8d7 gets past the old lamp witness fault and reaches
 support in51_59. Integrated22aae4de publishes the authenticated same-body CPU
 support demand independently of GPU page visibility. Its focused support and
 lamp cases all execute and pass, including the unchanged refusal guard. The
-combined departure/parked-car route remains pending.
+combined04ad3b44 route1796522616814-10324 gets past it and reaches730 Scene
+steps, then refuses canonical standing-contact preflight Limit. The owner is
+fixing actual conservative two-dimensional candidate work, retaining all actors,
+scratch and work bounds. This complete lifecycle remains failed/open.
 
 Complete browser radio38928b93 includes actual-owner warm/linger, epoch-safe
 station memory, Source policy controls, bounded storage/media, saves and host
 wiring. Nine shared policy/rule tests and twelve media/UI tests pass; strict
-Wasm and production link pass. Actual radio route, both backend coverage and
-full audio/platform acceptance remain open. No external Claude worker runs.
+Wasm and production link pass. Actual1e3eb80d receipt1796522784840-31740 completes
+the bounded radio controls/media/save check using local station fixtures, including
+the expected failed station. The later route audit fails because the existing
+1,089,740B paid radio loan was absent from named host owners.2fb6509d attributes
+the actual loan and keeps strict equality; complete moving route, both backend
+coverage and full audio/platform acceptance remain open. No Claude worker runs.
 
 Shadefd040c80 now streams every genuine candidate through the existing bounded
 plane-overlay cells instead of refusing at the query-bank boundary. It retains
 geometry/output/work limits and pays its actual scratch. The existing plane
-reference passes; the real2_2 probe reaches490 contributing candidates, then
+reference passes; the real2_2 probe reaches490 overlapping candidates, then
 refuses the existing overlay-cell limit at face280 (work8,271,260,
 bytes8,140,552). The failed receipt is preserved; the presentation owner is
-removing proven no-effect cuts without changing geometry or limits. Native
+removing proven no-effect cuts without changing geometry or limits. That whole
+correctione637e832 and its focused common World/Physics/probe build pass; the
+plane reference passes but real2_2 still refuses overlay cells at the same face
+(work8,574,721/bytes8,140,552). Arrangement complexity remains a real blocker.
+Native
 feature/default/Wasm strict checks and both production links pass. Native04ad3b44
-and matching browser1e3eb80d are frozen; the native route is running first.
+and matching browser1e3eb80d are frozen; both actual failed runs are preserved.
 This common batch covers the compatible changes. Unchanged accepted
 bike/tram/headlight/stair/UI lifecycles are reused; failed receipts remain failed.
 
