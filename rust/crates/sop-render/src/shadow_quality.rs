@@ -44,10 +44,11 @@ impl Quality {
     pub const fn lamp_texture_bytes(self) -> u64 {
         lamp_texture_bytes(self.lamp_size)
     }
+    pub const fn close_texture_bytes(self)->u64{crate::lamp_shadows::close::texture_bytes(self.lamp_level>=3)}
     pub const fn gpu_allowance_bytes(self) -> u64 {
         crate::sun_shadows::GPU_ALLOWANCE_BYTES - crate::sun_shadows::TEXTURE_BYTES
             + self.sun_texture_bytes()
-            + crate::lamp_shadows::GPU_ALLOWANCE_BYTES
+            + crate::lamp_shadows::GPU_ALLOWANCE_BYTES -crate::lamp_shadows::close::ATLAS_BYTES+self.close_texture_bytes()
             - crate::street_lamps::MAP_BYTES
             + self.lamp_texture_bytes()
     }
@@ -80,4 +81,18 @@ impl crate::Renderer {
     pub fn shadow_quality(&self) -> Quality {
         self.shadow_quality
     }
+}
+
+#[cfg(test)]
+mod resource_tests{
+ #[test]
+ fn inactive_posed_lamp_atlas_keeps_real_d2_binding_and_exact_level3_invoice(){
+  use crate::lamp_shadows::close;let mut q=super::Quality::default();
+  let off=close::extent(false);assert_eq!([off.width,off.height,off.depth_or_array_layers],[1,1,1]);
+  let full=close::extent(true);assert_eq!([full.width,full.height,full.depth_or_array_layers],[6144,2048,1]);
+  assert_eq!(close::texture_bytes(false),u64::from(off.width)*u64::from(off.height)*u64::from(off.depth_or_array_layers)*4);assert_eq!(close::texture_bytes(true),50_331_648);
+  let baseline=q.gpu_allowance_bytes();assert_eq!(q.close_texture_bytes(),4);for level in 0..3{q.lamp_level=level;assert_eq!(q.close_texture_bytes(),4);assert_eq!(q.gpu_allowance_bytes(),baseline);}
+  q.lamp_level=3;assert_eq!(q.close_texture_bytes(),50_331_648);assert_eq!(q.gpu_allowance_bytes()-baseline,50_331_644);assert_eq!(q.sun_size,2048);assert_eq!(q.lamp_size,2048);
+  let lookup=include_str!("street_lamps/lookup.wgsl");assert!(lookup.contains("var lamp_close:texture_depth_2d;"),"actual binding17 is D2, not three layers");
+ }
 }

@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 pub const ATMOSPHERE_BUFFER_BYTES: u64 = 304 + crate::street_lamps::UNIFORM_BYTES+400+crate::lamp_shadows::GPU_BUFFER_BYTES;
-pub const ATMOSPHERE_TEXTURE_BYTES: u64 = 17_839_936 + crate::street_lamps::MAP_BYTES+crate::sun_shadows::TEXTURE_BYTES+4+crate::lamp_shadows::close::ATLAS_BYTES;
+pub const ATMOSPHERE_TEXTURE_BYTES: u64 = 17_839_936 + crate::street_lamps::MAP_BYTES+crate::sun_shadows::TEXTURE_BYTES+4+crate::lamp_shadows::close::DISABLED_BYTES;
 /// Actual host camera matrices/physical viewport. Current source draw admission
 /// requires a centered Core perspective camera, not the pure off-axis ray oracle.
 #[derive(Clone, Copy, Debug)]
@@ -228,7 +228,7 @@ impl AtmosphereBytes {
     pub const SOURCE: Self = Self {
         uniform: 304 + crate::street_lamps::UNIFORM_BYTES+400+crate::lamp_shadows::GPU_BUFFER_BYTES,
         bank: 17_774_400,
-        noise: 65_536,lamps:crate::street_lamps::MAP_BYTES,sun_shadows:crate::sun_shadows::TEXTURE_BYTES+4,lamp_close:crate::lamp_shadows::close::ATLAS_BYTES,
+        noise: 65_536,lamps:crate::street_lamps::MAP_BYTES,sun_shadows:crate::sun_shadows::TEXTURE_BYTES+4,lamp_close:crate::lamp_shadows::close::DISABLED_BYTES,
     };
     pub const fn textures(self) -> u64 {
         self.bank + self.noise+self.lamps+self.sun_shadows+self.lamp_close
@@ -312,7 +312,7 @@ pub struct ReadyAtmosphere {
 }
 impl ReadyAtmosphere {
     pub fn bytes(&self) -> AtmosphereBytes {
-        AtmosphereBytes { sun_shadows:self.sun_shadows.size as u64*self.sun_shadows.size as u64*4+4,
+        AtmosphereBytes { lamp_close:u64::from(self.lamps.close.texture.width())*u64::from(self.lamps.close.texture.height())*4,sun_shadows:self.sun_shadows.size as u64*self.sun_shadows.size as u64*4+4,
             lamps:crate::shadow_quality::lamp_texture_bytes(self.lamps.size),bank:u64::from(self._textures[0].width())*u64::from(self._textures[0].height())*4,..AtmosphereBytes::SOURCE }
     }
     pub fn preparation_upload_bytes(&self) -> u64 {

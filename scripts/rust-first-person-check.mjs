@@ -295,6 +295,7 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
     assert(!state.error,state.error);
     assert(state.settings.open&&state.pause_menu.state.open&&state.game.paused,'Graphics left Settings or the pause');
     assert.deepEqual(freeze(state),held,'Settings > Graphics advanced gameplay, clock or body');
+    if(g().shadow_resource_ready){assert.deepEqual(g().posed_lamp_resource_extent,view().shadows.lamp_level>=3?[6144,2048,1]:[1,1,1],'actual accepted posed-lamp texture extent');}
   }
   async function select(row) {
     for(let i=0;i<6&&state.settings.selected!==row;i++)await act('down');
