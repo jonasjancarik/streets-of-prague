@@ -91,7 +91,7 @@ mod tests{
         assert_eq!(motion.reconcile_completed_source_contacts(&mut game,&mut traffic,&ids),Err(Error::Sequence));
         motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
         let pose=(game.car.x,game.car.y,game.car.h,game.car.vx,game.car.vy,game.car.w,game.car.origin,game.car.axes,game.elapsed);
-        let touched:std::collections::BTreeSet<_>=motion.events.iter().flat_map(|e|[e.a,e.b]).filter_map(|key|match key{Key::City(id)=>Some(id),Key::Foreground=>None}).collect();
+        let touched:std::collections::HashSet<_>=motion.events.iter().flat_map(|e|[e.a,e.b]).filter_map(|key|match key{Key::City(id)=>Some(id),Key::Foreground=>None}).collect();
         let bad_id=motion.events.iter().find_map(|e|if e.a==Key::Foreground{if let Key::City(id)=e.b{Some(id)}else{None}}else{None}).expect("actual touched peer after Original in the event stream");
         let mut peer_pointers=Vec::new();
         for &id in &touched{
@@ -109,7 +109,7 @@ mod tests{
         assert_eq!(std::ptr::from_ref(game.car.physical.as_deref().unwrap()),pointer);
         assert_eq!((game.car.x,game.car.y,game.car.h,game.car.vx,game.car.vy,game.car.w,game.car.origin,game.car.axes,game.elapsed),pose);
         assert!(game.car.physical.as_ref().unwrap().handoff(&game.car).is_ok());
-        assert_eq!(motion.seen.iter().copied().collect::<std::collections::BTreeSet<_>>(),touched,"whole actual touched full-ID union reconciled");
+        assert_eq!(motion.seen,touched,"whole actual touched full-ID union reconciled");
         for (id,pointer) in peer_pointers{
             let car=&traffic.vehicle(id).unwrap().car;
             assert_eq!(std::ptr::from_ref(car.physical.as_deref().unwrap()),pointer);
