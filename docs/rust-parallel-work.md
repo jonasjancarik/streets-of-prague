@@ -2,25 +2,29 @@
 
 ## Current critical path and owners
 
-1. Integration owns R135 combined candidate2f77: handback/Police ownership,
-   exact browser Police graph funding, quay upload and wet-driver presentation.
-   R134 all strict gates pass. Batch one build/affected cases, then serialize
-   ordinary native, browser full-profile and visual checks; reuse unchanged data.
-2. Physics owner bus_recovery returned1143, integrated. Its next observable
-   feature is real Artic owned/ridden support using the existing canonical
-   readiness extent and unchanged Pins64. Police16/full mode and legacy Physical
-   import remain explicit required follow-ons.
-3. Presentation owner lighting_recovery returned reflected seated drivers and
-   Source probe expectations, integrated. It now owns the actual people sun-map
-   coverage timeout that stops Settings before probe acceptance. No probe On/Off,
-   complete mirror family or visual/performance completion is claimed.
-4. Browser/platform owner sedan_recovery returned whole CPU Police picture,
-   retirement/Search funding and independent Look name lifetime, integrated.
-   Corrected full browser run is Root-owned. Resume preserved Unix packaging
-   drafts after actual integration failures are resolved; SDK/device gates stay.
-5. Claude Opus high completed authorized address lookup. F1 help is prepared,
-   not running, pending separate task-specific private-source approval.
-   Configured cap8; current runtime allocation4 including integration.
+1. Integration owns the compatible AA/damaged-wheel/probe-donor candidate after
+   R140 all strict/build gates pass. Seventeen executed affected cases pass;
+   four fixture failures are preserved and corrected in the next batch. Native
+   1ac48798 stalls before movement on four required ground pages; matching browser
+   40e23896 is running the full Source profile with contextual F1. Device runs
+   stay serialized. Reuse unchanged accepted geometry/lifecycle evidence.
+2. Physics owner bus_recovery returned whole Source bent-wheel toe/grip/scrub
+   and authentic heavy/Police fixtures, integrated. Its next observable behavior
+   is one authenticated completed contact-tail reconciliation into the same
+   Physical owner before the sole Rapier handoff, preserving unknown/stale guards.
+3. Presentation owner lighting_recovery returned full150m cube donor interest,
+   integrated without a fit/device claim. It prioritizes the actual cold Native
+   distance/required-page stall, then authentic Source tree-wood variants. No
+   false-ready, visibility/content cuts or timeout increases.
+4. Graphics/platform owner sedan_recovery returned fixed auxiliary lamp-map AA
+   classification and genuine Off-only recovery in the existing observer,
+   integrated. It now owns complete Source close-facade count/reach/keep behavior
+   with actual54 selection/16 retained-stairs metadata prepaid in existing global
+   budgets. Full presets/Auto stay gated by their other missing consumers.
+5. Authorized Claude map/address work and locally completed browser F1 are
+   integrated. No duplicate Claude worker is running. Configured cap8; actual
+   Codex runtime slots4 including integration. Keep private-source task-specific
+   permission boundaries and no duplicate feature ownership.
 
 Never perform Git sparse/merge/checkout operations while tracked input paths are
 junctions into another worktree. Remove only verified link entries nonrecursively

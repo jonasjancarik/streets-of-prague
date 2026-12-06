@@ -423,9 +423,11 @@ fn actual_ujezd_network_two_snapshots_fit_captured_browser_headroom(){
     let (a,b)=drive.edges().iter().find_map(|a|drive.edges().iter().find(|b|a.serial()!=b.serial()&&a.raw().v==b.raw().u).map(|b|(a,b))).expect("actual connected drive pair");
     let from=a.raw().pts[0];let to=*b.raw().pts.last().unwrap();
     let paid=budget.usage().bytes;
+    let network_before=first.retained_bytes();
     let way=first.route(&drive,&walk,from,to,None,&mut near).unwrap().expect("actual connected Source route");
     assert_eq!(way.line().pts().first(),Some(&from));assert_eq!(way.line().pts().last(),Some(&to));assert!(way.valid(&drive,&walk));
-    drop(way);assert_eq!(budget.usage().bytes,paid,"actual route scratch and escaping Way refund completely");
+    let candidate_growth=first.retained_bytes()-network_before;
+    drop(way);assert_eq!(budget.usage().bytes,paid+candidate_growth,"only the actual retained Network candidate cache remains; route scratch and escaping Way refund completely");
     drop((first,near));
     for (d,w) in receipts{drive.release(d).unwrap();walk.release(w).unwrap();}
     assert_eq!(budget.usage().bytes,0);

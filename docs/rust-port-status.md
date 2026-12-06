@@ -1,5 +1,41 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R140/R141 on 6 December
+
+R140 d97de8d2 passes Native feature/default and Wasm strict, both production
+builds and affected library/Native/route builds. Seventeen executed affected
+cases pass, including actual Source Mánes base/top/all55 triangles and unchanged
+support, actual parked-peer issuer boundaries, shared help/shaders, cold Scene,
+heap/streaming and Source ordered boundary queries. Two heavy setup fixtures,
+a bare-ID issuer assertion and a retained candidate-cache refund expectation
+failed; original receipts remain failed. Corrections use canonical paints,
+explicit genuine legacy long-body refusal, actual lease witnesses and exact
+retained Network growth; no runtime guard or memory ceiling is weakened.
+
+Native033ace5a Settings UI-only1796565756753-21032 passes people/probe views and
+GPU recreation after the real first-bind sample fix. AA switching still refuses
+an installed-family mismatch. The auxiliary one-sample HDR lamp map had been
+misclassified as primary world; corrected role and Off-only recovery coverage
+are integrated. No successful0/4 device switch is claimed yet. Finite-map-edge
+probe captures do not establish full150m donor coverage. Actual cube AABB donor
+interest/readiness, latched anchors and truthful edge refusal are now integrated,
+with type/device/fit acceptance pending.
+
+Frozen Native1ac48798 ordinary route1796567215574-26536 fails before any step:
+physics/presentation ready, ground false, four required pages missing, zero
+pending jobs. Presentation owns the actual distance-interest/admission blocker;
+no false readiness or timeout extension. Matching Wasm40e23896 full Source
+profile/F1 run is in progress. Frozen binaries and earlier failed receipts stay.
+
+Whole shared Source damaged-wheel coefficients, version cache, bounded handoff
+and current-load/friction-limited scrub are integrated for the existing sole
+Rapier step. Typed controller storage remains in the same19MiB quote/guard;
+actual aggregate fit, moving damage and all-class acceptance remain required.
+Authenticated completed contact-tail reconciliation is the ordered next slice.
+Full Source close-facade consumer and tree-wood detail follow independently.
+Physical is the only mode; all remaining stages and browser/platform gates stay.
+
+
 ## Current integration, R138 on 6 December
 
 R135b all three strict gates, both production builds and affected library/Native
