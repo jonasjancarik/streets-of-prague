@@ -1,4 +1,5 @@
 //! Shared source tunnel textures. Decode/mips are readiness work, never draw work.
+mod filtering;
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageDecoder, codecs::webp::WebPDecoder};
 use std::io::Cursor;
@@ -177,13 +178,7 @@ struct Finish {
     bind: wgpu::BindGroup,
 }
 impl TunnelMaterials {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        camera: &wgpu::BindGroupLayout,
-        format: wgpu::TextureFormat,
-        chains: &[TextureChain; 2],
-    ) -> Self {
+    pub(crate) fn new(device:&wgpu::Device,queue:&wgpu::Queue,camera:&wgpu::BindGroupLayout,format:wgpu::TextureFormat,chains:&[TextureChain;2],filtering:crate::texture_filtering::Filtering)->Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shared tunnel finish layout"),
             entries: &[
@@ -205,7 +200,7 @@ impl TunnelMaterials {
                 },
             ],
         });
-        let sampler = device.create_sampler(&sampler_descriptor());
+        let sampler = device.create_sampler(&filtering.sampler(sampler_descriptor()));
         let finishes = std::array::from_fn(|i| {
             let chain = &chains[i];
             let base = &chain.levels[0];

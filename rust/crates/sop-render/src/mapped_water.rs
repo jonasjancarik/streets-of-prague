@@ -171,6 +171,7 @@ pub(crate) struct Ready {
     quality_queued:std::sync::atomic::AtomicU8,
 }
 impl Ready {
+    pub(crate) fn publish_filtering(&mut self,asphalt:wgpu::BindGroup){self.asphalt=asphalt;}
     pub(crate) fn river(&self) -> &crate::source_river_mirror::RiverSink {
         &self.river
     }

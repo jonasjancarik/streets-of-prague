@@ -37,6 +37,7 @@ pub mod shared_atmosphere;
 pub mod street_lamps;
 pub mod sun_shadows;
 pub mod shadow_quality;
+pub mod texture_filtering;
 pub mod lamp_shadows;
 pub mod shared_lighting;
 pub mod sky_admission;
@@ -191,6 +192,8 @@ pub struct Renderer {
     shared_lighting: Option<shared_lighting::ReadyLighting>,
     shared_atmosphere: Option<shared_atmosphere::ReadyAtmosphere>,
     shadow_quality: shadow_quality::Quality,
+    texture_filtering: texture_filtering::Filtering,
+    texture_filtering_revision:u64,
     street_lamps:Option<street_lamps::Ready>,
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
@@ -504,6 +507,8 @@ impl Renderer {
             shared_lighting: None,
             shared_atmosphere: None,
             shadow_quality: Default::default(),
+            texture_filtering: Default::default(),
+            texture_filtering_revision:0,
             street_lamps:None,
             source_generation: 0,
             source_scene: None,
@@ -630,7 +635,7 @@ impl Renderer {
         atmosphere.check(&self.lighting_owner, light.atmosphere_resources().3)?;
         let started = Instant::now();
         let plaster = self.prepare_stone_plaster(base).await?;
-        let ready = native_stone::ReadyNativeStone::prepare_with_samples_and_quality(
+        let ready = native_stone::ReadyNativeStone::prepare_with_samples_shadow_and_filtering(
             &self.adapter,
             &self.device,
             &self.queue,
@@ -643,6 +648,7 @@ impl Renderer {
             initial,
             samples,
             self.shadow_quality(),
+            self.texture_filtering,
         )
         .await?;
         self.native_stone = Some(ready);
@@ -757,6 +763,7 @@ impl Renderer {
             &self.camera_layout,
             self.format,
             &chains,
+            self.texture_filtering,
         );
         if let Some(error) = scope.pop().await {
             anyhow::bail!("tunnel material preparation: {error}");

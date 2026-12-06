@@ -2996,7 +2996,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -3048,6 +3048,7 @@ impl App {
                 roof_quality:self.roof_edit_available(),
                 canopy:self.canopy_edit_available(),
                 light_fx:self.light_fx_edit_available(),
+                filtering:self.filtering_edit_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5184,6 +5185,7 @@ impl App {
         let source_lighting = self.options.source_lighting;
         let umbrella_capacity=self.options.crowd.then(||self.source_crowd_settings().capacity());
         let shadow_quality=self.effective_shadow_quality();
+        let texture_filtering=self.graphics_settings.filtering();
         let material_controls=self.graphics_settings.ground();
         // Owned accepted descriptor: the Send task must not borrow the App.
         // Keep roof/clutter/canopy from the same candidate snapshot.
@@ -5355,6 +5357,7 @@ impl App {
                     ).await?;
                 }
                 renderer.configure_shadow_quality(shadow_quality)?;
+                renderer.configure_texture_filtering(texture_filtering)?;
                 if streamed {
                     renderer.prepare_streaming().await?;
                     let uniform = initial_lighting

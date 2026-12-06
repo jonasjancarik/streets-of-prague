@@ -1,4 +1,5 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
+mod filtering;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 #[derive(Clone, Copy, Debug)]
@@ -317,7 +318,7 @@ impl crate::Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let noise = self.device.create_sampler(&wgpu::SamplerDescriptor {

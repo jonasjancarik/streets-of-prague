@@ -1,5 +1,6 @@
 //! Shared Source procedural bus geometry and bounded caption residency. The
 //! complete compressed catalogue stays CPU-owned; one binding serves all64 slots.
+mod filtering;
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -562,7 +563,7 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let layout = self

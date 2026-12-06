@@ -1,3 +1,5 @@
+#[path="filtering.rs"]
+mod filtering;
 use super::{Input,Model,Pool,Glow};
 use crate::{Renderer, diagnostics::DrawStats, source_scene::SCENE_FORMAT};
 use anyhow::{Context, Result, ensure};

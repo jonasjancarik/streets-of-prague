@@ -1,4 +1,5 @@
 //! Retained real eight-class source close pages, additive to the original far bank.
+mod filtering;
 use crate::{
     CameraUniform, Renderer,
     diagnostics::DrawStats,

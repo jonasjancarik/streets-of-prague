@@ -1,4 +1,5 @@
 //! Source surveyed pavement mosaic, sharing actual GRIT/weather/light owners.
+mod filtering;
 use crate::pavement_assets as assets;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
@@ -206,7 +207,7 @@ impl crate::Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let noise = self.device.create_sampler(&wgpu::SamplerDescriptor {
@@ -225,7 +226,7 @@ impl crate::Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 8,
+            anisotropy_clamp: self.texture_filtering.authored(8),
             ..Default::default()
         });
         let fv = far.create_view(&Default::default());

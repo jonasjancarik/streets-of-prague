@@ -1,5 +1,6 @@
 //! Retained Source metro pictures; no rides, post registration or knock.
 //! The bank consumes actual native placement and cold decoded Canvas prints.
+mod filtering;
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -587,7 +588,7 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let icon_sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {

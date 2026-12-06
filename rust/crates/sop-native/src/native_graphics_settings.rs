@@ -58,6 +58,7 @@ impl State {
         &self.inputs
     }
     pub(super) const fn ground(&self)->sop_world::ground_quality::Controls{self.ground}
+    pub(super) fn filtering(&self)->sop_render::texture_filtering::Filtering{sop_render::texture_filtering::Filtering::from_source(self.inputs.aniso).expect("accepted finite Source filtering")}
     pub(super) fn shadows(&self) -> sop_render::shadow_quality::Quality {
         shadow_request(self.inputs)
     }
@@ -222,6 +223,7 @@ impl App {
             Edit::Roof(change)=>self.graphics_roof(change),
             Edit::Canopy(on)=>self.graphics_canopy(on),
             Edit::LightFx(on)=>self.graphics_light_fx(on),
+            Edit::Filtering(chip)=>self.graphics_filtering(chip),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
             Edit::StreetDetail(on)=>self.graphics_street_detail(on),
             Edit::CloseRelief(on)=>self.graphics_close_relief(on),
@@ -273,13 +275,15 @@ impl App {
         let request = self.audio_preferences.graphics().effective();
         if request.as_ref().is_ok_and(|inputs| {
             self.gpu.as_ref().is_some_and(|g| {
-                g.renderer.shadow_quality() != {
+                g.renderer.texture_filtering().scale()!=inputs.aniso || g.renderer.shadow_quality() != {
                     let mut q = shadow_request(*inputs);
                     q.lamp_level = self.options.lamp_shadows.unwrap_or(q.lamp_level);
                     q
                 }
             })
         }) {
+            // Only these post inputs were actually accepted by their owner.
+            self.graphics_settings.inputs.post=drawn.glow;self.graphics_settings.inputs.ao=drawn.ao;
             self.graphics_settings.input_error =
                 Some("Source resource change requires a prepared quality transaction");
         } else {
@@ -391,6 +395,28 @@ impl App {
         match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_street_detail(on);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
             Err(error)=>{self.graphics_settings.refuse(Row::StreetDetail,&error);None}}
     }
+    pub(super) fn filtering_edit_available(&self)->bool{
+        self.shadow_edit_available()&&self.graphics_settings.pending_ground.is_none()
+            &&self.streaming.as_ref().is_some_and(|s|s.filtering_quiescent())
+    }
+    fn graphics_filtering(&mut self,chip:u8)->Option<Persistence>{
+        let request=(||->Result<Effective>{
+            anyhow::ensure!(self.filtering_edit_available(),"actual image material owner is busy or unavailable");
+            let next=self.audio_preferences.graphics().with_filtering(chip).map_err(anyhow::Error::msg)?.effective().map_err(anyhow::Error::msg)?;
+            let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.aniso=old.aniso;
+            anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current filtering kept");
+            let filtering=sop_render::texture_filtering::Filtering::from_source(next.aniso)?;
+            let gpu=self.gpu.as_mut().context("actual filtering renderer unavailable")?;let stream=self.streaming.as_ref().context("actual filtering Cache unavailable")?;
+            let quote=gpu.renderer.texture_filtering_invoice(filtering)?;
+            let credit=stream.cache.reserve_temporary_cpu(quote.cpu_bytes).context("same-cache complete filtering candidate CPU credit refused")?;
+            self.runtime.block_on(gpu.renderer.replace_texture_filtering(filtering,&stream.cache,&credit))?;
+            // Every old/new binding and the actual Queue acknowledgement have
+            // settled before this same loan drops or any preference is written.
+            Ok(next)
+        })();
+        match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_filtering(chip);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
+            Err(error)=>{self.graphics_settings.refuse(Row::TextureFiltering,&error);None}}
+    }
     pub(super) fn shadow_edit_available(&self)->bool {
         self.options.source_atmosphere && self.game.paused && !self.initializing && !self.suspended
             && !self.menu_loading && self.menu_candidate.is_none() && self.pending_restore.is_none()
@@ -480,6 +506,7 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             ground_preparing:self.graphics_settings.pending_ground.is_some(),
+            filtering:sop_app::persistence::graphics::filtering_chip(renderer.map_or(self.graphics_settings.inputs.aniso,|r|r.texture_filtering().scale())),
             look_ready:self.look_edit_available(),
             materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:sop_app::persistence::graphics::ground_fine_chip(c.ground_fine).unwrap_or(0),ground_flat:if c.ground_flat==8.{8}else{0},roofs:self.graphics_settings.inputs.roofs,clutter:self.graphics_settings.inputs.clutter,canopy:self.graphics_settings.inputs.canopy,lights:self.graphics_settings.inputs.lights}},
             shadows: {
@@ -534,6 +561,8 @@ impl App {
             "whole_preset_ready": false,
             "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],
             "input_cpu_bytes": INPUT_CPU_BYTES,
+            "texture_filtering":self.gpu.as_ref().map(|g|g.renderer.texture_filtering_status()),
+            "filtering_live_ready":self.filtering_edit_available(),
             "applied": s.applied,
             "refusals": s.refusals,
             "last_error": s.last_error,

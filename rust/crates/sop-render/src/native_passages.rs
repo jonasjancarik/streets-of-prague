@@ -1,4 +1,5 @@
 //! Source Basic lining and lit portals. Shares the actual scene camera/fog owner.
+mod filtering;
 use anyhow::{Context,Result,ensure};
 use std::{sync::Arc,time::Duration};
 pub mod assets;
@@ -38,7 +39,7 @@ impl crate::Renderer{
             wgpu::BindGroupLayoutEntry{binding:3,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None},
             wgpu::BindGroupLayoutEntry{binding:4,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None},]});
         let sampler=self.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("Source passage atlas bilinear/trilinear"),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,mipmap_filter:wgpu::MipmapFilterMode::Linear,anisotropy_clamp:1,..Default::default()});
-        let stock_sampler=self.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("Source shop stock anisotropy4"),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,mipmap_filter:wgpu::MipmapFilterMode::Linear,anisotropy_clamp:4,..Default::default()});
+        let stock_sampler=self.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("Source shop stock anisotropy4"),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,mipmap_filter:wgpu::MipmapFilterMode::Linear,anisotropy_clamp:self.texture_filtering.authored(4),..Default::default()});
         let pv=passage.create_view(&Default::default());let sv=shops.create_view(&Default::default());
         let finish=std::array::from_fn::<_,10,_>(|i|self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source per-chunk passage finish"),contents:bytemuck::cast_slice(&[i as u32,0,0,0]),usage:wgpu::BufferUsages::UNIFORM}));
         let binds=std::array::from_fn(|i|self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source passage finish and immutable atlases"),layout:&layout,entries:&[
