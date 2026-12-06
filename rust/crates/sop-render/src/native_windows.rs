@@ -1,5 +1,6 @@
 //! Source atlas glass1 and joinery5, within the explicit Native atmosphere profile.
 //! Opaque Lambert + emissive interiors/reflection. No scene/local-lamp claim.
+mod filtering;
 use crate::{
     CameraUniform,
     facade_atlas::CanonicalFacadeAtlas,
@@ -172,6 +173,7 @@ impl ReadyNativeWindow {
         display: &ReadyNativeDisplay,
         assets: &CanonicalFacadeAtlas,
         initial: &NativeWindowFrame,
+        filtering:crate::texture_filtering::Filtering,
     ) -> Result<Self> {
         validate_limits(&device.limits())?;
         stone.check(owner, shared)?;
@@ -201,17 +203,17 @@ impl ReadyNativeWindow {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let atlas_sampler = device.create_sampler(&sampler());
+        let atlas_sampler = device.create_sampler(&filtering.sampler(sampler()));
         let tables = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("source facade layer tables2176"),
             contents: bytemuck::cast_slice(&crate::facade_tables::TABLES),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let samplers = [
-            device.create_sampler(&crate::building_plaster_mips::material_sampler()),
-            device.create_sampler(&crate::native_stone::noise_sampler()),
-            device.create_sampler(&crate::native_display::sampler(false)),
-            device.create_sampler(&crate::native_display::sampler(true)),
+            device.create_sampler(&filtering.sampler(crate::building_plaster_mips::material_sampler())),
+            device.create_sampler(&filtering.sampler(crate::native_stone::noise_sampler())),
+            device.create_sampler(&filtering.sampler(crate::native_display::sampler(false))),
+            device.create_sampler(&filtering.sampler(crate::native_display::sampler(true))),
         ];
         let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("source window prepared textures"),
@@ -756,6 +758,7 @@ impl crate::Renderer {
             display,
             assets,
             initial,
+            self.texture_filtering,
         )
         .await?;
         self.native_windows = Some(ready);

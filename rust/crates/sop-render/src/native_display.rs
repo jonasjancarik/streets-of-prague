@@ -1,6 +1,7 @@
 //! Complete source display9 branch, within the explicit Native atmosphere profile.
 //! Opaque Lambert + emissive interiors/reflection and shared mapped shadow0 lamps.
 //! Scene reflections and full Source shadow tiers remain separate.
+mod filtering;
 use crate::{
     CameraUniform,
     display_textures::CanonicalDisplayTextures,
@@ -120,6 +121,7 @@ impl ReadyNativeDisplay {
         assets: &CanonicalDisplayTextures,
         initial: &NativeDisplayFrame,
         shared_strips: Option<&wgpu::Texture>,
+        filtering:crate::texture_filtering::Filtering,
     ) -> Result<Self> {
         validate_limits(&device.limits())?;
         stone.check(owner, shared)?;
@@ -150,10 +152,10 @@ impl ReadyNativeDisplay {
         let shop_view = shops.create_view(&Default::default());
         let strip_view = strips.create_view(&Default::default());
         let samplers = [
-            device.create_sampler(&crate::building_plaster_mips::material_sampler()),
-            device.create_sampler(&crate::native_stone::noise_sampler()),
-            device.create_sampler(&sampler(false)),
-            device.create_sampler(&sampler(true)),
+            device.create_sampler(&filtering.sampler(crate::building_plaster_mips::material_sampler())),
+            device.create_sampler(&filtering.sampler(crate::native_stone::noise_sampler())),
+            device.create_sampler(&filtering.sampler(sampler(false))),
+            device.create_sampler(&filtering.sampler(sampler(true))),
         ];
         let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("source display prepared textures"),
@@ -499,6 +501,7 @@ impl crate::Renderer {
             self.car_environment
                 .as_ref()
                 .and_then(crate::car_environment::CarEnvironment::strips_texture),
+            self.texture_filtering,
         )
         .await?;
         let shared = ready.strips_shared;

@@ -1,5 +1,6 @@
 //! Complete procedural Source ambulance pages, real livery and authored wheel
 //! parts. One shared GPU family serves actual service/owned/loose full IDs.
+mod filtering;
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -484,7 +485,7 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let entries = [

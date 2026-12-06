@@ -343,8 +343,8 @@ impl Renderer {
         let plate_view = registration.create_view(&Default::default());
         let instrument_view = instrument.create_view(&Default::default());
         let weave_view = weave.create_view(&Default::default());
-        let instrument_sampler = self.device.create_sampler(&textures::sampler(true));
-        let weave_sampler = self.device.create_sampler(&textures::sampler(false));
+        let instrument_sampler = self.device.create_sampler(&self.texture_filtering.sampler(textures::sampler(true)));
+        let weave_sampler = self.device.create_sampler(&self.texture_filtering.sampler(textures::sampler(false)));
         let material_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("formed one complete material binding"),
             layout: &material_layout,

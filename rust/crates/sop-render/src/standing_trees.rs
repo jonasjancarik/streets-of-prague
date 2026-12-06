@@ -1,5 +1,6 @@
 //! Retained actual Source standing tree pages; placement and NativeKnown cells
 //! are immutable World outputs. This does not install tree rigid bodies/shadows.
+mod filtering;
 pub mod assets;
 mod frame;
 mod fine_leaves;
@@ -243,7 +244,7 @@ impl crate::Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let bark_sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
@@ -252,7 +253,7 @@ impl crate::Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {

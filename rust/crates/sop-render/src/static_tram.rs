@@ -148,6 +148,7 @@ impl Mask {
 }
 const GPU_BYTES: u64 = 32 + 1 + 16;
 impl Ready {
+    pub(crate) fn publish_filtering(&mut self,asphalt:wgpu::BindGroup,pavement:wgpu::BindGroup){self.asphalt=asphalt;self.pavement=pavement;}
     pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
         ensure!(
             Arc::ptr_eq(&self.owner, &r.lighting_owner)

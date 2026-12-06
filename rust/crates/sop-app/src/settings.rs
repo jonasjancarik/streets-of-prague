@@ -65,7 +65,7 @@ pub enum Row {
     Water,
     MotionBlur,
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, ShadowBack,
-    MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,RoofBack,
+    MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,RoofBack,
 }
 pub const ORDER: [Row; ITEMS as usize] = [
     Row::CameraView,
@@ -91,7 +91,7 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
 const MATERIAL_ORDER:[Row;ITEMS as usize]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::MaterialBack];
-const ROOF_ORDER:[Row;5]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::RoofBack];
+const ROOF_ORDER:[Row;6]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::RoofBack];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Materials {pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8,pub roofs:bool,pub clutter:bool,pub canopy:bool,pub lights:bool}
 impl Default for Materials{fn default()->Self{Self{look:true,close_relief:true,street_detail:true,ground_fine:2,ground_flat:8,roofs:true,clutter:true,canopy:true,lights:true}}}
@@ -117,6 +117,7 @@ pub enum Edit {
     Roof(crate::persistence::graphics::RoofEdit),
     Canopy(bool),
     LightFx(bool),
+    Filtering(u8),
     Look(bool),
     CloseRelief(bool),
     StreetDetail(bool),
@@ -145,6 +146,7 @@ pub struct Supports {
     pub roof_quality:bool,
     pub canopy:bool,
     pub light_fx:bool,
+    pub filtering:bool,
     pub first_person: bool,
     /// The host draws a driving motion-blur pass that reads the preference.
     pub motion_blur: bool,
@@ -170,6 +172,7 @@ pub struct Graphics {
     pub shadows:Shadows,
     pub materials:Materials,
     pub ground_preparing:bool,
+    pub filtering:Option<u8>,
     /// All actual Source Look consumers, including fine leaves and car shade.
     pub look_ready:bool,
     /// Auto's level ("Auto (high)").
@@ -203,6 +206,7 @@ impl Default for Graphics {
             shadows:Default::default(),
             materials:Default::default(),
             ground_preparing:false,
+            filtering:Some(2),
             look_ready:false,
             auto_tier: Tier::High,
             glow: true,
@@ -414,6 +418,7 @@ impl Panel {
             Row::RoofControls if step==0=>{self.page=Page::Roofs;self.selected=0;self.cache=None;Action::Consumed},
             Row::RoofBack if step==0=>{self.page=Page::Materials;self.selected=4;self.cache=None;Action::Consumed},
             Row::RoofDetail=>on_off(g.materials.roofs,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(on)))),
+            Row::TextureFiltering=>chip(usize::from(g.filtering.unwrap_or(2)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Filtering(i as u8))),
             Row::LightBeams=>on_off(g.materials.lights,step).map_or(Action::Consumed,|on|Action::Edit(Edit::LightFx(on))),
             Row::CanopyLeaves=>on_off(g.materials.canopy,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Canopy(on))),
             Row::RoofClutter=>on_off(g.materials.clutter,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(on)))),
@@ -597,6 +602,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::RoofClutter=>("Chimneys and roof clutter",on(g.materials.clutter)),
         Row::CanopyLeaves=>("Leaves on tree crowns",on(g.materials.canopy)),
         Row::LightBeams=>("Light beams and glints",on(g.materials.lights)),
+        Row::TextureFiltering=>("Texture filtering",match g.filtering{Some(0)=>"Off",Some(1)=>"Half",Some(2)=>"As made",Some(3)=>"Double",Some(4)=>"Most (16×)",_=>"Custom (kept)"}),
         Row::RoofBack=>("Back","ENTER"),
         Row::MaterialBack=>("Back","ENTER"),
         Row::SunSize=>("Sun shadows",SUN_SIZES.iter().position(|n|*n==g.shadows.sun_size).map_or("Custom",|i|SUN_NAMES[i])),
@@ -634,7 +640,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
 }
 /// Whether `Panel::input` can produce an edit or action for this row now.
 fn editable(row: Row, s: Snapshot) -> bool {
-    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
+    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
         Row::CameraView => s.view_available,
         Row::FirstPerson => s.supports.first_person,
@@ -652,6 +658,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
         Row::MaterialLook=>s.graphics.look_ready,
         Row::RoofControls|Row::RoofBack=>true,
+        Row::TextureFiltering=>s.supports.filtering&&!s.graphics.ground_preparing,
         Row::LightBeams=>s.supports.light_fx&&!s.graphics.ground_preparing,
         Row::CanopyLeaves=>s.supports.canopy&&!s.graphics.ground_preparing,
         Row::RoofDetail|Row::RoofClutter=>s.supports.roof_quality&&!s.graphics.ground_preparing,
@@ -683,6 +690,9 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::RoofDetail|Row::RoofClutter if !s.supports.roof_quality=>waiting,
         Row::CanopyLeaves if !s.supports.canopy=>waiting,
         Row::LightBeams if !s.supports.light_fx=>waiting,
+        Row::TextureFiltering if !s.supports.filtering=>waiting,
+        Row::TextureFiltering if g.refused==Some(Row::TextureFiltering)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::TextureFiltering=>"SHARPNESS ON SLOPING SURFACES",
         row if matches!(row,Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
         Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
@@ -740,6 +750,13 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Roofs, trees and lights"=>"Střechy, stromy a světla",
         "Leaves on tree crowns"=>"Listí v korunách stromů",
         "Light beams and glints"=>"Kužely světla a odlesky",
+        "Texture filtering"=>"Filtrování textur",
+        "Half"=>"Polovina",
+        "As made"=>"Jak byly vytvořeny",
+        "Double"=>"Dvojnásobné",
+        "Most (16×)"=>"Nejvíc (16×)",
+        "Custom (kept)"=>"Vlastní (ponecháno)",
+        "SHARPNESS ON SLOPING SURFACES"=>"OSTROST NA ŠIKMÝCH POVRŠÍCH",
         "FINE TERRAIN ONLY - FLAT GROUND STAYS 8 M"=>"JEN PODROBNÝ TERÉN - ROVNÝ MÁ VŽDY 8 M",
         "ENTER OPENS ROOFS"=>"ENTER OTEVŘE STŘECHY",
         "ENTER RETURNS TO SURFACES"=>"ENTER ZPĚT NA POVRCHY",

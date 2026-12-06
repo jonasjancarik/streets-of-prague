@@ -1,4 +1,5 @@
 //! Source kind0 masonry on original retained facade streams.
+mod filtering;
 use crate::{
     masonry_mask::{self, CanonicalMasonryMask},
     native_display::ReadyNativeDisplay,
@@ -82,6 +83,7 @@ impl ReadyNativeMasonry {
         display: &ReadyNativeDisplay,
         windows: &ReadyNativeWindow,
         assets: &CanonicalMasonryMask,
+        filtering:crate::texture_filtering::Filtering,
     ) -> Result<Self> {
         validate_limits(&device.limits())?;
         ensure!(
@@ -110,14 +112,14 @@ impl ReadyNativeMasonry {
         let plaster = stone.plaster_view();
         let [shop_view, strip_view] = display.views();
         let atlas_view = windows.masonry_atlas();
-        let atlas_sampler = device.create_sampler(&crate::native_windows::sampler());
-        let mask_sampler = device.create_sampler(&mask_sampler());
+        let atlas_sampler = device.create_sampler(&filtering.sampler(crate::native_windows::sampler()));
+        let mask_sampler = device.create_sampler(&filtering.sampler(mask_sampler()));
         let mask_view = mask.create_view(&Default::default());
         let samplers = [
-            device.create_sampler(&crate::building_plaster_mips::material_sampler()),
-            device.create_sampler(&crate::native_stone::noise_sampler()),
-            device.create_sampler(&crate::native_display::sampler(false)),
-            device.create_sampler(&crate::native_display::sampler(true)),
+            device.create_sampler(&filtering.sampler(crate::building_plaster_mips::material_sampler())),
+            device.create_sampler(&filtering.sampler(crate::native_stone::noise_sampler())),
+            device.create_sampler(&filtering.sampler(crate::native_display::sampler(false))),
+            device.create_sampler(&filtering.sampler(crate::native_display::sampler(true))),
         ];
         let material = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("source masonry shared textures and raw mask"),
@@ -473,6 +475,7 @@ impl crate::Renderer {
             display,
             windows,
             mask,
+            self.texture_filtering,
         )
         .await?;
         self.native_masonry = Some(ready);

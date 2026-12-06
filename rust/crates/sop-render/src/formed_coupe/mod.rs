@@ -1,5 +1,6 @@
 //! Additive uninstalled actual Coupe family. Shares the checked near bank's
 //! 144B poses/registration and never creates per-car resources or motion clocks.
+mod filtering;
 use crate::{
     CameraUniform, Renderer,
     city_cars::near::ReadyNearCityCars,

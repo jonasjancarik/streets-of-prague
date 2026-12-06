@@ -1,4 +1,5 @@
 //! Immutable Source fence/hedge pages and the shared original photographed kit.
+mod filtering;
 pub mod assets;
 use anyhow::{Context, Result, ensure};
 use sop_world::{
@@ -361,13 +362,13 @@ impl crate::Renderer {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                anisotropy_clamp: if kind == 1 {
+                anisotropy_clamp: self.texture_filtering.authored(if kind == 1 {
                     1
                 } else if matches!(kind, 5 | 6) {
                     8
                 } else {
                     4
-                },
+                }),
                 ..Default::default()
             });
             let material = crate::buffer_upload::create(
