@@ -186,7 +186,7 @@ async function serviceAddress(){
  if(addressBusy||!searchShown||mapBusy())return;
  let job;try{job=game.map_search_address_job();}catch(e){fail(e);return;}if(!job)return;
  addressBusy=true;
- try{const result=await job.run();while(recovering||xrPreparing||sizing||sourceDraining)await new Promise(r=>setTimeout(r,16));
+ try{const result=await job.run();while(!stopped&&(recovering||xrPreparing||sizing||sourceDraining))await new Promise(r=>setTimeout(r,16));
   if(stopped){result.free();return;}const s=JSON.parse(game.map_search_address_finish(result));if(mapShown)renderMap(s);}
  catch(e){fail(e);}finally{addressBusy=false;}
 }
@@ -196,7 +196,7 @@ async function serviceSearch(){
  if(searchBusy||!searchShown||mapBusy())return;
  let job;try{job=game.map_search_job();}catch(e){fail(e);return;}if(!job)return;
  searchBusy=true;
- try{const result=await job.run();while(recovering||xrPreparing||sizing||sourceDraining)await new Promise(r=>setTimeout(r,16));
+ try{const result=await job.run();while(!stopped&&(recovering||xrPreparing||sizing||sourceDraining))await new Promise(r=>setTimeout(r,16));
   if(stopped){result.free();return;}const s=JSON.parse(game.map_search_finish(result));if(mapShown)renderMap(s);}
  catch(e){fail(e);}finally{searchBusy=false;}
 }
