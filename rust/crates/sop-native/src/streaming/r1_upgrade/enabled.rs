@@ -642,6 +642,9 @@ impl Streaming {
         for r in self.cache.residents() {
             let Some(p)=r.payload.as_ref()else{continue;};
             let scene=physics.capture_required(r.ticket.tile);
+            // Do not replace optional detail while the exact actor picture loan
+            // is waiting. Scene/required support still runs; charged work stays pinned.
+            if self.required_actor_gpu_wait.is_some()&&!scene&&!r.required(){continue;}
             // Do not immediately requeue optional detail before the same
             // mandatory donor/wire/parked-constructor phase obtains its credit.
             if self.parking_wire_priority().is_some()&&!scene{continue;}
