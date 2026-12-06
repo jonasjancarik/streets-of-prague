@@ -302,10 +302,11 @@ fn overlay_candidate(
     let [a, b, c] = t.points;
     let sign = cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]]).signum();
     for &cell in current.iter() {
-        if elide_hidden && let Some(old) = cell.winner {
-            // Same exact clip and lower-plane decision as below, but do not
-            // retain edge-line fragments until this ground face contributes.
-            // Covered cells remain tied to their genuine previous receiver.
+        if elide_hidden {
+            // An empty exact overlap contributes to neither covered nor uncovered
+            // cells. Extended edge lines alone must not partition either.
+            // For a covered overlap, retain the genuine prior receiver only
+            // when the same lower-plane decision below proves no replacement.
             let mut overlap = cell;
             for i in 0..3 {
                 if overlap.len < 3 {
@@ -315,7 +316,7 @@ fn overlay_candidate(
             }
             meter.tick(1 + 8 * overlap.len.saturating_sub(2) as u64)?;
             let mut unchanged = overlap.len < 3 || overlap.area().abs() <= AREA_EPS;
-            if !unchanged {
+            if !unchanged && let Some(old) = cell.winner {
                 let mut lower = true;
                 for &p in &overlap.points[..overlap.len] {
                     meter.tick(1)?;
@@ -1202,6 +1203,48 @@ mod tests {
                     assert_eq!(actual.winner, expected.winner);
                 }
             }
+        }
+        // Disjoint edge lines must not partition an uncovered region, but a
+        // genuinely partial receiver retains its exact partition and hole.
+        let disjoint = GroundTriangle {
+            points: [[1.5, 0., 1.5], [3., 0., 1.5], [1.5, 0., 3.]],
+            order: 8,
+        };
+        for incoming in [disjoint, hidden] {
+            let planes = [incoming];
+            let mut normal = Vec::with_capacity(MAX_CELLS);
+            let mut scratch = Vec::with_capacity(MAX_CELLS);
+            push(&mut normal, first).unwrap();
+            overlay_candidate(
+                0,
+                &planes,
+                &mut normal,
+                &mut scratch,
+                true,
+                false,
+                &mut meter,
+            )
+            .unwrap();
+            a.clear();
+            push(&mut a, first).unwrap();
+            overlay_candidate(0, &planes, &mut a, &mut b, true, true, &mut meter).unwrap();
+            assert!((a.iter().map(|c| c.area().abs()).sum::<f64>() - 2.).abs() < 1e-12);
+            if incoming.order == disjoint.order {
+                assert_eq!(a.len(), 1);
+                assert!(normal.len() > a.len());
+                assert_eq!(a[0].winner, None);
+                assert_eq!(a[0].points, first.points);
+            } else {
+                assert_eq!(a.len(), normal.len());
+                for (actual, expected) in a.iter().zip(&normal) {
+                    assert_eq!(actual.points, expected.points);
+                    assert_eq!(actual.winner, expected.winner);
+                }
+            }
+            assert!(matches!(
+                finish_cells(&mut a, 0., false, 0, first.area().abs()),
+                Err(Error::Uncovered { .. })
+            ));
         }
         let mut stamps = [1; MAX_CELLS + 1];
         assert_eq!(
