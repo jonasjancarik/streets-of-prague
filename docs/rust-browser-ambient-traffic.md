@@ -185,6 +185,9 @@ changed by this sequencing.
 
 Focused existing tests cover complete prefix room bounds, exact portable
 transport/cold saving, and ACK-retained candidate/refused-transfer/publication
-credit lifecycle. Lane parsing and arithmetic are distinct from Root's combined
-Rust declarations and the still-required ordinary full DPR2 cold/moving/recovery
-device route. No new GPU acceptance or performance claim is made here.
+credit lifecycle. Lane parsing, exact arithmetic and coherent six-SOP wasm32 production
+declarations passed, followed by Web production Clippy with warnings denied.
+The graph was sop-web/3b91854205d2e2aa, fingerprint 5ee9ffce7b7272e7; all
+121 third-party artifact hashes were unchanged. Own metadata output totalled
+141,984,069 B (below 150 MiB). The still-required ordinary full DPR2
+cold/moving/recovery device route and executed Rust tests belong to Root. No new GPU acceptance or performance claim is made here.
