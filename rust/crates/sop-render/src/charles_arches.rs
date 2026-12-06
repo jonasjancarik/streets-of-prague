@@ -38,8 +38,12 @@ pub struct Ready {
 // returned candidate's extra header is additionally inside PREPARATION_CPU_BYTES.
 #[cfg(not(target_arch="wasm32"))]
 const AA_HEADER_BYTES:usize=<Ready as crate::antialiasing::visit::Visit>::STATIC_SLOTS*crate::antialiasing::PIPELINE_CPU_DELTA;
+#[cfg(not(target_arch="wasm32"))]
+const AA_RECIPE_BYTES:usize=<Ready as crate::antialiasing::visit::Visit>::STATIC_SLOTS*crate::antialiasing::PIPELINE_RECIPE_CPU_BYTES;
 #[cfg(target_arch="wasm32")]
 const AA_HEADER_BYTES:usize=0;
+#[cfg(target_arch="wasm32")]
+const AA_RECIPE_BYTES:usize=0;
 const _:()=assert!(2*(size_of::<Ready>()-AA_HEADER_BYTES+4096)+143*16<=CPU_ALLOWANCE_BYTES);
 #[derive(serde::Serialize)]
 pub struct Status {
@@ -245,7 +249,7 @@ impl Renderer {
         let pixels = reader.decode()?.into_rgba8();
         ensure!(
             pixels.len() == rgba_bytes as usize
-                && 4 * rgba_bytes as usize + pixels.len() + 2 * code.len() + CPU_ALLOWANCE_BYTES + 2 * AA_HEADER_BYTES
+                && 4 * rgba_bytes as usize + pixels.len() + 2 * code.len() + CPU_ALLOWANCE_BYTES + 2 * AA_RECIPE_BYTES
                     <= PREPARATION_CPU_BYTES,
             "Charles bounded actual CPU upload"
         );

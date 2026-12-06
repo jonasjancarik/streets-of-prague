@@ -34,12 +34,21 @@ AO noise and its full queued upload, and the requested river attachments. The
 existing river static carve retains its four-sample maximum; a candidate's
 additional attachments are separately charged until the old ones drop.
 
-On the checked Native ABI, each retained inline recipe adds 1,528 B over the
-original 8 B handle. The typed census is 259 inline slots plus the exact existing
-8 fence/16 tram vector slots: 432,424 B in Native cold CPU admission. Recipes
-retain only existing module/layout handles and bounded descriptor fields.
+The first inline implementation added 432,424 B to Native owner values and
+failed actual cold startup with a main-thread stack overflow. Recipes now live
+in immutable `Arc` allocations; each pipeline wrapper is at most four machine
+words. Cloned pipelines retain the same descriptor/module/layout owner rather
+than copying its fixed arrays into Renderer or async kit return values.
+The typed cold census prepays 259 installed slots plus the exact existing
+8 fence/16 tram vector slots, each wrapper delta, each descriptor and both Arc
+counters, plus bounded capture scratch, before constructing Renderer. No CPU
+or GPU limit is raised. Raw Wasm pipeline aliases remain unchanged.
 Candidate rows cost 16 B each (old/new handles); the invoice includes its typed
 headers, bounded descriptor scratch and genuine depth/post preparation storage.
+Ordinary sample candidates borrow the immutable recipe. A local-mist depth
+variant instead gets a separately prepaid descriptor allocation with its new
+module/layout; the installed owner survives failure/cancellation and releases
+only after accepted replacement. No recipe is mutated through a shared Arc.
 The Charles legacy 16 KiB logical allowance excludes these separately paid
 recipe headers; its unchanged 48 MiB preparation guard additionally includes
 the actual temporary recipe headers. No family/work/World cap is raised.

@@ -11,6 +11,8 @@ mod transaction;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod visit;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use pipeline::RECIPE_ALLOCATION_BYTES;
+#[cfg(not(target_arch = "wasm32"))]
 pub use transaction::{Candidate, Invoice};
 /// Existing complete Source vectors: eight mapped-fence designs and eight
 /// tram-surface kinds with their normal/top-only variants. Their constructors
@@ -20,9 +22,16 @@ pub const HEAP_PIPELINE_SLOTS: usize = 8 + 16;
 #[cfg(not(target_arch = "wasm32"))]
 pub const PIPELINE_CPU_DELTA: usize =
     std::mem::size_of::<Pipeline>() - std::mem::size_of::<wgpu::RenderPipeline>();
+/// One small retained wrapper plus its immutable descriptor and Arc counters.
+/// Pipeline clones share this allocation; the cold census conservatively pays
+/// one descriptor per possible installed slot before any kit is constructed.
 #[cfg(not(target_arch = "wasm32"))]
-pub const COLD_RECIPE_CPU_BYTES: usize =
-    (<crate::Renderer as visit::Visit>::STATIC_SLOTS + HEAP_PIPELINE_SLOTS) * PIPELINE_CPU_DELTA;
+pub const PIPELINE_RECIPE_CPU_BYTES: usize = PIPELINE_CPU_DELTA + pipeline::RECIPE_ALLOCATION_BYTES;
+#[cfg(not(target_arch = "wasm32"))]
+pub const COLD_RECIPE_CPU_BYTES: usize = (<crate::Renderer as visit::Visit>::STATIC_SLOTS
+    + HEAP_PIPELINE_SLOTS)
+    * PIPELINE_RECIPE_CPU_BYTES
+    + pipeline::SCRATCH_BYTES;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +75,19 @@ mod tests {
         }
         for source in [1, 2, 8, u32::MAX] {
             assert!(Choice::from_source(source).is_err());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // The complete installed Renderer no longer embeds every recipe's
+            // descriptor arrays in its constructor or async-return value.
+            assert!(std::mem::size_of::<Pipeline>() <= 4 * std::mem::size_of::<usize>());
+            assert!(PIPELINE_RECIPE_CPU_BYTES > PIPELINE_CPU_DELTA);
+            assert_eq!(
+                COLD_RECIPE_CPU_BYTES,
+                (<crate::Renderer as visit::Visit>::STATIC_SLOTS + HEAP_PIPELINE_SLOTS)
+                    * PIPELINE_RECIPE_CPU_BYTES
+                    + pipeline::SCRATCH_BYTES
+            );
         }
     }
 }
