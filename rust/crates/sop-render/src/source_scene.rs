@@ -2689,7 +2689,11 @@ impl Renderer {
      F::Finish if typed=>{let(kit,stone,windows)=finish.unwrap();kit.bind_for_pass(&mut pass,stone,windows,pipeline);}
      F::ShopSign if typed=>{let(kit,stone)=shop_signs.unwrap();kit.bind_for_pass(&mut pass,stone,pipeline);}
      F::Paint if typed=>{let(kit,stone,windows)=paint.unwrap();kit.bind_for_pass(&mut pass,stone,windows,pipeline);}
-     _=>{pass.set_pipeline(pipeline.unwrap_or(&source.world[0]));pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+     _=>{
+      #[cfg(not(target_arch="wasm32"))] pass.set_pipeline(pipeline.unwrap_or(&source.world[0]));
+      #[cfg(target_arch="wasm32")] pass.set_pipeline(&source.world[0]);
+      pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+     }
     }
     // Every typed bind above ends on the kit's own (scene) transforms.
     if typed&&let Some(b)=facade_bind{pass.set_bind_group(2,b,&[]);}
