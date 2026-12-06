@@ -173,7 +173,7 @@ impl AgentController{
     fn remember_side(&mut self,budget:&crate::network::GraphBudget,key:PassKey,value:bool,limit:usize)->Result<(),NetworkError>{
         if self._allocation.as_ref().is_some_and(|credit|!credit.budget().same_owner(budget)){return Err(NetworkError::Invalid("foreign traffic pass storage"));}
         if self.sides.capacity()!=0&&self._allocation.is_none(){return Err(NetworkError::Invalid("traffic pass storage owner absent"));}
-        if self.sides.contains_key(&key){self.sides.insert(key,value);return Ok(());}
+        if let Some(existing)=self.sides.get_mut(&key){*existing=value;return Ok(());}
         if self.sides.len()>=limit{return Err(NetworkError::Limit("traffic pass identities"));}
         if self.sides.len()==self.sides.capacity(){
             let old=self._allocation.as_ref().map_or(0,OwnedAllocation::owned_bytes);
