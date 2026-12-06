@@ -1,5 +1,34 @@
 # Rust parallel implementation
 
+
+## Current critical path and owners, R121 on 6 December
+
+1. Integration owns the combined parking/Camera-origin/Castle/indicator/browser
+   texture candidate, one coherent build batch, then serialized affected native
+   startup and browser moving checks. R120f production passed both targets;
+   actual parking-credit, cold camera initialization and browser material-loan
+   failures remain failed until the corrected ordinary routes pass.
+2. Browser owner (sedan_recovery) fixes the authentic cold material phase quote,
+   then resumes the browser out-and-back lifecycle and remaining player-visible
+   browser gaps. Browser Half/Full is returned and integrated, not yet accepted.
+3. Gameplay owner (bus_recovery) completes Source loose-car maintenance with
+   same-owner retirement, saves and live references, then the actual missing
+   logical parked-car mission selection seam. Source-only work while disk is
+   tight; no duplicate movement or boarding authority.
+4. Presentation owner (lighting_recovery) returned the cold ViewOrigin fix and
+   Castle horizon. It continues complete authenticated Windows content closure
+   in rust-native-full-package, without copying a package during disk pressure.
+5. Claude Opus high returned automatic navigation indicatorsfe71 with complete
+   native wiring and bounded ownership. The CLI worker is currently finished,
+   not counted as running. Type/device qualification belongs to the common
+   integration candidate; browser indicator parity remains required.
+
+Codex runtime permits four simultaneous agents including integration; this is
+not a user-configurable increase here. The additional authorized Claude CLI
+worker runs separately when assigned. Reuse unchanged acceptance, retain all
+failed receipts, and keep GPU/device measurements serialized. Generated-output
+compression verifies unchanged hashes; no worktree, evidence or binary cleanup.
+
 ## Current critical path and owners, R119 on 6 December
 
 R119 source661952fb combines complete Native Police65fdd276, next-start
