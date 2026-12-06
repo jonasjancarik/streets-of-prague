@@ -44,6 +44,13 @@ impl Session {
     /// Math.random, never the gameplay stream or Weather's own forecast roll.
     pub fn advance(&mut self, dt: f64) -> Result<()> {
         self.progress.clock.advance(dt);
+        self.weather_tail(dt,dt)?;
+        self.progress.wallet.update(dt);
+        Ok(())
+    }
+    /// Metro's existing Trip owns virtual Clock advancement and wallet update.
+    /// It uses the SAME Weather tail with that actual clock delta/real frame.
+    pub(crate) fn weather_tail(&mut self,clock_delta:f64,dt:f64)->Result<()>{
         let season = sop_core::season::Season::at(self.progress.season_day)
             .context("weather actual season")?;
         // Live following starts only from a Source start screen, which this
@@ -52,12 +59,11 @@ impl Session {
         let draws = &mut self.lightning_draws;
         self.progress
             .weather
-            .update(dt, self.progress.clock.t, dt, wall, season, || {
+            .update(clock_delta, self.progress.clock.t, dt, wall, season, || {
                 *draws = draws.saturating_add(1);
                 js_sys::Math::random()
             })
             .context("Source weather step")?;
-        self.progress.wallet.update(dt);
         Ok(())
     }
     pub fn capture(&self, mvp: &Mvp, ground: &impl Ground, game: &Game, at: f64) -> Result<SaveData> {

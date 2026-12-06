@@ -86,6 +86,16 @@ struct Line {
     tunnels: Mesh,
     train: Mesh,
 }
+/// Exact same retained virtual-train picture, prepared without a host borrow.
+pub struct MetroRideRequest{context:crate::metro_prepare::Preparation,source:Arc<PreparedMetroRide>}
+#[derive(Clone,Copy,Debug)]
+pub struct PreparationBytes{pub candidate_cpu:usize,pub resident_gpu:u64,pub initial_queue_gpu:u64,pub recurring_queue_gpu:u64}
+pub fn preparation_bytes(source:&PreparedMetroRide)->Result<PreparationBytes>{
+    ensure!(source.retained_bytes()<=sop_world::models::metro_ride::MAX_BYTES,"Metro CPU bank limit");
+    let vertices=source.earth().len()+source.lines().iter().map(|l|l.tunnels.len()+l.train.len()).sum::<usize>();
+    let geometry=vertices.checked_mul(size_of::<Vertex>()).context("Metro actual GPU geometry quote")? as u64;
+    Ok(PreparationBytes{candidate_cpu:size_of::<MetroRideRequest>()+size_of::<ReadyMetroRide>()+source.lines().len()*size_of::<Line>(),resident_gpu:geometry+size_of::<Packed>() as u64,initial_queue_gpu:geometry,recurring_queue_gpu:size_of::<Packed>() as u64})
+}
 pub struct ReadyMetroRide {
     asset: ModelIdentity,
     renderer: Arc<()>,
@@ -101,6 +111,7 @@ pub struct ReadyMetroRide {
     train: crate::antialiasing::Pipeline,
     earth_pipeline: crate::antialiasing::Pipeline,
     status: Status,
+    acknowledged:wgpu::Queue,
 }
 /// A live immutable Renderer borrow authenticates installed asset/scene/device.
 /// No caller-supplied readiness bool can construct this acceptance proof.
@@ -117,6 +128,7 @@ impl Admission<'_> {
     }
 }
 impl ReadyMetroRide {
+    pub fn acknowledges(&self,queue:&wgpu::Queue)->bool{self.acknowledged==*queue}
     pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
         let s = r
@@ -183,7 +195,7 @@ pub fn shader() -> Result<String> {
     ))
 }
 fn pipeline(
-    r: &Renderer,
+    device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     vertex: &str,
@@ -193,7 +205,7 @@ fn pipeline(
 ) -> crate::antialiasing::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 3] =
         wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-    crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor {
+    crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source underground retained pipeline"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
@@ -239,33 +251,19 @@ fn pipeline(
             cache: None,
         })
 }
-impl Renderer {
-    pub async fn prepare_metro_ride(&self, source: &PreparedMetroRide) -> Result<ReadyMetroRide> {
-        self.device_loss
-            .poll_and_check(&self.device, &self.lighting_owner)?;
-        let scene = self
-            .source_scene
-            .as_ref()
-            .context("Metro needs genuine Source scene")?;
-        self.check_source_owner(scene)?;
-        ensure!(
-            scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
-            "Metro needs actual coherent atmosphere/NOISE"
-        );
-        ensure!(
-            source.retained_bytes() <= sop_world::models::metro_ride::MAX_BYTES,
-            "Metro CPU bank limit"
-        );
-        let shared = &self
-            .shared_atmosphere
-            .as_ref()
-            .context("Metro atmosphere unavailable")?
-            .layout;
-        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+impl MetroRideRequest{
+    pub async fn run(self)->Result<ReadyMetroRide>{prepare(self.context,&self.source).await}
+}
+async fn prepare(context:crate::metro_prepare::Preparation,source:&PreparedMetroRide)->Result<ReadyMetroRide>{
+    preparation_bytes(source)?;
+    context.loss.poll_and_check(&context.device,&context.lighting)?;
+    let scene=context.scene.as_ref().context("Metro needs genuine Source scene")?;
+    ensure!(scene.profile==SourceProfile::BaseLightingAtmosphereNoPost,"Metro needs actual coherent atmosphere/NOISE");
+    let shared=context.shared.as_ref().context("Metro actual atmosphere layout")?;
+        let oom = context.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = context.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mesh = |v: &[Vertex]| Mesh {
-            buffer: self
-                .device
+            buffer: context.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("actual Source underground geometry"),
                     contents: bytemuck::cast_slice(v),
@@ -282,14 +280,13 @@ impl Renderer {
             })
             .collect::<Vec<_>>();
         let earth = mesh(source.earth());
-        let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let uniform = context.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained Source Metro picture"),
             size: size_of::<Packed>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let frame_layout = self
-            .device
+        let frame_layout = context.device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Metro picture uniform"),
                 entries: &[wgpu::BindGroupLayoutEntry {
@@ -303,7 +300,7 @@ impl Renderer {
                     count: None,
                 }],
             });
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind = context.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Metro picture"),
             layout: &frame_layout,
             entries: &[wgpu::BindGroupEntry {
@@ -311,72 +308,67 @@ impl Renderer {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let empty_layout = self
-            .device
+        let empty_layout = context.device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Metro unused group"),
                 entries: &[],
             });
-        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let empty = context.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Metro unused group"),
             layout: &empty_layout,
             entries: &[],
         });
-        let layout = self
-            .device
+        let layout = context.device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Metro coherent Source layout"),
                 bind_group_layouts: &[
-                    Some(&self.camera_layout),
+                    Some(&context.camera),
                     Some(&frame_layout),
                     Some(&empty_layout),
                     Some(shared),
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&context.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source underground earth/tunnel/train"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
-            },self.shadow_quality());
+            },context.shadows);
         let tunnel = pipeline(
-            self,
+            &context.device,
             &module,
             &layout,
             "vs_tunnel",
             "fs_tunnel",
-            scene.sample_count(),
+            scene.samples,
             false,
         );
         let train = pipeline(
-            self,
+            &context.device,
             &module,
             &layout,
             "vs_train",
             "fs_tunnel",
-            scene.sample_count(),
+            scene.samples,
             false,
         );
         let earth_pipeline = pipeline(
-            self,
+            &context.device,
             &module,
             &layout,
             "vs_earth",
             "fs_earth",
-            scene.sample_count(),
+            scene.samples,
             true,
         );
         let validation = validation.pop();
         let oom = oom.pop();
-        let submission = self.queue.submit([]);
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })?;
+        let submission = context.queue.submit([]);
+        context.acknowledged(submission,"Metro GPU preparation").await?;
         if let Some(e) = validation.await.or(oom.await) {
             anyhow::bail!("Metro GPU preparation: {e}");
         }
-        self.device_loss
-            .poll_and_check(&self.device, &self.lighting_owner)?;
+        context.loss
+            .poll_and_check(&context.device, &context.lighting)?;
         let bytes = uniform.size()
             + earth.buffer.size()
             + lines
@@ -390,10 +382,10 @@ impl Renderer {
                 .sum::<usize>();
         Ok(ReadyMetroRide {
             asset: source.identity(),
-            renderer: self.hatch_owner.clone(),
-            generation: self.source_generation,
-            scene: scene.city_token().clone(),
-            samples: scene.sample_count(),
+            renderer: context.renderer.clone(),
+            generation: context.generation,
+            scene: scene.token.clone(),
+            samples: scene.samples,
             lines,
             earth,
             uniform,
@@ -407,7 +399,18 @@ impl Renderer {
                 vertices,
                 ..Default::default()
             },
+            acknowledged:context.queue.clone(),
         })
+    }
+impl Renderer {
+    pub fn request_metro_ride(&self,source:Arc<PreparedMetroRide>)->Result<MetroRideRequest>{
+        preparation_bytes(&source)?;
+        let context=crate::metro_prepare::Preparation::new(self)?;
+        ensure!(context.scene.as_ref().is_some_and(|s|s.profile==SourceProfile::BaseLightingAtmosphereNoPost),"Metro needs actual coherent atmosphere/NOISE");
+        Ok(MetroRideRequest{context,source})
+    }
+    pub async fn prepare_metro_ride(&self,source:&PreparedMetroRide)->Result<ReadyMetroRide>{
+        let ready=prepare(crate::metro_prepare::Preparation::new(self)?,source).await?;ready.check(self)?;Ok(ready)
     }
     pub fn install_metro_ride(
         &mut self,

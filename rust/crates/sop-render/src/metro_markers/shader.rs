@@ -2,8 +2,11 @@ use crate::{
     source_scene::SourceProfile,
     source_shaders::{self, Family},
 };
-use anyhow::{Context, Result};
-pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
+use anyhow::{Context, Result, ensure};
+pub fn shader(profile: Option<SourceProfile>) -> Result<String> { shader_for_storage(profile,true) }
+/// The exact6272-byte Source draw ABI is uniform-compatible on storage-less
+/// GL2. Native/WebGPU keep their original storage declaration and math.
+pub fn shader_for_storage(profile:Option<SourceProfile>,storage:bool)->Result<String>{
     let prefix = match profile {
         None => String::new(),
         Some(p) => {
@@ -19,6 +22,11 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
         }
     };
     let mut code = include_str!("../../../../shaders/metro_markers.wgsl").to_owned();
+    if !storage{
+        let source="@group(1) @binding(0) var<storage,read> draw_data:DrawData;";
+        ensure!(code.matches(source).count()==1,"Metro pose buffer declaration moved");
+        code=code.replacen(source,"@group(1) @binding(0) var<uniform> draw_data:DrawData;",1);
+    }
     let lambert = if profile.is_some() {
         "return source_lambert(c,n,w);"
     } else {

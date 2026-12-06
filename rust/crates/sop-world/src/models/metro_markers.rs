@@ -90,6 +90,11 @@ struct Picture {
 #[derive(Clone)]
 pub struct Print(Arc<Picture>);
 impl Print {
+    /// Two canonical RGBA8 Canvas images and their actual Arc payload/header.
+    /// The caller also pays the existing zlib decoder's bounded cold scratch.
+    pub const fn retained_bytes_bound()->usize{
+        size_of::<Picture>()+2*size_of::<usize>()+2*256*656*4
+    }
     pub fn station(&self) -> Option<usize> {
         self.0.station
     }
@@ -141,7 +146,9 @@ fn decode(meta: &Meta, payload: usize, id: usize) -> Result<Texture> {
     let end = start.checked_add(t.bytes).context("metro image overflow")?;
     let encoded = CACHE.get(start..end).context("metro image range")?;
     let size = t.width as usize * t.height as usize * 4;
-    let mut decoder = flate2::read::ZlibDecoder::new(encoded);
+    // The immutable encoded slice already implements BufRead. Keep the same
+    // decoder/checks without read::ZlibDecoder's redundant32KiB input buffer.
+    let mut decoder = flate2::bufread::ZlibDecoder::new(encoded);
     let mut rgba = vec![0; size];
     decoder.read_exact(&mut rgba)?;
     let mut extra = [0];

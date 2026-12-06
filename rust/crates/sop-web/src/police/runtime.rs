@@ -13,9 +13,10 @@ struct Transitions<'a,'s>{
     scene:&'a RefCell<&'s mut sop_physics::Scene>,
     epoch:u64,
     contacts:&'a mut crate::native_person_contacts::NativePersonContacts,
+    inspector:Option<&'a mut crate::native_police::inspector::Inspector>,
 }
 impl native_police::arrest::Transitions for Transitions<'_,'_>{
-    fn busted(&mut self,_wallet:&mut sop_core::money::Wallet){}
+    fn busted(&mut self,wallet:&mut sop_core::money::Wallet){if let Some(i)=self.inspector.as_deref_mut(){i.busted(wallet);}}
     fn frozen(&self)->f64{self.recovery.state.frozen}
     fn set_frozen(&mut self,value:f64){self.recovery.state.frozen=value;}
     fn left(&mut self,receipt:ScriptLeave,game:&mut Game,motion:&mut NativeMotion,progress:&mut Progress,random:&mut dyn FnMut()->f64)->Result<(),NetworkError>{
@@ -67,7 +68,7 @@ impl Police{
         if !self.view.source_has_room(super::body_room(count,ids.capacity())?,room)
             ||self.assets.models.roles().iter().any(|role|!renderer.source_police_people_has_room(&role.source,room)){return Ok(false);}
         let pictures=super::Pictures{scope:crate::native_police_view::SourceReady{renderer,view:&self.view,ids,bodies:count,scene:crate::native_police_view::SourceScene::Sealed(&scene),epoch:scope.epoch,sequence:Some(stamp),map:index},room};
-        let mut transitions=Transitions{recovery:&mut self.recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts};
+        let mut transitions=Transitions{recovery:&mut self.recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts,inspector:self.inspector.as_deref_mut()};
         let mut host=owner.player.bodies(game);
         self.owner.update(native_police::Frame{
             epoch:u32::try_from(scope.epoch)?,guns:scope.guns,
@@ -97,11 +98,12 @@ impl Police{
                     if shot.hit{
                         if host.game().driving{let key=host.controlled_key();host.car_mut(key).ok_or(NetworkError::Invalid("Police actual shot controlled body"))?.damage+=6.;}
                         use sop_app::recovery::{Action,Capabilities,Context};
-                        let context=Context{mission:false,funicular:false,ferry:false,bus:false,boat:false,helicopter:None,car:host.game().driving,inspector:false,police:true,arrest:false};
+                        let context=Context{mission:false,funicular:false,ferry:false,bus:false,boat:false,helicopter:None,car:host.game().driving,inspector:transitions.inspector.as_ref().is_some_and(|i|i.core.phase!=sop_core::inspector::Phase::Off),police:true,arrest:false};
                         let caps=Capabilities{car_exit:true,police:true,..Default::default()};
                         transitions.recovery.hurt_live(&mut progress.health,points,context,caps,random,&mut|action,_,_|{
                             match action{
-                                Action::MissionWasted{active:false}|Action::ClearBoat{active:false}|Action::ResetInspector{active:false}|Action::ClearInspectorOwed|Action::ShowWalker|Action::ShowWastedBanner=>{},
+                                Action::MissionWasted{active:false}|Action::ClearBoat{active:false}|Action::ResetInspector{active:false}|Action::ShowWalker|Action::ShowWastedBanner=>{},
+                                Action::ResetInspector{active:true}|Action::ClearInspectorOwed=>{if let Some(i)=transitions.inspector.as_deref_mut(){i.wasted();}},
                                 Action::ExitCar=>{
                                     host.arrest_cancel(motion,returned.as_mut()).map_err(|_|NetworkError::Invalid("Police fatal boarding cancel"))?;
                                     if host.game().driving{
@@ -135,7 +137,7 @@ impl Police{
             // once by the existing Session tail after this entire step accepts.
             let mut clock=progress.clock;
             *frozen=self.recovery.state.before_arrest(&mut clock,1./60.);
-            let mut transitions=Transitions{recovery:&mut self.recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts};
+            let mut transitions=Transitions{recovery:&mut self.recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts,inspector:self.inspector.as_deref_mut()};
             self.arrest.step(&mut self.owner,&mut owner.player.bodies(game),traffic,&mut owner.motion,&environment,progress,scope.epoch,1./60.,&mut transitions,&mut||random.draw())?;
             self.recovery.after_arrest(game,progress,random,index,Default::default(),1./60.)?;
             if let Some(hospital)=self.recovery.pending{

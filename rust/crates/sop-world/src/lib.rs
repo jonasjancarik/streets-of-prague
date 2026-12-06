@@ -50,6 +50,7 @@ pub mod mission_places;
 pub mod mapped_fences;
 pub mod static_tram;
 pub mod metro_markers;
+pub mod metro_network;
 pub mod native_bins;
 pub mod native_benches;
 pub mod stop_shelters;

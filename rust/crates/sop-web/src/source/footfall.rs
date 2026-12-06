@@ -74,6 +74,7 @@ impl Prepared{
         Ok(ArrivalDensity{density:self.density.clone(),map:self.map.clone(),graph:graph.identity()})
     }
     pub fn owns(&self,index:&Arc<MapIndex>)->bool{self.map.ptr_eq(&Arc::downgrade(index))}
+    pub fn hashes(&self)->([u8;32],[u8;32]){(self.meta_hash,self.png_hash)}
     pub fn map(&self,index:&Arc<MapIndex>)->Result<&FootfallMap>{ensure!(self.owns(index),"Source Footfall same map");Ok(&self.density.map)}
     pub fn bytes(&self)->usize{self.density.charge.bytes()}
     pub fn status(&self)->serde_json::Value{serde_json::json!({"key":self.key,"cpu_bytes":self.bytes(),"meta_sha256":self.meta_hash,"png_sha256":self.png_hash,"size":self.density.map.meta().map(FootfallMeta::size),"source":"single_SourceJob_qualified_gray8"})}

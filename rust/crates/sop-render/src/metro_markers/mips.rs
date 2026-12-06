@@ -1,5 +1,5 @@
 //! Literal existing Three Canvas mips, bounded retained arrays.
-use crate::{Renderer, building_plaster_mips};
+use crate::building_plaster_mips;
 use anyhow::Result;
 use sop_world::models::metro_markers::{PreparedMetroMarkers, Print, Texture};
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -21,11 +21,11 @@ pub fn retained_bytes() -> u64 {
     sum(256, 656, 28) + sum(64, 64, 3)
 }
 pub fn prepare(
-    r: &Renderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
     source: &PreparedMetroMarkers,
     encoder: &mut wgpu::CommandEncoder,
 ) -> Result<Textures> {
-    let device = &r.device;
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("source Canvas mip layout"),
         entries: &building_plaster_mips::layout_entries(),
@@ -109,35 +109,37 @@ pub fn prepare(
         no_flip,
     };
     for (i, p) in source.generic().iter().enumerate() {
-        out.upload_pair(r, encoder, i as u32, p);
+        out.upload_pair(device, queue, encoder, i as u32, p);
     }
     for (i, t) in source.icons().iter().enumerate() {
-        out.upload(r, encoder, 2, i as u32, t);
+        out.upload(device, queue, encoder, 2, i as u32, t);
     }
     Ok(out)
 }
 impl Textures {
     pub fn upload_pair(
         &self,
-        r: &Renderer,
+        device: &wgpu::Device,
+    queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         layer: u32,
         p: &Print,
     ) {
         for (group, t) in p.textures().iter().enumerate() {
-            self.upload(r, encoder, group, layer, t);
+            self.upload(device, queue, encoder, group, layer, t);
         }
     }
     fn upload(
         &self,
-        r: &Renderer,
+        device: &wgpu::Device,
+    queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         group: usize,
         layer: u32,
         t: &Texture,
     ) {
         let texture = &self.textures[group];
-        r.queue.write_texture(
+        queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
                 mip_level: 0,
@@ -179,7 +181,7 @@ impl Textures {
                 array_layer_count: Some(1),
                 ..Default::default()
             });
-            let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("cold source Canvas mip binding"),
                 layout: &self.layout,
                 entries: &[

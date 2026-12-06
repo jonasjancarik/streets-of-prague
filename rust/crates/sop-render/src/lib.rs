@@ -79,6 +79,7 @@ pub mod signal_heads;
 pub mod simple_people;
 pub mod stop_signs;
 pub mod road_signs;
+mod metro_prepare;
 pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_service;

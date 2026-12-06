@@ -27,10 +27,29 @@ impl City{
             if scene.r2_person_proxy_relevant(self.epoch,&candidate).map_err(|e|anyhow::anyhow!("Police actual skin relevance: {e:?}"))?{
                 input.push_primary(candidate,&self.ids).map_err(|e|anyhow::anyhow!("Police same-primary skin union: {e:?}"))?;
             }
-        }Ok(true)
+        }
+        if let Some(inspector)=police.inspector.as_ref()&&let (Some(id),Some(person))=(inspector.id(),inspector.core.person.as_ref()){
+            let people=self.primitives.as_ref().context("same canonical person primitives")?;
+            let primitive=people.primitive(person.down>0.,person.animation);
+            let radius=match primitive{Primitive::Capsule{radius,..}|Primitive::Cylinder{radius,..}=>radius,Primitive::Box{half,offset}=>half[0].hypot(half[2])+offset[0].hypot(offset[2])}+person.velocity[0].hypot(person.velocity[1])/60.;
+            if scene.r2_person_unknown_relevant(self.epoch,id,person.point,radius).map_err(|e|anyhow::anyhow!("Inspector actual relevance: {e:?}"))?{
+                let point=person.point;
+                if inspector.support.height.is_none()||!world.ready(point[0],point[1]){self.people_support=Some([[point[0]-8.,point[1]-8.],[point[0]+8.,point[1]+8.]]);self.wait=Some("actual_inspector_support");return Ok(false);}
+                if let Some(snapshot)=inspector.rigid_snapshot(people)?&&scene.r2_person_proxy_relevant(self.epoch,&snapshot).map_err(|e|anyhow::anyhow!("Inspector actual rigid relevance: {e:?}"))?{
+                    input.push_primary(snapshot,&self.ids).map_err(|e|anyhow::anyhow!("Inspector same-primary rigid union: {e:?}"))?;
+                }
+            }
+        }
+        Ok(true)
     }
     pub(super) fn begin_police_people(&mut self,input:&sop_physics::actors::Inputs,stamp:(u64,u64))->Result<()>{
-        if let Some(police)=self.wanted.police_mut(){police.owner.begin_r2_people(stamp,&|id|input.iter().any(|s|s.key==Key::ExternalPerson(id)))?;}
+        if let Some(police)=self.wanted.police_mut(){
+            police.owner.begin_r2_people(stamp,&|id|input.iter().any(|s|s.key==Key::ExternalPerson(id)))?;
+            if let Some(inspector)=police.inspector.as_deref_mut(){
+                let mut ids=[None;8];ids[0]=inspector.id().filter(|id|input.iter().any(|s|s.key==Key::ExternalPerson(*id)));
+                inspector.r2_people.begin(stamp,ids)?;
+            }
+        }
         Ok(())
     }
     pub(crate) fn police_target(owner:&crate::van::Owner,game:&sop_core::play::Game,world:&impl Ground)->Result<sop_core::police::Target>{

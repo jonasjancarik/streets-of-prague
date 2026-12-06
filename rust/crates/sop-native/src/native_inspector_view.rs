@@ -92,7 +92,7 @@ impl View {
                 .reclaim_civilian(&self.source.source, &self.source.clips, 1, 0)?;
             self.id = Some(p.id);
             self.look = Some(p.look);
-            self.outfit = crate::native_crowd_view::outfit(&self.source.wardrobe.matching, look);
+            self.outfit = sop_world::models::avatar::source_outfit(&self.source.wardrobe.matching, look);
         }
         ensure!(
             self.look == Some(p.look),

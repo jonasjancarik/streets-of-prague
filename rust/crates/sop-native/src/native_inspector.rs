@@ -90,6 +90,17 @@ pub struct Inspector {
     _memory: GraphMemory,
 }
 impl Inspector {
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn rigid_snapshot(&self,people:&crate::native_physics::people_primitives::PeoplePrimitives)->Result<Option<crate::native_physics::actors::Snapshot>,NetworkError>{
+        use crate::native_physics::actors::{Key,Snapshot};
+        let (Some(id),Some(p))=(self.id(),self.core.person.as_ref())else{return Ok(None)};
+        let height=self.support.height.filter(|h|h.is_finite()).ok_or(NetworkError::Invalid("inspector actual rigid support"))?;
+        Ok(Some(Snapshot{
+            key:Key::ExternalPerson(id),primitive:people.primitive(p.down>0.,p.animation),
+            matrix:glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(p.heading),glam::DVec3::new(p.point[0],height,-p.point[1])).to_cols_array_2d(),
+            velocity:[p.velocity[0],0.,-p.velocity[1]],angular_velocity:[0.;3],mass:0.,
+        }))
+    }
     pub fn new(
         ids: CityIds,
         budget: &sop_core::network::GraphBudget,
