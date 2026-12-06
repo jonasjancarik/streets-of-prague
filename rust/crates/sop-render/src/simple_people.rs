@@ -725,7 +725,6 @@ impl Renderer {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn mark_source_people_dirty(&self){if let Some(source)=self.simple_people.as_ref().and_then(|bank|bank.source_queue.as_ref()){source.dirty.store(true,std::sync::atomic::Ordering::Release);}}
     /// Native uses one prepaid full-row Queue prefix, flushed once per draw.
-
     #[cfg(not(target_arch="wasm32"))]
     pub fn poll_source_simple_people(&self)->Result<bool>{
         if !self.source_simple_queue_ready(){self.device.poll(wgpu::PollType::Poll).context("Source simple actual Queue completion poll")?;}

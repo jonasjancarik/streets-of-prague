@@ -29,7 +29,7 @@ pub fn donor_cpu_bytes(sources: &[Arc<PreparedAvatar>; DONORS]) -> Result<usize>
     Ok(bytes + size_of::<ReadyCityAvatars>() + size_of::<Frame>())
 }
 
-pub fn donor_gpu_bytes(
+fn donor_gpu_bytes(
     sources: &[Arc<PreparedAvatar>; DONORS],
     limits: &wgpu::Limits,
     mode: crate::road_pose::Mode,
@@ -350,7 +350,7 @@ mod tests {
     fn actual_two_donors_share_one_paid_frame_stable_ranges_and_refuse_atomically() {
         use sop_world::models::avatar::{AvatarAppearance, AvatarChoice};
         let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+            std::env::var_os("SOP_TEST_ASSETS").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public")).join("rocketbox");
         let read = |name: &str| std::fs::read(root.join(name)).unwrap();
         let motion = read("clips.bin");
         let actions = read("actions.bin");

@@ -28,7 +28,7 @@ pub use police_poses::{ReadyPolicePoseRoom,PolicePoseRoomBytes,PolicePoseRoomReq
 #[path="civilian_donors.rs"]
 mod civilian_donors;
 #[cfg(not(target_arch="wasm32"))]
-pub use civilian_donors::{DonorInstance,donor_cpu_bytes,donor_gpu_bytes,DONORS,CIVILIAN_ROOM,DONOR_UPDATE_CPU_BYTES};
+pub use civilian_donors::{DonorInstance,donor_cpu_bytes,DONORS,CIVILIAN_ROOM,DONOR_UPDATE_CPU_BYTES};
 #[cfg(not(target_arch="wasm32"))]
 pub const DONOR_HEADER_BYTES:usize=13*size_of::<ReadyCityAvatars>();
 pub const MAX_INSTANCES: usize = 8;
@@ -1306,7 +1306,7 @@ mod tests {
     use sop_world::models::avatar::{AvatarAppearance, AvatarChoice};
     fn prepared() -> PreparedAvatar {
         let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+            std::env::var_os("SOP_TEST_ASSETS").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public")).join("rocketbox");
         let read = |n| std::fs::read(root.join(n)).unwrap();
         PreparedAvatar::prepare(
             AvatarChoice::new(9).unwrap(),
@@ -1323,7 +1323,7 @@ mod tests {
     #[test]
     #[ignore="Sequential actual catalogue CPU/texture invoice for the required remaining donor preparation; no device claim"]
     fn actual_fourteen_donor_retained_and_upload_invoices_before_shared_bank_design(){
-        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+        let root=std::env::var_os("SOP_TEST_ASSETS").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public")).join("rocketbox");
         let motion=std::fs::read(root.join("clips.bin")).unwrap();let actions=std::fs::read(root.join("actions.bin")).unwrap();
         let mut total_cpu=0usize;let mut total_textures=0u64;let mut total_geometry=0u64;
         let mut shared_scratch=None;
@@ -1373,7 +1373,7 @@ mod tests {
         assert!(source_people_gpu_bytes(&p, &wgpu::Limits::default(), 0).is_err());
         // Same portable ABI/entry loop, now also the actual Source police
         // pair. No GPU is created and ordinary M013 capacity remains48.
-        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+        let root=std::env::var_os("SOP_TEST_ASSETS").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public")).join("rocketbox");
         let read=|name|std::fs::read(root.join(name)).unwrap();
         let mut police=[
             PreparedAvatar::prepare_police_member(0,&read("male-adult-10.glb"),&read("police-male-adult-10.ktx2"),&read("clips.bin"),&read("actions.bin")).unwrap(),
@@ -1575,5 +1575,22 @@ impl Renderer {
         let bytes=bytemuck::cast_slice(&bank.frame.packed);let writes=bank.pose.write(&self.queue,bytes);
         if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len()as u64;u.1+=writes;}
         Ok(true)
+    }
+}
+
+#[cfg(not(target_arch="wasm32"))]
+impl ReadyCityAvatars {
+    /// Immutable pooling authenticates the existing bank before taking its real
+    /// loan. Its private picture/geometry fields remain owned by this module.
+    pub(super) fn check_immutable_adoption(&self,renderer:&Renderer,source:&PreparedAvatar)->Result<()>{
+        self.check(renderer)?;
+        ensure!(self.owns(&source.source)&&self.frame.status.capacity==48&&self.donors.is_empty()
+            &&self._textures.len()==source.source.images.len()+1,"actual accepted M013 adoption owner/room/images");
+        Ok(())
+    }
+    pub(super) fn adopt_immutable_credit(&mut self,credit:Arc<super::immutable::Resident>,mut image:impl FnMut(usize,&super::Image))->(Streams,Streams){
+        self.pose_credit=Some(Arc::clone(&credit));self.body.credit=Some(Arc::clone(&credit));self.phone.credit=Some(Arc::clone(&credit));
+        for (i,picture)in self._textures.iter_mut().enumerate(){picture._credit=Some(Arc::clone(&credit));image(i,picture);}
+        self.texture_bytes=0;(self.body.clone(),self.phone.clone())
     }
 }

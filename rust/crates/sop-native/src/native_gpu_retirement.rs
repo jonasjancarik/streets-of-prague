@@ -150,5 +150,9 @@ impl CityPeopleTransfer{
         let gpu=|old:&sop_world::streaming::TemporaryGpu|if cache.owns_temporary_gpu(old){Ok(None)}else{cache.reserve_temporary_gpu(old.bytes()).map(Some).context("incoming Cache actual civilian current/Queue")};
         Ok(Self{cpu:cpu(&old.cpu)?,gpu:gpu(&old.gpu)?,recurring:gpu(&old.recurring)?,upload_cpu:old.upload_cpu.as_ref().map(cpu).transpose()?.flatten(),upload_gpu:old.upload_gpu.as_ref().map(gpu).transpose()?.flatten()})
     }
-    pub fn publish(self,old:&mut CityPeopleCredit){if let Some(value)=self.cpu{old.cpu=value;}if let Some(value)=self.gpu{old.gpu=value;}if let Some(value)=self.recurring{old.recurring=value;}if let Some(value)=self.upload_cpu{old.upload_cpu=Some(value);}if let Some(value)=self.upload_gpu{old.upload_gpu=Some(value);}}
+    pub fn publish(self,old:&mut CityPeopleCredit){if let Some(value)=self.cpu{old.cpu=value;}
+        if let Some(value)=self.gpu{old.gpu=value;}
+        if let Some(value)=self.recurring{old.recurring=value;}
+        if let Some(value)=self.upload_cpu{old.upload_cpu=Some(value);}
+        if let Some(value)=self.upload_gpu{old.upload_gpu=Some(value);}}
 }

@@ -352,11 +352,7 @@ impl Renderer {
             .city_avatars
             .as_ref()
             .context("actual accepted M013 bank absent")?;
-        root.check(self)?;
-        ensure!(
-            root.owns(&source.source) && root.frame.status.capacity == 48 && root.donors.is_empty(),
-            "actual accepted M013 adoption owner/room"
-        );
+        root.check_immutable_adoption(self,source)?;
         if self.avatar_immutable.is_none() {
             self.avatar_immutable = Some(Pool::new(self, cache)?);
         }
@@ -373,7 +369,7 @@ impl Renderer {
         );
         ensure!(
             pool.meshes.len() < MESHES
-                && pool.images.len() + source.source.images.len() + 1 <= IMAGES,
+                && pool.images.len() + source.source.images.len() < IMAGES,
             "actual immutable adoption catalogue room"
         );
         let header = cache
@@ -389,37 +385,12 @@ impl Renderer {
             }),
         });
         let root = self.city_avatars.as_mut().expect("validated accepted M013");
-        root.pose_credit = Some(Arc::clone(&credit));
-        root.body.credit = Some(Arc::clone(&credit));
-        root.phone.credit = Some(Arc::clone(&credit));
-        let pool = self
-            .avatar_immutable
-            .as_mut()
-            .expect("prepaid immutable pool");
-        pool.meshes.push(MeshRow {
-            key: mesh_key(source),
-            body: root.body.clone(),
-            phone: root.phone.clone(),
-            upload: None,
+        let pool = self.avatar_immutable.as_mut().expect("prepaid immutable pool");
+        let (body,phone)=root.adopt_immutable_credit(credit,|i,image|{
+            let key=source.source.images.get(i).map_or_else(ImageKey::neutral,ImageKey::source);
+            if pool.image(key).is_none(){pool.images.push(ImageRow{key,image:image.clone(),upload:None});}
         });
-        for (im, image) in source.source.images.iter().zip(&mut root._textures) {
-            image._credit = Some(Arc::clone(&credit));
-            pool.images.push(ImageRow {
-                key: ImageKey::source(im),
-                image: image.clone(),
-                upload: None,
-            });
-        }
-        let flat = root._textures.last_mut().expect("validated neutral normal");
-        flat._credit = Some(credit);
-        if pool.image(ImageKey::neutral()).is_none() {
-            pool.images.push(ImageRow {
-                key: ImageKey::neutral(),
-                image: flat.clone(),
-                upload: None,
-            });
-        }
-        root.texture_bytes = 0;
+        pool.meshes.push(MeshRow{key:mesh_key(source),body,phone,upload:None});
         Ok(())
     }
     pub async fn prepare_source_avatar_immutable<T>(
@@ -641,7 +612,7 @@ mod tests {
     fn actual_uniform_alias_keys_share_only_identical_catalogue_resources() {
         use sop_world::models::avatar::{AvatarAppearance, AvatarChoice};
         let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+            std::env::var_os("SOP_TEST_ASSETS").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public")).join("rocketbox");
         let read = |name: &str| std::fs::read(root.join(name)).unwrap();
         let glb = read("female-adult-05.glb");
         let motion = read("clips.bin");
