@@ -194,6 +194,7 @@ async function shadowEdges(page,out,record,settings,status){
    assert.equal(s.graphics.shadows.edges,next);
    const st=record('settings-shadow-edges-'+next,await status());
    assert.deepEqual(st.game,held);assert.equal(st.progress.clock,clock);
+   assert(st.shadows.recipe_cpu_bytes>0,'installed portable recipe owner has no CPU loan');
    assert.equal(st.shadows.current.soft,next===2);assert.equal(st.shadows.current.sun_blur,next===0?1:2);
    const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('graphicsCustom')));
    assert.equal(saved.softShadows,next===2);assert.equal(saved.shadowBlur,next===0?1:2);

@@ -35,6 +35,7 @@ pub(super) struct BrowserGpu {
     _recipe_cpu:Option<sop_world::streaming::TemporaryCpu>,
 }
 impl BrowserGpu {
+    pub(super) fn shadow_recipe_cpu_bytes(&self)->usize{self._recipe_cpu.as_ref().map_or(0,|p|p.bytes())}
     pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,cold:Cold,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Self> {
         let Cold{streamed,quality,rows,shadow,recipe_cpu}=cold;
         let backends = match backend {
