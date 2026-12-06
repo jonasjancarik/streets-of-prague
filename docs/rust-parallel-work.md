@@ -1,5 +1,36 @@
 # Rust parallel implementation
 
+## Integration-tail operating policy, 6 December
+
+Use the six persistent slots recorded in the compact shared
+`.codex-attachments/rust-active-state.json`: integration, native physics,
+presentation, gameplay/tooling, Claude leaf/diagnosis and qualification.
+Switch branches within a slot; preserve unfinished branch checkpoints and old
+receipts. Each compiling slot owns a distinct Cargo target directory. No tracked
+path may contain a Windows junction. Shared inputs use explicit asset/data paths.
+Stop builds, freezes and scenario admission below 25 GiB free disk space.
+
+Main owns contracts, explicit review/merge and the serialized device queue.
+The physics worker owns the current native readiness/admission blocker through
+application wiring and the focused ordinary gameplay scenario. Workers reconcile
+current integration and pass affected local CPU checks before returning; cap WIP
+when returns await integration. Changed shared crates get Wasm check/clippy, while
+browser runtime checks follow actual shared-contract/browser-adapter changes.
+The unfinished scheduled-bus feature and browser cutaway are safely checkpointed
+while native blockers move. Their complete scope remains required. Claude's
+finished controlled-car targeting fix is integrated; future Claude assignments
+use the same protocol and stay in isolated leaf tasks or read-only diagnosis.
+
+R167 and R168 record lightweight worker-return, integration/conflict, build,
+device-queue and failure-classification timestamps, disk space and newly working
+gameplay. R166 is baseline evidence: donor return22:26:10Z, integration22:29:00Z,
+CPU gate22:31:38–22:32:11Z, declaration failure classified22:32:29Z; no GPU admission,
+83.23 GiB free at22:35:28Z. This failed CPU gate is not a GPU/gameplay regression.
+The existing pinned GNU LLVM toolchain already invokes `ld.lld`; do not replace
+it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchanged
+without an actual local win. Quarantine only proven obsolete carriers explicitly,
+preserving their opt-in checks and receipts rather than silently deleting tests.
+
 ## Current critical path and owners, R166
 
 1. Root integrates the complete donor bank, tree-query correction and browser
