@@ -157,7 +157,15 @@ impl ReadyNativeMetals {
         stone: &'a ReadyNativeStone,
         windows: &'a ReadyNativeWindow,
     ) {
-        pass.set_pipeline(&self.pipeline);
+        self.bind_for_pass(pass,stone,windows,None);
+    }
+    /// Select the pass-compatible pipeline before issuing any bind command.
+    pub(crate) fn bind_for_pass<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stone: &'a ReadyNativeStone,
+        windows: &'a ReadyNativeWindow, pipeline:Option<&'a wgpu::RenderPipeline>) {
+        pass.set_pipeline(pipeline.unwrap_or(&self.pipeline));
         windows.bind_material(pass, stone);
     }
 }
