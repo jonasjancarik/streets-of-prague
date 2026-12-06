@@ -91,6 +91,7 @@ pub struct WebGame {
     minimap_capable: bool,
     /// Page devicePixelRatio (Source caps it at 2 for the minimap).
     pixel_ratio: f32,
+    resolution:sop_render::render_resolution::Resolution,
 }
 
 #[wasm_bindgen]
@@ -172,17 +173,17 @@ impl WebGame {
         result.map_err(js_error)
     }
     pub fn cancel_pending_ambient(&mut self){if let Some(settings)=self.settings.as_mut()&&let Some(level)=settings.pending_ambient(){settings.finish_ambient(level,false);}}
+    pub async fn prepare_pending_sharpness(&mut self,cancel:Option<js_sys::Object>)->Result<(),JsValue>{
+        let chip=self.settings.as_ref().and_then(|s|s.pending_sharpness()).ok_or_else(||js_error("no pending Source Sharpness request"))?;
+        let result=self.change_sharpness(chip,cancel.as_ref()).await;
+        if let Some(settings)=self.settings.as_mut(){settings.finish_sharpness(chip,result.is_ok());}result.map_err(js_error)
+    }
+    pub fn cancel_pending_sharpness(&mut self){if let Some(settings)=self.settings.as_mut()&&let Some(chip)=settings.pending_sharpness(){settings.finish_sharpness(chip,false);}}
     pub async fn resize_materials(&mut self,width:u32,height:u32)->Result<(),JsValue>{
-        let bytes=crate::gpu::BrowserGpu::target_bytes(width,height,self.ambient_prepared).map_err(js_error)?;
-        if !self.materials { return Err(js_error("Source material profile absent")); }
+        if !self.materials{return Err(js_error("Source material profile absent"));}
         let gpu=self.gpu.as_mut().ok_or_else(||js_error("Source renderer unavailable"))?;
-        let source=self.source.as_mut().ok_or_else(||js_error("Source material scope absent"))?;
-        let _post_cold=source.post_target_preparation_credit().map_err(js_error)?;
-        source.begin_target(bytes).map_err(js_error)?;
-        match gpu.resize_materials(width,height,&self.canvas).await {
-            Ok(())=>source.material_ready(bytes).map_err(js_error),
-            Err(e)=>{source.target_failed();Err(js_error(e))}
-        }
+        let source=self.source.as_ref().ok_or_else(||js_error("Source material scope absent"))?;
+        gpu.resize_materials([width,height],&self.canvas,self.resolution,&source.cache,None).await.map_err(js_error)
     }
     pub fn source_job(&mut self)->Result<Option<crate::source::SourceJob>,JsValue> {
         // A visible minimap whose rebuild was deferred for room gets the next
@@ -590,7 +591,9 @@ impl WebGame {
         let post_ready=self.source_glow_ready();
         let motion_ready=self.source_motion_ready();
         let ambient_ready=self.source_ambient_ready();
+        let sharpness_ready=self.sharpness_ready();let sharpness_fixed=self.resolution.fixed_ratio().is_some();
         let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
+        settings.set_sharpness_ready(sharpness_ready,sharpness_fixed);
         if !self.game.paused || !settings.is_open() {
             return Err(js_error("settings are not open"));
         }
@@ -691,6 +694,8 @@ impl WebGame {
     /// Source ?motionblur=off|full, without changing its stored preference.
     pub fn source_motion_override(&mut self,value:Option<String>){self.blur_asked_off=value.as_deref()==Some("off");self.blur_full=value.as_deref()==Some("full");let ready=self.source_motion_ready();if let Some(settings)=self.settings.as_mut(){settings.set_motion_ready(ready,self.blur_asked_off);}}
     pub fn settings_state(&mut self) -> Result<String, JsValue> {
+        let sharpness_ready=self.sharpness_ready();let sharpness_fixed=self.resolution.fixed_ratio().is_some();
+        if let Some(settings)=self.settings.as_mut(){settings.set_sharpness_ready(sharpness_ready,sharpness_fixed);}
         let ready=self.source_glow_ready();
         if let Some(settings)=self.settings.as_mut(){settings.set_glow_ready(ready,self.post_asked);}
         let ambient_ready=self.source_ambient_ready();
@@ -830,7 +835,7 @@ impl WebGame {
             // The job was drained before recovery (host.mjs): decode the
             // canonical pixels again for this renderer only.
             source.reload_materials(self.mvp.tunnel_finishes.as_ref().ok_or_else(||js_error("Source tunnel inputs"))?).await.map_err(js_error)?;
-            let bytes=crate::gpu::BrowserGpu::target_bytes(next.config.width,next.config.height,self.ambient_prepared).map_err(js_error)?;
+            let bytes=0;
             let police=self.traffic_assets.as_ref().map(|t|source.plan_police_gpu(&t.police,&next.renderer)).transpose().map_err(js_error)?.unwrap_or(0);
             let deferred=self.van.as_ref().map(|v|v.deferred_gpu_bytes(&next.renderer)).transpose().map_err(js_error)?.unwrap_or(0)+self.traffic_assets.as_ref().map_or(0,|t|t.gpu)+police;
             let shadow=next.renderer.shadow_quality();
@@ -838,7 +843,7 @@ impl WebGame {
             let _weather_cold=source.precipitation_preparation_credit().map_err(js_error)?;
             let _ao_noise=if self.ambient_prepared{Some(source.ambient_noise_credit().map_err(js_error)?)}else{None};
             let _volume_cold=if self.mist_mode==sop_render::local_mist::Mode::Volume{Some(source.cache.reserve_temporary_cpu(sop_render::local_mist::PORTABLE_PREPARATION_CPU_BYTES).ok_or_else(||js_error("Source volume recovery CPU credit"))?)}else{None};
-            next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera,self.ambient_prepared,self.mist_mode==sop_render::local_mist::Mode::Volume).await.map_err(js_error)?;
+            next.prepare_materials(crate::gpu::Materials{pixels:source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,mvp:&self.mvp,input,camera,ambient:self.ambient_prepared,volume:self.mist_mode==sop_render::local_mist::Mode::Volume,resolution:self.resolution,cache:&source.cache}).await.map_err(js_error)?;
             drop(_ao_noise);
             drop(_weather_cold);
             source.material_ready(bytes).map_err(js_error)?;
@@ -1028,7 +1033,7 @@ fn storage() -> Result<web_sys::Storage> {
 }
 /// Source localStorage preference access. Every failure is caught by the
 /// shared preference reader/writer exactly as Source's try blocks are.
-pub(crate) struct WebStorage(Option<web_sys::Storage>);
+pub(crate) struct WebStorage(pub(crate) Option<web_sys::Storage>);
 impl WebStorage {
     fn get(&self) -> Result<&web_sys::Storage, String> {
         self.0.as_ref().ok_or_else(|| "browser storage unavailable".into())
@@ -1167,6 +1172,7 @@ impl WebGame {
         let mut detailed=crate::detailed::State::new(&mvp,&game)?;
         if let Some(state)=detailed.as_mut(){let camera=game.camera(mvp.world.as_ref(),0.);state.update(&mvp,&game,mvp.world.as_ref(),camera,0.,session.progress.clock.night())?;}
         let actor_cold=if detailed.is_some()||source.is_some()&&!materials{Some(source.as_ref().context("Source preparation owner absent")?.actor_preparation_credit()?)}else{None};
+        let resolution=if materials{crate::resolution::initial()?}else{sop_render::render_resolution::Resolution::new(2.,None)?};
         let mut gpu = crate::gpu::BrowserGpu::prepare_world(canvas.clone(), &mvp, &backend,streamed,materials,detailed.as_ref(),van.as_ref()).await?;
         if streamed{crate::minimap::check_renderer(&gpu.renderer)?;}
         drop(actor_cold);
@@ -1174,7 +1180,7 @@ impl WebGame {
         if materials {
             let state=source.as_mut().context("Source material scope")?;
             state.load_materials(&assets,mvp.tunnel_finishes.as_ref().context("Source tunnel inputs")?).await?;
-            let bytes=crate::gpu::BrowserGpu::target_bytes(gpu.config.width,gpu.config.height,post_request.level>0)?;
+            let bytes=0;
             let police=traffic_assets.as_ref().map(|t|state.plan_police_gpu(&t.police,&gpu.renderer)).transpose()?.unwrap_or(0);
             let deferred=van.as_ref().map(|v|v.deferred_gpu_bytes(&gpu.renderer)).transpose()?.unwrap_or(0)+traffic_assets.as_ref().map_or(0,|t|t.gpu)+police;
             let shadow=gpu.renderer.shadow_quality();
@@ -1187,7 +1193,7 @@ impl WebGame {
             if mist_mode==sop_render::local_mist::Mode::Volume{
                 volume_renderer_cpu=Some(state.cache.reserve_temporary_cpu(sop_render::local_mist::RETAINED_CPU_BYTES+sop_render::local_mist::PORTABLE_PREPARATION_CPU_BYTES).context("Source volume renderer cold CPU credit")?);
             }
-            gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera,post_request.level>0,mist_mode==sop_render::local_mist::Mode::Volume).await?;
+            gpu.prepare_materials(crate::gpu::Materials{pixels:state.materials().as_deref().context("Source material pixels")?,mvp:&mvp,input,camera,ambient:post_request.level>0,volume:mist_mode==sop_render::local_mist::Mode::Volume,resolution,cache:&state.cache}).await?;
             if let Some(loan)=volume_renderer_cpu.as_mut(){loan.shrink_to(sop_render::local_mist::RETAINED_CPU_BYTES)?;}
             drop(_ao_noise);
             drop(_weather_cold);
@@ -1266,7 +1272,7 @@ impl WebGame {
             cockpit: Default::default(),
             minimap,
             minimap_capable,
-            pixel_ratio: 1.,
+            pixel_ratio: 1.,resolution,
         })
     }
     /// A minimap is drawn: the streamed Source world (its streets) and the
@@ -1377,32 +1383,44 @@ impl WebGame {
         self.materials&&!self.graphics_lost()&&self.gpu.as_ref().is_some_and(|g|!g.renderer.device_loss().is_lost()
             &&g.renderer.source_post_ready()&&g.target.as_ref().is_some_and(|t|t.post_ready()))
     }
+    fn sharpness_ready(&self)->bool{self.materials&&!self.graphics_lost()&&self.source.is_some()&&self.gpu.as_ref().is_some_and(|g|g.target.is_some()&&g.target_credit.is_some()&&g.target_failed_credit.is_none())}
+    async fn change_sharpness(&mut self,chip:u8,cancel:Option<&js_sys::Object>)->Result<()>{
+        ensure!(self.game.paused&&self.sharpness_ready(),"actual Source target owner is busy or unavailable");
+        ensure!(self.resolution.fixed_ratio().is_none(),"world pixel ratio is fixed for this run");
+        ensure!(!crate::post::cancelled(cancel)?,"Source Sharpness request cancelled");
+        let max=self.settings.as_ref().context("same Sharpness panel")?.sharpness_ratio(chip).map_err(anyhow::Error::msg)?;
+        let next=sop_render::render_resolution::Resolution::new(max,self.resolution.fixed_ratio())?;
+        let gpu=self.gpu.as_mut().context("actual Sharpness target")?;
+        let cache=&self.source.as_ref().context("same Source target Cache")?.cache;
+        gpu.resize_materials([gpu.config.width,gpu.config.height],&self.canvas,next,cache,cancel).await?;
+        self.resolution=next;Ok(())
+    }
+    fn resolution_status(&self)->serde_json::Value{
+        let gpu=self.gpu.as_ref();serde_json::json!({"max_ratio":self.resolution.max_ratio(),"fixed_ratio":self.resolution.fixed_ratio(),"device_ratio":gpu.map(|g|g.device_ratio),
+        "display_extent":gpu.map(|g|[g.config.width,g.config.height]),"render_extent":gpu.and_then(|g|g.target.as_ref()).map(|t|[t.extent().width(),t.extent().height()]),
+        "viewport":gpu.and_then(|g|g.target.as_ref()).map(|t|[t.extent().viewport().width(),t.extent().viewport().height()]),
+        "current_credit":gpu.and_then(|g|g.target_credit.as_ref()).map(|c|c.bytes()),"unacknowledged_credit":gpu.and_then(|g|g.target_failed_credit.as_ref()).map(|c|c.bytes()),
+        "target_owned_gpu_bytes":gpu.and_then(|g|g.target.as_ref()).map(|t|t.resource_bytes()),"live_ready":self.sharpness_ready()})
+    }
     async fn upgrade_ambient(&mut self,cancel:Option<&js_sys::Object>)->Result<()>{
         ensure!(!crate::post::cancelled(cancel)?,"Source shading request cancelled");
         ensure!(self.materials&&self.game.paused&&!self.graphics_lost(),"Source shading owner unavailable");
         ensure!(!self.ambient_prepared,"Source shading capability already accepted");
         let gpu=self.gpu.as_mut().context("Source shading renderer")?;
         let source=self.source.as_mut().context("Source shading cache")?;
-        let bytes=crate::gpu::BrowserGpu::target_bytes(gpu.config.width,gpu.config.height,true)?;
-        let result:Result<()>=async{
-            source.begin_target(bytes)?;
-            let(_cpu,mut post_credit)=source.ambient_preparation_credit()?;
-            let scene=gpu.renderer.source_scene().context("Source shading Scene")?;
-            let ready=gpu.renderer.prepare_source_post(scene.sample_count(),true).await?;
-            let target=gpu.renderer.prepare_source_target_with_post(scene,sop_render::source_scene::SourceExtent::new(gpu.config.width,gpu.config.height)?,&ready).await?;
-            gpu.renderer.wait_source_preparation().await?;
-            ensure!(!gpu.renderer.device_loss().is_lost(),"Source shading device lost before publication");
-            ensure!(!crate::post::cancelled(cancel)?,"Source shading request cancelled");
-            let(target_transfer,post_transfer)=source.prepare_ambient_publication(bytes,&mut post_credit)?;
-            let previous=gpu.renderer.replace_source_post(ready)?;
-            let old=gpu.target.replace(target);
-            drop(old);drop(previous);
-            target_transfer.publish();post_transfer.publish();
-            Ok(())
-        }.await;
-        source.target_failed(); // cancelled candidate, or acknowledged surplus after success
-        if result.is_ok(){self.ambient_prepared=true;}
-        result
+        let extent=gpu.target.as_ref().context("accepted Source shading target")?.extent();
+        let samples=gpu.renderer.source_scene().context("Source shading Scene")?.sample_count();
+        gpu.reserve_target(&source.cache,sop_render::source_scene::TargetQuote::new(extent,samples,true,true,false)?)?;
+        let(_cpu,mut post_credit)=source.ambient_preparation_credit()?;
+        let scene=gpu.renderer.source_scene().context("Source shading Scene")?;
+        let ready=gpu.renderer.prepare_source_post(samples,true).await?;
+        let target=gpu.renderer.prepare_source_target_with_post(scene,extent,&ready).await?;
+        gpu.ack_target(&target).await?;
+        if crate::post::cancelled(cancel)?{drop(target);drop(ready);gpu.target_failed_credit=None;anyhow::bail!("Source shading request cancelled");}
+        let post_transfer=source.prepare_ambient_publication(&mut post_credit)?;
+        let previous=gpu.renderer.replace_source_post(ready)?;
+        gpu.publish_target(target);drop(previous);post_transfer.publish();
+        self.ambient_prepared=true;Ok(())
     }
     fn source_motion_ready(&self)->bool{self.source_glow_ready()&&self.gpu.as_ref().is_some_and(|g|g.renderer.source_post_motion_ready())}
     fn source_ambient_ready(&self)->bool{self.source_glow_ready()&&self.gpu.as_ref().is_some_and(|g|g.renderer.source_post_ambient_ready()&&g.target.as_ref().is_some_and(|t|t.post_ambient_ready()))}
@@ -1909,7 +1927,7 @@ impl WebGame {
         let mut status=serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
+            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"resolution":self.resolution_status(),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
         status["mist"]=self.mist.as_ref().map(|m|m.status(&self.mvp.world.index,self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch),self.material_draws.as_ref().map_or(0,|d|d.mist_sheets))).into();
         status["mist_mode"]=self.mist_mode.to_string().into();
@@ -1953,6 +1971,7 @@ impl WebGame {
             ("owned_body", owned.as_ref().map_or(0, |o| n(&o["cpu"]))),
             ("traffic_assets",self.traffic_assets.as_ref().map_or(0,|t|t.cpu_bytes())),
             ("actor_queue_callbacks",source.actor_frame_cpu_bytes()),
+            ("source_targets",self.gpu.as_ref().map_or(0,|g|g.target_credit.as_ref().map_or(0,|c|c.bytes().0)+g.target_failed_credit.as_ref().map_or(0,|c|c.bytes().0))),
             ("umbrellas",self.umbrellas.as_ref().map_or(0,crate::umbrella_picture::State::bytes)),
             ("umbrella_renderer",self.umbrella_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
             ("spray",self.spray.as_ref().map_or(0,crate::spray::State::bytes)),

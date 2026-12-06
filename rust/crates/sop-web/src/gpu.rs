@@ -2,12 +2,20 @@
 use anyhow::{Context, Result, bail, ensure};
 use sop_app::mvp::Mvp;
 use sop_render::{Renderer, capabilities::Profile};
+pub(super) struct Materials<'a>{
+    pub pixels:&'a sop_render::source_material_assets::Prepared,pub mvp:&'a Mvp,
+    pub input:sop_render::source_host::Input,pub camera:sop_core::Camera,pub ambient:bool,pub volume:bool,
+    pub resolution:sop_render::render_resolution::Resolution,pub cache:&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
+}
 pub(super) struct BrowserGpu {
     pub surface: wgpu::Surface<'static>,
     pub renderer: Renderer,
     pub config: wgpu::SurfaceConfiguration,
     pub depth: Option<wgpu::TextureView>,
     pub target:Option<sop_render::source_scene::ReadySourceTarget>,
+    pub target_credit:Option<sop_render::render_resolution::TargetCredit>,
+    pub target_failed_credit:Option<sop_render::render_resolution::TargetCredit>,
+    pub device_ratio:f64,
 }
 impl BrowserGpu {
     pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Self> {
@@ -85,14 +93,15 @@ impl BrowserGpu {
             renderer,
             config,
             depth,
-            target:None,
+            target:None,target_credit:None,target_failed_credit:None,device_ratio:1.,
         })
     }
-    pub async fn prepare_materials(&mut self,pixels:&sop_render::source_material_assets::Prepared,mvp:&Mvp,input:sop_render::source_host::Input,camera:sop_core::Camera,ambient:bool,volume:bool)->Result<()> {
-        use sop_render::source_scene::{SourceActors,SourceExtent,SourceProfile};
+    pub async fn prepare_materials(&mut self,request:Materials<'_>)->Result<()> {
+        let Materials{pixels,mvp,input,camera,ambient,volume,resolution,cache}=request;
+        use sop_render::source_scene::{SourceActors,SourceProfile};
         sop_render::native_windows::validate_limits(&self.renderer.device.limits())?;
         let sky=input.sky(camera)?;
-        let extent=SourceExtent::new(self.config.width,self.config.height)?;
+        let (extent,device_ratio)=crate::resolution::extent(resolution,self.config.width,self.config.height)?;
         let packet=sop_render::source_host::facade_frame(&sky,camera,extent,input.weather.wet as f32)?;
         let lighting=sop_render::shared_lighting::LightingUniform::from_snapshot(&sky.lighting)?;
         let ready=self.renderer.prepare_lighting(&lighting).await?;self.renderer.install_lighting(ready)?;
@@ -119,27 +128,47 @@ impl BrowserGpu {
         const _:()=assert!(sop_render::source_post::AMBIENT_CPU_COLD_BYTES<=sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES);
         let post=if ambient{self.renderer.prepare_source_post(1,true).await?}else{self.renderer.prepare_source_motion(1).await?};
         self.renderer.install_source_post(post)?;
+        self.reserve_target(cache,sop_render::source_scene::TargetQuote::new(extent,scene.sample_count(),true,ambient,false)?)?;
         let target=self.renderer.prepare_source_target(&scene,extent).await?;
-        self.renderer.wait_source_preparation().await?;
+        self.ack_target(&target).await?;
         self.renderer.install_source_scene(scene)?;
-        self.target=Some(target);
+        self.publish_target(target);self.device_ratio=device_ratio;
         Ok(())
     }
-    pub fn target_bytes(width:u32,height:u32,ambient:bool)->Result<usize>{
-        ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"Source canvas extent");
-        let scene=width as usize*height as usize*12;
-        let bytes=scene.checked_add(usize::try_from(sop_render::source_post::post_target_bytes([width,height],ambient)?)?).and_then(|n|n.checked_add(sop_render::source_post::BLUR_BUFFER_BYTES as usize)).context("Source scene/post target invoice overflow")?;
-        ensure!(scene<=sop_render::source_scene::MAX_TARGET_BYTES as usize,"Source HDR target byte guard");Ok(bytes)
+    pub fn reserve_target(&mut self,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,quote:sop_render::source_scene::TargetQuote)->Result<()> {
+        ensure!(self.target_failed_credit.is_none(),"previous Source target acknowledgement awaits device recovery");
+        self.target_failed_credit=Some(sop_render::render_resolution::TargetCredit::reserve(cache,quote)?);Ok(())
     }
-    pub async fn resize_materials(&mut self,width:u32,height:u32,canvas:&web_sys::HtmlCanvasElement)->Result<()> {
-        let extent=sop_render::source_scene::SourceExtent::new(width,height)?;
+    pub async fn ack_target(&mut self,target:&sop_render::source_scene::ReadySourceTarget)->Result<()> {
+        self.renderer.wait_source_preparation().await?;
+        ensure!(!self.renderer.device_loss().is_lost(),"Source target device lost before acknowledgement");
+        self.target_failed_credit.as_mut().context("same candidate Source target credit")?.prepared(target)
+    }
+    pub fn publish_target(&mut self,target:sop_render::source_scene::ReadySourceTarget){
+        let old=self.target.replace(target);drop(old); // resources before old credit
+        self.target_credit=self.target_failed_credit.take();
+    }
+    pub async fn resize_materials(&mut self,display:[u32;2],canvas:&web_sys::HtmlCanvasElement,resolution:sop_render::render_resolution::Resolution,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,cancel:Option<&js_sys::Object>)->Result<()> {
+        let [width,height]=display;
+        ensure!(self.target_failed_credit.is_none(),"previous Source target acknowledgement awaits device recovery");
+        ensure!(!crate::post::cancelled(cancel)?,"Source target request cancelled");
+        ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"Source physical canvas extent");
+        let (extent,device_ratio)=crate::resolution::extent(resolution,width,height)?;
+        if self.target.as_ref().is_some_and(|t|t.extent()==extent){self.device_ratio=device_ratio;return Ok(());}
+        let quote=self.renderer.source_target_quote(extent)?;self.reserve_target(cache,quote)?;
         let scene=self.renderer.source_scene().context("Source HDR scene absent")?;
         let target=self.renderer.prepare_source_target(scene,extent).await?;
-        // Candidate complete before changing the actual surface/extent owner.
+        self.ack_target(&target).await?;
+        if crate::post::cancelled(cancel)?{
+            drop(target);self.target_failed_credit=None; // acknowledged; current stays
+            anyhow::bail!("Source Sharpness request cancelled");
+        }
+        // Actual target is complete and acknowledged before changing surface,
+        // physical canvas or accepted policy. No fallible work inside commit.
         canvas.set_width(width);canvas.set_height(height);
         self.config.width=width;self.config.height=height;
         self.surface.configure(&self.renderer.device,&self.config);
-        self.target=Some(target);Ok(())
+        self.publish_target(target);self.device_ratio=device_ratio;Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="One actual accepted camera/weather/body packet, shared across Source post and scene")]
     pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings,mist:Option<([f64;3],f64)>,volume:(u64,Option<(u64,u32)>),post_scene:&sop_render::source_post::PostScene,sky:&sop_render::atmosphere::SourceSkyFrame,fade:f32)->Result<sop_render::diagnostics::DrawStats>{
@@ -153,7 +182,7 @@ impl BrowserGpu {
         if let Some(precipitation)=precipitation{packet=packet.with_precipitation(precipitation)?;}
         packet=packet.with_screen_fade(fade)?.with_post(post,post_scene,camera,target.extent())?;
         let format=match self.config.format.remove_srgb_suffix(){wgpu::TextureFormat::Rgba8Unorm=>sop_render::source_scene::OutputFormat::Rgba8Unorm,wgpu::TextureFormat::Bgra8Unorm=>sop_render::source_scene::OutputFormat::Bgra8Unorm,_=>bail!("Source output format")};
-        self.renderer.draw_source_frame(target,sop_render::source_scene::OutputAttachment{view,extent:target.extent(),format},camera,&packet)
+        self.renderer.draw_source_frame(target,sop_render::source_scene::OutputAttachment{view,extent:target.extent().viewport(),format},camera,&packet)
     }
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
         ensure!(self.target.is_none(),"Source materials resize requires candidate target preparation");
@@ -170,3 +199,5 @@ impl BrowserGpu {
         Ok(())
     }
 }
+
+impl Drop for BrowserGpu {fn drop(&mut self){if self.target_credit.is_some()||self.target_failed_credit.is_some(){self.renderer.device.destroy();}}}

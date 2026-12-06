@@ -294,7 +294,6 @@ pub(crate) struct State {
     material_gpu:Option<TemporaryGpu>,
     material_shadow:Option<sop_render::shadow_quality::Quality>,
     /// The new HDR target while old and new coexist during a resize.
-    target_candidate:Option<TemporaryGpu>,
     /// The Source material profile's relief/sky-view atlas (renderer-owned).
     relief_gpu:usize,
     /// Renderer-retained presentation families (the minimap): exact resident
@@ -404,6 +403,8 @@ impl State {
             + METADATA
             + std::mem::size_of::<Option<SourceResult>>()
             + std::mem::size_of::<SourceJob>()
+            + std::mem::size_of::<sop_render::render_resolution::Resolution>()
+            + std::mem::size_of::<Option<crate::settings::Settings<crate::host::WebStorage>>>()
             + std::mem::size_of::<usize>()+std::mem::size_of::<Option<Arc<actor::Flight>>>()
             + std::mem::size_of::<Arc<AtomicUsize>>()+2*std::mem::size_of::<usize>()+std::mem::size_of::<AtomicUsize>()
             // Host's retained renderer is boxed, keeping every WebGame/result
@@ -462,7 +463,7 @@ impl State {
                 holds: 0,
                 restore_target: None,
                 restore_parked: None,
-                materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,credit_pending:None,material_gpu:None,material_shadow:None,target_candidate:None,relief_gpu,
+                materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,credit_pending:None,material_gpu:None,material_shadow:None,relief_gpu,
                 presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,weather_grounds:None,volume_interest:None,traffic:None,density:None,density_error:None,arrival_request:None,arrival:None,arrival_error:None,arrival_credit:None,weather_requested:false,
             },
             mvp,
@@ -575,7 +576,6 @@ impl State {
         }
         Ok(permit)
     }
-    pub fn post_target_preparation_credit(&self)->Result<TemporaryCpu>{self.cache.reserve_temporary_cpu(sop_render::source_post::GLOW_TARGET_CPU_COLD_BYTES).context("Source glow target mapped/kernel CPU credit")}
     pub fn precipitation_preparation_credit(&self)->Result<TemporaryCpu>{self.cache.reserve_temporary_cpu(sop_render::precipitation::PREPARATION_CPU_BYTES).context("Source rain snow preparation CPU credit")}
     pub fn actor_preparation_credit(&self)->Result<TemporaryCpu>{
         self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES)
@@ -592,7 +592,6 @@ impl State {
     pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize,shadow:sop_render::shadow_quality::Quality)->Result<TemporaryCpu>{
         let current=self.actor_gpu.checked_sub(deferred).context("deferred road GPU exceeds actual actor recipe")?;
         let charge=material_bound(shadow)?.checked_add(usize::try_from(sop_render::source_material_assets::Prepared::upload_overlap_bound())?).and_then(|n|n.checked_add(target_bytes)).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
-        self.target_candidate=None;
         self.material_gpu=None;
         // prepare_world has acknowledged every initial actor write. Deferred
         // families do not exist yet; their real uploads get individual loans.
@@ -624,17 +623,13 @@ impl State {
         let bytes=usize::try_from(sop_render::source_post::GLOW_GPU_BYTES+sop_render::source_post::AMBIENT_GPU_BYTES+sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES)?;
         Ok((cpu,reserve_gpu(&self.cache,bytes,"Source AO current/candidate/noise Queue")?))
     }
-    /// Both transfers validate while old/new resources are still funded. Their
-    /// infallible publication occurs only after the matching renderer swap.
-    pub fn prepare_ambient_publication<'a>(&'a mut self,bytes:usize,post:&'a mut TemporaryGpu)->Result<(sop_world::streaming::GpuTransfer<'a>,sop_world::streaming::GpuTransfer<'a>)>{
-        let shadow=self.material_shadow.context("Source AO material recipe")?;
-        let retained=material_bound(shadow)?.checked_add(bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source AO target invoice")?;
-        let target=self.target_candidate.as_mut().context("Source AO target reservation")?;
-        let material=self.material_gpu.as_mut().context("Source AO material reservation")?;
+    /// TargetCredit separately owns the complete target. This transfer funds
+    /// only the actual new AO post kit; the static material owner is unchanged.
+    pub fn prepare_ambient_publication<'a>(&'a mut self,post:&'a mut TemporaryGpu)->Result<sop_world::streaming::GpuTransfer<'a>>{
         let presentation=self.presentation_gpu.as_mut().context("Source AO presentation reservation")?;
         let extra=usize::try_from(sop_render::source_post::AMBIENT_GPU_BYTES+sop_render::source_post::AMBIENT_QUEUE_BYTES)?;
         let total=presentation.bytes().checked_add(extra).context("Source AO retained invoice")?;
-        Ok((material.prepare_transfer(target,retained)?,presentation.prepare_transfer(post,total)?))
+        presentation.prepare_transfer(post,total)
     }
     /// A saved road/bus family's actual GPU, added to the actor recipe (x2)
     /// before the renderer creating it exists. `queue_free` of those bytes are
@@ -713,16 +708,13 @@ impl State {
     pub fn submit_actor_frame(&self,queue:&wgpu::Queue){if let Some(f)=&self.actor_frame{actor::Flight::submit(f,queue);}}
     /// Includes an old-device callback while its last real owner still lives.
     pub fn actor_frame_cpu_bytes(&self)->usize{self.actor_frame_cpu.load(Ordering::Acquire)}
-    /// The material preparation finished (overlap returned) or a resize's new
-    /// target replaced the old one (moved from its candidate, no gap).
+    /// Static material preparation finished. TargetCredit separately retains
+    /// target resources and their current/candidate/acknowledgement ownership.
     pub fn material_ready(&mut self,target_bytes:usize)->Result<()>{
         let shadow=self.material_shadow.context("Source material shadow request absent")?;
         let retained=material_bound(shadow)?.checked_add(target_bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
         let loan=self.material_gpu.as_mut().context("Source material GPU loan absent")?;
-        match self.target_candidate.take(){
-            Some(mut candidate)=>loan.prepare_transfer(&mut candidate,retained)?.publish(),
-            None=>resize_gpu(&self.cache,loan,retained,"Source retained material")?,
-        }
+        resize_gpu(&self.cache,loan,retained,"Source retained material")?;
         Ok(())
     }
     /// The prepared atmosphere is exactly what the material loan assumed for
@@ -733,12 +725,6 @@ impl State {
         ensure!((sun,lamp)==(shadow.sun_size,shadow.lamp_size),"Source atmosphere maps {sun}/{lamp} differ from the paid request {}/{}",shadow.sun_size,shadow.lamp_size);
         Ok(())
     }
-    /// Pay the new HDR target while the old one still exists.
-    pub fn begin_target(&mut self,new_bytes:usize)->Result<()>{
-        ensure!(self.material_gpu.is_some(),"Source HDR target resize before materials");
-        self.target_candidate=Some(reserve_gpu(&self.cache,new_bytes,"Source HDR target old/current overlap")?);Ok(())
-    }
-    pub fn target_failed(&mut self){self.target_candidate=None;}
     pub async fn enable_traffic(&mut self,mvp:&sop_app::mvp::Mvp,game:&Game,assets:&crate::traffic::assets::Assets)->Result<()>{
         ensure!(self.traffic.is_none()&&self.grounds.is_none(),"traffic city already prepared");
         let physics=self.physics.as_mut().context("traffic requires the actual Physical Scene")?;
@@ -1361,7 +1347,6 @@ impl State {
         // A late old-device callback owns its own credit and cannot signal a
         // new device's receipt after recovery.
         self.actor_frame=None;
-        self.target_candidate = None;
         self.material_gpu = None;
         self.gpu_wait = None;
         self.cache.reset_render();
@@ -1395,7 +1380,7 @@ impl State {
         // Bound each macro expansion independently; the snapshot schema and
         // values stay identical. The CPU ledger below is unchanged.
         let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
-        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"target_candidate_gpu":self.target_candidate.as_ref().map_or(0,TemporaryGpu::bytes),"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
         let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
             "resident_tickets":resident_tickets,"remaining_native_parity":true});

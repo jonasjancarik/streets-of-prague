@@ -421,7 +421,7 @@ impl Panel {
                 self.cache = None;
                 Action::Consumed
             }
-            Row::Quality if step>0&&s.supports.materials=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
+            Row::Quality if (step>0&&(s.supports.materials||s.supports.sharpness))||(step==0&&!s.supports.shadows&&s.supports.sharpness)=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
             Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
             Row::MaterialLook=>on_off(g.materials.look,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Look(on))),
             Row::StreetDetail=>on_off(g.materials.street_detail,step).map_or(Action::Consumed,|on|Action::Edit(Edit::StreetDetail(on))),
@@ -665,7 +665,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::WetStreets => s.supports.reflections,
         Row::MotionBlur => s.supports.motion_blur,
         Row::Water=>s.supports.water,
-        Row::Quality=>s.supports.shadows||s.supports.materials,
+        Row::Quality=>s.supports.shadows||s.supports.materials||s.supports.sharpness,
         Row::CloseRelief=>s.supports.materials,
         Row::MaterialBack=>true,
         Row::StreetDetail=>s.supports.street_detail,
@@ -697,6 +697,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::Graphics => "ENTER OPENS GRAPHICS",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
         Row::Quality if s.supports.materials=>"ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING",
+        Row::Quality if s.supports.sharpness&&!s.supports.shadows=>"ENTER OPENS SURFACE CONTROLS - PRESETS PENDING",
         Row::Quality if s.supports.shadows=>"ENTER OPENS SHADOW CONTROLS - PRESETS PENDING",
         row if matches!(row,Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::LampLevel if g.shadows.lamp_fixed=>fixed,
@@ -710,6 +711,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::TextureResolution if !s.supports.textures=>waiting,
         Row::TextureResolution=>"APPLIES THE NEXT TIME THE GAME STARTS",
         Row::Sharpness if g.sharpness_fixed=>fixed,
+        Row::Sharpness if g.refused==Some(Row::Sharpness)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::Sharpness if !s.supports.sharpness=>waiting,
         Row::Sharpness=>custom,
         Row::TextureFiltering if !s.supports.filtering=>waiting,
@@ -789,6 +791,7 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Custom (kept)"=>"Vlastní (ponecháno)",
         "SHARPNESS ON SLOPING SURFACES"=>"OSTROST NA ŠIKMÝCH POVRŠÍCH",
         "FINE TERRAIN ONLY - FLAT GROUND STAYS 8 M"=>"JEN PODROBNÝ TERÉN - ROVNÝ MÁ VŽDY 8 M",
+        "ENTER OPENS SURFACE CONTROLS - PRESETS PENDING"=>"ENTER otevře povrchy - předvolby zatím nejsou úplné",
         "ENTER OPENS ROOFS"=>"ENTER OTEVŘE STŘECHY",
         "ENTER RETURNS TO SURFACES"=>"ENTER ZPĚT NA POVRCHY",
         "DISPLAY - SCENE DETAILS"=>"OBRAZ - DETAILY SCÉNY",

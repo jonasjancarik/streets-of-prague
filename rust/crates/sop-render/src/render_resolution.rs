@@ -1,4 +1,6 @@
 //! Source graphics.ts ratio(): a render target policy, never a UI/input scale.
+mod credit;
+pub use credit::TargetCredit;
 use crate::source_scene::SourceExtent;
 use anyhow::{Result, ensure};
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +27,7 @@ impl Resolution {
     pub const fn max_ratio(self) -> f64 {
         self.max_ratio
     }
+    pub const fn fixed_ratio(self)->Option<f64>{self.fixed_ratio}
     pub fn extent(self, display: SourceExtent, device_ratio: f64) -> Result<SourceExtent> {
         ensure!(
             device_ratio.is_finite() && device_ratio > 0.,
