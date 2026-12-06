@@ -1,21 +1,24 @@
 # Rust parallel implementation
 
-## Current critical path and owners, R126 on 6 December
+## Current critical path and owners
 
-1. Integration owns b8aa's combined builds and affected ownership/data cases,
-   then serialized Native parked/pavement/mission and full-profile browser routes.
-   All three strict gates pass. Sign priority, full mission union/Fire promotion,
-   people shadows and browser Police/target memory sequencing are integrated.
-2. World owner bus_recovery traces the confirmed riverbank/walkway geometry defect
-   in rust-riverbank-ground-waves, then returns the smallest shared geometry fix.
-3. Presentation owner lighting_recovery implements the genuine Native scene-probe
-   consumer in its own worktree. CubeArray support/refusal, real Mirror content,
-   Source cadence/warmup and current/candidate/Queue funding are explicit.
-4. Platform owner sedan_recovery implements a real clean/remapped release plan
-   and command in rust-native-clean-release-recipe; actual release/device gates
-   remain separate. Completed browser GPU-fit worktree/evidence is preserved.
-5. Claude Opus high returned complete authorized browser address search, now
-   integrated and Wasm-strict checked. No Claude worker is currently running.
+1. Integration owns the corrected ordinary native route, combined scene-probe
+   gates and actual quay views. R130 builds and retained-city recovery case pass;
+   R131 Native feature/default strict pass. Optional sign-detail deferral is
+   integrated; Wasm probe alias correction is returned by its owner next.
+2. Physics owner bus_recovery owns actual two-car controller handback and Police
+   admission in rust-r2-owned-handback. Next observable behavior: exit one City
+   car and enter another using the same real bodies. Artic support/pins follow.
+3. Presentation owner lighting_recovery returned whole scene probe1b416886,
+   integrated. Correct remaining cross-target pipeline borrowing before the next
+   complete combined build; actual Settings warmup/visual/recovery is Root-owned.
+4. Browser/platform owner sedan_recovery traces the actual full-profile Police
+   graph-budget startup failure1796558739074-22728. Cycle GPU sharing clears the
+   previous page refusal. Unix native package adapters remain a ready follow-on;
+   real target SDK/device acceptance is separately required.
+5. Claude Opus high completed authorized address lookup, now integrated. F1 help
+   is prepared but not running pending separate task-specific source approval.
+   Configured agent cap8; current runtime allocation4 including integration.
 
 Never perform Git sparse/merge/checkout operations while tracked input paths are
 junctions into another worktree. Remove only verified link entries nonrecursively

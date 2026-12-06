@@ -1,5 +1,35 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R131 on 6 December
+
+The complete native scene/car probe is integrated with actual Mirror content,
+Source cadence/warmup, retained consumers and exact Cache/Queue ownership.
+Native feature/default strict checks pass after optional-sampling constructor
+correction. Wasm pipeline borrowing corrections are in progress. Actual probe
+appearance, recovery and performance acceptance remain open.
+
+R130 all strict/build gates and one executed retained-city recovery funding
+case pass. The real quay4_0 pair fits922496B under its1MiB bound with unchanged
+surveyed support; two actual data/geometry cases pass. Three affected raw/indexed
+and cycle-buffer cases also pass. Native47a whole route1796558067598-24380 fails
+at48 steps on optional sign-picture GPU prepayment during a camera switch.
+Physical posts were ready. The integrated fix defers optional detail funding
+while preserving strict source/data, Queue and physical-readiness failures.
+Corrected runtime remains pending.
+
+Frozen browser86d3fec0/sourcecc675, actual1796558739074-22728 in fresh QA
+rust-qualification-r130, clears the former required-page GPU refusal after exact
+7,613,760B cycle vertex-buffer sharing. It then fails retained graph budget before
+first frame, with25 actual street tiles and32601437B retained of33554432B. The
+browser/platform owner traces this Police admission funding blocker; Unix native
+packaging remains an ordered follow-on. No full-browser pass is claimed.
+
+The physics owner verified140 real nearby four-wheel Rapier body/readbacks and
+seven Bike/Moto readbacks in the cold receipt. Work now targets actual two-car
+controller handback/Police admission, then long Artic support/pins. Existing
+nearby Hatch movers will not be duplicated. All remaining stages, Physical-only
+handling and required browser/platform scope remain. Frozen failed evidence stays.
+
 ## Current integration, R127 on 6 December
 
 R126's three strict gates, both builds and16 affected cases pass. The immediate
