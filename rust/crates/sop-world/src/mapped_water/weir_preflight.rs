@@ -228,6 +228,37 @@ fn actual_cold_half_weir_pair_4_0() -> Result<()> {
         input
             .build_with_sources_and_coverage_and_bins(index, Some(sources), &[], None, || false)?;
     assert!(p.world.source_ground);
+    // Actual Source4_0 now includes the no-IPR Mánes building omitted by the
+    // old water-only capture. No landmark manifest/model was supplied here:
+    // tiles.ts therefore keeps its ordinary buildBuildings fallback, not an
+    // empty water footprint. Source's genuine water predicate makes it afloat.
+    let building=p.world.tiles[0].metadata.buildings.iter().find(|b|b.id=="way/7649964").context("actual Mánes Source row")?;
+    assert!(building.no_ipr&&building.own&&building.name.as_deref()==Some("Mánes"));
+    let ring=&building.rings[0];let water=&p.world.tiles[0].metadata.areas["water"];
+    let wet=|x,y|water.iter().any(|poly|crate::bounded::in_polygon(poly,x,y));
+    let centre=ring.iter().fold([0.,0.],|sum,p|[sum[0]+p[0]/ring.len() as f64,sum[1]+p[1]/ring.len() as f64]);
+    assert!(wet(centre[0],centre[1]));assert_eq!(ring.iter().filter(|p|wet(p[0],p[1])).count(),12);assert_eq!(ring.len(),19);
+    let base=ring.iter().map(|point|p.world.capture_height(point[0],point[1])).fold(f64::INFINITY,f64::min);
+    assert_eq!(base.to_bits(),5.699999809265137_f64.to_bits(),"actual Source minimum-footprint ground");
+    let top=(f64::from(4.2_f32)+base) as f32;
+    assert_eq!(top.to_bits(),9.899999618530273_f32.to_bits());
+    let osm=p.world.osm_buildings.as_ref().context("complete real OSM fallback")?;
+    assert_eq!((osm.stats.built,osm.stats.triangles,osm.body_vertices),(3,99,297));
+    // Source emits the genuine metadata-order Mánes row first: nineteen wall
+    // edges (38 triangles), then its seventeen roof triangles. Check all of
+    // them, not only a flat roof or aggregate packet count.
+    let manes=&osm.vertices[..55*3];
+    // Executed unmodified TS buildBuildings plus tileWorker Float32/base lift:
+    // ordered position/normal/color/drapeUv words cover triangle winding and
+    // every original44B attribute, rather than only an aggregate face census.
+    assert_eq!(crate::asset_hash::hex(crate::asset_hash::sha256(bytemuck::cast_slice(manes))),"564b4f05ff7aee002b6d394149b3c6b9c1913cc8f9df05cbaf5a1f1aff2749eb","actual Source Mánes ordered world-space triangles/attributes");
+    assert_eq!(manes.as_chunks::<3>().0.iter().filter(|tri|tri.iter().all(|v|v.normal[1]>0.99)).count(),17);
+    assert_eq!(manes.as_chunks::<3>().0.iter().filter(|tri|tri.iter().all(|v|v.normal[1]==0.)).count(),38);
+    assert_eq!(manes.iter().map(|v|v.position[1]).fold(f32::INFINITY,f32::min).to_bits(),(base as f32).to_bits());
+    assert_eq!(manes.iter().map(|v|v.position[1]).fold(f32::NEG_INFINITY,f32::max).to_bits(),top.to_bits());
+    assert_eq!(manes.iter().map(|v|v.position[0]).fold(f32::INFINITY,f32::min),444.11_f32);
+    assert_eq!(manes.iter().map(|v|v.position[0]).fold(f32::NEG_INFINITY,f32::max),511.11_f32);
+    eprintln!("WATER_MANES_SOURCE_FALLBACK {}",serde_json::json!({"id":building.id,"walls":38,"roof":17,"base":base,"top":top,"landmark_replacement":p.world.landmarks.excludes_house(2),"source_manifest_input":"same actual TileSources; no fabricated model"}));
     assert_eq!(p.world.render_spacing, Some(spacing));
     assert!(p.physics.as_ref().is_ok_and(Option::is_none));
     assert_eq!(
