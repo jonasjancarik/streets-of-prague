@@ -296,6 +296,13 @@ impl Scene {
         };
         Ok(Some((p.detached, delta, self.backend.sleeping(p.body))))
     }
+    /// Standing Source props are temporary anchored query proxies. They cannot
+    /// support each other's retirement leases merely because their padded AABBs
+    /// overlap. Unknown fixed bodies, detached props and every mobile/sleeping
+    /// actor retain the existing conservative supporter test.
+    pub(super) fn post_support_body(&self,handle:RigidBodyHandle,body:&RigidBody)->bool{
+        body.is_enabled()&&!(body.is_fixed()&&self.props.iter().any(|p|p.body.body==handle&&!p.detached))
+    }
     pub fn can_retire_wire_pole(
         &self,
         epoch: u64,
@@ -332,7 +339,7 @@ impl Scene {
             .world
             .bodies
             .iter()
-            .filter(|(_, b)| b.is_enabled())
+            .filter(|(handle, body)| self.post_support_body(*handle,body))
         {
             if h == p.body.body {
                 continue;
