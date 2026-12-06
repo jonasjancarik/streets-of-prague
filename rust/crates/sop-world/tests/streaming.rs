@@ -6,11 +6,6 @@ use sop_world::{
 };
 use std::{path::PathBuf, sync::Arc};
 
-// Execute the browser's real platform-neutral loan/drop implementation against
-// this integration target's production Cache; no duplicate model or Wasm host.
-#[path = "../../sop-web/src/rapier/credit.rs"]
-mod browser_scene_credit;
-
 fn demand(i: u32, required: bool) -> Demand {
     Demand { cpu_required: false, gpu_requested: true,
         tile: TileId(i32::try_from(i).unwrap(), 0),
