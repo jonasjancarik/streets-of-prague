@@ -12,6 +12,13 @@ mod world_audio;
 #[cfg(target_arch = "wasm32")]
 mod traffic_audio;
 #[cfg(target_arch = "wasm32")]
+mod radio;
+// The same Source car.radio save codec as native (read on load, patched only
+// with an actual OwnerStation write on save).
+#[cfg(target_arch = "wasm32")]
+#[path = "../../sop-native/src/saves/radio.rs"]
+mod native_saves_radio;
+#[cfg(target_arch = "wasm32")]
 mod gpu;
 #[cfg(target_arch="wasm32")]
 mod detailed;

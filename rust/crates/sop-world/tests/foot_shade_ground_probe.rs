@@ -296,6 +296,15 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
         ),
         Err(facade_shade::Error::Limit)
     ));
+    if tile==TileId(2,2){
+        let face=facade_shade::source_triangles(&facade).nth(279).context("actual retained Source face280")?.map(|p|p.map(f64::from));
+        let mut page=Vec::with_capacity(Limits::default().local_candidates);let mut after=None;let mut count=0;let mut pages=0;let mut work=0;let mut first=None;let mut last=None;let mut order_hash=0xcbf29ce484222325_u64;
+        loop{let(w,more)=indexed.query_page(face,after,&mut page,&||false)?;work+=w;pages+=1;assert!(!more||!page.is_empty());assert!(page.windows(2).all(|p|p[0].order<p[1].order));
+            for t in &page{assert!(after.is_none_or(|a|t.order>a));first=first.or(Some(t.order));last=Some(t.order);for byte in t.order.to_le_bytes(){order_hash=(order_hash^u64::from(byte)).wrapping_mul(0x100000001b3);}count+=1;}
+            after=page.last().map(|t|t.order);if !more{break;}
+        }
+        eprintln!("actual Source face280={face:?} exact_positive_area_candidates={count} pages32={pages} first={first:?} last={last:?} ordered_hash={order_hash:016x} diagnostic_query_work={work} winner_bytes={} stamp_stack_bytes={}",(512+1)*std::mem::size_of::<facade_shade::GroundTriangle>(),std::mem::size_of::<[usize;513]>());
+    }
     let projected = match facade_shade::prepare(&source, &grounds, Limits::default(), &|| false) {
         Ok(p)=>p,
         Err(error)=>{
@@ -330,7 +339,7 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
         projected.retained_bytes(),
         projected.work
     );
-    let report = serde_json::json!({"r1_capture_requested":capture,"needed":needed,"resident_bytes":resident,"worker_pin_bytes":pin,"worker_scratch_cap":Limits::default().bytes,"actual_preparation_bytes":projected.preparation_bytes,"index_bytes":indexed.retained_bytes(),"ground_triangles":indexed.triangles(),"index_work":indexed.work(),"tree_nodes":indexed.tree_nodes(),"total_work":projected.work,"max_candidates":projected.max_candidates,"authored_faces":projected.source_triangles,"subfaces":projected.subfaces,"plane_crossings":projected.plane_crossings,"source_area":projected.source_area,"covered_area":projected.covered_area,"quantized_cells":projected.quantized_cells,"quantized_area":projected.quantized_area,"collapsed_cells":projected.collapsed_cells,"collapsed_area":projected.collapsed_area,"max_quantized_width":projected.max_quantized_width,"max_quantized_ulp":projected.max_quantized_ulp,"output_vertices":projected.vertices().len(),"output_retained_bytes":projected.retained_bytes()});
+    let report = serde_json::json!({"r1_capture_requested":capture,"needed":needed,"resident_bytes":resident,"worker_pin_bytes":pin,"worker_scratch_cap":Limits::default().bytes,"actual_preparation_bytes":projected.preparation_bytes,"index_bytes":indexed.retained_bytes(),"ground_triangles":indexed.triangles(),"index_work":indexed.work(),"tree_nodes":indexed.tree_nodes(),"total_work":projected.work,"max_candidates":projected.max_candidates,"authored_faces":projected.source_triangles,"subfaces":projected.subfaces,"plane_crossings":projected.plane_crossings,"streamed_faces":projected.streamed_faces,"streamed_candidates":projected.streamed_candidates,"max_streamed_candidates":projected.max_streamed_candidates,"source_area":projected.source_area,"covered_area":projected.covered_area,"quantized_cells":projected.quantized_cells,"quantized_area":projected.quantized_area,"collapsed_cells":projected.collapsed_cells,"collapsed_area":projected.collapsed_area,"max_quantized_width":projected.max_quantized_width,"max_quantized_ulp":projected.max_quantized_ulp,"output_vertices":projected.vertices().len(),"output_retained_bytes":projected.retained_bytes()});
     println!("{report:#}");
     if let Some(path) = std::env::var_os("SOP_SHADE_COHORT_REPORT") {
         std::fs::write(path, serde_json::to_string_pretty(&report)?)?;

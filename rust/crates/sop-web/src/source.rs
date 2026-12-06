@@ -25,6 +25,9 @@ pub(crate) const COLD: usize = 384 * 1024 * 1024;
 pub(crate) const RECIPE: WorkerBudget = WorkerBudget::for_facade_cache(false);
 /// The loan each seed/build job holds: exactly the recipe it builds with.
 pub(crate) const JOB: usize = RECIPE.bytes();
+/// Same ordinary donor geometry, with no nonexistent IR Collector charge.
+pub(crate) const GROUND_RECIPE: WorkerBudget = WorkerBudget::SourceGround;
+pub(crate) const GROUND_JOB: usize = GROUND_RECIPE.bytes();
 const _: () = assert!(JOB == 368 * 1024 * 1024 && JOB < COLD);
 pub(crate) const FRAME: usize = 4 * 1024 * 1024;
 /// Ground relief/sky-view atlas slots: the 9 resident pages and one spare.
@@ -533,7 +536,7 @@ impl State {
     /// must not permanently consume the tiny tail needed by its genuine worker.
     /// Never evict accepted visible pages, an upload, or actual support/roof data.
     fn roof_worker_credit(&mut self) -> Result<Option<TemporaryCpu>> {
-        let mut permit = self.cache.reserve_temporary_cpu(JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,JOB)));
+        let mut permit = self.cache.reserve_temporary_cpu(GROUND_JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,GROUND_JOB)));
         while permit.is_none() {
             let victim = roofs::unpublished_victim(&self.cache, |tile| {
                 self.roofs.wanted(tile)
@@ -553,7 +556,7 @@ impl State {
             self.roofs.reclaimed_pages = self.roofs.reclaimed_pages.saturating_add(1);
             // Reconcile drops the real packet before this same-Cache loan. A
             // later ordinary plan may requeue it; no page/roof readiness is forged.
-            permit = self.cache.reserve_temporary_cpu(JOB);
+            permit = self.cache.reserve_temporary_cpu(GROUND_JOB);
         }
         Ok(permit)
     }
@@ -921,7 +924,7 @@ impl State {
                 else{city.wait=Some("same_cache_traffic_metadata_credit");return Ok(None);}
         }
         if selected.is_none()&&let Some(grounds)=self.arrival.as_mut().map(|a|&mut a.grounds).or(self.grounds.as_mut())&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
-                if let Some(permit)=self.cache.reserve_temporary_cpu(JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,JOB))){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
+                if let Some(permit)=self.cache.reserve_temporary_cpu(GROUND_JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,GROUND_JOB))){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
                 // This is the chosen actor/cursor's required support, not view
                 // prefetch. Use the same safe plan/renderer retirement as a
                 // refused required page or cook; otherwise optional camera
@@ -940,7 +943,7 @@ impl State {
         if selected.is_none()&&!hold_optional&&self.arrival.is_none()
             &&let Some(weather)=self.weather_grounds.as_mut()
             &&let Some(key)=weather.next(&self.index,&self.sources,&self.cache,self.grounds.as_ref())?{
-                if let Some(permit)=self.cache.reserve_temporary_cpu(JOB){selected=Some((Key::WeatherGround(key),permit,Work::WeatherGround));}
+                if let Some(permit)=self.cache.reserve_temporary_cpu(GROUND_JOB){selected=Some((Key::WeatherGround(key),permit,Work::WeatherGround));}
                 else{weather.wait=Some("same_cache_weather_ground_cold_credit");return Ok(None);}
         }
         let Some((ticket,permit,work))=selected else{return Ok(None);};
@@ -1310,7 +1313,7 @@ impl State {
         // Bound each macro expansion independently; the snapshot schema and
         // values stay identical. The CPU ledger below is unchanged.
         let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
-        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"target_candidate_gpu":self.target_candidate.as_ref().map_or(0,TemporaryGpu::bytes),"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"target_candidate_gpu":self.target_candidate.as_ref().map_or(0,TemporaryGpu::bytes),"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
         let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
             "resident_tickets":resident_tickets,"remaining_native_parity":true});

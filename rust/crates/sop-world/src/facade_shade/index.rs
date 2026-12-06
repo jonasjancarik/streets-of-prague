@@ -351,6 +351,130 @@ impl<'a> GroundIndex<'a> {
         out.sort_unstable_by_key(|t| t.order);
         Ok(())
     }
+    /// A complete ordered page, not a nearest/truncated candidate subset. The
+    /// next page starts strictly after the previous original triangle order.
+    pub fn query_page(
+        &self,
+        source: [[f64; 4]; 3],
+        after: Option<u32>,
+        out: &mut Vec<GroundTriangle>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(u64, bool)> {
+        let mut meter = Meter {
+            limits: self.limits,
+            work: 0,
+            bytes: 0,
+            cancelled,
+        };
+        let more = self.query_page_meter(source, after, out, &mut meter)?;
+        Ok((meter.work, more))
+    }
+    pub(crate) fn query_page_meter(
+        &self,
+        source: [[f64; 4]; 3],
+        after: Option<u32>,
+        out: &mut Vec<GroundTriangle>,
+        meter: &mut Meter<'_>,
+    ) -> Result<bool> {
+        if out.capacity() < self.limits.local_candidates {
+            return Err(Error::Limit);
+        }
+        if source.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(Error::Invalid);
+        }
+        out.clear();
+        let lo = [
+            source.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+            source.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min),
+        ];
+        let hi = [
+            source
+                .iter()
+                .map(|p| p[0])
+                .fold(f64::NEG_INFINITY, f64::max),
+            source
+                .iter()
+                .map(|p| p[2])
+                .fold(f64::NEG_INFINITY, f64::max),
+        ];
+        let b = [
+            (lo[0] as f32).next_down(),
+            (lo[1] as f32).next_down(),
+            (hi[0] as f32).next_up(),
+            (hi[1] as f32).next_up(),
+        ];
+        let mut more = false;
+        self.visit_page(
+            0,
+            b,
+            source.map(|p| [p[0], p[2]]),
+            after,
+            out,
+            &mut more,
+            meter,
+        )?;
+        meter.tick(out.len() as u64 * 8)?;
+        out.sort_unstable_by_key(|t| t.order);
+        Ok(more)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn visit_page(
+        &self,
+        id: u32,
+        b: [f32; 4],
+        source: [[f64; 2]; 3],
+        after: Option<u32>,
+        out: &mut Vec<GroundTriangle>,
+        more: &mut bool,
+        meter: &mut Meter<'_>,
+    ) -> Result<()> {
+        meter.tick(1)?;
+        let node = self.nodes[id as usize];
+        if !overlaps(node.bounds, b) {
+            return Ok(());
+        }
+        if node.left != u32::MAX {
+            self.visit_page(node.left, b, source, after, out, more, meter)?;
+            return self.visit_page(node.right, b, source, after, out, more, meter);
+        }
+        for t in &self.triangles[node.start as usize..node.end as usize] {
+            meter.tick(2)?;
+            if after.is_some_and(|order| t.order <= order) || !overlaps(t.bounds, b) {
+                continue;
+            }
+            let c = &self.owners[t.owner as usize].chunks[t.chunk as usize];
+            let points = c.indices[t.first as usize * 3..t.first as usize * 3 + 3]
+                .try_into()
+                .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
+                .map_err(|_| Error::Invalid)?;
+            meter.tick(32)?;
+            if !super::intersects_triangle(source, points.map(|v| [v[0], v[2]])) {
+                continue;
+            }
+            let candidate = GroundTriangle {
+                points,
+                order: t.order,
+            };
+            if out.len() < self.limits.local_candidates {
+                out.push(candidate);
+            } else {
+                *more = true;
+                // Keep precisely the smallest original orders in this page.
+                let mut largest = 0;
+                for i in 1..out.len() {
+                    meter.tick(1)?;
+                    if out[i].order > out[largest].order {
+                        largest = i;
+                    }
+                }
+                meter.tick(1)?;
+                if candidate.order < out[largest].order {
+                    out[largest] = candidate;
+                }
+            }
+        }
+        Ok(())
+    }
     fn visit(
         &self,
         id: u32,
