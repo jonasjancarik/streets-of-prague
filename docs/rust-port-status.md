@@ -1,6 +1,34 @@
 # Rust engine port: remaining-stage ledger
 
 
+
+## Current playable integration, R122 on 6 December
+
+R121 source2d858c48 passes all three strict gates, the common affected build and
+13 executed cases (three browser loan/drop, four indicator/route, Castle catalogue,
+texture UI, shader census, floodlights and two camera-origin cases). Native and
+Wasm production pass; frozen Nativea6781386 and Wasm9734609c preserve exact inputs.
+The real native parked/pavement route1796542526672-1416 remains failed: parking
+now admits all1566 and39 traffic agents initialize, but progress stops after one
+physics step on a pending Source prefix. Its physical pole preparation waits for
+GPU uploads of two authenticated receipts containing zero standing poles.
+The narrow correction retains all real nonempty static/actor ownership guards;
+an empty physical set no longer waits for optional art. Corrected runtime pending.
+
+Core29af723d now integrates the real browser live-walk-graph ownership correction:
+compact prepaid segment references preserve exact cell/order/ties/stations and
+held cursor cohorts; newly installed indoor edges become available to new scatter
+callbacks. Existing failed browser receipts remain failed pending type and route
+acceptance. Source-only AA, complete service-reference/loose-car maintenance,
+browser real navigation and full current notice closure advance independently.
+
+User-authorized cleanup removed25 clean already-integrated worktrees with zero
+ignored/untracked data, retaining all branches. Active lanes, useful caches,
+failed/qualified evidence and local changes remain. The per-checkout receipt is
+.codex-attachments/worktree-cleanup-r121-removal.json. This recovered working
+space without deleting any binary or data-bearing tree. All remaining stage,
+feature and browser/platform gates stay required.
+
 ## Current playable integration, R121 on 6 December
 
 R120e strict Native feature/default and Wasm checks, both affected-test builds,
