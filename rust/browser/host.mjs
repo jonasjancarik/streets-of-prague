@@ -313,6 +313,8 @@ document.querySelector('#load').addEventListener('click',async()=>{try{await loa
 function pause(value){if(xrPreparing||help?.shown()&&!value)return;paused=value;xr.clearInput();touch.paused(value);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();if(!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing){game.pause(value);if(settingsShown)renderSettings(game.settings_state());}}
 // Shared Rust Settings rows: the page only presents them and routes keys.
 let settingsShown=false;
+// The People/Moving cars Other number field is focused (Rust state).
+let settingsEntry=false;
 const radioSettings=new RadioSettings(settingsRadio);
 const settingsKeys={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'activate'};
 // The First-person controls page (shared sop_app::first_person rows): Source's
@@ -382,7 +384,7 @@ function renderTabs(s){const bar=document.querySelector('#settings-tabs');
 let fpAnnounced='',soundAnnounced='';
 function renderSettings(raw){
  const s=typeof raw==='string'?JSON.parse(raw):raw,box=document.querySelector('#settings');
- settingsShown=s.open;box.hidden=!s.open;document.documentElement.lang=s.lang;
+ settingsShown=s.open;settingsEntry=s.open&&!!s.population_entry;box.hidden=!s.open;document.documentElement.lang=s.lang;
  const i=views.indexOf(s.view);if(i>=0)viewIndex=i;
  // Stored Source sound/mix/anc changed here or by M: the output graph follows.
  if(s.audio_prefs){audio.configure(s.audio_prefs);if(game)audioGate();}
@@ -439,7 +441,10 @@ function settingsTab(step,end){if(sizing||recovering||sourceDraining||contextLos
  const to=end===undefined?Math.max(0,Math.min(tabs.length-1,at+step)):end<0?0:tabs.length-1;if(to===at)return;settingsPage(tabs[to].id);return tabs[to].id;}
 // Pointer/touch: a tap selects a row; a tap on the selected row chooses it.
 function settingsPick(index){if(sizing||recovering||sourceDraining||contextLost)return settingsRead();let s=JSON.parse(game.settings_state());const at=()=>s.items.rows.findIndex(r=>r.selected);
- if(at()===index)return settingsKey('activate');for(let n=0;n<s.items.rows.length&&at()!==index;n++)s=settingsKey('down');return s;}
+ if(at()===index)return settingsKey('activate');
+ // An open Other field: select the tapped row directly (cancels it); arrows would step its number.
+ if(s.population_entry)return renderSettings(game.settings_pointer(index));
+ for(let n=0;n<s.items.rows.length&&at()!==index;n++)s=settingsKey('down');return s;}
 // Source main.ts: Escape pauses by opening Settings and closes them again.
 function escape(){if(sourceRestoring){arrivalCanceled=true;return;}if(mapShown){mapAction('close');return;}if(settingsShown)settingsBack();else if(paused)pause(false);else openSettings();}
 
@@ -514,6 +519,12 @@ addEventListener('keydown',e=>{if(!game||recovering||sourceDraining||contextLost
   if(e.code==='KeyF'){e.preventDefault();if(!e.repeat){void audio.activate(e);openSearch();}}
   else if(a&&!(onButton&&(e.code==='Enter'||e.code==='Space'))){e.preventDefault();const held=['left','right','up','down','zoom_in','zoom_out'].includes(a);if(!e.repeat||held){void audio.activate(e);mapAction(a);}}
   return;}
+ // The focused People/Moving cars Other field owns the keyboard: digits, '.' or Czech ',' and
+ // Backspace go to Rust; arrows/Enter/Escape keep their Settings meaning; nothing reaches play.
+ if(settingsShown&&settingsEntry&&!e.isComposing&&!(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){
+  // A field Rust has already closed only refreshes the panel; the key is still consumed.
+  if(e.key==='Backspace'||/^[0-9.,]$/.test(e.key)){e.preventDefault();try{renderSettings(e.key==='Backspace'?game.settings_backspace():game.settings_text(e.key));}catch{renderSettings(game.settings_state());}return;}
+  if(e.code!=='Escape'&&!settingsKeys[e.code]){e.preventDefault();return;}}
  // Source N: the map and directions; the page pauses, closing restores its previous pause.
  if(e.code==='KeyN'&&!e.repeat&&!settingsShown&&sourceWorld){e.preventDefault();void audio.activate(e);openMap();return;}if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code)&&!(settingsShown&&(e.code==='Tab'||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){toggleSound(e);return;}if(e.code==='KeyR'&&settingsShown&&!(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();settingsRadioToggle();return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyQ')horn(true);if(e.code==='KeyX')game.beacon();if(e.code==='KeyR'&&!paused)radioNext();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 // Source honk: Q sounds your horn (a bicycle's bell) for as long as it is held.

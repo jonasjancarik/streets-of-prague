@@ -6,6 +6,9 @@ pub(crate) struct SceneCredit {
     pub(super) charge: TemporaryCpu,
     pub(super) full: usize,
 }
+impl SceneCredit {
+    pub(super) fn funded(&self)->bool{self.charge.bytes()==self.full}
+}
 /// Drops AFTER its worker payload. Even a JS-discarded job/result returns the
 /// same borrowed bytes before releasing the remainder of its exclusive loan.
 pub(crate) struct WorkerCredit {
@@ -135,6 +138,25 @@ mod credit_tests {
         assert_eq!(scene.lock().unwrap().charge.bytes(),152_124_960);
         let permit=worker.into_inner();assert_eq!(permit.bytes(),363_250_448);
         drop(permit);assert_eq!(cache.counts().cpu_bytes,152_124_960+unrelated.bytes());
+
+        // R154 reached this exact legitimate active-borrow boundary, then a
+        // new frame tried to allocate its Flight/callback despite the lock.
+        // The production frame and read-only queue poll now share funded().
+        let(cache,scene,mut worker,unrelated)=credit_at(442_056_248,152_124_960,14_669_408);
+        assert_eq!(worker.borrowed(),22_625_848);
+        assert_eq!(cache.cpu_headroom(),0);
+        let used=cache.counts().cpu_bytes;
+        assert!(!scene.lock().unwrap().funded());
+        // Holding the frame requires no receipt, callback, or extra loan.
+        assert_eq!(cache.counts().cpu_bytes,used);
+        assert!(worker.restore(100*1024*1024).unwrap());
+        assert!(scene.lock().unwrap().funded());
+        assert_eq!(cache.counts().cpu_bytes,used);
+        // finish() owns the mutable host until the acknowledged worker's
+        // remaining loan/payload is installed/dropped; no frame interleaves.
+        drop(worker.into_inner());
+        assert!(cache.cpu_headroom()>0);
+        assert_eq!(cache.counts().cpu_bytes,152_124_960+unrelated.bytes());
     }
     #[test]
     fn capturing_worker_restores_exact_scene_credit_before_publication() {

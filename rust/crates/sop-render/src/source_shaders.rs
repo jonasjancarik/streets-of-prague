@@ -316,7 +316,7 @@ mod tests {
                 for entry in &module.entry_points{
                     let(active,active_info)=naga::back::pipeline_constants::process_overrides(&module,&info,Some((entry.stage,&entry.name)),&constants).map_err(|e|format!("GLES {:?}/{} soft={soft} specialization: {e:?}",entry.stage,entry.name))?;
                     let mut output=String::new();
-                    let options=glsl::Options{version:glsl::Version::Embedded{version:310,is_webgl:false},..Default::default()};
+                    let options=glsl::Options{version:if source.contains("texture_cube_array"){glsl::Version::Desktop(430)}else{glsl::Version::Embedded{version:310,is_webgl:false}},..Default::default()};
                     let pipeline=glsl::PipelineOptions{shader_stage:entry.stage,entry_point:entry.name.clone(),multiview:None};
                     let reflection=glsl::Writer::new(&mut output,&active,&active_info,&options,&pipeline,Default::default()).map_err(|e|format!("GLES {:?}/{} soft={soft} setup: {e:?}",entry.stage,entry.name))?.write().map_err(|e|format!("GLES {:?}/{} soft={soft} write: {e:?}",entry.stage,entry.name))?;
                     let binding=|h:naga::Handle<naga::GlobalVariable>|active.global_variables[h].binding.as_ref().map(|b|(b.group,b.binding)).expect("bound actual GLES image");
@@ -340,6 +340,8 @@ mod tests {
             let source=crate::car_probe::installed_shader(source.into()).map_err(|e|format!("Native probe creation adapter: {e:#}"))?;
             #[cfg(not(target_arch="wasm32"))]
             let source=source.as_ref();
+            #[cfg(not(target_arch="wasm32"))]
+            if source.contains("BEGIN_NATIVE_CAR_PROBE"){portable(source)?;}
             let module=wgpu::naga::front::wgsl::parse_str(source).map_err(|e|e.emit_to_string(source))?;
             let caps=if source.contains("BEGIN_NATIVE_CAR_PROBE"){wgpu::naga::valid::Capabilities::CUBE_ARRAY_TEXTURES}else{wgpu::naga::valid::Capabilities::empty()};
             let info=wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),caps).validate(&module).map_err(|e|format!("{e:?}"))?;

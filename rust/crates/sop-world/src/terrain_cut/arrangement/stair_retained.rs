@@ -9,8 +9,15 @@ pub(crate) fn arrange_retained_in<V: ClipVertex, S: ClipPlane>(
     planes: &[&S],
     b: &mut Budget,
 ) -> Result<Arrangement<V>> {
+    arrange_retained_polygon_in(&triangle,planes,b)
+}
+/// Same splitter for one already-convex retained region. No triangulation,
+/// quantization or alternative clipping arithmetic is introduced.
+pub(crate) fn arrange_retained_polygon_in<V:ClipVertex,S:ClipPlane>(
+    polygon:&[V],planes:&[&S],b:&mut Budget,
+)->Result<Arrangement<V>>{
     let baseline = b.bytes;
-    let result = job(triangle, planes, b);
+    let result = job(polygon, planes, b);
     b.bytes = baseline + result.as_ref().map_or(0, Arrangement::retained_bytes);
     result
 }
@@ -46,14 +53,14 @@ fn compact<V: ClipVertex>(current: &mut Arrangement<V>, live: usize, b: &mut Bud
     Ok(())
 }
 fn job<V: ClipVertex, S: ClipPlane>(
-    triangle: [V; 3],
+    triangle: &[V],
     planes: &[&S],
     b: &mut Budget,
 ) -> Result<Arrangement<V>> {
-    if planes.len() > 262_144 {
+    if triangle.len()<3||planes.len() > 262_144 {
         return Err(Error::Limit);
     }
-    b.take(6)?;
+    b.take(triangle.len().checked_mul(2).ok_or(Error::Limit)?)?;
     if !triangle
         .iter()
         .all(|v| v.point().iter().all(|x| x.is_finite() && x.abs() <= 1e8))
@@ -61,14 +68,14 @@ fn job<V: ClipVertex, S: ClipPlane>(
         return Err(Error::Invalid);
     }
     let mut current = Arrangement::new(b)?;
-    for v in triangle {
+    for &v in triangle {
         current.vertex(v, b)?;
     }
     current.finish(0, b)?;
     b.add(size_of::<Vec<f64>>() + size_of::<Vec<Span>>())?;
     let mut distances = Vec::new();
     let mut next = Vec::new();
-    let mut live = 3usize;
+    let mut live = triangle.len();
     for plane in planes {
         b.take(1)?;
         // The arena never exceeds the original vertex cap. Dead history is

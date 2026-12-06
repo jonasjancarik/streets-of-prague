@@ -51,6 +51,7 @@ impl Assets {
 #[derive(Clone, Copy)]
 pub struct PersonPose {
     pub id: CityActorId,
+    pub revision: sop_core::crowd::PoseRevision,
     pub appearance: sop_core::crowd::Appearance,
     pub rider_seed: Option<u64>,
     pub animation: sop_core::player::AnimationState,

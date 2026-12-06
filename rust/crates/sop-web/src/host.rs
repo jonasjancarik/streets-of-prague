@@ -625,8 +625,10 @@ impl WebGame {
         let textures_ready=self.texture_setting_available();let active_half=Some(self.image_quality.half());
         let sharpness_ready=self.sharpness_ready();let sharpness_fixed=self.resolution.fixed_ratio().is_some();
         let shadows_ready=self.shadows_ready();
+        let (population,population_gate)=self.population_state();
         let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
         settings.set_textures_ready(textures_ready,active_half);settings.set_sharpness_ready(sharpness_ready,sharpness_fixed);
+        settings.set_population(population,population_gate);
         if !self.game.paused || !settings.is_open() {
             return Err(js_error("settings are not open"));
         }
@@ -646,7 +648,31 @@ impl WebGame {
         if applied.audio && !settings.audio().on {
             self.audio.clear();
         }
+        if let Some(edit)=applied.population{self.apply_population(edit);}
         self.apply_radio_request();
+        self.settings_state()
+    }
+    /// Keyboard text while the People/Moving cars Other field is focused:
+    /// digits, `.` or Czech `,`. Consumed here; it never reaches gameplay.
+    pub fn settings_text(&mut self,text:&str)->Result<String,JsValue>{
+        if text.len()>8{return Err(js_error("bounded numeric settings text"));}
+        let settings=self.settings.as_mut().ok_or_else(||js_error("settings not started"))?;
+        if !self.game.paused||!settings.population_entry_active(){return Err(js_error("numeric Other field is not focused"));}
+        settings.population_text(text);
+        self.settings_state()
+    }
+    pub fn settings_backspace(&mut self)->Result<String,JsValue>{
+        let settings=self.settings.as_mut().ok_or_else(||js_error("settings not started"))?;
+        if !self.game.paused||!settings.population_entry_active(){return Err(js_error("numeric Other field is not focused"));}
+        settings.population_backspace();
+        self.settings_state()
+    }
+    /// Pointer/touch selects main-page row `index`; an open Other field is
+    /// cancelled, never stepped or applied by the selection.
+    pub fn settings_pointer(&mut self,index:u32)->Result<String,JsValue>{
+        let settings=self.settings.as_mut().ok_or_else(||js_error("settings not started"))?;
+        if !self.game.paused||!settings.is_open(){return Err(js_error("settings are not open"));}
+        settings.pointer_focus(index as usize);
         self.settings_state()
     }
     /// The Source tab list: `game` (Settings > Game, Weather), `main` or
@@ -740,20 +766,23 @@ impl WebGame {
         if let Some(settings)=self.settings.as_mut(){settings.set_ambient_ready(ambient_ready,self.post_request.asked);}
         let motion_ready=self.source_motion_ready();
         if let Some(settings)=self.settings.as_mut(){settings.set_motion_ready(motion_ready,self.blur_asked_off);}
+        let (population,population_gate)=self.population_state();
+        if let Some(settings)=self.settings.as_mut(){settings.set_population(population,population_gate);}
         let available = self.settings_view_available();
         let minimap = self.minimap_supported();
         let view = self.game.view;
-        let settings = self.settings.as_ref().ok_or_else(|| js_error("settings not started"))?;
+        let output = self.audio.output();
+        let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
         let mut state = settings.status(minimap);
         let weather = sop_app::weather_settings::current(&self.session.progress.weather);
         state["items"] = if settings.game_open() {
             // The actual admitted material bank supplies falling rain and snow.
             settings.game_items(weather, self.materials&&self.gpu.as_ref().is_some_and(|g|g.renderer.precipitation_ready()))
         } else {
-            settings.items(view, available, minimap, self.audio.output())
+            settings.items(view, available, minimap, output)
         };
-        state["weather"] = self.weather_status();
         state["tabs"] = settings.tabs();
+        state["weather"] = self.weather_status();
         // The stored Source sound/mix/anc the page's output graph applies.
         state["audio_prefs"] = serde_json::from_str(&self.audio_preferences()?).map_err(js_error)?;
         state["view"] = serde_json::json!(web_view(view));
@@ -1119,7 +1148,7 @@ impl WebGame {
             if let Some(old)=source.traffic.as_ref(){
                 if old.held||old.take.active()||old.cycle_take.active(){return Err(js_error("Source load waits for the actual Traffic/driver phase"));}
                 let epoch=current.epoch.checked_add(1).context("actual candidate epoch overflow").map_err(js_error)?;
-                let mut city=crate::traffic::City::new(&source.cache,&source.index,&source.coverage,epoch).map_err(js_error)?;
+                let mut city=crate::traffic::City::new(&source.cache,&source.index,&source.coverage,epoch,old.population()).map_err(js_error)?;
                 old.roads.seed_candidate(&source.index,&mut city.roads).map_err(js_error)?;
                 let assets=self.traffic_assets.as_ref().ok_or_else(||js_error("actual Traffic CPU resources absent"))?;
                 city.view=Some(Box::new(assets.view(&self.mvp,&city.graph).map_err(js_error)?));
@@ -1361,8 +1390,11 @@ impl WebGame {
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Traffic=>Some(crate::van::Request::Traffic),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
         let mut van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
         let traffic_assets=if profile==Profile::Traffic{
+            // Canonical Source graphics preferences are read ONCE here, before
+            // any traffic bank or City exists; later Cities copy their old one.
+            let population=crate::traffic::Population::at_start(&sop_app::persistence::graphics::GraphicsPrefs::load(&WebStorage(storage().ok())))?;
             let state=source.as_mut().context("actual traffic Source owner")?;
-            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets,state.asset_base(),&state.index).await?;
+            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets,state.asset_base(),&state.index,population).await?;
             state.add_actor_gpu(prepared.gpu,0,"actual traffic driver/cycle/person banks")?;Some(prepared)
         }else{None};
         if let (Some(roads),Some(traffic))=(van.as_mut(),traffic_assets.as_ref()){roads.bind_police(&traffic.police,&mvp.world.index)?;}
@@ -1614,6 +1646,40 @@ impl WebGame {
         self.sync_radio_settings();
         let outcome=self.radio.persistence();
         if let Some(s)=self.settings.as_mut(){s.observe_radio_save(outcome);}
+    }
+    /// The actual Source City's accepted population and whether a paused
+    /// People/Moving cars scalar may change now. No arrival/load candidate,
+    /// Scene credit return or R2 contact batch may be in flight; the City
+    /// then asks the shared NativeTraffic/NativeCrowd predicates.
+    fn population_state(&self)->(Option<crate::traffic::Population>,Result<(),&'static str>){
+        let Some(source)=self.source.as_ref()else{return (None,Err("no Source City"));};
+        let Some(city)=source.traffic.as_ref()else{return (None,Err("no Source City"));};
+        let gate=if source.arrival_request.is_some()||source.arrival.is_some(){Err("Source arrival in flight")}
+            else if !source.physics.as_ref().is_some_and(|p|p.credit_ready()&&!p.scene.r2_pending_contacts()){Err("actual Scene step or credit held")}
+            else{city.population_edit_ready()};
+        (Some(city.population()),gate)
+    }
+    /// Paused, quiescent scalar transaction: preflight every live consumer
+    /// and the unchanged owner/room, then an infallible City commit and the
+    /// canonical caught Source write. No roster, ID, pose, draw or step.
+    fn apply_population(&mut self,edit:sop_app::persistence::graphics::PopulationEdit){
+        let (_,gate)=self.population_state();
+        let Some(settings)=self.settings.as_mut()else{return};
+        let source=&mut self.source;
+        let request=(||->Result<crate::traffic::PopulationChange>{
+            gate.map_err(anyhow::Error::msg)?;
+            let next=settings.population_inputs(edit).map_err(anyhow::Error::msg)?;
+            let city=source.as_ref().and_then(|s|s.traffic.as_ref()).context("actual Source City")?;
+            let factor=match edit.kind{sop_app::persistence::graphics::PopulationKind::Crowd=>next.crowd,sop_app::persistence::graphics::PopulationKind::Traffic=>next.traffic};
+            city.preflight_population(edit.kind,factor)
+        })();
+        match request{
+            Ok(change)=>{
+                source.as_mut().and_then(|s|s.traffic.as_mut()).expect("preflighted Source City").commit_population(change);
+                settings.accept_population(edit);
+            }
+            Err(_)=>settings.refuse_population(edit.kind),
+        }
     }
     fn with_traffic_heat(&self,data:sop_app::persistence::SaveData)->Result<sop_app::persistence::SaveData>{
         if let Some(city)=self.source.as_ref().and_then(|s|s.traffic.as_ref()){

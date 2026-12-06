@@ -29,6 +29,8 @@ pub struct View {
     look: Option<Look>,
     outfit: i8,
     visible: bool,
+    cohort_claim:Option<bool>,
+    point:[f64;2],
     _charge: GraphMemory,
     bytes: usize,
 }
@@ -54,6 +56,7 @@ impl View {
             look: None,
             outfit: -1,
             visible: false,
+            cohort_claim:None,point:[0.;2],
             _charge: charge,
             bytes,
         })
@@ -82,12 +85,14 @@ impl View {
                 self.controller.release(&self.source.source)?;
             }
             self.id = None;
+            self.cohort_claim=self.cohort_claim.map(|_|false);
             self.look = None;
             self.visible = false;
             return Ok(());
         };
         let look = AvatarLook::from_hex(p.look.hex, p.look.sleeves)?;
         if self.id != Some(p.id) {
+            self.cohort_claim=self.cohort_claim.map(|_|false);
             self.controller
                 .reclaim_civilian(&self.source.source, &self.source.clips, 1, 0)?;
             self.id = Some(p.id);
@@ -143,17 +148,20 @@ impl View {
         let d =
             (p.transform.origin[0] - camera.eye[0]).hypot(p.transform.origin[1] + camera.eye[2]);
         self.visible = detail && d <= if self.visible { 42. } else { 36. };
+        self.point=[p.transform.origin[0],p.transform.origin[1]];
         Ok(())
     }
+    pub fn offer(&self)->Option<(CityActorId,[f64;2])>{self.id.map(|id|(id,self.point))}
+    pub fn source_claim(&mut self,accepted:bool){self.cohort_claim=Some(accepted);}
     pub fn instance(&self) -> Option<city_avatars::Instance<'_>> {
         self.id
-            .filter(|_| self.visible)
+            .filter(|_| self.cohort_claim.unwrap_or(self.visible))
             .map(|id| city_avatars::Instance {
                 id,
                 packet: &self.packet,
             })
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"role":"canonical_civilian_inspector","id":self.id,"encoded":self.id.map(CityActorId::encoded),"look":self.look,"visible":self.visible,"outfit":self.outfit,"cpu_bytes":self.bytes,"controller_cpu_bytes":self.controller.retained_bytes(),"root":self.id.map(|_|self.controller.state().root.to_cols_array()),"extra_gameplay_random_draws":0})
+        serde_json::json!({"role":"canonical_civilian_inspector","id":self.id,"encoded":self.id.map(CityActorId::encoded),"look":self.look,"visible":self.cohort_claim.unwrap_or(self.visible),"source_claim":self.cohort_claim,"outfit":self.outfit,"cpu_bytes":self.bytes,"controller_cpu_bytes":self.controller.retained_bytes(),"root":self.id.map(|_|self.controller.state().root.to_cols_array()),"extra_gameplay_random_draws":0})
     }
 }

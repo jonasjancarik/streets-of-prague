@@ -580,6 +580,7 @@ mod native_cycle_view {
             animation.step(0.2, 1.);
             let p = PersonPose {
                 id: person_id.id(),
+                revision:Default::default(),
                 appearance: sop_core::crowd::Appearance {
                     group: 1,
                     person: 1,
@@ -596,6 +597,7 @@ mod native_cycle_view {
             };
             let other = PersonPose {
                 id: other_id.id(),
+                revision:Default::default(),
                 appearance: sop_core::crowd::Appearance {
                     person: 2,
                     choice: 2,
