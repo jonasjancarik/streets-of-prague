@@ -196,7 +196,17 @@ pub(crate) struct Pipeline {
     // share one immutable descriptor owner instead of copying its fixed arrays.
     recipe: Option<Arc<Recipe>>,
 }
-const _: () = assert!(std::mem::size_of::<Pipeline>() <= 4 * std::mem::size_of::<usize>());
+// The browser's actual dispatch handle is wider than one usize. Bound this
+// wrapper by its REAL fields and alignment, not a Native pointer-width guess.
+// COLD_RECIPE_CPU_BYTES already pays sizeof(Pipeline)-sizeof(RenderPipeline).
+const _: () = {
+    let fields=std::mem::size_of::<wgpu::RenderPipeline>()
+        +std::mem::size_of::<Option<Arc<Recipe>>>()+std::mem::size_of::<u32>()
+        +std::mem::size_of::<bool>()+std::mem::size_of::<Option<bool>>()
+        +if cfg!(target_arch="wasm32"){0}else{std::mem::size_of::<bool>()};
+    let alignment=std::mem::align_of::<Pipeline>();
+    assert!(std::mem::size_of::<Pipeline>()==(fields+alignment-1)&!(alignment-1));
+};
 impl std::ops::Deref for Pipeline {
     type Target = wgpu::RenderPipeline;
     fn deref(&self) -> &Self::Target {
