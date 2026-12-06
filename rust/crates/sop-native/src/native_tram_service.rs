@@ -228,6 +228,24 @@ impl State {
             self.ride.vehicle,
         )
     }
+    /// Conservative pre-solve activation over the SAME real Source service
+    /// poses; no visibility, route/RNG advancement or body installation.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn parked_contact_relevant(&self,car:&sop_core::driving::Car,height:Option<f64>,at:[f64;2])->bool {
+        let car_radius=crate::native_physics::driver::contact_radius(car);
+        self.service.actors().iter().any(|v|{
+            // Exactly freeze_bodies(at,430)'s Source cohort, including its
+            // already-retained rail bodies; never wake the whole city.
+            let p=v.parts[1];
+            if (p.x-at[0]).hypot(p.y-at[1])>430.&&!self.physics.contains(v.id){return false;}
+            let radius=car_radius+ALONG[ALONG.len()-1]+crate::native_motion::trams::BODY_RADIUS+2.5*v.speed.abs()/60.+0.05;
+            v.parts.iter().enumerate().any(|(i,p)|{
+                let dx=(car.x-p.x).abs();let dy=(car.y-p.y).abs();
+                // Reject distant service parts before support lookup or sqrt.
+                dx<=radius&&dy<=radius&&dx*dx+dy*dy<=radius*radius&&!sop_core::driving::body_contact::apart(height,self.body_height(v.id,i))
+            })
+        })
+    }
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
     }

@@ -118,6 +118,7 @@ impl NativeMotion {
                 }) {
                     continue;
                 }
+                if self.dormant_body(host,traffic,key)? {return Err(Error::DormantContact);}
                 if body.held || !native_car::ready(car, world, 0.05) {
                     return Err(Error::Unready);
                 }

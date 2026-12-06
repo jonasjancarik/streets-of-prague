@@ -149,6 +149,15 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     retained.pending.as_mut().unwrap().candidate=Some(Candidate{tile:candidate,cooked,
         _permit:finished.permit.unwrap(),gpu_bytes:0,_map_scope:finished.map_scope});
     assert!(retained.active()&&!retained.worker_running());
+    retained.wait=Some("primary_gpu_admission");
+    assert!(!retained.preempt_for_parking(None,0));
+    assert!(!retained.preempt_for_parking(Some((256*1024*1024,false)),256*1024*1024));
+    assert_eq!(retained.preempt_for_parking(Some((256*1024*1024,false)),168_539_454),!capture,"only real non-Scene non-capture joined candidates may yield wire credit");
+    assert_eq!(retained.preempt_for_parking(Some((1,true)),usize::MAX),!capture,"the real Source lane exclusion also requires yielding to a mandatory World donor");
+    {let pending=retained.pending.as_mut().unwrap();pending.uploaded=1;}
+    assert!(!retained.preempt_for_parking(Some((1,true)),0),"partial uploads keep their actual Queue ownership");
+    retained.pending.as_mut().unwrap().uploaded=0;
+    if retained.preempt_for_parking(Some((256*1024*1024,false)),168_539_454){retained.cancel_worker();assert!(retained.pending.as_ref().unwrap().cancel.load(Ordering::Acquire));}
     let before=cache.counts().cpu_bytes;
     let mut pool=crate::streaming::worker_pool::SourceWorkerPool::default();
     pool.set_phase(false,false,retained.worker_running());

@@ -1,6 +1,9 @@
 #[allow(dead_code)] // controller APIs are composed by the actual native app next
 #[path = "../src/native_photo.rs"]
 mod native_photo;
+#[allow(dead_code)] // Same production export capsule; OS/App host stays Native.
+#[path = "../src/native_feedback.rs"]
+mod native_feedback;
 use native_photo::{Error, State};
 use sop_core::{
     Camera,

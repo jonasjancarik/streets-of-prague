@@ -237,6 +237,27 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
         indexed.triangles(),
         indexed.work()
     );
+    // Independent recurrence follows the unchanged median split and leaf rule.
+    // Check this actual tree and its exact paid allocation, not a synthetic world.
+    fn nodes(n: usize) -> usize {
+        if n <= 8 {
+            1
+        } else {
+            1 + nodes(n / 2) + nodes(n - n / 2)
+        }
+    }
+    assert_eq!(
+        indexed.tree_nodes(),
+        (nodes(indexed.triangles()), nodes(indexed.triangles()))
+    );
+    let tight = Limits {
+        bytes: indexed.retained_bytes() - 1,
+        ..Limits::default()
+    };
+    assert!(matches!(
+        GroundIndex::prepare(&grounds, tight, &|| false),
+        Err(facade_shade::Error::Limit)
+    ));
     let source = facade_shade::Source::from_tile(
         Ticket {
             tile,
@@ -275,15 +296,41 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
         ),
         Err(facade_shade::Error::Limit)
     ));
-    let projected = facade_shade::prepare(&source, &grounds, Limits::default(), &|| false)
-        .context("actual full decal")?;
+    let projected = match facade_shade::prepare(&source, &grounds, Limits::default(), &|| false) {
+        Ok(p)=>p,
+        Err(error)=>{
+            if let facade_shade::Error::AmbiguousDetail{stage,face,orders,range}=error {
+                eprintln!("actual strict shade refusal stage={stage} face={face} ground_orders={orders:?} range={range:?} source={:?}",face.checked_sub(1).and_then(|i|facade_shade::source_triangles(&facade).nth(i)));
+                if stage=="plane crossing" {
+                    // Read ONLY the already accepted actual owners in the exact
+                    // index scan order. No alternate mesh/projection is built.
+                    let mut order=0u32;
+                    for tile in &tiles {
+                        for (chunk,c) in tile.chunks.iter().enumerate().filter(|(_,c)|c.role.ground_level()==Some(0)&&c.visibility.visible(true,false)) {
+                            for (first,t) in c.indices.as_chunks::<3>().0.iter().enumerate() {
+                                let points=t.map(|i|c.vertices[i as usize].position.map(f64::from));
+                                let [a,b,c0]=points;
+                                if ((b[0]-a[0])*(c0[2]-a[2])-(b[2]-a[2])*(c0[0]-a[0])).abs()<=1e-14 { continue; }
+                                if orders.contains(&order) {
+                                    let m=&tile.world.tiles[0].metadata;
+                                    eprintln!("actual crossing ground order={order} tile={:?} chunk={chunk} first={first} role={:?} points={points:?}",TileId(m.i,m.j),c.role);
+                                }
+                                order+=1;
+                            }
+                        }
+                    }
+                }
+            }
+            return Err(anyhow::Error::new(error).context("actual full decal"));
+        }
+    };
     eprintln!(
         "actual decal vertices={} bytes={} work={}",
         projected.vertices().len(),
         projected.retained_bytes(),
         projected.work
     );
-    let report = serde_json::json!({"r1_capture_requested":capture,"needed":needed,"resident_bytes":resident,"worker_pin_bytes":pin,"worker_scratch_cap":Limits::default().bytes,"actual_preparation_bytes":projected.preparation_bytes,"index_bytes":indexed.retained_bytes(),"ground_triangles":indexed.triangles(),"index_work":indexed.work(),"total_work":projected.work,"max_candidates":projected.max_candidates,"authored_faces":projected.source_triangles,"subfaces":projected.subfaces,"source_area":projected.source_area,"covered_area":projected.covered_area,"quantized_cells":projected.quantized_cells,"quantized_area":projected.quantized_area,"collapsed_cells":projected.collapsed_cells,"collapsed_area":projected.collapsed_area,"max_quantized_width":projected.max_quantized_width,"max_quantized_ulp":projected.max_quantized_ulp,"output_vertices":projected.vertices().len(),"output_retained_bytes":projected.retained_bytes()});
+    let report = serde_json::json!({"r1_capture_requested":capture,"needed":needed,"resident_bytes":resident,"worker_pin_bytes":pin,"worker_scratch_cap":Limits::default().bytes,"actual_preparation_bytes":projected.preparation_bytes,"index_bytes":indexed.retained_bytes(),"ground_triangles":indexed.triangles(),"index_work":indexed.work(),"tree_nodes":indexed.tree_nodes(),"total_work":projected.work,"max_candidates":projected.max_candidates,"authored_faces":projected.source_triangles,"subfaces":projected.subfaces,"plane_crossings":projected.plane_crossings,"source_area":projected.source_area,"covered_area":projected.covered_area,"quantized_cells":projected.quantized_cells,"quantized_area":projected.quantized_area,"collapsed_cells":projected.collapsed_cells,"collapsed_area":projected.collapsed_area,"max_quantized_width":projected.max_quantized_width,"max_quantized_ulp":projected.max_quantized_ulp,"output_vertices":projected.vertices().len(),"output_retained_bytes":projected.retained_bytes()});
     println!("{report:#}");
     if let Some(path) = std::env::var_os("SOP_SHADE_COHORT_REPORT") {
         std::fs::write(path, serde_json::to_string_pretty(&report)?)?;

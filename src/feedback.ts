@@ -4,6 +4,7 @@ import { privacyLink } from './credits.ts';
 import { el, sheet, trapField, postForm, humanCheck } from './newsletter.ts';
 import { graphicsReport } from './graphicswarning.ts';
 import { TEST_VERSION } from './testversion.ts';
+import { MAX_CAPSULE, nativeReport, nativeJpeg } from './nativeFeedback.ts';
 
 declare const __APP_VERSION__: string; // set by vite.config.js
 declare const __APP_BUILT__: string;
@@ -85,13 +86,14 @@ function context(extra: () => string) {
 
 // What the player was looking at when they opened the form: a picture of the game, and the
 // situation as a scenario that replays it (testkit.ts's snapshot).
-function look() {
+type Seen = { picture: Promise<string | null>; scenario: string; context?: string };
+function look(): Seen {
   let scenario = '';
   try { scenario = window.__test?.snapshot() ?? ''; } catch {}
   return { picture: screenshot().catch(() => null), scenario };
 }
 
-function build(extra: () => string, seen: () => ReturnType<typeof look>) {
+function build(extra: () => string, seen: () => ReturnType<typeof look>, native = false) {
   const { d, title } = sheet();
   const intro = el('p', '', d);
   const form = el('form', 'news-stack', d) as HTMLFormElement;
@@ -142,7 +144,7 @@ function build(extra: () => string, seen: () => ReturnType<typeof look>) {
     status.textContent = note && t(note);
     status.classList.toggle('bad', !done && !!note);
     form.hidden = intro.hidden = small.hidden = done;
-    small.textContent = t('A picture of the game, its version, your browser and where you are in the game are sent along, to help find the problem.');
+    small.textContent = t(native ? 'The Native picture and scene information shown in your report will be sent with this message.' : 'A picture of the game, its version, your browser and where you are in the game are sent along, to help find the problem.');
   };
   onLang(label);
 
@@ -152,10 +154,10 @@ function build(extra: () => string, seen: () => ReturnType<typeof look>) {
     sending = true; note = '';
     label();
     try {
-      const { picture, scenario } = seen();
+      const { picture, scenario, context: nativeContext } = seen();
       const wants = NEWSLETTER && tick.checked;
       const token = wants ? await check.token() : '';
-      const answer = await postForm(URL_, { token, message: message.value, email: email.value, newsletter: wants, website: trap.value, lang: getLang(), context: context(extra), scenario, screenshot: await picture });
+      const answer = await postForm(URL_, { token, message: message.value, email: email.value, newsletter: wants, website: trap.value, lang: getLang(), context: nativeContext ?? context(extra), scenario, screenshot: await picture });
       done = answer.ok;
       if (done) telemetry.did('sent feedback');
       note = done ? (wants && answer.status === 202 ? 'Thank you. Your message is on its way. We couldn\'t confirm that a person is signing up, so the newsletter signup didn\'t go through. You can sign up from the settings.' : wants ? 'Thank you. Your message is on its way. Open the email we sent you to confirm the newsletter.' : 'Thank you. Your message is on its way.') : PROBLEMS[answer.error ?? ''] ?? FAILED;
@@ -174,11 +176,12 @@ function build(extra: () => string, seen: () => ReturnType<typeof look>) {
     done = false; note = ''; message.value = ''; tick.checked = false; tick.disabled = !email.value.trim();
     label();
   });
-  return d;
+  return { dialog:d, busy:()=>sending, reset:()=>{done=false;note='';message.value='';tick.checked=false;tick.disabled=!email.value.trim();label();} };
 }
 
 // Whether the form is on screen: the game stands still behind it, as it does behind the settings.
 let form: HTMLDialogElement | null = null;
+let browserForm: ReturnType<typeof build> | null = null;
 export const feedbackOpen = () => !!form?.open;
 
 // The link that opens the form, added to `parent` (nothing, where feedback isn't set
@@ -192,9 +195,56 @@ export function feedbackLink(parent: HTMLElement, cls: string, { before = () => 
   const open = () => {
     seen = look(); // before the settings close and the form covers the game
     before();
-    form ??= build(extra, () => seen ?? look());
-    form.showModal();
+    browserForm ??= build(extra, () => seen ?? look());
+    form = browserForm.dialog; form.showModal();
   };
   link.addEventListener('click', open);
   return open;
+}
+
+// Native diagnostics enter only through an explicit local file selection on the
+// existing hosted page. They never inherit a browser scene or screenshot.
+export function nativeFeedbackLink(parent: HTMLElement, cls: string) {
+  if (!URL_ || !new URLSearchParams(location.search).has('native-feedback')) return null;
+  const link = el('button', cls, parent) as HTMLButtonElement; link.type = 'button';
+  onLang(() => { link.textContent = t('Import Native feedback'); });
+  const { d, title } = sheet(); title.textContent = t('Review Native feedback');
+  const note = el('p', '', d); note.textContent = t('Choose the report exported by the Native game. Nothing is sent until you write a message and press Send.');
+  const file = el('input', '', d) as HTMLInputElement; file.type = 'file'; file.accept = '.json,application/json';
+  file.ariaLabel = t('Native feedback report');
+  const picture = el('img', 'news-native-preview', d) as HTMLImageElement; picture.alt = t('Picture from the Native game'); picture.hidden = true;
+  const details = el('details', '', d); const summary = el('summary', '', details); summary.textContent = t('Native scene and diagnostic information');
+  const context = el('pre', 'news-native-context', details);
+  const status = el('p', 'news-status', d); status.setAttribute('role', 'status');
+  const use = el('button', 'news-go', d) as HTMLButtonElement; use.type = 'button'; use.disabled = true; use.textContent = t('Use this Native report');
+  let serial = 0, accepted: Seen | null = null, noteText = '';
+  let nativeForm: ReturnType<typeof build> | null = null, opened: Seen | null = null;
+  const say = (text: string) => { noteText = text; status.textContent = t(text); };
+  onLang(() => {
+    title.textContent = t('Review Native feedback'); note.textContent = t('Choose the report exported by the Native game. Nothing is sent until you write a message and press Send.');
+    file.ariaLabel = t('Native feedback report'); picture.alt = t('Picture from the Native game'); summary.textContent = t('Native scene and diagnostic information'); use.textContent = t('Use this Native report'); status.textContent = t(noteText);
+  });
+  file.addEventListener('change', async () => {
+    const chosen = file.files?.[0], own = ++serial; if (!chosen) { use.disabled = !accepted; return; }
+    use.disabled = true;
+    say('Reading the local report…');
+    try {
+      if (chosen.size > MAX_CAPSULE) throw Error('The Native report is too large.');
+      const report = nativeReport(await chosen.text()); const jpeg = await nativeJpeg(report);
+      if (own !== serial || !d.open) return;
+      accepted = { context: report.context, scenario: report.scenario, picture: Promise.resolve(jpeg) };
+      picture.src = jpeg; picture.hidden = false; context.textContent = report.context + '\n\n' + report.scenario;
+      use.disabled = false; say('Review the Native picture and information. Your message is written next.');
+    } catch { if (own === serial && d.open) { use.disabled = !accepted; say(accepted ? 'This file could not be read. The previous Native report is still shown.' : 'This report could not be read. Choose a valid Native feedback export.'); } }
+  });
+  d.addEventListener('close', () => { ++serial; use.disabled = !accepted; });
+  use.addEventListener('click', () => {
+    if (!accepted || use.disabled) return;
+    if (nativeForm?.busy()) { say('Wait for the previous message to finish.'); return; }
+    const changed = opened !== accepted; opened = accepted; d.close();
+    nativeForm ??= build(() => '', () => opened!, true); if (changed) nativeForm.reset();
+    form = nativeForm.dialog; form.showModal();
+  });
+  link.addEventListener('click', () => { d.showModal(); });
+  return link;
 }

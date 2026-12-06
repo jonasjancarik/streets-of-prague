@@ -351,7 +351,7 @@ try{
  if(query.has('owned')&&(!(sourceVan||sourceOrdinary||sourceFormed||sourceBus)||!sourceRapier||!sourceDetailed))throw Error('owned=van/ordinary/sedan/coupe/bus/minibus requires world=source&materials=source&actors=detailed&physics=rapier');
  if(query.has('physics')&&(!sourceWorld||query.get('physics')!=='rapier'))throw Error('physics=rapier requires world=source');
  if(query.get('actors')==='detailed'&&!sourceMaterials)throw Error('Detailed actors require world=source&materials=source');
- resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceTraffic?((...args)=>WebGame.create_source_traffic(...args,query.get('ao'))):sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus,query.get('ao'))):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed,query.get('ao'))):sourceOrdinary?((...args)=>WebGame.create_source_ordinary(...args,query.get('ao'))):sourceVan?((...args)=>WebGame.create_source_van(...args,query.get('ao'))):sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed,query.get('ao'))):sourceDetailed?((...args)=>WebGame.create_source_detailed(...args,query.get('ao'))):sourceMaterials?((...args)=>WebGame.create_source_materials(...args,query.get('ao'))):sourceWorld?WebGame.create_source:WebGame.create)(canvas,DATA,'/',query.get('backend')||'webgpu',...civil());
+ if(query.get('mist')==='volume'&&!sourceMaterials)throw Error('Mist volumes are unavailable in this view.');resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceTraffic?((...args)=>WebGame.create_source_traffic(...args,query.get('ao'),query.get('mist'))):sourceBus?((...args)=>WebGame.create_source_bus(...args,sourceBus,query.get('ao'),query.get('mist'))):sourceFormed?((...args)=>WebGame.create_source_formed(...args,sourceFormed,query.get('ao'),query.get('mist'))):sourceOrdinary?((...args)=>WebGame.create_source_ordinary(...args,query.get('ao'),query.get('mist'))):sourceVan?((...args)=>WebGame.create_source_van(...args,query.get('ao'),query.get('mist'))):sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed,query.get('ao'),query.get('mist'))):sourceDetailed?((...args)=>WebGame.create_source_detailed(...args,query.get('ao'),query.get('mist'))):sourceMaterials?((...args)=>WebGame.create_source_materials(...args,query.get('ao'),query.get('mist'))):sourceWorld?WebGame.create_source:WebGame.create)(canvas,DATA,'/',query.get('backend')||'webgpu',...civil());
  // Source preferences (language, stored camera choice) before the first frame.
  renderSettings(game.settings_start(query.get('lang'),navigator.language||'en',query.has('vr'),query.has('tps'),query.has('fps')));
  game.source_post_override(query.get('post'));
@@ -379,7 +379,22 @@ try{
    if(stepping)throw Error('ordinary fixed-step call already active');
    stepping=true;cancelAnimationFrame(raf);previous=undefined;
    const ready=async()=>{const started=performance.now();for(;;){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');if(game.actor_queue_ready())return;if(performance.now()-started>30000)throw Error('actor Queue acknowledgement deadline');await new Promise(resolve=>setTimeout(resolve,4));}};
-   try{for(let i=0;i<count;i++){await ready();pollPad(1/60);advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);}await ready();return JSON.parse(game.status());}
+   // Match the native fixed-step observer: IO/readiness holds never consume
+   // a requested step. Source may have already solved while its retained tail
+   // waits, so use the accepted counter, not elapsed time or render frames.
+   const deadline=performance.now()+90000;
+   try{for(let completed=0;completed<count;){
+    await ready();const before=game.completed_steps();pollPad(1/60);
+    advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);
+    const accepted=Number(game.completed_steps()-before);
+    if(!Number.isInteger(accepted)||accepted<0||accepted>1)throw Error('invalid accepted fixed-step count');
+    completed+=paused?1:accepted;
+    if(!paused&&!accepted){
+     if(stopped)throw Error(message.textContent||'Source host stopped');
+     if(performance.now()>deadline)throw Error('fixed steps await actual Source readiness');
+     await new Promise(resolve=>setTimeout(resolve,2));
+    }
+   }await ready();return JSON.parse(game.status());}
    finally{stepping=false;cancelAnimationFrame(raf);previous=undefined;}
   },
   resume:()=>{cancelAnimationFrame(raf);previous=undefined;raf=requestAnimationFrame(frame);}};

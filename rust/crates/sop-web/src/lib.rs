@@ -166,6 +166,8 @@ mod umbrellas;
 mod spray;
 #[cfg(target_arch="wasm32")]
 mod mist;
+#[cfg(target_arch="wasm32")]
+mod mist_volume;
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use anyhow::{Result, anyhow, ensure};

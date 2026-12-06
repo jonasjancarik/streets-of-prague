@@ -81,6 +81,11 @@ fn real_optional_neighbor_fine_job_publishes_same_home_and_gpu_reset_keeps_cpu()
     assert_eq!(needs.len(), 1);
     assert_eq!(needs[0].tile, TileId(1, 2));
     assert!(!needs[0].required);
+    let home=cache.resident(TileId(2,2)).unwrap().ticket;
+    let parking=state.parking_demands(&cache,home).unwrap();
+    assert_eq!(parking.iter().map(|d|d.tile).collect::<Vec<_>>(),[TileId(2,2),TileId(1,2)]);
+    assert!(parking.iter().all(|d|d.required&&d.cpu_required&&!d.gpu_requested));
+    assert!(state.parking_demands(&cache,sop_world::streaming::Ticket{generation:home.generation+1,..home}).unwrap().is_empty(),"a stale home cannot acquire donor priority");
     assert!(state.plan(&cache).unwrap().is_none());
     populate(
         &mut cache,
@@ -90,7 +95,7 @@ fn real_optional_neighbor_fine_job_publishes_same_home_and_gpu_reset_keeps_cpu()
         &[TileId(2, 2), TileId(1, 2)],
     );
     state.reconcile(&cache).unwrap();
-    let plan = state.plan(&cache).unwrap().unwrap();
+    let plan = state.plan_for_parking(&cache,home).unwrap().unwrap();
     let ticket = plan.ticket();
     assert_eq!(ticket.tile, TileId(2, 2));
     assert!(plan.temporary_bytes() >= 256 * 1024 * 1024);

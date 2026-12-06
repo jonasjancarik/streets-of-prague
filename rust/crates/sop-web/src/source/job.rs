@@ -2,14 +2,15 @@
 use super::*;
 use sop_physics::Cooked;
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
-pub(super) enum Key{Page(Ticket),Roof(super::roofs::Key),TrafficGround(super::grounds::Key),TrafficMetadata(super::grounds::Key),Footfall(super::footfall::Key)}
-impl Key{pub fn tile(self)->Result<TileId>{Ok(match self{Self::Page(t)=>t.tile,Self::Roof(k)=>k.tile,Self::TrafficGround(k)|Self::TrafficMetadata(k)=>k.tile,Self::Footfall(_)=>anyhow::bail!("map Footfall is not a Cache tile")})}}
+pub(super) enum Key{Page(Ticket),Roof(super::roofs::Key),WeatherGround(super::weather_grounds::Key),TrafficGround(super::grounds::Key),TrafficMetadata(super::grounds::Key),Footfall(super::footfall::Key)}
+impl Key{pub fn tile(self)->Result<TileId>{Ok(match self{Self::Page(t)=>t.tile,Self::Roof(k)=>k.tile,Self::WeatherGround(k)=>k.tile,Self::TrafficGround(k)|Self::TrafficMetadata(k)=>k.tile,Self::Footfall(_)=>anyhow::bail!("map Footfall is not a Cache tile")})}}
 
 pub(super) enum Work {
     Footfall,
     TrafficMetadata,
     TrafficGround,
     Roof,
+    WeatherGround,
     Build {
         physics: bool,
         install: bool,
@@ -27,6 +28,7 @@ pub(super) enum Finished {
     TrafficMetadata(crate::traffic::roads::Metadata),
     TrafficGround{world:Arc<sop_world::bounded::World>,input:[u8;32]},
     Roof{roof:sop_world::bounded::roof_projection::RoofProjection,input:[u8;32]},
+    WeatherGround{projection:sop_world::bounded::weather_projection::WeatherProjection,input:[u8;32]},
     Build {
         tile: PreparedTile,
         bytes: usize,
@@ -109,6 +111,21 @@ impl SourceJob {
                     drop(tile);
                     ensure!(world.retained_bytes()?<=held&&!cancelled(),"traffic donor retained credit/current request");
                     Ok(Finished::TrafficGround{world,input})
+                }
+                Work::WeatherGround=>{
+                    ensure!(held==RECIPE.bytes(),"weather projection exact shared worker recipe");
+                    let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()?).await?;
+                    bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
+                    ensure!(!cancelled(),"weather projection cancelled");
+                    let tile=bytes.with_source_ground().with_worker_budget(RECIPE)
+                        .build_with_sources_and_coverage_and_bins_and_physics(index,Some(sources),&[],None,false,cancelled)?;
+                    check_shell(&tile,&tile.world.index)?;
+                    let input=tile.source_digest;
+                    let world=Arc::clone(&tile.world);drop(tile);
+                    let world=Arc::try_unwrap(world).map_err(|_|anyhow::anyhow!("weather donor unexpected retained World alias"))?;
+                    let projection=world.into_weather_projection()?;
+                    ensure!(projection.retained_bytes()?<=held&&!cancelled(),"weather projection retained/current cold owner");
+                    Ok(Finished::WeatherGround{projection,input})
                 }
                 Work::Roof=>{
                     ensure!(held==RECIPE.bytes(),"roof donor exact worker recipe");

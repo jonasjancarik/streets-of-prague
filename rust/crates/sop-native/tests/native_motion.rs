@@ -1147,3 +1147,99 @@ fn actual_three_part_tram_broadphase_is_not_contact_but_true_contacts_still_requ
         assert_eq!(serde_json::to_value(&game.car).unwrap(),before);assert!(motion.loose().is_empty());assert!(traffic.vehicle(id).is_some());
     }
 }
+
+
+/// Actual Source parked owner is a read-only broad-query participant until the
+/// existing activation moves its same lease into Motion. No DTO becomes a Car.
+struct ParkedQueries {
+    traffic: TrafficHost,
+    parked: Option<sop_core::traffic::ParkedCar>,
+    key: CityActorId,
+}
+impl TrafficAccess for ParkedQueries {
+    fn candidates(&self, _: [f64;2], _: f64, out:&mut Candidates)->Result<(),Error>{
+        out.push(Key::City(self.key))
+    }
+    fn resting_body(&self,id:CityActorId)->Result<Option<Body<'_>>,Error>{
+        Ok(self.parked.as_ref().filter(|p|p.id()==id).map(|p|Body{
+            car:p.car(),support:p.support(),held:false,
+            transform:Some(sop_core::presentation::car_transform(p.car(),p.support(),&Flat).unwrap()),
+        }))
+    }
+    fn vehicle(&self,id:CityActorId)->Option<&CityVehicle>{self.traffic.vehicle(id)}
+    fn vehicle_mut(&mut self,id:CityActorId)->Option<&mut CityVehicle>{self.traffic.vehicle_mut(id)}
+    fn take_for_shunt(&mut self,id:CityActorId)->Option<CityVehicle>{self.traffic.take_for_shunt(id)}
+}
+impl StandingTrafficAccess for ParkedQueries {
+    fn traffic_actors(&self,out:&mut Candidates)->Result<(),Error>{self.traffic.traffic_actors(out)}
+    fn resting_circles(&self,_:[f64;2],_:f64,out:&mut StandingCircles)->Result<(),Error>{
+        if let Some(p)=&self.parked {
+            let circles=p.car().collision_circles().map_err(Error::Contact)?;
+            for point in circles.points(){out.push(StandingCircle{body:Key::City(p.id()),point:*point,radius:circles.radius})?;}
+        }
+        Ok(())
+    }
+}
+fn dormant_query(point:[f64;2])->(DriveGraph,sop_core::network::DriveBatch,CityIds,ParkedQueries){
+    let (graph,batch,_ids,mut traffic,actor)=setup();
+    {let car=&mut traffic.vehicle_mut(actor).unwrap().car;car.x=0.;car.y=0.;car.vx=5.;}
+    let ids=CityIds::new_with_parked_pool(graph.budget(),1,1,1).unwrap();
+    let pool=ids.parked_pool().unwrap();let mut count=pool.reserve_capacity(1).unwrap();
+    let (profile,paint)=sop_core::traffic::source_constructor_profile(sop_core::vehicle::FourWheelClass::Hatch,&mut||0.5).unwrap();
+    let car=Car::from_profile(profile,point[0],point[1],0.).unwrap();
+    let mut support=sop_core::support::Support::default();support.height=Some(0.);support.level=Some(0);
+    let parked=sop_core::traffic::ParkedCar::from_prepared(&pool,&mut count,car,support,paint).unwrap();let key=parked.id();
+    (graph,batch,ids,ParkedQueries{traffic,parked:Some(parked),key})
+}
+#[test]
+fn dormant_parked_broad_queries_read_real_owner_without_demanding_mutable_traffic(){
+    let (graph,_batch,ids,mut query)=dormant_query([0.,6.]);
+    let key=query.key;
+    let original=serde_json::to_value(query.parked.as_ref().unwrap().car()).unwrap();
+    let mut game=player(0.);
+    let mut motion=NativeMotion::with_graph(Default::default(),graph.budget()).unwrap();
+    motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+    let mut callbacks=0;
+    motion.collide_owned_without_cycles_with_contacts(&mut game,&mut query,&Flat,&mut|_,_,_,_|{callbacks+=1;Ok(())}).unwrap();
+    motion.collide_standing_owned_without_cycles(&mut game,&mut query,&Flat).unwrap();
+    assert_eq!(callbacks,0);assert!(motion.events().is_empty());
+    assert_eq!(motion.counters().standing_hits,0);
+    assert_eq!(serde_json::to_value(query.parked.as_ref().unwrap().car()).unwrap(),original);
+    assert!(ids.is_live(key));assert!(query.vehicle(key).is_none());assert!(motion.vehicle(key).is_none());
+}
+#[test]
+fn dormant_parked_touch_refuses_before_effects_and_activation_moves_the_same_lease(){
+    let (graph,_batch,ids,mut query)=dormant_query([1.,0.]);
+    let key=query.key;
+    let original=serde_json::to_value(query.parked.as_ref().unwrap().car()).unwrap();
+    let mut game=player(0.);
+    let mut motion=NativeMotion::with_graph(Default::default(),graph.budget()).unwrap();
+    motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+    let mut callbacks=0;
+    assert_eq!(motion.collide_owned_without_cycles_with_contacts(&mut game,&mut query,&Flat,&mut|_,_,_,_|{callbacks+=1;Ok(())}),Err(Error::DormantContact));
+    assert_eq!(callbacks,0);assert!(motion.events().is_empty());
+    assert_eq!(serde_json::to_value(query.parked.as_ref().unwrap().car()).unwrap(),original);
+    assert!(ids.is_live(key));assert!(motion.vehicle(key).is_none());
+    // Activation is the existing linear transfer, not a mutable query fallback.
+    let parked=query.parked.take().unwrap();let proof=parked.prepare_activation(graph.budget()).unwrap();
+    let vehicle=match parked.activate(proof){Ok(v)=>v,Err(_)=>panic!("same parked owner activation")};
+    let mut activated=NativeMotion::with_graph(Default::default(),graph.budget()).unwrap();
+    activated.insert_source_parked(1,vehicle,&ids.parked_pool().unwrap(),&Flat).map_err(|e|e.error).unwrap();
+    assert_eq!(activated.vehicle(key).unwrap().id(),key);assert!(ids.is_live(key));
+    assert_eq!(serde_json::to_value(&activated.vehicle(key).unwrap().car).unwrap(),original);
+    assert!(query.resting_body(key).unwrap().is_none());
+}
+
+#[test]
+fn dormant_parked_standing_touch_refuses_before_source_shunt_or_damage(){
+    let (graph,_batch,ids,mut query)=dormant_query([1.,0.]);
+    let key=query.key;
+    let original=serde_json::to_value(query.parked.as_ref().unwrap().car()).unwrap();
+    let mut game=player(0.);game.car.x=100.;
+    let mut motion=NativeMotion::with_graph(Default::default(),graph.budget()).unwrap();
+    motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+    motion.collide_owned_without_cycles(&mut game,&mut query,&Flat).unwrap();
+    assert_eq!(motion.collide_standing_owned_without_cycles(&mut game,&mut query,&Flat),Err(Error::DormantContact));
+    assert!(motion.events().is_empty());assert!(motion.loose().is_empty());assert!(ids.is_live(key));
+    assert_eq!(serde_json::to_value(query.parked.as_ref().unwrap().car()).unwrap(),original);
+}

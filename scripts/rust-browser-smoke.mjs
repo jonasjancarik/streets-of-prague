@@ -15,7 +15,7 @@ import {observeTraffic,preflightPeople,approachSourceOriginal} from './rust-brow
 import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--traffic'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned)=.+$/.test(a)));
+assert(args.every(a=>a==='--traffic'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned|mist)=.+$/.test(a)));
 
 assert(!args.includes('--traffic')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'traffic requires the actual joint Source profile');
 assert(!args.includes('--spray')||args.includes('--precipitation'),'spray extends the existing real precipitation route');
@@ -28,6 +28,7 @@ assert(!args.includes('--materials')||args.includes('--source-world'),'Source ma
 assert(!args.includes('--materials')||!args.includes('--xr'),'off-axis Source material XR remains a required separate consumer');
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
+const mistMode=opt('mist');assert(!mistMode||mistMode==='volume','actual Source mist mode');assert(!mistMode||args.includes('--precipitation'),'volume mist uses the existing real weather route');
 const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe','bus','minibus'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
 assert(!ordinary||!args.includes('--owned-van'),'select one saved road scenario');
 assert(!ordinary||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'ordinary road bodies require joint Source profile');
@@ -41,6 +42,7 @@ const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','
 if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
 if(args.includes('--materials'))pinned.push('rust/crates/sop-render/src/source_post.rs','rust/crates/sop-render/src/source_post/frame.rs','rust/shaders/source_post.wgsl','rust/crates/sop-web/src/gpu.rs','rust/crates/sop-web/src/post.rs','rust/crates/sop-web/src/settings.rs','scripts/rust-browser-settings-check.mjs');
 if(args.includes('--precipitation'))pinned.push('scripts/rust-browser-source-world-check.mjs','rust/crates/sop-app/src/precipitation_cover.rs','rust/crates/sop-render/src/precipitation.rs','rust/shaders/precipitation.wgsl','rust/crates/sop-web/src/weather.rs','rust/crates/sop-web/src/roof.rs','rust/crates/sop-web/src/source/roofs.rs','src/spray.ts','rust/crates/sop-world/src/spray.rs','rust/crates/sop-render/src/spray.rs','rust/crates/sop-render/src/spray.wgsl','rust/crates/sop-web/src/spray.rs','rust/crates/sop-web/src/mist.rs','rust/crates/sop-render/src/source_viewpoint.rs','rust/crates/sop-render/src/mist_sheets.rs','rust/shaders/mist_sheets.wgsl');
+if(mistMode)pinned.push('src/localmist.ts','src/webgpu/localmist.ts','rust/crates/sop-world/src/local_mist.rs','rust/crates/sop-world/src/bounded/weather_projection.rs','rust/crates/sop-render/src/local_mist.rs','rust/shaders/local_mist.wgsl','rust/crates/sop-web/src/mist_volume.rs','rust/crates/sop-web/src/source/weather_grounds.rs','rust/crates/sop-web/src/source/job.rs');
 if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs','rust/crates/sop-render/src/road_pose.rs','rust/crates/sop-render/src/capabilities.rs','rust/crates/sop-render/src/lib.rs','rust/crates/sop-render/src/city_cars/near.rs');
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a','public/audio/footfalls.wav',...['crash-car-1','crash-car-2','crash-car-3','crash-mid','crash-heavy','crash-metal','crash-plastic','bump-1','bump-2','bump-3','body-1','body-2'].map(n=>'public/audio/'+n+'.m4a'),'rust/crates/sop-web/src/audio.rs','rust/crates/sop-web/src/foreground_audio.rs','rust/crates/sop-web/src/foreground_audio/crash.rs','rust/crates/sop-web/src/foreground_audio/recordings.rs','rust/crates/sop-native/src/audio/foreground.rs','rust/crates/sop-native/src/audio/crash/control.rs','rust/crates/sop-native/src/audio/crash/dsp.rs','rust/crates/sop-native/src/audio/crash/recipe.rs','rust/crates/sop-world/src/sound_surface/tyre.rs',
  ...['crowd','crowd2','traffic','night','blackbird','garden','morning'].map(n=>'public/audio/amb-'+n+'.m4a'),'rust/crates/sop-web/src/world_audio.rs','rust/crates/sop-web/src/settings.rs','rust/crates/sop-web/src/foreground_audio/mixer.rs','rust/crates/sop-native/src/audio/weather.rs','rust/crates/sop-native/src/audio/mixer/queue.rs',
@@ -361,15 +363,28 @@ try{
  if(args.includes('--xr'))await installXRProbe(page);
  result.optional_asset_misses=[];result.console_404_count=0;
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error'){if(m.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')result.console_404_count++;else result.errors.push(m.text());}});
- const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--traffic')?'&traffic=source':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
+ const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(mistMode?'&mist='+mistMode:'')+(args.includes('--detailed')?'&actors=detailed':'')+(args.includes('--rapier')?'&physics=rapier':'')+(args.includes('--traffic')?'&traffic=source':'')+(args.includes('--owned-van')?'&owned=van':ordinary?'&owned='+(['sedan','coupe','bus','minibus'].includes(ordinary)?ordinary:'ordinary'):''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
- await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
+ // The complete Source constructor/scatter can need several genuine tile jobs
+ // before its first accepted picture. Keep the small-profile deadline, and use
+ // the existing bounded cold-readiness window for the complete Traffic cohort.
+ await page.waitForFunction(()=>__rust.status().frames>0||!document.querySelector('#graphics').hidden,null,{timeout:args.includes('--traffic')?120000:15000});
+ assert(await page.evaluate(()=>__rust.status().frames>0),await page.locator('#message').textContent());
  result.cold_host_wall_ms=Date.now()-started;result.prepared_wasm_memory_bytes=await page.evaluate(()=>__rust.memoryBytes());
  result.adapter=await page.evaluate(async backend=>{if(backend==='webgpu'){const a=await navigator.gpu?.requestAdapter();return a?{vendor:a.info.vendor,architecture:a.info.architecture,device:a.info.device,description:a.info.description,isFallbackAdapter:a.info.isFallbackAdapter}:null;}
   const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return null;const e=gl.getExtension('WEBGL_debug_renderer_info');const info={vendor:gl.getParameter(e?e.UNMASKED_VENDOR_WEBGL:gl.VENDOR),renderer:gl.getParameter(e?e.UNMASKED_RENDERER_WEBGL:gl.RENDERER)};gl.getExtension('WEBGL_lose_context')?.loseContext();return info;},backend);
  const record=(label,state)=>{result.trace.push({label,state});return state;};
- const first=record('cold',await page.evaluate(()=>__rust.step(1)));if(args.includes('--rapier')){assert(first.streaming.physics?.requested&&first.streaming.physics.r2.original_present,'actual shared Original Hatch Scene absent');assert.equal(first.streaming.physics.r2.pending_contacts,false);}if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
+ // A genuine Source tick may hold AFTER its sole solve while the retained
+ // population tail loads support. Observe its completed barrier, rather than
+ // asserting against an arbitrary intermediate render frame.
+ let cold=await page.evaluate(()=>__rust.step(1));const sealDeadline=Date.now()+120000;
+ while(cold.streaming?.physics?.r2?.pending_contacts||cold.streaming?.traffic?.held){
+  assert(Date.now()<sealDeadline,'cold Source step did not finish its actual tail: '+JSON.stringify({traffic:cold.streaming?.traffic?.wait,physics:cold.streaming?.physics?.wait}));
+  assert(await page.locator('#graphics').isHidden(),await page.locator('#message').textContent());
+  await page.waitForTimeout(12);cold=await page.evaluate(()=>__rust.step(1));
+ }
+ const first=record('cold',cold);if(args.includes('--rapier')){assert(first.streaming.physics?.requested&&first.streaming.physics.r2.original_present,'actual shared Original Hatch Scene absent');assert.equal(first.streaming.physics.r2.pending_contacts,false);}if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
  if(ordinary||args.includes('--owned-van')){assert.equal(first.source_materials.road_transport,backend==='webgl2'?'rgba32uint':'storage');assert.equal(first.source_materials.road_pose_texture_bytes>0,backend==='webgl2');}
  if(args.includes('--traffic')){
   const stock=first.streaming.traffic.startup_stock;
@@ -408,7 +423,7 @@ try{
  if(args.includes('--traffic'))await approachSourceOriginal(page,record);else record('approach-car',await page.evaluate(async ()=>{await __rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
- if(args.includes('--traffic')){const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-source-original',1700000000000));const car=JSON.parse(raw).car;assert(car&&car.type==='hatch');assert.equal(car.paint,entered.streaming.physics.owned.original_paint);assert.equal(car.variant,entered.game.car.variant.name);result.source_original={constructor:entered.streaming.traffic.startup_stock,captured:car};}
+ if(args.includes('--traffic')){const raw=await page.evaluate(()=>__rust.saveSlot('hand:1700000000000',1700000000000));const car=JSON.parse(raw).car;assert(car&&car.type==='hatch');assert.equal(car.paint,entered.streaming.physics.owned.original_paint);assert.equal(car.variant,entered.game.car.variant.name);result.source_original={constructor:entered.streaming.traffic.startup_stock,captured:car};}
  if(args.includes('--gamepad')){assert(!entered.game.boarding.play,'held X repeated entry');await pad();}
  if(args.includes('--audio')){
   const a=await page.evaluate(()=>__rust.audioStatus());assert(entered.audio.door_events>0&&entered.audio.recipes>0&&a.played>0,'actual shared door-shut event did not reach Web Audio');assert(a.voices<=a.capacity&&!a.error);result.audio_entry=a;
@@ -564,7 +579,7 @@ try{
 }catch(error){result.error=error.stack;
  // Preserve the actual host admission reason at a failure; the last drawn
  // state can predate an asynchronous resize or context-recovery transaction.
- try{result.failure_host=await browser?.contexts()[0]?.pages()[0]?.evaluate(()=>({context:globalThis.__rust?.contextStatus(),graphics:globalThis.__rust?.status()?.graphics,message:document.querySelector('#message')?.textContent}));}catch{/* Keep the original error if the page itself is gone. */}
+ try{result.failure_host=await browser?.contexts()[0]?.pages()[0]?.evaluate(()=>({context:globalThis.__rust?.contextStatus(),state:globalThis.__rust?.status(),graphics:globalThis.__rust?.status()?.graphics,message:document.querySelector('#message')?.textContent}));}catch{/* Keep the original error if the page itself is gone. */}
 }
 finally{await browser?.close();if(server){server.kill();await sleep(100);}slot?.out();writeFileSync(join(out,'result.json'),JSON.stringify(result,null,2));}
 console.log(JSON.stringify({passed:result.passed,backend,out,error:result.error,adapter:result.adapter}));if(!result.passed)process.exitCode=1;

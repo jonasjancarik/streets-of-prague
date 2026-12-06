@@ -233,8 +233,9 @@ impl Panel {
     pub fn show_controls(&mut self){if let Some(context)=self.context{self.open(self.prior_pause,context);}}
     pub fn accepts_link(&self,destination:Option<sop_app::credits::Destination>)->bool {
         use sop_app::credits::Destination;
-        match destination {Some(Destination::Newsletter)=>self.services_open(),Some(Destination::Credits|Destination::Source|Destination::Audio)=>self.credits_open(),None=>false}
+        match destination {Some(Destination::Newsletter|Destination::Feedback)=>self.services_open(),Some(Destination::Credits|Destination::Source|Destination::Audio)=>self.credits_open(),None=>false}
     }
+    pub fn report_service_link(&mut self,destination:sop_app::credits::Destination,opened:bool){self.lines[13].clear();self.lines[13].push_str(destination.url());self.report_link(opened);}
     pub fn report_link(&mut self, opened: bool) {
         let cs = self.context.is_some_and(|c| c.lang == Lang::Cs);
         self.lines[10].clear();
@@ -245,6 +246,7 @@ impl Panel {
             (false, false) => "COULD NOT OPEN BROWSER - ADDRESS BELOW",
         });
     }
+    pub fn report_feedback(&mut self,en:&str,cs:&str){self.lines[10].clear();self.lines[10].push_str(if self.context.is_some_and(|c|c.lang==Lang::Cs){cs}else{en});self.lines[13].clear();self.lines[13].push_str(crate::native_feedback::PAGE);}
     pub fn close(&mut self) -> Option<bool> {
         if !self.open {
             return None;
@@ -256,7 +258,7 @@ impl Panel {
         self.open = false;
     }
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (self.open&&match self.page{Page::Credits=>matches!(row,11|12|14),Page::Services=>matches!(row,2|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
+        (self.open&&match self.page{Page::Credits=>matches!(row,11|12|14),Page::Services=>matches!(row,2|6|8|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
     }
     pub fn rows(&self) -> &[String] {
         &self.lines
@@ -280,10 +282,20 @@ impl crate::App {
                 self.clear_play_input();
                 return Ok(());
             }
+            ControlsHelpAction::PrepareFeedback=>{
+                let result=self.export_native_feedback(None);
+                if let Err(e)=&result{tracing::warn!(error=%e,"Native feedback export");self.controls_help.report_feedback("REPORT NOT SAVED - TRY AGAIN WHEN READY","ZPRÁVA NEULOŽENA - ZKUSTE TO ZNOVU");}
+                return result;
+            }
+            ControlsHelpAction::OpenFeedback=>{
+                anyhow::ensure!(self.controls_help.services_open(),"open web services first");
+                if !self.feedback.exported{self.controls_help.report_feedback("F SAVE A NATIVE REPORT FIRST","NEJPRVE F ULOŽTE ZPRÁVU");return Ok(()); }
+                let result=self.source_links.open(sop_app::credits::Destination::Feedback);self.controls_help.report_service_link(sop_app::credits::Destination::Feedback,result.is_ok());return result;
+            }
             ControlsHelpAction::OpenNewsletter => {
                 anyhow::ensure!(self.controls_help.services_open(), "open web services first");
                 let result=self.source_links.open(sop_app::credits::Destination::Newsletter);
-                self.controls_help.report_link(result.is_ok());
+                self.controls_help.report_service_link(sop_app::credits::Destination::Newsletter,result.is_ok());
                 return result;
             }
             ControlsHelpAction::Credits => {
@@ -381,9 +393,11 @@ mod service_tests {
             panel.toggle_services();assert!(panel.services_open());assert!(!panel.credits_open());
             assert!(panel.accepts_link(Some(sop_app::credits::Destination::Newsletter)));
             assert!(!panel.accepts_link(Some(sop_app::credits::Destination::Source)));
-            assert_eq!(panel.pointer_footer(2),Some(panel.lines[2].as_str()));assert!(panel.pointer_footer(13).is_none());
+            assert_eq!(panel.pointer_footer(2),Some(panel.lines[2].as_str()));assert!(panel.pointer_footer(6).unwrap().starts_with("F "));assert!(panel.pointer_footer(8).unwrap().starts_with("B "));assert!(panel.pointer_footer(13).is_none());
             panel.report_link(false);assert!(panel.lines[10].contains(if lang==Lang::Cs{"NELZE"}else{"COULD NOT"}));
             assert_eq!(panel.lines[13],sop_app::credits::Destination::Newsletter.url());
+            panel.report_feedback("EXPORT CANCELLED","EXPORT ZRUŠEN");assert_eq!(panel.lines[13],crate::native_feedback::PAGE);
+            panel.report_service_link(sop_app::credits::Destination::Feedback,false);assert!(panel.accepts_link(Some(sop_app::credits::Destination::Feedback)));
             panel.toggle_credits();assert!(panel.credits_open());assert!(!panel.services_open());
             panel.toggle_services();assert!(panel.services_open());
             panel.show_controls();assert!(!panel.services_open()&&!panel.credits_open());

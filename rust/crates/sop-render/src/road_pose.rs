@@ -453,6 +453,7 @@ mod tests {
             ("Police beacon atmosphere",crate::police_cars::portable_shader(Some(profile),true).unwrap()),
             ("umbrellas vertex",crate::umbrellas::shader(true).unwrap()),
             ("spray vertex",crate::spray::vertex_shader().unwrap()),
+            ("local mist volume",crate::local_mist::shader(1).unwrap()),
             ("post glow high",crate::source_post::module_source(crate::source_post::Module::HighGlow,1,crate::grade::WGSL).unwrap()),
             ("post glow output",crate::source_post::module_source(crate::source_post::Module::OutputGlow,1,crate::grade::WGSL).unwrap()),
             ("post motion high",crate::source_post::module_source(crate::source_post::Module::High,1,crate::grade::WGSL).unwrap()),
@@ -469,7 +470,7 @@ mod tests {
                 assert!(source.contains("dyed(diffuse.rgb,in.uv,city_top,city_bottom)"),"Source dye calculation must receive those same words");
             }
             assert!(!source.contains("var<storage"));
-            let pose = !matches!(family,"mist sheets"|"rain snow"|"umbrellas vertex"|"spray vertex")&&!family.starts_with("post ");
+            let pose = !matches!(family,"mist sheets"|"rain snow"|"umbrellas vertex"|"spray vertex"|"local mist volume")&&!family.starts_with("post ");
             if pose { assert!(source.contains("bitcast<vec4<f32>>(textureLoad(")); }
             if family.starts_with("post ")&&!family.starts_with("post motion ")&&!family.starts_with("post ambient ")&&family!="post GTAO"{assert!(!source.contains("texture_depth"),"{family}: no unrequested motion/AO dependency");}
             assert!(!source.contains("textureLoad(lamp_close"),"{family}: posed depth load must lower");
@@ -523,6 +524,9 @@ mod tests {
                             assert!(mapping.sampler.is_none(),"{family}: texelFetch must not acquire a filtering/comparison sampler");
                             assert!(output.contains(&format!("sampler2D {name};")),"{family}: real depth, ordinary GLSL fetch interface");
                             assert!(output.contains(&format!("texelFetch({name},"))&&output.contains(").x"),"{family}: exact integer fetch/scalar component");
+                        }else if family=="local mist volume"&&binding(mapping.texture)==(2,0){
+                            assert!(mapping.sampler.is_none(),"volume depth must use exact raw texelFetch");
+                            assert!(output.contains(&format!("sampler2D {name};"))&&output.contains(&format!("texelFetch({name},")),"volume actual stored depth interface");
                         }else if mapping.sampler.is_some(){
                             assert!(output.contains(&format!("sampler2DShadow {name};")),"{family}: unchanged Source comparison interface");
                         }

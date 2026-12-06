@@ -1,5 +1,9 @@
 //! Source streetFacade cellShape, in wall metres. Clipping is in geometry.rs.
 use super::*;
+mod loggia;
+pub fn is_loggia(layer: usize) -> bool {
+    matches!(layer, 28 | 122 | 123 | 125)
+}
 pub type V = [f64; 2];
 #[derive(Clone, Copy, Debug)]
 pub struct P {
@@ -205,10 +209,10 @@ pub fn shape(
     style: usize,
     awning: bool,
 ) -> Result<Shape> {
-    ensure!(
-        (style <= 2 || style == 4) && !matches!(layer, 28 | 122 | 123 | 125),
-        "close current complete older, functionalist and family-house profiles; panel styles stay coarse"
-    );
+    ensure!(style <= 4, "Source facade style domain");
+    if is_loggia(layer) {
+        return loggia::shape(layer, bay, storey, mw);
+    }
     let data = tables();
     let regions = data.openings.get(layer).context("Source opening layer")?;
     let mut s = Shape::default();
@@ -267,15 +271,23 @@ pub fn shape(
         if !doorway && !oval && b - pad > 0.12 {
             let sill = rect(l - pad, b - pad, r + pad, b - 0.006);
             let depth = if style <= 1 { 0.115 } else { 0.075 };
-            s.ring(&sill, &sill, 0.002, depth, 0.94, 3);
-            s.fill(&sill, &[], depth, 1., 3)?;
+            let material = if style == 3 { 15 } else { 3 };
+            s.ring(&sill, &sill, 0.002, depth, 0.94, material);
+            s.fill(&sill, &[], depth, 1., material)?;
             shaded.push([l - pad, r + pad, b - pad, 0.5, 0.5, 0.09]);
         }
         let projection = if style <= 1 { 0.047 } else { 0.022 };
         s.ring(&outer, &bead, 0., projection * 0.88, 0.94, 0);
         s.ring(&bead, &lip, projection * 0.88, projection, 1., 0);
         let inner = outline(l + 0.014, b + 0.010, r - 0.014, t - 0.014, rise, oval);
-        s.ring(&lip, &inner, projection, -inset, 0.75, 2);
+        s.ring(
+            &lip,
+            &inner,
+            projection,
+            -inset,
+            0.75,
+            if style == 3 { 14 } else { 2 },
+        );
         let glass = if !upper && data.shopfronts.contains(&layer) {
             9
         } else {
@@ -600,7 +612,15 @@ pub fn shape(
             s.fill(&cap, &[], 0.118, 1., 0)?;
         }
     }
-    if !upper {
+    if !upper && style == 3 {
+        s.course(
+            &[[0.01, 0.002], [0.025, 0.035], [0.33, 0.035], [0.35, 0.002]],
+            &interruptions,
+            bay,
+            4,
+            None,
+        );
+    } else if !upper {
         s.course(
             &[
                 [0.01, 0.002],

@@ -1,53 +1,20 @@
 //! Existing Source hosted newsletter form. Native opens only its fixed start
 //! page; the browser owns address entry, Turnstile and double opt-in.
 use sop_app::persistence::preferences::Lang;
-pub fn rows(lang: Lang) -> [&'static str; 15] {
-    let cs = lang == Lang::Cs;
-    [
-        if cs {
-            "WEBOVÉ SLUŽBY"
-        } else {
-            "WEB SERVICES"
-        },
-        "",
-        if cs {
-            "N NOVINKY E-MAILEM"
-        } else {
-            "N NEWS BY EMAIL"
-        },
-        if cs {
-            "Otevře úvodní stránku hry v prohlížeči."
-        } else {
-            "Opens the game's start page in your browser."
-        },
-        if cs {
-            "Zvolte News by email / Novinky e-mailem."
-        } else {
-            "Choose News by email on that page."
-        },
-        if cs {
-            "Formulář a ověření vyplníte v prohlížeči."
-        } else {
-            "Your browser handles the form and verification."
-        },
-        if cs {
-            "Pak potvrďte přihlášení odkazem v e-mailu."
-        } else {
-            "Then confirm using the link in your email."
-        },
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        sop_app::credits::Destination::Newsletter.url(),
-        if cs {
-            "C OVLÁDÁNÍ    F1 / ESC / P ZAVŘÍT"
-        } else {
-            "C CONTROLS    F1 / ESC / P CLOSE"
-        },
-    ]
+pub fn rows(lang:Lang)->[&'static str;15]{
+ let cs=lang==Lang::Cs;
+ [if cs{"WEBOVÉ SLUŽBY"}else{"WEB SERVICES"},"",
+ if cs{"N NOVINKY E-MAILEM"}else{"N NEWS BY EMAIL"},
+ if cs{"Formulář a ověření vyplníte v prohlížeči."}else{"Your browser handles the form and verification."},
+ if cs{"Pak potvrďte přihlášení odkazem v e-mailu."}else{"Then confirm using the link in your email."},"",
+ if cs{"F PŘIPRAVIT ZPĚTNOU VAZBU"}else{"F PREPARE NATIVE FEEDBACK"},
+ if cs{"Uloží obrázek a zprávu o této scéně."}else{"Save a picture and report of this Native scene."},
+ if cs{"B ZKONTROLOVAT A ODESLAT V PROHLÍŽEČI"}else{"B REVIEW AND SEND IN YOUR BROWSER"},
+ if cs{"Zvolte soubor, zkontrolujte jej a napište zprávu."}else{"Choose the file, review it and write your message."},"",
+ if cs{"Nativní hra nic neodesílá."}else{"The Native game sends nothing."},
+ if cs{"Není-li import na webu, soubor si uschovejte."}else{"If the page has no import yet, keep your report."},
+ sop_app::credits::Destination::Newsletter.url(),
+ if cs{"C OVLÁDÁNÍ    F1 / ESC / P ZAVŘÍT"}else{"C CONTROLS    F1 / ESC / P CLOSE"}]
 }
 #[cfg(test)]
 mod tests {

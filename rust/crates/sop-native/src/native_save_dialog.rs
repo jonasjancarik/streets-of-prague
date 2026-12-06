@@ -40,14 +40,17 @@ fn selection(ok: bool, error: u32, file: &[u16]) -> Result<Selection, Error> {
 /// host pauses/clears gameplay input before opening and handles the real focus
 /// and audio-clock transitions. Never pass an invented/stale handle.
 pub unsafe fn save_as(owner: *mut c_void, lang: Lang) -> Result<Selection, Error> {
-    unsafe { choose(owner, lang, false) }
+    unsafe { choose(owner, lang, false, false) }
 }
 /// # Safety
 /// Same live HWND/event-thread ownership contract as save_as. No file writes.
 pub unsafe fn save_picture_as(owner: *mut c_void, lang: Lang) -> Result<Selection, Error> {
-    unsafe { choose(owner, lang, true) }
+    unsafe { choose(owner, lang, true, false) }
 }
-unsafe fn choose(owner: *mut c_void, lang: Lang, picture: bool) -> Result<Selection, Error> {
+/// # Safety
+/// Same live HWND/event-thread ownership as save_as. No file writes.
+pub unsafe fn save_feedback_as(owner:*mut c_void,lang:Lang)->Result<Selection,Error>{unsafe{choose(owner,lang,false,true)}}
+unsafe fn choose(owner: *mut c_void, lang: Lang, picture: bool, feedback:bool) -> Result<Selection, Error> {
     if owner.is_null() {
         return Err(Error::InvalidOwner);
     }
@@ -55,7 +58,7 @@ unsafe fn choose(owner: *mut c_void, lang: Lang, picture: bool) -> Result<Select
     {
         use windows_sys::Win32::UI::Controls::Dialogs::*;
         let mut file = vec![0u16; 32768];
-        let name: Vec<_> = (if picture {
+        let name: Vec<_> = (if feedback { "streets-of-prague-feedback.json" } else if picture {
             "streets-of-prague.png"
         } else {
             "streets-of-prague-save.json"
@@ -63,14 +66,14 @@ unsafe fn choose(owner: *mut c_void, lang: Lang, picture: bool) -> Result<Select
         .encode_utf16()
         .collect();
         file[..name.len()].copy_from_slice(&name);
-        let filter: Vec<_> = (if picture {
+        let filter: Vec<_> = (if feedback { "Native feedback reports (*.json)\0*.json\0\0" } else if picture {
             "PNG pictures (*.png)\0*.png\0\0"
         } else {
             "JSON saved games (*.json)\0*.json\0\0"
         })
         .encode_utf16()
         .collect();
-        let title: Vec<_> = (if lang == Lang::Cs {
+        let title: Vec<_> = (if feedback {if lang==Lang::Cs{"Uložit zprávu ke zpětné vazbě"}else{"Save Native feedback report"}} else if lang == Lang::Cs {
             if picture {
                 "Uložit obrázek"
             } else {
@@ -113,7 +116,7 @@ unsafe fn choose(owner: *mut c_void, lang: Lang, picture: bool) -> Result<Select
     }
     #[cfg(not(windows))]
     {
-        let _ = (lang, picture);
+        let _ = (lang, picture, feedback);
         Err(Error::Unavailable)
     }
 }

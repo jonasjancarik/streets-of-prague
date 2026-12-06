@@ -51,6 +51,18 @@ Actual Source input check (`scripts/rust-browser-traffic-check.mjs --source-peop
 
 Wider browser map domains, authenticated ready-empty constructor topology, quality-dependent room selection, scheduled/service/parked/Police providers and the wider Source default/null-constructor ordering audit remain required. This bounded Újezd arrival does not certify full Source startup parity or those providers.
 
+## Required actor-ground worker pressure
+
+Actual R105 receipt1796512527782-31052 reaches complete GPU initialization but
+holds the initial chosen Traffic cursor: CPU headroom381006589 is below the
+385875968-byte worker recipe while optional camera pages retain93292519 bytes.
+The actor-ground refusal now sets the existing cold-wait flag, just like a
+required page or cook. The existing next plan retires optional pages through
+the actual renderer before the same chosen support job retries. It preserves
+the chosen constructor/RNG, physics support and full actor cohort; no cap or
+worker recipe changes. The failed receipt remains failed until the real route
+executes on the corrected matching package.
+
 ## Authentic Original and starter stock
 
 The Traffic profile now uses the same pure `sop_app::road_startup` street/ground recipe as Native. Native's wrapper retains its public API, real Navigation/map/epoch guards and original Source constructor calls. The browser prepares the real 380 m accepted graph cohort, completes Crowd constructors, then draws Hatch paint/variant and bare Bike paint in order before initial Traffic. Omitted bodies still consume those two plus one draws. A held recipe retains its exact street, reserved factory and chosen Car; it never redraws. The existing actual `StartupBike` factory issues its same primary lease only when kept, then the existing Motion/Scene/SELF path owns it.

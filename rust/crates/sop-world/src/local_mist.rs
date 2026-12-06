@@ -57,6 +57,8 @@ pub trait Environment {
     fn terrain(&mut self, point: [f64; 2]) -> Result<f64>;
     fn water(&mut self, point: [f64; 2]) -> Result<Option<f64>>;
 }
+/// Exact retained CPU-bank diagnostic for paused GPU reconstruction; never RNG.
+pub fn vertex_hash(vertices:&[Vertex])->u64{bytemuck::cast_slice::<Vertex,u8>(vertices).iter().fold(0xcbf29ce484222325,|h,b|(h^u64::from(*b)).wrapping_mul(0x100000001b3))}
 pub fn seed(x: i32, z: i32) -> f64 {
     let n = (x as u32).wrapping_mul(374761393) ^ (z as u32).wrapping_mul(668265263);
     let n = (n ^ (n >> 13)).wrapping_mul(1274126177);

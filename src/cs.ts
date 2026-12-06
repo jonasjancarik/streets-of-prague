@@ -7,6 +7,19 @@
 // peníze', 'Dostali tě'), or the third person, and avoid past-tense forms that say 'you'
 // as a man or a woman ('odešel jsi', 'chycena').
 export const CS: Record<string, string> = {
+  "Wait for the previous message to finish.": "Počkejte, až se dokončí odesílání předchozí zprávy.",
+  "This file could not be read. The previous Native report is still shown.": "Soubor nelze přečíst. Stále je zobrazená předchozí zpráva z nativní hry.",
+  "The Native picture and scene information shown in your report will be sent with this message.": "Se zprávou se odešle obrázek a údaje z nativní hry, které byly zobrazeny v náhledu.",
+  "Import Native feedback": "Importovat zprávu z nativní hry",
+  "Review Native feedback": "Kontrola zprávy z nativní hry",
+  "Choose the report exported by the Native game. Nothing is sent until you write a message and press Send.": "Zvolte soubor z nativní hry. Nic se neodešle, dokud nenapíšete zprávu a nestisknete Odeslat.",
+  "Native feedback report": "Zpráva z nativní hry",
+  "Picture from the Native game": "Obrázek z nativní hry",
+  "Native scene and diagnostic information": "Nativní scéna a diagnostické údaje",
+  "Use this Native report": "Použít tuto zprávu",
+  "Reading the local report…": "Načítání místního souboru…",
+  "Review the Native picture and information. Your message is written next.": "Zkontrolujte obrázek a údaje. V dalším kroku napíšete zprávu.",
+  "This report could not be read. Choose a valid Native feedback export.": "Soubor nelze přečíst. Zvolte platnou zprávu exportovanou z nativní hry.",
   // Money
   'Not enough money for a bike ({price})': 'Nemáš dost peněz na kolo ({price})',
   '{name}: returned after {minutes} min, {price} in all': '{name}: vráceno po {minutes} min, celkem {price}',

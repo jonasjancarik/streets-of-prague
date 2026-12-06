@@ -7,12 +7,14 @@ pub enum Destination {
     Source,
     Audio,
     Newsletter,
+    Feedback,
 }
 impl Destination {
     pub fn url(self) -> &'static str {
         match self {
             Self::Credits => "https://github.com/jonasjancarik/streets-of-prague#credits",
             Self::Newsletter => "https://play.streetsofprague.com/?menu",
+            Self::Feedback => "https://play.streetsofprague.com/?menu&native-feedback",
             Self::Source => "https://github.com/jonasjancarik/streets-of-prague",
             Self::Audio => {
                 "https://github.com/jonasjancarik/streets-of-prague/blob/main/public/audio/SOURCES.md"

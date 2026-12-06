@@ -58,12 +58,14 @@ pub(crate) struct City{
     pub wait:Option<&'static str>,pub error:Option<String>,_credit:sop_world::streaming::TemporaryCpu,
     pub stock:stock::State,arrival:people::Arrival,pub people_support:Option<[[f64;2];2]>,
     _graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>,
+    _npc_impact_credit:sop_core::network::GraphMemory,
 }
 impl City{
     pub fn ready(&self)->bool{self.arrival.ready}
     pub fn arrival_status(&self)->serde_json::Value{serde_json::json!({"ready":self.ready(),"wait":self.wait,"people":self.crowd.source_population_status(),"cursor":self.arrival.status()})}
     pub fn foot_before(&self)->Option<[f64;2]>{self.control.map(|(scope,_,_)|scope.foot_before)}
     fn topology_sealed(&self)->bool{self.control.is_some()||self.pending.as_ref().is_some_and(|p|p.started)||self.take.preparing()||self.cycle_take.active()||self.arrival.sealed()}
+    fn metadata_sealed(&self)->bool{self.topology_sealed()&&!self.post_solve_metadata_barrier()}
     pub fn new(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64)->Result<Box<Self>>{
         let bytes=GRAPH_BYTES+std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+2*std::mem::size_of::<usize>();
         let credit=std::sync::Arc::new(cache.reserve_temporary_cpu(bytes).ok_or_else(||anyhow::anyhow!("traffic city shared Graph prepayment"))?);
@@ -89,14 +91,15 @@ impl City{
         let plan=ridden::State::new(&graph)?;
         let wanted=sop_core::police::Wanted::new(&graph,0.)?;
         let stock=stock::State::new(&graph)?;
+        let npc_impact_credit=graph.reserve_memory(crate::audio::NPC_IMPACT_BYTES)?;
         // Both components are paid: graph-owned banks once, wrapper-only
         // arrays separately. Vec growth cannot hide behind an idle allowance.
         ensure!(runtime.traffic.wrapper_retained_bytes()<=wrapper,"traffic actual wrapper allocation invoice");
-        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,hurt:0.,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit}))
+        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,hurt:0.,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit,_npc_impact_credit:npc_impact_credit}))
     }
     pub fn metadata_current(&self,key:super::source::grounds::Key)->bool{key.epoch==self.epoch&&self.metadata==Some(key)}
     pub fn next_metadata(&mut self,coverage:&sop_world::streaming::Coverage)->Result<Option<super::source::grounds::Key>>{
-        if self.error.is_some()||self.topology_sealed()||self.queued.is_some(){return Ok(None);}
+        if self.error.is_some()||self.metadata_sealed()||self.queued.is_some(){return Ok(None);}
         let anchor=if self.ready(){self.at}else{self.stock.metadata_target(self.at)};
         let Some(tile)=self.roads.missing_radius(coverage,anchor,if self.ready(){330.}else{380.})?else{return Ok(None);};
         if let Some(key)=self.metadata{return Ok(Some(key));}
@@ -105,7 +108,7 @@ impl City{
     }
     pub fn receive_metadata(&mut self,index:&std::sync::Arc<sop_world::MapIndex>,key:super::source::grounds::Key,metadata:roads::Metadata,mut permit:sop_world::streaming::TemporaryCpu)->Result<()>{
         ensure!(self.metadata_current(key),"traffic metadata current linear request");
-        if self.topology_sealed(){
+        if self.metadata_sealed(){
             ensure!(self.queued.is_none(),"one retained traffic metadata result");
             let bytes=metadata.bytes();ensure!(bytes<=permit.bytes(),"traffic metadata escaping credit");permit.shrink_to(bytes)?;
             self.queued=Some((key,metadata,permit));return Ok(());

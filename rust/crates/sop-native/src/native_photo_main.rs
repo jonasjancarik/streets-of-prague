@@ -203,11 +203,12 @@ impl App {
 }
 /// Automated export is confined to the existing repository's owned evidence
 /// directory. Canonicalizing the existing parent also rejects junction escapes.
-fn scripted_path(path: &Path) -> Result<PathBuf> {
+fn scripted_path(path:&Path)->Result<PathBuf>{scripted_export_path(path,"png")}
+pub(super) fn scripted_export_path(path: &Path,extension:&str) -> Result<PathBuf> {
     ensure!(
         path.extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("png")),
-        "Photo export requires PNG"
+            .is_some_and(|e| e.eq_ignore_ascii_case(extension)),
+        "export requires its actual file extension"
     );
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
