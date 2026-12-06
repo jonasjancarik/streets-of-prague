@@ -2080,7 +2080,7 @@ impl App {
             
             let stock=self.startup_stock.as_mut().context("startup selection absent")?;
             self.parking.initialize_departures(self.scene_epoch.checked_add(1).context("pavement startup epoch")?,random)?;
-            startup_player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target),&mut game,&world,random)?;
+            startup_player=stock.prepare_source(stream.index(),&stream.navigation,&ids,(u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target),&mut game,&world,random)?;
             native_startup_stock_main::prepare_starter(stock,&stream.navigation,&ids,&world,random)?
         }else{None};
         if resume.needs_constructor(){
@@ -3885,7 +3885,7 @@ impl App {
             let mut hosted=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?.with_refuse(refuse_people.as_mut().map(|p|p as &mut dyn native_person_contacts::ExternalPeople))?;
             let (Some(sources),Some(fires),Some(particles))=(&mut self.fire.sources,&mut self.fire.fires,&mut self.fire.particles)else{anyhow::bail!("aircraft genuine shared effect owners absent");};
             let controlled=hosted.controlled_key();let player=hosted.game().driving||hosted.game().boarding.active();
-            sources.collect(self.scene_epoch,stamp,native_fire_sources::Phase::PlayerAir,&hosted,traffic,motion,|key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if hosted.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.overturned())))||hosted.fire.as_deref().is_some_and(|f|f.target_body(id).is_ok_and(|v|v.is_some_and(|(_,b)|b.driven)))),|key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)))?;
+            sources.collect_with_parked(self.scene_epoch,stamp,native_fire_sources::Phase::PlayerAir,&hosted,traffic,motion,|key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if hosted.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.overturned())))||hosted.fire.as_deref().is_some_and(|f|f.target_body(id).is_ok_and(|v|v.is_some_and(|(_,b)|b.driven)))),|key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)),self.parking.live.as_deref())?;
             let environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:self.fire.assets.as_deref(),camera,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};
             let mut landing=None;let mut permit=None;
@@ -4001,8 +4001,8 @@ impl App {
                                             if let(Some(runtime),Some(projection),Some(places),Some(figures))=(&mut self.missions,&mut self.mission_progress,&self.mission_places,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
                                                 let mut effects=policy_fire.borrow_mut();let(effect_sources,effect_fires)=&mut*effects;
                                                 let job_offscreen=|p:[f64;2]|offscreen(p[0],p[1]);
-                                                let (mut fire_jobs,retired_cars)=native_fire_jobs::borrow(u64::from(self.scene_epoch),effect_fires.as_deref_mut(),effect_sources.as_deref_mut(),&policy_physics,&job_offscreen);
-                                                native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame {retired:retired_cars,tram:None, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("shot actual mission wasted"))?;
+                                                let (mut fire_jobs,retired_cars,retired_parked)=native_fire_jobs::borrow_complete(u64::from(self.scene_epoch),effect_fires.as_deref_mut(),effect_sources.as_deref_mut(),&policy_physics,&job_offscreen);
+                                                native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame {retired_parked,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:None, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("shot actual mission wasted"))?;
                                             }else{return Err(NetworkError::Invalid("shot live mission owner unavailable"));}
                                         }
                                         Action::MissionWasted{active:false}=>{},
@@ -4056,8 +4056,8 @@ impl App {
                     if let(Some(runtime),Some(projection),Some(places),Some(figures))=(&mut self.missions,&mut self.mission_progress,&self.mission_places, self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
                         let mut effects=policy_fire.borrow_mut();let(effect_sources,effect_fires)=&mut*effects;
                         let job_offscreen=|p:[f64;2]|offscreen(p[0],p[1]);
-                        let (mut fire_jobs,retired_cars)=native_fire_jobs::borrow(u64::from(self.scene_epoch),effect_fires.as_deref_mut(),effect_sources.as_deref_mut(),&policy_physics,&job_offscreen);
-                        native_mission_host::run_with_work(native_mission_host::Action::Interrupted(false),runtime,projection,native_mission_host::Frame {retired:retired_cars,tram:None, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}})
+                        let (mut fire_jobs,retired_cars,retired_parked)=native_fire_jobs::borrow_complete(u64::from(self.scene_epoch),effect_fires.as_deref_mut(),effect_sources.as_deref_mut(),&policy_physics,&job_offscreen);
+                        native_mission_host::run_with_work(native_mission_host::Action::Interrupted(false),runtime,projection,native_mission_host::Frame {retired_parked,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:None, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}})
                             .map_err(|_|sop_core::network::NetworkError::Invalid("arrest actual mission interruption"))?;
                     }
                     let permit=if let native_motion::Key::City(id)=host.controlled_key(){Some(native_player_vehicle::ScriptReturn::new(bridge.pre_snapshot_return(motion,u64::from(self.scene_epoch),stamp,id).map_err(|_|sop_core::network::NetworkError::Invalid("arrest actual pre-snapshot return"))?,u64::from(self.scene_epoch),stamp))}else{None};
@@ -4092,9 +4092,9 @@ impl App {
             let hosted=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?;
             let controlled=hosted.controlled_key();let player=hosted.game().driving||hosted.game().boarding.active();
             sources.prune_retired(fires,|key|native_loose_life::service_references(hosted.police.as_deref(),hosted.medical.as_deref(),Some(fire),self.refuse.owner.as_deref(),key)||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)})))?;
-            sources.collect(self.scene_epoch,stamp,native_fire_sources::Phase::Brigade,&hosted,traffic,motion,
+            sources.collect_with_parked(self.scene_epoch,stamp,native_fire_sources::Phase::Brigade,&hosted,traffic,motion,
                 |key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if hosted.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.rollover().is_some())))),
-                |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)))?;
+                |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)),self.parking.live.as_deref())?;
             let environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:Some(assets),camera:prefix.camera,radius:prefix.radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let protected=crowd.primary_actor_protection(traffic.police_ids(),traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations())?;
             self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Brigade});
@@ -4104,7 +4104,7 @@ impl App {
                 fire.update(&mut frame,&mut random,&base_bodies)?
             };
             let mut hosted=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?;
-            sources.flush(self.scene_epoch,stamp,native_fire_sources::Phase::Brigade,&mut hosted,traffic,motion)?;
+            sources.flush_with_parked(self.scene_epoch,stamp,native_fire_sources::Phase::Brigade,&mut hosted,traffic,motion,self.parking.live.as_deref_mut())?;
             for(key,impacts)in fire.take_impacts(){let native_motion::Key::City(id)=key else{anyhow::bail!("Fire actual impact full ID");};self.audio_events.crashes(impacts,id.encoded(),listener,self.sound.as_mut()).map_err(anyhow::Error::msg)?;}
             if !complete{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_fire_source_prefix"));return Ok(());}
             self.fire.credit=None;self.city_continuation=None;
@@ -4172,7 +4172,7 @@ impl App {
             let prefix=self.fire.cannon_credit.unwrap_or(native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,camera,radius,conditions});
             anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt&&prefix.stamp==stamp,"actual Cannon fixed prefix");
             let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:Some(assets),camera,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
-            let complete=native_fire_cannon::update(&mut self.fire.cannon,fires,sources,&mut bodies,traffic,motion,crowd,&police_environment,&fire_environment,&stream.navigation,&stream.coverage,self.lighting_state.map_or(0.,|s|s.dark),self.scene_epoch,stamp,dt,self.keys.contains(&KeyCode::KeyF)||self.pad.key_down(KeyCode::KeyF),&mut self.fire.knocked,&mut random)?;
+            let complete=native_fire_cannon::update(&mut self.fire.cannon,fires,sources,&mut bodies,traffic,motion,self.parking.live.as_deref_mut(),crowd,&police_environment,&fire_environment,&stream.navigation,&stream.coverage,self.lighting_state.map_or(0.,|s|s.dark),self.scene_epoch,stamp,dt,self.keys.contains(&KeyCode::KeyF)||self.pad.key_down(KeyCode::KeyF),&mut self.fire.knocked,&mut random)?;
             if !complete {self.fire.cannon_credit=Some(prefix);self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Cannon});#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_cannon_source_support"));return Ok(());}
             if cannon_resume{self.fire.cannon_credit=None;self.city_continuation=None;}
         }
@@ -4372,9 +4372,7 @@ impl App {
         }
         if !fires_resume&&!population_resume&&initialized {
             let mission_tram=self.tram_service.mission(self.scene_epoch)?;
-            let parked=self.parking.live.as_deref();
-            anyhow::ensure!(parked.is_none_or(|r|r.owns(stream.index(),self.scene_epoch)),"contact parked actual map/epoch");
-            let parked=parked.map(|r|r as &dyn native_motion::RestingBodies);
+            anyhow::ensure!(self.parking.live.as_deref().is_none_or(|r|r.owns(stream.index(),self.scene_epoch)),"contact parked actual map/epoch");
             let contact_physics=std::cell::RefCell::new(&mut self.physics);
             #[cfg(feature="rapier-physics")]
             let tram_rigid_contacts=native_r2_host::TramContactsCell(&contact_physics);
@@ -4394,8 +4392,8 @@ impl App {
             ) {
                 let mission_body_busy=bodies.player_scripted()||bodies.game().paused;
                 let job_offscreen=|p:[f64;2]|offscreen(p[0],p[1]);
-                let (mut fire_jobs,retired_cars)=native_fire_jobs::borrow(u64::from(self.scene_epoch),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&contact_physics,&job_offscreen);
-                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {retired:retired_cars,tram:mission_tram, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:Some(contact_placement),
+                let (mut fire_jobs,retired_cars,retired_parked)=native_fire_jobs::borrow_complete(u64::from(self.scene_epoch),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&contact_physics,&job_offscreen);
+                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {retired_parked,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:mission_tram, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:Some(contact_placement),
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
@@ -4421,7 +4419,7 @@ impl App {
                     .as_ref()
                     .context("cycle civilian source absent")?;
                 let collision=bridge
-                    .collide_owned_with_contacts_and_trams(
+                    .collide_owned_with_parked_provider(
                         motion,
                         traffic,
                         &mut bodies,
@@ -4434,14 +4432,14 @@ impl App {
                             random: &mut random,
                             ready: &mut |p| ambient.ready_person(p) || cycle_ready,
                         })),
-                        |input,host,traffic,motion| {
+                        |input,host,traffic,motion,parked| {
                             if let (Some(runtime),Some(projection),Some(places),Some(figures)) = (
                                 self.missions.as_mut(), self.mission_progress.as_mut(),self.mission_places.as_ref(),figures,
                             ) {
                                 let mission_body_busy=host.player_scripted()||host.game().paused;
                                 let job_offscreen=|p:[f64;2]|offscreen(p[0],p[1]);
-                                let (mut fire_jobs,retired_cars)=native_fire_jobs::borrow(u64::from(self.scene_epoch),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&contact_physics,&job_offscreen);
-                                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {retired:retired_cars,tram:mission_tram, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:Some(contact_placement),
+                                let (mut fire_jobs,retired_cars,retired_parked)=native_fire_jobs::borrow_complete(u64::from(self.scene_epoch),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&contact_physics,&job_offscreen);
+                                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {retired_parked,parked:parked.as_deref_mut(),retired:retired_cars,tram:mission_tram, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:Some(contact_placement),
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
@@ -4476,7 +4474,8 @@ impl App {
                             let frame=if self.options.rapier_r2{frame.with_rigid(&tram_rigid_contacts)}else{frame};
                             frame
                         }),
-                        parked,
+                        &mut self.parking.live,
+                        |p|p.as_deref().map(|r|r as &dyn native_motion::RestingBodies),
                     )
                     ;
                 if matches!(collision,Err(native_motion_bridge::Error::Held)){
@@ -4666,13 +4665,13 @@ impl App {
                     if let Some(other)=other{fires.blame(native_fire_sources::source_key(other))?;}
                 }
             }
-            sources.collect(self.scene_epoch,stamp,native_fire_sources::Phase::Fires,&bodies,traffic,motion,
+            sources.collect_with_parked(self.scene_epoch,stamp,native_fire_sources::Phase::Fires,&bodies,traffic,motion,
                 |key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if bodies.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.overturned())))||bodies.fire.as_deref().is_some_and(|f|f.target_body(id).is_ok_and(|v|v.is_some_and(|(_,b)|b.driven)))),
-                |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)))?;
+                |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)),self.parking.live.as_deref())?;
             let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:self.fire.assets.as_deref(),camera,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let mut ready_picture=|p:&sop_core::crowd::Person|self.crowd_visuals.as_ref().is_some_and(|v|v.ready_person(p))||cycle_ready&&(self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)));
             let fire_passenger=self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active();
-            let mut events=native_fire_callbacks::Events{player_air:self.player_air.owner.as_deref_mut(),cannon:self.fire.cannon.jet,epoch:self.scene_epoch,stamp,bodies:&mut bodies,sources,traffic,motion,crowd,inspector:self.police.inspector.as_mut(),environment:&police_environment,fire_environment:&fire_environment,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark),physics:&mut self.physics,particles,birth:&mut self.fire.birth,wardrobe,ready_picture:&mut ready_picture,recovery:&mut self.recovery,progress:&mut self.progress,shake:&mut self.camera_shake,riding:fire_passenger,sound:self.sound.as_mut(),ear:listener.right,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))};
+            let mut events=native_fire_callbacks::Events{missions:self.missions.as_ref(),parked:self.parking.live.as_deref_mut(),player_air:self.player_air.owner.as_deref_mut(),cannon:self.fire.cannon.jet,epoch:self.scene_epoch,stamp,bodies:&mut bodies,sources,traffic,motion,crowd,inspector:self.police.inspector.as_mut(),environment:&police_environment,fire_environment:&fire_environment,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark),physics:&mut self.physics,particles,birth:&mut self.fire.birth,wardrobe,ready_picture:&mut ready_picture,recovery:&mut self.recovery,progress:&mut self.progress,shake:&mut self.camera_shake,riding:fire_passenger,sound:self.sound.as_mut(),ear:listener.right,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))};
             let mut complete=if fires_resume&&fires.finished(stamp){true}else{
                 fires.update(self.scene_epoch,stamp,dt,[camera.eye[0],-camera.eye[2]],radius,&mut events,&mut random)?
             };
@@ -6962,8 +6961,8 @@ impl App {
         let placement=native_fire_jobs::Placement(&mission_physics);
         let fire_view=self.camera.zip(gpu).map(|(camera,gpu)|self.overhead_zoom.offscreen_radius(camera.fov,gpu.config.width.max(1) as f64/gpu.config.height.max(1) as f64).map(|radius|(camera,radius))).transpose()?;
         let job_offscreen=|p:[f64;2]|fire_view.is_some_and(|(camera,radius)|(p[0]-camera.eye[0]).hypot(p[1]+camera.eye[2])>radius);
-        let (mut fire_jobs,retired_cars)=native_fire_jobs::borrow(u64::from(self.scene_epoch),if fire_view.is_some(){self.fire.fires.as_deref_mut()}else{None},self.fire.sources.as_deref_mut(),&mission_physics,&job_offscreen);
-        let frame = native_mission_host::Frame {retired:retired_cars,tram:self.tram_service.mission(self.scene_epoch)?, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:Some(&placement),
+        let (mut fire_jobs,retired_cars,retired_parked)=native_fire_jobs::borrow_complete(u64::from(self.scene_epoch),if fire_view.is_some(){self.fire.fires.as_deref_mut()}else{None},self.fire.sources.as_deref_mut(),&mission_physics,&job_offscreen);
+        let frame = native_mission_host::Frame {retired_parked,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:self.tram_service.mission(self.scene_epoch)?, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:Some(&placement),
             epoch:u64::from(self.scene_epoch), ground:&ground, graph:&stream.navigation.walk,
             crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
             places, wardrobe:sop_core::crowd::Wardrobe { cold:season.cold, warm:season.shares()[1] },

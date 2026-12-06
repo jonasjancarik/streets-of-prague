@@ -10,6 +10,7 @@ use sop_core::{
 /// Read-only genuine body lookup. Production uses Actual, borrowing the SAME
 /// HostBodies/Motion that participate in normal movement/contacts/ordinary E.
 pub trait Cars {
+    fn source_membership(&self,_key:Key)->Result<(bool,Option<u64>),Error>{Ok((false,None))}
     fn current(&self) -> Option<Key>;
     fn body(&self, key: Key) -> Option<&Car>;
     fn existing_fire(&self,_me:[f64;2],_spot:[f64;2],_blazing:&mut dyn FnMut(Key)->bool)->Result<Option<Found<Key>>,Error>{Err(Error::Unready("actual Fire parked membership"))}
@@ -19,14 +20,30 @@ pub struct Actual<'a, B> {
     bodies: &'a B,
     motion: &'a NativeMotion,
     retired: &'a [sop_core::traffic::CityVehicle],
+    parked: Option<&'a crate::native_parking_registry::Registry>,
+    retained_parked:Option<&'a crate::native_fire_sources::Sources>,
+    retained_provider:Option<&'a dyn crate::native_mission_fire::FireJobs>,
+    scope: Option<sop_core::city_identity::SourceLooseScope>,
 }
 impl<'a, B: HostBodies> Actual<'a, B> {
     pub fn new(bodies: &'a B, motion: &'a NativeMotion) -> Self {
-        Self { bodies, motion, retired: &[] }
+        Self { bodies, motion, retired: &[], parked:None, scope:None,retained_parked:None,retained_provider:None }
     }
 }
-impl<'a,B:HostBodies> Actual<'a,B>{pub fn with_retired(mut self,retired:&'a [sop_core::traffic::CityVehicle])->Self{self.retired=retired;self}}
+impl<'a,B:HostBodies> Actual<'a,B>{
+    pub fn with_parked_retained(mut self,source:Option<&'a crate::native_fire_sources::Sources>)->Self{self.retained_parked=source;self}
+    pub fn with_retained_provider(mut self,source:Option<&'a dyn crate::native_mission_fire::FireJobs>)->Self{self.retained_provider=source;self}
+    pub fn with_source_union(mut self,ids:&sop_core::city_identity::CityIds,epoch:u64,parked:Option<&'a crate::native_parking_registry::Registry>)->Result<Self,Error>{
+        if let Some(p)=parked{p.mission_ready(ids,epoch)?;}
+        self.scope=Some(ids.source_loose_scope().map_err(|_|Error::Invalid("mission actual Source union"))?);self.parked=parked;Ok(self)
+    }
+    pub fn with_retired(mut self,retired:&'a [sop_core::traffic::CityVehicle])->Self{self.retired=retired;self}}
 impl<B: HostBodies> Cars for Actual<'_, B> {
+    fn source_membership(&self,key:Key)->Result<(bool,Option<u64>),Error>{
+        let car=self.body(key).ok_or(Error::Unready("mission actual selected body"))?;
+        let order=self.scope.as_ref().map(|s|s.position(car.source_loose())).transpose().map_err(|_|Error::Invalid("mission selected Source membership"))?.flatten();
+        Ok((matches!(key,Key::City(id) if self.parked.is_some_and(|p|p.mission_body(id).is_some())),order))
+    }
     fn current(&self) -> Option<Key> {
         self.bodies
             .game()
@@ -37,11 +54,11 @@ impl<B: HostBodies> Cars for Actual<'_, B> {
         self.bodies.body(key).map(|b| b.car).or_else(||self.bodies.source_storage(key).map(|b|b.0)).or_else(|| match key {
             Key::City(id) => self.motion.vehicle(id).or_else(||self.retired.iter().find(|v|v.id()==id)).map(|v| &v.car),
             Key::Foreground => None,
-        })
+        }).or_else(||match key{Key::City(id)=>self.parked.and_then(|p|p.mission_body(id)).map(|b|b.car),Key::Foreground=>None}).or_else(||self.retained_provider.and_then(|p|p.retained_body(key)).map(|b|b.0)).or_else(||match key{Key::City(id)=>self.retained_parked.and_then(|s|s.retained_body(id)).map(|b|b.0),_=>None})
     }
-    fn existing_fire(&self,me:[f64;2],spot:[f64;2],blazing:&mut dyn FnMut(Key)->bool)->Result<Option<Found<Key>>,Error>{self.select(|ordered|sop_core::fire_mission::existing(me,self.current(),spot,blazing,ordered))}
+    fn existing_fire(&self,me:[f64;2],spot:[f64;2],blazing:&mut dyn FnMut(Key)->bool)->Result<Option<Found<Key>>,Error>{self.select(|ordered|if let Some(scope)=&self.scope{sop_core::fire_mission::existing_complete(scope,me,self.current(),spot,blazing,ordered)}else{sop_core::fire_mission::existing(me,self.current(),spot,blazing,ordered)})}
     fn existing(&self, me: [f64; 2], spot: [f64; 2]) -> Result<Option<Found<Key>>, Error> {
-        self.select(|ordered|fetch_mission::existing(me,self.current(),spot,ordered))
+        self.select(|ordered|if let Some(scope)=&self.scope{fetch_mission::existing_complete(scope,me,self.current(),spot,ordered)}else{fetch_mission::existing(me,self.current(),spot,ordered)})
     }
 }
 impl<B:HostBodies> Actual<'_,B>{
@@ -92,7 +109,8 @@ impl<B:HostBodies> Actual<'_,B>{
                 }
             }
         });
-        let mut ordered=hosts.into_iter().flatten().chain(loose);
+        let parked=self.parked.into_iter().flat_map(|p|p.logical()).map(|p|Existing{key:Key::City(p.id()),car:p.car()});
+        let mut ordered=hosts.into_iter().flatten().chain(loose).chain(parked);
         choose(&mut ordered)
     }
 }
@@ -120,6 +138,20 @@ pub fn place_car<G: Ground, B: HostBodies>(
     paint: Option<&str>,
     world: &G,
     bodies: &B,
+    motion: &mut NativeMotion,
+    resources: Placement<'_>,
+    random: &mut dyn FnMut() -> f64,
+) -> Result<Option<Found<Key>>, Error> {
+    place_car_with_parked(at,class,paint,world,bodies,None,motion,resources,random)
+}
+#[allow(clippy::too_many_arguments,reason="Same full Source parked union and existing placement transaction")]
+pub fn place_car_with_parked<G: Ground, B: HostBodies>(
+    at: [f64; 2],
+    class: sop_core::vehicle::FourWheelClass,
+    paint: Option<&str>,
+    world: &G,
+    bodies: &B,
+    parked: Option<&crate::native_parking_registry::Registry>,
     motion: &mut NativeMotion,
     resources: Placement<'_>,
     random: &mut dyn FnMut() -> f64,
@@ -157,7 +189,7 @@ pub fn place_car<G: Ground, B: HostBodies>(
                     return Ok(true);
                 }
             }
-            Ok(motion.loose().iter().any(|b| hit(&b.vehicle().car)))
+            Ok(motion.loose().iter().any(|b|hit(&b.vehicle().car))||parked.is_some_and(|p|p.logical().any(|c|hit(c.car()))))
         },
         &mut |car| {
             let mut support = sop_core::support::Support::default();
@@ -193,6 +225,8 @@ pub enum Hold {
 }
 #[derive(Default)]
 pub struct NativeMissionFetch {
+    selected_parked:bool,
+    selected_order:Option<u64>,
     run: Option<u64>,
     mark: Option<Key>,
     at: Option<[f64; 2]>,
@@ -257,6 +291,7 @@ impl NativeMissionFetch {
                     .marks
                     .checked_add(1)
                     .ok_or(Error::Limit("Fetch mark receipt"))?;
+                (self.selected_parked,self.selected_order)=cars.source_membership(found.key)?;
                 self.mark = Some(found.key);
                 self.last_mark = self.mark;
                 self.at = Some(found.at);
@@ -331,6 +366,6 @@ impl NativeMissionFetch {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_existing_source_fetch","run":self.run,"mark":self.mark,"target":self.at,"hold":self.hold.map(|h|match h{Hold::Loading=>"loading",Hold::SpawnPostsUnavailable=>"spawn_posts_unavailable"}),"last_mark":self.last_mark,"marks":self.marks,"spawn_ready":false})
+        serde_json::json!({"profile":"native_complete_source_fetch","selected_parked":self.selected_parked,"selected_order":self.selected_order,"run":self.run,"mark":self.mark,"target":self.at,"hold":self.hold.map(|h|match h{Hold::Loading=>"loading",Hold::SpawnPostsUnavailable=>"spawn_posts_unavailable"}),"last_mark":self.last_mark,"marks":self.marks,"spawn_ready":false})
     }
 }

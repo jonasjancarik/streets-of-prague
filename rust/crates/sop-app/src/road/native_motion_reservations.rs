@@ -172,7 +172,7 @@ impl NativeMotion {
     /// Append the real freshly placed Source car without borrowing the return
     /// reservation already owned by a different controlled body.
     #[allow(clippy::result_large_err,reason="Refusal retains the same real body and lease")]
-    pub fn insert_source_loose(&mut self,vehicle:CityVehicle,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),RejectedVehicle>{
+    pub fn insert_source_loose(&mut self,mut vehicle:CityVehicle,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),RejectedVehicle>{
         let id=vehicle.id();
         let checked=(||{
             self.source_loose_room()?;
@@ -183,6 +183,7 @@ impl NativeMotion {
             presentation::car_transform(&vehicle.car,&vehicle.support,world).map_err(|_|Error::Unready)
         })();
         let transform=match checked{Ok(t)=>t,Err(error)=>return Err(RejectedVehicle{error,vehicle})};
+        if let Err(_)=vehicle.publish_source_loose(){return Err(RejectedVehicle{error:Error::Provider,vehicle});}
         self.indices.insert(id,self.loose.len());
         self.loose.push(LooseVehicle{standing:Default::default(),vehicle,settled:false,held:false,transform:Some(transform),active:self.advanced,already_advanced:self.advanced});
         if self.advanced {self.active.push(id);}
@@ -270,7 +271,7 @@ impl NativeMotion {
     )]
     fn return_controlled_ordered(
         &mut self,
-        transfer: ControlTransfer,
+        mut transfer: ControlTransfer,
         original: bool,
     ) -> Result<(), RejectedTransfer> {
         let result = self.return_ready(transfer.reservation()).and_then(|()| {
@@ -290,6 +291,7 @@ impl NativeMotion {
         if let Err(error) = result {
             return Err(RejectedTransfer { error, transfer });
         }
+        if let Err(_)=transfer.vehicle_mut().publish_source_loose(){return Err(RejectedTransfer{error:Error::Provider,transfer});}
         self.publish_return(transfer,original);
         Ok(())
     }

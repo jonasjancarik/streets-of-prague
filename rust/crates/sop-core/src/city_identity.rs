@@ -1,6 +1,8 @@
 //! Host-lifetime identity. The non-Clone lease moves with one owned city actor.
 use crate::network::{GraphBudget, NetworkError, OwnedAllocation};
 use std::sync::{Arc, Mutex, Weak};
+mod source_loose;
+pub use source_loose::{SourceLoose, SourceLooseScope};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct CityActorId {
     slot: u32,
@@ -25,6 +27,7 @@ struct Slot {
 }
 #[derive(Debug)]
 struct State {
+    loose_append: u64,
     slots: Vec<Slot>,
     pools: [Pool; 3],
     crowd: Weak<Scope>,
@@ -58,6 +61,7 @@ impl CityIds {
         let pool = |start: usize, capacity: usize| Pool { start, capacity,
             free: (start as u32..(start + capacity) as u32).rev().collect(), reserved: 0, active: 0 };
         let state = Arc::new(Mutex::new(State {
+            loose_append: 0,
             slots: (0..capacity).map(|_| Slot { generation: 1, live: false }).collect(),
             pools: [pool(0, primary), pool(primary, crowd),pool(primary+crowd,parked)], crowd: Weak::new(),parked:Weak::new(), _allocation: allocation,
         }));
@@ -231,6 +235,7 @@ pub struct ActorLease {
     owner: CityIds,
 }
 impl ActorLease {
+    pub(crate) fn owner(&self)->&CityIds{&self.owner}
     pub(crate) fn parked_origin(&self)->bool{self.owner.is_parked_pool()}
     pub fn id(&self) -> CityActorId {
         self.id

@@ -118,12 +118,13 @@ impl NativeMotion {
                             hit: 0.,
                         };
                         contact(self, host, traffic, effects, notice)?;
-                        let vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
+                        let mut vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
                         if vehicle.id() != id {
                             return Err(Error::Provider);
                         }
                         let n = self.loose.len();
-                        self.loose.push(LooseVehicle {
+                        vehicle.publish_source_loose().map_err(|_|Error::Provider)?;
+            self.loose.push(LooseVehicle {
                             standing: Default::default(),
                             vehicle,
                             settled: false,
@@ -224,12 +225,13 @@ impl NativeMotion {
                             if self.loose.len() + self.reserved_returns() == self.limits.loose {
                                 return Err(Error::Limit);
                             }
-                            let vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
+                            let mut vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
                             if vehicle.id() != id {
                                 return Err(Error::Provider);
                             }
                             let j = self.loose.len();
-                            self.loose.push(LooseVehicle {
+                            vehicle.publish_source_loose().map_err(|_|Error::Provider)?;
+            self.loose.push(LooseVehicle {
                                 standing: Default::default(),
                                 vehicle,
                                 settled: false,

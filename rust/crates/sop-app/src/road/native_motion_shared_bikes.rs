@@ -27,7 +27,7 @@ impl NativeMotion {
         self.insert_source_bike(vehicle, world, true)
     }
     #[allow(clippy::result_large_err, reason = "Refusal retains the actual body and lease")]
-    fn insert_source_bike(&mut self, vehicle: CityVehicle, world: &impl Ground, startup: bool) -> Result<(), RejectedVehicle> {
+    fn insert_source_bike(&mut self, mut vehicle: CityVehicle, world: &impl Ground, startup: bool) -> Result<(), RejectedVehicle> {
         let result = (|| {
             self.stock_room()?;
             if !(if startup {vehicle.is_source_startup_bike()} else {vehicle.is_source_shared_bike()})
@@ -52,6 +52,7 @@ impl NativeMotion {
             Ok(t) => t,
             Err(error) => return Err(RejectedVehicle { error, vehicle }),
         };
+        if vehicle.publish_source_loose().is_err(){return Err(RejectedVehicle{error:Error::Provider,vehicle});}
         let id = vehicle.id();
         self.indices.insert(id,self.loose.len());
         self.loose.push(LooseVehicle {

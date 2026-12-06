@@ -43,7 +43,7 @@ pub(super) struct State {
     pub(super) picture_failed:Option<(sop_render::RendererOwner,usize)>,
 }
 impl State {
-    pub fn initialize_departures(&mut self,epoch:u32,random:&mut sop_core::random::SessionRandom)->Result<()>{if let Some(c)=self.candidate_mut(epoch)?{c.registry.initialize_departures(random)?;}Ok(())}
+    pub fn initialize_departures(&mut self,epoch:u32,random:&mut sop_core::random::SessionRandom)->Result<()>{if let Some(c)=self.candidate_mut(epoch)?{c.registry.publish_source_membership()?;c.registry.initialize_departures(random)?;}Ok(())}
     #[allow(clippy::too_many_arguments,reason="Reuses the genuine Population phase and live source owners without a second movement path")]
     pub fn on_pavement_life(&mut self,life:&native_traffic::CityLife,traffic:&mut sop_core::traffic::Traffic,motion:&mut native_motion::NativeMotion,graph:&sop_core::network::DriveGraph,world:&impl sop_core::play::Ground,at:[f64;2],available:usize,random:&mut dyn FnMut()->f64,seen:&mut impl FnMut(f64,f64)->bool,context:&native_parking_context::DepartureContext<'_>)->Result<bool>{let Some(registry)=&mut self.live else{return Ok(true);};anyhow::ensure!(registry.owns(context.stream.index(),context.epoch),"pavement live source epoch/map");let source=self.placement.as_ref().context("pavement authentic post placement owner")?;registry.pavement_life(life.sequence(),traffic,motion,graph,world,at,available,context.loose_original,random,seen,&mut|p,n,half|context.clear(&source.source,p,n,half))}
     pub fn primary_ids(&self)->Option<&CityIds>{self.candidate.as_ref().map(|c|&c.ids)}
@@ -174,7 +174,10 @@ impl App {
         let (Some(stream),Some((motion,bridge)),Some(traffic))=(&self.streaming,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking retirement actual scene owners");};
         anyhow::ensure!(registry.owns(stream.index(),self.scene_epoch),"parking retirement actual map/epoch");
         if !self.physics.r2_acknowledged(u64::from(self.scene_epoch))?{return Ok(false);}
+        let reference=|key:sop_core::fire::Key|native_loose_life::service_references(self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.refuse.owner.as_deref(),key)||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}));
         while let Some(home)=registry.stale_home(stream.index(),&stream.cache){
+            let logical_retained=registry.home_logical(home).filter(|p|{let key=sop_core::fire::Key::City(p.id());reference(key)||self.fire.fires.as_ref().is_some_and(|f|f.contains(key))}).count();
+            let parked_memory=if logical_retained>0{self.fire.sources.as_deref_mut().context("parking retained logical Source store")?.prepare_retired_parked(traffic.police_ids(),logical_retained)?}else{None};
             traffic.parked_handback_ready()?;let mut retained=0;
             // Every refusal is checked before the first actual owner is removed.
             for row in 0..registry.home_count(home){if let Some(id)=registry.home_active_at(home,row){
@@ -182,7 +185,7 @@ impl App {
                 match motion.parked_handback_ready(id){Ok(())=>{},Err(native_motion::Error::Sequence)=>return Ok(false),Err(e)=>anyhow::bail!("parking tile retirement phase: {e:?}")}
                 bridge.parked_handback_picture_ready(motion,id).map_err(|e|anyhow::anyhow!("parking retired picture preflight: {e:?}"))?;
                 traffic.source_loose_retirement_ready(v)?;
-                let key=sop_core::fire::Key::City(id);let referenced=self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key));
+                let key=sop_core::fire::Key::City(id);let referenced=reference(key)||self.fire.fires.as_ref().is_some_and(|f|f.contains(key));
                 if referenced{let source=self.fire.sources.as_ref().context("parking retained actual Fire source")?;source.preflight_retire_actual(id)?;retained+=1;}
             }}
             if let Some(source)=&self.fire.sources{source.preflight_retire_count(retained)?;}
@@ -192,10 +195,10 @@ impl App {
                 bridge.handback_parked_picture(motion,id).map_err(|e|anyhow::anyhow!("parking retired accepted picture: {e:?}"))?;
                 let v=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parking same-lease tile drop: {e:?}"))?;
                 let key=sop_core::fire::Key::City(id);let referenced=self.fire.owner.as_ref().is_some_and(|f|f.references(key));
-                if let (Some(source),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){source.retire_actual(v,fires,referenced,false)?;}else{drop(v);}
+                if let Some(source)=&mut self.fire.sources{source.retire_source(v,self.fire.fires.as_deref_mut(),referenced,false)?;}else{anyhow::ensure!(!referenced,"parked Source reference storage absent");drop(v);}
                 registry.retired_active(home,row,id)?;traffic.forget_parked_active_snapshot(id);
             }}
-            registry.retire_home(home)?;
+            registry.retire_home_with(home,&mut|p|Ok(traffic.source_parked_retirement_ready(p)?),&mut|p|{if reference(sop_core::fire::Key::City(p.id()))||self.fire.fires.as_ref().is_some_and(|f|f.contains(sop_core::fire::Key::City(p.id()))){self.fire.sources.as_deref_mut().unwrap().retain_parked(p,parked_memory.as_ref().context("parked tile retirement prepayment absent")?.clone())?;}else{drop(p);}Ok(())})?;
             traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
         }Ok(true)
     }

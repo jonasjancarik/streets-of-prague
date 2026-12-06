@@ -38,6 +38,8 @@ impl Birth {
     }
 }
 pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
+    pub parked:Option<&'a mut crate::native_parking_registry::Registry>,
+    pub missions:Option<&'a crate::native_mission_runtime::NativeMissionRuntime>,
     pub cannon: Option<sop_core::cannon::Jet>,
     pub player_air:Option<&'a mut crate::native_player_air::State>,
     pub epoch: u32,
@@ -84,7 +86,7 @@ fn near(origin: [f64; 2], p: [f64; 2]) -> f64 {
 impl<H: HostBodies, E: native_police::Environment> Events<'_, '_, H, E> {
     fn car(&self, key: Key) -> Result<&Car, NetworkError> {
         self.sources
-            .car(key, &*self.bodies, self.traffic, self.motion)
+            .car_with_parked(key, &*self.bodies, self.traffic, self.motion,self.parked.as_deref())
             .ok_or(NetworkError::Invalid("Fire actual full-key body missing"))
     }
     fn target(&self, key: Key) -> Result<Target, NetworkError> {
@@ -351,10 +353,10 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
         // readback is not a live Scene authority and must not recreate one.
         let inert=self.bodies.source_storage(native_fire_sources::car_key(key)).is_some()||match key{
             Key::Original=>false,
-            Key::City(id)=>self.sources.retired().iter().any(|v|v.id()==id),
+            Key::City(id)=>self.sources.retained_body(id).is_some(),
         };
         self.sources
-            .mutate(key, self.bodies, self.traffic, self.motion, |car| {
+            .mutate_with_parked(key, self.bodies, self.traffic, self.motion, |car| {
                 if car.external_motion.is_some()&&!inert {
                     #[cfg(feature = "rapier-physics")]
                     {
@@ -371,7 +373,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                     car.w += spin;
                 }
                 Ok(())
-            })
+            },self.parked.as_deref_mut())
     }
     fn blast(
         &mut self,
@@ -503,7 +505,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             let physics = &mut self.physics;
             let epoch = u64::from(self.epoch);
             self.sources
-                .mutate(other, self.bodies, self.traffic, self.motion, |car| {
+                .mutate_with_parked(other, self.bodies, self.traffic, self.motion, |car| {
                     if k > 0. {
                         let v = away(origin, b.point, 8. * k * 1500. / car.mass());
                         let spin = (random() - 0.5) * 3. * k;
@@ -532,7 +534,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                         car.damage = car.damage.max(fire::BURNING);
                     }
                     Ok(())
-                })?;
+                },self.parked.as_deref_mut())?;
             if added.len() == added.capacity() {
                 return Err(NetworkError::Limit("Fire actual added callback union"));
             }
@@ -576,10 +578,10 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 continue;
             }
             self.sources
-                .mutate(other, self.bodies, self.traffic, self.motion, |car| {
+                .mutate_with_parked(other, self.bodies, self.traffic, self.motion, |car| {
                     car.damage = fire::BURNING;
                     Ok(())
-                })?;
+                },self.parked.as_deref_mut())?;
             if added.len() == added.capacity() {
                 return Err(NetworkError::Limit("Fire actual spread union"));
             }
@@ -639,11 +641,8 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
         Ok(())
     }
     fn retired(&mut self, key: Key) -> Result<bool, NetworkError> {
-        let referenced = self
-            .bodies
-            .fire
-            .as_deref()
-            .is_some_and(|f| f.references(key));
+        let car_key=native_fire_sources::car_key(key);
+        let referenced=self.bodies.references_source_car(car_key)||self.missions.is_some_and(|m|m.references_source_car(car_key));
         Ok(self.sources.retire_unreferenced(key, referenced))
     }
 }

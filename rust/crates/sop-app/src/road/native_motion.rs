@@ -626,7 +626,8 @@ impl NativeMotion {
         self.fire_release_ready(id)?;
         let vehicle=traffic.fire_vehicle(id).ok_or(Error::MissingBody)?;
         let transform=presentation::car_transform(&vehicle.car,&vehicle.support,ground).map_err(|_|Error::MissingBody)?;
-        let vehicle=traffic.release_source_fire(id).ok_or(Error::Provider)?;
+        let mut vehicle=traffic.release_source_fire(id).ok_or(Error::Provider)?;
+        vehicle.publish_source_loose().map_err(|_|Error::Provider)?;
         let i=self.loose.len();
         self.loose.push(LooseVehicle{standing:Default::default(),vehicle,settled:false,held:false,transform:Some(transform),active:false,already_advanced:true});
         self.indices.insert(id,i);Ok(())
@@ -1219,6 +1220,7 @@ impl NativeMotion {
             let v = traffic.take_for_shunt(hit.actor).ok_or(Error::Provider)?;
             let actual = v.id();
             let i = self.loose.len();
+            vehicle.publish_source_loose().map_err(|_|Error::Provider)?;
             self.loose.push(LooseVehicle {
                 standing: Default::default(),
                 vehicle: v,
@@ -1414,10 +1416,11 @@ impl NativeMotion {
             if self.indices.len() >= self.limits.slots && !self.indices.contains_key(&id) {
                 return Err(Error::Provider);
             }
-            let vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
+            let mut vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
             let actual = vehicle.id();
             let i = self.loose.len();
             // Own the lease BEFORE any subsequent failure or body mutation.
+            vehicle.publish_source_loose().map_err(|_|Error::Provider)?;
             self.loose.push(LooseVehicle {
                 standing: Default::default(),
                 vehicle,

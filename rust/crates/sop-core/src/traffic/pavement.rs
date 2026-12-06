@@ -157,6 +157,7 @@ impl Traffic {
                 error: NetworkError::Invalid("pavement same-car adoption changed"),
             });
         }
+        vehicle.car.remove_source_loose();
         vehicle.support.hint = Some(crate::support::Hint::Kind(crate::support::Kind::Ground));
         vehicle.cabin = match vehicle.cabin {
             CabinProvenance::SourceParkedReturned { epoch, sequence } => {

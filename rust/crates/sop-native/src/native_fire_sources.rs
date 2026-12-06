@@ -23,6 +23,7 @@ pub(crate) enum Phase {
     Cannon,
     Fires,
 }
+#[derive(Clone,Copy)]
 struct Entry {
     body: native_fires::Body,
     level: i32,
@@ -32,6 +33,7 @@ struct Entry {
     reserved: bool,
     source_live: bool,
 }
+struct RetainedParked {owner:sop_core::traffic::ParkedCar,_memory:std::sync::Arc<sop_core::network::OwnedAllocation>}
 pub(crate) struct Sources {
     stamp: Option<(u32, u64, Phase)>,
     complete: bool,
@@ -41,6 +43,8 @@ pub(crate) struct Sources {
     // These are not loose actors and never receive a movement phase.
     retired: Vec<CityVehicle>,
     retired_driven: Vec<bool>,
+    retired_parked: Vec<RetainedParked>,
+    _parked_memory: Option<GraphMemory>,
     _memory: GraphMemory,
 }
 impl Sources {
@@ -67,8 +71,49 @@ impl Sources {
             entries: Vec::with_capacity(population + 1),
             retired: Vec::with_capacity(population),
             retired_driven: Vec::with_capacity(population),
+            retired_parked:Vec::new(),_parked_memory:None,
             _memory: memory,
         })
+    }
+    /// Prepay true old/new DTO storage before any Source callback changes cars.
+    fn ensure_live_room(&mut self,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
+        let count=ids.source_loose_scope()?.limit();if count<=self.entries.capacity(){return Ok(());}
+        let bytes=self.actual_bytes().checked_add((count-self.entries.capacity())*std::mem::size_of::<Entry>()+(count-self.near.capacity())*std::mem::size_of::<Key>()).ok_or(NetworkError::Limit("Source live union bytes"))?;
+        if bytes>BYTES{return Err(NetworkError::Limit("Source live union family invoice"));}
+        let memory=ids.graph_budget().reserve_memory(bytes)?;
+        let mut entries=Vec::new();entries.try_reserve_exact(count).map_err(|_|NetworkError::Limit("Source live entries allocation"))?;
+        let mut near=Vec::new();near.try_reserve_exact(count).map_err(|_|NetworkError::Limit("Source live near allocation"))?;
+        entries.extend_from_slice(&self.entries);near.extend_from_slice(&self.near);
+        let old_entries=std::mem::replace(&mut self.entries,entries);let old_near=std::mem::replace(&mut self.near,near);
+        let old_memory=std::mem::replace(&mut self._memory,memory);drop(old_entries);drop(old_near);drop(old_memory);Ok(())
+    }
+    pub fn retained_body(&self,id:sop_core::city_identity::CityActorId)->Option<(&Car,&Support)>{
+        self.retired.iter().find(|v|v.id()==id).map(|v|(&v.car,&v.support)).or_else(||self.retired_parked.iter().find(|p|p.owner.id()==id).map(|p|(p.owner.car(),p.owner.support())))
+    }
+    pub fn retained_car_mut(&mut self,id:sop_core::city_identity::CityActorId)->Option<&mut Car>{
+        if let Some(v)=self.retired.iter_mut().find(|v|v.id()==id){Some(&mut v.car)}else{self.retired_parked.iter_mut().find(|p|p.owner.id()==id).map(|p|p.owner.car_mut())}
+    }
+    /// Real Source references retain the same tile owner. The existing active
+    /// car payload allowance pays its escaping Box/profile storage before any
+    /// tile credit can disappear; no active body/controller is constructed.
+    pub fn prepare_retired_parked(&mut self,ids:&sop_core::city_identity::CityIds,count:usize)->Result<Option<std::sync::Arc<sop_core::network::OwnedAllocation>>,NetworkError>{
+        if count==0{return Ok(None);}
+        let capacity=self.retired_parked.len().checked_add(count).ok_or(NetworkError::Limit("Source retained parked count"))?;
+        let budget=ids.graph_budget();
+        let owned=std::sync::Arc::new(budget.reserve_owned(0,count.checked_mul(8192+64).and_then(|n|n.checked_add(std::mem::size_of::<sop_core::network::OwnedAllocation>()+2*std::mem::size_of::<usize>())).ok_or(NetworkError::Limit("Source retained parked payload"))?)?);
+        if capacity>self.retired_parked.capacity(){
+            let bytes=capacity.checked_mul(std::mem::size_of::<RetainedParked>()).ok_or(NetworkError::Limit("Source retained parked bytes"))?;
+            if self.actual_bytes().checked_add(bytes).is_none_or(|n|n>BYTES){return Err(NetworkError::Limit("Source retained parked family invoice"));}
+            let memory=budget.reserve_memory(bytes)?;
+            let mut rows=Vec::new();rows.try_reserve_exact(capacity).map_err(|_|NetworkError::Limit("Source retained parked allocation"))?;
+            rows.append(&mut self.retired_parked);let old=std::mem::replace(&mut self.retired_parked,rows);drop(old);
+            self._parked_memory=Some(memory);
+        }
+        Ok(Some(owned))
+    }
+    pub fn retain_parked(&mut self,mut owner:sop_core::traffic::ParkedCar,memory:std::sync::Arc<sop_core::network::OwnedAllocation>)->Result<(),NetworkError>{
+        if self.retired_parked.len()==self.retired_parked.capacity()||self.retained_body(owner.id()).is_some(){return Err(NetworkError::Invalid("Source parked retention not prepaid"));}
+        owner.car_mut().remove_source_loose();self.retired_parked.push(RetainedParked{owner,_memory:memory});Ok(())
     }
     pub fn begin(&mut self, epoch: u32, stamp: u64, phase: Phase) -> Result<bool, NetworkError> {
         if epoch == 0 || stamp == 0 {
@@ -205,6 +250,22 @@ impl Sources {
         driven: impl Fn(CarKey) -> bool,
         reserved: impl Fn(CarKey) -> bool,
     ) -> Result<(), NetworkError> {
+        self.collect_with_parked(epoch,stamp,phase,host,traffic,motion,driven,reserved,None)
+    }
+    #[allow(clippy::too_many_arguments,reason="Same Source union borrows the actual logical parked owner")]
+    pub fn collect_with_parked(
+        &mut self,
+        epoch: u32,
+        stamp: u64,
+        phase: Phase,
+        host: &impl HostBodies,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        driven: impl Fn(CarKey) -> bool,
+        reserved: impl Fn(CarKey) -> bool,
+        parked:Option<&crate::native_parking_registry::Registry>,
+    ) -> Result<(), NetworkError> {
+        self.ensure_live_room(traffic.police_ids())?;
         if !self.begin(epoch, stamp, phase)? {
             return Ok(());
         }
@@ -242,6 +303,8 @@ impl Sources {
                 reserved(key),
             )?;
         }
+        if let Some(parked)=parked{for p in parked.logical(){self.insert(Key::City(p.id()),p.car(),p.support(),false,reserved(CarKey::City(p.id())))?;}}
+        for i in 0..self.retired_parked.len(){let p=&self.retired_parked[i].owner;let mut entry=Self::entry(Key::City(p.id()),p.car(),p.support(),false,reserved(CarKey::City(p.id())))?;entry.source_live=false;self.push(entry)?;}
         for i in 0..self.retired.len() {
             let v = &self.retired[i];
             let key = CarKey::City(v.id());
@@ -259,6 +322,7 @@ impl Sources {
                 self.retired_driven.remove(i);
             return true;
         }
+        if !referenced&&let Key::City(id)=key&&let Some(i)=self.retired_parked.iter().position(|p|p.owner.id()==id){self.retired_parked.remove(i);return true;}
         false
     }
     pub fn prune_retired(&mut self,fires:&mut native_fires::State,referenced:impl FnMut(Key)->bool)->Result<(),NetworkError>{self.prune_source_retired(Some(fires),referenced)}
@@ -271,6 +335,7 @@ impl Sources {
                 self.retired_driven.remove(i);
             }
         }
+        for i in (0..self.retired_parked.len()).rev(){let key=Key::City(self.retired_parked[i].owner.id());if !fires.as_ref().is_some_and(|f|f.contains(key))&&!referenced(key){if let Some(f)=fires.as_deref_mut(){f.forget_retired(key)?;}self.retired_parked.remove(i);}}
         Ok(())
     }
     pub fn retired(&self) -> &[CityVehicle] {
@@ -359,6 +424,19 @@ impl Sources {
         traffic: &mut NativeTraffic,
         motion: &mut NativeMotion,
     ) -> Result<(), NetworkError> {
+        self.flush_with_parked(epoch,stamp,phase,host,traffic,motion,None)
+    }
+    #[allow(clippy::too_many_arguments,reason="Same Source union borrows the actual logical parked owner")]
+    pub fn flush_with_parked(
+        &mut self,
+        epoch: u32,
+        stamp: u64,
+        phase: Phase,
+        host: &mut impl HostBodies,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        mut parked:Option<&mut crate::native_parking_registry::Registry>,
+    ) -> Result<(), NetworkError> {
         if self.stamp != Some((epoch, stamp, phase)) {
             return Err(NetworkError::Invalid("Fire stale Source damage flush"));
         }
@@ -382,6 +460,7 @@ impl Sources {
                         .map(|v| &v.car),
                     _ => None,
                 })
+                .or_else(||match key{CarKey::City(id)=>parked.as_deref().and_then(|p|p.mission_body(id)).map(|b|b.car).or_else(||self.retired_parked.iter().find(|p|p.owner.id()==id).map(|p|p.owner.car())),_=>None})
                 .ok_or(NetworkError::Invalid("Fire Source flush body disappeared"))?;
             Self::validate(entry, car)?;
         }
@@ -397,15 +476,15 @@ impl Sources {
                         .ok_or(NetworkError::Invalid("Fire hosted damage body"))?,
                 )?;
             } else if let CarKey::City(id) = key {
-                let v = if traffic.vehicle(id).is_some() {
-                    traffic.vehicle_mut(id)
+                let car = if traffic.vehicle(id).is_some() {
+                    traffic.vehicle_mut(id).map(|v|&mut v.car)
                 } else if motion.vehicle(id).is_some() {
-                    motion.vehicle_mut(id)
-                } else {
-                    self.retired.iter_mut().find(|v| v.id() == id)
-                }
+                    motion.vehicle_mut(id).map(|v|&mut v.car)
+                } else if let Some(v)=self.retired.iter_mut().find(|v|v.id()==id){Some(&mut v.car)
+                }else if let Some(p)=self.retired_parked.iter_mut().find(|p|p.owner.id()==id){Some(p.owner.car_mut())
+                }else{parked.as_deref_mut().and_then(|p|p.mission_car_mut(id))}
                 .ok_or(NetworkError::Invalid("Fire actual damage body"))?;
-                Self::apply(&mut self.entries[i], &mut v.car)?;
+                Self::apply(&mut self.entries[i], car)?;
             } else {
                 return Err(NetworkError::Invalid("Fire Original Source storage absent"));
             }
@@ -443,6 +522,17 @@ impl Sources {
         traffic: &'a NativeTraffic,
         motion: &'a NativeMotion,
     ) -> Option<&'a Car> {
+        self.car_with_parked(key,host,traffic,motion,None)
+    }
+    #[allow(clippy::too_many_arguments,reason="Same Source union borrows the actual logical parked owner")]
+    pub fn car_with_parked<'a>(
+        &'a self,
+        key: Key,
+        host: &'a impl HostBodies,
+        traffic: &'a NativeTraffic,
+        motion: &'a NativeMotion,
+        parked:Option<&'a crate::native_parking_registry::Registry>,
+    ) -> Option<&'a Car> {
         let k = car_key(key);
         host.body(k).map(|b| b.car).or_else(||host.source_storage(k).map(|b|b.0)).or_else(|| {
             if let CarKey::City(id) = k {
@@ -454,7 +544,7 @@ impl Sources {
             } else {
                 None
             }
-        })
+        }).or_else(||match k{CarKey::City(id)=>parked.and_then(|p|p.mission_body(id)).map(|b|b.car).or_else(||self.retired_parked.iter().find(|p|p.owner.id()==id).map(|p|p.owner.car())),_=>None})
     }
     pub fn source_live_at(&self,i:usize)->bool{self.entries.get(i).is_some_and(|e|e.source_live)}
     pub fn body_at(&self, i: usize) -> Option<native_fires::Body> {
@@ -505,20 +595,29 @@ impl Sources {
         motion: &mut NativeMotion,
         callback: impl FnOnce(&mut Car) -> Result<R, NetworkError>,
     ) -> Result<R, NetworkError> {
+        self.mutate_with_parked(key,host,traffic,motion,callback,None)
+    }
+    #[allow(clippy::too_many_arguments,reason="Same Source union borrows the actual logical parked owner")]
+    pub fn mutate_with_parked<R>(
+        &mut self,
+        key: Key,
+        host: &mut impl HostBodies,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        callback: impl FnOnce(&mut Car) -> Result<R, NetworkError>,
+        mut parked:Option<&mut crate::native_parking_registry::Registry>,
+    ) -> Result<R, NetworkError> {
         let k = car_key(key);
         let car = if host.body(k).is_some() {
             host.car_mut(k)
         }else if host.source_storage(k).is_some(){
             host.source_storage_car_mut(k)
         } else if let CarKey::City(id) = k {
-            if traffic.vehicle(id).is_some() {
-                traffic.vehicle_mut(id)
-            } else if motion.vehicle(id).is_some() {
-                motion.vehicle_mut(id)
-            } else {
-                self.retired.iter_mut().find(|v| v.id() == id)
-            }
-            .map(|v| &mut v.car)
+            if traffic.vehicle(id).is_some() {traffic.vehicle_mut(id).map(|v|&mut v.car)
+            } else if motion.vehicle(id).is_some() {motion.vehicle_mut(id).map(|v|&mut v.car)
+            }else if let Some(v)=self.retired.iter_mut().find(|v|v.id()==id){Some(&mut v.car)
+            }else if let Some(p)=self.retired_parked.iter_mut().find(|p|p.owner.id()==id){Some(p.owner.car_mut())
+            }else{parked.as_deref_mut().and_then(|p|p.mission_car_mut(id))}
         } else {
             None
         }
@@ -550,6 +649,7 @@ impl Sources {
             + self.entries.capacity() * std::mem::size_of::<Entry>()
             + self.retired.capacity() * std::mem::size_of::<CityVehicle>()
             + self.retired_driven.capacity()*std::mem::size_of::<bool>()
+            + self.retired_parked.capacity()*std::mem::size_of::<RetainedParked>()
     }
     pub fn is_reserved(&self, key: Key) -> bool {
         self.entries.iter().any(|e| e.body.key == key && e.reserved)
@@ -624,6 +724,7 @@ impl native_fire::Targets for Sources {
                     "Fire real retained Source object union",
                 ));
             }
+            let mut vehicle=vehicle;vehicle.car.remove_source_loose();
             self.retired.push(vehicle);
             self.retired_driven.push(driven);
         }

@@ -28,6 +28,7 @@ pub(crate) fn update<H: HostBodies, E: native_police::Environment, F: native_fir
     bodies: &mut native_police::Bodies<'_, H>,
     traffic: &mut NativeTraffic,
     motion: &mut NativeMotion,
+    mut parked:Option<&mut crate::native_parking_registry::Registry>,
     crowd: &mut NativeCrowd,
     environment: &E,
     fire_environment: &F,
@@ -110,7 +111,7 @@ pub(crate) fn update<H: HostBodies, E: native_police::Environment, F: native_fir
     }
     let controlled = bodies.controlled_key();
     let player = bodies.game().driving || bodies.game().boarding.active();
-    sources.collect(
+    sources.collect_with_parked(
         epoch,
         stamp,
         native_fire_sources::Phase::Cannon,
@@ -118,7 +119,7 @@ pub(crate) fn update<H: HostBodies, E: native_police::Environment, F: native_fir
         traffic,
         motion,
         |k| k == controlled && player,
-        |_| false,
+        |_| false,parked.as_deref(),
     )?;
     // Source uses all actual cars here, unlike spatial flame/blast queries.
     let mut i = 0;
@@ -135,13 +136,13 @@ pub(crate) fn update<H: HostBodies, E: native_police::Environment, F: native_fir
             sources.douse(fires, other, cannon::HOSE * dt)?;
         }
     }
-    sources.flush(
+    sources.flush_with_parked(
         epoch,
         stamp,
         native_fire_sources::Phase::Cannon,
         bodies,
         traffic,
-        motion,
+        motion,parked.as_deref_mut(),
     )?;
     let velocity = cannon.direction.map(|v| v * 3.);
     for i in 0..crowd.poses().len() {

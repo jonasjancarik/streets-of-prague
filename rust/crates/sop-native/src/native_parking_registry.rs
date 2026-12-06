@@ -44,6 +44,16 @@ impl crate::native_motion::RestingBodies for Registry {
     }
 }
 impl Registry {
+    pub fn mission_ready(&self,ids:&CityIds,epoch:u64)->Result<(),sop_core::taxi_mission::Error>{
+        if epoch!=u64::from(self.epoch)||!self.ids.same_namespace(ids)||self.map.upgrade().is_none(){return Err(sop_core::taxi_mission::Error::Unready("mission actual parked owner"));}Ok(())
+    }
+    pub fn mission_car_mut(&mut self,id:CityActorId)->Option<&mut sop_core::driving::Car>{
+        if !self.ids.contains(id)||!self.ids.is_live(id){return None;}
+        self.homes.iter_mut().flat_map(|h|h.cars.iter_mut()).find_map(|e|e.owner.as_mut().filter(|p|p.id()==id).map(|p|p.car_mut()))
+    }
+    pub fn mission_body(&self,id:CityActorId)->Option<crate::native_motion::Body<'_>>{
+        use crate::native_motion::RestingBodies;self.resting_body(id).ok().flatten()
+    }
     pub fn header_bytes(homes:usize,cars:usize)->Result<usize>{
         sop_world::streaming::checked_bytes([size_of::<Self>(),homes*(size_of::<Home>()+size_of::<(Vec<Entry>,Builder)>()),cars*size_of::<Entry>(),1024*size_of::<Promotion>(),size_of::<TemporaryCpu>()+4*size_of::<usize>()])
     }
@@ -112,22 +122,35 @@ impl Registry {
     #[cfg(feature="rapier-physics")]
     pub fn home_active_at(&self,home:usize,row:usize)->Option<CityActorId>{self.homes[home].cars.get(row).and_then(|e|e.active)}
     #[cfg(feature="rapier-physics")]
+    pub fn home_logical(&self,home:usize)->impl Iterator<Item=&ParkedCar>{self.homes[home].cars.iter().filter_map(|e|e.owner.as_ref())}
+    #[cfg(feature="rapier-physics")]
     pub fn home_count(&self,home:usize)->usize{self.homes[home].cars.len()}
     #[cfg(feature="rapier-physics")]
     pub fn retire_home(&mut self,home:usize)->Result<()>{
+        self.retire_home_with(home,&mut|_|Ok(()),&mut|p|{drop(p);Ok(())})
+    }
+    #[cfg(feature="rapier-physics")]
+    pub fn retire_home_with(&mut self,home:usize,prepare:&mut impl FnMut(&ParkedCar)->Result<()>,retire:&mut impl FnMut(ParkedCar)->Result<()>)->Result<()>{
         ensure!(self.homes[home].cars.iter().all(|e|e.active.is_none()),"parking active same-body retirement incomplete");
-        let h=self.homes.remove(home);for e in &h.cars{if let Some(p)=&e.owner{h.bank.as_ref().unwrap().invalidate(p.id())?;}}
+        for p in self.home_logical(home){prepare(p)?;}
+        let mut h=self.homes.remove(home);for e in &mut h.cars{if let Some(p)=e.owner.take(){h.bank.as_ref().unwrap().invalidate(p.id())?;retire(p)?;}}
         self.accepted.accepted-=h.recipe.output.counts.accepted;self.accepted.four_wheel-=h.recipe.output.counts.four_wheel;self.accepted.moto-=h.recipe.output.counts.moto;self.accepted.pavement-=h.recipe.output.counts.pavement;
         drop(h);Ok(())
     }
     #[cfg(feature="rapier-physics")]
     pub fn retired_active(&mut self,home:usize,row:usize,id:CityActorId)->Result<()>{let e=&mut self.homes[home].cars[row];ensure!(e.active==Some(id),"parking actual retired tile association");e.active=None;e.pavement=None;Ok(())}
     pub fn prepare_departure_capacity(&mut self,cache:&Cache<PreparedTile>,additional:usize)->Result<()>{let count=self.count().checked_add(additional).context("pavement live order census overflow")?;self.departures.as_mut().unwrap().grow(cache,count)}
+    pub fn publish_source_membership(&mut self)->Result<()>{
+        let count=self.logical().filter(|p|!p.car().source_loose().is_member()).count();
+        self.ids.source_loose_append_room(count)?;
+        for home in &mut self.homes{for entry in &mut home.cars{if let Some(car)=&mut entry.owner{car.publish_source_loose()?;}}}Ok(())
+    }
     pub fn append(&mut self,mut next:Self)->Result<()>{
         ensure!(self.departures.as_ref().unwrap().capacity()>=self.count()+next.count(),"pavement whole live order prepaid before identity publication");
         ensure!(self.epoch==next.epoch&&self.map.ptr_eq(&next.map)&&self.ids.same_namespace(&next.ids)&&self.homes.len()+next.homes.len()<=49,"parking same-issuer live cohort publication");
         ensure!(next.homes.iter().all(|n|!self.homes.iter().any(|h|h.recipe.stamp.ticket().tile==n.recipe.stamp.ticket().tile)),"parking duplicate live home");
         if !self.ids.same_pool(&next.ids){ensure!(self.accepted.accepted==0&&self.homes.iter().all(|h|h.cars.is_empty())&&next.ids.is_parked_pool(),"parking zero-census pool activation");self.ids=next.ids.clone();}
+        next.publish_source_membership()?;
         self.max_radius=self.max_radius.max(next.max_radius);self.accepted.accepted+=next.accepted.accepted;self.accepted.four_wheel+=next.accepted.four_wheel;self.accepted.moto+=next.accepted.moto;self.accepted.pavement+=next.accepted.pavement;self.accepted.recipe_bytes+=next.accepted.recipe_bytes;
         // Each moved Home retains the SAME fully prepaid header/entry loan.
         self.homes.append(&mut next.homes);Ok(())
@@ -165,20 +188,20 @@ impl Registry {
     }
     /// Genuine inactive tile owners only; active entries are advanced by the
     /// SAME Motion scan. Current private handback refuses every Fire reference.
-    pub fn preflight_source_logical_life(&self,at:[f64;2],offscreen:&mut impl FnMut(f64,f64)->bool,referenced:&mut impl FnMut(CityActorId)->bool,prepare:&mut impl FnMut(&ParkedCar)->Result<()>)->Result<usize>{
+    pub fn preflight_source_logical_life(&self,at:[f64;2],offscreen:&mut impl FnMut(f64,f64)->bool,prepare:&mut impl FnMut(&ParkedCar)->Result<()>)->Result<usize>{
         use crate::native_motion::loose_life::Observation;
         let mut count=0;
         for home in &self.homes{for e in &home.cars{if let Some(p)=e.owner.as_ref(){
             let c=p.car();let mut standing=e.standing;
             if standing.round(Observation::car(c,true,at,false,offscreen(c.x,c.y))).is_some(){
-                ensure!(!referenced(p.id())&&c.physical.is_none(),"logical parked removal has a live semantic/physical owner");
+                ensure!(c.physical.is_none(),"logical parked removal has a live physical owner");
                 #[cfg(feature="rapier-physics")]ensure!(!e.selected,"logical parked removal during activation");
                 ensure!(home.bank.as_ref().context("logical parked source bank absent")?.logical_row(p.id())?.is_some(),"logical parked actual live row absent");
                 prepare(p)?;count+=1;
             }
         }}}Ok(count)
     }
-    pub fn source_logical_life(&mut self,at:[f64;2],offscreen:&mut impl FnMut(f64,f64)->bool,referenced:&mut impl FnMut(CityActorId)->bool,retire:&mut impl FnMut(&ParkedCar)->Result<()>)->Result<usize>{
+    pub fn source_logical_life(&mut self,at:[f64;2],offscreen:&mut impl FnMut(f64,f64)->bool,prepare:&mut impl FnMut(&ParkedCar)->Result<()>,retire:&mut impl FnMut(ParkedCar)->Result<()>)->Result<usize>{
         use crate::native_motion::loose_life::Observation;
         let mut removed=0;
         for home in self.homes.iter_mut().rev(){for e in home.cars.iter_mut().rev(){
@@ -186,11 +209,11 @@ impl Registry {
             let mut standing=e.standing;
             let decision=standing.round(Observation{tile_linked:true,distance:(c.x-at[0]).hypot(c.y-at[1]),two:c.two_wheel().is_some(),shared:c.share.is_some(),in_car:false,speed:c.speed(),damage:c.damage,offscreen:offscreen(c.x,c.y)});
             if decision.is_some(){
-                ensure!(!referenced(p.id())&&c.physical.is_none(),"logical parked removal has a live semantic/physical owner");
+                ensure!(c.physical.is_none(),"logical parked removal has a live physical owner");
                 #[cfg(feature="rapier-physics")] ensure!(!e.selected,"logical parked removal during activation");
-                retire(p)?;
+                prepare(p)?;
                 home.bank.as_ref().context("logical parked source bank absent")?.invalidate(p.id())?;
-                e.owner=None;e.pavement=None;removed+=1;
+                let owner=e.owner.take().unwrap();retire(owner)?;e.pavement=None;removed+=1;
             }
             e.standing=standing;
         }}Ok(removed)

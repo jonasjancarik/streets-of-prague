@@ -406,11 +406,12 @@ impl NativeMotion {
         let mut detached = None;
         if is_traffic {
             let id = city.ok_or(Error::Provider)?;
-            let vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
+            let mut vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
             if vehicle.id() != id {
                 return Err(Error::Provider);
             }
             let i = self.loose.len();
+            vehicle.publish_source_loose().map_err(|_|Error::Provider)?;
             self.loose.push(LooseVehicle {
                 standing: Default::default(),
                 vehicle,
