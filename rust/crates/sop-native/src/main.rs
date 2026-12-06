@@ -10282,7 +10282,9 @@ impl ApplicationHandler<Event> for App {
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
                     let tram_region=self.cycle_take.support_region().or_else(||self.traffic_take.support_region()).or_else(||self.tram_service.takeover.as_ref().and_then(|t|t.support_region())).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
-                    let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
+                    let prefix_support=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support);
+                    #[cfg(feature="rapier-physics")]
+                    let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||prefix_support.filter(|p|!p.cpu_only()).map(|p|p.region)).or(tram_region);
                     let population_region=self.parking.support_region().or_else(||self.source_crowd.cold.as_ref().and_then(|c|c.support_region()))
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.traffic.as_ref()).and_then(|t|t.population_support_region()))
                         .or_else(||self.city_traffic.as_ref().and_then(|t|t.population_support_region()))
@@ -10294,6 +10296,7 @@ impl ApplicationHandler<Event> for App {
                         .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets,constructor_required));
                     if let Err(e)=pins{self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
                     if let Some(bounds)=population_region { stream.set_source_crowd_support(bounds); }
+                    else if let Some(bounds)={#[cfg(feature="rapier-physics")]{prefix_support.filter(|p|p.cpu_only()).map(|p|p.region).or_else(||self.city_continuation.filter(|p|p.epoch==self.scene_epoch).and_then(|_|stream.consumer_support()))}#[cfg(not(feature="rapier-physics"))]{None}} {stream.set_consumer_support(bounds);}
                     else { stream.set_rider_support(self.refuse.target().map(|p|[[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]]).or(tram_region).or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region())); }
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,

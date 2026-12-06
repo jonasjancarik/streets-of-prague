@@ -28,6 +28,7 @@ impl State {
         finite: &crate::native_ridden_host::Plan,
         near: &impl Fn(f64, f64, f64) -> bool,
         ground: &impl Ground,
+        support:&mut Option<crate::native_physics::driver::AdmissionSupport>,
     ) -> Result<Option<&'static str>> {
         let mut ids = [None; 16];
         let mut used = 0;
@@ -91,6 +92,7 @@ impl State {
                 crate::native_physics::actors::legacy_car_consumer(&v.car, false, ground)
                     .map_err(|e| anyhow::anyhow!("R2 medical Source mover: {e:?}"))?
             {
+                crate::native_ridden_host::consumer_support(v,reason,support)?;
                 return Ok(Some(reason));
             }
             let pose = presentation::car_transform(&v.car, &v.support, ground)

@@ -70,8 +70,11 @@ pub struct StreamView {
     pub support_target: Option<[f64;2]>,
 }
 #[derive(Clone,Copy,PartialEq)]
-enum SupportRegion { Rider([[f64;2];2]), SourceCrowd([[f64;2];2]) }
-impl SupportRegion { fn bounds(self)->[[f64;2];2]{match self{Self::Rider(b)|Self::SourceCrowd(b)=>b}} }
+enum SupportRegion { Rider([[f64;2];2]), SourceCrowd([[f64;2];2]), SourceConsumer([[f64;2];2]) }
+// One discriminant plus the same aligned four f64 values as the old two-way
+// owner; adding the CPU query role does not grow this prepaid inline storage.
+const _:()=assert!(std::mem::size_of::<SupportRegion>()==5*std::mem::size_of::<f64>());
+impl SupportRegion { fn bounds(self)->[[f64;2];2]{match self{Self::Rider(b)|Self::SourceCrowd(b)|Self::SourceConsumer(b)=>b}} }
 pub struct Streaming {
     pub(crate) shadow_gpu:sop_world::streaming::TemporaryGpu,
     pub(crate) car_shade_gpu:Option<sop_world::streaming::TemporaryGpu>,
@@ -252,6 +255,9 @@ impl Streaming {
         self.constructor_replacement.as_ref()
     }
     pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {self.set_support_region(bounds.map(SupportRegion::Rider));}
+    pub(crate) fn set_consumer_support(&mut self,bounds:[[f64;2];2]){self.set_support_region(Some(SupportRegion::SourceConsumer(bounds)));}
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn consumer_support(&self)->Option<[[f64;2];2]>{match self.rider_support{Some(SupportRegion::SourceConsumer(bounds))=>Some(bounds),_=>None}}
     pub(crate) fn set_source_crowd_support(&mut self,bounds:[[f64;2];2]) {self.set_support_region(Some(SupportRegion::SourceCrowd(bounds)));}
     fn set_support_region(&mut self,region:Option<SupportRegion>){if self.rider_support!=region{self.rider_support=region;self.last_demand=None;}}
     pub fn navigation_route_status(&self) -> serde_json::Value {
@@ -665,7 +671,7 @@ impl Streaming {
         })
     }
     pub(crate) fn street_detail_admission_ready(&self,bytes:usize)->bool{
-        if self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some_and(|region|match region{SupportRegion::Rider(b)=>!self.ready_region(b),SupportRegion::SourceCrowd(b)=>!self.source_crowd_region_ready(b)}){return false;}
+        if self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some_and(|region|match region{SupportRegion::Rider(b)=>!self.ready_region(b),SupportRegion::SourceCrowd(b)|SupportRegion::SourceConsumer(b)=>!self.source_crowd_region_ready(b)}){return false;}
         let worker=self.r1_worker_budget().bytes().saturating_sub(self.worker_pool.idle_bytes()+self.worker_pool.lent_bytes());
         bytes.checked_add(worker).is_some_and(|need|need<=self.cache.cpu_limit().saturating_sub(self.cache.counts().cpu_bytes))
     }
@@ -851,7 +857,7 @@ impl Streaming {
                 }
             }
             if let Some(region)=self.rider_support {
-                if let SupportRegion::SourceCrowd(bounds)=region {
+                if let SupportRegion::SourceCrowd(bounds)|SupportRegion::SourceConsumer(bounds)=region {
                     for tile in self.coverage.source_support(bounds)? {
                         if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.cpu_required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{ cpu_required: true, gpu_requested: false,tile,priority:0,required:false});}
                     }
