@@ -8236,7 +8236,7 @@ impl App {
             let controlled=self.player_vehicle.city_id().map_or(sop_core::fire::Key::Original,sop_core::fire::Key::City);
             let car_fire=(g.driving||g.boarding.active())&&self.fire.fires.as_ref().is_some_and(|f|f.on_fire(controlled,c.burnt==Some(true)));
             let fire_notice=self.fire.owner.as_deref_mut().and_then(|owner|owner.hud_line(car_fire,g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(c),&self.fire.cannon,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs));
-            let notice=fire_notice.or(notice);
+            let notice=fire_notice.or(notice).or_else(||self.satnav.notice(self.pause_menu.status().language,g.elapsed));
             let rows = self.game_hud.picture_rows(Input {
                 lang: self.pause_menu.status().language,
                 area:self.streaming.as_ref().and_then(|s|s.country_place(if g.driving{[c.x,c.y]}else{[g.walker.x,g.walker.y]})).unwrap_or(&mvp.world.index.area),

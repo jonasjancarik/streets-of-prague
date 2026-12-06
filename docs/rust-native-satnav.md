@@ -12,6 +12,22 @@ Directions use the existing bounded drive/walk graphs and metadata corridor. The
 
 Walking directions use the actual NativeKnown foot access query and current support level. On-foot TPV/overhead retains Source's get-in-a-car card. Pedestrian Eye can show genuine foot directions; no ground or endpoint connector is invented.
 
+The final pedestrian card also keeps Source `satnav.ts:421`: when a reached
+walking line has less than 4m left, no further turn and the actual pin is still
+more than 7m away, it says **Walk toward the marker** with distance to the pin.
+It does not call the end of the available path the destination. That distance
+comes from the same immutable navigation update input; the HUD performs no
+ground query, connector invention, movement, arrival or mission handoff.
+
+Genuine Core `Picked` and `NearestFootpath` arrivals now borrow the existing
+ordinary HUD notice row (after urgent Fire/rental notices), in English/Czech.
+Source's ordinary 2.6s notice lifetime uses existing consumed gameplay time:
+pause, rendering and device recovery cannot replay or extend it. Scene rebind
+clears transient notice/distance data while keeping the established live-goal
+rules. Historical arrival counters remain diagnostic only. Both fixed fields
+and the retained text buffers fit the existing prepaid 8KiB Satnav header, with
+a compile-time layout bound; no new allocation, GPU resource or save field.
+
 The minimap retains the actual line values, paints selected destinations blue (#6cc4ff) and job targets green (#5ee6a8), and draws clipped instanced segments ahead of the actual station. It keeps the established sampled actor/cadence and does not rebuild road masks for a moving route or marker. An active route adds two draw calls; the old no-route path stays one draw.
 
 The world ribbon follows Source satnav.ts: WIDTH=2m, STEP=2.5m, CHEVRON=3m, FADE=14m, actual per-segment level height +.25m, unlit/fog-free transparent double-sided material and -4 depth bias. The literal Source 64x32 band/six-point chevron is evaluated procedurally with constant fragment work. The Source UI arrow offset advances from the existing update dt, independently of saved game time. Walking routes have no world ribbon, matching Source walkTo.
@@ -48,6 +64,16 @@ The runner copies the unchanged genuine Praha foot seed hand:1796120040582 from 
 The observer uses an exclusive game lock, owned PID cleanup, capped logs/receipts, immutable input/binary/source hashes and actual fixed1/60 completed-step receipts. Its correctness acceleration is not a frame-rate claim. It records normal overhead, TPV, driving Eye, map and pedestrian Eye views for review. Root must review normal-zoom readability and actual Eye-height realism before visual acceptance.
 
 CPU-only checks cover the real Praha selection/missing receipt/name flow, same/foreign map rebind, charged retirement, genuine gap-separated level geometry, Source priority/arrival/retained plans, manual junction override and renderer WGSL/DPR coordinate validation. No broader reference corpus was added.
+
+The focused declaration case
+`native_satnav::tests::final_foot_card_uses_actual_pin_distance_and_core_arrival_notifies_once`
+uses an existing real Core walking-search output to a blocked pin, preserves
+the contact approach and checks EN/CS final distance, both genuine Core arrival
+kinds, once-only notification, expiry and rebind. Its execution is pending the
+Root batch. The existing ordinary Satnav observer additionally records the real
+arrival notice, captures it at Eye and verifies expiry without another award.
+The parser and its existing real-Praha selector self-test pass locally; no
+game/GPU/device/performance execution is claimed for this follow-up.
 
 ## Connected neutral-junction checkpoint, 2 December
 

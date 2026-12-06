@@ -12,6 +12,14 @@ use sop_world::{
 };
 use std::sync::Arc;
 const HEADER_BYTES: usize = 8192;
+// Source main.ts showBanner's ordinary2.6s, measured on the existing consumed
+// gameplay timeline. Pause/render/recovery cannot spend or replay this notice.
+const ARRIVAL_SECONDS: f64 = 2.6;
+#[derive(Clone, Copy, serde::Serialize)]
+struct ArrivalNotice {
+    arrival: satnav::Arrival,
+    until: f64,
+}
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Hold {
@@ -46,6 +54,8 @@ pub struct State {
     last_arrival: Option<satnav::Arrival>,
     plans: u64,
     walk_contact: bool,
+    pin_distance: Option<f64>,
+    arrival_notice: Option<ArrivalNotice>,
     hud: [String; 18],
 }
 /// Same actual immutable coordinate domain, not merely a matching area label.
@@ -75,6 +85,8 @@ impl State {
         self.revision = None;
         if self.domain.as_ref().is_some_and(|b| !same_map(b, index)) {
             self.core = Default::default();
+            self.arrival_notice = None;
+            self.pin_distance = None;
         }
         self.domain = Some(index.clone());
         // The shared immutable index already has its cache-wide charge. This
@@ -99,6 +111,7 @@ impl State {
     }
     pub fn clear(&mut self) {
         self.core.pick(None);
+        self.pin_distance = None;
         self.hold = None;
         self.revision = None;
     }
@@ -112,6 +125,7 @@ impl State {
     ) -> Result<(), Hold> {
         self.bind(index, nav)?;
         self.core.pick(Some(goal));
+        self.pin_distance = None;
         self.hold = None;
         self.revision = None;
         Ok(())
@@ -120,6 +134,8 @@ impl State {
         self.core.drop_way();
         self.revision = None;
         self.hold = None;
+        self.arrival_notice = None;
+        self.pin_distance = None;
         if self.domain.as_ref().is_some_and(|b| !same_map(b, index)) {
             self.core = Default::default();
         }
@@ -194,10 +210,27 @@ impl State {
     pub fn job(&self) -> bool {
         self.core.target().is_some_and(|t| t.job)
     }
+    /// The ordinary HUD borrows a genuine Core arrival only. Historical status
+    /// counters survive for diagnostics; they cannot mint another notification.
+    pub fn notice(&self, lang: sop_app::persistence::preferences::Lang, elapsed: f64) -> Option<&'static str> {
+        let notice = self.arrival_notice.filter(|n| elapsed.is_finite() && elapsed < n.until)?;
+        let cs = lang == sop_app::persistence::preferences::Lang::Cs;
+        Some(match (notice.arrival, cs) {
+            (satnav::Arrival::Picked,false) => "You have arrived",
+            (satnav::Arrival::Picked,true) => "Jsi v cíli",
+            (satnav::Arrival::NearestFootpath,false) => "You reached the nearest footpath",
+            (satnav::Arrival::NearestFootpath,true) => "Jsi na nejbližší pěší cestě k cíli",
+        })
+    }
+    fn arrived(&mut self, arrival: satnav::Arrival, elapsed: f64) {
+        self.arrivals = self.arrivals.saturating_add(1);
+        self.last_arrival = Some(arrival);
+        self.arrival_notice = Some(ArrivalNotice { arrival, until: elapsed+ARRIVAL_SECONDS });
+    }
     pub fn status(&self) -> serde_json::Value {
         let way = self.core.way();
         let line = way.map(|w| w.line());
-        serde_json::json!({"profile":"native_known_source_satnav","goal":self.core.goal(),"target":self.core.target().map(|t|serde_json::json!({"point":t.point,"name":t.name,"job":t.job})),"quiet":self.core.quiet(),"here":self.core.here(),"walking":self.core.walking(),"driving":self.core.driving(),"shown":self.core.drawn().is_some(),"revision":self.revision,"hold":self.hold,"plans":self.plans,"arrivals":self.arrivals,"last_arrival":self.last_arrival,"station":self.core.station(),"wait":self.core.wait(),"reached":way.map(|w|w.reached()),"length":line.map(|l|l.length()),"points":line.map(|l|l.pts().len()),"turns":way.map(|w|w.turns()),"retained_header_bytes":if self.binding.is_some(){HEADER_BYTES}else{0}})
+        serde_json::json!({"profile":"native_known_source_satnav","goal":self.core.goal(),"target":self.core.target().map(|t|serde_json::json!({"point":t.point,"name":t.name,"job":t.job})),"quiet":self.core.quiet(),"here":self.core.here(),"walking":self.core.walking(),"driving":self.core.driving(),"shown":self.core.drawn().is_some(),"revision":self.revision,"hold":self.hold,"plans":self.plans,"arrivals":self.arrivals,"last_arrival":self.last_arrival,"arrival_notice":self.arrival_notice,"pin_distance":self.pin_distance,"station":self.core.station(),"wait":self.core.wait(),"reached":way.map(|w|w.reached()),"length":line.map(|l|l.length()),"points":line.map(|l|l.pts().len()),"turns":way.map(|w|w.turns()),"retained_header_bytes":if self.binding.is_some(){HEADER_BYTES}else{0}})
     }
     pub fn rows<'a>(
         &'a mut self,
@@ -230,6 +263,10 @@ impl State {
         }
         let i = base.len();
         let w = self.core.way();
+        let next = w.and_then(|w| w.turns().iter().find(|t| t.at > self.core.station() - 2.));
+        let final_approach = self.hold.is_none() && self.core.walking() && next.is_none()
+            && w.is_some_and(|w| w.reached() && w.line().length()-self.core.station()<4.)
+            && self.pin_distance.is_some_and(|d| d>7.);
         let instruction = if !self.core.driving() && !self.core.walking() {
             if cs {
                 "Nastupte do auta pro navigaci"
@@ -254,9 +291,7 @@ impl State {
             } else {
                 "Drive onto a street to see the way"
             }
-        } else if let Some(t) =
-            w.and_then(|w| w.turns().iter().find(|t| t.at > self.core.station() - 2.))
-        {
+        } else if let Some(t) = next {
             match (t.kind, cs) {
                 (TurnKind::Left, false) => "Turn left",
                 (TurnKind::Left, true) => "Odbočte vlevo",
@@ -271,6 +306,8 @@ impl State {
                 (TurnKind::Stairs, false) => "Take the stairs",
                 (TurnKind::Stairs, true) => "Použijte schody",
             }
+        } else if final_approach {
+            if cs { "Jděte směrem ke značce" } else { "Walk toward the marker" }
         } else if w.is_some_and(|w| w.reached()) {
             if cs {
                 "Cíl před vámi"
@@ -283,8 +320,7 @@ impl State {
             "Keep going"
         };
         self.hud[i].push_str(instruction);
-        if let Some(t) = w.and_then(|w| w.turns().iter().find(|t| t.at > self.core.station() - 2.))
-        {
+        if let Some(t) = next {
             let d = (t.at - self.core.station()).max(0.);
             if d < 1000. {
                 write!(self.hud[i], "  {} m", ((d / 10.).round() * 10.).max(10.)).unwrap();
@@ -296,11 +332,15 @@ impl State {
                     self.hud[i + 1].push(c);
                 }
             }
+        } else if final_approach {
+            let d=self.pin_distance.unwrap();
+            if d<1000. {write!(self.hud[i],"  {} m",((d/10.).round()*10.).max(10.)).unwrap();}
+            else {write!(self.hud[i],"  {:.1} km",d/1000.).unwrap();}
         }
         for c in target.name.chars().take(64) {
             self.hud[i + 2].push(c);
         }
-        if let Some(w) = w.filter(|w| w.reached()) {
+        if let Some(w) = w.filter(|w| w.reached() && !final_approach) {
             let d = (w.line().length() - self.core.station()).max(0.);
             if d < 1000. {
                 write!(
@@ -335,6 +375,7 @@ impl State {
         contact: Contact,
     ) {
         self.hold = None;
+        if self.arrival_notice.is_some_and(|n| game.elapsed>=n.until) {self.arrival_notice=None;}
         self.walk_contact = !matches!(contact, Contact::None);
         if let Err(e) = self.bind(index, nav) {
             self.hold = Some(e);
@@ -427,14 +468,78 @@ impl State {
                 }
             },
         );
+        self.finish_update(result,plans,me,game.elapsed);
+    }
+    fn finish_update(&mut self, result: Result<Option<satnav::Arrival>,Hold>, plans: u64, me: [f64;2], elapsed: f64) {
         self.plans = self.plans.saturating_add(plans);
+        // Same immutable update input as the plan/progress, never a later UI
+        // lookup, new ground query or guessed endpoint-to-pin connector.
+        self.pin_distance = self.core.target().map(|t|(t.point[0]-me[0]).hypot(t.point[1]-me[1])).filter(|d|d.is_finite());
         match result {
             Ok(Some(a)) => {
-                self.arrivals = self.arrivals.saturating_add(1);
-                self.last_arrival = Some(a);
+                self.arrived(a,elapsed);
             }
             Ok(None) => {}
             Err(e) => self.hold = Some(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_app::persistence::preferences::Lang;
+    use sop_core::{network::{RawStreetEdge,WalkGraph},routing::{SearchLimits,WalkingSearch,WalkingStep}};
+    #[test]
+    fn final_foot_card_uses_actual_pin_distance_and_core_arrival_notifies_once() {
+        const { assert!(std::mem::size_of::<State>()+18*256+256 <= HEADER_BYTES); }
+        let mut graph=WalkGraph::default();
+        let raw:RawStreetEdge=serde_json::from_value(serde_json::json!({"id":"foot","u":"a","v":"b","pts":[[0.,0.],[100.,0.]],"hw":"footway","width":2})).unwrap();
+        let _batch=graph.add_batch(vec![raw]).unwrap();
+        let spot=|x,y|WalkSpot{x,y,level:None};
+        let goal=[100.,19.];
+        let mut search=WalkingSearch::new(spot(0.,0.),spot(goal[0],goal[1]),SearchLimits::default()).unwrap();
+        let WalkingStep::Complete(Some(way))=search.resume(&graph,&mut|_,_|graph.edges().to_vec(),&mut|_,b,_|b[1]==0.,&mut||0.).unwrap() else {panic!("actual existing nearest-path search");};
+        assert!(way.reached()&&way.nearest_path());
+        assert_eq!(way.line().pts().last(),Some(&[100.,0.]));
+        let mut state=State {walk_contact:true,..Default::default()};
+        let mut pending=Some(Way::Walk(way));
+        for x in [0.,20.,40.,60.,80.,98.] {
+            let result=state.core.update(0.,Mode::Walking(spot(x,0.)),[x,0.],Some(goal),Contact::Approach,1,&mut|_|Ok::<_,Hold>(pending.take()));
+            state.finish_update(result,0,[x,0.],10.);
+        }
+        assert!((state.core.station()-98.).abs()<1e-8);
+        assert!(state.pin_distance.unwrap()>19.);
+        let before=state.status();
+        let en=state.rows(&[],Lang::En);assert_eq!(en[0],"Walk toward the marker  20 m");assert!(en[3].is_empty());
+        let cs=state.rows(&[],Lang::Cs);assert_eq!(cs[0],"Jděte směrem ke značce  20 m");
+        assert_eq!(state.status(),before,"drawing cannot advance progress or the actual handoff");
+        assert!(state.core.target().unwrap().job&&!state.core.here());
+        assert_eq!(state.arrivals,0,"final approach is not a fabricated arrival");
+        state.core.pick(Some(Goal::new([98.,0.],"Actual picked place".into()).unwrap()));
+        let result=state.core.update(0.,Mode::Walking(spot(98.,0.)),[98.,0.],Some(goal),Contact::None,1,&mut|_|Ok::<_,Hold>(None));
+        assert_eq!(result.as_ref().unwrap(),&Some(satnav::Arrival::Picked));
+        state.finish_update(result,0,[98.,0.],10.);
+        assert_eq!(state.notice(Lang::En,10.),Some("You have arrived"));
+        assert_eq!(state.notice(Lang::Cs,10.),Some("Jsi v cíli"));
+        assert_eq!(state.notice(Lang::En,12.6),None);
+        let until=state.arrival_notice.unwrap().until;
+        let result=state.core.update(0.,Mode::Other,[98.,0.],Some(goal),Contact::None,1,&mut|_|Ok::<_,Hold>(None));
+        state.finish_update(result,0,[98.,0.],10.);
+        assert_eq!(state.arrivals,1);assert_eq!(state.arrival_notice.unwrap().until,until,"paused/refresh cannot replay or extend the event");
+        state.core.pick(Some(Goal::new(goal,"Actual blocked picked place".into()).unwrap()));
+        let mut search=WalkingSearch::new(spot(98.,0.),spot(goal[0],goal[1]),SearchLimits::default()).unwrap();
+        let WalkingStep::Complete(Some(way))=search.resume(&graph,&mut|_,_|graph.edges().to_vec(),&mut|_,b,_|b[1]==0.,&mut||0.).unwrap() else {panic!("actual nearest-path output");};
+        let mut next=Some(Way::Walk(way));
+        let result=state.core.update(0.,Mode::Walking(spot(98.,0.)),[98.,0.],None,Contact::None,1,&mut|_|Ok::<_,Hold>(next.take()));
+        state.finish_update(result,0,[98.,0.],20.);
+        let result=state.core.update(0.,Mode::Walking(spot(100.,0.)),[100.,0.],None,Contact::None,1,&mut|_|Ok::<_,Hold>(None));
+        assert_eq!(result.as_ref().unwrap(),&Some(satnav::Arrival::NearestFootpath));
+        state.finish_update(result,0,[100.,0.],20.);
+        assert_eq!(state.notice(Lang::En,20.),Some("You reached the nearest footpath"));
+        assert_eq!(state.notice(Lang::Cs,20.),Some("Jsi na nejbližší pěší cestě k cíli"));
+        let index=Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"walk","size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        state.rebind(&index);
+        assert!(state.notice(Lang::En,20.).is_none()&&state.pin_distance.is_none(),"new scene must not replay old arrival/pose data");
     }
 }
