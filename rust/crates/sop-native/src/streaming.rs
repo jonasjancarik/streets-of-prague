@@ -352,7 +352,7 @@ impl Streaming {
     pub fn road_signs_status(&self,renderer:Option<&Renderer>)->serde_json::Value{self.road_signs.status(&self.cache,renderer)}
     pub fn update_road_signs(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,walker:Option<[f64;2]>,street:bool)->Result<()>{
         let result=self.road_signs.update(epoch,&self.cache,renderer,runtime,physics,walker,street);
-        #[cfg(feature="rapier-physics")] physics.hold_sign_posts(!matches!(result,Ok(true))||!physics.post_sources_initialized(epoch)?);
+        #[cfg(feature="rapier-physics")] physics.hold_sign_posts(!self.road_signs.props_ready()||!physics.post_sources_initialized(epoch)?);
         self.road_signs.error=result.as_ref().err().map(|e|format!("{e:#}"));
         anyhow::ensure!(result?,"Source standing signs actual page/support preparation pending");Ok(())
     }
