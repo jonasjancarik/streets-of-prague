@@ -312,4 +312,15 @@ impl Cooked {
     pub fn stats(&self) -> CookStats {
         self.stats
     }
+    /// Completed immutable worker output, excluding its borrowed World Arc.
+    /// The page must retain/pay that SAME World separately. Mesh topology and
+    /// keeper shapes use the existing qualified retained-shape invoice; actual
+    /// Vec capacities and this header remain beside it until installation.
+    pub fn owned_bytes_without_world(&self) -> Result<usize,CookError> {
+        let colliders=self.colliders.capacity().checked_mul(std::mem::size_of::<rapier3d_f64::prelude::Collider>()).ok_or(CookError::Limit)?;
+        let panes=self.panes.capacity().checked_mul(std::mem::size_of::<super::shelters::Cold>()).ok_or(CookError::Limit)?;
+        self.shape_bytes.checked_add(std::mem::size_of::<Self>())
+            .and_then(|n|n.checked_add(colliders)).and_then(|n|n.checked_add(panes))
+            .ok_or(CookError::Limit)
+    }
 }

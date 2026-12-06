@@ -382,3 +382,16 @@ fn optional_bank_charges_preserve_readiness_and_bound_release() {
     assert!(!c.release_fine_cpu_bytes(t, 0));
     assert!(!c.release_fine_gpu_bytes(t, 0));
 }
+
+#[test]
+fn exclusive_cpu_transfer_keeps_aggregate_paid_and_rejects_foreign_or_excess(){
+    let c=cache();let foreign=cache();let mut scene=c.reserve_temporary_cpu(70).unwrap();let mut worker=c.reserve_temporary_cpu(30).unwrap();
+    let mut other=foreign.reserve_temporary_cpu(1).unwrap();
+    assert!(scene.move_bytes_to(&mut other,1).is_err());
+    assert!(scene.move_bytes_to(&mut worker,71).is_err());
+    assert_eq!((scene.bytes(),worker.bytes(),other.bytes()),(70,30,1));
+    scene.move_bytes_to(&mut worker,20).unwrap();assert_eq!((scene.bytes(),worker.bytes(),c.counts().cpu_bytes),(50,50,100));
+    worker.move_bytes_to(&mut scene,20).unwrap();assert_eq!((scene.bytes(),worker.bytes(),c.counts().cpu_bytes),(70,30,100));
+    drop(worker);assert_eq!(c.counts().cpu_bytes,70);drop(scene);assert_eq!(c.counts().cpu_bytes,0);
+    assert_eq!(foreign.counts().cpu_bytes,1);
+}
