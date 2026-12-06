@@ -1,6 +1,7 @@
 // Actual cable/station observer for Root's combined candidate. No actor, clock,
 // money, geometry or position writes; all actions are ordinary controls.
 import assert from 'node:assert/strict';
+import {sourceDetailPolicy,detailShots} from './rust-source-detail-reach.mjs';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
 import {trafficDetours} from './rust-bus-traffic-walk.mjs';
 import {doorstepDetours} from './rust-rapier-underpass-tree-walk.mjs';
@@ -19,7 +20,8 @@ export function funicularWalkingAllowance(way,consumed=0){
 export function funicular(s){const f=s.funicular;assert(f?.requested&&f.ready&&!f.error&&!f.gpu_error,JSON.stringify(f));assert.equal(f.profile,'native_known_actual_source_funiculars');assert.equal(f.epoch,s.pause_menu.scene_epoch);assert(f.cars?.length===3&&f.lines?.length===2&&f.runtime.poses.length===3&&f.render?.bytes<=4*1024*1024);assert(f.cars.every((c,id)=>c.id===id));if(f.rail?.requested&&f.active){const body=s.physics?.r2?.rail_readbacks?.find(b=>b.key.epoch===f.epoch&&b.key.car===f.runtime.rider&&b.key.part===0),pose=f.runtime.poses[f.runtime.rider];assert(body,'actual active car must own a same-epoch Rapier body');assert(Math.hypot(body.matrix[3][0]-pose.point[0],body.matrix[3][1]-pose.height,body.matrix[3][2]+pose.point[1])<.03,'Source target and actual rigid body must agree');assert(s.physics.aggregate_owner_record_reservation_bytes<=s.physics.owner_record_reservation_bytes);}return f;}
 export function seated(s,id){const f=funicular(s),p=f.runtime.poses[id],floor=f.standing;assert(f.active&&f.runtime.rider===id&&!s.game.driving&&!s.game.boarding.play);assert(p.visible&&floor&&Number.isInteger(floor.floor)&&floor.floor>=0&&floor.floor<8&&floor.headroom>=1.75&&floor.corners?.length===4&&floor.corners.flat().every(Number.isFinite),'actual cabin geometry must supply a standing volume');assert(s.game.walker.x===floor.point[0]&&s.game.walker.y===floor.point[1],'same clock-owned car floor must own the attachment');assert(Math.hypot(floor.point[0]-p.point[0],floor.point[1]-p.point[1])<10&&Math.abs(floor.height-p.height)<5,'authenticated cabin bounds');assert(Math.abs(s.game.walker.vx-p.velocity[0]*f.runtime.scale)<1e-8&&Math.abs(s.game.walker.vy-p.velocity[1]*f.runtime.scale)<1e-8);return p;}
 export async function observeFunicular({call,step,mark,shot,recordWalkRoute,pauseResume=async s=>s,stationPassages=false}){
- let s=await call({op:'status'});funicular(s);assert(!s.game.driving&&!s.funicular.active);
+ shot=detailShots(shot,'funicular',50,undefined);
+ let s=await call({op:'status'});funicular(s);sourceDetailPolicy(s,'funicular',50,undefined);assert(!s.game.driving&&!s.funicular.active);
  const cars=trafficDetours(),steps=doorstepDetours(),onObstruction=async c=>await cars.onObstruction(c)||await steps.onObstruction(c);
  await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:UJEZD,label:'funicular-ujezd-south',endpointGap:.5,onObstruction,stepAllowance:funicularWalkingAllowance,
   arrived:s=>Math.hypot(s.game.walker.x-UJEZD[0],s.game.walker.y-UJEZD[1])<.4,guard:s=>{funicular(s);assert(!s.funicular.active);}});

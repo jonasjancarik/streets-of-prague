@@ -278,7 +278,7 @@ impl crate::Renderer {
         #[cfg(not(target_arch="wasm32"))]
         if self.car_environment.as_ref().is_some_and(|e|e.probe.is_some()){
             let mut desc=desc;
-            desc.source=match desc.source{wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(match crate::shadow_quality::adapt(source,self.shadow_quality().soft).and_then(crate::car_probe::installed_shader){Ok(s)=>s,Err(error)=>std::borrow::Cow::Owned(format!("// Source probe refused: {error:#}\n@fragment fn source_probe_refused()->@location(0) vec4<f32>{{return SOURCE_PROBE_PREPARATION_REFUSED;}}"))}),other=>other};
+            desc.source=match desc.source{wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(match crate::shadow_quality::adapt_for_device(source,self.shadow_quality().soft,&self.device).and_then(crate::car_probe::installed_shader){Ok(s)=>s,Err(error)=>std::borrow::Cow::Owned(format!("// Source probe refused: {error:#}\n@fragment fn source_probe_refused()->@location(0) vec4<f32>{{return SOURCE_PROBE_PREPARATION_REFUSED;}}"))}),other=>other};
             return crate::portable_depth::create(&self.device,desc);
         }
         crate::portable_depth::create_with_quality(&self.device,desc,self.shadow_quality())

@@ -1,5 +1,6 @@
 // Tier three uses the existing real Police runner: no scripted crime/heat/poses.
 import assert from 'node:assert/strict';
+import {sourceDetailPolicy} from './rust-source-detail-reach.mjs';
 import {police,observePolice,policeUniforms} from './rust-police-check.mjs';
 import {medicalDriveTargets} from './rust-medical-check.mjs';
 import {pursuit} from './rust-driving-controls.mjs';
@@ -52,7 +53,7 @@ export async function observeTierThree(c,{stars=3}={}){
  for(let n=0;n<300&&speed(s)>.1;n++)await step({handbrake:true});
  assert(Math.hypot(s.game.car.x-block.spot.point[0],s.game.car.y-block.spot.point[1])<28,'actual block officers are outside genuine gun range');
  assert([...mass.values()].some(p=>p.mass===2400),'real parked roadblock was not admitted by the same finite body');
- const uniforms=[];for(const view of['third','eye','overhead']){const p=await shot(label+'-response-'+view,view);s=p;read(p);uniforms.push(...policeUniforms(p,true));assert(p.police.air_render?.gpu_bytes>0&&p.police.air_render.keys.length>0,'actual prepared aircraft draw owner missing');}
+ const uniforms=[];for(const view of['third','eye','overhead']){const p=await shot(label+'-response-'+view,view);s=p;read(p);uniforms.push(...policeUniforms(p,true));assert(p.police.air_render?.gpu_bytes>0&&p.police.air_render.keys.length>0,'actual prepared aircraft draw owner missing');sourceDetailPolicy(p,'player_air',60);}
  s=await recover(s);read(s);
  if(full)assert([...shots.values()].some(e=>e.kind==='car_shot'),'five-star Source car shooting did not occur at the actual response');
  const {wasted,health,money}=recoveryStart;let injured=s.progress.health<health;

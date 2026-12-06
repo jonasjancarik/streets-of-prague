@@ -101,6 +101,23 @@ fn source_first_entrances_pavement_facing_merge_hysteresis_and_missing_support()
     )
     .unwrap();
     assert!(!p.rows()[0].detail);
+    // The same actually placed entrance keeps strict Source thresholds across
+    // every canonical scalar, including a quality change without movement.
+    for few_reach in [1.,1.25,1.6,2.4]{
+        let mut v=View{radius:512.,eye:[3.,0.],few_reach,..view};
+        p.sync(v,cell,|_,_|Some(5.)).unwrap();assert!(p.rows()[0].detail);
+        v.eye=[3.,55.*few_reach*1.15];
+        p.sync(v,cell,|_,_|Some(5.)).unwrap();assert!(!p.rows()[0].detail,"strict retained threshold");
+        v.eye=[3.,55.*few_reach];
+        p.sync(v,cell,|_,_|Some(5.)).unwrap();assert!(!p.rows()[0].detail,"strict entry threshold");
+        v.eye[1]-=1.;p.sync(v,cell,|_,_|Some(5.)).unwrap();assert!(p.rows()[0].detail);
+        v.eye=[3.,55.*few_reach*1.15-1.];
+        p.sync(v,cell,|_,_|Some(5.)).unwrap();assert!(p.rows()[0].detail);
+    }
+    let mut same=View{radius:512.,eye:[3.,80.],few_reach:1.,..view};
+    p.sync(same,cell,|_,_|Some(5.)).unwrap();assert!(!p.rows()[0].detail);
+    same.few_reach=2.4;p.sync(same,cell,|_,_|Some(5.)).unwrap();assert!(p.rows()[0].detail);
+    same.few_reach=1.;p.sync(same,cell,|_,_|Some(5.)).unwrap();assert!(!p.rows()[0].detail);
     let positions = p.rows().iter().map(|r| r.point).collect::<Vec<_>>();
     p.sync(view, cell, |_, _| None).unwrap();
     assert_eq!(p.status().shown, 0);

@@ -1,0 +1,76 @@
+# Live Source shadow filter
+
+Source `graphics.ts` already separates shadow radius (`shadowBlur`) from Ultra's
+`softShadows`. The latter changes every lit shader; it is not a map-size edit or
+a runtime pixel switch. Native previously supported the genuine filter only at
+cold preparation and refused a live filter change. The existing Shadow edges
+row now stages that specialization through the existing shadow transaction.
+No preference, slider or whole-preset unlock is added.
+
+Native shader preparation retains the exact High receiver and exact Source Ultra
+blocker-search/Vogel filter behind one named WGSL override. Pipeline creation
+specializes that compile-time constant. The accepted value stays with the small
+existing AA wrapper, so later AA/depth-reader replacements and probe preparation
+keep it. Cold configuration/recovery uses the same canonical accepted request.
+There is no uniform-controlled filter branch and no additional pixel input.
+The original helper math, actual fragment-position input, radius, bias, map
+samplers and texture bindings remain unchanged. No performance gain is claimed.
+
+The finite direct-module census found four unlit world-colour modules that also
+participate in the established AA traversal: car shade, foot shade, CastleHorizon
+and LightFx. They now use the same creation boundary solely to declare the inert
+Native override. Other direct modules are mips, post, HUD, shadow-only or isolated
+probes and do not enter this colour transaction. Browser WGSL/raw pipeline aliases
+and its explicit unsupported-soft gate remain unchanged. Complete browser soft
+filter support remains required. Native GLES also keeps its original default-Off
+High helper: the pinned GLSL writer cannot mix raw loads/comparison sampling of
+one depth image. Actual adapter-info admission rejects saved/live On there before
+allocation or preference write. Its complete soft compatibility remains open;
+Vulkan/Metal/DX use the genuine compile-time specialization.
+
+## Transaction and resource ownership
+
+Before allocation, the Native caller reserves the exact SAME-Cache CPU quote:
+map Prepared/Retired headers, filter Candidate, installed world-colour slot count
+times `Row { old, new }`, existing typed recipe scratch, and, when installed, the
+actual probe Pipelines/maximum twelve-entry temporary array and recipe scratch.
+Both old and candidate handles remain owned. The fixed wrapper/header census uses
+the actual `size_of` constants; recipes/modules/layouts are shared, not copied.
+The shader adapter's bounded source/output/edit scratch remains within the
+existing 512 KiB cold allowance, with a compile-time bound check.
+
+All installed world-colour entries are staged at their **current** physical sample
+counts, including genuine depth readers. The installed probe gets its existing
+MIRROR families at one sample from the same recipes. No post, mirror, depth,
+noise, map, model, image or pose target is rebuilt just for the filter. Filter-only
+texture/buffer payload and Queue deltas are **zero**. If the same ordinary request
+also changes map size or activates the posed atlas, the existing actual map
+old/current/candidate GPU quote and transfer still apply under the same caps.
+
+The existing map preparation scope acknowledges all preceding work. Before
+publication, owner/Scene/generation, every old pipeline identity, installed family
+count and probe keys/Queue are rechecked. Only then does the infallible publication
+swap every colour pipeline, probe source keys and sample1 pipelines, compatible
+map binds and accepted Quality. The retired handles drop before their temporary
+CPU loan releases. Missing recipes, changed owners, credit refusal, validation or
+acknowledgement failure leave accepted preferences and current resources intact.
+The existing uncertain-Queue path retains its GPU loan until actual device drop;
+recovery restarts from the accepted descriptor. Probe images, role/cadence/warmup
+and accepted picture ownership are retained, as in ordinary Source refiltering.
+
+## Existing affected checks
+
+The coherent shader census now resolves the real Native override both ways for
+the existing actual family entries and revalidates the specialized modules.
+The existing Settings observer cycles Crisp / Soft / Softer further off, checks
+actual current Quality and canonical `shadowBlur`/`softShadows`, restores the
+initial choice, preserves paused clock/body state and checks the same values
+after existing save/load/GPU recovery. A refusal must keep the previous descriptor
+and keys. No extra lifecycle or precision scenario is introduced.
+
+Owned Rust/Node parser and source-contract checks are completed before handoff;
+authoritative typing, Naga execution, actual old/new fit and device appearance
+remain integration gates. This slice does not establish whole presets/Auto,
+browser soft filtering, full scene/platform coverage or performance acceptance.
+
+R150b integration correction: Native override declaration is inserted after the actual leading WGSL diagnostic/enable/requires directive sequence using the existing allocation-free comment-aware tokenizer. Leading source bytes and all filter math remain unchanged; a real existing declaration is reused. The existing complete shader census checks repeated creation and both requested constants. Pinned Naga30 explicitly restores override metadata after replacing uses (pipeline_constants.rs:280), so specialization proof now checks that no global/function/entry expression remains an Override, verifies the exact requested boolean in resolved constants/metadata, and uses resolved-override validation. Arena emptiness is not a runtime-specialization proof. Root's same coherent Naga gate remains authoritative; no local shader/device execution is claimed.

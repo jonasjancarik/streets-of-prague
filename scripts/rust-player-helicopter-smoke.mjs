@@ -1,6 +1,7 @@
 // Ordinary Source walk -> authored helipad -> flight -> landed exit/save.
 // Root owns the one serialized device run. No placement or state mutation API.
 import assert from 'node:assert/strict';
+import {sourceDetailPolicy} from './rust-source-detail-reach.mjs';
 import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -14,6 +15,7 @@ const padGeo=[14.4147706,50.0722078]; // Source helipads.ts: Zítkovy sady.
 const distance=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
 function guard(s){
   checkLocalR2(s);
+  sourceDetailPolicy(s,'player_air',60);
   assert(s.player_air?.requested&&!s.player_air.error,'actual player aircraft prerequisite fault');
   assert(!s.fire?.error&&!s.fire?.gpu_error,'actual shared Source effects prerequisite fault');
 }

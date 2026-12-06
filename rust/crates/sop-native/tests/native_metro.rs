@@ -39,12 +39,12 @@ fn source_data_missing_height_worker_ownership_and_page_reset() {
     let p = prepared("centrum");
     let mut state = State::new(p.clone());
     state
-        .refresh(&FixtureGround(false), camera(), 100., true)
+        .refresh(&FixtureGround(false), camera(), 100., true,1.25)
         .unwrap();
     assert_eq!(state.status().instances, 0);
     assert!(state.decode_request().unwrap().is_none());
     state
-        .refresh(&FixtureGround(true), camera(), 100., true)
+        .refresh(&FixtureGround(true), camera(), 100., true,1.25)
         .unwrap();
     assert!(state.status().instances > 0);
     let job = state.decode_request().unwrap().unwrap();
@@ -53,7 +53,7 @@ fn source_data_missing_height_worker_ownership_and_page_reset() {
     assert!(!state.complete(job.run()).unwrap());
     assert!(!state.status().decode_pending);
     state
-        .refresh(&FixtureGround(true), camera(), 100., true)
+        .refresh(&FixtureGround(true), camera(), 100., true,1.25)
         .unwrap();
     let job = state.decode_request().unwrap().unwrap();
     let completion = job.run();
@@ -63,13 +63,23 @@ fn source_data_missing_height_worker_ownership_and_page_reset() {
     assert!(state.status().decode_pending);
     let mut state = State::new(prepared("centrum"));
     state
-        .refresh(&FixtureGround(true), camera(), 100., true)
+        .refresh(&FixtureGround(true), camera(), 100., true,1.25)
         .unwrap();
     let job = state.decode_request().unwrap().unwrap();
     assert!(state.complete(job.run()).unwrap());
     assert_eq!(state.status().detail_ready, 1);
     state.gpu_reset();
     assert_eq!(state.status().detail_ready, 1);
+    let positions=state.instances().iter().map(|i|(i.key,i.station,i.root,i.angle)).collect::<Vec<_>>();
+    for few in [1.,1.25,1.6,2.4]{
+        state.refresh(&FixtureGround(true),camera(),100.,true,few).unwrap();
+        assert_eq!(state.status().few_reach,Some(few));
+        assert_eq!(state.status().detail_enter_m,Some(55.*few));assert_eq!(state.status().detail_keep_m,Some(55.*few*1.15));
+        assert_eq!(state.instances().iter().map(|i|(i.key,i.station,i.root,i.angle)).collect::<Vec<_>>(),positions,"quality cannot re-place or replace an entrance");
+        state.gpu_reset();assert_eq!(state.status().few_reach,Some(few),"GPU recreation retains the actual cached policy");
+        assert!(state.status().detail_wanted<=sop_world::models::metro_markers::DETAIL_SLOTS);
+    }
+
 }
 
 #[test]
@@ -180,7 +190,7 @@ fn actual_centrum_entrance_support_probe() {
         target: [-758.8, world.height(-758.8, 1035.1) + 2., -1035.1],
         ..camera()
     };
-    state.refresh(&world, camera, 35., true).unwrap();
+    state.refresh(&world, camera, 35., true,1.25).unwrap();
     let station = state
         .prepared()
         .catalogue

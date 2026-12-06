@@ -22,6 +22,7 @@ pub async fn prepare(
 impl App {
     pub(super) fn update_metro_markers(&mut self) -> Result<()> {
         let detail=self.render_detail();
+        let few_reach=self.graphics_settings.inputs().street.few_reach;
         let (Some(camera), Some(gpu), Some(mvp), Some(metro)) = (
             self.camera,
             self.gpu.as_mut(),
@@ -47,7 +48,7 @@ impl App {
             .dark
         };
         let result = metro
-            .refresh(&world, camera, radius, street)
+            .refresh(&world, camera, radius, street,few_reach)
             .and_then(|()| metro.draw(&mut gpu.renderer, camera, aspect, street, dark));
         if result.is_err() {
             gpu.renderer.clear_metro_markers();

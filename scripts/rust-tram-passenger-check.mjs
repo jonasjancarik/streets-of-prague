@@ -1,5 +1,6 @@
 // Ordinary Source tram service/ride observer. No actor, schedule or clock injection.
 import assert from 'node:assert/strict';
+import {sourceDetailPolicy,detailShots} from './rust-source-detail-reach.mjs';
 import {manualTarget,observeTramDriving} from './rust-tram-driving-check.mjs';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
 export const STOP=[-4364.306406795208,2322.3117727721074];
@@ -35,7 +36,8 @@ export function landingTimeProof(before,s,landing){
 }
 export function rideSample(s,goal){return goal?.point?.every(Number.isFinite)&&Math.hypot(s.game.walker.x-goal.point[0],s.game.walker.y-goal.point[1])<100?{input:{},count:1}:{input:{run:true},count:6};}
 export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,allServices=false,manualDriving=false,tramShift=false,saveWhileDriving}){
- let s=await call({op:'status'});tram(s);if(allServices){assert.equal(s.trams.profile,'native_known_all_source_tram_services');assert.equal(s.trams.runtime.lines.length,37);assert.equal(s.trams.runtime.population_capacity,442);assert.equal(s.trams.runtime.constructor_draws,37+2*s.trams.runtime.constructor_population);}const initial={clock:s.progress.clock,money:s.progress.money,original:s.police.body_presence.original};assert(!s.game.driving&&initial.original);
+ shot=detailShots(shot,'trams',57,68);
+ let s=await call({op:'status'});tram(s);sourceDetailPolicy(s,'trams',57,68);if(allServices){assert.equal(s.trams.profile,'native_known_all_source_tram_services');assert.equal(s.trams.runtime.lines.length,37);assert.equal(s.trams.runtime.population_capacity,442);assert.equal(s.trams.runtime.constructor_draws,37+2*s.trams.runtime.constructor_population);}const initial={clock:s.progress.clock,money:s.progress.money,original:s.police.body_presence.original};assert(!s.game.driving&&initial.original);
  await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:STOP,label:'tram-platform',endpointGap:10,arrived:s=>Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});
  s=await call({op:'status'});let ticks=0;const waiting=[],encounters=new Map(),doorAttempts=[];
  // Multi-route passenger acceptance is reused by the manual scenario. Its

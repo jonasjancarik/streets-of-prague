@@ -1076,6 +1076,8 @@ impl App {
             .tram_service
             .status(self.gpu.as_ref().map(|g| &g.renderer));
         status["requested"] = self.options.trams.into();
+        let q=self.graphics_settings.inputs().street;
+        status["source_detail_policy"]=serde_json::json!({"few_reach":q.few_reach,"enter_m":57.*q.few_reach,"keep_m":68.*q.few_reach});
         status["boardable"] = self
             .tram_service
             .owner
@@ -1093,6 +1095,7 @@ pub(super) fn refresh(
     world: &impl Ground,
     camera: Camera,
     detail: bool,
+    few_reach:f64,
     dt: f64,
 ) -> Result<()> {
     let Some(owner) = owner else { return Ok(()) };
@@ -1105,7 +1108,7 @@ pub(super) fn refresh(
             camera,
             400.,
             detail,
-            1.,
+            few_reach,
             dt,
         )?;
     }

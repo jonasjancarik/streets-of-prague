@@ -435,9 +435,11 @@ cargo run --manifest-path rust/Cargo.toml -p sop-world --example frontage_label_
 
 The generator now consumes either the historical explicit request array or the
 canonical typed inventory/requests object. It verifies the actual map index and
-both pinned source/font profiles BEFORE any output mutation; those four hashes
-match in this lane. By default it never rewrites the tracked profile. Explicit
--RegenerateProfile remains a separate reviewed source/font-profile operation.
+both pinned source/font profiles BEFORE any output mutation. The initial lane
+raw CRLF source/font hashes matched; Root LF checkout portability is addressed
+by the exact authenticated encoding pairs below. This generator never rewrites
+the profile; -RegenerateProfile now refuses before data writes. A deliberate
+source/font migration must be a separate reviewed profile operation.
 No font binary or reusable glyph inventory is introduced. Required artwork still
 refuses as a complete group when absent/mismatched; coarse appearance remains.
 
@@ -455,3 +457,93 @@ persistence::graphics::tests::actual_close_facade_tiers_follow_cached_effective_
 Native native_close_facades::quality_tests::source_max_close_metadata_pays_current_candidate_and_held_group_envelope;
 World example frontage_label_preflight test
 all_selection_uses_actual_index_order_and_rejects_mixed_unknown_duplicate_tiles.
+
+
+### Exact LF/CRLF Source reference portability
+
+Root's actual Windows generator initially refused before writing because the
+profile names the original CRLF encodings while the recovered Root source uses
+LF. Both files are otherwise byte-identical to the d97 Git blobs and lane sources:
+houseNumbers.ts is7768B LF (SHA35250ccfcb576cff83e1ceaad014c72da925302cb03102296a7d1d5e192d105f)
+or7920B CRLF (pinned0d6c6582a8def1e087ec490c0b2e49be5b07c4ccd7c000a54d16034a8ceec55e);
+streetPlates.ts is7948B LF (SHA948ec55e34f54be5b1ab04e4011fafb24a07c4e0d177b7b0f3e0941993562086)
+or8105B CRLF (pinnedcb0bf5e6c748796505593805d847fae5654f813c094e35ab7df28429efdfeff7).
+Only those role-specific length/hash tuples pass. There is no generic text
+normalizer, changed-algorithm admission, font substitution or profile rewrite.
+
+New artwork retains sourceSha256 as the original authenticated reference
+required by Native's unchanged compiled profile; sourceBytesSha256 separately
+names the actual source bytes read. Both each new record and the manifest carry
+sourceByteEvidence with both exact hashes, lengths, actual/reference encodings
+and the known pair witness. Font validation is unchanged. Unknown source/font,
+uppercase/foreign role, existing bank provenance or overfull union refuses before
+output mutation. Existing artwork files are not regenerated; their old manifest
+entry objects are retained unchanged. Streaming .NET SHA256 avoids depending on
+an inherited PSModulePath finding the Get-FileHash script wrapper in a Windows
+PowerShell child; hash semantics are identical.
+
+Focused reproducible command: node scripts/check-rust-frontage-art.mjs. On actual
+Windows it makes finite-copy LF/CRLF fixture repos and output directories, invokes
+the genuine installed-font generator eight times, checks both source byte proofs,
+keeps previous art/entries while adding the real house3, and checks four pre-write
+refusals (source digest, font pin, uppercase role, profile-regeneration flag).
+It never installs links, invokes Git/Cargo/GPU, changes Root source/profile or
+copies font binaries. Non-Windows reports the actual required Windows fixture
+as skipped. The earlier failed fixture's missing Get-FileHash wrapper is preserved;
+the completed eight-run fixture passes with the bounded streaming hash helper.
+
+Using the verified frozen LF fixture tool, the explicitly authorized actual
+Praha observed84 production also passes: previous111artworks/entry values remain
+unchanged, the profile is byte-identical, and new84 is7264B with SHA256
+daaf9cbe85415417941c636585f1c3d386ca40d944d30e59204f83cfbfa14894.
+The manifest now has112artworks, SHA256
+13122b2118d5d559c0a6f87156cb84411a222e47a558162c74334fa09e6db7ec.
+Its sourceSha256 remains the old house pin and actual sourceBytesSha256 is the
+Root LF35250…105f. This closes only the observed missing artwork input; actual
+complete wall production/rendering and the required all-map census remain open.
+The original Root generator refusal and all prior bank/evidence snapshots remain.
+
+
+### Bounded parent-range context gathering
+
+The canonical all-index Ujezd inventory stopped at actual tile1_4 with the
+old close-context full-scan admission formula. That source JSON names83IPR
+buildings and14769raw triangles; these are not the later split-triangle or
+eligible-group counts. The old formula multiplied every group by two complete
+split-parent scans and two ray scans before attempting any group. Its real
+refusal receipt is retained; no all-map generation was completed by that run.
+
+Both genuine shell producers preserve original parent order: placement::split
+appends all children of each original triangle before advancing, and the OSM
+producer appends its later original detail ordinals afterward. Group parents
+already have ascending original ordinals. Context gathering now validates all
+these orders and stream lengths before allocating any wall. Each requested
+parent is located by lower/upper binary bounds; only its contiguous child range
+is counted and visited. Ascending parents therefore yield exactly the previous
+full-filter triangle/vertex order, including the first usable along-wall pair.
+Duplicate parent selection is visited once, with the original duplicate-owner
+refusal retained. Nonmonotone input refuses; it is never sorted or repaired.
+Group order, exclusions, material checks, bounds, ray order and label arithmetic
+are unchanged. There is no new index, geometry copy or range allocation.
+
+The same20,000,000work ceiling now meters actual validation comparisons, binary
+probes, selected triangles/vertex bounds and copied fields, reached ray stages,
+along-wall visits and owner insertions. The existing shell meter still consumes
+that work. The8MiBretained-context and2x64MiBpreparation policies are unchanged.
+Four usize diagnostic counters add exactly4*sizeof(usize) to the Source header
+(already included by its real sizeof-based retained and join-before-allocation
+quotes): original groups, split triangles, rays, and the saturated old scan
+quote. Joined IPR/OSM receipts combine their actual counters. Existing status,
+refusals and frontage_label_preflight source_receipts expose these bounded facts.
+No counter is used as a readiness or geometry substitute.
+
+Focused existing World filters are building_close::context_tests::
+parent_ranges_preserve_full_scan_membership_order_and_work_refusal,
+source_context_ranges_keep_group_triangle_vertex_and_label_order, and
+context_refuses_nonmonotone_source_before_walls_escape. They compare all1024
+small membership cohorts with the original filter, verify actual gathered
+attribute/sky and shop/plaque order plus exclusions, and keep refusal explicit.
+Parser/source checks are local only; compilation and the SAME actual --all
+inventory remain Root's combined-batch gates. Reuse unchanged Home two-tile
+Source/art evidence; complete all-map inventory/art and ordinary close views
+remain required rather than being inferred from this algorithm change.
