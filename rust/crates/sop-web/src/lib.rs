@@ -197,6 +197,7 @@ mod native_person_contacts;
 
 #[cfg(target_arch = "wasm32")]
 mod settings;
+mod controls_help;
 #[cfg(target_arch = "wasm32")]
 mod eye;
 #[cfg(target_arch = "wasm32")]

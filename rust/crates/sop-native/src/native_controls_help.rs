@@ -2,28 +2,7 @@
 //! by the native host. Cached while open; no simulation, clock or saved state.
 use sop_app::persistence::preferences::Lang;
 pub const ROWS: usize = 15;
-#[derive(Clone, Copy, Debug, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Mode {
-    Foot,
-    Car,
-    Fire,
-    Bike,
-    Moto,
-    Tram,
-    Funicular,
-    Ferry,
-    Boat,
-}
-#[derive(Clone, Copy, Debug, serde::Serialize)]
-pub struct Context {
-    pub mode: Mode,
-    pub lang: Lang,
-    pub streaming: bool,
-    pub photo: bool,
-    pub jobs: bool,
-    pub radio: bool,
-}
+pub use sop_app::controls_help::{Context,Mode};
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page { Controls, Credits, Services, Updates }
 const _:()=assert!(std::mem::size_of::<Page>()==std::mem::size_of::<bool>());

@@ -19,6 +19,7 @@ pub mod character;
 pub mod gamepad;
 pub mod ground_controls;
 pub mod credits;
+pub mod controls_help;
 pub mod first_person;
 pub mod hud;
 pub mod live_weather;
