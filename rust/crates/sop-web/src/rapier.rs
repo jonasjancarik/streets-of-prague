@@ -104,6 +104,13 @@ impl State {
     /// stay paid. An unfinished solve/event/birth cannot enter this boundary.
     pub fn lend_worker_credit(&mut self, target:&mut TemporaryCpu, bytes:usize)->Result<bool> {
         if !self.credit_ready() || !self.scene.external_stop_epoch_ready(self.epoch).map_err(error)? {return Ok(false);}
+        self.lend_shape_credit(target,bytes)
+    }
+    pub(crate) fn lend_birth_worker_credit(&mut self,target:&mut TemporaryCpu,bytes:usize,ticket:Ticket,scope:&crate::traffic::BirthWorkerScope)->Result<bool>{
+        if !self.credit_ready()||!self.birth_required.contains(&ticket.tile)||!scope.matches(&self.scene,self.epoch,ticket){return Ok(false);}
+        self.lend_shape_credit(target,bytes)
+    }
+    fn lend_shape_credit(&mut self,target:&mut TemporaryCpu,bytes:usize)->Result<bool>{
         let shape=self.scene.status().shape_reservation_bytes;
         let available=sop_physics::R2_SHAPE_BYTES.checked_sub(shape).context("Source actual shapes exceed prepaid category")?;
         if bytes==0||bytes>available {return Ok(false);}
