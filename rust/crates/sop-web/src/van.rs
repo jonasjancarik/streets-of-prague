@@ -386,6 +386,17 @@ impl Owner {
         ensure!(!v.held(), "saved Van parked body awaits actual support");
         Ok((&v.vehicle().car, &v.vehicle().support))
     }
+    /// Native `HostBodies::body(controlled_key())`: the unleased Source Original
+    /// while it is the driven body, otherwise the same live full-ID city lease
+    /// this facade owns. Never substitutes a parked/loose owned body.
+    pub fn controlled_body<'a>(&'a self,game:&'a Game)->Result<(&'a Car,&'a Support)>{
+        let key=self.player.controlled_key();
+        if let Key::City(id)=key{
+            ensure!(self.id==Some(id),"controlled full-ID differs from actual owned identity");
+            ensure!(self.ids.is_live(id),"controlled full-ID lease no longer live");
+        }
+        self.player.body(game,key).context("actual controlled body absent")
+    }
     pub fn picture(
         &mut self,
         assets: &Assets,

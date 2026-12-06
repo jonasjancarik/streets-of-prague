@@ -54,7 +54,9 @@ impl City{
         Ok(())
     }
     pub(crate) fn police_target(owner:&crate::van::Owner,game:&sop_core::play::Game,world:&impl Ground)->Result<sop_core::police::Target>{
-        let body=if game.driving{Some(owner.body(game)?)}else{None};
+        // Native police_main::target: the current controlled key, which is the
+        // unleased Source Original until a city full-ID is actually controlled.
+        let body=if game.driving{Some(owner.controlled_body(game)?)}else{None};
         Ok(crate::native_police::target_body(game,body,world)?)
     }
 }
