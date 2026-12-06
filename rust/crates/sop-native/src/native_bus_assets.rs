@@ -18,6 +18,7 @@ use std::{
 pub struct Prepared {
     pub models: Arc<PreparedBuses>,
     pub service: Arc<Service>,
+    pub(crate) credit:Option<Arc<std::sync::Mutex<sop_world::streaming::TemporaryCpu>>>,
 }
 pub async fn prepare(
     data: &Assets,
@@ -66,13 +67,14 @@ pub async fn prepare(
                 .all(|(m, l)| m.reference == l.reference && m.to == l.destination),
         "actual bus raw route order/caption association"
     );
-    Ok(Prepared { models, service })
+    Ok(Prepared { models, service,credit:None })
 }
 impl Prepared {
+    pub fn has_credit(&self)->bool{self.credit.as_ref().is_some_and(|c|c.lock().is_ok_and(|c|c.bytes()>=self.models.retained_bytes()+std::mem::size_of::<Self>()))}
     pub fn retained_bytes(&self) -> Result<usize> {
         Ok(std::mem::size_of::<Self>()
             + self.models.retained_bytes()
             + self.service.retained_bytes()?
-            + 4 * std::mem::size_of::<usize>())
+            + 6 * std::mem::size_of::<usize>()+std::mem::size_of::<std::sync::Mutex<sop_world::streaming::TemporaryCpu>>())
     }
 }

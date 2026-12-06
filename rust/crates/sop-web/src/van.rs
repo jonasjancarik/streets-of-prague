@@ -36,6 +36,7 @@ const FAR_PICTURE_CPU: usize = 256 * 1024;
 const GRAPH_BYTES: usize = 1024 * 1024;
 #[path="formed.rs"] mod formed;
 #[path="owned_bus.rs"] mod bus;
+pub(crate) use bus::Family as BusFamily;
 pub enum Restored{Road(sop_app::persistence::four_wheel::Restored),Cycle(sop_app::persistence::cycle::Restored)}
 impl Restored{pub fn car(&self)->&Car{match self{Self::Road(c)=>&c.car,Self::Cycle(c)=>&c.car}}}
 pub fn read_restored(data:&sop_app::persistence::SaveData,plan:&sop_app::persistence::live::RestorePlan,target:[f64;2],paint:&str,request:Request)->Result<Option<Restored>>{
@@ -66,7 +67,7 @@ pub struct Assets {
     gpu: usize,
     request:Request,
     formed:[Option<Box<formed::Family>>;2],
-    bus:Option<Box<bus::Family>>,
+    bus:Option<Arc<bus::Family>>,
     police:Option<Arc<crate::police::Assets>>,
     _retained: TemporaryCpu,
 }
@@ -119,7 +120,8 @@ impl Assets {
         let formed=if request==Request::Traffic {
             [formed::Family::prepare(cache,source,Request::Sedan).await?.map(Box::new),formed::Family::prepare(cache,source,Request::Coupe).await?.map(Box::new)]
         }else{[formed::Family::prepare(cache,source,request).await?.map(Box::new),None]};
-        let bus=bus::Family::prepare(cache,source,request).await?.map(Box::new);
+        let bus_request=if request==Request::Traffic&&mvp.world.index.area=="praha"{Request::Bus}else{request};
+        let bus=bus::Family::prepare(cache,source,bus_request).await?.map(Arc::new);
         let gpu=gpu+formed.iter().flatten().map(|f|f.gpu_bytes()).sum::<usize>()+bus.as_ref().map_or(0,|b|b.gpu_bytes());
         Ok(Self {
             near,
@@ -129,6 +131,7 @@ impl Assets {
         })
     }
     pub fn request(&self)->Request{self.request}
+    pub(crate) fn bus_family(&self)->Option<Arc<bus::Family>>{self.bus.clone()}
     pub fn bind_police(&mut self,police:&Arc<crate::police::Assets>,map:&Arc<sop_world::MapIndex>)->Result<()>{ensure!(self.request==Request::Traffic&&police.owns(map),"same actual Police road/model map");self.police=Some(police.clone());Ok(())}
     pub fn gpu_bytes(&self) -> usize {
         self.gpu
@@ -298,7 +301,7 @@ impl Owner {
         let pose = sop_core::presentation::car_transform(&vehicle.car, &vehicle.support, ground)
             .map_err(player_error)?
             .render_matrix_f64();
-        if let Some(bus)=&assets.bus{bus.preflight_seat(class,pose,Dents::from_car(&vehicle.car),mvp.driver_seats.as_ref().context("Bus real SELF donor seat")?)?;}else{near_city_cars::player::preflight_seat(
+        if let Some(bus)=&assets.bus&&matches!(class,FourWheelClass::Bus|FourWheelClass::Minibus){bus.preflight_seat(class,pose,Dents::from_car(&vehicle.car),mvp.driver_seats.as_ref().context("Bus real SELF donor seat")?)?;}else{near_city_cars::player::preflight_seat(
             &assets.near,
             mvp.driver_seats
                 .as_ref()
@@ -318,7 +321,7 @@ impl Owner {
                 sop_core::crowd::Look::SOURCE_SELF,
             )
             .map_err(|r| player_error(r.error))?;
-        let picture = if assets.bus.is_some(){None}else{Some(ControlledMotion::new(&assets.near, id, class)?)};
+        let picture = if matches!(class,FourWheelClass::Bus|FourWheelClass::Minibus){None}else{Some(ControlledMotion::new(&assets.near, id, class)?)};
         ensure!(
             motion.scratch_bytes()
                 + size_of::<NativeMotion>()
@@ -420,7 +423,7 @@ impl Owner {
             let packet=(key,transform.render_matrix_f64(),Dents::from_car(car));
             self.police_pose=Some(packet);self.draw=None;self.bus_draw=None;return Ok(());
         }
-        if let Some(bus)=&assets.bus{
+        if let Some(bus)=&assets.bus&&matches!(class,FourWheelClass::Bus|FourWheelClass::Minibus){
             let picture=bus.picture(id,car,transform,self.player.city_id()==Some(id),camera,game.view!=View::Overhead,night,self.view(game).cockpit,area)?;
             self.bus_draw=Some(picture);self.draw=None;return Ok(());
         }
@@ -495,7 +498,7 @@ impl Owner {
             if !r.police_cars_ready(source){return Ok(None);}
             let key=sop_core::traffic::CityVehicle::police_body_key_for(car,&self.paint).context("same Police cabin key")?;
             (Body::City(id),Cabin::Police(source.get(key)))
-        }else if let Some(bus) = assets.bus.as_deref() {
+        }else if let Some(bus) = assets.bus.as_deref().filter(|_|matches!(class,FourWheelClass::Bus|FourWheelClass::Minibus)) {
             let models = bus.models();
             if !r.buses_ready(models) {
                 return Ok(None);
@@ -523,7 +526,7 @@ impl Owner {
         weather:sop_render::formed_sedan::Weather,
     ) -> Result<()> {
         ensure!(assets.ready(r), "saved Van real GPU banks unavailable");
-        if let Some(bus)=&assets.bus{return bus.publish(r,self.bus_draw.as_ref().context("actual current Bus picture absent")?);}
+        if let Some(bus)=&assets.bus&&self.class().is_some_and(|c|matches!(c,FourWheelClass::Bus|FourWheelClass::Minibus)){return bus.publish(r,self.bus_draw.as_ref().context("actual current Bus picture absent")?);}
         r.update_city_cars_with_player_and_weather(camera, aspect, self.view(game), &[], self.draw.as_ref(),weather)?;
         Ok(())
     }
@@ -536,7 +539,7 @@ impl Owner {
             let source=&assets.police.as_ref().context("same Police SELF bank")?.models.bodies;
             return Ok(Some(sop_render::police_cars::player_seat(source.get(key),seats,matrix,dents)?));
         }
-        if let Some(bus)=&assets.bus{return bus.seat(self.bus_draw.as_ref().context("actual same-frame Bus picture absent")?,seats);}
+        if let Some(bus)=&assets.bus&&self.class().is_some_and(|c|matches!(c,FourWheelClass::Bus|FourWheelClass::Minibus)){return bus.seat(self.bus_draw.as_ref().context("actual same-frame Bus picture absent")?,seats);}
         self.draw.as_ref().context("actual same-frame owned road picture absent")?.seat(&assets.near,seats)
     }
 }

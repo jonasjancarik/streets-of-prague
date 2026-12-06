@@ -203,10 +203,12 @@ impl WebGame {
         // A visible minimap whose rebuild was deferred for room gets the next
         // frame before optional prefetch takes the room again (one look).
         let hold=self.minimap.as_ref().is_some_and(|m|m.waiting_for_room());
+        if let (Some(source),Some(gpu))=(self.source.as_mut(),self.gpu.as_mut()){source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;}
         self.source.as_mut().map_or(Ok(None),|s|s.job(hold,self.gpu.as_ref().map(|g|&g.renderer))).map_err(js_error)
     }
     pub fn source_finish(&mut self,result:crate::source::SourceResult)->Result<(),JsValue> {
-        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result,self.gpu.as_mut().map(|g|&mut g.renderer)).map_err(js_error)
+        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result,self.gpu.as_mut().map(|g|&mut g.renderer)).map_err(js_error)?;
+        if let (Some(source),Some(gpu))=(self.source.as_mut(),self.gpu.as_mut()){source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;}Ok(())
     }
 
     pub fn source_restore_request(&mut self,raw:&str)->Result<(),JsValue>{
@@ -1396,7 +1398,7 @@ impl WebGame {
         }
         let car_areas=if materials&&mvp.detailed_avatar.is_some()&&profile!=Profile::Traffic{let state=source.as_ref().context("foreground car areas Source owner")?;Some(crate::car_environment::Owner::prepare(&state.cache,&state.index,state.asset_base()).await?)}else{None};
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Traffic=>Some(crate::van::Request::Traffic),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
-        let mut van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
+        let mut van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;state.install_bus_family(data.bus_family())?;Some(data)}else{None};
         let traffic_assets=if profile==Profile::Traffic{
             // Canonical Source graphics preferences are read ONCE here, before
             // any traffic bank or City exists; later Cities copy their old one.

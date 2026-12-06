@@ -9,6 +9,15 @@ use sop_core::{
 use std::{mem::size_of, sync::Arc};
 pub const READ_LIMIT: usize = 2 * 1024 * 1024;
 pub const SOURCE_SHA: &str = "9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9";
+/// An owned temporary parse loan authenticated against its actual Cache before
+/// asynchronous IO. It cannot certify or fund any escaping Graph allocation.
+pub struct Preparation{loan:crate::streaming::TemporaryCpu}
+impl Preparation{
+    pub fn new<T>(cache:&crate::streaming::Cache<T>,loan:crate::streaming::TemporaryCpu)->Result<Self>{
+        ensure!(cache.owns_temporary_cpu(&loan),"bus foreign cold Cache loan");Ok(Self{loan})
+    }
+    pub fn bytes(&self)->usize{self.loan.bytes()}
+}
 pub struct Prepared {
     pub index: Arc<MapIndex>,
     pub routes: Arc<Routes>,
@@ -16,6 +25,7 @@ pub struct Prepared {
     pub source_sha256: [u8; 32],
     graph: DriveGraphIdentity,
     budget: GraphBudget,
+    _source:Option<Arc<Self>>,
     _memory: GraphMemory,
 }
 impl Prepared {
@@ -37,6 +47,26 @@ impl Prepared {
         bytes: &[u8],
         cancel: &impl Fn() -> bool,
     ) -> Result<Arc<Self>> {
+        let hash=Self::validate(&index,bytes,cancel)?;
+        let _staging=budget.reserve_memory(Self::preparation_bound(bytes)?)?;
+        Self::decode(index,graph,budget,bytes,cancel,hash)
+    }
+    /// Existing DOM staging is temporary worker storage, distinct from every
+    /// escaping route/Line which remains charged to the SAME GraphBudget.
+    /// The caller retains its actual same-Cache loan for this entire decode.
+    pub fn prepare_with_staging(
+        index: Arc<MapIndex>, graph: DriveGraphIdentity, budget: &GraphBudget,
+        bytes: &[u8], cancel: &impl Fn()->bool, staging: &Preparation,
+    )->Result<Arc<Self>> {
+        let hash=Self::validate(&index,bytes,cancel)?;
+        ensure!(staging.bytes()>=Self::preparation_bound(bytes)?,"bus actual Cache DOM staging credit");
+        Self::decode(index,graph,budget,bytes,cancel,hash)
+    }
+    pub fn preparation_bound(bytes:&[u8])->Result<usize>{
+        ensure!(bytes.len()<=READ_LIMIT,"bus source input bound");
+        bytes.len().checked_mul(32).and_then(|n|n.checked_add(65536)).ok_or_else(||anyhow::anyhow!("bus DOM work bound"))
+    }
+    fn validate(index:&MapIndex,bytes:&[u8],cancel:&impl Fn()->bool)->Result<[u8;32]>{
         ensure!(
             bytes.len() <= READ_LIMIT && !cancel(),
             "bus metadata preparation canceled/input bound"
@@ -50,13 +80,9 @@ impl Prepared {
             source == SOURCE_SHA && index.area == "praha",
             "The live bus profile requires its qualified actual Praha route feed"
         );
-        let _staging = budget.reserve_memory(
-            bytes
-                .len()
-                .checked_mul(32)
-                .and_then(|n| n.checked_add(65536))
-                .ok_or_else(|| anyhow::anyhow!("bus DOM work bound"))?,
-        )?;
+        Ok(source_sha256)
+    }
+    fn decode(index:Arc<MapIndex>,graph:DriveGraphIdentity,budget:&GraphBudget,bytes:&[u8],cancel:&impl Fn()->bool,source_sha256:[u8;32])->Result<Arc<Self>>{
         let routes = Arc::new(Routes::decode(bytes)?);
         ensure!(
             routes.lines.len() == 602 && routes.shards.iter().all(|v| !*v),
@@ -96,8 +122,21 @@ impl Prepared {
             source_sha256,
             graph,
             budget: budget.clone(),
+            _source:None,
             _memory: memory,
         }))
+    }
+    /// Same immutable complete feed and actual GraphBudget; only its binding
+    /// to the candidate DriveGraph is new. No mutable clock or route plan is
+    /// shared. The original owner keeps every aliased escaping byte paid.
+    pub fn candidate(self:&Arc<Self>,graph:&DriveGraph)->Result<Arc<Self>>{
+        self.candidate_with_owner(graph.identity(),graph.budget())
+    }
+    pub fn candidate_with_owner(self:&Arc<Self>,graph:DriveGraphIdentity,budget:&GraphBudget)->Result<Arc<Self>>{
+        ensure!(self.budget.same_owner(budget),"bus candidate Graph owner");
+        let origin=self._source.as_ref().unwrap_or(self);
+        let memory=budget.reserve_memory(size_of::<Self>()+origin.lines.len()*size_of::<Arc<Line>>()+2*size_of::<usize>())?;
+        Ok(Arc::new(Self{index:origin.index.clone(),routes:origin.routes.clone(),lines:origin.lines.clone(),source_sha256:origin.source_sha256,graph,budget:budget.clone(),_source:Some(origin.clone()),_memory:memory}))
     }
     pub fn owns(&self, index: &Arc<MapIndex>, graph: &DriveGraph) -> bool {
         Arc::ptr_eq(&self.index, index)

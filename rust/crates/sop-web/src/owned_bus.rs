@@ -6,7 +6,7 @@ use sop_core::{Camera,city_identity::CityActorId,driving::Car,presentation::Tran
 use sop_render::{Renderer,bus_service::{self,Instance},near_city_cars::dents::Dents};
 use sop_world::{AssetSource,models::{avatar::{AvatarDriverSeats,AvatarSeat},bus_service::PreparedBuses},streaming::{Cache,TemporaryCpu},tile_job::PreparedTile};
 use std::{mem::size_of,sync::Arc};
-pub(super) struct Family{models:Arc<PreparedBuses>,_retained:TemporaryCpu}
+pub(crate) struct Family{models:Arc<PreparedBuses>,_retained:TemporaryCpu}
 pub(super) struct Picture{rows:[Option<Instance>;3],kind:usize,model:glam::DMat4,dents:Dents,cockpit:Option<CityActorId>}
 impl Picture{pub(super) fn packed_lamps(&self)->Option<u32>{self.rows[0].map(|r|r.lamps)}}
 impl Family{
@@ -20,6 +20,9 @@ impl Family{
         let retained=cache.reserve_temporary_cpu(models.retained_bytes()+bus_service::PICTURE_CPU_BYTES+size_of::<Self>()+2*size_of::<usize>()).context("complete bus source/picture retained credit")?;
         drop(drivers);drop(cold);Ok(Some(Self{models,_retained:retained}))
     }
+    pub(crate) fn retained_bytes(&self)->usize{self._retained.bytes()}
+    pub(crate) fn shared_models(&self)->Arc<PreparedBuses>{self.models.clone()}
+    pub(crate) fn owns_cache(&self,cache:&Cache<PreparedTile>)->bool{cache.owns_temporary_cpu(&self._retained)}
     pub fn gpu_bytes(&self)->usize{bus_service::source_gpu_bytes(&self.models)as usize}
     /// Resident bytes of this family that no browser Queue copy ever reaches:
     /// the caption arrays are created empty and the browser has no caption

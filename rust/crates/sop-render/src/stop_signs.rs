@@ -255,20 +255,35 @@ pub struct PreparationPlan {
     pub mip_passes: u32,
     pub temporary_uniform_bytes: u64,
 }
-pub fn plan(source: &PreparedStopSigns, limits: &wgpu::Limits) -> Result<PreparationPlan> {
+pub fn plan(source:&PreparedStopSigns,limits:&wgpu::Limits)->Result<PreparationPlan>{plan_with_entries(source,limits,&crate::shared_atmosphere::layout_entries())}
+fn plan_with_entries(source:&PreparedStopSigns,limits:&wgpu::Limits,shared:&[wgpu::BindGroupLayoutEntry])->Result<PreparationPlan>{
+    let storage=limits.max_storage_buffers_per_shader_stage!=0;
+    let pose_fits=if storage{limits.max_storage_buffer_binding_size>=pose_bytes(source) as u64}else{limits.max_uniform_buffer_binding_size>=pose_bytes(source) as u64};
+    // Validate the ACTUAL installed coherent layout, including shadow/lamp
+    // buffers absent from this family's WGSL entry-point usage. WGPU counts
+    // visible layout entries per stage, not only referenced shader globals.
+    let mut uniforms=0;let mut textures=0;let mut samplers=0;
+    for stage in [wgpu::ShaderStages::VERTEX,wgpu::ShaderStages::FRAGMENT]{
+        let visible=|entry:&&wgpu::BindGroupLayoutEntry|entry.visibility.contains(stage);
+        let u=shared.iter().filter(visible).filter(|e|matches!(e.ty,wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,..})).count() as u32
+            +1+u32::from(stage==wgpu::ShaderStages::FRAGMENT)+u32::from(!storage&&stage==wgpu::ShaderStages::VERTEX);
+        let t=shared.iter().filter(visible).filter(|e|matches!(e.ty,wgpu::BindingType::Texture{..})).count() as u32+if stage==wgpu::ShaderStages::FRAGMENT{3}else{0};
+        let s=shared.iter().filter(visible).filter(|e|matches!(e.ty,wgpu::BindingType::Sampler(_))).count() as u32+if stage==wgpu::ShaderStages::FRAGMENT{1}else{0};
+        uniforms=uniforms.max(u);textures=textures.max(t);samplers=samplers.max(s);
+    }
     ensure!(
         limits.max_bind_groups >= 4
-            && limits.max_bindings_per_bind_group >= 5
+            && limits.max_bindings_per_bind_group >= shared.iter().map(|e|e.binding+1).max().unwrap_or(6).max(6)
             && limits.max_vertex_buffers >= 1
             && limits.max_vertex_attributes >= 5
             && limits.max_vertex_buffer_array_stride >= 48
-            && limits.max_storage_buffers_per_shader_stage >= 1
-            && limits.max_storage_buffer_binding_size >= pose_bytes(source) as u64
+            && pose_fits
             && limits.max_buffer_size >= source.vertices().len() as u64 * 48
-            && limits.max_sampled_textures_per_shader_stage >= 7
-            && limits.max_samplers_per_shader_stage >= 3
-            // Camera + material + shared light + source atmosphere.
-            && limits.max_uniform_buffers_per_shader_stage >= 4
+            && limits.max_sampled_textures_per_shader_stage >= textures
+            && limits.max_samplers_per_shader_stage >= samplers
+            // Actual installed groups: camera + material + shared light +
+            // Source atmosphere, plus the same draw-data block on GL2.
+            && limits.max_uniform_buffers_per_shader_stage >= uniforms
             && limits.max_inter_stage_shader_variables >= 7
             && limits.max_texture_dimension_2d >= 1024
             && limits.max_texture_array_layers >= source.array_capacities().map_or(source.signs().len()+1,|c|c[0].max(c[1])) as u32,
@@ -301,13 +316,21 @@ pub fn plan(source: &PreparedStopSigns, limits: &wgpu::Limits) -> Result<Prepara
         temporary_uniform_bytes: crate::building_plaster_mips::NO_FLIP_BYTES,
     })
 }
-struct Scene {
-    token: Arc<()>,
-    profile: SourceProfile,
-    samples: u32,
+use crate::metro_prepare::{Preparation,Scene};
+/// Same resource construction; no Renderer/Game borrow across its real ACK.
+pub struct StopSignsRequest{context:Preparation,source:PreparedStopSigns,plan:PreparationPlan,uniform:bool}
+#[derive(Clone,Copy,Debug)]
+pub struct PreparationBytes{pub candidate_cpu:usize,pub resident_gpu:u64,pub initial_queue_gpu:u64,pub recurring_queue_gpu:u64}
+fn quote(s:&PreparedStopSigns,p:PreparationPlan)->PreparationBytes{
+    PreparationBytes{candidate_cpu:s.retained_bytes()+size_of::<ReadyStopSigns>()+size_of::<StopSignsRequest>()+2*size_of::<Arc<()>>()
+        +2*MAX_VISIBLE*(size_of::<Key>()+size_of::<Instance>())+1024*1024,
+        resident_gpu:p.retained_buffers+p.retained_textures,
+        initial_queue_gpu:p.uploaded_base_bytes+p.temporary_uniform_bytes+(s.vertices().len()*48+s.indices().len()*4+32)as u64,
+        recurring_queue_gpu:pose_bytes(s)as u64+32+80+sop_world::models::stop_bank::GPU_UPLOAD_CREDIT}
 }
 pub struct ReadyStopSigns {
     owner: ModelIdentity,
+    acknowledged:wgpu::Queue,
     renderer: Arc<()>,
     generation: u64,
     scene: Option<Scene>,
@@ -330,6 +353,7 @@ pub struct ReadyStopSigns {
     slots: Option<Slots>,
 }
 impl ReadyStopSigns {
+    pub fn acknowledges(&self,queue:&wgpu::Queue)->bool{self.acknowledged==*queue}
     pub fn owns(&self, s: &PreparedStopSigns) -> bool {
         s.owns(&self.owner)
     }
@@ -444,7 +468,7 @@ impl ReadyStopSigns {
     }
 }
 fn pipeline(
-    r: &Renderer,
+    r: &Preparation,
     module: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     role: usize,
@@ -503,50 +527,29 @@ fn pipeline(
             cache: None,
         })
 }
-impl Renderer {
-    pub async fn prepare_stop_signs(&self, s: &PreparedStopSigns) -> Result<ReadyStopSigns> {
-        self.device_loss
-            .poll_and_check(&self.device, &self.lighting_owner)?;
-        let plan = plan(s, &self.device.limits())?;
-        crate::building_plaster_mips::validate_format(
-            self.adapter.get_texture_format_features(mips::FORMAT),
-            self.adapter.get_downlevel_capabilities().flags,
-        )?;
-        let scene = self.source_scene.as_ref().map(|s| Scene {
-            token: s.city_token().clone(),
-            profile: s.profile(),
-            samples: s.sample_count(),
-        });
-        if let Some(s) = &self.source_scene {
-            self.check_source_owner(s)?;
-        }
-        let shared = if let Some(s) = &scene {
-            let light = self
-                .shared_lighting
-                .as_ref()
-                .context("stop-sign lighting missing")?;
-            Some(
-                if s.profile == SourceProfile::BaseLightingAtmosphereNoPost {
-                    &self
-                        .shared_atmosphere
-                        .as_ref()
-                        .context("stop-sign atmosphere missing")?
-                        .layout
-                } else {
-                    light.layout()
-                },
-            )
-        } else {
-            None
-        };
-        let legacy_code = shader(None)?.replace(
+fn shader_for_pose(profile:Option<SourceProfile>,uniform:bool)->Result<String>{
+    let source=shader(profile)?;if !uniform{return Ok(source);}
+    let from="@group(1) @binding(0) var<storage,read> draw_data:DrawData;";
+    ensure!(source.matches(from).count()==1,"StopSign pose shader declaration moved");
+    Ok(source.replace(from,"@group(1) @binding(0) var<uniform> draw_data:DrawData;"))
+}
+impl StopSignsRequest{
+    pub async fn run(self)->Result<ReadyStopSigns>{
+        let Self{context,source,plan,uniform}=self;context.run_stops(&source,plan,uniform).await
+    }
+}
+impl Preparation{
+    async fn run_stops(&self,s:&PreparedStopSigns,plan:PreparationPlan,uniform:bool)->Result<ReadyStopSigns>{
+        self.loss.poll_and_check(&self.device,&self.lighting)?;
+        let scene=self.scene.clone();let shared=self.shared.as_ref();
+        let legacy_code = shader_for_pose(None,uniform)?.replace(
             "array<Pose,8>",
             &format!("array<Pose,{}>", s.visible_capacity()),
         );
         let source_code = scene
             .as_ref()
             .map(|scene| {
-                shader(Some(scene.profile)).map(|code| {
+                shader_for_pose(Some(scene.profile),uniform).map(|code| {
                     code.replace(
                         "array<Pose,8>",
                         &format!("array<Pose,{}>", s.visible_capacity()),
@@ -561,7 +564,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("cold StopSign mip/resource preparation"),
             });
-        let textures = mips::prepare(self, s, &mut encoder)?;
+        let textures = mips::prepare(&self.device,&self.queue, s, &mut encoder)?;
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -579,7 +582,7 @@ impl Renderer {
         let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained stop-sign poses"),
             size: pose_bytes(s) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: if uniform{wgpu::BufferUsages::UNIFORM}else{wgpu::BufferUsages::STORAGE} | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let material = self
@@ -597,7 +600,7 @@ impl Renderer {
                     binding: 0,
                     visibility: wgpu::ShaderStages::VERTEX,
                     ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        ty: if uniform{wgpu::BufferBindingType::Uniform}else{wgpu::BufferBindingType::Storage { read_only: true }},
                         has_dynamic_offset: false,
                         min_binding_size: std::num::NonZeroU64::new(pose_bytes(s) as u64),
                     },
@@ -645,7 +648,7 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: self.texture_filtering.authored(4),
+            anisotropy_clamp: self.filtering.authored(4),
             ..Default::default()
         });
         let pose_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -684,7 +687,7 @@ impl Renderer {
         });
         let make = |code: String, shared: Option<&wgpu::BindGroupLayout>, samples| {
             let mut groups = vec![
-                Some(&self.camera_layout),
+                Some(&self.camera),
                 Some(&pose_layout),
                 Some(&material_layout),
             ];
@@ -701,26 +704,23 @@ impl Renderer {
             let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                     label: Some("actual StopSign material families"),
                     source: wgpu::ShaderSource::Wgsl(code.into()),
-                },self.shadow_quality());
+                },self.shadows);
             std::array::from_fn(|role| {
                 pipeline(self, &module, &layout, role, shared.is_some(), samples)
             })
         };
         let legacy = make(legacy_code, None, 1);
         let pipelines = source_code.map(|code| make(code, shared, scene.as_ref().unwrap().samples));
-        self.device_loss
-            .poll_and_check(&self.device, &self.lighting_owner)?;
+        self.loss
+            .poll_and_check(&self.device, &self.lighting)?;
         let submission = self.queue.submit([encoder.finish()]);
         let validation = validation.pop();
         let oom = oom.pop();
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })?;
+        self.acknowledged(submission,"complete StopSign GPU acknowledgement").await?;
         let validation = validation.await;
         let oom = oom.await;
-        self.device_loss
-            .poll_and_check(&self.device, &self.lighting_owner)?;
+        self.loss
+            .poll_and_check(&self.device, &self.lighting)?;
         if let Some(e) = validation.or(oom) {
             anyhow::bail!("complete StopSign GPU preparation: {e}");
         }
@@ -738,8 +738,9 @@ impl Renderer {
         }
         let ready = ReadyStopSigns {
             owner: s.identity(),
-            renderer: self.hatch_owner.clone(),
-            generation: self.source_generation,
+            acknowledged:self.queue.clone(),
+            renderer: self.renderer.clone(),
+            generation: self.generation,
             scene,
             source: s.clone(),
             keys,
@@ -770,9 +771,26 @@ impl Renderer {
                 }
             }),
         };
-        ready.check(self)?;
         Ok(ready)
     }
+}
+impl Renderer{
+    pub fn stop_sign_preparation_bytes(&self,s:&PreparedStopSigns)->Result<PreparationBytes>{Ok(quote(s,self.stop_sign_plan(s)?))}
+    fn stop_sign_plan(&self,s:&PreparedStopSigns)->Result<PreparationPlan>{
+        let limits=self.device.limits();
+        #[cfg(target_arch="wasm32")]let portable=self.device.as_webgpu().is_none();
+        #[cfg(not(target_arch="wasm32"))]let portable=self.device.adapter_info().backend==wgpu::Backend::Gl;
+        let entries=if self.source_scene.as_ref().is_some_and(|s|s.profile()==SourceProfile::BaseLightingAtmosphereNoPost){
+            if portable{crate::shared_atmosphere::layout_entries_portable().to_vec()}else{crate::shared_atmosphere::layout_entries().to_vec()}
+        }else{crate::shared_lighting::layout_entries().to_vec()};
+        plan_with_entries(s,&limits,&entries)
+    }
+    pub fn request_stop_signs(&self,s:&PreparedStopSigns)->Result<StopSignsRequest>{
+        let plan=self.stop_sign_plan(s)?;
+        crate::building_plaster_mips::validate_format(self.adapter.get_texture_format_features(mips::FORMAT),self.adapter.get_downlevel_capabilities().flags)?;
+        Ok(StopSignsRequest{context:Preparation::new(self)?,source:s.clone(),plan,uniform:self.device.limits().max_storage_buffers_per_shader_stage==0})
+    }
+    pub async fn prepare_stop_signs(&self,s:&PreparedStopSigns)->Result<ReadyStopSigns>{let ready=self.request_stop_signs(s)?.run().await?;ready.check(self)?;Ok(ready)}
     pub fn install_stop_signs(
         &mut self,
         ready: ReadyStopSigns,

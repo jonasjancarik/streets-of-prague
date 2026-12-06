@@ -338,6 +338,7 @@ impl Roads {
         Ok(sop_core::lane_assist::speed_limit(best))
     }
     pub(super) fn index(&self)->Result<Arc<MapIndex>>{self.map.upgrade().context("actual Source topology map lifetime")}
+    pub(crate) fn tile_ready(&self,tile:TileId)->bool{self.rows.contains_key(&tile)}
     pub fn ready_tiles(&self) -> usize {
         self.rows.len()
     }

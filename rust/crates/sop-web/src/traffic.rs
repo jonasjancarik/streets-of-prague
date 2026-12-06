@@ -60,7 +60,7 @@ pub(crate) struct City{
     pub bridge:crate::native_motion_bridge::NativeMotionBridge,pub crowd:crate::native_crowd::NativeCrowd,pub contacts:crate::native_motion_bridge::cycles::NativeCycleContacts,pub people:crate::native_person_contacts::NativePersonContacts,pub plan:Box<ridden::State>,pub ids:CityIds,pub graph:sop_core::network::GraphBudget,
     pub take:crate::native_traffic_take::State,pub cycle_take:crate::native_cycle_take::State,pub carried:sop_core::driving::cycle::bags::Carried,pub wanted:crate::police::Law,pub witness_support:Option<[[f64;2];2]>,pub player_exit_support:Option<[[f64;2];2]>,pub pictures:Option<picture::Pictures>,pub view:Option<Box<crate::native_cycle_view::CycleView>>,pub primitives:Option<sop_physics::people_primitives::PeoplePrimitives>,pub coverage:std::sync::Arc<sop_world::streaming::Coverage>,pending:Option<step::Pending>,control:Option<(step::Scope,sop_core::driving::Controls,sop_core::vehicle::RoadConditions)>,pub epoch:u64,pub at:[f64;2],pub held:bool,queued:Option<(super::source::grounds::Key,roads::Metadata,sop_world::streaming::TemporaryCpu)>,metadata:Option<super::source::grounds::Key>,serial:u64,
     pub wait:Option<&'static str>,pub error:Option<String>,_credit:sop_world::streaming::TemporaryCpu,
-    pub stock:stock::State,arrival:people::Arrival,pub people_support:Option<[[f64;2];2]>,
+    pub stock:stock::State,pub buses:Option<Box<crate::scheduled_bus::State>>,arrival:people::Arrival,pub people_support:Option<[[f64;2];2]>,
     _graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>,
     _npc_impact_credit:sop_core::network::GraphMemory,
     pub police_air_seed:u32,police_prefix:bool,police_frozen:bool,
@@ -119,7 +119,7 @@ impl City{
         // Both components are paid: graph-owned banks once, wrapper-only
         // arrays separately. Vec growth cannot hide behind an idle allowance.
         ensure!(runtime.traffic.wrapper_retained_bytes()<=wrapper,"traffic actual wrapper allocation invoice");
-        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,arrival:Default::default(),people_support:None,_graph_credit:graph_credit,_npc_impact_credit:npc_impact_credit,police_air_seed,police_prefix:false,police_frozen:false,population}))
+        Ok(Box::new(Self{roads,runtime,bridge,crowd,contacts,people,plan,ids,graph,take:Default::default(),cycle_take:Default::default(),carried:Default::default(),wanted,witness_support:None,player_exit_support:None,pictures:None,view:None,primitives:None,coverage:coverage.clone(),pending:None,control:None,epoch,at:[0.,0.],held:false,queued:None,metadata:None,serial:0,wait:Some("source_streets"),error:None,_credit:credit,stock,buses:None,arrival:Default::default(),people_support:None,_graph_credit:graph_credit,_npc_impact_credit:npc_impact_credit,police_air_seed,police_prefix:false,police_frozen:false,population}))
     }
     pub fn metadata_current(&self,key:super::source::grounds::Key)->bool{key.epoch==self.epoch&&self.metadata==Some(key)}
     pub fn next_metadata(&mut self,coverage:&sop_world::streaming::Coverage)->Result<Option<super::source::grounds::Key>>{
@@ -129,13 +129,15 @@ impl City{
         if let Some(police)=self.wanted.police_mut()&&let Some(metadata)=police.metadata.as_mut(){
             let index=self.roads.index()?;
             let tiles=metadata.reconcile(&index,&self.roads,coverage,self.epoch,anchor,&police.owner)?;
-            self.roads.set_domain(tiles.iter().copied())?;
+            let bus=self.buses.as_ref().map(|b|b.owner.metadata_tiles()).unwrap_or(&[]);
+            self.roads.set_domain(tiles.iter().copied().chain(bus.iter().copied()))?;
         }else{self.roads.cold_domain(coverage,anchor)?;}
         if self.roads.retirement_pending&&!self.topology_sealed(){
             self.roads.retire_unborrowed()?;
             self.crowd.sync_graph(&self.roads.walk,self.roads.revision())?;
         }
-        let next=if self.arrival.ready{self.roads.missing_police_domain()?}else{self.roads.missing_radius(coverage,anchor,380.)?};
+        let bus_next=self.buses.as_ref().map(|b|b.owner.metadata_tiles()).unwrap_or(&[]).iter().copied().find(|tile|!self.roads.tile_ready(*tile));
+        let next=if bus_next.is_some(){bus_next}else if self.arrival.ready{self.roads.missing_police_domain()?}else{self.roads.missing_radius(coverage,anchor,380.)?};
         let Some(tile)=next else{return Ok(None);};
         if let Some(key)=self.metadata{return Ok(Some(key));}
         self.serial=self.serial.checked_add(1).ok_or_else(||anyhow::anyhow!("traffic graph serial overflow"))?;

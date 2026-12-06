@@ -17,8 +17,7 @@ struct Updater {
     no_flip: wgpu::Buffer,
 }
 impl Updater {
-    fn new(r: &Renderer) -> Self {
-        let device = &r.device;
+    fn new(device: &wgpu::Device) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("source Canvas mip layout"),
             entries: &building_plaster_mips::layout_entries(),
@@ -74,14 +73,14 @@ impl Updater {
     }
     fn upload(
         &self,
-        r: &Renderer,
+        device:&wgpu::Device,
+        queue:&wgpu::Queue,
         texture: &wgpu::Texture,
         layer: u32,
         t: &Texture,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        let device = &r.device;
-        r.queue.write_texture(
+        queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
                 mip_level: 0,
@@ -174,12 +173,13 @@ impl Textures {
             "stop image upload dimensions"
         );
         self.updater
-            .upload(r, &self._textures[group], layer, t, encoder);
+            .upload(&r.device,&r.queue, &self._textures[group], layer, t, encoder);
         Ok(())
     }
 }
 pub fn prepare(
-    r: &Renderer,
+    device:&wgpu::Device,
+    queue:&wgpu::Queue,
     source: &PreparedStopSigns,
     encoder: &mut wgpu::CommandEncoder,
 ) -> Result<Textures> {
@@ -218,7 +218,7 @@ pub fn prepare(
     let dims = [(320, 1024), (256, 48), (64, 64)];
     let textures = std::array::from_fn(|g| {
         let (w, h) = dims[g];
-        r.device.create_texture(&wgpu::TextureDescriptor {
+        device.create_texture(&wgpu::TextureDescriptor {
             label: Some("retained Source stop Canvas slots"),
             size: wgpu::Extent3d {
                 width: w,
@@ -233,13 +233,13 @@ pub fn prepare(
             view_formats: &[],
         })
     });
-    let updater = Updater::new(r);
+    let updater = Updater::new(device);
     let mut layers = vec![0; source.textures().len()];
     for (g, ids) in groups.iter().enumerate() {
         for (layer, &id) in ids.iter().enumerate() {
             layers[id] = layer as u32;
             updater.upload(
-                r,
+                device,queue,
                 &textures[g],
                 layer as u32,
                 &source.textures()[id],
