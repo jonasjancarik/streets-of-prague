@@ -124,6 +124,8 @@ pub struct SourceFramePacket {
     street_lamps:Option<crate::street_lamps::Input>,
     sun_shadows:Option<crate::sun_shadows::Input>,
     people_simple:bool,
+    #[cfg(not(target_arch="wasm32"))]
+    car_probe:Option<crate::car_probe::Input>,
     post:Option<crate::source_post::PostFrame>,
     /// Source wet-street mirror (mirror.ts renderMirror) for this camera/extent.
     mirror:Option<crate::source_mirror::MirrorFrame>,
@@ -158,6 +160,8 @@ pub(crate) struct AtmosphericFrame {
     pub view: AtmosphereView,
 }
 impl SourceFramePacket {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn with_car_probe(mut self,input:crate::car_probe::Input)->Self{self.car_probe=Some(input);self}
     pub fn with_people_shadows(mut self,simple:bool)->Self{self.people_simple=simple;self}
     pub fn with_standing_signs(mut self,enabled:bool)->Self{self.standing_signs=enabled;self}
     pub fn with_charles_stone(mut self,street:bool)->Result<Self>{let cut=self.native_windows.as_ref().context("Charles actual Source cut frame")?.source_cut();self.charles_stone=Some(crate::charles_stone::Input{street,cut});Ok(self)}
@@ -212,6 +216,8 @@ impl SourceFramePacket {
             native_setts:false,land_use:None,mapped_fences:None,street_vegetation:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,sun_shadows:None,people_simple:false,
             post:None,
             mirror:None,
+            #[cfg(not(target_arch="wasm32"))]
+            car_probe:None,
             charles_arches:false,standing_signs:false,
             charles_statues:(0,false),
             charles_stone:None,
@@ -587,6 +593,8 @@ pub struct ReadySourceScene {
     dome: Option<crate::antialiasing::Pipeline>,
 }
 impl ReadySourceScene {
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn probe_world_recipe(&self)->&crate::antialiasing::Pipeline{&self.world[0]}
     pub(super) fn city_token(&self) -> &Arc<()> {
         &self.token
     }
@@ -1399,6 +1407,8 @@ impl Renderer {
         packet: &SourceFramePacket,
         frame: Option<u64>,
     ) -> Result<DrawStats> {
+        #[cfg(not(target_arch="wasm32"))]
+        let probe_origin=camera.eye;
         let source = self
             .source_scene
             .as_ref()
@@ -1812,6 +1822,8 @@ impl Renderer {
         {let(bytes,calls)=self.flush_umbrellas();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
+        #[cfg(not(target_arch="wasm32"))]
+        let probe_advance=self.encode_car_probe(&mut encoder,source,packet,probe_origin,MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs},&mut stats)?;
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
         // main.ts: the river mirror, then the wet-street mirror, then the view.
@@ -2455,7 +2467,13 @@ impl Renderer {
         }
         stats.encode_ms = elapsed(start);
         let submit = self.profiling.then(Instant::now);
-        self.queue.submit([encoder.finish()]);
+        #[cfg(not(target_arch="wasm32"))]
+        if let (Some(p),Some(a))=(&self.car_probe,&probe_advance){let(b,c)=p.upload(self,a);stats.upload_bytes+=b;stats.upload_calls+=c;}
+        let submission=self.queue.submit([encoder.finish()]);
+        #[cfg(not(target_arch="wasm32"))]
+        if let (Some(p),Some(a))=(&self.car_probe,probe_advance){p.submitted(a,submission);}
+        #[cfg(target_arch="wasm32")]
+        let _=submission;
         if let (Some(portraits), Some(drawn)) = (&self.portraits, portraits_drawn) {
             portraits.submitted(drawn);
         }
@@ -2531,7 +2549,60 @@ pub(crate) struct MirrorFacades<'a> {
     shop_signs: Option<(&'a crate::native_shop_signs::ReadyNativeShopSigns, &'a crate::native_stone::ReadyNativeStone)>,
 }
 
+/// Both passes consume the same Source MIRROR layer and genuine material banks.
+/// Probe capture hides every car-environment reader, so no bind group in the
+/// capture references any subresource of the whole cube array being written.
+struct SecondaryTarget<'a>{
+ colour:&'a wgpu::TextureView,resolve:Option<&'a wgpu::TextureView>,depth:&'a wgpu::TextureView,shared:&'a wgpu::BindGroup,
+ #[cfg(not(target_arch="wasm32"))]probe:Option<&'a crate::car_probe::Ready>,
+}
+impl SecondaryTarget<'_>{
+ fn is_probe(&self)->bool{#[cfg(not(target_arch="wasm32"))]{self.probe.is_some()}#[cfg(target_arch="wasm32")]{false}}
+ fn draw_lamps<'a>(&'a self,l:&'a crate::street_lamps::Ready,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats,glass:bool){
+  #[cfg(not(target_arch="wasm32"))]
+  if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.lamps{l.draw_probe(p,d,glass,rows.each_ref().map(|r|&r.one));}return;}
+  l.draw_mirrored(p,d,glass);
+ }
+ fn draw_signals<'a>(&'a self,h:&'a crate::signal_heads::ReadySignalHeads,p:&mut wgpu::RenderPass<'a>,d:&mut crate::signal_heads::DrawCounts,b:&wgpu::BindGroup){
+  #[cfg(not(target_arch="wasm32"))]
+  if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.signals{h.draw_from_with(p,d,b,Some(std::array::from_fn(|i|std::array::from_fn(|j|&rows[i*5+j].one))));}return;}
+  h.draw_from(p,d,b);
+ }
+ fn draw_trams<'a>(&'a self,t:&'a crate::tram_service::ReadyTrams,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats){
+  #[cfg(not(target_arch="wasm32"))]
+  if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.trams{t.draw_with(p,self.shared,d,Some(rows.each_ref().map(|r|&r.one)));}return;}
+  t.draw(p,self.shared,d);
+ }
+ fn draw_trees<'a>(&'a self,t:&'a crate::standing_trees::Ready,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats){
+  #[cfg(not(target_arch="wasm32"))]
+  if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.trees{t.draw_probe(p,d,&rows[0].one);}return;}
+  t.draw(p,d);
+ }
+}
+
 impl Renderer {
+ #[cfg(not(target_arch="wasm32"))]
+ fn encode_car_probe(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,packet:&SourceFramePacket,origin:[f64;3],kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<Option<crate::car_probe::Advance>>{
+  let Some(probe)=&self.car_probe else{ensure!(!packet.car_probe.is_some_and(|i|i.on),"Source car probe requested before genuine preparation");return Ok(None);};
+  probe.check(self)?;
+  if !probe.queue_ready(self)?{return Ok(None);}
+  let mut next=*probe.state.lock().unwrap();
+  let camera=match packet.car_probe{Some(input)=>next.next(input,origin)?,None=>{
+   if next.uniform==*probe.uploaded.lock().unwrap(){return Ok(None);}None
+  }};
+  // Capture uses the previous completed sun map. Its private uniform snapshots
+  // the matching matrix BEFORE this frame's main sun preparation changes it.
+  let atmosphere=self.shared_atmosphere.as_ref().context("Source probe atmosphere")?;
+  let sun=atmosphere.sun_shadows.last.lock().unwrap().map_or(crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]},|last|last.uniform);
+  let mut lamp=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|l|l.uniform);lamp.control[1]=0.;
+  let families=if let Some(face)=camera{
+   let families=probe.camera.prepare_families(&self.device,&face.frame,kits.stone.map(|(kit,frame,_)|(kit,frame)),self.signal_heads.as_ref())?;
+   let shared=probe.shared.lock().map_err(|_|anyhow::anyhow!("Source probe atmosphere bindings poisoned"))?;
+   self.encode_secondary(encoder,source,&probe.camera,SecondaryTarget{colour:&probe.faces[face.layer as usize],resolve:None,depth:&probe.depth,shared:&shared,probe:Some(probe)},&face.frame,&families,packet,kits,stats)?;
+   Some(families)
+  }else{None};
+  Ok(Some(crate::car_probe::Advance{next,camera,families,lamp,sun}))
+ }
  /// Source renderMirror (mirror.ts drawPlane), encoded before the scene pass:
  /// only what Source marks `mirrored` (MIRROR_LAYER), from the reflected camera
  /// (its own uniform and bind group), into this target's half-size mirror,
@@ -2552,15 +2623,20 @@ impl Renderer {
  #[allow(clippy::too_many_arguments, reason = "the scene pass's resolved owners, passed through unchanged")]
  fn encode_mirror(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,mt:&crate::source_mirror::MirrorTarget,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<()>{
   let shared=self.shared_atmosphere.as_ref().map(|a|&a.bind).context("mirror shared atmosphere owner absent")?;
+  self.encode_secondary(encoder,source,m,SecondaryTarget{colour:&mt.color,resolve:mt.resolve.as_ref(),depth:&mt.depth,shared,#[cfg(not(target_arch="wasm32"))]probe:None},frame,families,packet,kits,stats)
+ }
+ #[allow(clippy::too_many_arguments,reason="same checked Source MIRROR layer and dedicated target owners")]
+ fn encode_secondary(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,secondary:SecondaryTarget<'_>,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<()>{
+  let shared=secondary.shared;
   let vp=frame.view_projection;let mut d=DrawStats::default();let(mut facades,mut culled,mut typed_draws)=(0u64,0u64,0u64);
   let MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs}=kits;
   let binds=m.binds();
   let facade_bind=binds.facade().filter(|_|families.facade_ready());
   let signal_bind=binds.signal().filter(|_|families.signal_ready());
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{
-    label:Some("Source wet-street mirror: MIRROR_LAYER from the reflected camera"),
-    color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&mt.color,depth_slice:None,resolve_target:mt.resolve.as_ref(),ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),store:if mt.resolve.is_some(){wgpu::StoreOp::Discard}else{wgpu::StoreOp::Store}}})],
-    depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&mt.depth,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Discard}),stencil_ops:None}),
+    label:Some(if secondary.is_probe(){"Source car probe: MIRROR layer without car readers"}else{"Source wet-street mirror: MIRROR_LAYER from the reflected camera"}),
+    color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:secondary.colour,depth_slice:None,resolve_target:secondary.resolve,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),store:if secondary.resolve.is_some(){wgpu::StoreOp::Discard}else{wgpu::StoreOp::Store}}})],
+    depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:secondary.depth,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Discard}),stencil_ops:None}),
     timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
   pass.set_bind_group(0,m.camera_bind(),&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,shared,&[]);
   // Buildings and walls (tiles.ts, streetFacades.ts, their shop boards): the
@@ -2589,6 +2665,13 @@ impl Renderer {
      F::Paint if typed=>{let(kit,stone,windows)=paint.unwrap();kit.bind(&mut pass,stone,windows);}
      _=>{pass.set_pipeline(&source.world[0]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
     }
+    #[cfg(not(target_arch="wasm32"))]
+    if let Some(probe)=secondary.probe{
+     let p=&probe.pipelines;let pipeline=if !typed{&p.world.one}else{match chunk.family{
+      F::Stone=>&p.stone.as_ref().unwrap()[0].one,F::Display=>&p.display.as_ref().unwrap()[0].one,
+      F::Shell|F::Shelter=>&p.windows.as_ref().unwrap()[1].one,F::RoofSurface|F::RoofClutter|F::OsmBuilding=>&p.windows.as_ref().unwrap()[2].one,F::Atlas=>&p.windows.as_ref().unwrap()[0].one,
+      F::Masonry=>&p.masonry.as_ref().unwrap()[0].one,F::Metal=>&p.metals.as_ref().unwrap()[0].one,F::Finish=>&p.finish.as_ref().unwrap()[0].one,F::Paint=>&p.paint.as_ref().unwrap()[0].one,F::ShopSign=>&p.shops.as_ref().unwrap()[0].one}};pass.set_pipeline(pipeline);
+    }
     // Every typed bind above ends on the kit's own (scene) transforms.
     if typed&&let Some(b)=facade_bind{pass.set_bind_group(2,b,&[]);}
     facade_state=Some(state);
@@ -2598,10 +2681,11 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   // Lamps (lamps.ts models, close lanterns, knocked posts; no banners or
   // cables) and signals (signals.ts poles/boxes/lamps, reflected View).
-  if packet.street_lamps.is_some()&&let Some(l)=&self.street_lamps{l.draw_mirrored(&mut pass,&mut d,false);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-  if let (Some(heads),Some(b))=(&self.signal_heads,signal_bind){let mut c=crate::signal_heads::DrawCounts::default();heads.draw_from(&mut pass,&mut c,b);d.triangles+=c.triangles;stats.mirror_signal_heads=c.heads;pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if packet.street_lamps.is_some()&&let Some(l)=&self.street_lamps{secondary.draw_lamps(l,&mut pass,&mut d,false);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let (Some(heads),Some(b))=(&self.signal_heads,signal_bind){let mut c=crate::signal_heads::DrawCounts::default();secondary.draw_signals(heads,&mut pass,&mut c,b);d.triangles+=c.triangles;if !secondary.is_probe(){stats.mirror_signal_heads=c.heads;}pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Road vehicles (CarPool, every kind) and trams. Distant traffic: every
   // instance (its unculled caster ranges), not only those the scene camera kept.
+  if !secondary.is_probe(){
   if let (Some(cars),Some(pipeline))=(&self.city_cars,source.traffic.as_ref()){cars.draw_sun_shadow(&mut pass,pipeline,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(cars)=&self.near_city_cars{cars.draw(&mut pass,&mut d,true,false);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(cars)=&self.police_cars{cars.draw(&mut pass,&mut d,true,false);pass.set_bind_group(2,&source.empty,&[]);}
@@ -2611,22 +2695,29 @@ impl Renderer {
   if let Some(p)=&self.heavy_road{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(p)=&self.ambulance_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(p)=&self.fire_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-  if let Some(p)=&self.tram_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  }
+  if let Some(p)=&self.tram_service{secondary.draw_trams(p,&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Two-wheelers (CarPool's bikes/motorbikes and their parcels) and cycleCranks.
+  if !secondary.is_probe(){
   if let Some(cycles)=&self.city_cycles{cycles.draw(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_mirror_hatch(&mut pass,source,false,&mut d)?{pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  }
   // Trees (vegetation.ts).
-  if let Some(trees)=&self.standing_trees{trees.draw(&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(trees)=&self.standing_trees{secondary.draw_trees(trees,&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Glazing, then the lamps' panes and upward glows (mirroredGlow), last as in the scene.
+  if !secondary.is_probe(){
   if let Some(cars)=&self.near_city_cars{cars.draw(&mut pass,&mut d,true,true);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(cars)=&self.police_cars{cars.draw(&mut pass,&mut d,true,true);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_formed_sedan(&mut pass,&mut d,true){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_formed_coupe(&mut pass,&mut d,true){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_mirror_hatch(&mut pass,source,true,&mut d)?{pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-  if packet.street_lamps.is_some()&&let Some(l)=&self.street_lamps{l.draw_mirrored(&mut pass,&mut d,true);}
   }
+  if packet.street_lamps.is_some()&&let Some(l)=&self.street_lamps{secondary.draw_lamps(l,&mut pass,&mut d,true);}
+  }
+  if secondary.is_probe(){stats.car_probe_passes+=1;stats.car_probe_facade_draws+=facades;stats.car_probe_triangles+=d.triangles;}else{
   stats.mirror_passes=1;stats.mirror_facade_draws=facades;stats.mirror_culled=culled;stats.mirror_triangles=d.triangles;
   stats.mirror_typed_facade_draws=typed_draws;stats.mirror_lamp_glows=d.street_lamp_glows;stats.mirror_cycle_instances=d.city_cycle_instances;
+  }
   Ok(())
  }
  /// Same two independent Hatch owners and cockpit masks as the main pass.

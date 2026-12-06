@@ -1,7 +1,7 @@
 use super::*;
 
 const NATIVE: Supports = Supports {
-    people_shadows:false,
+    people_shadows:false,probe:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: true,
     motion_blur: true,
@@ -919,4 +919,12 @@ fn source_people_shadow_chips_keep_street_policy_and_secondary_host_gate(){
  assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::PeopleShadows(true)));s.graphics.people_simple=Some(true);assert_eq!(p.input(Key::Left,s),Action::Edit(Edit::PeopleShadows(false)));assert_eq!(p.input(Key::Right,s),Action::Consumed);
  for lang in [Lang::Cs,Lang::En]{p.set_language(lang);for line in p.rows(s){assert!(line.chars().count()<=WIDTH,"{lang:?}: {line}");}let items=p.items(s);assert!(items.rows[5].editable);assert_eq!(items.rows[5].row,Row::PeopleShadows);assert_eq!(p.pointer_item(FIRST_ROW+5),Some(5));}
  s.supports.people_shadows=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);s.supports.people_shadows=true;s.graphics.ground_preparing=true;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+}
+
+#[test]
+fn actual_car_probe_row_uses_source_chips_and_secondary_host_gate(){
+ let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports.shadows=true;s.supports.probe=true;p.input(Key::Activate,s);select(&mut p,Row::CarProbe);
+ assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Probe(true)));s.graphics.probe=Some(true);assert_eq!(p.input(Key::Left,s),Action::Edit(Edit::Probe(false)));assert_eq!(p.input(Key::Right,s),Action::Consumed);
+ for lang in [Lang::Cs,Lang::En]{p.set_language(lang);for line in p.rows(s){assert!(line.chars().count()<=WIDTH,"{lang:?}: {line}");}let items=p.items(s);assert_eq!(items.row_count,8);assert_eq!(items.rows[6].row,Row::CarProbe);assert!(items.rows[6].editable);assert_eq!(p.pointer_item(FIRST_ROW+6),Some(6));}
+ s.supports.probe=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);s.supports.probe=true;s.graphics.ground_preparing=true;assert_eq!(p.input(Key::Activate,s),Action::Consumed);
 }

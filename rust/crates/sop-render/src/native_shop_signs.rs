@@ -352,3 +352,6 @@ impl crate::Renderer {
         }
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl ReadyNativeShopSigns{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;1]{[&self.pipeline]}}

@@ -300,8 +300,21 @@ mod tests {
     #[test]
     fn every_coherent_family_shader_validates_without_gpu() {
         fn validate(source:&str)->Result<(),String>{
+            #[cfg(not(target_arch="wasm32"))]
+            let source=crate::car_probe::installed_shader(source.into()).map_err(|e|format!("Native probe creation adapter: {e:#}"))?;
+            #[cfg(not(target_arch="wasm32"))]
+            let source=source.as_ref();
             let module=wgpu::naga::front::wgsl::parse_str(source).map_err(|e|e.emit_to_string(source))?;
-            wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).map_err(|e|format!("{e:?}"))?;Ok(())
+            let caps=if source.contains("BEGIN_NATIVE_CAR_PROBE"){wgpu::naga::valid::Capabilities::CUBE_ARRAY_TEXTURES}else{wgpu::naga::valid::Capabilities::empty()};
+            let info=wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),caps).validate(&module).map_err(|e|format!("{e:?}"))?;
+            // Count the actual active globals of EACH entry; declaring an unused
+            // helper does not consume that entry's texture/sampler budget.
+            for(i,entry)in module.entry_points.iter().enumerate(){
+                let active=info.get_entry_point(i);let(mut images,mut samplers)=(0,0);
+                for(handle,g)in module.global_variables.iter(){if active[handle].is_empty(){continue;}match module.types[g.ty].inner{wgpu::naga::TypeInner::Image{..}=>images+=1,wgpu::naga::TypeInner::Sampler{..}=>samplers+=1,_=>{}}}
+                if images>16||samplers>16{return Err(format!("{:?}/{} actual Native image/sampler union {images}/{samplers} exceeds16",entry.stage,entry.name));}
+            }
+            Ok(())
         }
         // One coherent run reports every actual family failure, rather than
         // concealing later failures behind the first parser/validator panic.

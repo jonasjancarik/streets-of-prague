@@ -6,6 +6,7 @@ mod native_photo_main;
 mod native_post_main;
 mod native_render_targets;
 mod native_antialiasing;
+mod native_car_probe;
 mod native_mirror_main;
 mod native_river_mirror_main;
 /// Source car environment atlas inputs (kinds of area, per-picture frame).
@@ -2079,7 +2080,7 @@ impl App {
         let starter=if let Some((_,random))=&mut startup_random{
             let stream=self.streaming.as_ref().context("startup graph absent")?;
             let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(stream.navigation.drive.budget(),1024)?};
-            
+
             let stock=self.startup_stock.as_mut().context("startup selection absent")?;
             self.parking.initialize_departures(self.scene_epoch.checked_add(1).context("pavement startup epoch")?,random)?;
             ids.source_loose_append_room(2)?;
@@ -2172,7 +2173,7 @@ impl App {
                 Some(ids) => ids.clone(),
                 None => sop_core::city_identity::CityIds::new(graph.budget(), 1024)?,
             };
-            
+
             let gpu = self.gpu.as_ref().context("Sedan renderer absent")?;
             let near = self
                 .near_traffic_source
@@ -2221,7 +2222,7 @@ impl App {
                 Some(ids) => ids.clone(),
                 None => sop_core::city_identity::CityIds::new(budget, 1024)?,
             };
-            
+
             let gpu = self.gpu.as_ref().context("cycle renderer absent")?;
             let view = self.cycle_visuals.as_ref().context("cycle assets absent")?;
             let candidate = native_cycle_scene::prepare_with_original(
@@ -3019,7 +3020,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -3076,6 +3077,7 @@ impl App {
                 textures:self.texture_setting_available(),
                 antialiasing:self.antialiasing_edit_available(),
                 people_shadows:self.people_shadows_edit_available(),
+                probe:self.car_probe_edit_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5436,6 +5438,13 @@ impl App {
             Ok((resolution,extent,credit,render_samples))
         })();
         let (resolution,target_extent,target_credit,render_samples)=match target_inputs{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source target admission: {error:#}")));return;}};
+        // Immutable accepted request captured BEFORE spawn: no non-Send App
+        // borrow enters the constructor future. Both complete loans precede GPU.
+        let probe_credit=if self.graphics_settings.inputs().probe&&source_atmosphere{
+            match self.streaming.as_ref().context("Source probe needs the actual Cache").and_then(|s|sop_render::car_probe::Reservation::reserve(&s.cache)){
+                Ok(c)=>Some(c),Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source probe admission: {error:#}")));return;}
+            }
+        }else{None};
         // Source blinkers (Native only): funded in the same Cache BEFORE the
         // kit exists. Refusal prepares no kit; the rest of the GPU is unchanged.
         let indicator_credit=if source_lighting{self.streaming.as_ref().and_then(|s|match native_navigation_indicators::Credit::reserve(&s.cache){Ok(c)=>Some(c),Err(error)=>{tracing::warn!(%error,"Source indicators unfunded; no kit prepared");None}})}else{None};
@@ -5933,6 +5942,7 @@ impl App {
                         Err(error) => metro_error = Some(format!("{error:#}")),
                     }
                 }
+                if let Some(credit)=probe_credit{renderer.prepare_car_probe(credit).await?;}
                 if immediate {
                     anyhow::ensure!(
                         surface
@@ -9855,8 +9865,9 @@ impl ApplicationHandler<Event> for App {
                             self.car_areas.poll_loaded();
                             let parking_handoff=match native_parking_picture::CacheHandoff::prepare(&stream.cache,self){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("retained car picture incoming Cache: {e:#}"));return;}};
                             let target_handoff=match native_render_targets::CacheHandoff::prepare(&stream.cache,self.gpu.as_deref()){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("Source target incoming Cache prepayment: {e:#}"));return;}};
+                            let probe_handoff=match sop_render::car_probe::CacheHandoff::prepare(&stream.cache,self.gpu.as_ref().map(|g|&g.renderer)){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("Source car probe incoming Cache prepayment: {e:#}"));return;}};
                             let indicator_handoff=match native_navigation_indicators::CacheHandoff::prepare(&stream.cache,self.gpu.as_deref()){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("Source indicator incoming Cache prepayment: {e:#}"));return;}};
-                            if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);parking_handoff.publish(self);target_handoff.publish(self.gpu.as_deref_mut());indicator_handoff.publish(self.gpu.as_deref_mut());},
+                            if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);parking_handoff.publish(self);target_handoff.publish(self.gpu.as_deref_mut());indicator_handoff.publish(self.gpu.as_deref_mut());probe_handoff.publish(self.gpu.as_mut().map(|g|&mut g.renderer));},
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));
                             return;

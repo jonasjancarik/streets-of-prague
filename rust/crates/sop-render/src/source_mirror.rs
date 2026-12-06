@@ -197,9 +197,15 @@ impl ReadyMirror {
                 frame.signal_view(eye, controls)
             })
             .transpose()?;
+        self.prepare_bindings(device,stone.map(|(kit,_)|kit),signals)?;
+        Ok(FamilyUploads { facade, signal })
+    }
+    /// Cold prewarm for a probe's real installed owners, without fabricating a
+    /// frame or writing the current scene's uniforms.
+    pub(crate) fn prepare_bindings(&self,device:&wgpu::Device,stone:Option<&crate::native_stone::ReadyNativeStone>,signals:Option<&crate::signal_heads::ReadySignalHeads>)->Result<()>{
         let mut binds = self.binds.lock().map_err(|_| anyhow::anyhow!("mirror family bindings poisoned"))?;
         match stone {
-            Some((kit, _)) => {
+            Some(kit) => {
                 if !binds.facade.as_ref().is_some_and(|(t, _)| t.upgrade().is_some_and(|t| Arc::ptr_eq(&t, &kit.token))) {
                     let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("Source mirror facade reflected StoneTransforms"),
@@ -221,7 +227,7 @@ impl ReadyMirror {
             }
             None => binds.signal = None,
         }
-        Ok(FamilyUploads { facade, signal })
+        Ok(())
     }
     /// The prepared family uploads (their own buffers): (bytes, calls).
     pub(crate) fn upload_families(&self, queue: &wgpu::Queue, u: &FamilyUploads) -> (u64, u64) {
@@ -330,9 +336,12 @@ impl Renderer {
     }
     /// The mirror owner for this scene's sample count. Needs the Source ground
     /// hook (a prepared ground material): without ground nothing reads it.
-    pub async fn prepare_source_mirror(&self, samples: u32) -> Result<ReadyMirror> {
+    pub async fn prepare_source_mirror(&self,samples:u32)->Result<ReadyMirror>{self.prepare_mirror_camera(samples,true).await}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) async fn prepare_probe_camera(&self)->Result<ReadyMirror>{self.prepare_mirror_camera(1,false).await}
+    async fn prepare_mirror_camera(&self, samples: u32, match_scene:bool) -> Result<ReadyMirror> {
         ensure!(self.ground_mirror.is_some(), "mirror needs a prepared Source ground material");
-        if let Some(scene) = &self.source_scene {
+        if match_scene&&let Some(scene) = &self.source_scene {
             ensure!(scene.sample_count() == samples, "mirror/scene sample count mismatch");
         }
         crate::source_scene::validate_multisample_formats(

@@ -66,7 +66,7 @@ pub enum Row {
     WetStreets,
     Water,
     MotionBlur,
-    SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, ShadowBack,
+    SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, CarProbe, ShadowBack,
     MaterialLook,CloseRelief,StreetDetail,GroundFine,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,
 }
 pub const ORDER: [Row; 6] = [
@@ -85,7 +85,7 @@ pub const GRAPHICS_ORDER: [Row; 6] = [
     Row::Water,
     Row::MotionBlur,
 ];
-const SHADOW_ORDER:[Row;7]=[Row::SunSize,Row::ShadowEdges,Row::SunUpdates,Row::LampLevel,Row::LampSize,Row::PeopleShadows,Row::ShadowBack];
+const SHADOW_ORDER:[Row;8]=[Row::SunSize,Row::ShadowEdges,Row::SunUpdates,Row::LampLevel,Row::LampSize,Row::PeopleShadows,Row::CarProbe,Row::ShadowBack];
 const SUN_SIZES:[u32;5]=[512,1024,2048,4096,8192];
 const SUN_NAMES:[&str;5]=["Very coarse (512)","Coarse (1024)","Normal (2048)","Sharp (4096)","Sharpest (8192, demanding)"];
 const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
@@ -123,6 +123,7 @@ pub enum Edit {
     Sharpness(u8),
     Samples(u32),
     PeopleShadows(bool),
+    Probe(bool),
     Textures(bool),
     Look(bool),
     CloseRelief(bool),
@@ -157,6 +158,7 @@ pub struct Supports {
     pub textures:bool,
     pub antialiasing:bool,
     pub people_shadows:bool,
+    pub probe:bool,
     pub first_person: bool,
     /// The host draws a driving motion-blur pass that reads the preference.
     pub motion_blur: bool,
@@ -186,6 +188,7 @@ pub struct Graphics {
     pub sharpness:Option<u8>,
     pub samples:Option<u32>,
     pub people_simple:Option<bool>,
+    pub probe:Option<bool>,
     pub textures_requested_half:Option<bool>,
     pub textures_active_half:Option<bool>,
     pub sharpness_fixed:bool,
@@ -223,7 +226,7 @@ impl Default for Graphics {
             materials:Default::default(),
             ground_preparing:false,
             filtering:Some(2),
-            sharpness:Some(3),sharpness_fixed:false,samples:Some(4),people_simple:Some(false),
+            sharpness:Some(3),sharpness_fixed:false,samples:Some(4),people_simple:Some(false),probe:Some(false),
             textures_requested_half:Some(false),textures_active_half:None,
             look_ready:false,
             auto_tier: Tier::High,
@@ -436,6 +439,7 @@ impl Panel {
             Row::RoofControls if step==0=>{self.page=Page::Roofs;self.selected=0;self.cache=None;Action::Consumed},
             Row::RoofBack if step==0=>{self.page=Page::Materials;self.selected=4;self.cache=None;Action::Consumed},
             Row::RoofDetail=>on_off(g.materials.roofs,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(on)))),
+            Row::CarProbe=>chip(usize::from(g.probe.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Probe(i==1))),
             Row::PeopleShadows=>chip(usize::from(g.people_simple.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::PeopleShadows(i==1))),
             Row::Antialiasing=>chip(usize::from(g.samples.unwrap_or(4)==4),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Samples(if i==0{0}else{4}))),
             Row::TextureResolution=>chip(usize::from(!g.textures_requested_half.unwrap_or(false)),2,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Textures(i==0))),
@@ -624,6 +628,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::RoofClutter=>("Chimneys and roof clutter",on(g.materials.clutter)),
         Row::CanopyLeaves=>("Leaves on tree crowns",on(g.materials.canopy)),
         Row::LightBeams=>("Light beams and glints",on(g.materials.lights)),
+        Row::CarProbe=>("Cars mirror the street",if g.probe==Some(true){"On"}else if g.probe==Some(false){"Off"}else{"Custom (kept)"}),
         Row::PeopleShadows=>("People’s shadows",if g.people_simple==Some(true){"Simple"}else if g.people_simple==Some(false){"Their own shape"}else{"Custom (kept)"}),
         Row::Antialiasing=>("Smooth edges (MSAA)",match g.samples{Some(0)=>"Off",Some(4)=>"4×",_=>"Custom (kept)"}),
         Row::TextureResolution=>("Texture resolution (from the next start)",match g.textures_requested_half{Some(true)=>"Half",Some(false)=>"Full",None=>"Custom (kept)"}),
@@ -684,6 +689,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
         Row::MaterialLook=>s.graphics.look_ready,
         Row::RoofControls|Row::RoofBack=>true,
+        Row::CarProbe=>s.supports.probe&&!s.graphics.ground_preparing,
         Row::PeopleShadows=>s.supports.people_shadows&&!s.graphics.ground_preparing,
         Row::Antialiasing=>s.supports.antialiasing&&!s.graphics.ground_preparing,
         Row::TextureResolution=>s.supports.textures&&!s.graphics.ground_preparing,
@@ -721,6 +727,9 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::RoofDetail|Row::RoofClutter if !s.supports.roof_quality=>waiting,
         Row::CanopyLeaves if !s.supports.canopy=>waiting,
         Row::LightBeams if !s.supports.light_fx=>waiting,
+        Row::CarProbe if g.refused==Some(Row::CarProbe)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::CarProbe if !s.supports.probe=>waiting,
+        Row::CarProbe=>custom,
         Row::PeopleShadows if g.refused==Some(Row::PeopleShadows)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::PeopleShadows if !s.supports.people_shadows=>waiting,
         Row::PeopleShadows=>"STREET VIEWS ALWAYS USE THEIR OWN SHAPE",
@@ -801,6 +810,7 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Texture resolution (from the next start)"=>"Rozlišení textur (od příštího spuštění)",
         "APPLIES THE NEXT TIME THE GAME STARTS"=>"PROJEVÍ SE PŘI PŘÍŠTÍM SPUŠTĚNÍ HRY",
         "Full"=>"Plné",
+        "Cars mirror the street"=>"Auta zrcadlí ulici",
         "Smooth edges (MSAA)"=>"Vyhlazování hran (MSAA)",
         "Sharpness"=>"Ostrost",
         "Up to 0.75×"=>"Nejvýše 0,75×",

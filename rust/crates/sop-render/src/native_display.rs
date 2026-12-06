@@ -386,3 +386,6 @@ impl crate::Renderer {
         self.retained_native_display_buffer_bytes() + self.retained_native_display_texture_bytes()
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl ReadyNativeDisplay{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;1]{[&self.pipeline]}}

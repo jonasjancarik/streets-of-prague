@@ -66,6 +66,8 @@ pub(crate) fn create(
     device: &wgpu::Device,
     mut desc: wgpu::ShaderModuleDescriptor<'_>,
 ) -> wgpu::ShaderModule {
+    #[cfg(not(target_arch="wasm32"))]
+    {desc.source=match desc.source{wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(match crate::car_probe::installed_shader(source){Ok(source)=>source,Err(error)=>Cow::Owned(format!("// Native Source probe refused: {error:#}\n@fragment fn source_probe_refused()->@location(0) vec4<f32>{{return SOURCE_PROBE_PREPARATION_REFUSED;}}"))}),other=>other};}
     if is_gl(device) {
         desc.source = match desc.source {
             wgpu::ShaderSource::Wgsl(source) => wgpu::ShaderSource::Wgsl(posed(source)),

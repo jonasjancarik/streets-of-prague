@@ -61,6 +61,8 @@ pub mod source_streaks;
 pub mod light_fx;
 /// Source car environment atlas (reflections.ts strips, car paint/glass gloss).
 pub mod car_environment;
+#[cfg(not(target_arch="wasm32"))]
+pub mod car_probe;
 mod shelter_chips;
 mod source_shaders;
 pub mod source_wear;
@@ -222,6 +224,10 @@ pub struct Renderer {
     light_fx:Option<light_fx::Ready>,
     /// Source car environment (strips + 16 B frame) shared by every car family.
     car_environment: Option<car_environment::CarEnvironment>,
+    #[cfg(not(target_arch="wasm32"))]
+    car_probe:Option<Box<car_probe::Ready>>,
+    #[cfg(not(target_arch="wasm32"))]
+    car_probe_failed:Option<car_probe::Reservation>,
     shelter_chips:Option<shelter_chips::Ready>,
     native_stone: Option<native_stone::ReadyNativeStone>,
     native_display: Option<native_display::ReadyNativeDisplay>,
@@ -438,6 +444,8 @@ impl Renderer {
                 | wgpu::TextureFormatFeatureFlags::FILTERABLE,
         ))
         .then(|| minimap::Gpu::new(&device, format));
+        #[cfg(not(target_arch="wasm32"))]
+        car_probe::validate_adapter(&adapter)?;
         let car_environment =
             car_environment::CarEnvironment::stand_in(&device, &queue, &lighting_owner);
         if let Some(error) = scope.pop().await {
@@ -535,6 +543,10 @@ impl Renderer {
             source_streaks: None,
             light_fx:None,
             car_environment: Some(car_environment),
+            #[cfg(not(target_arch="wasm32"))]
+            car_probe:None,
+            #[cfg(not(target_arch="wasm32"))]
+            car_probe_failed:None,
             shelter_chips:None,
             native_stone: None,
             native_display: None,

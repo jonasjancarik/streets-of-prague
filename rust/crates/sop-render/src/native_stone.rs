@@ -563,3 +563,6 @@ impl GpuStoneChunk {
         .visible(matrix)
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl ReadyNativeStone{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;1]{[&self.pipeline]}}

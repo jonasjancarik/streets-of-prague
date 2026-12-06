@@ -12,13 +12,13 @@ impl ReadyFormedSedan {
             ._textures
             .each_ref()
             .map(|t| t.create_view(&Default::default()));
-        let [e0, e1, e2] = environment.entries();
+
         let instrument = d.create_sampler(&q.sampler(textures::sampler(true)));
         let weave = d.create_sampler(&q.sampler(textures::sampler(false)));
         d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Source formed Sedan filtering candidate"),
             layout: &self.pipelines[0].get_bind_group_layout(2),
-            entries: &[
+            entries: &environment.binding_entries(&[
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&plate),
@@ -43,10 +43,7 @@ impl ReadyFormedSedan {
                     binding: 5,
                     resource: wgpu::BindingResource::Sampler(&weave),
                 },
-                e0,
-                e1,
-                e2,
-            ],
+            ]),
         })
     }
     pub(crate) fn publish_filtering(&mut self, bind: wgpu::BindGroup) {

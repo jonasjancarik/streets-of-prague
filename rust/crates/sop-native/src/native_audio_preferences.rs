@@ -363,6 +363,7 @@ where
     }
     pub fn set_street_detail(&mut self,on:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::StreetDetail(on),&mut self.store);self.persistence(outcome)}
     pub fn set_textures(&mut self,half:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::Textures(half),&mut self.store);self.persistence(outcome)}
+    pub fn set_probe(&mut self,on:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::Probe(on),&mut self.store);self.persistence(outcome)}
     pub fn set_people_shadows(&mut self,simple:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::PeopleShadows(simple),&mut self.store);self.persistence(outcome)}
     pub fn set_samples(&mut self,samples:u32)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::Samples(samples),&mut self.store);self.persistence(outcome)}
     pub fn set_sharpness(&mut self,chip:u8)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::Sharpness(chip),&mut self.store);self.persistence(outcome)}

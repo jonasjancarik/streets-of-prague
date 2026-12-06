@@ -250,7 +250,8 @@ impl ReadySignalHeads {
         (self.staging.camera.eye, controls)
     }
     /// As `draw`, with group 1 = `pose_bind` (the scene's or the mirror's View).
-    pub(crate) fn draw_from<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawCounts, pose_bind: &wgpu::BindGroup) {
+    pub(crate) fn draw_from<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,stats:&mut DrawCounts,pose_bind:&wgpu::BindGroup){self.draw_from_with(p,stats,pose_bind,None);}
+    pub(crate) fn draw_from_with<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawCounts, pose_bind: &wgpu::BindGroup,probe:Option<[[&'a wgpu::RenderPipeline;5];2]>) {
         let s = self.status();
         if s.heads == 0 {
             return;
@@ -271,7 +272,7 @@ impl ReadySignalHeads {
                 continue;
             }
             let range = self.ranges[parts[role]].clone();
-            p.set_pipeline(&self.pipelines[street][role]);
+            p.set_pipeline(probe.map_or(&*self.pipelines[street][role],|p|p[street][role]));
             p.draw_indexed(range.clone(), 0, 0..counts[role] as u32);
             stats.draws += 1;
             stats.triangles += u64::from(range.end - range.start) * counts[role] as u64 / 3;
@@ -602,3 +603,6 @@ impl Renderer {
         Ok(ready)
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl ReadySignalHeads{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;10]{std::array::from_fn(|i|&self.pipelines[i/5][i%5])}}

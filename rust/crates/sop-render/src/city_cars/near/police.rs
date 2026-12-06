@@ -183,6 +183,8 @@ pub struct ReadyPoliceCars {
     cabins: [Vec<f64>; 4],
     /// The car environment whose views the material group embeds.
     environment: Arc<()>,
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) probe_sampling:Arc<crate::car_probe::Sampling>,
 }
 impl ReadyPoliceCars {
     pub(super) fn driver_inputs(&self) -> impl Iterator<Item = (CityActorId, HatchPose, &[f64])> {
@@ -472,11 +474,11 @@ impl Renderer {
             },wgpu::BindGroupEntry{binding:2,resource:dents.binding()},wgpu::BindGroupEntry{binding:3,resource:beacons.binding()}],
         });
         let view = texture.create_view(&Default::default());
-        let [e0, e1, e2] = environment.entries();
+
         let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one police plate + car environment binding"),
             layout: &material_layout,
-            entries: &[
+            entries: &environment.binding_entries(&[
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&view),
@@ -485,10 +487,7 @@ impl Renderer {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
-                e0,
-                e1,
-                e2,
-            ],
+            ]),
         });
         let bodies = s
             .bodies()
@@ -568,6 +567,8 @@ impl Renderer {
             frame: PoliceFrame::new(),
             cabins: std::array::from_fn(|i| s.get(BodyKey::ALL[i]).cabin_layout.clone()),
             environment: environment.token.clone(),
+            #[cfg(not(target_arch="wasm32"))]
+            probe_sampling:environment.probe_sampling(),
         };
         ready.check(self)?;
         Ok(ready)

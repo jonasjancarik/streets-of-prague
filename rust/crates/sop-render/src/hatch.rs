@@ -937,3 +937,6 @@ impl Renderer {
   }
  }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl ReadyHatch{pub(crate) fn probe_registration_sampler(&self)->&wgpu::Sampler{&self._sampler}}

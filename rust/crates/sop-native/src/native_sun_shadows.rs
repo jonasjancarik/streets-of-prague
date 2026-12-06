@@ -12,6 +12,7 @@ impl App{
   let Some(centre_terrain)=terrain(view.point[0],view.point[1])else{return Ok(packet);};
   let ground=if self.photo.active(){centre_terrain}else if let Some(stream)=&self.streaming{self.game.active_ground(stream).height(view.point[0],view.point[1])}else{self.game.active_ground(mvp.world.as_ref()).height(view.point[0],view.point[1])};
   anyhow::ensure!(ground.is_finite(),"sun shadow current actual support");
+  let packet=packet.with_car_probe(sop_render::car_probe::Input::from_source(view.point,ground,u64::from(self.scene_epoch),self.graphics_settings.inputs().probe)?);
   // Source retains its overhead screen-up while in street view. Native's
   // established overhead view is north-up; genuine Photo uses its actual up.
   let up=if camera.up[0].hypot(camera.up[2])>0.5{[camera.up[0],camera.up[2]]}else{[0.,-1.]};

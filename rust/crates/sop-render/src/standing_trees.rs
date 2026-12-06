@@ -76,11 +76,14 @@ impl Ready {
         self.draw_mode(pass,stats,false);
     }
     pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats){let before=stats.standing_tree_draws;self.draw_mode(pass,stats,true);stats.sun_shadow_vegetation_draws+=stats.standing_tree_draws-before;}
-    fn draw_mode<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool){
+    fn draw_mode<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool){self.draw_mode_with(pass,stats,shadow,None);}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn draw_probe<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,pipeline:&'a wgpu::RenderPipeline){self.draw_mode_with(pass,stats,false,Some(pipeline));}
+    fn draw_mode_with<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool,probe:Option<&'a wgpu::RenderPipeline>){
         if self.frame.status.packed == 0 {
             return;
         }
-        pass.set_pipeline(if shadow{&self.shadow_pipeline}else{&self.pipeline});
+        pass.set_pipeline(probe.unwrap_or(if shadow{&self.shadow_pipeline}else{&self.pipeline}));
         pass.set_bind_group(1, &self.bind, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -448,3 +451,6 @@ impl crate::Renderer {
         self.standing_trees.as_ref().map_or(0, |r|r._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum())
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+impl Ready{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;1]{[&self.pipeline]}}

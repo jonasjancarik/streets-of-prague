@@ -1,0 +1,132 @@
+//! One cold Native adapter over the actual shared Source car shader. Portable
+//! shader builders and their GL300 path remain unchanged.
+use anyhow::{Context, Result, ensure};
+use std::borrow::Cow;
+pub(crate) const WGSL: &str = include_str!("probe.wgsl");
+const SOURCE_LIMIT: usize = crate::shadow_quality::SHADER_CPU_BYTES;
+#[derive(Clone, Copy)]
+struct Edit {
+    at: usize,
+    end: usize,
+    text: &'static str,
+}
+pub(crate) const CPU_BYTES: usize = SOURCE_LIMIT
+    + WGSL.len()
+    + 256
+    + 16 * std::mem::size_of::<Option<Edit>>()
+    + std::mem::size_of::<String>();
+pub(crate) fn installed<'a>(source: Cow<'a, str>) -> Result<Cow<'a, str>> {
+    const COAT: &str =
+        "fn car_coat(c:vec3<f32>,n:vec3<f32>,v:vec3<f32>,lamp:vec3<f32>,area:f32)->vec3<f32>{";
+    if !source.contains(COAT) {
+        return Ok(source);
+    }
+    ensure!(
+        !source.contains("BEGIN_NATIVE_CAR_PROBE") && source.len() <= SOURCE_LIMIT,
+        "Native car probe cold shader envelope/owner"
+    );
+    let mut edits: [Option<Edit>; 16] = [None; 16];
+    let mut len = 0;
+    let mut push = |at, end, text| -> Result<()> {
+        ensure!(
+            len < edits.len(),
+            "bounded genuine Source car probe edit census"
+        );
+        edits[len] = Some(Edit { at, end, text });
+        len += 1;
+        Ok(())
+    };
+    let mut calls = 0;
+    for (at, _) in source.match_indices("car_coat(") {
+        if source[..at].ends_with("fn ") {
+            continue;
+        }
+        ensure!(calls < 8, "bounded genuine Source car coat call census");
+        calls += 1;
+        let end = call_end(&source, at + "car_coat".len())?;
+        let call = &source[at..=end];
+        let world = if call.ends_with("f32(in.car_area))") {
+            ",in.world"
+        } else if call.ends_with("f32(i.car_area))") || call.ends_with("f32(i.area))") {
+            ",i.world"
+        } else {
+            anyhow::bail!("Source car probe call world-position contract moved: {call}")
+        };
+        push(end, end, world)?;
+    }
+    ensure!(
+        calls > 0,
+        "Source car probe has no actual material consumer"
+    );
+    let at = source
+        .find("car_street_soft(reflect(-v,n),area,")
+        .context("Source coat street lookup moved")?;
+    let end = call_end(&source, at + "car_street_soft".len())?;
+    push(end, end, ",world")?;
+    for (old, new) in [
+        (
+            COAT,
+            "fn car_coat(c:vec3<f32>,n:vec3<f32>,v:vec3<f32>,lamp:vec3<f32>,area:f32,world:vec3<f32>)->vec3<f32>{",
+        ),
+        (
+            "fn car_street_soft(r:vec3<f32>,area:f32,soft:f32)->vec3<f32>{",
+            "fn car_street_soft(r:vec3<f32>,area:f32,soft:f32,world:vec3<f32>)->vec3<f32>{",
+        ),
+        (
+            "let c=select(made,strip,car_environment.control.x>.5);",
+            "let c0=select(made,strip,car_environment.control.x>.5);let c=source_car_probe(c0,r,world);",
+        ),
+    ] {
+        ensure!(
+            source.matches(old).count() == 1,
+            "Native Source probe shader contract moved: {old}"
+        );
+        let at = source.find(old).unwrap();
+        push(at, at + old.len(), new)?;
+    }
+    edits[..len].sort_unstable_by_key(|e| e.as_ref().unwrap().at);
+    let bytes = edits[..len]
+        .iter()
+        .fold(source.len() + WGSL.len(), |bytes, e| {
+            let e = e.unwrap();
+            bytes + e.text.len() - (e.end - e.at)
+        });
+    ensure!(
+        bytes <= SOURCE_LIMIT + WGSL.len() + 256,
+        "Source probe output shader envelope"
+    );
+    let mut out = String::new();
+    out.try_reserve_exact(bytes)?;
+    ensure!(out.capacity() == bytes, "Source probe exact shader storage");
+    let mut from = 0;
+    for edit in edits[..len].iter().flatten() {
+        ensure!(edit.at >= from, "Source probe overlapping shader edits");
+        out.push_str(&source[from..edit.at]);
+        out.push_str(edit.text);
+        from = edit.end;
+    }
+    out.push_str(&source[from..]);
+    out.push_str(WGSL);
+    debug_assert_eq!(out.len(), bytes);
+    Ok(Cow::Owned(out))
+}
+fn call_end(source: &str, open: usize) -> Result<usize> {
+    ensure!(
+        source.as_bytes().get(open) == Some(&b'('),
+        "Source probe call opening"
+    );
+    let mut depth = 0u32;
+    for (i, b) in source.bytes().enumerate().skip(open) {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    anyhow::bail!("Source probe unterminated material call")
+}
