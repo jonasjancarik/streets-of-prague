@@ -27,10 +27,14 @@ Source ground.ts SHA256:
 
 Only the original-Page cut boundary representation changes. It now reuses the
 chunk indexer's exact eleven float-bit attribute key, with signed zero preserved.
-A sorted-entry remap retains every triangle corner, winding, order, position,
+A sorted-entry remap is selected only when exact indexed payload bytes are smaller
+than the trimmed original raw triangle stream; otherwise the original raw order
+is retained with exact capacity and no index allocation. Both retain every
+triangle corner, winding, order, position,
 normal, colour and UV; there is no vertex welding tolerance or face removal.
-The paired renderer uploads the resulting index buffer and draws the same ordered
-triangles with its existing indexed path. The bound vertex entry is
+The paired renderer uploads an index buffer only for the indexed representation;
+raw rows use the original nonindexed draw and allocate no index buffer. Both draw
+the same ordered triangles. The bound vertex entry is
 native_land_use.wgsl::vs_land_base via land_use::Ready::bind_base: it reads only
 vertex attributes and has no vertex_index/face ordinal semantic.
 
@@ -59,8 +63,14 @@ Root's next actual producer checks are:
 
 The latter requests the exact captured recipe and authentic digest, requires the
 complete Rim/water/paired Base to fit the unchanged limits, validates indices and
-finite attributes, and checks unchanged notch/support samples. Actual new4_0
-final fit and full compile are PENDING this execution, not assumed from indexing.
+finite attributes, and checks unchanged notch/support samples. Root R128 executed the original indexed4_0 case successfully: auxiliary922,496B,
+GPU904,008B, Pair567,960B, peak12,706,680B, work10,714,284 and unchanged support
+bits. The exact44B/order case, Native/Wasm strict checks also passed. The narrow
+representation-choice follow-up adds unique raw-triangle/refusal coverage to that
+same unit case; its execution remains Root-batched. With unchanged boundary
+headers, the choice never retains more vertex/index payload than the indexed
+version or the trimmed raw version. The indexed4_0 fit therefore remains a valid
+upper bound, without a repeated whole-data corpus.
 
 Use the existing practical route:
 `node scripts/rust-water-smoke.mjs --weir-check --binary=QUALIFIED_NATIVE`.

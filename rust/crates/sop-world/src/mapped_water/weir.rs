@@ -25,6 +25,7 @@ pub struct Kept {
 pub struct Boundary {
     pub chunk: usize,
     pub vertices: Vec<GeneralVertex>,
+    /// Empty selects the exact trimmed, nonindexed original triangle stream.
     pub indices: Vec<u32>,
 }
 pub struct Pair {
@@ -467,6 +468,16 @@ fn index_boundary(p: &mut Boundary, live: usize, m: &mut Meter<'_>) -> Result<()
     m.work(comparisons.get() * 11 + n as u64 * 3)?;
     let count =
         entries.windows(2).filter(|p| p[0].0 != p[1].0).count() + usize::from(!entries.is_empty());
+    // Both representations own the same Boundary/Vec headers. Index only when
+    // its exact retained payload is smaller than the trimmed original stream.
+    // The prequoted worst-case construction also covers raw old/new overlap.
+    if count * size_of::<GeneralVertex>() + n * size_of::<u32>() >= n * size_of::<GeneralVertex>() {
+        drop(entries);
+        p.vertices = std::mem::take(&mut p.vertices)
+            .into_boxed_slice()
+            .into_vec();
+        return Ok(());
+    }
     let mut vertices = Vec::new();
     vertices.try_reserve_exact(count)?;
     let mut indices = Vec::new();
@@ -786,6 +797,43 @@ mod boundary_tests {
             );
         }
         assert!(p.vertices.len() * 44 + p.indices.len() * 4 < p.indices.len() * 44);
+        let mut unique = Vec::with_capacity(12);
+        for x in [1., 2., 3.] {
+            unique.push(GeneralVertex {
+                position: [x, 2., 3.],
+                ..v
+            });
+        }
+        let expected = bytemuck::cast_slice::<GeneralVertex, u32>(&unique).to_vec();
+        let mut raw = Boundary {
+            chunk: 9,
+            vertices: unique,
+            indices: Vec::new(),
+        };
+        index_boundary(&mut raw, 1024, &mut m)?;
+        assert_eq!(raw.chunk, 9);
+        assert!(
+            raw.indices.is_empty(),
+            "unique triangle must keep the cheaper raw stream"
+        );
+        assert_eq!(raw.indices.capacity(), 0);
+        assert_eq!(raw.vertices.len(), 3);
+        assert_eq!(raw.vertices.capacity(), 3, "raw retained capacity is exact");
+        assert_eq!(
+            bytemuck::cast_slice::<GeneralVertex, u32>(&raw.vertices),
+            expected.as_slice()
+        );
+        let mut raw_refused = Boundary {
+            chunk: 9,
+            vertices: raw.vertices.clone(),
+            indices: Vec::new(),
+        };
+        assert!(index_boundary(&mut raw_refused, 1024, &mut meter(1024)).is_err());
+        assert!(raw_refused.indices.is_empty());
+        assert_eq!(
+            bytemuck::cast_slice::<GeneralVertex, u32>(&raw_refused.vertices),
+            expected.as_slice()
+        );
         let mut refused = Boundary {
             chunk: 7,
             vertices: vec![v; 3],

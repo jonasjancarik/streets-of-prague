@@ -9,7 +9,7 @@ pub(super) struct Kept {
 pub(super) struct Boundary {
     chunk: usize,
     vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
+    indices: Option<wgpu::Buffer>,
     count: u32,
 }
 pub(crate) struct GpuPair {
@@ -40,7 +40,7 @@ impl GpuPair {
             + self
                 .boundary
                 .iter()
-                .map(|p| p.vertices.size() + p.indices.size())
+                .map(|p| p.vertices.size() + p.indices.as_ref().map_or(0, wgpu::Buffer::size))
                 .sum::<u64>()
     }
     pub(super) fn upload(
@@ -79,13 +79,22 @@ impl GpuPair {
                     bytemuck::cast_slice(&b.vertices),
                     wgpu::BufferUsages::VERTEX,
                 )?,
-                indices: crate::buffer_upload::create(
-                    &r.device,
-                    "weir boundary lossless original triangle indices",
-                    bytemuck::cast_slice(&b.indices),
-                    wgpu::BufferUsages::INDEX,
-                )?,
-                count: b.indices.len().try_into()?,
+                indices: if b.indices.is_empty() {
+                    None
+                } else {
+                    Some(crate::buffer_upload::create(
+                        &r.device,
+                        "weir boundary lossless original triangle indices",
+                        bytemuck::cast_slice(&b.indices),
+                        wgpu::BufferUsages::INDEX,
+                    )?)
+                },
+                count: if b.indices.is_empty() {
+                    b.vertices.len()
+                } else {
+                    b.indices.len()
+                }
+                .try_into()?,
             });
         }
         let vertices = crate::buffer_upload::create(
@@ -180,8 +189,12 @@ impl GpuPair {
         if let Ok(i) = self.boundary.binary_search_by_key(&chunk, |k| k.chunk) {
             let p = &self.boundary[i];
             pass.set_vertex_buffer(0, p.vertices.slice(..));
-            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..p.count, 0, 0..1);
+            if let Some(indices) = &p.indices {
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..p.count, 0, 0..1);
+            } else {
+                pass.draw(0..p.count, 0..1);
+            }
             stats.land_use_base_draws += 1;
             stats.world_draws += 1;
             stats.triangles += u64::from(p.count) / 3;

@@ -269,6 +269,14 @@ fn actual_cold_half_weir_pair_4_0() -> Result<()> {
     );
     assert!(pair.stats.boundary_indices > pair.stats.boundary_vertices);
     for row in &pair.boundary {
+        if row.indices.is_empty() {
+            assert!(row.vertices.len().is_multiple_of(3));
+        } else {
+            assert!(
+                row.vertices.len() * size_of::<crate::Vertex>() + row.indices.len() * 4
+                    < row.indices.len() * size_of::<crate::Vertex>()
+            );
+        }
         assert!(row.indices.len().is_multiple_of(3));
         assert!(row.chunk < p.chunks.len());
         assert!(
