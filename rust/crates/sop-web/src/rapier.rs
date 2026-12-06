@@ -20,6 +20,9 @@ pub struct State {
     pub owner:Option<Box<crate::van::Owner>>,
     pub(crate) input: Inputs,
     required: Vec<TileId>,
+    // Preserve the actual Scene refusal until its next successful preflight.
+    // Not every support refusal originates in the Scene's footprint pin bank.
+    support_wait: Option<TileId>,
     pub wait: Option<&'static str>,
     _charge: TemporaryCpu,
 }
@@ -66,6 +69,7 @@ impl State {
             owner:None,
             input: Inputs::default(),
             required: Vec::with_capacity(9),
+            support_wait: None,
             wait: Some("source_colliders"),
             _charge: charge,
         })
@@ -78,6 +82,10 @@ impl State {
                 required: true,
                 priority: 0,
             })
+            .chain(self.support_wait.into_iter().map(|tile| Demand {
+                cpu_required: false, gpu_requested: true,
+                tile, required: true, priority: 0,
+            }))
             .chain(self.scene.support_demands())
     }
     pub fn plan(&mut self, coverage: &Coverage, game: &Game) -> Result<()> {
@@ -97,6 +105,7 @@ impl State {
 
     pub fn needs(&self, ticket: Ticket, tile: &PreparedTile) -> bool {
         (self.required.contains(&ticket.tile)
+            || self.support_wait == Some(ticket.tile)
             || self.scene.support_demands().any(|d| d.tile == ticket.tile))
             && tile
                 .physics
@@ -120,10 +129,12 @@ impl State {
             .prepare_r2(self.epoch, &game.car, matrix, &self.input)
         {
             Ok(()) => {
+                self.support_wait = None;
                 self.wait = None;
                 Ok(true)
             }
-            Err(Error::Support(_)) => {
+            Err(Error::Support(tile)) => {
+                self.support_wait = Some(tile);
                 self.wait = Some("source_colliders");
                 Ok(false)
             }
@@ -267,7 +278,7 @@ impl State {
         self._charge.bytes()
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"cpu_reservation":self._charge.bytes(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
+        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"support_wait_tile":self.support_wait,"cpu_reservation":self._charge.bytes(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
     }
 }
 pub fn cold_bytes(
