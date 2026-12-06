@@ -141,6 +141,16 @@ pub(crate) struct Lease {
 }
 impl Lease {
     pub(crate) fn budget(&self)->&GraphBudget{&self.budget}
+    /// Grow this same real owner before allocation. A failed atomic admission
+    /// leaves every original counter/lease unchanged; the delta cannot escape.
+    pub(crate) fn ensure_owned(&mut self,points:usize,bytes:usize)->Result<(),NetworkError>{
+        let points=points.max(self.points);let bytes=bytes.max(self.bytes);
+        let mut delta=self.budget.acquire(0,points-self.points,bytes-self.bytes,0)?;
+        self.points=points;self.bytes=bytes;
+        // Transfer these already-acquired counters into this lease exactly once.
+        delta.points=0;delta.bytes=0;Ok(())
+    }
+    pub(crate) fn covers_owned(&self,points:usize,bytes:usize)->bool{points<=self.points&&bytes<=self.bytes}
     pub(crate) fn retain_owned(&mut self, points: usize, bytes: usize) -> Result<(), NetworkError> {
         if points > self.points || bytes > self.bytes {
             return Err(NetworkError::Limit("owned routing output"));
