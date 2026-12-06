@@ -421,7 +421,7 @@ impl Panel {
                 self.cache = None;
                 Action::Consumed
             }
-            Row::Quality if (step>0&&(s.supports.materials||s.supports.sharpness))||(step==0&&!s.supports.shadows&&s.supports.sharpness)=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
+            Row::Quality if (step>0&&(s.supports.materials||s.supports.sharpness||s.supports.textures))||(step==0&&!s.supports.shadows&&(s.supports.sharpness||s.supports.textures))=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
             Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
             Row::MaterialLook=>on_off(g.materials.look,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Look(on))),
             Row::StreetDetail=>on_off(g.materials.street_detail,step).map_or(Action::Consumed,|on|Action::Edit(Edit::StreetDetail(on))),
@@ -665,7 +665,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::WetStreets => s.supports.reflections,
         Row::MotionBlur => s.supports.motion_blur,
         Row::Water=>s.supports.water,
-        Row::Quality=>s.supports.shadows||s.supports.materials||s.supports.sharpness,
+        Row::Quality=>s.supports.shadows||s.supports.materials||s.supports.sharpness||s.supports.textures,
         Row::CloseRelief=>s.supports.materials,
         Row::MaterialBack=>true,
         Row::StreetDetail=>s.supports.street_detail,
@@ -697,7 +697,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::Graphics => "ENTER OPENS GRAPHICS",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
         Row::Quality if s.supports.materials=>"ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING",
-        Row::Quality if s.supports.sharpness&&!s.supports.shadows=>"ENTER OPENS SURFACE CONTROLS - PRESETS PENDING",
+        Row::Quality if (s.supports.sharpness||s.supports.textures)&&!s.supports.shadows=>"ENTER OPENS SURFACE CONTROLS - PRESETS PENDING",
         Row::Quality if s.supports.shadows=>"ENTER OPENS SHADOW CONTROLS - PRESETS PENDING",
         row if matches!(row,Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::LampLevel if g.shadows.lamp_fixed=>fixed,

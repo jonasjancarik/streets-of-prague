@@ -1183,6 +1183,20 @@ impl Renderer {
     }
     /// Actual current accepted cohort/LOD, including formed-family identity.
     /// A retained old wheel history is NOT sufficient to authorize a light.
+    /// Readonly: the committed near/far city body frame publishes this exact
+    /// City ID, and its row sits at exactly `model` (Source CarPool.matrixOf).
+    /// Far rows carry no identity; the id must still be in the committed ids.
+    pub fn near_city_body_drawn(&self, id: CityActorId, model: [[f32; 4]; 4]) -> Result<bool> {
+        let Some(n) = &self.near_city_cars else {
+            return Ok(false);
+        };
+        n.check(self)?;
+        let f = &n.frame;
+        Ok(!f.pending
+            && f.ids.binary_search(&id.encoded()).is_ok()
+            && (f.tagged.iter().any(|t| t.id == id && t.pose.model == model)
+                || f.far.iter().any(|i| i.model == model)))
+    }
     pub fn city_light_picture(
         &self,
         id: CityActorId,

@@ -222,6 +222,16 @@ pub struct CycleView {
     gameplay_elapsed:Option<f64>,
     status: Status,
     random: sop_core::random::SessionRandom,
+    /// One controlled-picture receipt, paid inside size_of::<Self>() of the
+    /// existing coordinator invoice (population_bytes); no per-actor registry.
+    player_picture: Option<PlayerPicture>,
+}
+/// The SELF cycle packet the bank actually committed: ID, exact frame and the
+/// renderer that holds it. Cleared before every publication attempt.
+struct PlayerPicture {
+    id: CityActorId,
+    frame: [[f32; 4]; 4],
+    owner: sop_render::RendererOwner,
 }
 fn key_slot(key:Key)->usize{key.picture_slot()}
 // CarPool.render: front lamps use bit16, normal tail32, braking tail64.
@@ -242,7 +252,7 @@ impl CycleView {
         let controller=self.detailed.prepared.civilian_controller(2,0)?;let packet=self.detailed.prepared.pose(&controller)?;
         self.detailed.controller=controller;self.detailed.packet=packet;
         self.mounted.iter_mut().for_each(|p|*p=None);self.mounted_packets.clear();self.gameplay_elapsed=None;
-        self.slot_indices.clear();self.free_slots.clear();self.free_slots.extend((0..self.cycle_limit).rev());self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();Ok(())
+        self.slot_indices.clear();self.free_slots.clear();self.free_slots.extend((0..self.cycle_limit).rev());self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();self.player_picture=None;Ok(())
     }
     /// Census-funded logical Moto CPU rows. This does not enlarge mounted
     /// people, packet banks, a model cache, GPU buffers or the physical union.
@@ -359,7 +369,18 @@ impl CycleView {
             },
             status: Status::default(),
             random: Default::default(),
+            player_picture: None,
         })
+    }
+    /// Readonly SELF receipt (Source CarPool.matrixOf): the exact frame the
+    /// last successful publication committed for this ID, only while that
+    /// same renderer is current and its committed cycle ids still hold it.
+    /// Native indicator consumer only; the browser host shares this file.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn player_picture(&self, r: &Renderer, id: CityActorId) -> Option<[[f32; 4]; 4]> {
+        let p = self.player_picture.as_ref()?;
+        (p.id == id && p.owner.current(r) && r.cycle_light_picture(id).unwrap_or(false))
+            .then_some(p.frame)
     }
     fn select(&mut self, p: CyclePose, input: Input) -> Result<Selected> {
         let index=if let Some(&i)=self.slot_indices.get(&p.id){i}else{
@@ -944,6 +965,15 @@ impl CycleView {
         self.render_with_player_and_inspector(r,model,cycle,simple,None)
     }
     pub fn render_with_player_and_inspector(&mut self,r:&mut Renderer,model:&Model,cycle:Option<CycleInstance>,simple:Option<simple_people::Instance>,inspector:Option<simple_people::Instance>)->Result<()>{
+        // A failed or absent publication leaves no SELF receipt.
+        self.player_picture=None;
+        let result=self.render_player_and_inspector(r,model,cycle,simple,inspector);
+        if result.is_ok()&&let Some(c)=cycle&&r.city_cycles_ready(){
+            self.player_picture=Some(PlayerPicture{id:c.id,frame:c.frame,owner:r.owner_stamp()});
+        }
+        result
+    }
+    fn render_player_and_inspector(&mut self,r:&mut Renderer,model:&Model,cycle:Option<CycleInstance>,simple:Option<simple_people::Instance>,inspector:Option<simple_people::Instance>)->Result<()>{
         if let Some(i)=inspector{ensure!(self.simple.len()+usize::from(simple.is_some())<self.cohort_limit+2&&self.simple.iter().all(|p|p.id!=i.id)&&simple.is_none_or(|p|p.id!=i.id),"actual inspector aggregate identity/capacity");}
         self.push_player(cycle, simple)?;
         if let Some(i)=inspector{self.simple.push(i);}

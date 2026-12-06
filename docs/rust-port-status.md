@@ -1,5 +1,37 @@
 # Rust engine port: remaining-stage ledger
 
+
+## Current playable integration, R121 on 6 December
+
+R120e strict Native feature/default and Wasm checks, both affected-test builds,
+and five executed affected cases pass. The production-only R120f retry passes
+Native and Wasm after the preserved R120e disk-full archive failure. Frozen
+Native784314af and Wasmeddbabf3 remain immutable. Cold Half preferences and GPU
+recovery acceptance from ca1 is reused; no performance gain is claimed.
+
+Actual784 traffic startup reaches Source readiness but fails before its first
+step on required parking renderer credit (1796539335938-30152). R121 integrates
+cff15b9c: required actor pictures preempt optional art, and GPU-bearing pages
+retain their CPU ownership until real Queue retirement acknowledgement. The
+separate ironwork route fails on cold shadow input initialization
+(1796540278601-19576); 5f5c30ea preserves uninitialized ViewOrigin until the first
+real Source view update, without relaxing fitting guards.
+
+Browsereddb cold startup fails its generic384MiB material-decode loan before a
+Scene exists (1796539874272-23588). Its owner is replacing that generic request
+with the already qualified sequential material phase bound plus metadata,
+retaining the ceiling and checking actual retained ownership. No live pass is
+inferred from either fix. The older moving pedestrian failure stays open.
+
+The substantial R121 candidate also integrates authentic Castle horizone34,
+Claude's funded automatic navigation indicatorsfe71, and browser next-start
+Half/Full texturese2. These slices await one compatible build/check batch and
+player-visible acceptance. Existing checks now execute the real browser Scene
+loan/drop implementation in the World integration target rather than creating
+a second model or corpus. Full Police/traffic, maintenance, packaged content,
+AA, remaining Stage4–10 features and the secondary browser/platform gates all
+remain required; no stage is closed by this batch.
+
 ## Current playable integration, R119 on 6 December
 
 Whole Native Police65fdd276 is now integrated in661952fb with the complete

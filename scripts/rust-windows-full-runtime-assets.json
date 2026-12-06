@@ -1,0 +1,1118 @@
+{
+  "schema": "sop-native-runtime-assets/1",
+  "about": "Finite actual Native input catalogue audited against the e34b31aa consumer chain. Input closure, not executable/device/platform acceptance. Compiled Source model/material banks stay in the supplied executable.",
+  "groups": {
+    "busService": {
+      "files": [
+        "car-drivers.glb"
+      ],
+      "reader": "native_bus_assets.rs: complete authentic bus/minibus bank and commercial driver donor"
+    },
+    "boats": {
+      "files": [
+        "cruiser-occupants.glb"
+      ],
+      "reader": "Complete Source boat/crew geometry is in the authenticated prepared bank; original crew GLB verifies its source identity."
+    },
+    "tramService": {
+      "reader": "native_tram_assets.rs (--trams), complete five Source kinds",
+      "files": [
+        "trams.glb",
+        "car-drivers.glb"
+      ]
+    },
+    "world": {
+      "reader": "sop-app/src/mvp.rs load_streamed_with_facades (--stream)",
+      "files": [
+        "national-theatre.glb",
+        "old-town-sloup.glb",
+        "jan-hus.glb",
+        "old-town-radnice.glb",
+        "old-town-mikulas.glb",
+        "old-town-tyn.glb",
+        "mala-strana-nicholas.glb",
+        "fantova.glb",
+        "figures.glb",
+        "cars.glb",
+        "hatch-street.glb",
+        "car-drivers.glb",
+        "rocketbox/female-adult-01.glb",
+        "rocketbox/clips.bin",
+        "rocketbox/actions.bin",
+        "tunnel-wall.webp",
+        "tunnel-soffit.webp",
+        "furniture-surfaces.webp",
+        "street-asphalt.webp",
+        "street-mosaic.webp",
+        "street-mosaic-relief.webp",
+        "street-setts.webp",
+        "street-trees.webp",
+        "bark.webp",
+        "street-fences.webp",
+        "hedge-face.webp",
+        "hedge-leaves.webp",
+        "vltava-banks.webp",
+        "passage-finishes.webp"
+      ]
+    },
+    "sky": {
+      "reader": "sop-native/src/main.rs cloud-bank.webp (--source-atmosphere)",
+      "files": [
+        "cloud-bank.webp"
+      ]
+    },
+    "audio": {
+      "reader": "sop-native/src/audio.rs clips() and crash/recordings.rs COMMON_CARS (not --mute)",
+      "files": [
+        "audio/engine-idle.wav",
+        "audio/engine-mid.wav",
+        "audio/roll.wav",
+        "audio/squeal.wav",
+        "audio/footfalls.wav",
+        "audio/crash-car-1.m4a",
+        "audio/crash-car-2.m4a",
+        "audio/crash-car-3.m4a",
+        "audio/crash-mid.m4a",
+        "audio/bump-1.m4a",
+        "audio/bump-2.m4a",
+        "audio/bump-3.m4a",
+        "audio/bump-door.m4a",
+        "audio/crash-heavy.m4a",
+        "audio/crash-metal.m4a",
+        "audio/crash-plastic.m4a",
+        "audio/body-1.m4a",
+        "audio/body-2.m4a"
+      ]
+    },
+    "ambience": {
+      "reader": "sop-native/src/audio/ambience.rs bank() NAMES (--stream, not --mute); footfall.* come from --data",
+      "files": [
+        "audio/amb-crowd.m4a",
+        "audio/amb-crowd2.m4a",
+        "audio/amb-traffic.m4a",
+        "audio/amb-night.m4a",
+        "audio/amb-blackbird.m4a",
+        "audio/amb-garden.m4a",
+        "audio/amb-morning.m4a"
+      ]
+    },
+    "tram": {
+      "reader": "sop-native/src/audio/tram/recordings.rs NAMES (--stream, not --mute)",
+      "files": [
+        "audio/roll.wav",
+        "audio/motor.wav",
+        "audio/squeal.wav",
+        "audio/bell-1.m4a",
+        "audio/bell-2.m4a",
+        "audio/bell-3.m4a",
+        "audio/depart-1.m4a",
+        "audio/depart-2.m4a",
+        "audio/arrive.m4a"
+      ]
+    },
+    "crowd": {
+      "reader": "sop-native/src/native_crowd_view.rs AvatarChoice 9 (--crowd; --cycles reuses figures.glb)",
+      "files": [
+        "rocketbox/male-adult-07.glb",
+        "rocketbox/clips.bin",
+        "rocketbox/actions.bin",
+        "figures.glb"
+      ]
+    },
+    "formedSedan": {
+      "reader": "sop-native/src/native_near_traffic.rs automatic formed-sedan-v1.bin sibling; complete PreparedFormedSedan source geometry/textures, genuine instruments embedded in the binary",
+      "files": [
+        "cars.glb",
+        "sedan-street.glb",
+        "sedan-upholstery.webp"
+      ]
+    },
+    "formedCoupe": {
+      "reader": "sop-native/src/native_near_traffic.rs automatic formed-coupe-v1.bin sibling; complete PreparedFormedCoupe original shell/trim and three surface groups; executable loader and GPU family qualification required",
+      "files": [
+        "cars.glb",
+        "coupe-street.glb"
+      ]
+    },
+    "facades": {
+      "reader": "sop-native/src/main.rs prepare_stone/displays/windows (--facade-cache with --source-atmosphere; failures keep flat facade shading)",
+      "files": [
+        "street-plaster.webp",
+        "street-facade-masks.webp",
+        "shop-displays.webp",
+        "reflections.webp",
+        "facades.webp",
+        "facades-mask.webp"
+      ]
+    },
+    "police": {
+      "reader": "sop-native/src/native_police_assets.rs (--police)",
+      "files": [
+        "rocketbox/male-adult-10.glb",
+        "rocketbox/police-male-adult-10.ktx2",
+        "rocketbox/female-adult-05.glb",
+        "rocketbox/police-female-adult-05.ktx2"
+      ]
+    },
+    "characters": {
+      "reader": "sop-app character; Native character portraits; World models/avatar/source catalogue",
+      "files": [
+        "rocketbox/female-adult-01.glb",
+        "portraits/avatars/female-adult-01-head.webp",
+        "portraits/avatars/female-adult-01.webp",
+        "rocketbox/female-adult-03.glb",
+        "portraits/avatars/female-adult-03-head.webp",
+        "portraits/avatars/female-adult-03.webp",
+        "rocketbox/female-adult-05.glb",
+        "portraits/avatars/female-adult-05-head.webp",
+        "portraits/avatars/female-adult-05.webp",
+        "rocketbox/female-adult-08.glb",
+        "portraits/avatars/female-adult-08-head.webp",
+        "portraits/avatars/female-adult-08.webp",
+        "rocketbox/female-adult-11.glb",
+        "portraits/avatars/female-adult-11-head.webp",
+        "portraits/avatars/female-adult-11.webp",
+        "rocketbox/female-adult-14.glb",
+        "portraits/avatars/female-adult-14-head.webp",
+        "portraits/avatars/female-adult-14.webp",
+        "rocketbox/business-female-02.glb",
+        "portraits/avatars/business-female-02-head.webp",
+        "portraits/avatars/business-female-02.webp",
+        "rocketbox/male-adult-01.glb",
+        "portraits/avatars/male-adult-01-head.webp",
+        "portraits/avatars/male-adult-01.webp",
+        "rocketbox/male-adult-04.glb",
+        "portraits/avatars/male-adult-04-head.webp",
+        "portraits/avatars/male-adult-04.webp",
+        "rocketbox/male-adult-07.glb",
+        "portraits/avatars/male-adult-07-head.webp",
+        "portraits/avatars/male-adult-07.webp",
+        "rocketbox/male-adult-10.glb",
+        "portraits/avatars/male-adult-10-head.webp",
+        "portraits/avatars/male-adult-10.webp",
+        "rocketbox/male-adult-13.glb",
+        "portraits/avatars/male-adult-13-head.webp",
+        "portraits/avatars/male-adult-13.webp",
+        "rocketbox/male-adult-17.glb",
+        "portraits/avatars/male-adult-17-head.webp",
+        "portraits/avatars/male-adult-17.webp",
+        "rocketbox/business-male-03.glb",
+        "portraits/avatars/business-male-03-head.webp",
+        "portraits/avatars/business-male-03.webp"
+      ]
+    },
+    "presentation": {
+      "reader": "Installed Native material, Charles, CastleHorizon, StreetIronwork and vegetation consumers",
+      "files": [
+        "charles-arches.glb",
+        "charles-sandstone.webp",
+        "street-nepomuk.glb",
+        "grass-blades.webp",
+        "ironwork.webp",
+        "ironwork-normal.webp",
+        "hradcany-horizon.glb",
+        "hradcany-lights.webp"
+      ]
+    },
+    "medical": {
+      "reader": "native_medical_assets: actual two-role GLB/KTX2; ambulance model/material compiled in executable",
+      "files": [
+        "rocketbox/male-adult-10.glb",
+        "rocketbox/medic-male-adult-10.ktx2",
+        "rocketbox/female-adult-05.glb",
+        "rocketbox/medic-female-adult-05.ktx2"
+      ]
+    },
+    "fire": {
+      "reader": "native_fire_assets: actual two-role GLB/KTX2; body compiled in executable",
+      "files": [
+        "rocketbox/male-adult-10.glb",
+        "rocketbox/fire-male-adult-10.ktx2",
+        "rocketbox/male-adult-17.glb",
+        "rocketbox/fire-male-adult-17.ktx2"
+      ]
+    },
+    "refuse": {
+      "reader": "native_refuse_assets: actual two-role GLB/KTX2; body/bin bank compiled in executable",
+      "files": [
+        "rocketbox/male-adult-10.glb",
+        "rocketbox/dustman-male-adult-10.ktx2",
+        "rocketbox/male-adult-17.glb",
+        "rocketbox/dustman-male-adult-17.ktx2"
+      ]
+    },
+    "air": {
+      "reader": "native_police_assets and native_player_air_assets",
+      "files": [
+        "helicopters.glb"
+      ]
+    }
+  },
+  "preparations": {
+    "busService": {
+      "kind": "bus-service",
+      "target": "assets/native/bus-service-v1.bin",
+      "groups": [
+        "busService"
+      ],
+      "reader": "native_bus_assets.rs SOPBUS01 canonical complete packet, actual Praha buses.json and all declared timetable shards"
+    },
+    "boatService": {
+      "kind": "boat-service",
+      "target": "assets/native/river-boats-v1.bin",
+      "groups": [
+        "boats"
+      ],
+      "reader": "sop-world/src/models/boats.rs decode SOPBOAT1; native_boats.rs shared authentic river/map/crew packet"
+    },
+    "funicularService": {
+      "kind": "funicular-service",
+      "target": "assets/native/funicular-v1.bin",
+      "groups": [],
+      "reader": "native_funicular.rs: complete SOPFUNI1 canonical bank and exact map index"
+    },
+    "ferryService": {
+      "kind": "ferry-service",
+      "target": "assets/native/ferry-service-v1.bin",
+      "groups": [],
+      "reader": "native_ferries.rs: complete SOPFER01 canonical bank and exact river.json"
+    },
+    "tramService": {
+      "kind": "tram-service",
+      "target": "assets/native/tram-services-v2.bin",
+      "groups": [
+        "tramService"
+      ],
+      "reader": "native_tram_assets.rs SOPTRAM1 v1/v2 complete models and all actual lines.json route/headsign bindings"
+    },
+    "facades": {
+      "kind": "facade-tiles",
+      "target": "assets/native/facades",
+      "groups": [
+        "facades"
+      ],
+      "reader": "sop-world/src/tile_job.rs fetch_facades tiles/{i}_{j}.facades.bin; facade_route.rs prepare SOPFACA1 v1 (missing tiles keep coarse buildings)"
+    },
+    "formedSedan": {
+      "kind": "formed-sedan",
+      "target": "assets/native/formed-sedan-v1.bin",
+      "groups": [
+        "formedSedan"
+      ],
+      "reader": "sop-native/src/native_near_traffic.rs prepare automatically reads the exact sibling of near-traffic-v1.bin; SOPFORM1 v1 complete canonical source packet; no standalone native CLI flag"
+    },
+    "formedCoupe": {
+      "kind": "formed-coupe",
+      "target": "assets/native/formed-coupe-v1.bin",
+      "groups": [
+        "formedCoupe"
+      ],
+      "reader": "sop-native/src/native_near_traffic.rs prepare automatically reads the exact sibling of near-traffic-v1.bin; SOPCOUP1 v1 complete canonical source packet; no standalone native CLI flag"
+    },
+    "nearTraffic": {
+      "kind": "near-traffic",
+      "target": "assets/native/near-traffic-v1.bin",
+      "groups": [],
+      "reader": "sop-native/src/native_near_traffic.rs prepare; sop-world/src/models/near_traffic.rs decode SOPNEAR1 v1 against public cars.glb"
+    }
+  },
+  "dataRequired": {
+    "reader": "sop-app/src/mvp.rs, sop-world/src/tile_job.rs, tile_sources.rs, sop-native/src/native_ambience.rs; main.rs mission-place worker reads data/lines.json with streamed crowd/city-life, then mission_places.rs adds compiled Source named destinations; native_metro_network.rs also reads actual metro.json plus Footfall for the paid ride/arrival consumer",
+    "files": [
+      "index.json",
+      "footfall.json",
+      "footfall.png",
+      "lines.json",
+      "metro.json"
+    ]
+  },
+  "launchers": [
+    {
+      "file": "play.cmd",
+      "title": "Full Native city inputs and admitted Source families",
+      "args": [
+        "--stream",
+        "--source-atmosphere",
+        "--traffic",
+        "--crowd",
+        "--cycles",
+        "--police",
+        "--rapier-r1",
+        "--rapier-r2",
+        "--trams",
+        "--buses",
+        "--funiculars",
+        "--ferries",
+        "--boats",
+        "--ambulances",
+        "--fire-brigade",
+        "--refuse",
+        "--player-helicopters",
+        "--stop-waiting"
+      ],
+      "groups": [
+        "busService",
+        "boats",
+        "tramService",
+        "world",
+        "sky",
+        "audio",
+        "ambience",
+        "tram",
+        "crowd",
+        "formedSedan",
+        "formedCoupe",
+        "facades",
+        "police",
+        "characters",
+        "presentation",
+        "medical",
+        "fire",
+        "refuse",
+        "air"
+      ],
+      "prepared": [
+        "busService",
+        "boatService",
+        "funicularService",
+        "ferryService",
+        "tramService",
+        "facades",
+        "formedSedan",
+        "formedCoupe",
+        "nearTraffic"
+      ]
+    }
+  ],
+  "licenceFiles": [
+    {
+      "from": "LICENSE",
+      "to": "licences/LICENSE-AGPL-3.0.txt"
+    },
+    {
+      "from": "README.md",
+      "to": "licences/README-credits.md"
+    },
+    {
+      "from": "assets/SOURCES.md",
+      "to": "licences/assets-SOURCES.md"
+    },
+    {
+      "from": "docs/rust-audio-notices.txt",
+      "to": "licences/rust-audio-notices.txt"
+    },
+    {
+      "from": "rust/licenses/three-LICENSE.txt",
+      "to": "licences/three-LICENSE.txt"
+    },
+    {
+      "from": "rust/third_party/chromium/LICENSE",
+      "to": "licences/chromium-LICENSE.txt"
+    },
+    {
+      "from": "rust/third_party/chromium/canvas-path-LICENSE",
+      "to": "licences/chromium-canvas-path-LICENSE.txt"
+    },
+    {
+      "from": "rust/third_party/skia/LICENSE",
+      "to": "licences/skia-LICENSE.txt"
+    },
+    {
+      "from": "rust/third_party/three/LICENSE",
+      "to": "licences/three-third-party-LICENSE.txt"
+    },
+    {
+      "from": "rust/third_party/v8/LICENSE",
+      "to": "licences/v8-LICENSE.txt"
+    },
+    {
+      "from": "rust/third_party/gilrs/LICENSE-MIT",
+      "to": "licences/gilrs-LICENSE-MIT"
+    },
+    {
+      "from": "rust/third_party/gilrs/LICENSE-APACHE",
+      "to": "licences/gilrs-LICENSE-APACHE"
+    },
+    {
+      "from": "rust/third_party/gilrs/PROVENANCE.json",
+      "to": "licences/gilrs-PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/rapier/LICENSE",
+      "to": "licences/rapier-LICENSE"
+    },
+    {
+      "from": "rust/third_party/rapier/PROVENANCE.json",
+      "to": "licences/rapier-PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/parry/LICENSE",
+      "to": "licences/parry-LICENSE"
+    },
+    {
+      "from": "rust/third_party/parry/PROVENANCE.json",
+      "to": "licences/parry-PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/dasp-sample/PROVENANCE.json",
+      "to": "licences/upstream/dasp-sample/PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/dasp-sample/LICENSE-MIT",
+      "to": "licences/upstream/dasp-sample/LICENSE-MIT"
+    },
+    {
+      "from": "rust/third_party/dasp-sample/LICENSE-APACHE",
+      "to": "licences/upstream/dasp-sample/LICENSE-APACHE"
+    },
+    {
+      "from": "rust/third_party/gl-generator/PROVENANCE.json",
+      "to": "licences/upstream/gl-generator/PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/gl-generator/LICENSE",
+      "to": "licences/upstream/gl-generator/LICENSE"
+    },
+    {
+      "from": "rust/third_party/khronos-api/PROVENANCE.json",
+      "to": "licences/upstream/khronos-api/PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/khronos-api/LICENSE",
+      "to": "licences/upstream/khronos-api/LICENSE"
+    },
+    {
+      "from": "rust/third_party/khronos-api/VENDORED-PROVENANCE.json",
+      "to": "licences/upstream/khronos-api/VENDORED-PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/khronos-api/angle-LICENSE",
+      "to": "licences/upstream/khronos-api/angle-LICENSE"
+    },
+    {
+      "from": "rust/third_party/meshopt-rs/PROVENANCE.json",
+      "to": "licences/upstream/meshopt-rs/PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/meshopt-rs/LICENSE-MIT",
+      "to": "licences/upstream/meshopt-rs/LICENSE-MIT"
+    },
+    {
+      "from": "rust/third_party/meshopt-rs/LICENSE-APACHE",
+      "to": "licences/upstream/meshopt-rs/LICENSE-APACHE"
+    },
+    {
+      "from": "rust/third_party/meshopt-rs/VENDORED-PROVENANCE.json",
+      "to": "licences/upstream/meshopt-rs/VENDORED-PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/meshopt-rs/meshoptimizer-LICENSE.md",
+      "to": "licences/upstream/meshopt-rs/meshoptimizer-LICENSE.md"
+    },
+    {
+      "from": "rust/third_party/profiling/PROVENANCE.json",
+      "to": "licences/upstream/profiling/PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/profiling/LICENSE-MIT",
+      "to": "licences/upstream/profiling/LICENSE-MIT"
+    },
+    {
+      "from": "rust/third_party/profiling/LICENSE-APACHE",
+      "to": "licences/upstream/profiling/LICENSE-APACHE"
+    },
+    {
+      "from": "rust/third_party/rspirv/PROVENANCE.json",
+      "to": "licences/upstream/rspirv/PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/rspirv/LICENSE",
+      "to": "licences/upstream/rspirv/LICENSE"
+    },
+    {
+      "from": "rust/third_party/rspirv/VENDORED-PROVENANCE.json",
+      "to": "licences/upstream/rspirv/VENDORED-PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/rspirv/spirv-headers-LICENSE",
+      "to": "licences/upstream/rspirv/spirv-headers-LICENSE"
+    },
+    {
+      "from": "rust/third_party/rspirv/spirv-headers-MIT.txt",
+      "to": "licences/upstream/rspirv/spirv-headers-MIT.txt"
+    },
+    {
+      "from": "rust/third_party/rspirv/spirv-headers-CC-BY-4.0.txt",
+      "to": "licences/upstream/rspirv/spirv-headers-CC-BY-4.0.txt"
+    },
+    {
+      "from": "rust/third_party/symphonia/PROVENANCE.json",
+      "to": "licences/upstream/symphonia/PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/symphonia/LICENSE",
+      "to": "licences/upstream/symphonia/LICENSE"
+    },
+    {
+      "from": "rust/third_party/rstar/PROVENANCE.json",
+      "to": "licences/upstream/rstar/PROVENANCE.json"
+    },
+    {
+      "from": "rust/third_party/rstar/LICENSE-MIT",
+      "to": "licences/upstream/rstar/LICENSE-MIT"
+    },
+    {
+      "from": "rust/third_party/rstar/LICENSE-APACHE",
+      "to": "licences/upstream/rstar/LICENSE-APACHE"
+    }
+  ],
+  "publicLicenceFiles": [
+    "audio/SOURCES.md",
+    "rocketbox/LICENSE.md"
+  ],
+  "profile": "full-city",
+  "requiredPreparations": [
+    "busService",
+    "boatService",
+    "funicularService",
+    "ferryService",
+    "tramService",
+    "formedSedan",
+    "formedCoupe",
+    "nearTraffic"
+  ],
+  "assetIdentity": {
+    "audio/SOURCES.md": {
+      "bytes": 5102,
+      "sha256": "f6d45694a2d0ffdff6d6fcaa5cbb4faff1edc7f902bfb50e72bc7a4bee290b98"
+    },
+    "audio/amb-blackbird.m4a": {
+      "bytes": 623875,
+      "sha256": "112dcd268b121aec3309814c80d3bf840e1d806039167ecffa21cd23f19abe9c"
+    },
+    "audio/amb-crowd.m4a": {
+      "bytes": 510755,
+      "sha256": "ca24e70f827c42c6e4929456d6c6f0f77aa653daeef16c7bf42c59df8b05f19a"
+    },
+    "audio/amb-crowd2.m4a": {
+      "bytes": 408668,
+      "sha256": "c0a71c3384ca4b93d4e189cd3d7ee38df082b5b04a84b1e035285262f0c25609"
+    },
+    "audio/amb-garden.m4a": {
+      "bytes": 260994,
+      "sha256": "a1102d63ecf7281e39623bb00efd9ff81d5e0288b73e072a759c104818a907b6"
+    },
+    "audio/amb-morning.m4a": {
+      "bytes": 459930,
+      "sha256": "a6445aff5611264092a50fc6ffad8f4ad090747c6250bc72a2b5852f5d395e32"
+    },
+    "audio/amb-night.m4a": {
+      "bytes": 511171,
+      "sha256": "862a70e44a4413ff1e3ab63c196296919f4814b37166111261e8e6fc43797f2e"
+    },
+    "audio/amb-traffic.m4a": {
+      "bytes": 459705,
+      "sha256": "a3e8d77bbf3fd73050c19a5e31e9e2e0c96684309e27ddcb45c04103ab42a261"
+    },
+    "audio/arrive.m4a": {
+      "bytes": 104541,
+      "sha256": "2bea8cf30cdcca9f7260108ea6b0ea87fc7b8d9a6e19cf21e58afbcdba5bbe67"
+    },
+    "audio/bell-1.m4a": {
+      "bytes": 27063,
+      "sha256": "876f0a5c06904cf0108f1947fc3525bd8b7a0fd35744e3f8bfde373b7858a0cd"
+    },
+    "audio/bell-2.m4a": {
+      "bytes": 13613,
+      "sha256": "2bb953f6020da3f3a5bbb949e452a0b0dc56d32d14583530752c3597727ff9a2"
+    },
+    "audio/bell-3.m4a": {
+      "bytes": 15424,
+      "sha256": "279368ceefb1da608171fc39ee93ac68cf631284ef02a1d3893ff3b66adf002a"
+    },
+    "audio/body-1.m4a": {
+      "bytes": 7701,
+      "sha256": "c37ae2bc12ab9d960414e25e353f617b0d9157cd694dcf14d71258e030626d3e"
+    },
+    "audio/body-2.m4a": {
+      "bytes": 4882,
+      "sha256": "3103c3d23427f796fbfb2dc24514b95a07ac266cdeaa32a231212352ec47af69"
+    },
+    "audio/bump-1.m4a": {
+      "bytes": 5590,
+      "sha256": "4965801ca79c4e1a5b9de28323e11380321ad6aeab3b3d5b95d0a33a84ea05bf"
+    },
+    "audio/bump-2.m4a": {
+      "bytes": 6060,
+      "sha256": "c9bb83e5f5883def89ac0d9a75267a7f54f11d7a82a9948d310e849086830ccd"
+    },
+    "audio/bump-3.m4a": {
+      "bytes": 6265,
+      "sha256": "08867b4b365801ae558d19f32b3af3f3d1b9efde309da93fe83de0bd32b08b2f"
+    },
+    "audio/bump-door.m4a": {
+      "bytes": 7422,
+      "sha256": "a716031ea649492c53b1b22757e38aab548287dba3fa0de979173d815f84b3c0"
+    },
+    "audio/crash-car-1.m4a": {
+      "bytes": 30689,
+      "sha256": "1a68b3146b27e953132c09794e6eb85cddb2cea772ba35bc2ae87cb2d39d4c65"
+    },
+    "audio/crash-car-2.m4a": {
+      "bytes": 36399,
+      "sha256": "3cbb145d79df4e0ac810ed06249eb62eb312e942ae1674a0d9f285f461d7a911"
+    },
+    "audio/crash-car-3.m4a": {
+      "bytes": 23459,
+      "sha256": "fdee571889417e55067a10e11edb5f9615f0c4367e481d49d3f17473dc384d80"
+    },
+    "audio/crash-heavy.m4a": {
+      "bytes": 27039,
+      "sha256": "d80b8574f215263e3bf89f249b0660e752af853bc0c3f51e0191744152692758"
+    },
+    "audio/crash-metal.m4a": {
+      "bytes": 32858,
+      "sha256": "3614a604b066b751a7059ff3be7c2ca0d7b2a7582a0904dcd6bc8a548a8678e0"
+    },
+    "audio/crash-mid.m4a": {
+      "bytes": 29343,
+      "sha256": "e79c661fafcd3db1ec7f806599cf077d9cca9a08817f028936dafec94c713434"
+    },
+    "audio/crash-plastic.m4a": {
+      "bytes": 13231,
+      "sha256": "dd5c7fdc23f0bf0cdac71596f52a89bb83397471aafd2a00e5a510130ec52c1e"
+    },
+    "audio/depart-1.m4a": {
+      "bytes": 172193,
+      "sha256": "0a05f8c9d6c531d1b2128b5d80e6c9573bcf89e2bf93512391fdc8e67e00479a"
+    },
+    "audio/depart-2.m4a": {
+      "bytes": 84398,
+      "sha256": "360d4c26d19b491bfd5afa29ad8674fc119ad2ab0e4f475f51d80da366121ffd"
+    },
+    "audio/engine-idle.wav": {
+      "bytes": 383674,
+      "sha256": "80fa7deea51a68ff8c6c0eb4c531e6effcb03f30d4f51c027c99d179b0ac1a33"
+    },
+    "audio/engine-mid.wav": {
+      "bytes": 393992,
+      "sha256": "69b7d812a943e48905730ec774c4d7e949753ab91121889dde7b6474886915e7"
+    },
+    "audio/footfalls.wav": {
+      "bytes": 348044,
+      "sha256": "3a496b76ebd1065ca0dae73b4c5757847bd0f4bbb8bcc39983405c3b3a9ad6cf"
+    },
+    "audio/motor.wav": {
+      "bytes": 160078,
+      "sha256": "adbe3b6d6324a78dc468353947fbb01e53929e0ba407fc9255837ff207f2f89b"
+    },
+    "audio/roll.wav": {
+      "bytes": 352878,
+      "sha256": "7e15fc17d1dceba94079c2dcde0a315ef15cd964efc03b59d8280d47f1fbc296"
+    },
+    "audio/squeal.wav": {
+      "bytes": 96078,
+      "sha256": "5133adaf795878f60305958fc7323a78950035865ebb0918ed28d185d941acd4"
+    },
+    "bark.webp": {
+      "bytes": 113642,
+      "sha256": "c9f90abc22992040e8648b4a9e8c47aaf76074b808f6a07a43cb42482399e8ed"
+    },
+    "car-drivers.glb": {
+      "bytes": 616000,
+      "sha256": "0b238f643c782bd9bc177718e4cdbd1ca3bd46185b086c277b697654045d1fdb"
+    },
+    "cars.glb": {
+      "bytes": 2156412,
+      "sha256": "516f7d0a8930584adbd87ea915ee5e31da9f4888cda52886a65947778cacb6d7"
+    },
+    "charles-arches.glb": {
+      "bytes": 1508416,
+      "sha256": "31deaa1dc0d36180d46ea2d631e175960f3e774c555878794483726baf75f50a"
+    },
+    "charles-sandstone.webp": {
+      "bytes": 98886,
+      "sha256": "85ecfaa99d2fe1afe2adcb1dfb02e46d5eb94d4cc5533ca94244f1eec659d737"
+    },
+    "cloud-bank.webp": {
+      "bytes": 1368848,
+      "sha256": "8965791cf3e1b243e026abcfccf59cc3f7b95d2d0f3178865a7254ae70a196d7"
+    },
+    "coupe-street.glb": {
+      "bytes": 195744,
+      "sha256": "6a29aa769b7fea7c302947a6150f52ce84db6b9608943c1d6d4f5556e280ae26"
+    },
+    "cruiser-occupants.glb": {
+      "bytes": 53472,
+      "sha256": "27b1188ab0623e7cd0ed25b69e750bf59b456faa4e7a842d8780012477b41082"
+    },
+    "facades-mask.webp": {
+      "bytes": 321934,
+      "sha256": "9fb52455b2b78ae7f1e1f64bcb12d7086496a8af01af2521df7638a1978420bb"
+    },
+    "facades.webp": {
+      "bytes": 1537888,
+      "sha256": "66a388272034afe49c6630e191a00061d0600a883c3948991beb5ce1bffb0a6e"
+    },
+    "fantova.glb": {
+      "bytes": 2506896,
+      "sha256": "0b88b8faee2defe98c16935d64a24e98b2a9066cabfc2db5e3fc26ef16813174"
+    },
+    "figures.glb": {
+      "bytes": 714512,
+      "sha256": "ba0cdf13d674567b9f8db6b2f0c0fdf1ef16c95bdd50bf82ce50b6e926d4f007"
+    },
+    "furniture-surfaces.webp": {
+      "bytes": 62696,
+      "sha256": "5ea2d14823dd29ff120d522bff84bedfa94191d1a983493034c44307a89fd28c"
+    },
+    "grass-blades.webp": {
+      "bytes": 229754,
+      "sha256": "a776c916de5b5e3132164435ecfdb449f350dcc3295be7f4b2c54bf5e475ed2b"
+    },
+    "hatch-street.glb": {
+      "bytes": 307576,
+      "sha256": "21cff404cd864429c9c68e8b58283d5ad30945d1935fa086d5fdd1aa6dcc3966"
+    },
+    "hedge-face.webp": {
+      "bytes": 244302,
+      "sha256": "0982372c76341e33ea54522f3de16e66bc4ee65de03880bf5e201d7d2e38b654"
+    },
+    "hedge-leaves.webp": {
+      "bytes": 180532,
+      "sha256": "ca8bbe6aad7ebb5a7333e95db3f4bebd87ff225fdd96445e78380e234dbf8947"
+    },
+    "helicopters.glb": {
+      "bytes": 280236,
+      "sha256": "ee47eab03d04da7f0288a55aa04f652d428dd17c39f3912eef3bb7ba36c2f8c1"
+    },
+    "hradcany-horizon.glb": {
+      "bytes": 1035516,
+      "sha256": "ea8f3bbf2212da887752c45771eebfd875a274576ffe5b1a188d62d828bbcb0a"
+    },
+    "hradcany-lights.webp": {
+      "bytes": 68786,
+      "sha256": "917f13ea0210333693a51d659779cd5c11e1796bfd8bfbafa34d6ca59d758e9f"
+    },
+    "ironwork-normal.webp": {
+      "bytes": 83962,
+      "sha256": "0d05ea4611d175b4dbe4befcaa3194b33772a13764b7ee8b3087e5c023e2520f"
+    },
+    "ironwork.webp": {
+      "bytes": 108776,
+      "sha256": "6690101f2a1af45e968c7daa6b370d434b2568153b1388ab6a50ca6d0f075c76"
+    },
+    "jan-hus.glb": {
+      "bytes": 1111956,
+      "sha256": "629788c067c4e3a918e015322c29c0029dde0ce47f0dd1d9ddbade50620a8c6e"
+    },
+    "mala-strana-nicholas.glb": {
+      "bytes": 4040440,
+      "sha256": "2d5f5c4e3de13b94e6a35a731d6478fa5b9f131814542a972ce918eac782e5fc"
+    },
+    "national-theatre.glb": {
+      "bytes": 1173720,
+      "sha256": "47cabca09e335c933e8f70ff52fc5a340629f84b49a53370c9f5786303b2c07a"
+    },
+    "old-town-mikulas.glb": {
+      "bytes": 1460600,
+      "sha256": "27721133d2d340c8d13218dd0cddc75712fc1651a5c6e3747d132579ade15314"
+    },
+    "old-town-radnice.glb": {
+      "bytes": 1780668,
+      "sha256": "67ba27fa0549199ff57cf382953224d18b10aedf46fa033149f611a252926227"
+    },
+    "old-town-sloup.glb": {
+      "bytes": 942472,
+      "sha256": "4cf10861dea565ea3d0f789af1cfa8048a262582e0f95072a68c97631e69905b"
+    },
+    "old-town-tyn.glb": {
+      "bytes": 1184028,
+      "sha256": "a7b8d2b437b5484b245c4221363fc13cd6c2c6545a5fa95ce3e952a20ffcd8f5"
+    },
+    "passage-finishes.webp": {
+      "bytes": 256366,
+      "sha256": "01f32795b214238595e3cba06a20d471acd13bab1075d5f4ce6078c4b146610e"
+    },
+    "portraits/avatars/business-female-02-head.webp": {
+      "bytes": 24638,
+      "sha256": "44a33331317ac8ed01b52264d48a5dcf275bf4d9a16eff80784f12a679a82475"
+    },
+    "portraits/avatars/business-female-02.webp": {
+      "bytes": 112012,
+      "sha256": "491dd3755dbfe891199a38631863e95e5f1cfadd1ec2d855f53b2c6d0e77a6d1"
+    },
+    "portraits/avatars/business-male-03-head.webp": {
+      "bytes": 16750,
+      "sha256": "515d2f7b09764a00aa3fcdb25c6b90b45345d1b380ec4f8c97e92d02eb8888d9"
+    },
+    "portraits/avatars/business-male-03.webp": {
+      "bytes": 83042,
+      "sha256": "46c88955367e1af9b903441e839d50ee14e9e14ac96a3e7ca4cc0e1cb43476aa"
+    },
+    "portraits/avatars/female-adult-01-head.webp": {
+      "bytes": 17896,
+      "sha256": "188108bfa9ae552d26a4f9be9a0157456fb987d41e16b2dbb49ffb62f82e546f"
+    },
+    "portraits/avatars/female-adult-01.webp": {
+      "bytes": 104402,
+      "sha256": "58602f63e8956bfc2d2531bda27c2fad480c73d525d91f7f7b48f9fd77c72793"
+    },
+    "portraits/avatars/female-adult-03-head.webp": {
+      "bytes": 20490,
+      "sha256": "d77d86355fb1e324528b140f73e928d7769ed49f2873fe3de9f0e738987b3dc7"
+    },
+    "portraits/avatars/female-adult-03.webp": {
+      "bytes": 112786,
+      "sha256": "cd294fb921d5b4169d2547ca26592a1e17f5f124d6bb16ede3f4e51c2d987ccb"
+    },
+    "portraits/avatars/female-adult-05-head.webp": {
+      "bytes": 19872,
+      "sha256": "15caa8d885fc23896ede4f8bbce144ae64d8812cdb90ab1ec2f1e416cbb3afa1"
+    },
+    "portraits/avatars/female-adult-05.webp": {
+      "bytes": 113686,
+      "sha256": "5acb77cacdb7feaa1485879f2f9473c07d28fe4dd2f510b2b184f51c7a13fbcf"
+    },
+    "portraits/avatars/female-adult-08-head.webp": {
+      "bytes": 19162,
+      "sha256": "9c3143c34eed3a6de5db2374808c09c78ab4542b0bb6ba79ec78b96a288b750d"
+    },
+    "portraits/avatars/female-adult-08.webp": {
+      "bytes": 100406,
+      "sha256": "71799f6ed2076b270c8b3bb3c0caeb596618dcb49ab7aa99b644deab76804d27"
+    },
+    "portraits/avatars/female-adult-11-head.webp": {
+      "bytes": 24212,
+      "sha256": "6aa0c748c5cbdf00f2f4ff0884d5e40a630d0f0f0f5121c66f50a05feb8abe59"
+    },
+    "portraits/avatars/female-adult-11.webp": {
+      "bytes": 89758,
+      "sha256": "6d61489fe3c5038d25c932be83a92d49e536cc4464fb0eac7833df3832e6dc46"
+    },
+    "portraits/avatars/female-adult-14-head.webp": {
+      "bytes": 28162,
+      "sha256": "a63d26459d3fe6989a725ae45c1f8cd0fcb7a26dca878472cfeab36355595803"
+    },
+    "portraits/avatars/female-adult-14.webp": {
+      "bytes": 127760,
+      "sha256": "30bd57cd71762d391ce3aeef3833894e778fc0127fa463b22ee7800b8bf50cfd"
+    },
+    "portraits/avatars/male-adult-01-head.webp": {
+      "bytes": 19210,
+      "sha256": "fee2c6ea0f5ac5bb5f6350b8f5bd9e630e7a4ab48052a6cd24e0746233151bf0"
+    },
+    "portraits/avatars/male-adult-01.webp": {
+      "bytes": 106920,
+      "sha256": "d4c89cbfa08342222a168ccd60fda887ab44e5f724bb1b63c2eb8273aaa1e86e"
+    },
+    "portraits/avatars/male-adult-04-head.webp": {
+      "bytes": 19868,
+      "sha256": "1d9543d2e19ee175b0b1c86bde278d6f51b4f8cc41d1252d8bd13e85b557e0c4"
+    },
+    "portraits/avatars/male-adult-04.webp": {
+      "bytes": 107998,
+      "sha256": "4749666e9bfacf86a89bcf2a2f33daaaf186778ec0ac12b76b5d9fc00c80a7b3"
+    },
+    "portraits/avatars/male-adult-07-head.webp": {
+      "bytes": 18512,
+      "sha256": "07184fe44068bf31da757f48b067c5220769c7abc8dbbaa82a440703a7dddaf0"
+    },
+    "portraits/avatars/male-adult-07.webp": {
+      "bytes": 104324,
+      "sha256": "ae19468bdf71c22833082bb1947ab422f193ee3b50d7858d92f6d1e6ad47eed3"
+    },
+    "portraits/avatars/male-adult-10-head.webp": {
+      "bytes": 17792,
+      "sha256": "6f1dfcb373b26b88e9a4908afa5cd996a0b093e88070c688969a3a3e4ee91a51"
+    },
+    "portraits/avatars/male-adult-10.webp": {
+      "bytes": 119144,
+      "sha256": "352b570a107f672d412c89b33aab466b2abf2a98e9dcb4360e6ac577ebac6a28"
+    },
+    "portraits/avatars/male-adult-13-head.webp": {
+      "bytes": 14884,
+      "sha256": "6792a3f3bcf93c2bd2a25052af7a44e84d4f3b6296312be1e21adde042f475fb"
+    },
+    "portraits/avatars/male-adult-13.webp": {
+      "bytes": 96928,
+      "sha256": "6cfa8f13806a3d34e54f557469c42fd046417ed1082708342ac3dd273807a2fd"
+    },
+    "portraits/avatars/male-adult-17-head.webp": {
+      "bytes": 14864,
+      "sha256": "00ee13eb0a3d642364505ffc5e954dc2d60be16ac6b2f15b64d09689311da655"
+    },
+    "portraits/avatars/male-adult-17.webp": {
+      "bytes": 117602,
+      "sha256": "75811e7657ce21cb50ca911bdf5a3e118d74718d5c6407dae4dae70e2a7739d5"
+    },
+    "reflections.webp": {
+      "bytes": 199752,
+      "sha256": "bc23f79c3c729c86b23a6bd97946431707273b316b2925e2bc0654e401d0b6e2"
+    },
+    "rocketbox/LICENSE.md": {
+      "bytes": 1309,
+      "sha256": "de13de5c89c6c66e81d48bb6495f0b293efed69c6eb5def4c9a19b542ede8939"
+    },
+    "rocketbox/actions.bin": {
+      "bytes": 110382,
+      "sha256": "db68d0e89f9717ac9670b4ae0dde523ce6616891d9cdcdb3397a682d32051199"
+    },
+    "rocketbox/business-female-02.glb": {
+      "bytes": 1318884,
+      "sha256": "c0d389846a3abe53123ec6d990b0eaa98614f49bfbfbd4724fc42d9042a78479"
+    },
+    "rocketbox/business-male-03.glb": {
+      "bytes": 1059528,
+      "sha256": "ec58038e63670c22ddf4e513358d473d0d9e4e6b3b87cf9dbb7f08f2df6d21eb"
+    },
+    "rocketbox/clips.bin": {
+      "bytes": 1517884,
+      "sha256": "d6231372e380c7f5edd79fa288b46e8e5ffe78926d242a2555fdc89e653e11a3"
+    },
+    "rocketbox/dustman-male-adult-10.ktx2": {
+      "bytes": 109736,
+      "sha256": "941a8aadd1df0d1498f71a95921b3c114f5da6b3c59b63aacf969fdef03fc362"
+    },
+    "rocketbox/dustman-male-adult-17.ktx2": {
+      "bytes": 142667,
+      "sha256": "b8a218da0ae0b7db1a28a277540f47987e3c84b4c3ef6e41c96b1a87f3606ebd"
+    },
+    "rocketbox/female-adult-01.glb": {
+      "bytes": 1132396,
+      "sha256": "4c21be1bfb1a0541df179f5ba590c65e569fe30f149e91836c402af6151cb639"
+    },
+    "rocketbox/female-adult-03.glb": {
+      "bytes": 1177524,
+      "sha256": "9c4898cc46188eb86711ace616fc452abbd6fb23150186b5d0b6df1499f79dd4"
+    },
+    "rocketbox/female-adult-05.glb": {
+      "bytes": 1122744,
+      "sha256": "1389b65afc5c0f2e734e673a66fea878725d2dc1f37552e6505cfcce5afa569f"
+    },
+    "rocketbox/female-adult-08.glb": {
+      "bytes": 1157880,
+      "sha256": "f2ef1d9bf51aad63ccb5e04f769f85102d01e8f9841e7fd7e71fd188da854b0d"
+    },
+    "rocketbox/female-adult-11.glb": {
+      "bytes": 1131212,
+      "sha256": "e42515c98507e1d5719f9b0457f98c7c369747caa8c0ab92b57619a064f4ce12"
+    },
+    "rocketbox/female-adult-14.glb": {
+      "bytes": 1206748,
+      "sha256": "17e7879c03066b5b3cfea3525c4708bc676011d159f89c4a8508f62cd73136e8"
+    },
+    "rocketbox/fire-male-adult-10.ktx2": {
+      "bytes": 88614,
+      "sha256": "a0c2e92c700948b5608c6c352cc134987ed769a268837ea04bee2fb17b64adc4"
+    },
+    "rocketbox/fire-male-adult-17.ktx2": {
+      "bytes": 113056,
+      "sha256": "b298f938fc71a5e793a32e59c40126a23eda1d9b2bd8eb0d4fdbd69d8f9c4332"
+    },
+    "rocketbox/male-adult-01.glb": {
+      "bytes": 1072816,
+      "sha256": "91b5689d8875888e62a39344edffd270230a22ae95f9e01ed00d5fc9cad45402"
+    },
+    "rocketbox/male-adult-04.glb": {
+      "bytes": 1142196,
+      "sha256": "a10d6efbff170189858c6040201e0d420b399fa7c2609dd4fed127474645001f"
+    },
+    "rocketbox/male-adult-07.glb": {
+      "bytes": 1333004,
+      "sha256": "051b879eb401c656524963212491340e56620cf503a55a1279a4c521afa6aa6e"
+    },
+    "rocketbox/male-adult-10.glb": {
+      "bytes": 1045884,
+      "sha256": "ff416bd1bdb35058b07d0a5e60803acd85cb42a4c5fb632143cb87eb47ee8f4a"
+    },
+    "rocketbox/male-adult-13.glb": {
+      "bytes": 853408,
+      "sha256": "6d90f94a77a6d67a2f6489212f9c694d86da09de0b45dc96293e23ca9fa9f865"
+    },
+    "rocketbox/male-adult-17.glb": {
+      "bytes": 924288,
+      "sha256": "c0101e40303685371d739e5343822d4648f4ae48314158b1ff79caaf8443713b"
+    },
+    "rocketbox/medic-female-adult-05.ktx2": {
+      "bytes": 166414,
+      "sha256": "1f1c82583c2b07d7d585cf611c8bacca71ad98bb991482cfb8af89130adcba2d"
+    },
+    "rocketbox/medic-male-adult-10.ktx2": {
+      "bytes": 112797,
+      "sha256": "ef41614e793812e5ccd9d61f62cdf253f3fdad757325e8e65fbb86f2a00d6cc3"
+    },
+    "rocketbox/police-female-adult-05.ktx2": {
+      "bytes": 136510,
+      "sha256": "af53b81d09a673a608d0943138a24c6104a0f91a35950b78b82719c6a1f95f71"
+    },
+    "rocketbox/police-male-adult-10.ktx2": {
+      "bytes": 89836,
+      "sha256": "5b161f3318106368a23a178ff183480bb7d65bf07504575857101455a7136122"
+    },
+    "sedan-street.glb": {
+      "bytes": 889928,
+      "sha256": "ab55bf030980c9759c4f9810505c76a1096e2ce25c16bf10b83322c251798559"
+    },
+    "sedan-upholstery.webp": {
+      "bytes": 146220,
+      "sha256": "fc66e4b7b4d69fd614fc06fce9faf4d610aecf23a38580a84455803ea0528125"
+    },
+    "shop-displays.webp": {
+      "bytes": 331738,
+      "sha256": "65ab04074333fe6ebea0af9a4f2f42d9705142424fd1f1c5130a236b89589a7c"
+    },
+    "street-asphalt.webp": {
+      "bytes": 479190,
+      "sha256": "caf2dbabd105ca20946ea8eb4d0a420c81da8bed70b69d3d100ce1e93ac1ef30"
+    },
+    "street-facade-masks.webp": {
+      "bytes": 137560,
+      "sha256": "3f46f289c279adb554ddcb06f527f7ce706a0d9b7f29fe01565d1539254abbf8"
+    },
+    "street-fences.webp": {
+      "bytes": 174404,
+      "sha256": "cdbefe370ccdd43eaaecd0e63a922a14687c3f6c90b6d7d48c04109eda81a40f"
+    },
+    "street-mosaic-relief.webp": {
+      "bytes": 188226,
+      "sha256": "003bbc69e59fe159b0732faf09bca929d01f5e253b747d5c2b19ebe52daab1b5"
+    },
+    "street-mosaic.webp": {
+      "bytes": 384938,
+      "sha256": "10961ff0009cd0632833d29fca02b53afa05367aa02cbc659d440c3392f71632"
+    },
+    "street-nepomuk.glb": {
+      "bytes": 660568,
+      "sha256": "3b2e02f69f773a81e5378ecfb99f8878489211512dc945e9bdad53aa8c8a2be2"
+    },
+    "street-plaster.webp": {
+      "bytes": 120538,
+      "sha256": "ac9af9b27af08c251e93ccf90122a7e3cb8465b2cd8b968a593f5eb536491138"
+    },
+    "street-setts.webp": {
+      "bytes": 413190,
+      "sha256": "ae76dbf40a13184ee7bde2c56c9d5c1422edc63daeb9f615f9ef7c5f2fac532d"
+    },
+    "street-trees.webp": {
+      "bytes": 370190,
+      "sha256": "25c31b704bd847e1c5beaa9ad5509e0fdb884892159aeba6a31213958d718e84"
+    },
+    "trams.glb": {
+      "bytes": 1193384,
+      "sha256": "46048350f51527255febb7a2dd8d2a49d79e29226b156cb998be93f2567acbef"
+    },
+    "tunnel-soffit.webp": {
+      "bytes": 22224,
+      "sha256": "d6d474d599901b324a88490d9f202074e7b69fbdf8879a40422948d0228f9510"
+    },
+    "tunnel-wall.webp": {
+      "bytes": 19188,
+      "sha256": "51f819bd44431aeca9288899407eb45eb1e4416e9bbec7f5a6418de7187687e0"
+    },
+    "vltava-banks.webp": {
+      "bytes": 396334,
+      "sha256": "ddf3027f7b63b3b151510f25f4e591ff6f5b69ef73afb26fc1b50f6d1bdeeeef"
+    }
+  }
+}

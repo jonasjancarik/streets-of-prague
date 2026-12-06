@@ -29,6 +29,7 @@ fn bounded_map_route_and_minimap_shaders_validate_without_device() {
         include_str!("../../../shaders/navigation_route.wgsl"),
         include_str!("../../../shaders/minimap.wgsl"),
         include_str!("../../../shaders/minimap_route.wgsl"),
+        include_str!("../src/navigation_indicators.wgsl"),
     ] {
         let module = wgpu::naga::front::wgsl::parse_str(code).unwrap();
         wgpu::naga::valid::Validator::new(

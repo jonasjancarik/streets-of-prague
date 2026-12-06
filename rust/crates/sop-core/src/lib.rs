@@ -25,6 +25,7 @@ pub mod health;
 pub mod helicopter;
 pub mod interaction;
 pub mod lane_assist;
+pub mod indicators;
 pub mod money;
 pub mod mission_car;
 pub mod metro_trip;

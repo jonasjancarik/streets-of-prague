@@ -23,6 +23,7 @@ pub mod frontage_boards;
 pub mod hatch;
 mod hud;
 pub mod minimap;
+pub mod navigation_indicators;
 pub mod navigation_map;
 pub mod navigation_route;
 pub mod portraits;
@@ -124,6 +125,7 @@ pub mod land_use;
 pub mod mapped_fences;
 pub mod street_vegetation;
 pub mod street_ironwork;
+pub mod castle_horizon;
 pub mod surface_sheen;
 pub mod static_tram;
 pub mod mapped_water;
@@ -168,6 +170,8 @@ pub struct Renderer {
     minimap: Option<minimap::Gpu>,
     navigation_map: Option<navigation_map::Gpu>,
     navigation_route: Option<navigation_route::Gpu>,
+    /// Native-only Source blinkers kit, explicitly prepared by a funded host.
+    navigation_indicators: Option<navigation_indicators::Kit>,
     /// Source picker portraits, only while the native start screen holds.
     portraits: Option<portraits_gpu::Gpu>,
     profiling: bool,
@@ -239,6 +243,7 @@ pub struct Renderer {
     mapped_fences:Option<mapped_fences::Ready>,
     street_vegetation:Option<street_vegetation::Ready>,
     street_ironwork:Option<street_ironwork::Ready>,
+    castle_horizon:Option<castle_horizon::Ready>,
     static_tram:Option<static_tram::Ready>,
     mapped_water:Option<mapped_water::Ready>,
     precipitation:Option<precipitation::Ready>,
@@ -543,7 +548,7 @@ impl Renderer {
             charles_statues:None,
             charles_stone:None,
             native_setts:None,
-            standing_trees:None,land_use:None,mapped_fences:None,street_vegetation:None,street_ironwork:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,chimney_smoke:None,
+            standing_trees:None,land_use:None,mapped_fences:None,street_vegetation:None,street_ironwork:None,castle_horizon:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,chimney_smoke:None,
             native_paint: None,
             native_shop_signs: None,
             city_cars: None,
@@ -563,6 +568,7 @@ impl Renderer {
             navigation_map: None,
             portraits: None,
             navigation_route: None,
+            navigation_indicators: None,
             profiling: false,
             timer: Mutex::new(None),
             uploads: Mutex::new((0, 0)),
@@ -1188,6 +1194,7 @@ impl Renderer {
             + self.minimap_status().map_or(0, |m| m.buffer_bytes)
             + self.navigation_map_status().map_or(0,|m|m.buffer_bytes)
             + self.navigation_route_status().map_or(0,|m|m.buffer_bytes)
+            + self.navigation_indicators_status().buffer_bytes
             + self.retained_canopy_buffer_bytes()
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()
@@ -1204,7 +1211,7 @@ impl Renderer {
             + self.retained_source_streak_buffer_bytes()
             + self.retained_light_fx_buffer_bytes()
             + self.retained_car_environment_buffer_bytes()
-            + self.retained_car_shade_buffer_bytes()+self.retained_ironwork_buffer_bytes()
+            + self.retained_car_shade_buffer_bytes()+self.retained_ironwork_buffer_bytes()+self.retained_castle_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
@@ -1254,7 +1261,7 @@ impl Renderer {
     }
     /// All retained scene textures; named family line items are included here.
     pub fn retained_texture_bytes(&self) -> u64 {
-        self.retained_ironwork_texture_bytes()+self.retained_actor_texture_bytes()
+        self.retained_castle_texture_bytes()+self.retained_ironwork_texture_bytes()+self.retained_actor_texture_bytes()
             + self.minimap_status().map_or(0, |m| m.texture_bytes)
             + self.portraits.as_ref().map_or(0, portraits_gpu::Gpu::texture_bytes)
             + self.retained_hatch_texture_bytes()

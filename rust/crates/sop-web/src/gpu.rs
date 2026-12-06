@@ -2,6 +2,17 @@
 use anyhow::{Context, Result, bail, ensure};
 use sop_app::mvp::Mvp;
 use sop_render::{Renderer, capabilities::Profile};
+pub(super) struct Cold {
+    streamed:bool,quality:sop_render::texture_resolution::ImageQuality,rows:Option<sop_render::texture_resolution::Rows>,
+}
+impl Cold{
+    pub fn new(streamed:bool,quality:sop_render::texture_resolution::ImageQuality,cache:Option<&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>)->Result<Self>{
+        ensure!(streamed==cache.is_some(),"actual Source image/Cache cold owner");
+        ensure!(cache.is_some()||!quality.half(),"Half images require the existing Source Cache");
+        let rows=if quality.half(){Some(sop_render::texture_resolution::Rows::reserve(cache.context("same Source image row Cache")?)?)}else{None};
+        Ok(Self{streamed,quality,rows})
+    }
+}
 pub(super) struct Materials<'a>{
     pub pixels:&'a sop_render::source_material_assets::Prepared,pub mvp:&'a Mvp,
     pub input:sop_render::source_host::Input,pub camera:sop_core::Camera,pub ambient:bool,pub volume:bool,
@@ -18,7 +29,8 @@ pub(super) struct BrowserGpu {
     pub device_ratio:f64,
 }
 impl BrowserGpu {
-    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Self> {
+    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,cold:Cold,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Self> {
+        let Cold{streamed,quality,rows}=cold;
         let backends = match backend {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
             "webgl2" => wgpu::Backends::GL,
@@ -35,6 +47,8 @@ impl BrowserGpu {
             if materials{if owned.is_some(){Profile::PortableSourceRoad}else{Profile::PortableSource}}else{Profile::Portable},
         )
         .await?;
+        // Same Native cold point: before the first eligible image upload.
+        renderer.configure_image_quality(quality,rows)?;
         // The plain streamed host starts with an empty renderer mesh. Its
         // double-sided and authentic tunnel pipelines precede page readiness;
         // the HDR material path prepares its own complete source pipeline set.

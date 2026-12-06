@@ -80,6 +80,11 @@ impl ForegroundPoses {
     pub fn hatch_pose_status(&self) -> Option<serde_json::Value> {
         self.hatch.as_ref().and_then(|h|h.pose.map(|p|serde_json::json!({"roll":p.roll,"level":p.level,"shift":p.shift,"doors":p.doors,"paint":p.paint,"model":p.model,"external_wheels":h.external.map(|e|e.values),"cold_phase":h.motion.external_offset(),"dents":h.dents})))
     }
+    /// Readonly: the formed original Hatch pose last published to the
+    /// renderer (Source CarPool.matrixOf consumers).
+    pub fn hatch_pose_model(&self) -> Option<[[f32; 4]; 4]> {
+        self.hatch.as_ref().and_then(|h| h.pose.map(|p| p.model))
+    }
     pub fn hatch_registration(&self) -> Option<u32> {
         self.hatch.as_ref().map(|h| h.motion.registration())
     }

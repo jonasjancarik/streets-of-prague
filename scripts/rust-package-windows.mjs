@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {nativeBuildIdentity,nativeBuildVersion} from './rust-native-build-identity.mjs';
 import { fileURLToPath } from 'node:url';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, inflateSync, crc32 } from 'node:zlib';
 import { lockChecksums, checkedFeatureProof, collectionCommand, renderNoticeIndex } from './rust-windows-notices.mjs';
 import {NAGA,NAGA_EVIDENCE,NAGA_LICENSES,NAGA_DIAGNOSTIC,nagaProvenance} from './rust-vendored-naga.mjs';
 
@@ -86,6 +86,108 @@ function readRegular(path, limit = LIMITS.fileBytes) {
   } finally {
     closeSync(fd);
   }
+}
+
+/** Hash immutable input sequentially without retaining a map/archive-sized copy. */
+export function fileIdentity(path, limit = LIMITS.fileBytes) {
+  if (!same(realpathSync.native(path),resolve(path))) fail(`refusing linked input: ${path}`);
+  const st=lstatSync(path);
+  if(!st.isFile()||st.isSymbolicLink()||st.size>limit)fail(`regular input byte budget: ${path}`);
+  const fd=openSync(path,'r');
+  try {
+    const before=fstatSync(fd), hash=createHash('sha256'), row=Buffer.alloc(1<<20);
+    if(before.dev!==st.dev||before.ino!==st.ino||before.size!==st.size)fail(`input changed before hash: ${path}`);
+    let at=0;
+    while(at<before.size){const n=readSync(fd,row,0,Math.min(row.length,before.size-at),at);if(!n)fail(`short input hash: ${path}`);hash.update(row.subarray(0,n));at+=n;}
+    const after=fstatSync(fd);
+    if(after.size!==before.size||after.mtimeMs!==before.mtimeMs)fail(`input changed during hash: ${path}`);
+    return {bytes:before.size,sha256:hash.digest('hex')};
+  } finally {closeSync(fd);}
+}
+
+/** Local Source Terrarium cells are z12, 256 square. Authenticate all PNG chunks
+ * and its compressed stream; Native remains the authoritative pixel decoder. */
+export function elevationIdentity(name, bytes) {
+  const m=/^12_(\d{1,4})_(\d{1,4})\.png$/.exec(name);
+  if(!m||Number(m[1])>=4096||Number(m[2])>=4096||name!==`12_${Number(m[1])}_${Number(m[2])}.png`)fail('country elevation must use canonical Source z12 cell names');
+  if(bytes.length>1<<20||!bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))fail('country elevation PNG bound/signature');
+  let at=8,header=false,end=false;const idat=[];
+  while(at<bytes.length){
+    if(at+12>bytes.length)fail('country elevation truncated PNG');
+    const n=bytes.readUInt32BE(at),next=at+12+n;
+    if(next>bytes.length)fail('country elevation PNG chunk range');
+    const kind=bytes.toString('ascii',at+4,at+8),raw=bytes.subarray(at+4,at+8+n);
+    if(crc32(raw)!==bytes.readUInt32BE(at+8+n))fail('country elevation PNG checksum');
+    if(!header){if(kind!=='IHDR'||n!==13||bytes.readUInt32BE(at+8)!==256||bytes.readUInt32BE(at+12)!==256)fail('country elevation Source dimensions');header=true;}
+    else if(kind==='IHDR')fail('country elevation duplicate header');
+    if(kind==='IDAT')idat.push(bytes.subarray(at+8,at+8+n));
+    if(kind==='IEND'){if(n!==0||next!==bytes.length)fail('country elevation PNG end');end=true;}
+    at=next;
+  }
+  if(!end||!idat.length)fail('country elevation PNG incomplete');
+  try {inflateSync(Buffer.concat(idat),{maxOutputLength:1<<20});}catch{fail('country elevation PNG compression');}
+  return {z:12,x:Number(m[1]),y:Number(m[2]),bytes:bytes.length,sha256:sha256(bytes)};
+}
+
+function countryInputs(opts, repo, out, selectedProfile) {
+  if(selectedProfile!=='country'){
+    if(opts.countrysideArchive||opts.countrysideElevation)fail('country inputs require the explicit country profile');
+    return null;
+  }
+  const archive=realInput(opts.countrysideArchive??fail('country profile requires --countryside-archive'),'country archive');
+  const elevation=realInput(opts.countrysideElevation??fail('country profile requires --countryside-elevation'),'country elevation');
+  for(const path of [archive,elevation])if(inside(out,path)||inside(path,out))fail('country output overlaps an input');
+  const expected={version:1,bytes:296894324,sha256:'5e816b1c3d1f05313b53ba8d426e78bcd540b019c90fce3ded2becb8121af239'};
+  const actual=fileIdentity(archive);
+  if(expected.version!==1||actual.bytes!==expected.bytes||actual.sha256!==expected.sha256)fail('country archive differs from authenticated Source PMTiles');
+  const cells=walk(elevation);
+  if(!cells.length)fail('country profile needs explicitly supplied local elevation coverage');
+  const coverage=cells.map(f=>elevationIdentity(f.rel,readRegular(f.path,1<<20)));
+  return {files:[{rel:'assets/country/source.pmtiles',path:archive},...cells.map(f=>({rel:`assets/country/elevation/${f.rel}`,path:f.path}))],
+    identity:{archive:'assets/country/source.pmtiles',elevation:'assets/country/elevation',archiveIdentity:actual,coverage,
+      offline:'Only the supplied authenticated archive and listed checksummed local elevation cells; actual Source sampling may need neighbouring cells. Missing local elevation uses the canonical online Terrarium endpoint. No offline-anywhere claim.',
+      missingInputs:'Runtime readiness/error remains explicit when required archive/height coverage is unavailable.'}};
+}
+
+/** Complete v2 stop range provenance/association and compressed-image integrity.
+ * Native additionally rederives each descriptor from Routes and decodes RGBA. */
+export function stopBankIdentity(raw, readRange, catalog, index) {
+  if(raw.length>8<<20)fail('stop bank metadata byte limit');
+  if(sha256(raw)!=='7ad11ceaef6cf4ca139bc53e5c10f8575cb7e9375a8ef85356c2dab3cbd7fbcf')fail('stop bank canonical complete Source metadata identity');
+  const m=JSON.parse(raw);
+  const geometry='11f8ce1735645d99313f35874e02e614b1c9ec514b2607bb0f0ac72973c06c82';
+  const generator='ef111eee5a8ad9f4e069346f31177230732e598f1212429eb9c8cc1fe08aafc0';
+  const sources=['fc3fd144ad47b23c2eaabedb6e0fc1c1ca8db50be3f3244f50d745734775ef96','2b8c46c8983cb94b38d49f1fcaf12e88fa4579c9afd9f3b3587a585ed206c1b3','d2f2ea72c1340fe50b203ab53fc1406b5b51e1e1431d16052e50f4746cac487c'];
+  if(index?.area!=='praha'||m.version!==2||m.map!=='praha_now'||m.three!=='187'||m.images_file!=='stop-images-v2.bin'||m.geometry_sha256!==geometry||m.generator_sha256!==generator)fail('stop bank actual map/Source version');
+  if(!Buffer.isBuffer(catalog)||sha256(catalog)!=='9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9'||m.catalog_sha256!==sha256(catalog))fail('stop bank original Praha catalogue');
+  if(!Array.isArray(m.sources)||m.sources.length!==3||m.sources.some((s,i)=>s.path!==['src/stopSign.ts','src/wear.ts','src/webgpu/wear.ts'][i]||s.sha256!==sources[i]))fail('stop bank Source provenance');
+  if(!Array.isArray(m.signs)||m.signs.length!==3102||!Array.isArray(m.images)||m.images.length<4||m.images.length>6220||!Number.isSafeInteger(m.images_bytes)||m.images_bytes<1||m.images_bytes>256<<20)fail('stop bank complete range count');
+  let at=0;
+  for(const image of m.images){
+    const dims={bus_icon:[64,64],bus_distant:[320,1024],label:[256,48],print:[320,1024]}[image.role];
+    if(!dims||image.width!==dims[0]||image.height!==dims[1]||image.decoded_bytes!==dims[0]*dims[1]*4||image.offset!==at||!Number.isSafeInteger(image.bytes)||image.bytes<1||image.bytes>256<<10||!hex64(image.sha256)||!hex64(image.compressed_sha256))fail('stop bank bounded image record');
+    at+=image.bytes;if(at>m.images_bytes)fail('stop bank image beyond EOF');
+    const compressed=readRange(image.offset,image.bytes);
+    if(compressed.length!==image.bytes||sha256(compressed)!==image.compressed_sha256)fail('stop bank compressed image checksum');
+  }
+  if(at!==m.images_bytes)fail('stop bank exact image coverage');
+  for(const [key,s]of m.signs.entries())if(s.key!==key||!hex64(s.descriptor_sha256)||m.images[s.print]?.role!=='print'||m.images[s.label]?.role!=='label')fail('stop bank ordered descriptor/image association');
+  if(m.images[m.icon]?.role!=='bus_icon'||m.images[m.distant]?.role!=='bus_distant')fail('stop bank shared images');
+  return {metadata:{bytes:raw.length,sha256:sha256(raw)},imagesBytes:m.images_bytes,signs:m.signs.length,images:m.images.length,catalogSha256:m.catalog_sha256,
+    semantics:'Native still rederives Source descriptors and decodes/authenticates admitted RGBA; packaging checks ordered complete records and every compressed range.'};
+}
+
+function stopInput(path,index,catalog,out){
+  if(!path)return null;
+  const dir=realInput(path,'complete stop bank directory');
+  if(inside(out,dir)||inside(dir,out))fail('stop bank overlaps output');
+  const meta=within(dir,'stop-bank-v2.json'),images=within(dir,'stop-images-v2.bin');
+  const imageIdentity=fileIdentity(images,256<<20),fd=openSync(images,'r');
+  let identity;
+  try {identity=stopBankIdentity(readRegular(meta,8<<20),(offset,n)=>{const b=Buffer.alloc(n);if(readSync(fd,b,0,n,offset)!==n)fail('stop bank short image range');return b;},catalog,index);}
+  finally{closeSync(fd);}
+  if(identity.imagesBytes!==imageIdentity.bytes||!sameJson(fileIdentity(images,256<<20),imageIdentity))fail('stop bank images changed');
+  return {identity:{...identity,imageIdentity,directory:'assets/native/stop-bank-v2'},files:[{rel:'assets/native/stop-bank-v2/stop-bank-v2.json',path:meta},{rel:'assets/native/stop-bank-v2/stop-images-v2.bin',path:images}]};
 }
 
 /** Finite walk of a directory tree: no links/junctions, bounded count, depth and bytes. */
@@ -313,9 +415,9 @@ export function validateSpec(spec) {
     if (!/^[a-z0-9-]+\.cmd$/.test(launcher.file)||names.has(launcher.file.toLowerCase())) fail('invalid or duplicate launcher');
     names.add(launcher.file.toLowerCase());
     if (typeof launcher.title!=='string'||!/^[A-Za-z0-9 ,().+-]{1,120}$/.test(launcher.title)) fail('invalid launcher title');
-    if (!Array.isArray(launcher.args)||launcher.args.length>16||launcher.args.some(a=>!/^--[a-z][a-z0-9-]*$/.test(a))) fail('invalid launcher arguments');
+    if (!Array.isArray(launcher.args)||launcher.args.length>24||new Set(launcher.args).size!==launcher.args.length||launcher.args.some(a=>!/^--[a-z][a-z0-9-]*$/.test(a))) fail('invalid launcher arguments');
     if (!Array.isArray(launcher.groups)||launcher.groups.length<1||launcher.groups.length>32||launcher.groups.some(g=>!Object.hasOwn(spec.groups,g))) fail('unknown launcher asset group');
-    const required={ '--stream':['world','audio','ambience','tram'], '--source-atmosphere':['sky'], '--traffic':['world'], '--crowd':['crowd'], '--cycles':['crowd'], '--police':['police'], '--trams':['tramService'], '--buses':['busService'], '--funiculars':[], '--ferries':[], '--boats':['boats'], '--rapier-r1':[], '--rapier-r2':[], '--mute':[] };
+    const required={ '--stream':['world','audio','ambience','tram'], '--source-atmosphere':['sky'], '--traffic':['world'], '--crowd':['crowd'], '--cycles':['crowd'], '--police':['police'], '--trams':['tramService'], '--buses':['busService'], '--funiculars':[], '--ferries':[], '--boats':['boats'], '--rapier-r1':[], '--rapier-r2':[], '--mute':[], '--ambulances':['medical'], '--fire-brigade':['fire'], '--refuse':['refuse'], '--player-helicopters':['air'], '--stop-waiting':['crowd'] };
     if (!launcher.args.includes('--stream')) fail('only streamed preview launchers are admitted');
     for (const flag of launcher.args) {
       if (!Object.hasOwn(required,flag)) fail(`unsupported preview launcher flag ${flag}`);
@@ -332,6 +434,9 @@ export function validateSpec(spec) {
     if(launcher.args.includes('--buses')&&(!launcher.args.includes('--police')||!launcher.args.includes('--source-atmosphere')||!launcher.prepared?.some(n=>preparations[n]?.kind==='bus-service')))fail('buses require police, source atmosphere and complete bus service preparation');
     if(launcher.args.includes('--trams')&&(!launcher.args.includes('--police')||!launcher.prepared?.some(n=>preparations[n]?.kind==='tram-service')))fail('trams require police inspector and complete tram service preparation');
     if (launcher.args.includes('--police')&&(!launcher.args.includes('--cycles')||!launcher.prepared?.some(n=>preparations[n]?.kind==='near-traffic'))) fail('police requires cycles and prepared near traffic');
+    for (const flag of ['--ambulances','--fire-brigade','--refuse']) if(launcher.args.includes(flag)&&(!launcher.args.includes('--police')||!launcher.args.includes('--rapier-r2'))) fail(`${flag} requires police and R2`);
+    if(launcher.args.includes('--player-helicopters')&&(!launcher.args.includes('--rapier-r2')||!launcher.args.includes('--cycles')||!launcher.prepared?.some(n=>preparations[n]?.kind==='near-traffic')))fail('player helicopters require R2, cycles and near traffic');
+    if(launcher.args.includes('--stop-waiting')&&(!launcher.args.includes('--crowd')||!launcher.args.includes('--police')))fail('stop waiting requires crowd and police');
     if (launcher.args.includes('--police')) {
       const files = new Set(launcher.groups.flatMap(name => spec.groups[name].files));
       const requiredPolice = ['cars.glb', 'rocketbox/clips.bin', 'rocketbox/actions.bin',
@@ -349,6 +454,16 @@ export function validateSpec(spec) {
       if (formed && launcher.prepared.includes(formed[0]) && !launcher.prepared.includes(near[0])) fail('formed Sedan launcher must also use near traffic');
       if (coupe && launcher.prepared.includes(coupe[0]) && !launcher.prepared.includes(near[0])) fail('formed Coupe launcher must also use near traffic');
     }
+  }
+  if(spec.profile!=null){
+    if(spec.profile!=='full-city'||!Array.isArray(spec.requiredPreparations)||new Set(spec.requiredPreparations).size!==8||spec.requiredPreparations.length!==8||spec.requiredPreparations.some(n=>!Object.hasOwn(preparations,n)||preparations[n].kind==='facade-tiles'))fail('full profile complete preparation catalogue');
+    if(!spec.assetIdentity||typeof spec.assetIdentity!=='object'||Array.isArray(spec.assetIdentity)||Object.keys(spec.assetIdentity).length>1024)fail('full profile public identity catalogue');
+    for(const [rel,identity]of Object.entries(spec.assetIdentity)){
+      safeRelative(rel);
+      if(!Number.isSafeInteger(identity.bytes)||identity.bytes<1||identity.bytes>LIMITS.fileBytes||!hex64(identity.sha256))fail(`invalid full public identity ${rel}`);
+    }
+    const files=new Set([...spec.publicLicenceFiles,...spec.launchers.flatMap(l=>l.groups.flatMap(g=>spec.groups[g].files))]);
+    if(files.size!==Object.keys(spec.assetIdentity).length||[...files].some(f=>!Object.hasOwn(spec.assetIdentity,f)))fail('full profile exact public identity closure');
   }
   return spec;
 }
@@ -816,14 +931,18 @@ export function launchStart(index,value) {
 
 /** Batch launcher: relative paths after pushd, so spaces, parentheses and & in the
  * folder name never reach a parenthesised block or an unquoted argument. */
-export function launcherText(launcher, area, prepared = [], start = null) {
+export function launcherText(launcher, area, prepared = [], start = null, inputs = {}) {
   const flags = new Set(Object.values(PREPARATION_KINDS).map((k) => k.flag).filter(Boolean));
   for (const p of prepared) {
     if (!flags.has(p.flag) || !/^assets\/native\/[a-z0-9][a-z0-9.-]{0,63}$/.test(p.target)) fail(`unsafe prepared launcher input ${p.flag} ${p.target}`);
   }
   const args = [...launcher.args, ...prepared.flatMap((p) => [p.flag, `"${p.target.replaceAll('/', '\\')}"`]),
     '--assets', '"public"', '--data', `"public\\data\\${area}"`, '--save-dir', `"${PROFILE}"`];
-  if(launcher.args.includes('--buses'))args.push('--departures',`"public\\data\\${area}"`);
+  if(launcher.args.includes('--buses')||inputs.stopBank)args.push('--departures',`"${safeRelative(inputs.departures??`public/data/${area}`).replaceAll('/','\\')}"`);
+  if(inputs.stopBank)args.push('--stop-bank-cache',`"${safeRelative(inputs.stopBank).replaceAll('/','\\')}"`);
+  if(inputs.country){
+    args.push('--dynamic-countryside','--countryside-archive',`"${safeRelative(inputs.country.archive).replaceAll('/','\\')}"`,'--countryside-elevation',`"${safeRelative(inputs.country.elevation).replaceAll('/','\\')}"`);
+  }
   if(start!==null){
     if(!Array.isArray(start)||start.length!==2||start.some(n=>typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e7))fail('invalid launcher start');
     args.push(`--at=${start.join(',')}`);
@@ -860,7 +979,51 @@ export function launcherText(launcher, area, prepared = [], start = null) {
   ].join('\r\n');
 }
 
-function readmeText(spec, index, launchers, preparations, dependency = null) {
+function readmeText(spec, index, launchers, preparations, dependency = null, inputs = {}) {
+  if(spec.profile==='full-city')return [
+    'Streets of Prague - Native Windows portable candidate',
+    '',
+    'Extract the WHOLE folder somewhere writable, then double-click play.cmd.',
+    'Windows x64 with supported Direct3D 12/Vulkan drivers is required. No Rust,',
+    'Node, local server or install is needed. This package has not been tested on',
+    'a clean machine or other operating systems by the packager.',
+    '',
+    `Map: ${index.area}, built ${index.built}. All supplied indexed city data is local.`,
+    'The finite full-city asset catalogue and complete supplied service/model banks',
+    'are checked before packaging. Native still owns decode, resource admission,',
+    'readiness and runtime errors. Full input closure does not certify every',
+    'gameplay, graphics or platform feature; remaining port gates stay required.',
+    ...(inputs.departures?[`Transport data: ${inputs.departures}. Its original catalogue/timetables`,
+      'are separate from the playable map; no schedules are generated or rewritten.']:[]),
+    ...(inputs.country?['Country: the actual Source PMTiles archive and listed z12 local Terrarium',
+      'cells are supplied. Offline coverage is ONLY those real inputs, including',
+      'all cells each Source query needs. Missing local heights use the canonical',
+      'online endpoint; unavailable required data holds/refuses at runtime.',
+      'No offline-anywhere or untested country/platform completion is claimed.']:
+      ['Country/anywhere inputs require the separate country packaging profile.',
+       'That remains required runtime scope; this package claims city inputs only.']),
+    '',
+    'Optional live weather and internet radio require a connection. Local playback',
+    'and the supplied city data do not require a web server.',
+    `Saves, settings and last-run.log are written only to ${PROFILE}\\ next to play.cmd.`,
+    'Existing user profiles are never bundled. Extract into a writable directory.',
+    'Keep public\\data and assets\\native with the executable; package-relative',
+    'paths work when launched from another working directory.',
+    '',
+    'WASD/arrows move or drive; E enters/exits; Space jumps/handbrakes; Shift runs.',
+    '1/2/3 select third-person/overhead/eye; right mouse orbits; C centres camera.',
+    'Esc opens pause/saved games/help/settings; F11 graphics; F10 audio; H horn.',
+    'Use the ordinary start/character and saved-game UI. Physical is the only mode.',
+    'Append --mute to play.cmd for silent playback. Errors are in profile\\last-run.log.',
+    '',
+    'Integrity: package-manifest.json records the exact supplied executable SHA-256,',
+    'its embedded self-reported build record, PE imports and every packaged file.',
+    'The packager never rebuilds or runs it; no reproducible-build claim is made.',
+    'Licences/credits: licences\\README-credits.md, licences\\assets-SOURCES.md,',
+    'public\\audio\\SOURCES.md, public\\rocketbox\\LICENSE.md and',
+    'third-party\\rust\\INDEX.txt. All source/data/recording licences still apply.',
+    '',
+  ].join('\r\n');
   const facades = preparations.find((p) => p.kind === 'facade-tiles');
   const near = preparations.find((p) => p.kind === 'near-traffic');
   const formed = preparations.find((p) => p.kind === 'formed-sedan');
@@ -961,6 +1124,9 @@ function git(repo, args) {
 }
 
 export function build(opts) {
+  const selectedProfile=opts.profile??'preview';
+  if(!['preview','full-city','country'].includes(selectedProfile))fail('profile must be preview, full-city or country');
+  if(opts.dryRun&&opts.zip)fail('--dry-run cannot create an archive');
   if (opts.formedCoupeCache != null && opts.nearTrafficCache == null) fail('--formed-coupe-cache requires --near-traffic-cache');
   if (opts.formedSedanCache != null && opts.nearTrafficCache == null) fail('--formed-sedan-cache requires --near-traffic-cache');
   if (opts.sourceCommit != null && !/^[0-9a-f]{40}$/i.test(opts.sourceCommit)) fail('--source-commit must be a full40-digit git hash');
@@ -968,7 +1134,7 @@ export function build(opts) {
   const binary = realInput(opts.binary ?? fail('--binary <sop-native.exe> is required'), 'binary');
   const pub = realInput(opts.public ?? fail('--public <public dir> is required'), 'public directory');
   const data = realInput(opts.data ?? fail('--data <map dir> is required'), 'map data directory');
-  const specPath = realInput(opts.spec ?? join(repo, 'scripts', 'rust-windows-runtime-assets.json'), 'runtime asset manifest');
+  const specPath = realInput(opts.spec ?? join(repo, 'scripts', selectedProfile==='preview'?'rust-windows-runtime-assets.json':'rust-windows-full-runtime-assets.json'), 'runtime asset manifest');
   if (!opts.out) fail('--out <fresh directory> is required');
   const out = assertFreshOutput(resolve(opts.out), opts.out);
   safeRelative(basename(out));
@@ -976,8 +1142,11 @@ export function build(opts) {
 
   const spec = JSON.parse(readRegular(specPath, 1 << 20).toString('utf8'));
   validateSpec(spec);
+  if(selectedProfile!=='preview'&&spec.profile!=='full-city')fail('full profile requires the audited full-city asset specification');
   const licenceFiles = spec.licenceFiles.map((l) => ({ from: within(repo, l.from), to: l.to }));
   const dependency = opts.dependencyNotices == null ? null : readDependencyNotices(opts.dependencyNotices,repo);
+  if(selectedProfile!=='preview'&&(!dependency||dependency.identity.missingLicenses.length))fail('full profile requires a complete dependency-notices inventory');
+  const country=countryInputs(opts,repo,out,selectedProfile);
 
   // Optional prepared inputs, each mapped to the one declared preparation of its kind.
   const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache'], ['formed-sedan', opts.formedSedanCache, 'formed Sedan cache'], ['formed-coupe', opts.formedCoupeCache, 'formed Coupe cache'],['tram-service',opts.tramModelCache,'tram service cache'],['funicular-service',opts.funicularModelCache,'funicular service cache'],['ferry-service',opts.ferryModelCache,'ferry service cache'],['boat-service',opts.boatModelCache,'boat service cache'],['bus-service',opts.busModelCache,'bus service cache']]
@@ -1001,6 +1170,7 @@ export function build(opts) {
   // Inputs, all read before anything is written.
   const exe = readRegular(binary);
   const buildIdentity=nativeBuildIdentity(exe);
+  if(selectedProfile!=='preview'&&!buildIdentity?.commit)fail('full profile requires the exact executable embedded Source build identity');
   if(opts.sourceCommit&&buildIdentity?.commit&&opts.sourceCommit.toLowerCase()!==buildIdentity.commit)fail('claimed source commit differs from supplied executable build record');
   const pe = peInfo(exe);
   if (pe.machine !== 'x64') fail(`binary is ${pe.machine}, expected x64`);
@@ -1014,6 +1184,16 @@ export function build(opts) {
   const area = basename(data);
   if (!/^[a-z0-9_-]+$/.test(area)) fail(`unsafe map directory name: ${area}`);
   const dataFiles = walk(data);
+  // Timetables are a separate real Source dataset; never rewrite them to the map.
+  const departures=opts.departures==null?null:realInput(opts.departures,'departures directory');
+  const departuresFiles=departures?walk(departures):[];
+  const departuresIndex=departures?JSON.parse(readRegular(join(departures,'index.json'),64<<20)):index;
+  const departuresArea=departures?basename(departures):area;
+  if(!/^[a-z0-9_-]+$/.test(departuresArea))fail('unsafe departures directory name');
+  if(departures&&!same(departures,data)&&departuresArea===area)fail('distinct map/departures inputs cannot share a packaged directory');
+  if(departures&&(inside(out,departures)||inside(departures,out)))fail('output overlaps departures input');
+  const launcherInputs=departures?{departures:`public/data/${departuresArea}`} : {};
+  if(country)launcherInputs.country=country.identity;
   const dataSet = new Set(dataFiles.map((f) => f.rel));
   const readTile = (rel) => {
     if (!dataSet.has(rel)) return null;
@@ -1030,18 +1210,26 @@ export function build(opts) {
   // that are packaged with them, before any output exists.
   const dataPaths = new Map(dataFiles.map((f) => [f.rel, f.path]));
   const readData = (rel) => (dataPaths.has(rel) ? readRegular(dataPaths.get(rel), 64 << 20) : null);
+  const stop=stopInput(opts.stopBankCache,index,readData('buses.json'),out);
+  if(selectedProfile!=='preview'&&index.area==='praha'&&!stop)fail('full Praha profile requires --stop-bank-cache for the complete actual stop catalogue');
+  if(stop&&spec.launchers.some(l=>!l.args.includes('--source-atmosphere')))fail('stop bank launcher requires Source atmosphere');
+  if(stop)launcherInputs.stopBank=stop.identity.directory;
   const preparedFiles = [], preparations = [];
   for (const p of supplied) {
     const files = p.kind !== 'facade-tiles'
-      ? [{ rel: '', bytes: readRegular(p.path, 16 << 20) }]
+      ? [{ rel: '', bytes: readRegular(p.path, p.kind==='tram-service'?64<<20:16 << 20) }]
       : walk(p.path, { entryLimit: 4096 }).map((f) => ({ rel: f.rel, bytes: readRegular(f.path, 64 << 20) }));
     for (const f of files) if (!sourcePathAudit(f.bytes).clean) fail(`${p.name} input contains host paths`);
     const carsGlb = p.kind !== 'facade-tiles' ? readRegular(within(pub, 'cars.glb'),p.kind==='formed-coupe'?4<<20:LIMITS.fileBytes) : null;
     const readPublic = (rel) => readRegular(within(pub,rel),4<<20);
-    preparations.push({ ...preparationIdentity(p.name, p.kind, files, index, readData, carsGlb,readPublic), target: p.target, flag: PREPARATION_KINDS[p.kind].flag });
+    const serviceIndex=p.kind==='bus-service'?departuresIndex:index;
+    const serviceRead=p.kind==='bus-service'&&departures?rel=>readRegular(within(departures,rel),64<<20):readData;
+    preparations.push({ ...preparationIdentity(p.name, p.kind, files, serviceIndex, serviceRead, carsGlb,readPublic), target: p.target, flag: PREPARATION_KINDS[p.kind].flag });
     for (const f of files) preparedFiles.push({ rel: f.rel ? `${p.target}/${f.rel}` : p.target, bytes: f.bytes, source: f.rel ? `prepared/${p.name}/${f.rel}` : `prepared/${p.name}` });
   }
   const included = new Set(preparations.map((p) => p.name));
+  if(selectedProfile!=='preview')for(const name of spec.requiredPreparations??[])if(!included.has(name))fail(`full profile requires supplied preparation ${name}`);
+  if(selectedProfile!=='preview'&&preparations.some(p=>p.kind==='tram-service'&&p.format!=='sop-tram-service-v2'))fail('full profile requires the complete Source tram route bank, not the legacy one-route bank');
 
   requireTransitPreparations(spec,included);
   const launchers = spec.launchers;
@@ -1061,6 +1249,10 @@ export function build(opts) {
     }
   }
   if (missing.length) fail(`required runtime files are missing; no package written:\n  ${missing.join('\n  ')}`);
+  if(selectedProfile!=='preview')for(const rel of publicList){
+    const expected=spec.assetIdentity?.[rel]??fail(`full catalogue lacks authenticated public/${rel}`);
+    if(!sameJson(fileIdentity(within(pub,rel)),expected))fail(`full catalogue identity differs: public/${rel}`);
+  }
 
   // Preflight the complete output namespace/count/size before creating a folder.
   // Copying remains sequential; a late input mutation leaves a failed fresh
@@ -1088,13 +1280,25 @@ export function build(opts) {
   add(BINARY,'binary',null,exe);
   for (const rel of publicList) add(`public/${rel}`,'asset',within(pub,rel),null,`public/${rel}`);
   for (const f of dataFiles) add(`public/data/${area}/${f.rel}`,'data',f.path,null,`data/${f.rel}`);
+  if(departures&&!same(departures,data))for(const f of departuresFiles)add(`public/data/${departuresArea}/${f.rel}`,'asset',f.path,null,`departures/${f.rel}`);
+  for(const f of country?.files??[])add(f.rel,'asset',f.path,null,f.rel);
+  for(const f of stop?.files??[])add(f.rel,'asset',f.path,null,f.rel);
   for (const f of preparedFiles) add(f.rel,'prepared',null,f.bytes,f.source);
   for (const l of licenceFiles) add(l.to,'licence',l.from);
   for (const f of dependency?.files??[]) add(`${NOTICES}/${f.rel}`,'dependency-notice',null,f.bytes,f.rel==='Cargo.lock'?'rust/Cargo.lock':`dependency-notices/${f.rel}`);
   add(RUNTIME_ASSETS,'spec',null,readRegular(specPath));
-  for (const l of launchers) add(l.file,'launcher',null,Buffer.from(launcherText(l,area,launcherPrepared(spec,l,included),start?.at??null)));
-  add('README-PREVIEW.txt','readme',null,Buffer.from(readmeText(spec,index,launchers,preparations,dependency)));
+  for (const l of launchers) add(l.file,'launcher',null,Buffer.from(launcherText(l,area,launcherPrepared(spec,l,included),start?.at??null,launcherInputs)));
+  add('README-PREVIEW.txt','readme',null,Buffer.from(readmeText(spec,index,launchers,preparations,dependency,launcherInputs)));
   if (names.has(MANIFEST)) fail('reserved manifest filename');
+  // This is the complete, validated plan boundary. Dry runs never mkdir/copy,
+  // write a manifest, execute an input, launch the game, or create an archive.
+  if(opts.dryRun)return {ok:true,dryRun:true,packageProfile:selectedProfile,outputCreated:false,
+    binary:{...fileIdentity(binary),buildIdentity,pe,sourcePaths},
+    data:{area:index.area,built:index.built,indexSha256:sha256(indexBytes),files:dataFiles.length},
+    inputs:launcherInputs,...(stop?{stopBank:stop.identity}:{}),preparations,launchers:launchers.map(l=>describeLauncher(l,included)),
+    files:plan.map(f=>({path:f.rel,role:f.role,...(f.bytes?{bytes:f.bytes.length,sha256:sha256(f.bytes)}:fileIdentity(f.path))})),
+    bytes:total,gaps:['Input closure only; runtime/device/clean-machine and other-platform gates remain unqualified.',
+      ...(country?[country.identity.offline]:['Country/anywhere inputs are a separate required profile/runtime gate.'])]};
   mkdirSync(out);
   const files = [];
   const put = (rel, bytes, role, source) => {
@@ -1112,6 +1316,10 @@ export function build(opts) {
   const manifest = {
     schema: SCHEMA,
     preview: true,
+    packageProfile:selectedProfile,
+    inputs:launcherInputs,
+    ...(stop?{stopBank:stop.identity}:{}),
+    ...(departures?{departures:{directory:`public/data/${departuresArea}`,indexSha256:sha256(readRegular(join(departures,'index.json'),64<<20)),area:departuresIndex.area,built:departuresIndex.built}}:{}),
     notice: 'Native Windows preview. Not a release; not validated on other devices; incomplete compared with the browser game.',
     created: new Date().toISOString(),
     packager: { commit: packagerCommit, dirty: packagerDirty === null ? null : packagerDirty !== '', node: process.version,
@@ -1145,6 +1353,8 @@ export function build(opts) {
     profile: { directory: PROFILE, created: 'by the launcher on first run; excluded from verification' },
     gaps: [
       'Not launched or device-validated by the packager.',
+      ...(selectedProfile==='preview'?[]:['Full-city describes admitted input closure, not full port/platform/gameplay qualification. AA and all remaining runtime gates remain required.',
+        ...(country?[country.identity.offline]:['Country/anywhere is a separate required profile/runtime gate; no offline-country coverage is claimed.'])]),
       ...(preparations.length === 0
         ? ['Base preview: no prepared facade or near-traffic inputs were supplied; buildings stay coarse and nearby traffic keeps far bodies.']
         : ['Prepared inputs are checked for format, checksums and public map/model identity on CPU only; their GPU decoding and presentation are not validated by the packager.']),
@@ -1228,8 +1438,8 @@ export function verify(dir) {
       problems.push(`missing ${f.path}`);
       continue;
     }
-    const bytes = readRegular(join(root, ...f.path.split('/')));
-    if (bytes.length !== f.bytes || sha256(bytes) !== f.sha256) problems.push(`hash mismatch ${f.path}`);
+    const actual = fileIdentity(join(root, ...f.path.split('/')));
+    if (actual.bytes !== f.bytes || actual.sha256 !== f.sha256) problems.push(`hash mismatch ${f.path}`);
   }
 
   const has = (rel) => listed.has(rel.toLowerCase()) && presentSet.has(rel.toLowerCase());
@@ -1267,6 +1477,43 @@ export function verify(dir) {
   if (!has(RUNTIME_ASSETS)) fail(`missing ${RUNTIME_ASSETS}`);
   const spec = validateSpec(JSON.parse(read(RUNTIME_ASSETS).toString('utf8')));
   if (manifest.packager?.assetSpecSha256!=null&&manifest.packager.assetSpecSha256!==sha256(read(RUNTIME_ASSETS))) problems.push('runtime asset specification identity differs');
+  const packageProfile=manifest.packageProfile??'preview';
+  if(!['preview','full-city','country'].includes(packageProfile))fail('unknown package profile');
+  const inputs=manifest.inputs??{};
+  if(!inputs||typeof inputs!=='object'||Array.isArray(inputs)||Object.keys(inputs).some(k=>!['departures','country','stopBank'].includes(k)))fail('invalid launcher inputs');
+  if(packageProfile!=='preview'){
+    if(spec.profile!=='full-city'||!manifest.binary.buildIdentity?.commit||!Array.isArray(manifest.dependencyNotices?.missingLicenses)||manifest.dependencyNotices.missingLicenses.length)fail('full profile specification/build identity/notices incomplete');
+    for(const rel of new Set(spec.launchers.flatMap(l=>l.groups.flatMap(g=>spec.groups[g].files)).concat(spec.publicLicenceFiles))){
+      const expected=spec.assetIdentity?.[rel],actual=listed.get(`public/${rel}`.toLowerCase());
+      if(!expected||!actual||expected.bytes!==actual.bytes||expected.sha256!==actual.sha256)problems.push(`full catalogue identity differs: public/${rel}`);
+    }
+  }
+  let transportIndex=null,transportRead=null;
+  if(manifest.departures){
+    const d=manifest.departures;
+    if(!/^public\/data\/[a-z0-9_-]+$/.test(d.directory)||inputs.departures!==d.directory||!has(`${d.directory}/index.json`))fail('departures path/identity missing');
+    const raw=read(`${d.directory}/index.json`);transportIndex=JSON.parse(raw);
+    if(sha256(raw)!==d.indexSha256||transportIndex.area!==d.area||transportIndex.built!==d.built)fail('departures original index identity differs');
+    transportRead=rel=>has(`${d.directory}/${safeRelative(rel)}`)?read(`${d.directory}/${rel}`):null;
+  }else if(inputs.departures)fail('launcher departures lack identity');
+  if(packageProfile==='country'){
+    const c=inputs.country;
+    if(c?.archive!=='assets/country/source.pmtiles'||c?.elevation!=='assets/country/elevation')fail('country packaged paths');
+    const actual=fileIdentity(join(root,c.archive));
+    if(actual.bytes!==296894324||actual.sha256!=='5e816b1c3d1f05313b53ba8d426e78bcd540b019c90fce3ded2becb8121af239'||!sameJson(actual,c.archiveIdentity))fail('country archive identity differs');
+    const cells=[...listed.values()].filter(f=>f.path.startsWith(`${c.elevation}/`)).sort((a,b)=>a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    const actualCoverage=cells.map(f=>elevationIdentity(f.path.slice(c.elevation.length+1),read(f.path)));
+    if(!cells.length||!sameJson(actualCoverage,c.coverage))fail('country local elevation coverage differs');
+  }else if(inputs.country)fail('country inputs need the country profile');
+  if(inputs.stopBank){
+    if(inputs.stopBank!=='assets/native/stop-bank-v2'||manifest.stopBank?.directory!==inputs.stopBank)fail('stop bank packaged path');
+    const dataDir=manifest.data?.directory;
+    if(!/^public\/data\/[a-z0-9_-]+$/.test(dataDir))fail('stop bank map path');
+    const currentIndex=JSON.parse(read(`${dataDir}/index.json`));
+    const actual=stopInput(join(root,inputs.stopBank),currentIndex,read(`${dataDir}/buses.json`),join(root,'not-an-output'));
+    if(!sameJson(actual.identity,manifest.stopBank))fail('stop bank packaged identity differs');
+  }else if(manifest.stopBank)fail('stop bank identity lacks launcher input');
+  if(packageProfile!=='preview'&&manifest.data?.area==='praha'&&!inputs.stopBank)fail('full Praha profile lacks complete stop bank');
   if (!has('README-PREVIEW.txt')) problems.push('missing README-PREVIEW.txt');
   const preparations = manifest.preparations ?? [];
   const included = new Set();
@@ -1276,6 +1523,8 @@ export function verify(dir) {
     included.add(p.name);
   }
   requireTransitPreparations(spec,included);
+  if(packageProfile!=='preview')for(const name of spec.requiredPreparations??[])if(!included.has(name))fail(`full profile lacks preparation ${name}`);
+  if(packageProfile!=='preview'&&preparations.some(p=>p.kind==='tram-service'&&p.format!=='sop-tram-service-v2'))fail('full profile has a legacy incomplete tram route bank');
   if (preparations.some(p=>p.kind==='formed-sedan') && !preparations.some(p=>p.kind==='near-traffic')) fail('formed Sedan preparation requires near traffic');
   if (preparations.some(p=>p.kind==='formed-coupe') && !preparations.some(p=>p.kind==='near-traffic')) fail('formed Coupe preparation requires near traffic');
   if (preparations.some(p=>p.kind==='formed-coupe') && !manifest.gaps?.includes(COUPE_GAP)) fail('missing formed Coupe runtime qualification gap');
@@ -1307,7 +1556,7 @@ export function verify(dir) {
             .map((f) => ({ rel: f.path === p.target ? '' : f.path.slice(p.target.length + 1), bytes: readRegular(join(root, ...f.path.split('/'))) }));
           const cars = p.kind !== 'facade-tiles' && has('public/cars.glb') ? readRegular(join(root, 'public', 'cars.glb')) : Buffer.alloc(0);
           const readPublic = (rel) => has(`public/${rel}`) ? readRegular(join(root,'public',rel),4<<20) : null;
-          const actual = { ...preparationIdentity(p.name, p.kind, files, index, readData, cars,readPublic), target: p.target, flag: p.flag };
+          const actual = { ...preparationIdentity(p.name, p.kind, files, p.kind==='bus-service'?(transportIndex??index):index, p.kind==='bus-service'?(transportRead??readData):readData, cars,readPublic), target: p.target, flag: p.flag };
           if (!sameJson(actual, p)) problems.push(`preparation ${p.name} identity differs from manifest`);
           for (const g of spec.preparations[p.name].groups) for (const f of spec.groups[g].files) if (!has(`public/${f}`)) problems.push(`preparation ${p.name} needs public/${f} (${g})`);
         } catch (e) {
@@ -1330,7 +1579,7 @@ export function verify(dir) {
       continue;
     }
     // Offered flags must match the shipped launcher text and have every asset group.
-    if (read(l.file).toString('utf8') !== launcherText(l, area, launcherPrepared(spec, l, included),manifest.data.start?.at??null)) problems.push(`launcher ${l.file} differs from its declared arguments`);
+    if (read(l.file).toString('utf8') !== launcherText(l, area, launcherPrepared(spec, l, included),manifest.data.start?.at??null,inputs)) problems.push(`launcher ${l.file} differs from its declared arguments`);
     for (const g of l.groups) {
       for (const f of spec.groups[g]?.files ?? [`<unknown group ${g}>`]) if (!has(`public/${f}`)) problems.push(`launcher ${l.file} needs public/${f} (${g})`);
     }
@@ -1358,7 +1607,8 @@ function parse(argv) {
   const [command, ...rest] = argv;
   const opts = { _: [] };
   const flags = { '--binary': 'binary', '--public': 'public', '--data': 'data', '--out': 'out', '--repo': 'repo', '--spec': 'spec', '--source-commit': 'sourceCommit',
-    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--formed-coupe-cache':'formedCoupeCache', '--tram-model-cache':'tramModelCache', '--funicular-model-cache':'funicularModelCache', '--ferry-model-cache':'ferryModelCache', '--boat-model-cache':'boatModelCache', '--bus-model-cache':'busModelCache', '--dependency-notices':'dependencyNotices' };
+    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--formed-coupe-cache':'formedCoupeCache', '--tram-model-cache':'tramModelCache', '--funicular-model-cache':'funicularModelCache', '--ferry-model-cache':'ferryModelCache', '--boat-model-cache':'boatModelCache', '--bus-model-cache':'busModelCache', '--dependency-notices':'dependencyNotices',
+    '--profile':'profile','--departures':'departures','--countryside-archive':'countrysideArchive','--countryside-elevation':'countrysideElevation','--stop-bank-cache':'stopBankCache' };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--zip') opts.zip = true;
@@ -1366,6 +1616,7 @@ function parse(argv) {
     else if (a.startsWith('--dependency-notices=')) { opts.dependencyNotices=a.slice('--dependency-notices='.length); if(!opts.dependencyNotices)fail('--dependency-notices needs a value'); }
     else if (a.startsWith('--formed-coupe-cache=')) { opts.formedCoupeCache=a.slice('--formed-coupe-cache='.length); if(!opts.formedCoupeCache)fail('--formed-coupe-cache needs a value'); }
     else if (a === '--strict-source-paths') opts.strictSourcePaths = true;
+    else if (a === '--dry-run') opts.dryRun = true;
     else if (flags[a]) {
       if (i + 1 >= rest.length) fail(`${a} needs a value`);
       opts[flags[a]] = rest[++i];
@@ -1375,10 +1626,9 @@ function parse(argv) {
   return { command, opts };
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+export function packageCli(argv) {
   try {
-    const { command, opts } = parse(process.argv.slice(2));
+    const { command, opts } = parse(argv);
     let result;
     if (command === 'build') result = build(opts);
     else if (command === 'verify') result = verify(opts._[0] ?? fail('verify <package dir>'));
@@ -1391,3 +1641,5 @@ if (isMain) {
     process.exit(1);
   }
 }
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) packageCli(process.argv.slice(2));

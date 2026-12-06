@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync,
-  unlinkSync, writeFileSync, rmdirSync,
+  unlinkSync, writeFileSync, rmdirSync, openSync, readSync, closeSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,6 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
   sourcePathAudit, verify, walk, launchStart, archive, validateSpec, standingTransitIdentity, boatServiceIdentity, busServiceIdentity,
+  fileIdentity, elevationIdentity, stopBankIdentity,
 } from './rust-package-windows.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
@@ -37,6 +38,62 @@ test('Native build identity authenticates one bounded canonical record without e
   assert.throws(()=>nativeBuildRecord({...stamp,commit:'not a source hash'}),/source identity/);
   assert.throws(()=>nativeBuildRecord({...stamp,private_path:'C:/private'}),/schema/);
   const unknown={...stamp,game:null,commit:null,dirty:null};assert.deepEqual(nativeBuildIdentity(nativeBuildRecord(unknown)),unknown);
+});
+test('full Native catalogue includes all admitted body portraits, roles and installed presentation inputs',()=>{
+  const full=validateSpec(JSON.parse(readFileSync(join(repo,'scripts/rust-windows-full-runtime-assets.json'))));
+  assert.equal(full.profile,'full-city');
+  const files=new Set(Object.values(full.groups).flatMap(g=>g.files));
+  assert.equal(full.groups.characters.files.filter(f=>f.startsWith('rocketbox/')).length,14);
+  assert.equal(full.groups.characters.files.filter(f=>f.startsWith('portraits/')).length,28);
+  for(const file of ['ironwork.webp','ironwork-normal.webp','hradcany-horizon.glb','hradcany-lights.webp','charles-arches.glb','helicopters.glb','rocketbox/medic-female-adult-05.ktx2','rocketbox/fire-male-adult-17.ktx2','rocketbox/dustman-male-adult-10.ktx2','audio/body-2.m4a'])assert(files.has(file),file);
+  for(const file of files){assert.match(full.assetIdentity[file].sha256,/^[a-f0-9]{64}$/);assert(full.assetIdentity[file].bytes>0);}
+  assert.equal(full.requiredPreparations.length,8);
+  assert(full.launchers[0].args.includes('--rapier-r2'));
+  assert.equal(spec.launchers[0].args.includes('--police'),false,'legacy preview remains selectable');
+  const text=launcherText(full.launchers[0],'ujezd_now',[],null,{departures:'public/data/praha_now'});
+  assert(text.includes('--data "public\\data\\ujezd_now"'));
+  assert(text.includes('--departures "public\\data\\praha_now"'));
+  assert.throws(()=>launcherText(full.launchers[0],'ujezd_now',[],null,{departures:'../private'}),/relative path/);
+});
+
+test('dry package plan hashes complete inputs but creates no package or archive',{skip:!windows},()=>{
+  const f=fixture(),out=join(f.out,'Dry planned preview');
+  // The sparse test checkout may omit licence sources; use the explicit real
+  // repository for its immutable existing notices, never copy its game data.
+  const actualRepo=process.env.SOP_PACKAGE_TEST_REPO??repo;
+  const before=fileIdentity(f.exe);
+  const plan=build({...f.opts,repo:actualRepo,out,dryRun:true});
+  assert.equal(plan.ok,true);assert.equal(plan.dryRun,true);assert.equal(plan.outputCreated,false);
+  assert.deepEqual({bytes:plan.binary.bytes,sha256:plan.binary.sha256},before);
+  assert(plan.files.some(r=>r.path==='public/data/ujezd_now/tiles/0_1.levels.bin.gz'));
+  assert(plan.files.some(r=>r.path==='play.cmd'));assert(plan.files.every(r=>/^[a-f0-9]{64}$/.test(r.sha256)));
+  assert(!existsSync(out));assert(!existsSync(out+'.zip'));
+  const cli=spawnSync(process.execPath,[join(repo,'scripts/rust-package.mjs'),'build','--binary',f.exe,'--public',f.pub,'--data',f.data,'--repo',actualRepo,'--out',out,'--dry-run'],{encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:2<<20});
+  assert.equal(cli.status,0,cli.stdout+cli.stderr);assert.equal(JSON.parse(cli.stdout).dryRun,true);assert(!existsSync(out));
+  assert.throws(()=>build({...f.opts,repo:actualRepo,out,dryRun:true,zip:true}),/cannot create an archive/);
+  unlinkSync(join(f.data,'tiles/0_1.levels.bin.gz'));
+  assert.throws(()=>build({...f.opts,repo:actualRepo,out,dryRun:true}),/required runtime files/);
+  assert(!existsSync(out));assert.deepEqual(fileIdentity(f.exe),before);
+});
+
+test('country input gate rejects noncanonical or corrupt real-cell transport without inventing elevation',()=>{
+  assert.throws(()=>elevationIdentity('13_1_2.png',Buffer.alloc(1)),/canonical Source/);
+  assert.throws(()=>elevationIdentity('12_4096_2.png',Buffer.alloc(1)),/canonical Source/);
+  assert.throws(()=>elevationIdentity('12_01_2.png',Buffer.alloc(1)),/canonical Source/);
+  assert.throws(()=>elevationIdentity('12_1_2.png',Buffer.alloc(1)),/PNG/);
+});
+const completeStopBank=process.env.SOP_STOP_BANK;
+const stopData=process.env.SOP_STOP_DATA;
+test('actual complete stop bank authenticates immutable metadata and every compressed image range',{skip:!completeStopBank||!stopData},()=>{
+  const raw=readFileSync(join(completeStopBank,'stop-bank-v2.json'));
+  const images=join(completeStopBank,'stop-images-v2.bin');
+  // One bounded range at a time; no data copies or decoded image bank.
+  const fd=openSync(images,'r');
+  try{
+    const identity=stopBankIdentity(raw,(offset,n)=>{const bytes=Buffer.alloc(n);assert.equal(readSync(fd,bytes,0,n,offset),n);return bytes;},readFileSync(join(stopData,'buses.json')),JSON.parse(readFileSync(join(stopData,'index.json'))));
+    assert.equal(identity.signs,3102);assert.equal(identity.imagesBytes,fileIdentity(images).bytes);
+    assert.throws(()=>stopBankIdentity(Buffer.concat([raw,Buffer.from(' ')]),()=>{throw Error('must refuse before range read');},null,null),/metadata identity/);
+  }finally{closeSync(fd);}
 });
 test('Native supplied-executable identity is carried into package and rederived at verification',{skip:!windows},()=>{
   const f=fixture();appendFileSync(f.exe,nativeBuildRecord(stamp));const out=join(f.out,'Stamped preview');

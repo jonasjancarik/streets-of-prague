@@ -92,6 +92,7 @@ pub struct WebGame {
     /// Page devicePixelRatio (Source caps it at 2 for the minimap).
     pixel_ratio: f32,
     resolution:sop_render::render_resolution::Resolution,
+    image_quality:sop_render::texture_resolution::ImageQuality,
 }
 
 #[wasm_bindgen]
@@ -591,9 +592,10 @@ impl WebGame {
         let post_ready=self.source_glow_ready();
         let motion_ready=self.source_motion_ready();
         let ambient_ready=self.source_ambient_ready();
+        let textures_ready=self.texture_setting_available();let active_half=Some(self.image_quality.half());
         let sharpness_ready=self.sharpness_ready();let sharpness_fixed=self.resolution.fixed_ratio().is_some();
         let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
-        settings.set_sharpness_ready(sharpness_ready,sharpness_fixed);
+        settings.set_textures_ready(textures_ready,active_half);settings.set_sharpness_ready(sharpness_ready,sharpness_fixed);
         if !self.game.paused || !settings.is_open() {
             return Err(js_error("settings are not open"));
         }
@@ -694,8 +696,9 @@ impl WebGame {
     /// Source ?motionblur=off|full, without changing its stored preference.
     pub fn source_motion_override(&mut self,value:Option<String>){self.blur_asked_off=value.as_deref()==Some("off");self.blur_full=value.as_deref()==Some("full");let ready=self.source_motion_ready();if let Some(settings)=self.settings.as_mut(){settings.set_motion_ready(ready,self.blur_asked_off);}}
     pub fn settings_state(&mut self) -> Result<String, JsValue> {
+        let textures_ready=self.texture_setting_available();let active_half=Some(self.image_quality.half());
         let sharpness_ready=self.sharpness_ready();let sharpness_fixed=self.resolution.fixed_ratio().is_some();
-        if let Some(settings)=self.settings.as_mut(){settings.set_sharpness_ready(sharpness_ready,sharpness_fixed);}
+        if let Some(settings)=self.settings.as_mut(){settings.set_textures_ready(textures_ready,active_half);settings.set_sharpness_ready(sharpness_ready,sharpness_fixed);}
         let ready=self.source_glow_ready();
         if let Some(settings)=self.settings.as_mut(){settings.set_glow_ready(ready,self.post_asked);}
         let ambient_ready=self.source_ambient_ready();
@@ -825,7 +828,8 @@ impl WebGame {
         self.accumulator = 0.;
         if let Some(source)=self.source.as_mut(){source.reset_render();source.begin_actor_recovery().map_err(js_error)?;}
         let actor_cold=if self.detailed.is_some()||self.source.is_some()&&!self.materials{Some(self.source.as_ref().ok_or_else(||js_error("Source preparation owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
-        let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,self.source.is_some(),self.materials,self.detailed.as_ref(),self.van.as_ref())
+        let cold=crate::gpu::Cold::new(self.source.is_some(),self.image_quality,self.source.as_ref().map(|s|&s.cache)).map_err(js_error)?;
+        let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,cold,self.materials,self.detailed.as_ref(),self.van.as_ref())
             .await
             .map_err(js_error)?;
         if self.source.is_some(){crate::minimap::check_renderer(&next.renderer).map_err(js_error)?;}
@@ -1122,6 +1126,7 @@ impl WebGame {
     ) -> Result<Self> {
         let mist_mode=effects.mist;
         let streamed=profile!=Profile::Base;
+        let image_quality=crate::textures::at_start(streamed);
         let materials=matches!(profile,Profile::Materials|Profile::Detailed|Profile::Rapier{materials:true,..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_)|Profile::Traffic);
         ensure!(materials||mist_mode==sop_render::local_mist::Mode::Sheets,"Mist volumes require the Source weather material owner");
         let post_request=if materials{crate::post::Request::from_source(&WebStorage(storage().ok()),effects.ao.as_deref())}else{Default::default()};
@@ -1173,7 +1178,8 @@ impl WebGame {
         if let Some(state)=detailed.as_mut(){let camera=game.camera(mvp.world.as_ref(),0.);state.update(&mvp,&game,mvp.world.as_ref(),camera,0.,session.progress.clock.night())?;}
         let actor_cold=if detailed.is_some()||source.is_some()&&!materials{Some(source.as_ref().context("Source preparation owner absent")?.actor_preparation_credit()?)}else{None};
         let resolution=if materials{crate::resolution::initial()?}else{sop_render::render_resolution::Resolution::new(2.,None)?};
-        let mut gpu = crate::gpu::BrowserGpu::prepare_world(canvas.clone(), &mvp, &backend,streamed,materials,detailed.as_ref(),van.as_ref()).await?;
+        let cold=crate::gpu::Cold::new(streamed,image_quality,source.as_ref().map(|s|&s.cache))?;
+        let mut gpu = crate::gpu::BrowserGpu::prepare_world(canvas.clone(), &mvp, &backend,cold,materials,detailed.as_ref(),van.as_ref()).await?;
         if streamed{crate::minimap::check_renderer(&gpu.renderer)?;}
         drop(actor_cold);
         let mut volume_renderer_cpu=None;
@@ -1272,7 +1278,7 @@ impl WebGame {
             cockpit: Default::default(),
             minimap,
             minimap_capable,
-            pixel_ratio: 1.,resolution,
+            pixel_ratio: 1.,resolution,image_quality,
         })
     }
     /// A minimap is drawn: the streamed Source world (its streets) and the
@@ -1382,6 +1388,14 @@ impl WebGame {
     fn source_glow_ready(&self)->bool{
         self.materials&&!self.graphics_lost()&&self.gpu.as_ref().is_some_and(|g|!g.renderer.device_loss().is_lost()
             &&g.renderer.source_post_ready()&&g.target.as_ref().is_some_and(|t|t.post_ready()))
+    }
+    fn texture_setting_available(&self)->bool{
+        self.source.is_some()&&!self.graphics_lost()&&self.xr_graphics.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.image_quality()==self.image_quality&&(!self.image_quality.half()||g.renderer.picture_status().paid_row_bytes==sop_render::texture_resolution::ROW_BYTES))
+    }
+    fn texture_resolution_status(&self)->serde_json::Value{
+        let gpu=self.gpu.as_deref().or_else(||self.xr_graphics.as_ref().map(|x|&x.gpu));let requested=self.settings.as_ref().and_then(|s|s.requested_half());
+        serde_json::json!({"live_ready":self.texture_setting_available(),"source_scope":self.source.is_some(),"active":self.image_quality,"page_policy":crate::textures::captured(),"requested_half":requested,
+            "next_start":self.source.is_some()&&requested.is_some_and(|half|half!=self.image_quality.half()),"row_cpu_bytes":gpu.map_or(0,|g|g.renderer.picture_status().paid_row_bytes),"images":gpu.map(|g|g.renderer.picture_status())})
     }
     fn sharpness_ready(&self)->bool{self.materials&&!self.graphics_lost()&&self.source.is_some()&&self.gpu.as_ref().is_some_and(|g|g.target.is_some()&&g.target_credit.is_some()&&g.target_failed_credit.is_none())}
     async fn change_sharpness(&mut self,chip:u8,cancel:Option<&js_sys::Object>)->Result<()>{
@@ -1927,7 +1941,7 @@ impl WebGame {
         let mut status=serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"resolution":self.resolution_status(),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
+            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"texture_resolution":self.texture_resolution_status(),"resolution":self.resolution_status(),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
         status["mist"]=self.mist.as_ref().map(|m|m.status(&self.mvp.world.index,self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch),self.material_draws.as_ref().map_or(0,|d|d.mist_sheets))).into();
         status["mist_mode"]=self.mist_mode.to_string().into();
@@ -1971,6 +1985,7 @@ impl WebGame {
             ("owned_body", owned.as_ref().map_or(0, |o| n(&o["cpu"]))),
             ("traffic_assets",self.traffic_assets.as_ref().map_or(0,|t|t.cpu_bytes())),
             ("actor_queue_callbacks",source.actor_frame_cpu_bytes()),
+            ("texture_rows",self.gpu.as_ref().map_or(0,|g|g.renderer.picture_status().paid_row_bytes)+self.xr_graphics.as_ref().map_or(0,|x|x.gpu.renderer.picture_status().paid_row_bytes)),
             ("source_targets",self.gpu.as_ref().map_or(0,|g|g.target_credit.as_ref().map_or(0,|c|c.bytes().0)+g.target_failed_credit.as_ref().map_or(0,|c|c.bytes().0))),
             ("umbrellas",self.umbrellas.as_ref().map_or(0,crate::umbrella_picture::State::bytes)),
             ("umbrella_renderer",self.umbrella_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
