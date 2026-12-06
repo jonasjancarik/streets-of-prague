@@ -109,6 +109,8 @@ impl Wall {
 }
 pub struct Source {
     pub context_work: usize,
+    /// Original groups, split triangles, rays, and saturated former full-scan quote.
+    pub context_inputs: [usize; 4],
     pub walls: Vec<Wall>,
     pub digest: [u8; 32],
     pub tile: crate::streaming::TileId,
@@ -131,6 +133,7 @@ impl Source {
         );
         Ok(Self {
             context_work: 0,
+            context_inputs: [0; 4],
             walls,
             digest,
             tile,
@@ -253,6 +256,48 @@ impl Meter {
 }
 pub(crate) use geometry::prepare_limited;
 pub use geometry::{Prepared, Step, prepare};
+// Logical work includes validation comparisons, every binary-search probe,
+// selected triangle/vertex visits and each actually reached ray/along stage.
+// This replaces repeated full-stream scans; it does not waive their work.
+fn context_charge(work: &mut usize, n: usize) -> Result<()> {
+    *work = work.checked_add(n).context("close context work overflow")?;
+    ensure!(*work <= WORK, "close context actual work admission");
+    Ok(())
+}
+fn validate_parent_order(parents: &[u32], work: &mut usize) -> Result<()> {
+    for pair in parents.windows(2) {
+        context_charge(work, 1)?;
+        ensure!(
+            pair[0] <= pair[1],
+            "close context nonmonotone original parents"
+        );
+    }
+    Ok(())
+}
+fn parent_bound(
+    parents: &[u32],
+    parent: u32,
+    upper: bool,
+    from: usize,
+    work: &mut usize,
+) -> Result<usize> {
+    let (mut lo, mut hi) = (from, parents.len());
+    while lo < hi {
+        context_charge(work, 1)?;
+        let mid = lo + (hi - lo) / 2;
+        let value = parents[mid];
+        if value < parent || (upper && value == parent) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok(lo)
+}
+fn parent_range(parents: &[u32], parent: u32, work: &mut usize) -> Result<std::ops::Range<usize>> {
+    let first = parent_bound(parents, parent, false, 0, work)?;
+    Ok(first..parent_bound(parents, parent, true, first, work)?)
+}
 #[allow(
     clippy::too_many_arguments,
     reason = "Source authored wall-space contract and explicit ownership inputs"
@@ -269,133 +314,201 @@ pub(crate) fn gather(
     excluded: &[u32],
     rays: &[[f64; 7]],
 ) -> Result<(Source, BTreeMap<u32, usize>)> {
-    let context_work = specs
-        .len()
-        .checked_mul(p.len().saturating_mul(2) + rays.len().saturating_mul(2))
-        .context("close context work overflow")?;
-    ensure!(context_work <= WORK, "close context scan work admission");
-    let mut walls = Vec::new();
-    let mut owners = BTreeMap::new();
-    for spec in specs {
-        if spec
-            .parents
-            .iter()
-            .any(|id| excluded.binary_search(id).is_ok())
-        {
-            continue;
+    let context_inputs = [
+        specs.len(),
+        p.len(),
+        rays.len(),
+        specs.len().saturating_mul(
+            p.len()
+                .saturating_mul(2)
+                .saturating_add(rays.len().saturating_mul(2)),
+        ),
+    ];
+    let mut context_work = 0;
+    let result = (|| -> Result<_> {
+        context_charge(&mut context_work, 4)?;
+        ensure!(
+            p.len().checked_mul(3) == Some(v.len()) && a.len() == v.len() && sky.len() == v.len(),
+            "close context complete original streams"
+        );
+        // Both actual producers append split children in original parent order.
+        // Refuse a different producer before any wall allocation/publication;
+        // sorting here would change Source triangle and first-along selection.
+        validate_parent_order(p, &mut context_work)?;
+        validate_parent_order(excluded, &mut context_work)?;
+        for spec in &specs {
+            context_charge(&mut context_work, 1)?;
+            validate_parent_order(&spec.parents, &mut context_work)?;
         }
-        let count = p
-            .iter()
-            .filter(|id| spec.parents.binary_search(id).is_ok())
-            .count();
-        if count == 0 {
-            continue;
-        }
-        let mut input = Vec::new();
-        input.try_reserve_exact(count * 3)?;
-        let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
-        let mut valid = true;
-        for (t, id) in p.iter().enumerate() {
-            if spec.parents.binary_search(id).is_err() {
-                continue;
-            }
-            if a[t * 3][2] <= 0. || !(0.0..5.0).contains(&a[t * 3][3]) {
-                valid = false;
-                break;
-            }
-            for i in t * 3..t * 3 + 3 {
-                for k in 0..3 {
-                    bounds[0][k] = bounds[0][k].min(v[i].position[k]);
-                    bounds[1][k] = bounds[1][k].max(v[i].position[k]);
+        let mut walls = Vec::new();
+        let mut owners = BTreeMap::new();
+        for spec in specs {
+            context_charge(&mut context_work, 1)?;
+            let mut hidden = false;
+            for id in &spec.parents {
+                context_charge(&mut context_work, 1)?;
+                let at = parent_bound(excluded, *id, false, 0, &mut context_work)?;
+                if at < excluded.len() {
+                    context_charge(&mut context_work, 1)?;
+                    if excluded[at] == *id {
+                        hidden = true;
+                        break;
+                    }
                 }
-                input.push(InputVertex {
-                    vertex: v[i],
-                    facade: a[i],
-                    sky: sky[i],
-                });
             }
-        }
-        if !valid || bounds[1][1] - bounds[0][1] < 2. {
-            continue;
-        }
-        let mut shops = Vec::new();
-        let mut plaques = Vec::new();
-        let [nx, _, nz] = spec.normal.map(f64::from);
-        let mx = (f64::from(bounds[0][0]) + f64::from(bounds[1][0])) * 0.5;
-        let mz = (f64::from(bounds[0][2]) + f64::from(bounds[1][2])) * 0.5;
-        for r in rays {
-            let [x, z] = [r[0], -r[1]];
-            if x < f64::from(bounds[0][0]) - 20.
-                || x > f64::from(bounds[1][0]) + 20.
-                || z < f64::from(bounds[0][2]) - 20.
-                || z > f64::from(bounds[1][2]) + 20.
-            {
+            if hidden {
                 continue;
             }
-            let dx = r[2] - x;
-            let dz = -r[3] - z;
-            let length = dx.hypot(dz);
-            if length <= 0. {
+            let mut count = 0usize;
+            let mut previous = None;
+            for id in &spec.parents {
+                context_charge(&mut context_work, 1)?;
+                if previous == Some(*id) {
+                    continue;
+                }
+                previous = Some(*id);
+                count = count
+                    .checked_add(parent_range(p, *id, &mut context_work)?.len())
+                    .context("close context selected triangle count")?;
+            }
+            if count == 0 {
                 continue;
             }
-            let dx = dx / length;
-            let dz = dz / length;
-            let facing = dx * nx + dz * nz;
-            if facing > -0.65 {
+            let mut input = Vec::new();
+            input.try_reserve_exact(
+                count
+                    .checked_mul(3)
+                    .context("close context selected vertices")?,
+            )?;
+            let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+            let mut valid = true;
+            let mut previous = None;
+            'parents: for id in &spec.parents {
+                context_charge(&mut context_work, 1)?;
+                if previous == Some(*id) {
+                    continue;
+                }
+                previous = Some(*id);
+                for t in parent_range(p, *id, &mut context_work)? {
+                    context_charge(&mut context_work, 3)?;
+                    if a[t * 3][2] <= 0. || !(0.0..5.0).contains(&a[t * 3][3]) {
+                        valid = false;
+                        break 'parents;
+                    }
+                    for i in t * 3..t * 3 + 3 {
+                        context_charge(&mut context_work, 9)?;
+                        for k in 0..3 {
+                            bounds[0][k] = bounds[0][k].min(v[i].position[k]);
+                            bounds[1][k] = bounds[1][k].max(v[i].position[k]);
+                        }
+                        input.push(InputVertex {
+                            vertex: v[i],
+                            facade: a[i],
+                            sky: sky[i],
+                        });
+                    }
+                }
+            }
+            if !valid || bounds[1][1] - bounds[0][1] < 2. {
                 continue;
             }
-            let reach = ((mx - x) * nx + (mz - z) * nz) / facing;
-            if reach < 2. || reach > length + 3. || length - reach > r[4] {
-                continue;
+            let mut shops = Vec::new();
+            let mut plaques = Vec::new();
+            let [nx, _, nz] = spec.normal.map(f64::from);
+            let mx = (f64::from(bounds[0][0]) + f64::from(bounds[1][0])) * 0.5;
+            let mz = (f64::from(bounds[0][2]) + f64::from(bounds[1][2])) * 0.5;
+            for r in rays {
+                context_charge(&mut context_work, 5)?;
+                let [x, z] = [r[0], -r[1]];
+                if x < f64::from(bounds[0][0]) - 20.
+                    || x > f64::from(bounds[1][0]) + 20.
+                    || z < f64::from(bounds[0][2]) - 20.
+                    || z > f64::from(bounds[1][2]) + 20.
+                {
+                    continue;
+                }
+                context_charge(&mut context_work, 4)?;
+                let dx = r[2] - x;
+                let dz = -r[3] - z;
+                let length = dx.hypot(dz);
+                if length <= 0. {
+                    continue;
+                }
+                context_charge(&mut context_work, 4)?;
+                let dx = dx / length;
+                let dz = dz / length;
+                let facing = dx * nx + dz * nz;
+                if facing > -0.65 {
+                    continue;
+                }
+                context_charge(&mut context_work, 4)?;
+                let reach = ((mx - x) * nx + (mz - z) * nz) / facing;
+                if reach < 2. || reach > length + 3. || length - reach > r[4] {
+                    continue;
+                }
+                context_charge(&mut context_work, 6)?;
+                let x = x + dx * reach;
+                let z = z + dz * reach;
+                if x < f64::from(bounds[0][0]) - 0.15
+                    || x > f64::from(bounds[1][0]) + 0.15
+                    || z < f64::from(bounds[0][2]) - 0.15
+                    || z > f64::from(bounds[1][2]) + 0.15
+                {
+                    continue;
+                }
+                context_charge(&mut context_work, 1)?;
+                let first = input[0];
+                let mut along = None;
+                for q in input.iter().skip(1) {
+                    context_charge(&mut context_work, 1)?;
+                    let dx = f64::from(q.vertex.position[0]) - f64::from(first.vertex.position[0]);
+                    let dz = f64::from(q.vertex.position[2]) - f64::from(first.vertex.position[2]);
+                    let d = dx * dx + dz * dz;
+                    if d >= 0.25 {
+                        along = Some(
+                            f64::from(first.facade[0])
+                                + (f64::from(q.facade[0]) - f64::from(first.facade[0]))
+                                    * ((x - f64::from(first.vertex.position[0])) * dx
+                                        + (z - f64::from(first.vertex.position[2])) * dz)
+                                    / d,
+                        );
+                        break;
+                    }
+                }
+                if let Some(u) = along.filter(|u| u.is_finite()) {
+                    if r[4] == 12. {
+                        plaques.push(u as f32);
+                    } else {
+                        shops.push([u as f32, r[5] as f32, r[6] as f32]);
+                    }
+                }
             }
-            let x = x + dx * reach;
-            let z = z + dz * reach;
-            if x < f64::from(bounds[0][0]) - 0.15
-                || x > f64::from(bounds[1][0]) + 0.15
-                || z < f64::from(bounds[0][2]) - 0.15
-                || z > f64::from(bounds[1][2]) + 0.15
-            {
-                continue;
+            for id in &spec.parents {
+                context_charge(&mut context_work, 1)?;
+                ensure!(
+                    owners.insert(*id, walls.len()).is_none(),
+                    "close parent belongs to two groups"
+                );
             }
-            let first = input[0];
-            let along = input.iter().skip(1).find_map(|q| {
-                let dx = f64::from(q.vertex.position[0]) - f64::from(first.vertex.position[0]);
-                let dz = f64::from(q.vertex.position[2]) - f64::from(first.vertex.position[2]);
-                let d = dx * dx + dz * dz;
-                (d >= 0.25).then(|| {
-                    f64::from(first.facade[0])
-                        + (f64::from(q.facade[0]) - f64::from(first.facade[0]))
-                            * ((x - f64::from(first.vertex.position[0])) * dx
-                                + (z - f64::from(first.vertex.position[2])) * dz)
-                            / d
-                })
+            walls.push(Wall {
+                id: spec.id,
+                parents: spec.parents,
+                input,
+                links: Vec::new(),
+                bounds,
+                normal: spec.normal,
+                shops,
+                plaques,
             });
-            if let Some(u) = along.filter(|u| u.is_finite()) {
-                if r[4] == 12. {
-                    plaques.push(u as f32);
-                } else {
-                    shops.push([u as f32, r[5] as f32, r[6] as f32]);
-                }
-            }
         }
-        for id in &spec.parents {
-            ensure!(
-                owners.insert(*id, walls.len()).is_none(),
-                "close parent belongs to two groups"
-            );
-        }
-        walls.push(Wall {
-            id: spec.id,
-            parents: spec.parents,
-            input,
-            links: Vec::new(),
-            bounds,
-            normal: spec.normal,
-            shops,
-            plaques,
-        });
-    }
-    let mut source = Source::new(index, tile, digest, walls)?;
-    source.context_work = context_work;
-    Ok((source, owners))
+        let mut source = Source::new(index, tile, digest, walls)?;
+        source.context_work = context_work;
+        source.context_inputs = context_inputs;
+        Ok((source, owners))
+    })();
+    result.with_context(|| format!("close context tile {}_{} groups={} split_triangles={} rays={} old_scan_quote_saturated={} actual_work={}",
+        tile.0, tile.1, context_inputs[0], context_inputs[1], context_inputs[2], context_inputs[3], context_work))
 }
+
+#[cfg(test)]
+mod context_tests;
