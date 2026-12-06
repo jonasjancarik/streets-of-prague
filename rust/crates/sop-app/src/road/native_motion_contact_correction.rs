@@ -24,7 +24,11 @@ impl NativeMotion{
                     else{self.tram_events[i-self.events.len()*2].car};
                 match key{
                     Key::Foreground=>{if foreground{continue;}foreground=true;},
-                    Key::City(id)=>{if self.seen.contains(&id){continue;}if self.seen.len()==self.limits.slots{return Err(Error::Limit);}self.seen.insert(id);},
+                    Key::City(id)=>{
+                        if self.seen.contains(&id){continue;}
+                        if self.seen.len()==self.limits.slots{return Err(Error::Limit);}
+                        self.seen.insert(id);
+                    },
                 }
                 let body=self.actual_body(host,traffic,key)?;
                 if body.car.physical.is_none(){continue;}
