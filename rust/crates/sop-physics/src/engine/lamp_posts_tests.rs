@@ -199,6 +199,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     // genuine standing proxies used to pin each other forever through the
     // conservative0.15m retirement margin, exhausting the SAME32 props.
     let pair_owner=cache.resident(TileId(2,2)).unwrap();
+    let pair_ticket=pair_owner.ticket;
     let pair_tile=pair_owner.payload.as_ref().unwrap();
     let pair_credit=cache.reserve_temporary_cpu(2*Lamp::reservation_bytes()).unwrap();
     let pair=[475,601].map(|id|{
@@ -230,6 +231,9 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     scene.prepare_lamp_posts(1,&sources,&wanted,None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
     assert_eq!(scene.props.len(),1,"both unneeded Source leases retire atomically without changing any standing art/world source");
     drop(pair_wanted);drop(pair);drop(pair_credit);
+    // The pair is no longer admitted. Return the auxiliary IR before the
+    // original single-lamp collision/detachment lifecycle continues.
+    scene.retire(1,pair_ticket).unwrap();
     let contact_peer = scene.backend.world.insert(
         RigidBodyBuilder::dynamic().translation(Vector::from_array(lamp.root())),
         ColliderBuilder::ball(0.5).mass(1.),
@@ -389,7 +393,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
             required: true,
         }])
         .unwrap();
-    assert_eq!(retired, [ticket]);
+    assert_eq!(retired, [ticket,pair_ticket],"both genuinely prepared unneeded Cache pages retire");
     assert!(
         dead.upgrade().is_none(),
         "independent lamp must not pin birth World after real Cache+Scene retire"
