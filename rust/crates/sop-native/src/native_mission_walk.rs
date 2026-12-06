@@ -107,6 +107,19 @@ fn error(revision: u64, e: NetworkError) -> Reply {
         reason,
     }
 }
+/// WalkingSearch's Source time-slice clock in milliseconds. The browser host
+/// shares this query; wasm32 has no std monotonic clock, so it reads the page
+/// clock. Search results and limits are unchanged.
+#[cfg(not(target_arch = "wasm32"))]
+fn slice_clock() -> impl Fn() -> f64 {
+    let began = Instant::now();
+    move || began.elapsed().as_secs_f64() * 1000.
+}
+#[cfg(target_arch = "wasm32")]
+fn slice_clock() -> impl Fn() -> f64 {
+    let began = js_sys::Date::now();
+    move || js_sys::Date::now() - began
+}
 fn valid(p: Point) -> bool {
     p.into_iter()
         .all(|n| n.is_finite() && n.abs() <= 10_000_000.)
@@ -356,7 +369,7 @@ pub fn query(
         Err(e) => return error(revision, e),
     };
     let failed = RefCell::new(None);
-    let began = Instant::now();
+    let began = slice_clock();
     let mut output = None;
     for _ in 0..MAX_SLICES {
         let step = search.resume(
@@ -385,7 +398,7 @@ pub fn query(
                     }
                 }
             },
-            &mut || began.elapsed().as_secs_f64() * 1000.,
+            &mut || began(),
         );
         if let Some(e) = failed.borrow_mut().take() {
             return e;

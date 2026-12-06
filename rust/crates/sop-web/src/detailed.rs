@@ -226,6 +226,12 @@ impl State {
         }
         Ok(())
     }
+    /// Readonly receipt: the formed Original Hatch pose this owner hands to
+    /// the renderer in `publish*` this frame (None while it draws no Original).
+    pub fn hatch_pose_model(&self) -> Option<[[f32; 4]; 4]> {
+        self.original_present.then_some(())?;
+        self.pose.map(|p| p.model)
+    }
     pub fn status(&self) -> serde_json::Value {
         let s = self.controller.state();
         serde_json::json!({"character":self.character,"registration":self.motion.registration(),"phase":s.phase,"phone":s.phone_visible,"pose_ready":self.pose.is_some(),"source_area":self.pose.map(|p|sop_render::car_environment::frame::unpack_area(p.paint[3]as u32)),"idle_draws":self.idle.draws()})
