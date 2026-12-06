@@ -409,9 +409,9 @@ async function checkGraphics({call,held,shot,profile,state,deviceLoss=false}) {
   // Glow round bright lights (Custom post): a live switch of the prepared chain.
   await select('Glow');
   if(!view().glow_fixed) {
-    const glow=view().glow;
+    const glow=view().glow,refusals=g().refusals;
     await act('activate');
-    assert.equal(g().refusals,0,`glow refused: ${g().last_error}`);
+    assert.equal(g().refusals,refusals,`glow refused: ${g().last_error}`);
     assert.equal(view().glow,!glow);assert.equal(view().choice,'custom','Glow did not choose Custom');
     assert.equal(state.shared_lighting.post.state.tier_glow,!glow,'Glow did not reach the post owner');
     assert.equal(state.shared_lighting.post.settings.glow,!glow);

@@ -72,7 +72,8 @@ fn main() -> anyhow::Result<()> {
         let id = TileId(i.parse()?, j.parse()?);
         let mut bytes = block(TileBytes::fetch(&disk, &index, id))?;
         block(bytes.fetch_shell(&disk, &index, building_shell::Request::Requested));
-        let p = bytes.build_r1(index.clone(), None, None, || false)?;
+        let p = bytes.build_r1(index.clone(), None, None, || false)
+            .map_err(|error|anyhow::anyhow!("actual tile{tile} R1 World capture: {error:#}"))?;
         let shell=p.shell.as_ref().map_err(|e|anyhow::anyhow!("actual tile{tile} shell: {e}"))?;
         let Some(shell)=shell else{
             provenance.push(serde_json::json!({"tile":tile,"source_digest":hex(p.source_digest),"close":false,"reason":"actual Source shell absent"}));
