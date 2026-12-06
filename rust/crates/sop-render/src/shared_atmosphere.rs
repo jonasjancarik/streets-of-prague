@@ -126,6 +126,9 @@ impl AtmosphereView {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct AtmosphereUniform {
+    // CUTAWAY xyzw occupies zenith/horizon/lit/base.w; DIG xyzw occupies
+    // disc/glow/dusk/fog_color.w. Every colour consumer reads RGB only. Keep
+    // this304B ABI and the default zero values; no new binding/upload owner.
     zenith: [f32; 4],
     horizon: [f32; 4],
     lit: [f32; 4],
@@ -214,6 +217,16 @@ impl AtmosphereUniform {
     pub fn show_dome(&self) -> bool {
         self.fog_control[3] == 1.
     }
+    pub fn with_cutaway(mut self,p:sop_core::source_cutaway::Picture)->Result<Self>{
+        ensure!(p.valid(),"actual Source CUTAWAY/DIG picture");
+        [self.zenith[3],self.horizon[3],self.lit[3],self.base[3]]=p.cut;
+        [self.disc[3],self.glow[3],self.dusk[3],self.fog_color[3]]=p.dig;
+        Ok(self)
+    }
+    pub fn cutaway(&self)->sop_core::source_cutaway::Picture{sop_core::source_cutaway::Picture{
+        cut:[self.zenith[3],self.horizon[3],self.lit[3],self.base[3]],
+        dig:[self.disc[3],self.glow[3],self.dusk[3],self.fog_color[3]],
+    }}
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AtmosphereBytes {
@@ -557,4 +570,19 @@ pub(crate) fn shadow_bind(r:&Renderer,layout:&wgpu::BindGroupLayout,uniform:&wgp
      label:Some("source complete atmosphere group3 with Source lamps"),layout,
      entries:if tram{&reduced}else{&entries[..if crate::shadow_quality::portable::needed(&r.device){20}else{19}]},
  }))
+}
+
+#[cfg(test)]
+mod cutaway_tests{
+    use super::*;
+    #[test]
+    fn source_cutaway_reuses_only_eight_colour_alpha_lanes(){
+        let before:AtmosphereUniform=bytemuck::Zeroable::zeroed();
+        let p=sop_core::source_cutaway::Picture{cut:[12.,4.5,-8.,9.],dig:[12.,-8.,9.,0.]};
+        let after=before.with_cutaway(p).unwrap();assert_eq!(after.cutaway(),p);
+        assert_eq!(std::mem::size_of::<AtmosphereUniform>(),304);
+        let a:&[f32]=bytemuck::cast_slice(std::slice::from_ref(&before));let b:&[f32]=bytemuck::cast_slice(std::slice::from_ref(&after));
+        for i in 0..a.len(){if ![3,7,11,15,19,23,27,43].contains(&i){assert_eq!(a[i].to_bits(),b[i].to_bits(),"colour/camera/light lane {i}");}}
+        assert!(before.with_cutaway(sop_core::source_cutaway::Picture{cut:[f32::NAN;4],..p}).is_err());
+    }
 }

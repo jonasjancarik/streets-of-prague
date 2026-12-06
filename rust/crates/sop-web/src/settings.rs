@@ -40,6 +40,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
+        tunnels:false,
         crowd_density:false,traffic_density:false,
         roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,antialiasing:false,people_shadows:false,probe:false,
         first_person: true,
@@ -567,6 +568,7 @@ impl<S: Storage> Settings<S> {
     }
     pub fn snapshot(&self, view: View, view_available: bool, minimap: bool) -> Snapshot {
         Snapshot {
+            tunnel_view:self.prefs.tunnel_view,
             view: SourceView::from_native(view),
             view_available,
             motion_blur: self.motion_blur(),
@@ -616,6 +618,8 @@ impl<S: Storage> Settings<S> {
                     ..Applied::default()
                 }
             }
+            // Shared intent is displayed; browser cutaway consumer is pending.
+            Action::Edit(Edit::Tunnels(_))=>Applied::default(),
             // Source setMinimap; the next frame's minimap.update reads it.
             Action::Edit(Edit::Minimap(on)) => {
                 self.edit(PreferenceEdit::Minimap(on));

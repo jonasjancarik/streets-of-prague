@@ -52,9 +52,15 @@ export function underpassGroundPicture(capture,view){
   assert.equal(capture.game.walker_support.level,-1);assert.equal(capture.game.view,view);
   const n=capture.capture_draw.underground_ground_base_draws;
   assert(Number.isSafeInteger(n)&&n>=0,'actual GroundBase picture counter required');
-  if(view==='eye')assert(n>0,'underground Eye did not submit the genuine two-sided GroundBase');
+  if(view==='eye'||view==='third')assert(n>0,'underground street view did not submit the genuine two-sided GroundBase');
   else assert.equal(n,0,'normal overhead changed authored base culling');
-  return{view,camera:capture.camera,two_sided_base_draws:n,central_opening:'shared current Source/data limitation',visual_review_required:true};
+  const source=capture.shared_lighting?.cutaway;
+  assert(source?.requested&&!source.pending&&source.epoch>0&&Number.isFinite(source.phase),'actual Source cutaway/support picture is pending');
+  const {cut,dig}=source.picture;assert.equal(source.physics_cut,false);assert.equal(source.new_gpu_bytes,0);assert.equal(source.new_queue_bytes,0);
+  assert.equal(cut.length,4);assert.equal(dig.length,4);assert([...cut,...dig].every(Number.isFinite));
+  if(view==='eye'){assert.equal(cut[3],0,'Eye must retain the actual passage vault');assert.equal(dig[2],0);}
+  else{assert(cut[3]>.3&&dig[2]>.3,'actual buried Source CUT/DIG never opened');assert.equal(cut[3],dig[2]);}
+  return{view,camera:capture.camera,two_sided_base_draws:n,source_cutaway:source,visual_review_required:true};
 }
 export async function observeWestern({call,step,shot,mark,source,recordWalkRoute}){
   const plan=source.western;assert(plan&&recordWalkRoute);
@@ -106,7 +112,8 @@ export async function observeWestern({call,step,shot,mark,source,recordWalkRoute
   assert.equal(s.game.walker_support.level,-1,'ordinary access-qualified portal approach did not naturally select level -1');
   walks.push(await walk(plan.tunnel[0],'western-real-underpass',undefined,-1));
   assert(traversal.every(Boolean),'actual walker did not traverse BOTH mapped ends on level -1 support; nearby arrival is not tunnel proof');
-  const groundPictures={eye:underpassGroundPicture(await shot('r1-western-underpass-eye','eye'),'eye')};await shot('r1-western-underpass-third','third');
+  const groundPictures={eye:underpassGroundPicture(await shot('r1-western-underpass-eye','eye'),'eye')};
+  groundPictures.third=underpassGroundPicture(await shot('r1-western-underpass-third','third'),'third');
   groundPictures.top=underpassGroundPicture(await shot('r1-western-underpass-top','overhead'),'overhead');
   walks.push(await walk(plan.portal.inside,'western-return-through-actual-bore',undefined,-1));
   const localExit={source:plan.portal,kind:'ordinary local controls; not a WalkingWay/access certificate',before:{point:[s.game.walker.x,s.game.walker.y],support:s.game.walker_support},steps:0};

@@ -29,7 +29,10 @@ pub const COLD_RECIPE_CPU_BYTES: usize = (<crate::Renderer as visit::Visit>::STA
     + HEAP_PIPELINE_SLOTS)
     * PIPELINE_RECIPE_CPU_BYTES
     + pipeline::SCRATCH_BYTES
-    + crate::shadow_quality::portable::OWNER_CPU_BYTES;
+    + crate::shadow_quality::portable::OWNER_CPU_BYTES
+    // Installed raw handle of the actual LandUse reveal slot. The existing
+    // per-slot wrapper/Recipe quote and live candidate census pay the rest.
+    + std::mem::size_of::<wgpu::RenderPipeline>();
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

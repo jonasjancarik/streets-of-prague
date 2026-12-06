@@ -56,15 +56,9 @@ pub async fn prepare(
 }
 impl App {
     pub(super) fn standing_tree_cut(&self) -> Result<Option<[f32; 4]>> {
-        Ok(self.metro_trip.frame()?.map(|frame| [
-            frame.picture.x as f32,
-            (frame.ground - sop_core::metro_trip::DEPTH) as f32,
-            -frame.picture.y as f32,
-            sop_core::metro_trip::HOLE as f32,
-        ]))
+        Ok(self.source_cutaway_picture().cut_option())
     }
-    /// Cut must be the same actual Source DIG receipt used by an installed Metro
-    /// ride. None certifies no active ride in the installed Metro state.
+    /// The same accepted Source CUT as facades/decks, including the Eye exception.
     pub(super) fn update_standing_trees(&mut self, cut: Option<[f32; 4]>) -> Result<()> {
         self.update_standing_tree_canopy(cut,self.graphics_settings.inputs().canopy,false)
     }

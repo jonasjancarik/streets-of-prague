@@ -43,6 +43,7 @@ pub mod season;
 pub mod signals;
 pub mod street_names;
 pub mod support;
+pub mod source_cutaway;
 pub mod taxi_mission;
 pub mod tram_mission;
 pub mod timetables;
