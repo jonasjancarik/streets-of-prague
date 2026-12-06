@@ -361,6 +361,10 @@ impl State {
     }
     pub fn r2_prop_centres(&self)->impl Iterator<Item=[f64;2]>+'_ {self.scene.as_deref().into_iter().flat_map(|s|s.r2_prop_centres())}
     pub fn r2_owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.scene.as_deref().and_then(Scene::r2_owned_id)}
+    pub fn handback_r2_owned(&mut self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&Car,matrix:[[f64;4];4])->Result<bool>{
+        ensure!(self.r2_requested&&self.ready()&&epoch==self.epoch,"R2 returned owned Scene epoch/readiness");
+        self.scene.as_deref_mut().context("R2 returned owned Scene absent")?.handback_r2_owned(epoch,id,car,matrix).map_err(|e|anyhow::anyhow!("R2 published owned handback: {e:?}"))
+    }
     pub fn prepare_r2_pair(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,
         owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>)->Result<bool>{
         self.prepare_r2_pair_ridden(epoch,car,matrix,input,trees,owned,&Vec::new(),&[])
@@ -372,6 +376,10 @@ impl State {
     }
     #[allow(clippy::too_many_arguments,reason="Actual optional body and Walker support stay separate from the sole Scene step")]
     pub fn prepare_r2_original(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,anchor:[[f64;4];4],walker:Option<([f64;2],[f64;2])>,input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,ridden:&crate::native_physics::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<bool>{
+        self.prepare_r2_original_with_previous(epoch,original,anchor,walker,input,trees,owned,ridden,retired,None)
+    }
+    #[allow(clippy::too_many_arguments,reason="Same exact current and previous owned leases, no additional simulation phase")]
+    pub fn prepare_r2_original_with_previous(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,anchor:[[f64;4];4],walker:Option<([f64;2],[f64;2])>,input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,ridden:&crate::native_physics::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>],previous:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>)->Result<bool>{
         ensure!(self.r2_requested&&self.ready()&&epoch==self.epoch,"R2 source/epoch not ready");
         let scene=self.scene.as_deref_mut().context("R2 Scene absent")?;
         scene.set_r2_rail_footprints(input).map_err(|e|anyhow::anyhow!("R2 actual rail support footprint: {e:?}"))?;
@@ -385,7 +393,7 @@ impl State {
         self.r2_hold=scene.prepare_r2_trunks_original(epoch,trees,original,input,owned.map(|(_,c,m)|(c,m)),ridden).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
         if self.r2_hold.is_some(){self.discard_wall_debt();return Ok(false);}
         scene.prepare_r2_original(epoch,original,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
-        if let Some((id,c,m))=owned{scene.prepare_r2_owned_original(epoch,id,c,m,original).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
+        if let Some((id,c,m))=owned{scene.prepare_r2_owned_original_with_previous(epoch,id,c,m,original,previous).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
         scene.prepare_r2_ridden(epoch,ridden,retired).map_err(|e|anyhow::anyhow!("R2 actual ridden admission: {e:?}"))?;
         if !scene.prepare_r2_contact_budget(epoch).map_err(|e|anyhow::anyhow!("R2 sparse contact admission: {e:?}"))?{self.r2_consumer_wait(Some("actual_sparse_contact_capacity"));return Ok(false);}
         Ok(true)
