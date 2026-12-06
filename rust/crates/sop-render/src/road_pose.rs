@@ -352,7 +352,9 @@ pub(crate) fn air(mut s:String,mode:Mode,effects:bool)->Result<String>{
         },["air[i]","air[i.row]"])
     };
     let bank=if effects{"fx"}else{"air"};
-    replace_one(&mut s,&format!("@group(1)@binding(0)var<storage,read>{bank}:array<{kind}>;"),&format!("@group(1)@binding(0)var {name}_texture:texture_2d<u32>;"))?;
+    // The authored Air declaration separates the variable token; FX does not.
+    let separator=if effects{""}else{" "};
+    replace_one(&mut s,&format!("@group(1)@binding(0)var<storage,read>{separator}{bank}:array<{kind}>;"),&format!("@group(1)@binding(0)var {name}_texture:texture_2d<u32>;"))?;
     for (old,index) in reads.into_iter().zip(["i","i.row"]){
         ensure!(s.matches(old).count()==1,"actual Source aircraft row read moved: {old}");
         s=s.replacen(old,&format!("{name}({index})"),1);
