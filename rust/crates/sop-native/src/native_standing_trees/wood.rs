@@ -44,7 +44,7 @@ fn rebind<T>(cache: &Cache<T>, s: &Wood) -> Result<Wood> {
         credit,
     }))
 }
-pub(super) fn adopt<T>(
+pub(crate) fn adopt<T>(
     cache: &Cache<T>,
     gpu: &mut crate::Gpu,
     source: &mut Option<Wood>,
