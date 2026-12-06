@@ -44,7 +44,9 @@ const clock = () => {
   globalThis.clearTimeout = key => timers.delete(key);
   return { timers, async advance(ms) { now += ms; for (const [key, t] of [...timers]) if (t.at <= now) { timers.delete(key); t.fn(); } await flush(); }, restore() { Object.assign(globalThis, original); } };
 };
-const server = await createServer({ root: process.cwd(), configFile: false, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false, ws: false } });
+// This one-shot fixture never edits sources. Do not crawl/watch the integration
+// checkout's generated builds and feature worktrees while importing its modules.
+const server = await createServer({ root: process.cwd(), configFile: false, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false, ws: false, watch: null } });
 let serial = 0;
 try {
   const { signupFields } = await server.ssrLoadModule('/src/newsletter.ts');
