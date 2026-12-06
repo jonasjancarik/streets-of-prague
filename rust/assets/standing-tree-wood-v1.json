@@ -1,0 +1,99 @@
+{
+  "format": "SourceStandingTreeWood1",
+  "three": "187",
+  "sources": {
+    "src/map/geo.ts": "cd379fc59867c197b97840e931850f0a5fe09df3cace73ea71bdb92af5602031",
+    "src/map/streetTree.ts": "2287649db1d0bceaa180dcddfb86417779241acc78a016cd4d1fb3101495fc4d"
+  },
+  "generator_sha256": "1a19318143314f04d43474ee6c8770acba66c5847e42099ebbc76830e60028ec",
+  "vertex_stride": 108,
+  "vertices": 5166,
+  "indices": 12732,
+  "parts": [
+    {
+      "detail": 0.5,
+      "kind": 4,
+      "first": 0,
+      "count": 2538,
+      "vertices": 1058,
+      "simple": null,
+      "bounds": [
+        [
+          -1.2165377140045166,
+          -2.3036396503448486,
+          -1.3317666053771973
+        ],
+        [
+          1.26851224899292,
+          1.1511273384094238,
+          1.0480424165725708
+        ]
+      ]
+    },
+    {
+      "detail": 0.5,
+      "kind": 5,
+      "first": 2538,
+      "count": 3456,
+      "vertices": 1450,
+      "simple": null,
+      "bounds": [
+        [
+          -1.3332858085632324,
+          -2.30313777923584,
+          -1.2730602025985718
+        ],
+        [
+          1.2736071348190308,
+          1.1812372207641602,
+          1.243951439857483
+        ]
+      ]
+    },
+    {
+      "detail": 0.75,
+      "kind": 4,
+      "first": 5994,
+      "count": 2862,
+      "vertices": 1123,
+      "simple": null,
+      "bounds": [
+        [
+          -1.2165377140045166,
+          -2.3042409420013428,
+          -1.3317666053771973
+        ],
+        [
+          1.26851224899292,
+          1.1511273384094238,
+          1.0480424165725708
+        ]
+      ]
+    },
+    {
+      "detail": 0.75,
+      "kind": 5,
+      "first": 8856,
+      "count": 3876,
+      "vertices": 1535,
+      "simple": null,
+      "bounds": [
+        [
+          -1.3332858085632324,
+          -2.3047337532043457,
+          -1.2730602025985718
+        ],
+        [
+          1.2736071348190308,
+          1.1812372207641602,
+          1.243951439857483
+        ]
+      ]
+    }
+  ],
+  "scope": "Exact Source streetTreeGeometry .5/.75 only; no placement/collision/pose changes",
+  "raw_bytes": 610235,
+  "raw_sha256": "c40e970956e32164a2754acaffe45572a3c2d9b5954a021a9f461dcb9a642be3",
+  "encoded_bytes": 155634,
+  "encoded_sha256": "14817290bd25089d744d8be376cb405ccb407c160ca772ecb4e62dd8c14d7354"
+}

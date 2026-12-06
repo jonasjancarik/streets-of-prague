@@ -1,16 +1,37 @@
 //! Installed immutable standing pictures + separately named NativeKnown trunks.
 use crate::{App, assets::Assets};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use sop_render::standing_trees::assets::Prepared;
 use sop_world::models::standing_trees::PreparedTrees;
 use std::sync::Arc;
+mod wood;
+pub use wood::{Wood, COLD_BYTES, NATIVE_HEADERS};
+pub(super) use wood::CacheHandoff;
+pub(super) use wood::adopt;
 pub async fn prepare(
     renderer: &mut sop_render::Renderer,
     source: &mut Option<Arc<PreparedTrees>>,
     pixels: &mut Option<Arc<Prepared>>,
+    wood: &mut Option<Wood>,
+    cold: Option<sop_world::streaming::TemporaryCpu>,
     location: &str,
     samples: u32,
 ) -> Result<()> {
+    if wood.is_none() {
+        let credit=cold.context("Source treeWood cold CPU credit")?;
+        ensure!(credit.bytes()>=COLD_BYTES,"Source treeWood complete cold CPU invoice");
+        // The worker, including a detached/cancelled task, owns its loan until
+        // its actual raw/decode buffers and unaccepted result have dropped.
+        let (data,mut credit)=tokio::task::spawn_blocking(move||{
+            let data=sop_world::models::standing_trees::wood::PreparedWood::prepare()?;
+            Ok::<_,anyhow::Error>((data,credit))
+        }).await??;
+        let bytes=wood::retained_bytes(&data);
+        ensure!(bytes<=credit.bytes(),"Source treeWood retained CPU invoice");
+        // The decoder, raw JSON/payload and temporary metadata are gone here.
+        credit.shrink_to(bytes)?;
+        *wood=Some(Arc::new(wood::PaidWood{data:Arc::new(data),credit}));
+    }
     if source.is_none() {
         *source =
             Some(tokio::task::spawn_blocking(|| PreparedTrees::prepare().map(Arc::new)).await??);
@@ -27,6 +48,7 @@ pub async fn prepare(
     renderer
         .prepare_standing_trees(
             source.as_ref().unwrap().clone(),
+            wood.as_ref().unwrap().data.clone(),
             pixels.as_ref().unwrap(),
             samples,
         )
@@ -48,6 +70,7 @@ impl App {
     }
     pub(super) fn update_standing_tree_canopy(&mut self,cut:Option<[f32;4]>,canopy:bool,live_edit:bool)->Result<()> {
         let detail = self.render_detail();
+        let wood_detail = self.graphics_settings.inputs().street.tree_wood as f32;
         let season = sop_core::season::Season::at(self.progress.season_day)
             .context("standing actual season unavailable")?;
         let weather = self.progress.weather.conditions();
@@ -63,6 +86,7 @@ impl App {
             camera,
             aspect: gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
             detail,
+            wood_detail,
             canopy,
             directional: !self.photo.active() && self.game.view == crate::View::Eye,
             season: [
@@ -158,6 +182,6 @@ impl App {
         }
         let layers=self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"source_digest":p.source_digest,"preparation":p.world.standing.as_ref().map(|s|s.stats),"error":p.world.standing_error,"native_known_static":p.world.standing.is_some(),"runtime":p.world.standing.as_ref().map(|s|serde_json::json!({"revision":s.revision(),"cache_bytes":s.runtime_bytes()})),"request":p.world.standing_request}))).collect::<Vec<_>>());
         let bytes = self.gpu.as_ref().map(|g| g.renderer.standing_tree_bytes());
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"bank_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.standing_tree_status().is_some()),"error":self.gpu.as_ref().and_then(|g|g.standing_error.as_deref()),"view_error":self.standing_view_error,"render":self.gpu.as_ref().and_then(|g|g.renderer.standing_tree_status()),"renderer_bytes":bytes,"model_cpu_bytes":self.standing_source.as_ref().map(|s|s.retained_bytes()),"image_cpu_bytes":self.standing_pixels.as_ref().map(|s|s.retained_bytes()),"layers":layers,"nearest":nearest,"source_tile_grid":false,"tree_falls":serde_json::json!({"small_broadleaf":self.options.rapier_r2,"shrubs":self.options.rapier_r2,"conifers":self.options.rapier_r2}),"rapier_trunks":self.physics.r2_trunks_active(),"dynamic_tree_shadows":false,"canopy_gpu_allowance_bytes":self.streaming.as_ref().map_or(0,|s|s.standing_gpu_allowance_bytes()),"canopy_edit_ready":self.canopy_edit_available(),"canopy_shadow_policy":"base crowns and street shrub sprays; overhead extra sprays are receivers"})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"bank_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.standing_tree_status().is_some()),"error":self.gpu.as_ref().and_then(|g|g.standing_error.as_deref()),"view_error":self.standing_view_error,"render":self.gpu.as_ref().and_then(|g|g.renderer.standing_tree_status()),"renderer_bytes":bytes,"model_cpu_bytes":self.standing_source.as_ref().map(|s|s.retained_bytes()),"image_cpu_bytes":self.standing_pixels.as_ref().map(|s|s.retained_bytes()),"wood_cpu_bytes":self.standing_wood.as_ref().map(|s|s.bytes()),"wood_cache_owned":self.standing_wood.as_ref().zip(self.streaming.as_ref()).is_some_and(|(w,s)|w.owned(&s.cache)),"layers":layers,"nearest":nearest,"source_tile_grid":false,"tree_falls":serde_json::json!({"small_broadleaf":self.options.rapier_r2,"shrubs":self.options.rapier_r2,"conifers":self.options.rapier_r2}),"rapier_trunks":self.physics.r2_trunks_active(),"dynamic_tree_shadows":false,"canopy_gpu_allowance_bytes":self.streaming.as_ref().map_or(0,|s|s.standing_gpu_allowance_bytes()),"canopy_edit_ready":self.canopy_edit_available(),"canopy_shadow_policy":"base crowns and street shrub sprays; overhead extra sprays are receivers"})
     }
 }
