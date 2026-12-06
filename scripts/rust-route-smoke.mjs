@@ -158,6 +158,10 @@ const menuLang = option('menu-lang');
 const seedProfile = option('seed-profile');
 // Reuse accepted route evidence when only modal controls/start-screen wiring changed.
 const uiOnly = process.argv.includes('--ui-only');
+const seedGraphics = process.argv.includes('--seed-graphics');
+assert(!seedGraphics || (uiOnly && firstPersonCheck && seedProfile),
+  '--seed-graphics is an opt-in canonical preference input for the existing saved-foot settings route');
+const graphicsInputs = {};
 assert(!uiOnly || (fast && seedProfile && (firstPersonCheck || pointerCheck || groundSpacingCheck)
   && !rapierCheck && !radioCheck && !occupiedRestoreCheck && !gamepadCheck
   && !asphaltCheck && !pavementCheck && !pavedGroundCheck && !standingCheck
@@ -190,6 +194,15 @@ if(seedProfile) {
   mkdirSync(profile,{recursive:true});
   writeFileSync(join(profile,'kv-736176653a68616e643a31.json'),raw);
   seedHash=createHash('sha256').update(raw).digest('hex');
+  if(seedGraphics)for(const key of ['graphics','graphicsCustom']){
+    const name=`kv-${Buffer.from(key).toString('hex')}.json`;
+    const input=join(resolve(root,seedProfile),name);
+    if(!existsSync(input))continue;
+    assert(statSync(input).size<=16*1024,'bounded canonical graphics preference input');
+    const value=readFileSync(input);
+    writeFileSync(join(profile,name),value);
+    graphicsInputs[key]={bytes:value.length,sha256:createHash('sha256').update(value).digest('hex')};
+  }
 }
 const index = JSON.parse(readFileSync(join(root, 'public/data/ujezd_now/index.json')));
 const tileAt = (x, y) => `${Math.floor((x + index.origin[0]) / index.tile)}_${Math.floor((y + index.origin[1]) / index.tile)}`;
@@ -776,7 +789,7 @@ try {
     writeFileSync(join(out,'result.json'), JSON.stringify({passed:true,correctness_only:true,
       scope:'Focused real saved-foot controls and Source start screen; accepted driving evidence reused separately',
       performance_qualified:false,audio_output_checked:false,binary,binary_sha256:binaryHash,
-      source_seed_sha256:seedHash,first_person_check:firstPersonReceipt,
+      source_seed_sha256:seedHash,source_graphics:graphicsInputs,first_person_check:firstPersonReceipt,
       pointer_ui_check:pointerReceipt,start_screen_check:startScreenReceipt,ground_spacing:groundSpacingEvidence(),
       fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed focused native controls/start screen: ${out}`);
