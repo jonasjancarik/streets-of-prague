@@ -5,35 +5,7 @@ use sop_core::{
     network::{GraphBudget, GraphMemory, NetworkError},
 };
 const ROOM: usize = 48;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Key {
-    pub id: CityActorId,
-    pub revision: Option<PoseRevision>,
-    kind: u8,
-}
-impl Key {
-    pub fn person(p: &PersonPose) -> Self {
-        Self {
-            id: p.id,
-            revision: Some(p.revision),
-            kind: 0,
-        }
-    }
-    pub fn inspector(id: CityActorId) -> Self {
-        Self {
-            id,
-            revision: None,
-            kind: 1,
-        }
-    }
-    pub fn mounted(id: CityActorId) -> Self {
-        Self {
-            id,
-            revision: None,
-            kind: 2,
-        }
-    }
-}
+use sop_core::presentation::avatar_claims::{Key,Offer};
 #[derive(Clone, Copy)]
 struct Live {
     key: Key,
@@ -50,6 +22,9 @@ struct Claims {
     next: Option<Key>,
     next_seen: bool,
     waiting: Option<(Key, f64)>,
+    reserved:usize,
+    waiting_priority:usize,
+    foreground:usize,
 }
 impl Default for Claims {
     fn default() -> Self {
@@ -61,6 +36,7 @@ impl Default for Claims {
             next: None,
             next_seen: false,
             waiting: None,
+            reserved:0,waiting_priority:0,foreground:0,
         }
     }
 }
@@ -105,11 +81,11 @@ impl Claims {
             .live
             .iter()
             .position(|p| p.is_some_and(|p| p.key == key));
-        let count = self.live.iter().flatten().count();
+        let count = self.live.iter().flatten().count()+self.foreground;
         let radius = self.reach.unwrap_or(reach);
         if let Some(i) = known {
             let p = self.live[i].unwrap();
-            if p.yield_slot || distance > radius + 6. || count > limit {
+            if p.yield_slot || distance > radius + 6. || (count > limit&&!key.priority()) {
                 return false;
             }
         } else {
@@ -133,9 +109,10 @@ impl Claims {
             if next {
                 self.next_seen = true;
             }
-            let hold = usize::from(self.next.is_some() && !next);
+            let hold = if key.priority(){0}else{self.reserved+usize::from(self.next.is_some() && !next)};
             if count >= limit.saturating_sub(hold) {
-                if self.waiting.is_none_or(|(_, d)| distance < d) {
+                if key.priority(){self.waiting_priority+=1;}
+                else if self.waiting.is_none_or(|(_, d)| distance < d) {
                     self.waiting = Some((key, distance));
                 }
                 return false;
@@ -146,6 +123,7 @@ impl Claims {
             if next {
                 self.next = None;
             }
+            if key.priority(){self.reserved=self.reserved.saturating_sub(1);}
             self.live[i] = Some(Live {
                 key,
                 distance,
@@ -165,13 +143,22 @@ impl Claims {
         } else {
             reach
         });
-        if !self.next_seen {
+        self.reserved=self.waiting_priority;
+        let need=self.live.iter().flatten().filter(|p|p.seen).count().saturating_add(self.foreground).saturating_add(self.waiting_priority).saturating_sub(limit);
+        // At most48 actual claims; repeatedly choose the farthest eligible
+        // civilian without sorting/reordering any Source offer or actor.
+        for _ in 0..need.min(ROOM){
+            let far=self.live.iter().enumerate().filter_map(|(i,p)|p.filter(|p|p.seen&&!p.yield_slot&&!p.key.priority()).map(|p|(i,p.distance))).max_by(|a,b|a.1.total_cmp(&b.1).then_with(||b.0.cmp(&a.0)));
+            if let Some((i,_))=far{self.live[i].as_mut().unwrap().yield_slot=true;}else{break;}
+        }
+        self.waiting_priority=0;
+        if self.reserved>0||!self.next_seen {
             self.next = None;
         }
         if let Some((key, distance)) = self.waiting
-            && self.next.is_none()
+            && self.next.is_none()&&self.reserved==0
         {
-            let mut free = self.live.iter().flatten().count() < limit;
+            let mut free = self.live.iter().flatten().count()+self.foreground < limit;
             let mut farthest = None;
             let mut beyond = (distance + 1.75).powi(2);
             for (i, p) in self.live.iter().enumerate() {
@@ -181,7 +168,7 @@ impl Claims {
                         continue;
                     }
                     let d = p.distance * p.distance;
-                    if d > beyond {
+                    if !p.key.priority()&&d > beyond {
                         beyond = d;
                         farthest = Some(i);
                     }
@@ -225,13 +212,15 @@ pub(super) struct Cohort {
     slots: Vec<Controller>,
     budget: GraphBudget,
     pub inspector: Option<(CityActorId, [f64; 2])>,
+    pub foreground:bool,
+    pub driver_exit:bool,
     refused: Option<&'static str>,
     // Slots/selector are alive until their same Graph owner is released.
     _memory: GraphMemory,
 }
 impl Cohort {
     pub const fn header_bytes() -> usize {
-        size_of::<Self>() + ROOM * size_of::<Controller>() + 3 * size_of::<Claims>()
+        size_of::<Self>() + ROOM * size_of::<Controller>() + 3 * size_of::<Claims>()+size_of::<sop_core::presentation::avatar_claims::Selection>()
     }
     pub fn fixed_credit(&self) -> usize {
         self._memory.bytes()
@@ -251,6 +240,8 @@ impl Cohort {
             slots,
             budget: budget.clone(),
             inspector: None,
+            foreground:false,
+            driver_exit:false,
             refused: None,
             _memory: memory,
         });
@@ -322,11 +313,14 @@ impl Cohort {
         order: &[usize],
         input: Input,
         ready: Ready,
+        roles:&mut super::RoleVisit<'_>,
     ) -> Result<()> {
         let initial = self.claims.clone();
         let inspector = self.inspector;
-        let plan = |room: usize| {
+        let foreground=usize::from(self.foreground)+usize::from(self.driver_exit);
+        let mut plan = |room: usize| -> Result<Claims>{
             let mut claims = initial.clone();
+            claims.foreground=foreground;
             claims.begin();
             let eye = input.camera.eye;
             let on = ready.basic() && ready.detailed && input.street;
@@ -339,7 +333,7 @@ impl Cohort {
                     && (p.animation.name.as_str() == "idle"
                         || prepared.clips.index(p.animation.name.as_str()).is_some());
                 claims.offer(
-                    Key::person(p),
+                    Key::person(p.id,p.revision,p.appearance.choice),
                     distance,
                     warm,
                     on,
@@ -348,6 +342,7 @@ impl Cohort {
                     room,
                 );
             }
+            roles(false,&mut|offer:Offer|{claims.offer(offer.key,(offer.point[0]-eye[0]).hypot(offer.point[1]+eye[2]),offer.warm,on,input.avatar_reach,limit,room);})?;
             if let Some((id, point)) = inspector {
                 claims.offer(
                     Key::inspector(id),
@@ -378,17 +373,18 @@ impl Cohort {
                     );
                 }
             }
+            roles(true,&mut|offer:Offer|{claims.offer(offer.key,(offer.point[0]-eye[0]).hypot(offer.point[1]+eye[2]),offer.warm,on,input.avatar_reach,limit,room);})?;
             claims.finish(input.avatar_reach, limit);
-            claims
+            Ok(claims)
         };
-        let candidate = plan(ROOM);
+        let candidate = plan(ROOM)?;
         let wanted = candidate.walking();
         self.room(prepared, wanted)?;
         // Funding is complete before a controller or its RNG/Look can be claimed.
         // On refusal the same original draw order is replayed with real prepared
         // controller room; all refused figures retain their original simple rows.
         let candidate = if self.slots.len() < wanted {
-            plan(self.slots.len())
+            plan(self.slots.len())?
         } else {
             candidate
         };
@@ -406,8 +402,9 @@ impl Cohort {
         self.claims.walking()
     }
     pub fn selected_person(&self, p: &PersonPose) -> bool {
-        self.claims.selected(Key::person(p))
+        self.claims.selected(Key::person(p.id,p.revision,p.appearance.choice))
     }
+    pub fn selection(&self)->sop_core::presentation::avatar_claims::Selection{sop_core::presentation::avatar_claims::Selection{keys:self.claims.live.map(|p|p.filter(|p|p.seen).map(|p|p.key)),foreground:self.foreground}}
     pub fn selected_mounted(&self, id: CityActorId) -> bool {
         self.claims.selected(Key::mounted(id))
     }
@@ -430,7 +427,7 @@ impl Cohort {
         umbrella: bool,
         random: &mut sop_core::random::SessionRandom,
     ) -> Result<AvatarDrawPacket> {
-        let key = Key::person(&p);
+        let key = Key::person(p.id,p.revision,p.appearance.choice);
         ensure!(
             self.claims.selected(key) && p.appearance.choice == 9,
             "same selected M013 full ID/revision"
@@ -511,8 +508,8 @@ impl Cohort {
     ) -> Result<Option<[f64; 3]>> {
         let key = Key {
             id,
-            revision: Some(revision),
-            kind: 0,
+            revision: sop_core::presentation::avatar_claims::Revision::Crowd(revision),
+            kind: 0,donor:9,
         };
         if !self.claims.selected(key) {
             return Ok(None);
@@ -542,6 +539,8 @@ impl Cohort {
         }
         self.claims = Default::default();
         self.inspector = None;
+        self.foreground=false;
+        self.driver_exit=false;
         self.refused = None;
         Ok(())
     }
@@ -555,13 +554,23 @@ impl Cohort {
                 .sum::<usize>()
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"donor":"male-adult-07","choice":9,"bank_bound":ROOM,"controllers":self.slots.len(),"controller_credit":self.slots.iter().map(|s|s._heap.bytes()).sum::<usize>(),"header_credit":self._memory.bytes(),"actual_cpu_bytes":self.retained_bytes(),"refused":self.refused,"offered":self.claims.offered,"next_reach":self.claims.reach,"selected_people":self.claims.walking(),"inspector_selected":self.inspector_selected(),"selected":self.claims.live.iter().flatten().filter(|p|p.seen).map(|p|serde_json::json!({"id":p.key.id,"revision":p.key.revision,"kind":p.key.kind,"distance":p.distance})).collect::<Vec<_>>(),"other_donors_ready":false,"global_role_priority_complete":false})
+        serde_json::json!({"donor":"male-adult-07","choice":9,"bank_bound":ROOM,"controllers":self.slots.len(),"controller_credit":self.slots.iter().map(|s|s._heap.bytes()).sum::<usize>(),"header_credit":self._memory.bytes(),"actual_cpu_bytes":self.retained_bytes(),"refused":self.refused,"offered":self.claims.offered,"next_reach":self.claims.reach,"selected_people":self.claims.walking(),"inspector_selected":self.inspector_selected(),"selected":self.claims.live.iter().flatten().filter(|p|p.seen).map(|p|serde_json::json!({"id":p.key.id,"revision":match p.key.revision{sop_core::presentation::avatar_claims::Revision::Crowd(r)=>serde_json::json!(r),sop_core::presentation::avatar_claims::Revision::Stable=>serde_json::Value::Null,r=>serde_json::json!(r)},"donor":p.key.donor,"kind":p.key.kind,"distance":p.distance})).collect::<Vec<_>>(),"other_donors_ready":false,"global_role_priority_complete":true,"reserved_priority":self.claims.reserved,"foreground_priority":self.claims.foreground})
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn priority_reserves_only_civilian_slots_and_keeps_source_order_and_foreground(){
+        let(_ids,leases)=keys();let a=key(leases[0].id(),0);let b=key(leases[1].id(),0);let officer=Key::role(leases[2].id(),sop_core::presentation::avatar_claims::Revision::Police(71),0);
+        let mut c=Claims::default();c.begin();assert!(c.offer(a,20.,true,true,36.,2,48));assert!(c.offer(b,19.,true,true,36.,2,48));assert!(!c.offer(officer,18.,true,true,36.,2,48));c.finish(36.,2);assert_eq!(c.reserved,1);assert!(c.live.iter().flatten().find(|p|p.key==a).unwrap().yield_slot);
+        for _ in 0..2{c.begin();c.offer(a,20.,true,true,36.,2,48);c.offer(b,19.,true,true,36.,2,48);c.offer(officer,18.,true,true,36.,2,48);c.finish(36.,2);}
+        assert!(c.selected(officer));assert!(!c.selected(a));assert!(c.selected(b));
+        c.begin();assert!(c.offer(officer,18.,true,true,36.,1,48),"roles keep their existing Source claim when the budget contracts");c.finish(36.,1);assert!(c.selected(officer));
+        let mut with_self=Claims::default();with_self.foreground=1;with_self.begin();assert!(with_self.offer(officer,2.,true,true,36.,2,48));assert!(!with_self.offer(a,3.,true,true,36.,2,48));with_self.finish(36.,2);assert_eq!(with_self.live.iter().flatten().filter(|p|p.seen).count(),1);
+        let changed=Key{donor:1,..officer};assert!(!with_self.selected(changed));assert!(!with_self.selected(Key{revision:sop_core::presentation::avatar_claims::Revision::Police(72),..officer}));
+    }
     fn keys() -> (
         sop_core::city_identity::CityIds,
         Vec<sop_core::city_identity::ActorLease>,
@@ -574,8 +583,8 @@ mod tests {
     fn key(id: CityActorId, kind: u8) -> Key {
         Key {
             id,
-            revision: (kind == 0).then(PoseRevision::default),
-            kind,
+            revision: if kind==0{sop_core::presentation::avatar_claims::Revision::Crowd(PoseRevision::default())}else{sop_core::presentation::avatar_claims::Revision::Stable},
+            kind,donor:9,
         }
     }
     #[test]
@@ -718,7 +727,7 @@ mod tests {
             },
             held: false,
         };
-        let k = Key::person(&person);
+        let k = Key::person(person.id,person.revision,person.appearance.choice);
         cohort.claims.begin();
         assert!(cohort.claims.offer(k, 3., true, true, 36., 24, 1));
         cohort.claims.finish(36., 24);

@@ -269,41 +269,7 @@ impl Crowd {
                 };
             }
         }
-        for k in 0..2 {
-            for i in 0..n {
-                if !m.kerb[2 * i + k].is_nan() {
-                    continue;
-                }
-                let mut v = -1.;
-                for j in 1..n {
-                    if !q.charge() {
-                        break;
-                    }
-                    let a = if i >= j {
-                        m.kerb[2 * (i - j) + k]
-                    } else {
-                        f32::NAN
-                    };
-                    let b = if i + j < n {
-                        m.kerb[2 * (i + j) + k]
-                    } else {
-                        f32::NAN
-                    };
-                    if a >= 0. {
-                        v = a;
-                        break;
-                    }
-                    if b >= 0. {
-                        v = b;
-                        break;
-                    }
-                    if j > i && i + j >= n {
-                        break;
-                    }
-                }
-                m.kerb[2 * i + k] = v;
-            }
-        }
+        fill_unknown_kerbs(q, &mut m.kerb);
         m.inside = solid as f64 / n as f64;
         if solid != 0 {
             m.at = self.clock - 60. + 3.
@@ -467,7 +433,9 @@ impl Crowd {
                     p.edge = e;
                     p.station = q.random(r) * p.edge.path().length()
                 } else {
-                    q.fault.set(Some(Error::Invalid("no walkable edges")));
+                    if q.fault.get().is_none() {
+                        q.fault.set(Some(Error::Invalid("no walkable edges")));
+                    }
                     break;
                 }
             }
@@ -625,4 +593,96 @@ fn room(out: &mut Room, e: &WalkEdge, m: &Sides, i: usize, f: f64, k: usize) {
 }
 fn e_budget<'a>(crowd: &'a Crowd, _edge: &WalkEdge) -> &'a crate::network::GraphBudget {
     &crowd.graph_budget
+}
+
+// Source fills in station order, so a newly filled nonnegative value is itself
+// eligible for the following station. Keep that propagation and its left-first
+// distance tie; monotone lookahead avoids rescanning an all-unknown row for
+// every station. No additional storage, world queries or random draws.
+fn fill_unknown_kerbs(q: &Queries<'_>, kerb: &mut [f32]) {
+    let n = kerb.len() / 2;
+    for side in 0..2 {
+        let mut left = None;
+        let mut right = 0;
+        for i in 0..n {
+            if !q.charge() { return; }
+            let at = 2 * i + side;
+            if !kerb[at].is_nan() {
+                if kerb[at] >= 0. { left = Some(i); }
+                continue;
+            }
+            if right <= i {
+                right = i + 1;
+                while right < n {
+                    if !q.charge() { return; }
+                    if kerb[2 * right + side] >= 0. { break; }
+                    right += 1;
+                }
+            }
+            let chosen = left.filter(|&j| right == n || i - j <= right - i)
+                .or((right < n).then_some(right));
+            kerb[at] = chosen.map_or(-1., |j| kerb[2 * j + side]);
+            if kerb[at] >= 0. { left = Some(i); }
+        }
+    }
+}
+
+#[cfg(test)]
+mod kerb_tests {
+    use super::*;
+    struct Unqueried;
+    impl Environment for Unqueried {
+        fn cell(&self, _: f64, _: f64) -> Result<u8, Error> { panic!("fill must not query geometry") }
+        fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> { panic!("fill must not query fences") }
+        fn road(&self, _: f64, _: f64) -> Result<Option<bool>, Error> { panic!("fill must not query roads") }
+        fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(Obstruction)) -> Result<(), Error> { panic!("fill must not query actors") }
+    }
+    fn source_fill(row: &mut [f32]) {
+        let n = row.len() / 2;
+        for k in 0..2 {
+            for i in 0..n {
+                if !row[2 * i + k].is_nan() { continue; }
+                let mut value = -1.;
+                for j in 1..n {
+                    let a = if i >= j { row[2 * (i - j) + k] } else { f32::NAN };
+                    let b = if i + j < n { row[2 * (i + j) + k] } else { f32::NAN };
+                    if a >= 0. { value = a; break; }
+                    if b >= 0. { value = b; break; }
+                    if j > i && i + j >= n { break; }
+                }
+                row[2 * i + k] = value;
+            }
+        }
+    }
+    #[test]
+    fn source_unknown_kerbs_keep_in_place_propagation_ties_and_linear_work() {
+        let choices = [f32::NAN, -1., -0., 0.25, 2.];
+        // Both independently filled sides, including Source's explicit no-pave
+        // stations and the signed-zero bits of copied authored measurements.
+        for code in 0usize..choices.len().pow(6) {
+            let mut code = code;
+            let mut actual = [0.; 12];
+            for i in 0..6 {
+                actual[2 * i] = choices[code % choices.len()];
+                actual[2 * i + 1] = choices[(code + i) % choices.len()];
+                code /= choices.len();
+            }
+            let mut expected = actual;
+            source_fill(&mut expected);
+            let q = Queries::new(&Unqueried, 100);
+            fill_unknown_kerbs(&q, &mut actual);
+            assert_eq!(q.fault.get(), None);
+            assert!(100 - q.left.get() <= 24);
+            assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+        }
+        let mut footway = [f32::NAN; 1024];
+        let q = Queries::new(&Unqueried, 2048);
+        fill_unknown_kerbs(&q, &mut footway);
+        assert_eq!(q.fault.get(), None);
+        assert!(footway.into_iter().all(|v| v == -1.));
+        assert!(2048 - q.left.get() <= 2048);
+        let q = Queries::new(&Unqueried, 0);
+        fill_unknown_kerbs(&q, &mut [f32::NAN; 4]);
+        assert_eq!(q.fault.get(), Some(Error::Limit("crowd step work")));
+    }
 }

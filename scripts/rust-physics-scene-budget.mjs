@@ -3,11 +3,13 @@ import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 // Immutable historical partitions and the measured full scheduled-rail R2
 // partition stay explicit. No arbitrary or uncharged Scene is accepted.
 export function sceneBudget(p){
-  assert([64,96,128,144].map(n=>n*1024*1024).includes(p.reservation_bytes),'unknown physics Scene reservation');
+  assert([64,96,128,144,211].map(n=>n*1024*1024).includes(p.reservation_bytes),'unknown physics Scene reservation');
   assert([p.scene.owned_bytes,p.scene.shape_reservation_bytes].every(n=>Number.isSafeInteger(n)&&n>=0),'invalid physics reservation accounting');
   // Absent metadata belongs to the immutable historical 1 MiB partition.
   const records=p.owner_record_reservation_bytes??1024*1024;
-  const full=[128,144].map(n=>n*1024*1024).includes(p.reservation_bytes);
+  const native=p.reservation_bytes===211*1024*1024;
+  if(native){assert.equal(p.memory_profile,'native_full_city_192_19_cache2048','unknown Native Scene profile');assert.equal(p.scene.memory_profile,'native_full_city');assert.equal(p.shape_reservation_limit_bytes,192*1024*1024);assert.equal(p.scene.shape_limit_bytes,192*1024*1024);if(p.io?.cpu_admission?.limit_bytes!==undefined)assert.equal(p.io.cpu_admission.limit_bytes,2048*1024*1024);}
+  const full=[128,144,211].map(n=>n*1024*1024).includes(p.reservation_bytes);
   assert(full?p.r2_requested&&records===19*1024*1024:records===1024*1024 || (p.reservation_bytes===96*1024*1024 && records===2*1024*1024),'unknown physics owner partition');
   assert(p.scene.owned_bytes<=records,'physics owner records exceed charged partition');
   if(p.r2?.local_envelope)checkLocalR2({physics:p});
@@ -15,4 +17,22 @@ export function sceneBudget(p){
   assert(p.shape_reservation_limit_bytes===undefined || p.shape_reservation_limit_bytes===shapes,'physics shape partition mismatch');
   assert(p.scene.shape_reservation_bytes<=shapes,'actual shapes exceed charged Scene share');
   return shapes;
+}
+
+// Extend this existing budget validator's explicit unit cases. These are policy
+// inputs, not fabricated gameplay/fit evidence; real eight-page closure uses the
+// unchanged ordinary R2 route with its actual profile tag and Scene receipts.
+export function selfTest(){
+  for(const [shape,reservation,cpu]of [[109,128,800],[125,144,1280],[192,211,2048]]){
+    const p={compiled:true,requested:true,r2_requested:true,reservation_bytes:reservation*1024*1024,owner_record_reservation_bytes:19*1024*1024,
+      shape_reservation_limit_bytes:shape*1024*1024,aggregate_owner_record_reservation_bytes:19*1024*1024,
+      scene:{owned_bytes:19*1024*1024,shape_reservation_bytes:shape*1024*1024,chunks:8,props:20,static_collider_limit:128},
+      io:{cpu_admission:{limit_bytes:cpu*1024*1024},cache_cpu_bytes_including_temporary:cpu*1024*1024}};
+    if(shape===192){p.memory_profile='native_full_city_192_19_cache2048';p.scene.memory_profile='native_full_city';p.scene.shape_limit_bytes=192*1024*1024;}
+    assert.equal(sceneBudget(p),shape*1024*1024);checkLocalR2({physics:p});
+    const wrong=structuredClone(p);wrong.shape_reservation_limit_bytes++;assert.throws(()=>sceneBudget(wrong));assert.throws(()=>checkLocalR2({physics:wrong}));
+    const over=structuredClone(p);over.scene.shape_reservation_bytes++;assert.throws(()=>sceneBudget(over));
+    const cpuWrong=structuredClone(p);cpuWrong.io.cpu_admission.limit_bytes++;assert.throws(()=>checkLocalR2({physics:cpuWrong}));
+    if(shape===192){for(const key of ['memory_profile','reservation_bytes','owner_record_reservation_bytes']){const bad=structuredClone(p);bad[key]=key==='memory_profile'?'unknown':bad[key]+1;assert.throws(()=>sceneBudget(bad));}}
+  }
 }

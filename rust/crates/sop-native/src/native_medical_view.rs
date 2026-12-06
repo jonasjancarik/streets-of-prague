@@ -22,13 +22,23 @@ struct Wheel {
     motion: HatchMotion,
 }
 pub(crate) struct View {
+    #[cfg(not(target_arch="wasm32"))]
+    roles:crate::native_avatar_roles::Pictures,
     wheels: Vec<Wheel>,
     input: Vec<Instance>,
     _memory: GraphMemory,
 }
 impl View {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn replay(&self,assets:&crate::native_medical_assets::Assets,model:&sop_world::models::Model,map:&std::sync::Arc<sop_world::MapIndex>,epoch:u32,r:&mut Renderer)->Result<bool>{
+        if !self.roles.replay(r,sop_render::city_avatars::RoleFamily::Medical,[&assets.medics[0].source,&assets.medics[1].source],model,map,epoch)?{return Ok(false);}
+        r.update_ambulances(&assets.body,&self.input)?;Ok(true)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn role_status(&self)->serde_json::Value{self.roles.status()}
+    const fn role_bytes(capacity:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::heap_bytes(capacity)}#[cfg(target_arch="wasm32")]{let _=capacity;0}}
     pub const fn capacity_bytes(population:usize)->usize{population * (std::mem::size_of::<Wheel>() + std::mem::size_of::<Instance>())
-            + std::mem::size_of::<Self>()}
+            + std::mem::size_of::<Self>()+Self::role_bytes(population)}
     pub fn new(budget: &GraphBudget, population: usize) -> Result<Self> {
         ensure!(
             population > 0 && population <= ambulance_service::CAPACITY,
@@ -37,6 +47,8 @@ impl View {
         let bytes=Self::capacity_bytes(population);
         let memory = budget.reserve_memory(bytes)?;
         Ok(Self {
+            #[cfg(not(target_arch="wasm32"))]
+            roles:crate::native_avatar_roles::Pictures::new(population,&memory)?,
             wheels: Vec::with_capacity(population),
             input: Vec::with_capacity(population),
             _memory: memory,
@@ -61,6 +73,10 @@ impl View {
         time: f64,
         visible: &impl Fn([f64; 2]) -> bool,
         pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
+        #[cfg(not(target_arch="wasm32"))]model:&sop_world::models::Model,
+        #[cfg(not(target_arch="wasm32"))]claims:Option<&sop_core::presentation::avatar_claims::Selection>,
+        #[cfg(not(target_arch="wasm32"))]map:&std::sync::Arc<sop_world::MapIndex>,
+        #[cfg(not(target_arch="wasm32"))]epoch:u32,
     ) -> Result<()> {
         ensure!(
             renderer.ambulances_ready(&state.assets().body),
@@ -135,14 +151,30 @@ impl View {
             )?;
         }
         renderer.update_ambulances(&state.assets().body, &self.input)?;
+        #[cfg(not(target_arch="wasm32"))]
+        self.roles.begin();
         for member in 0..2 {
+            #[cfg(target_arch="wasm32")]
+            {
             state.pictures_into(member,street,|m|visible(m.policy.point),packets)?;
             renderer.update_medical_packets(
                 member,
                 &state.assets().medics[member].source,
                 &packets.entries,
             )?;
+            }
+            #[cfg(not(target_arch="wasm32"))]
+            {packets.clear();let assets=state.assets().clone();
+            for m in state.crew.iter().filter(|m|usize::from(m.policy.member)==member&&visible(m.policy.point)){
+                let key=sop_core::presentation::avatar_claims::Key::role(m.id(),sop_core::presentation::avatar_claims::Revision::Medical(m.revision),member);
+                if claims.is_none_or(|c|c.contains(key)){let p=state.scratch.packet(&assets,m,street)?;self.roles.full(key,member,p)?;}
+                else{let root=crate::native_avatar_roles::root(m.policy.point,m.policy.heading,m.support.height)?;self.roles.simple(key,member,crate::native_avatar_roles::coarse(model,key,m.policy.animation,root.render_matrix_f64(),street)?)?;}
+            }
+
+            }
         }
+        #[cfg(not(target_arch="wasm32"))]
+        self.roles.commit(renderer,sop_render::city_avatars::RoleFamily::Medical,[&state.assets().medics[0].source,&state.assets().medics[1].source],model,map,epoch)?;
         Ok(())
     }
     #[allow(

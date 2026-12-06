@@ -204,7 +204,7 @@ impl Scene {
         self.person_queries.as_deref_mut().ok_or(Error::ForeignSource)?
             .cold_car(id,car,height,epoch,self.steps+1)
     }
-    /// Repartition only unused capacity within the prepaid144MiB R2 owner. Actual
+    /// Repartition only unused capacity within the host's prepaid R2 profile. Actual
     /// retained shapes must fit first; the host must reserve real R2 cache
     /// credit before constructing/promoting this owner. No oversized allocation yet.
     pub fn configure_r2_budget(&mut self) -> Result<(), Error> {
@@ -213,7 +213,7 @@ impl Scene {
         }
         let limits = Limits {
             colliders: STATIC_COLLIDERS,
-            shape_bytes: self.limits.shape_bytes.min(super::R2_SHAPE_BYTES),
+            shape_bytes: self.limits.shape_bytes.min(self.memory_profile.shape_limit()),
             ..self.limits
         };
         let status = self.status();

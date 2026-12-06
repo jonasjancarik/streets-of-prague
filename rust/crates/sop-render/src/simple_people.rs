@@ -14,6 +14,8 @@ use sop_world::models::{BakedSample, Model, ModelIdentity, figure_parts::Prepare
 use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
 #[cfg(not(target_arch="wasm32"))]
+pub(crate) mod role;
+#[cfg(not(target_arch="wasm32"))]
 mod shadows;
 #[cfg(not(target_arch="wasm32"))]
 pub const SHADOW_CPU_BYTES:usize=2*size_of::<Option<shadows::Proxy>>()
@@ -48,7 +50,7 @@ pub struct Instance {
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Packed {
+pub(crate) struct Packed {
     model: [[f32; 4]; 4],
     sample: BakedSample,
     skin: [f32; 4],
@@ -57,6 +59,18 @@ struct Packed {
     hair: [f32; 4],
 }
 const _: () = assert!(size_of::<Packed>() == INSTANCE_BYTES);
+/// Same FigureKit payload for a role's already-paid mixed pose bank. Validation
+/// is shared with the ordinary stream; there is no second animation evaluator.
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) fn pack(i:&Instance,rows:u32)->Result<Packed>{
+    let m=crate::city_cycles::affine(i.frame)?;
+    for a in 0..3{for b in a..3{ensure!((m.col(a).truncate().dot(m.col(b).truncate())-if a==b{1.}else{0.}).abs()<0.001,"simple person requires original rigid frame");}}
+    ensure!(i.figure_size.is_finite()&&i.figure_size>0.&&i.figure_size<=1.35,"invalid source figure size");
+    ensure!(i.sample.rows.iter().all(|r|*r<rows)&&i.sample.mix[3]==1.&&i.sample.mix[..3].iter().all(|v|v.is_finite()&&(0.0..=1.).contains(v)),"invalid source simple VAT sample");
+    i.look.validate()?;
+    let c=&i.look.colors;let rgba=|n,w|[c[n],c[n+1],c[n+2],w];
+    Ok(Packed{model:(glam::DMat4::from_cols_array_2d(&i.frame.map(|c|c.map(f64::from)))*glam::DMat4::from_scale(glam::DVec3::splat(sop_world::models::cycles::SOURCE_SCALE))).as_mat4().to_cols_array_2d(),sample:i.sample,skin:rgba(6,i.figure_size),shirt:rgba(0,f32::from(i.look.sleeves)),trousers:rgba(3,0.),hair:rgba(9,0.)})
+}
 #[derive(Clone, Copy, Default, Debug, serde::Serialize)]
 pub struct Status {
     pub visible: usize,
@@ -676,6 +690,8 @@ impl Renderer {
         Ok(ready)
     }
     pub fn install_simple_people(&mut self, ready: ReadySimplePeople, model: &Model) -> Result<()> {
+        #[cfg(not(target_arch="wasm32"))]
+        ensure!(self.police_people.iter().chain(&self.medical_people).chain(&self.fire_people).chain(&self.refuse_people).flatten().all(|p|!p.borrows_figure_kit()),"retire same-device role views before replacing their funded FigureKit");
         ready.check(self)?;
         ensure!(ready.owns(model), "simple people model owner mismatch");
         self.simple_people = Some(ready);

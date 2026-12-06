@@ -12,20 +12,23 @@ export function naturalM013(s){
  assert(Number.isSafeInteger(n.controllers)&&n.controllers>=0&&n.controllers<=48);
  assert(n.actual_cpu_bytes<=n.header_credit+n.controller_credit,'M013 controller/selector payload lacks its real Graph loan');
  assert(Array.isArray(n.selected)&&n.selected.length<=48);
+ const global=n.global_role_priority_complete===true;
  const key=id=>JSON.stringify(id),seen=new Set();
- for(const row of n.selected){assert(!seen.has(key(row.id)),'M013 full ID appears twice');seen.add(key(row.id));assert([0,1,2].includes(row.kind));assert(Number.isFinite(row.distance)&&row.distance>=0);}
+ for(const row of n.selected){assert(!seen.has(key(row.id)),'M013 full ID appears twice');seen.add(key(row.id));assert((global?[0,1,2,3,4,5,6]:[0,1,2]).includes(row.kind));assert(Number.isFinite(row.distance)&&row.distance>=0);}
  assert.equal(n.selected.filter(r=>r.kind===0).length,n.selected_people);
  assert.equal(n.selected.some(r=>r.kind===1),n.inspector_selected);
  if(!s.physics?.held_source_prefix){
-  const limit=s.settings?.graphics?.source_inputs?.street?.avatars;if(limit!==undefined)assert(n.selected.length<=limit,'same-model claim exceeded the actual cached Source budget');
+  const limit=s.settings?.graphics?.source_inputs?.street?.avatars;if(limit!==undefined&&n.selected.length+(n.foreground_priority??0)>Math.max(limit,n.foreground_priority??0))assert(global&&n.selected.every(p=>p.kind>=3),'only existing Source priority roles may survive a contracting tier budget');
   for(const row of n.selected){
    if(row.kind===0){const p=s.crowd?.state?.poses?.find(p=>key(p.id)===key(row.id));assert(p&&p.appearance.choice===9,'M013 person lost its same current Crowd owner');assert.deepEqual(row.revision,p.revision,'M013 pose revision crossed Source reuse');}
+   if(row.kind>=3){const family={3:'police',4:'fire',5:'medical',6:'refuse'}[row.kind],picture=s[family]?.role_lod;assert(picture,'accepted actual role picture absent');assert(picture.full_keys.some(p=>key(p.id)===key(row.id)&&p.kind===row.kind&&p.donor===row.donor&&JSON.stringify(p.revision)===JSON.stringify(row.revision)),'selected uniform packet lost its same full ID/revision/donor');}
    if(row.kind===2){const p=cyclePoses(s).find(p=>key(p.id)===key(row.id));assert(p?.rider&&p.rider.seed%14===9,'M013 mounted packet has a different genuine donor');}
   }
  }
  if(s.capture_draw)assert(n.selected.length<=s.capture_draw.city_avatar_instances,'actual selected M013 packet missing from the shared draw');
- assert.equal(n.other_donors_ready,false);assert.equal(n.global_role_priority_complete,false);
- return{selected:n.selected.length,natural_people:n.selected_people,inspector:n.inspector_selected,controllers:n.controllers,refused:n.refused,scope:'M013 only; other13 donors and role fallback remain required'};
+ assert.equal(n.other_donors_ready,false);
+ if(global){for(const family of ['police','fire','medical','refuse']){const picture=s[family]?.role_lod;if(!picture)continue;assert(picture.full<=48&&picture.full+picture.coarse<=picture.capacity);const ids=new Set();for(const p of [...picture.full_keys,...picture.coarse_keys]){assert(!ids.has(key(p.id)),'full/simple fallback duplicated same role identity');ids.add(key(p.id));}assert.equal(ids.size,picture.full+picture.coarse);}}
+ return{selected:n.selected.length,natural_people:n.selected_people,inspector:n.inspector_selected,controllers:n.controllers,refused:n.refused,scope:global?'global Source claims + genuine role fallback; other13 civilian donors remain required':'M013 only; other13 donors and role fallback remain required'};
 }
 const same=(a,b)=>actorKey({id:a})===actorKey({id:b});
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
@@ -290,6 +293,16 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
 }
 export function selfTest(){
  riddenTest();
+ // Observer schema/ownership checks only; these rows never enter the game.
+ const civ={slot:1,generation:2},officer={slot:3,generation:4},coarse={slot:5,generation:6};
+ const fullKey={id:officer,kind:3,donor:0,revision:{Police:19}};
+ const global={cycles:{natural_m013:{donor:'male-adult-07',choice:9,bank_bound:48,controllers:1,actual_cpu_bytes:80,header_credit:100,controller_credit:0,selected:[{id:civ,kind:0,donor:9,revision:7,distance:2},{...fullKey,distance:3}],selected_people:1,inspector_selected:false,other_donors_ready:false,global_role_priority_complete:true,foreground_priority:0}},crowd:{state:{poses:[{id:civ,revision:7,appearance:{choice:9}}]}},police:{role_lod:{capacity:8,full:1,coarse:1,full_keys:[fullKey],coarse_keys:[{id:coarse,kind:3,donor:1,revision:{Police:20}}]}},settings:{graphics:{source_inputs:{street:{avatars:2}}}},physics:{held_source_prefix:false},capture_draw:{city_avatar_instances:2}};
+ assert.equal(naturalM013(global).selected,2);
+ const stale=structuredClone(global);stale.police.role_lod.full_keys[0].revision={Police:20};assert.throws(()=>naturalM013(stale));
+ const duplicated=structuredClone(global);duplicated.police.role_lod.coarse_keys[0].id=officer;assert.throws(()=>naturalM013(duplicated));
+ const lost=structuredClone(global);lost.police.role_lod.full_keys=[];assert.throws(()=>naturalM013(lost));
+ const held=structuredClone(global);held.physics.held_source_prefix=true;held.crowd.state.poses=[];assert.equal(naturalM013(held).selected,2);
+
  const routeState=length=>({navigation:{revision:3},game:{car:{x:0,y:0,h:0},car_support:{level:0}},drive_route:{state:'ready',revision:3,from:[0,0,0],goal:[length,0],reached:true,gap:0,length,points:[[0,0],[length,0]],stations:[0,length],levels:[0,0],edges:[{id:'actual-query-fixture',speed:6}]}});
  const long=routeState(516.419),local=routeState(40);
  assert.equal(riderRouteCandidate(long,long.drive_route.goal).rejection,'local_profile_limits');

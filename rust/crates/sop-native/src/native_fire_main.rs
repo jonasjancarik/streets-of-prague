@@ -166,7 +166,7 @@ impl State {
     pub fn status(&self, renderer: Option<&Renderer>) -> serde_json::Value {
         serde_json::json!({"initialized":self.owner.is_some(),"assets_ready":self.assets.is_some(),"pending_source_prefix":self.credit.map(|c|c.stamp),"source_target":self.source_target(),"navigation_tiles":self.waits.borrow().nav,
             "loading":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"cpu_credit":self.cpu.as_ref().map(|p|p.bytes()),
-            "runtime":self.owner.as_ref().map(|o|o.status()),"fires":self.fires.as_ref().map(|f|f.status()),"cannon":self.cannon,"birth_bytes":self.birth.retained_bytes(),"cannon_knocked":self.knocked,"source_target_bytes":self.sources.as_ref().map(|s|s.actual_bytes()),"particle_cpu_bytes":self.particles.as_ref().map(|p|p.actual_bytes()),"render":renderer.map(|r|serde_json::json!({"body":r.fire_engine_status(),"crew":r.fire_people_status(),"particles":r.fire_particle_status()}))})
+            "role_lod":self.view.as_ref().map(|v|v.role_status()),"runtime":self.owner.as_ref().map(|o|o.status()),"fires":self.fires.as_ref().map(|f|f.status()),"cannon":self.cannon,"birth_bytes":self.birth.retained_bytes(),"cannon_knocked":self.knocked,"source_target_bytes":self.sources.as_ref().map(|s|s.actual_bytes()),"particle_cpu_bytes":self.particles.as_ref().map(|p|p.actual_bytes()),"render":renderer.map(|r|serde_json::json!({"body":r.fire_engine_status(),"crew":r.fire_people_status(),"particles":r.fire_particle_status()}))})
     }
 }
 impl Drop for State {
@@ -311,6 +311,11 @@ impl App {
         true
     }
     pub(crate) fn refresh_fire_view(&mut self) -> Result<()> {
+        if self.fire.owner.is_none(){return Ok(());}
+        if self.population_picture_held()?||self.city_continuation.is_some(){
+            if let(Some(owner),Some(view),Some(mvp),Some(gpu))=(&self.fire.owner,&self.fire.view,&self.mvp,&mut self.gpu)&&gpu.renderer.fire_engines_ready(&owner.assets().body)&&gpu.renderer.fire_gear_ready(&owner.assets().body)&&(0..2).all(|m|gpu.renderer.fire_people_ready(m,&owner.assets().fighters[m].source,1024)){view.replay(owner.assets(),owner.gear(),&mvp.avatar,&mvp.world.index,self.scene_epoch,&mut gpu.renderer)?;}return Ok(());
+        }
+        let claims=self.cycle_visuals.as_ref().and_then(crate::native_cycle_view::CycleView::avatar_selection);
         let (
             Some(owner),
             Some(view),
@@ -370,6 +375,7 @@ impl App {
             self.progress.clock.t,
             &visible,
             &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
+            &mvp.avatar,claims.as_ref(),&mvp.world.index,self.scene_epoch,
         )?;
         if let Some(particles) = &mut self.fire.particles {
             let tint = self

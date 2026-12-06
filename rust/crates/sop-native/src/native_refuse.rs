@@ -712,6 +712,7 @@ impl State {
                     native_refuse_pose::Root::Foot { height }
                 };
                 out[count] = Some(native_refuse_pose::Figure {
+                    revision:member.revision,
                     id: member
                         .id()
                         .ok_or(NetworkError::Invalid("Refuse live figure lease"))?,

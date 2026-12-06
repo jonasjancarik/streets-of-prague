@@ -4,10 +4,12 @@ export function checkLocalR2(s,{ready=false}={}){
   const p=s.physics;assert(p?.compiled&&p.requested&&p.r2_requested,'actual R2 backend required');
   assert(!p.error&&!p.scene?.fault&&!p.io?.upgrade?.error,'actual R2 fault');
   const full=p.owner_record_reservation_bytes===19*1024*1024,recordLimit=(full?19:2)*1024*1024;
+  const native=p.memory_profile==='native_full_city_192_19_cache2048';
+  if(native){assert(full,'Native full-city records partition');if(p.scene){assert.equal(p.scene.memory_profile,'native_full_city');assert.equal(p.scene.shape_limit_bytes,192*1024*1024);assert.equal(p.scene.static_collider_limit,128);assert(p.scene.chunks<=9&&p.scene.props<=32,'Native profile changed Scene counts');}}
   const sixTile=full&&p.shape_reservation_limit_bytes===125*1024*1024;
-  if(p.io?.cpu_admission?.limit_bytes!==undefined){const limit=(full?(sixTile?1280:800):768)*1024*1024;assert.equal(p.io.cpu_admission.limit_bytes,limit,'declared mode-sized CPU cache');assert(p.io.cache_cpu_bytes_including_temporary<=limit,'inclusive R2 CPU admission bound');}
+  if(p.io?.cpu_admission?.limit_bytes!==undefined){const limit=(native?2048:full?(sixTile?1280:800):768)*1024*1024;assert.equal(p.io.cpu_admission.limit_bytes,limit,'declared mode-sized CPU cache');assert(p.io.cache_cpu_bytes_including_temporary<=limit,'inclusive R2 CPU admission bound');}
   if(p.aggregate_owner_record_reservation_bytes!==null)assert(p.aggregate_owner_record_reservation_bytes<=recordLimit,'actual aggregate declared record reservation');
-  if(full){assert.equal(p.shape_reservation_limit_bytes,(sixTile?125:109)*1024*1024,'measured R2 Scene shape partition');if(p.reservation_bytes)assert.equal(p.reservation_bytes,(sixTile?144:128)*1024*1024,'actual prepaid R2 Scene credit');}
+  if(full){assert.equal(p.shape_reservation_limit_bytes,(native?192:sixTile?125:109)*1024*1024,'measured R2 Scene shape partition');if(p.reservation_bytes)assert.equal(p.reservation_bytes,(native?211:sixTile?144:128)*1024*1024,'actual prepaid R2 Scene credit');}
   if(ready)assert(p.ready&&p.r2_ready&&!p.r2_consumer_wait&&!p.r2_unsupported_trunk,'actual R2 capture readiness');
   if(p.r2?.active){const r=p.r2,e=r.local_envelope,sparse=e?.sparse_contacts===true;assert.equal(e?.scope,sparse?'city_car_union_sparse_contacts_full_scheduled_rail_reserved_services':full?'local_road_police_inspector_full_scheduled_rail_reserved_services':'local_road_police_inspector');
     // Four genuine kinematic rail pieces have separate slots/footprints;
@@ -22,4 +24,4 @@ export function checkLocalR2(s,{ready=false}={}){
     if(s.police?.body_presence)assert.equal(r.original_present,s.police.body_presence.original,'Source retirement and real chassis disagree');}
   return s;
 }
-export function localR2Evidence(s){const p=s.physics;return p?.r2_requested?{epoch:p.epoch,ready:p.ready,r2_ready:p.r2_ready,steps:p.scene?.steps,anchor:p.actor_anchor,original_present:p.r2?.original_present,held_source_prefix:p.held_source_prefix,external_people:p.r2_external_people,local_envelope:p.r2?.local_envelope,known_record_capacity_bytes:p.r2?.known_record_capacity_bytes,aggregate_owner_record_reservation_bytes:p.aggregate_owner_record_reservation_bytes,scene_owned_bytes:p.scene?.owned_bytes,shape_bytes:p.scene?.shape_reservation_bytes,consumer_wait:p.r2_consumer_wait}:null;}
+export function localR2Evidence(s){const p=s.physics;return p?.r2_requested?{epoch:p.epoch,ready:p.ready,r2_ready:p.r2_ready,steps:p.scene?.steps,anchor:p.actor_anchor,original_present:p.r2?.original_present,held_source_prefix:p.held_source_prefix,external_people:p.r2_external_people,local_envelope:p.r2?.local_envelope,memory_profile:p.memory_profile,cache_cpu_limit_bytes:p.io?.cpu_admission?.limit_bytes,shape_limit_bytes:p.shape_reservation_limit_bytes,scene_reservation_bytes:p.reservation_bytes,known_record_capacity_bytes:p.r2?.known_record_capacity_bytes,aggregate_owner_record_reservation_bytes:p.aggregate_owner_record_reservation_bytes,scene_owned_bytes:p.scene?.owned_bytes,shape_bytes:p.scene?.shape_reservation_bytes,consumer_wait:p.r2_consumer_wait}:null;}

@@ -79,6 +79,7 @@ mod native_cycle_scene;
     reason = "Coordinator also exposes focused no-Crowd entry points"
 )]
 mod native_cycle_view;
+mod native_avatar_roles;
 #[allow(dead_code)] // Integration owner wires the independent extra-Crowd stream.
 mod native_people_view;
 mod native_departures;
@@ -2350,7 +2351,7 @@ impl App {
                     native_crowd_view::outfit,
                     self.source_crowd_settings().capacity(),
                     self.streaming.as_ref().context("candidate cohort graph absent")?.navigation.drive.budget(),
-                )}else{native_cycle_view::CycleView::new(view.assets.clone(),&mvp.avatar,self.crowd_visuals.as_ref().context("cycle M013 source absent")?.prepared.clone(),native_crowd_view::outfit)}
+                )}else if source_startup{native_cycle_view::CycleView::new_source_bounded(view.assets.clone(),&mvp.avatar,self.crowd_visuals.as_ref().context("cycle M013 source absent")?.prepared.clone(),native_crowd_view::outfit,self.streaming.as_ref().context("same candidate avatar Graph")?.navigation.drive.budget())}else{native_cycle_view::CycleView::new(view.assets.clone(),&mvp.avatar,self.crowd_visuals.as_ref().context("cycle M013 source absent")?.prepared.clone(),native_crowd_view::outfit)}
             })
             .transpose()?};
         self.menu_candidate = Some(Box::new(MenuCandidate {
@@ -8646,6 +8647,7 @@ impl App {
             )
             .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
         view.set_natural_inspector(self.crowd_visuals.as_ref().and_then(|v|v.inspector.as_ref().filter(|i|i.owns(&v.prepared)&&i.ready(&gpu.renderer))).and_then(|i|i.offer()));
+        view.set_natural_foreground(self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some()));
         view.plan_claims_with_life_size(
             bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())),
             native_cycle_view::Input {
@@ -8680,7 +8682,24 @@ impl App {
             )
             .map_err(|e| anyhow::anyhow!("cycle post-claim poses: {e:?}"))?;
         let rain=self.progress.weather.conditions().rain;let weather=self.weather.borrow();
-        view.update_with_people_areas_and_hands(
+        // Same Source first16 Refuse roots, prepared once before the selection
+        // pass. No actor, support or action is reconstructed from a coarse slot.
+        let refuse_figures=if let Some(owner)=self.refuse.owner.as_mut(){
+            let mut base=self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
+            let host=native_police::Bodies::optional(&mut base,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?;
+            owner.figures(traffic,motion,&host,&world)?
+        }else{[None;sop_core::refuse::FIGURES]};
+        let mut roles=|tail:bool,offer:&mut dyn FnMut(sop_core::presentation::avatar_claims::Offer)|->Result<()>{
+            use sop_core::presentation::avatar_claims::{Key,Offer,Revision};
+            if tail{
+                for f in refuse_figures.iter().flatten(){let member=f.policy.logical_id as usize%2;let root=f.root.matrix(&f.policy)?;offer(Offer{key:Key::role(f.id,Revision::Refuse(f.revision),member),point:[root.w_axis.x,-root.w_axis.z],warm:self.refuse.owner.as_ref().is_some_and(|o|gpu.renderer.refuse_people_ready(member,&o.assets.workers[member].source,sop_core::refuse::FIGURES))});}
+            }else{
+                if let Some(owner)=&self.police.owner{for o in owner.contact_officers().iter().filter(|o|o.state.out<=0.4){offer(Offer{key:Key::role(o.id(),Revision::Police(o.avatar_id()),o.role()),point:o.actor.point,warm:gpu.renderer.police_people_ready_for(&owner.assets().role(o.role()).source)});}}
+                if let Some(owner)=&self.fire.owner{for f in owner.crew(){let member=usize::from(f.policy.member)%2;offer(Offer{key:Key::role(f.id(),Revision::Fire(f.revision),member),point:f.policy.point,warm:gpu.renderer.fire_people_ready(member,&owner.assets().fighters[member].source,1024)});}}
+                if let Some(owner)=&self.medical.owner{for m in owner.crew(){let member=usize::from(m.policy.member);offer(Offer{key:Key::role(m.id(),Revision::Medical(m.revision),member),point:m.policy.point,warm:gpu.renderer.medical_people_ready(member,&owner.assets().medics[member].source,1024)});}}
+            }Ok(())
+        };
+        view.update_global_people(
             &mvp.avatar,
             bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())),
             self.city_crowd
@@ -8702,6 +8721,7 @@ impl App {
                 anyhow::ensure!(crowd.contact_revision(p.id)==Some(p.revision),"M013 umbrella full ID/revision");
                 let (person,_)=crowd.contact_person(p.id).context("M013 actual umbrella person")?;
                 sop_world::models::umbrellas::eligible(person.state,person.serial,rain,life_size,||weather.umbrella_sheltered(p.transform.origin[0],p.transform.origin[1],p.transform.origin[2]+1.8))},
+            &mut roles,
         )?;
         if let Some(selected)=view.natural_inspector_selected()&&let Some(i)=self.crowd_visuals.as_mut().and_then(|v|v.inspector.as_mut()){i.source_claim(selected);}
         Ok(())
@@ -10004,7 +10024,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 if let Some(source) = cycle_source {
                     let prepared=self.crowd_visuals.as_ref().expect("cycles require prepared civilian").prepared.clone();
-                    let result=if let Some(stream)=&self.streaming{if self.options.crowd {native_cycle_view::CycleView::new_population(source,&mvp.avatar,prepared,native_crowd_view::outfit,self.source_crowd_settings().capacity(),stream.navigation.drive.budget())}else{native_cycle_view::CycleView::new_bounded(source,&mvp.avatar,prepared,native_crowd_view::outfit,stream.navigation.drive.budget())}}else{native_cycle_view::CycleView::new(source,&mvp.avatar,prepared,native_crowd_view::outfit)};
+                    let result=if let Some(stream)=&self.streaming{if self.options.crowd {native_cycle_view::CycleView::new_population(source,&mvp.avatar,prepared,native_crowd_view::outfit,self.source_crowd_settings().capacity(),stream.navigation.drive.budget())}else{native_cycle_view::CycleView::new_source_bounded(source,&mvp.avatar,prepared,native_crowd_view::outfit,stream.navigation.drive.budget())}}else{native_cycle_view::CycleView::new(source,&mvp.avatar,prepared,native_crowd_view::outfit)};
                     match result {
                         Ok(view) => self.cycle_visuals = Some(view),
                         Err(error) => {

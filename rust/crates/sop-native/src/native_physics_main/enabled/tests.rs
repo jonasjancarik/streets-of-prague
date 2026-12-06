@@ -118,7 +118,8 @@ fn actual_coarse_vit_home_bootstraps_required_capture_without_solving() {
 #[test]
 fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
     assert_eq!((record_budget(false),shape_budget(false)),(2*1024*1024,94*1024*1024));
-    assert_eq!((record_budget(true),shape_budget(true)),(19*1024*1024,125*1024*1024));
+    assert_eq!((record_budget(true),shape_budget(true)),(19*1024*1024,192*1024*1024));
+    assert_eq!(crate::native_physics::R2_SHAPE_BYTES,125*1024*1024,"shared/browser partition is unchanged");
     assert_eq!(record_budget(false)+shape_budget(false),SCENE_RESERVATION);assert_eq!(record_budget(true)+shape_budget(true),super::super::R2_SCENE_RESERVATION);
     assert!(scene_inline_bytes()>=std::mem::size_of::<Scene>());
 }
@@ -141,7 +142,12 @@ fn r2_scene_credit_is_real_before_allocation_and_retained_until_acknowledged(){
     drop(restored);drop(optional);assert_eq!(cache.counts().cpu_bytes,charged);
     old.configure(3,scope.clone(),model,&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
     assert!(old.scene.is_some());assert_eq!(old.status()["reservation_bytes"],bytes);
-    assert_eq!(old.status()["shape_reservation_limit_bytes"],125*1024*1024);old.reset();
+    assert_eq!(old.status()["shape_reservation_limit_bytes"],192*1024*1024);
+    assert_eq!(old.status()["memory_profile"],super::super::R2_MEMORY_PROFILE);
+    let actual=old.scene.as_ref().unwrap().status();
+    assert_eq!(actual.memory_profile,crate::native_physics::SceneMemoryProfile::NativeFullCity);
+    assert_eq!((actual.shape_limit_bytes,actual.static_collider_limit),(192*1024*1024,128));
+    old.reset();
     drop(scope);assert_eq!(cache.counts().cpu_bytes,before);
 }
 #[test]
@@ -498,7 +504,7 @@ fn actual_six_tile_tram_support_cooks_and_installs_complete_source_geometry() {
     let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let assets = Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(PreparedBins::prepare().unwrap())).unwrap());
     let mut scene = Scene::new(2, index.clone(), assets,
-        crate::native_physics::Limits { shape_bytes: shape_budget(true), ..Default::default() }).unwrap();
+        crate::native_physics::Limits { shape_bytes: crate::native_physics::R2_SHAPE_BYTES, ..Default::default() }).unwrap();
     scene.configure_r2_budget().unwrap();
     let mut shapes = 0;
     let mut layers = 0;
@@ -516,7 +522,8 @@ fn actual_six_tile_tram_support_cooks_and_installs_complete_source_geometry() {
     }
     assert!(shapes > 109*1024*1024, "captured route genuinely exceeds the previous R2 allowance");
     assert_eq!(scene.status().chunks, 6);
-    assert!(scene.status().shape_reservation_bytes <= shape_budget(true));
+    assert!(scene.status().shape_reservation_bytes <= crate::native_physics::R2_SHAPE_BYTES);
+    assert_eq!(scene.status().shape_limit_bytes,125*1024*1024,"historical six-tile proof remains at its original explicit budget");
     assert_eq!(scene.steps(), 0);
     eprintln!("actual six support sum={shapes} layers={layers}; installed={:?}", scene.status());
 }
