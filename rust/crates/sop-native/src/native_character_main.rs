@@ -169,16 +169,28 @@ impl App {
         // Without a renderer yet, its initialization prepares the swapped body
         // itself (presentation reads Mvp.detailed_avatar there): CPU swap only.
         if let Some(gpu) = self.gpu.as_mut() {
+            // The same old owner survives until all incoming writes really ACK.
+            // No catalogue alias discount is made without its retained real loan.
+            anyhow::ensure!(gpu.foreground_candidate_credit.is_none(),"failed SELF candidate remains paid until device retirement");
+            if let Some(stream)=&self.streaming{
+                gpu.foreground_candidate_credit=Some(native_service_gpu::Credit::reserve_cache(&stream.cache,native_service_gpu::Quote::foreground(&gpu.renderer,&avatar)?)?);
+                gpu.foreground_candidate_credit.as_mut().unwrap().begin(&gpu.renderer.device);
+            }
             // Fallible preparation first: nothing visible changes if it fails.
             let ready = self
                 .runtime
                 .block_on(gpu.renderer.prepare_avatar(&avatar))?;
+            self.runtime.block_on(gpu.renderer.wait_source_preparation())?;
+            let actual=ready.retained_bytes();
             anyhow::ensure!(
                 self.mvp.as_mut().is_some_and(|m| Arc::get_mut(m).is_some()),
                 "Mvp shared during character install"
             );
             gpu.renderer
                 .install_avatar(ready, &avatar.source, &packet)?;
+            self.runtime.block_on(gpu.renderer.wait_source_preparation())?;
+            if let Some(credit)=&mut gpu.foreground_candidate_credit{credit.acknowledged(actual)?;}
+            if self.streaming.is_some(){gpu.foreground_credit=gpu.foreground_candidate_credit.take();}
         }
         let mvp = Arc::get_mut(self.mvp.as_mut().context("Mvp absent")?)
             .context("Mvp shared during character install")?;

@@ -13,6 +13,15 @@ use sop_world::models::{
 use std::{ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 pub mod city;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) mod immutable;
+#[cfg(not(target_arch="wasm32"))]
+pub use immutable::CacheHandoff as AvatarCacheHandoff;
+#[cfg(not(target_arch="wasm32"))]
+use immutable::Image;
+#[cfg(target_arch="wasm32")]
+type Image=wgpu::Texture;
+fn own_image(texture:wgpu::Texture)->Image{#[cfg(not(target_arch="wasm32"))]{Image{texture,_credit:None}}#[cfg(target_arch="wasm32")]{texture}}
 pub const MAX_AVATAR_GPU_BYTES: usize = 64 * 1024 * 1024;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -249,10 +258,13 @@ pub fn validate_source(source: &PreparedAvatar, limits: &wgpu::Limits) -> Result
     );
     Ok(result)
 }
+#[derive(Clone)]
 struct Streams {
     vertices: wgpu::Buffer,
     surface: wgpu::Buffer,
     indices: wgpu::Buffer,
+    #[cfg(not(target_arch="wasm32"))]
+    credit:Option<Arc<immutable::Resident>>,
 }
 impl Streams {
     fn new(
@@ -269,6 +281,8 @@ impl Streams {
             })
         };
         Self {
+            #[cfg(not(target_arch="wasm32"))]
+            credit:None,
             vertices: upload(
                 "retained avatar vertices",
                 bytemuck::cast_slice(vertices),
@@ -293,6 +307,11 @@ impl Streams {
         pass.draw_indexed(range, 0, 0..1);
     }
     fn bytes(&self) -> u64 {
+        #[cfg(not(target_arch="wasm32"))]
+        if self.credit.is_some(){return 0;}
+        self.raw_bytes()
+    }
+    fn raw_bytes(&self)->u64{
         self.vertices.size() + self.surface.size() + self.indices.size()
     }
 }
@@ -312,10 +331,12 @@ pub struct ReadyAvatar {
     pub(super) material_layout: wgpu::BindGroupLayout,
     materials: Vec<MaterialDraw>,
     pipelines: [wgpu::RenderPipeline; 2],
-    _textures: Vec<wgpu::Texture>,
+    _textures: Vec<Image>,
     _sampler: wgpu::Sampler,
     texture_bytes: u64,
     phone_visible: bool,
+    #[cfg(not(target_arch="wasm32"))]
+    staged_pose:std::sync::Mutex<Option<sop_world::models::avatar::AvatarUniform>>,
     /// CPU RGBA upload payload (authored chains plus four-byte neutral normal).
     /// Original pixel ownership stays in PreparedAvatar until the host releases it.
     pub preparation_chain_bytes: u64,
@@ -411,6 +432,22 @@ fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, texture: &Texture)
     gpu
 }
 impl Renderer {
+    /// Real detailed-SELF candidate quote. Only complete, already-paid catalogue
+    /// assets may reduce it; an absent/unprepared donor keeps the historical path.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn foreground_avatar_gpu_bytes(&self,source:&PreparedAvatar)->Result<AvatarGpuBytes>{
+        let mut bytes=validate_source(source,&self.device.limits())?;
+        if let Some(pool)=&self.avatar_immutable{
+            pool.check(self)?;
+            if pool.complete(source){
+                let (buffers,textures)=pool.resource_bytes(source)?;
+                bytes.buffers=bytes.buffers.checked_sub(buffers).context("actual foreground shared buffers")?;
+                bytes.textures=bytes.textures.checked_sub(textures).context("actual foreground shared images")?;
+            }
+        }
+        Ok(bytes)
+    }
+
     pub async fn prepare_avatar(&self, source: &PreparedAvatar) -> Result<ReadyAvatar> {
         let bytes = validate_source(source, &self.device.limits())?;
         for format in [
@@ -487,13 +524,18 @@ impl Renderer {
                     ],
                 });
         let s = &source.source;
-        let body = Streams::new(&self.device, &s.vertices, &s.surface, &s.indices);
-        let phone = Streams::new(
+        #[cfg(not(target_arch="wasm32"))]
+        let aliases=if let Some(pool)=&self.avatar_immutable{pool.check(self)?;if pool.complete(source){Some(pool.assets(source)?)}else{None}}else{None};
+        #[cfg(target_arch="wasm32")]
+        let aliases:Option<(Streams,Streams,Vec<Image>)>=None;
+        let shared=aliases.is_some();
+        let body = if let Some((body,_,_))=&aliases{body.clone()}else{Streams::new(&self.device, &s.vertices, &s.surface, &s.indices)};
+        let phone = if let Some((_,phone,_))=&aliases{phone.clone()}else{Streams::new(
             &self.device,
             &source.phone.vertices,
             &source.phone.surface,
             &source.phone.indices,
-        );
+        )};
         let pose = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -509,11 +551,11 @@ impl Renderer {
                 resource: pose.as_entire_binding(),
             }],
         });
-        let mut textures: Vec<_> = source
+        let mut textures: Vec<_> = if shared{Vec::new()}else{source
             .textures
             .iter()
-            .map(|t| upload_texture(&self.device, &self.queue, t))
-            .collect();
+            .map(|t| own_image(upload_texture(&self.device, &self.queue, t)))
+            .collect()};
         let flat = Texture {
             space: TextureSpace::LinearNormal,
             levels: vec![sop_world::models::avatar::texture::Mip {
@@ -522,8 +564,8 @@ impl Renderer {
                 rgba: vec![128, 128, 255, 255],
             }],
         };
-        let fallback = textures.len();
-        textures.push(upload_texture(&self.device, &self.queue, &flat));
+        let fallback = source.source.images.len();
+        if let Some((_,_,images))=aliases{textures=images;}else{textures.push(own_image(upload_texture(&self.device, &self.queue, &flat)));}
         let views: Vec<_> = textures
             .iter()
             .map(|t| t.create_view(&Default::default()))
@@ -662,11 +704,13 @@ impl Renderer {
             pipelines,
             _textures: textures,
             _sampler: sampler,
-            texture_bytes: bytes.textures,
+            texture_bytes: if shared{0}else{bytes.textures},
             phone_visible: false,
-            preparation_chain_bytes: bytes.textures,
+            #[cfg(not(target_arch="wasm32"))]
+            staged_pose:std::sync::Mutex::new(None),
+            preparation_chain_bytes: if shared{0}else{bytes.textures},
         };
-        debug_assert_eq!(ready.buffer_bytes(), bytes.buffers);
+        debug_assert!(ready.buffer_bytes()<=bytes.buffers);
         Ok(ready)
     }
     pub fn install_avatar(
@@ -693,6 +737,8 @@ impl Renderer {
         Ok(())
     }
     pub fn avatar_pose(&mut self, source: &AvatarSource, packet: &AvatarDrawPacket) -> Result<()> {
+        #[cfg(not(target_arch="wasm32"))]
+        let staged=self.has_source_people_queue();
         let actor = self
             .detailed_avatar
             .as_mut()
@@ -701,6 +747,11 @@ impl Renderer {
             actor.owns(source) && packet.owns(source),
             "avatar pose owner mismatch"
         );
+        #[cfg(not(target_arch="wasm32"))]
+        if staged{
+            *actor.staged_pose.lock().expect("actual SELF pose stage")=Some(*packet.uniform());
+            actor.phone_visible=packet.phone_visible();self.mark_source_people_dirty();return Ok(());
+        }
         self.queue.write_buffer(&actor.pose, 0, packet.bytes());
         actor.phone_visible = packet.phone_visible();
         if self.profiling {
@@ -735,5 +786,22 @@ impl Renderer {
         self.detailed_avatar
             .as_ref()
             .map_or(0, ReadyAvatar::retained_bytes)
+    }
+}
+
+/// Exact native foreground coordinator/header and bounded material/image handle
+/// construction. Source pixels and the SELF controller have separate owners.
+#[cfg(not(target_arch="wasm32"))]
+pub fn foreground_cpu_bytes(source:&PreparedAvatar)->usize{
+    std::mem::size_of::<ReadyAvatar>()+(source.source.draws.len()+1)*std::mem::size_of::<MaterialDraw>()+2*(source.source.images.len()+1)*std::mem::size_of::<Image>()
+}
+#[cfg(not(target_arch="wasm32"))]
+impl Renderer{
+    pub(crate) fn flush_source_foreground_pose(&self)->Result<bool>{
+        let Some(actor)=&self.detailed_avatar else{return Ok(false);};
+        let mut staged=actor.staged_pose.lock().expect("actual SELF accepted pose stage");
+        let Some(pose)=staged.take()else{return Ok(false);};
+        self.queue.write_buffer(&actor.pose,0,bytemuck::bytes_of(&pose));
+        if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=std::mem::size_of_val(&pose)as u64;u.1+=1;}Ok(true)
     }
 }

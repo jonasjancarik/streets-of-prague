@@ -99,7 +99,7 @@ impl Claims {
                     .live
                     .iter()
                     .flatten()
-                    .filter(|p| p.key.kind == 0)
+                    .filter(|p| p.key.kind == 0&&p.key.donor==key.donor)
                     .count()
                     >= controllers
             {
@@ -199,6 +199,7 @@ impl Claims {
     }
 }
 struct Controller {
+    donor:usize,
     controller: AvatarController,
     key: Option<Key>,
     appearance: Option<Appearance>,
@@ -208,6 +209,7 @@ struct Controller {
     _heap: GraphMemory,
 }
 pub(super) struct Cohort {
+    donors:Option<Arc<crate::native_avatar_donor_data::Prepared>>,
     claims: Claims,
     slots: Vec<Controller>,
     budget: GraphBudget,
@@ -218,9 +220,12 @@ pub(super) struct Cohort {
     // Slots/selector are alive until their same Graph owner is released.
     _memory: GraphMemory,
 }
+// Payloads always drop before the candidate header credit, including refusal.
+struct StagedControllers { slots:Vec<Controller>, memory:Option<GraphMemory> }
+impl StagedControllers { fn empty()->Self{Self{slots:Vec::new(),memory:None}} }
 impl Cohort {
     pub const fn header_bytes() -> usize {
-        size_of::<Self>() + ROOM * size_of::<Controller>() + 3 * size_of::<Claims>()+size_of::<sop_core::presentation::avatar_claims::Selection>()
+        size_of::<Self>() + ROOM * size_of::<Controller>() + 4*size_of::<[usize;14]>() + 3 * size_of::<Claims>()+size_of::<sop_core::presentation::avatar_claims::Selection>()
     }
     pub(super) fn same_budget(&self,budget:&GraphBudget)->bool{self.budget.same_owner(budget)}
     pub fn fixed_credit(&self) -> usize {
@@ -237,6 +242,7 @@ impl Cohort {
         );
         let staging = budget.reserve_memory(size_of::<Self>())?;
         let cohort = Box::new(Self {
+            donors:None,
             claims: Default::default(),
             slots,
             budget: budget.clone(),
@@ -248,6 +254,54 @@ impl Cohort {
         });
         drop(staging);
         Ok(cohort)
+    }
+    pub(super) fn set_donors(&mut self,prepared:&PreparedAvatar,donors:Arc<crate::native_avatar_donor_data::Prepared>)->Result<()> {
+        ensure!(donors.sources[9].source.owns(&prepared.source.identity())&&donors.sources.iter().enumerate().all(|(i,p)|p.source.choice.index()==i),"same complete authentic donor source set");
+        if let Some(old)=&self.donors{ensure!(Arc::ptr_eq(old,&donors),"live donor set changed without actual scene reset");}
+        self.donors=Some(donors);Ok(())
+    }
+    fn stage_donors(&mut self,candidate:&Claims,prepared:&PreparedAvatar)->Result<StagedControllers>{
+        let mut wanted=[0usize;14];let mut available=[0usize;14];
+        for p in candidate.live.iter().flatten().filter(|p|p.seen&&p.key.kind==0){wanted[usize::from(p.key.donor)]+=1;}
+        for slot in &self.slots{available[slot.donor]+=1;}
+        if (0..14).all(|i|wanted[i]<=available[i]){return Ok(StagedControllers::empty());}
+        let staging=match self.budget.reserve_memory(ROOM*size_of::<Controller>()+size_of::<StagedControllers>()){
+            Ok(value)=>value,Err(NetworkError::Limit(reason))=>{self.refused=Some(reason);return Ok(StagedControllers::empty());},Err(error)=>return Err(error.into()),
+        };
+        let mut slots=Vec::new();slots.try_reserve_exact(ROOM)?;ensure!(slots.capacity()==ROOM,"actual staged donor controller headers");
+        self.refused=None;
+        'donors:for donor in 0..14{
+            let source=self.donors.as_ref().and_then(|d|d.source(donor)).unwrap_or(prepared);
+            while available[donor]<wanted[donor]{
+                let quote=source.controller_quote()?;
+                let heap=quote.retained_bytes.checked_sub(size_of::<AvatarController>()).context("actual donor controller heap")?;
+                let credit=match self.budget.reserve_memory(heap){Ok(value)=>value,Err(NetworkError::Limit(reason))=>{self.refused=Some(reason);break 'donors;},Err(error)=>return Err(error.into())};
+                let temporary=quote.construction_bytes.checked_sub(heap).and_then(|n|n.checked_add(size_of::<Controller>())).context("actual donor controller constructor")?;
+                let constructor=match self.budget.reserve_memory(temporary){Ok(value)=>value,Err(NetworkError::Limit(reason))=>{self.refused=Some(reason);break 'donors;},Err(error)=>return Err(error.into())};
+                let controller=source.civilian_controller(1,0)?;ensure!(controller.retained_bytes()<=quote.retained_bytes,"actual donor controller retained quote");
+                slots.push(Controller{donor,controller,key:None,appearance:None,outfit:-1,picture:glam::DMat4::IDENTITY,_heap:credit});
+                available[donor]+=1;drop(constructor);
+            }
+        }
+        Ok(StagedControllers{slots,memory:Some(staging)})
+    }
+    fn install_donor_slots(&mut self,candidate:&Claims,mut staged:StagedControllers,prepared:&PreparedAvatar)->Result<()> {
+        if staged.memory.is_none(){
+            for slot in &mut self.slots{if slot.key.is_some_and(|key|!candidate.selected(key)){let source=self.donors.as_ref().and_then(|d|d.source(slot.donor)).unwrap_or(prepared);slot.controller.release(&source.source)?;slot.key=None;slot.appearance=None;}}
+            return Ok(());
+        }
+        let mut wanted=[0usize;14];let mut retained=[0usize;14];let mut count=[0usize;14];
+        for p in candidate.live.iter().flatten().filter(|p|p.seen&&p.key.kind==0){wanted[usize::from(p.key.donor)]+=1;}
+        for slot in &self.slots{if slot.key.is_some_and(|key|candidate.selected(key)){retained[slot.donor]+=1;}}
+        staged.slots.retain(|slot|{let keep=count[slot.donor]+retained[slot.donor]<wanted[slot.donor];if keep{count[slot.donor]+=1;}keep});
+        let mut old=std::mem::take(&mut self.slots);
+        for mut slot in old.drain(..){
+            let keep=if slot.key.is_some_and(|key|candidate.selected(key)){retained[slot.donor]-=1;true}else{count[slot.donor]+retained[slot.donor]<wanted[slot.donor]};
+            if slot.key.is_some_and(|key|!candidate.selected(key)){let source=self.donors.as_ref().and_then(|d|d.source(slot.donor)).unwrap_or(prepared);slot.controller.release(&source.source)?;slot.key=None;slot.appearance=None;}
+            if keep{count[slot.donor]+=1;staged.slots.push(slot);}
+        }
+        ensure!(staged.slots.len()<=ROOM,"same global48 donor controllers");
+        self.slots=std::mem::take(&mut staged.slots);drop(old);drop(staged);Ok(())
     }
     fn room(&mut self, prepared: &PreparedAvatar, wanted: usize) -> Result<()> {
         ensure!(
@@ -290,6 +344,7 @@ impl Cohort {
                 "M013 actual controller capacity exceeds paid quote"
             );
             self.slots.push(Controller {
+                donor:9,
                 controller,
                 key: None,
                 appearance: None,
@@ -316,10 +371,12 @@ impl Cohort {
         ready: Ready,
         roles:&mut super::RoleVisit<'_>,
     ) -> Result<()> {
+        let donors=self.donors.clone();
+        let source=|choice:usize|if let Some(donors)=&donors{donors.source(choice)}else{(choice==9).then_some(prepared)};
         let initial = self.claims.clone();
         let inspector = self.inspector;
         let foreground=usize::from(self.foreground)+usize::from(self.driver_exit);
-        let mut plan = |room: usize| -> Result<Claims>{
+        let mut plan = |rooms: [usize;14]| -> Result<Claims>{
             let mut claims = initial.clone();
             claims.foreground=foreground;
             claims.begin();
@@ -330,9 +387,7 @@ impl Cohort {
             for p in people {
                 let distance =
                     (p.transform.origin[0] - eye[0]).hypot(p.transform.origin[1] + eye[2]);
-                let warm = p.appearance.choice == 9
-                    && (p.animation.name.as_str() == "idle"
-                        || prepared.clips.index(p.animation.name.as_str()).is_some());
+                let warm = source(p.appearance.choice).is_some_and(|prepared|p.animation.name.as_str()=="idle"||prepared.clips.index(p.animation.name.as_str()).is_some());
                 claims.offer(
                     Key::person(p.id,p.revision,p.appearance.choice),
                     distance,
@@ -340,10 +395,10 @@ impl Cohort {
                     on,
                     input.avatar_reach,
                     limit,
-                    room,
+                    rooms[p.appearance.choice],
                 );
             }
-            roles(false,&mut|offer:Offer|{claims.offer(offer.key,(offer.point[0]-eye[0]).hypot(offer.point[1]+eye[2]),offer.warm,on,input.avatar_reach,limit,room);})?;
+            roles(false,&mut|offer:Offer|{claims.offer(offer.key,(offer.point[0]-eye[0]).hypot(offer.point[1]+eye[2]),offer.warm,on,input.avatar_reach,limit,ROOM);})?;
             if let Some((id, point)) = inspector {
                 claims.offer(
                     Key::inspector(id),
@@ -352,7 +407,7 @@ impl Cohort {
                     on,
                     input.avatar_reach,
                     limit,
-                    room,
+                    ROOM,
                 );
             }
             for &key in order {
@@ -360,41 +415,30 @@ impl Cohort {
                     if key_slot(s.key) != key || p.rider.is_none() || !s.close {
                         continue;
                     }
-                    let warm = p
-                        .rider
-                        .is_some_and(|r| r.seed.is_some_and(|seed| seed % 14 == 9));
+                    let donor=p.rider.and_then(|r|r.seed).map(|seed|(seed%14)as usize);
+                    let warm=donor.is_some_and(|donor|source(donor).is_some());
                     claims.offer(
-                        Key::mounted(p.id),
+                        Key::mounted_donor(p.id,donor.unwrap_or(9)),
                         (p.x - eye[0]).hypot(p.y + eye[2]),
                         warm,
                         on,
                         input.avatar_reach,
                         limit,
-                        room,
+                        ROOM,
                     );
                 }
             }
-            roles(true,&mut|offer:Offer|{claims.offer(offer.key,(offer.point[0]-eye[0]).hypot(offer.point[1]+eye[2]),offer.warm,on,input.avatar_reach,limit,room);})?;
+            roles(true,&mut|offer:Offer|{claims.offer(offer.key,(offer.point[0]-eye[0]).hypot(offer.point[1]+eye[2]),offer.warm,on,input.avatar_reach,limit,ROOM);})?;
             claims.finish(input.avatar_reach, limit);
             Ok(claims)
         };
-        let candidate = plan(ROOM)?;
-        let wanted = candidate.walking();
-        self.room(prepared, wanted)?;
-        // Funding is complete before a controller or its RNG/Look can be claimed.
-        // On refusal the same original draw order is replayed with real prepared
-        // controller room; all refused figures retain their original simple rows.
-        let candidate = if self.slots.len() < wanted {
-            plan(self.slots.len())?
-        } else {
-            candidate
-        };
-        for slot in &mut self.slots {
-            if slot.key.is_some_and(|k| !candidate.selected(k)) {
-                slot.controller.release(&prepared.source)?;
-                slot.key = None;
-                slot.appearance = None;
-            }
+        let candidate = plan([ROOM;14])?;
+        let staged=if donors.is_some(){self.stage_donors(&candidate,prepared)?}else{self.room(prepared,candidate.walking())?;StagedControllers::empty()};
+        let mut available=[0usize;14];for slot in self.slots.iter().chain(&staged.slots){available[slot.donor]+=1;}
+        let mut needed=[0usize;14];for live in candidate.live.iter().flatten().filter(|p|p.seen&&p.key.kind==0){needed[usize::from(live.key.donor)]+=1;}
+        let candidate=if (0..14).any(|i|needed[i]>available[i]){plan(available)?}else{candidate};
+        if donors.is_some(){self.install_donor_slots(&candidate,staged,prepared)?;}else{
+            for slot in &mut self.slots{if slot.key.is_some_and(|key|!candidate.selected(key)){slot.controller.release(&prepared.source)?;slot.key=None;slot.appearance=None;}}
         }
         self.claims = candidate;
         Ok(())
@@ -405,9 +449,11 @@ impl Cohort {
     pub fn selected_person(&self, p: &PersonPose) -> bool {
         self.claims.selected(Key::person(p.id,p.revision,p.appearance.choice))
     }
+    pub(super) fn donor_source(&self,choice:usize)->Option<&PreparedAvatar>{self.donors.as_ref().and_then(|d|d.source(choice))}
+    pub(super) fn donors(&self)->Option<&Arc<crate::native_avatar_donor_data::Prepared>>{self.donors.as_ref()}
     pub fn selection(&self)->sop_core::presentation::avatar_claims::Selection{sop_core::presentation::avatar_claims::Selection{keys:self.claims.live.map(|p|p.filter(|p|p.seen).map(|p|p.key)),foreground:self.foreground}}
     pub fn selected_mounted(&self, id: CityActorId) -> bool {
-        self.claims.selected(Key::mounted(id))
+        self.claims.live.iter().flatten().any(|p|p.seen&&p.key.id==id&&p.key.kind==2)
     }
     pub fn inspector_selected(&self) -> bool {
         self.inspector
@@ -428,17 +474,19 @@ impl Cohort {
         umbrella: bool,
         random: &mut sop_core::random::SessionRandom,
     ) -> Result<AvatarDrawPacket> {
+        let donors=self.donors.clone();
+        let prepared=donors.as_ref().and_then(|d|d.source(p.appearance.choice)).unwrap_or(prepared);
         let key = Key::person(p.id,p.revision,p.appearance.choice);
         ensure!(
-            self.claims.selected(key) && p.appearance.choice == 9,
-            "same selected M013 full ID/revision"
+            self.claims.selected(key) && p.appearance.choice == prepared.source.choice.index(),
+            "same selected Source donor/full ID/revision"
         );
         let at = self
             .slots
             .iter()
             .position(|s| s.key == Some(key))
-            .or_else(|| self.slots.iter().position(|s| s.key.is_none()))
-            .context("M013 selected actual controller room")?;
+            .or_else(|| self.slots.iter().position(|s| s.key.is_none()&&s.donor==p.appearance.choice))
+            .context("selected Source donor controller room")?;
         let slot = &mut self.slots[at];
         if slot.key != Some(key) {
             slot.controller.reclaim_civilian(
@@ -507,11 +555,8 @@ impl Cohort {
         id: CityActorId,
         revision: PoseRevision,
     ) -> Result<Option<[f64; 3]>> {
-        let key = Key {
-            id,
-            revision: sop_core::presentation::avatar_claims::Revision::Crowd(revision),
-            kind: 0,donor:9,
-        };
+        let Some(key)=self.claims.live.iter().flatten().find(|p|p.seen&&p.key.id==id&&p.key.revision==sop_core::presentation::avatar_claims::Revision::Crowd(revision)).map(|p|p.key)else{return Ok(None);};
+        let prepared=self.donors.as_ref().and_then(|d|d.source(usize::from(key.donor))).unwrap_or(prepared);
         if !self.claims.selected(key) {
             return Ok(None);
         }
@@ -534,6 +579,7 @@ impl Cohort {
     }
     pub fn reset(&mut self, prepared: &PreparedAvatar) -> Result<()> {
         for slot in &mut self.slots {
+            let prepared=self.donors.as_ref().and_then(|d|d.source(slot.donor)).unwrap_or(prepared);
             slot.controller.release(&prepared.source)?;
             slot.key = None;
             slot.appearance = None;
@@ -555,7 +601,7 @@ impl Cohort {
                 .sum::<usize>()
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"donor":"male-adult-07","choice":9,"bank_bound":ROOM,"controllers":self.slots.len(),"controller_credit":self.slots.iter().map(|s|s._heap.bytes()).sum::<usize>(),"header_credit":self._memory.bytes(),"actual_cpu_bytes":self.retained_bytes(),"refused":self.refused,"offered":self.claims.offered,"next_reach":self.claims.reach,"selected_people":self.claims.walking(),"inspector_selected":self.inspector_selected(),"selected":self.claims.live.iter().flatten().filter(|p|p.seen).map(|p|serde_json::json!({"id":p.key.id,"revision":match p.key.revision{sop_core::presentation::avatar_claims::Revision::Crowd(r)=>serde_json::json!(r),sop_core::presentation::avatar_claims::Revision::Stable=>serde_json::Value::Null,r=>serde_json::json!(r)},"donor":p.key.donor,"kind":p.key.kind,"distance":p.distance})).collect::<Vec<_>>(),"other_donors_ready":false,"global_role_priority_complete":true,"reserved_priority":self.claims.reserved,"foreground_priority":self.claims.foreground})
+        serde_json::json!({"donor":if self.donors.is_some(){"source-catalogue-14"}else{"male-adult-07"},"choice":if self.donors.is_some(){None}else{Some(9)},"bank_bound":ROOM,"controllers":self.slots.len(),"controller_credit":self.slots.iter().map(|s|s._heap.bytes()).sum::<usize>(),"header_credit":self._memory.bytes(),"actual_cpu_bytes":self.retained_bytes(),"refused":self.refused,"offered":self.claims.offered,"next_reach":self.claims.reach,"selected_people":self.claims.walking(),"inspector_selected":self.inspector_selected(),"selected":self.claims.live.iter().flatten().filter(|p|p.seen).map(|p|serde_json::json!({"id":p.key.id,"revision":match p.key.revision{sop_core::presentation::avatar_claims::Revision::Crowd(r)=>serde_json::json!(r),sop_core::presentation::avatar_claims::Revision::Stable=>serde_json::Value::Null,r=>serde_json::json!(r)},"donor":p.key.donor,"kind":p.key.kind,"distance":p.distance})).collect::<Vec<_>>(),"other_donors_ready":self.donors.is_some(),"global_role_priority_complete":true,"reserved_priority":self.claims.reserved,"foreground_priority":self.claims.foreground})
     }
 }
 

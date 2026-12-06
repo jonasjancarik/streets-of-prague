@@ -231,6 +231,8 @@ pub struct CycleView {
     player_picture: Option<PlayerPicture>,
     #[cfg(not(target_arch="wasm32"))]
     natural:Option<Box<natural::Cohort>>,
+    #[cfg(not(target_arch="wasm32"))]
+    original:Option<Arc<crate::native_avatar_donor_data::Original>>,
 }
 /// The SELF cycle packet the bank actually committed: ID, exact frame and the
 /// renderer that holds it. Cleared before every publication attempt.
@@ -387,6 +389,8 @@ impl CycleView {
             player_picture: None,
             #[cfg(not(target_arch="wasm32"))]
             natural:None,
+            #[cfg(not(target_arch="wasm32"))]
+            original:None,
         })
     }
     /// Readonly SELF receipt (Source CarPool.matrixOf): the exact frame the
@@ -758,7 +762,11 @@ impl CycleView {
                     *state=Some(Mounted{id:p.id,seed:rider.seed.unwrap(),kind:p.kind,weights:Default::default()});
                 }
                 let state=state.as_mut().unwrap();state.weights.consume(ride.foot_down,dt)?;
+                #[cfg(not(target_arch="wasm32"))]
+                let prepared=self.natural.as_ref().and_then(|n|n.donor_source((state.seed%14)as usize)).unwrap_or(&self.detailed.prepared);
+                #[cfg(target_arch="wasm32")]
                 let prepared=&self.detailed.prepared;
+                self.mounted_evaluator.rebind_source_scratch(&prepared.source,&prepared.clips)?;
                 let outfit=(self.detailed.resolver)(&prepared.wardrobe.matching,look);
                 let packet=prepared.mounted_packet(&mut self.mounted_evaluator,state.weights,AvatarAction{
                     name:ride.name(),time:ride.time,from:None,from_time:0.,from_weight:0.,looped:true,from_looped:false,blend:false,gait:0.,phase:0.,foot_down:ride.foot_down,
@@ -1093,6 +1101,14 @@ impl CycleView {
     pub fn natural_inspector_selected(&self)->Option<bool>{self.natural.as_ref().map(|n|n.inspector_selected())}
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn natural_budget_matches(&self,budget:&sop_core::network::GraphBudget)->bool{self.natural.as_ref().is_some_and(|n|n.same_budget(budget))}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn original_template(&self)->Option<&Arc<crate::native_avatar_donor_data::Original>>{self.original.as_ref()}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn retain_original_template(&mut self,original:Arc<crate::native_avatar_donor_data::Original>)->Result<()>{ensure!(original.prepared.source.owns(&self.detailed.prepared.source.identity()),"same actual M013 template borrower");self.original=Some(original);Ok(())}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn donor_models(&self)->Option<&Arc<crate::native_avatar_donor_data::Prepared>>{self.natural.as_ref().and_then(|n|n.donors())}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn set_donor_models(&mut self,donors:Arc<crate::native_avatar_donor_data::Prepared>)->Result<()>{if let Some(n)=&mut self.natural{n.set_donors(&self.detailed.prepared,donors)?;}Ok(())}
     #[cfg(not(target_arch="wasm32"))]
     pub fn natural_status(&self)->Option<serde_json::Value>{self.natural.as_ref().map(|n|n.status())}
     #[cfg(not(target_arch="wasm32"))]

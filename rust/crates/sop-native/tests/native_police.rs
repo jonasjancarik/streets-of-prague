@@ -1,4 +1,7 @@
 //! CPU carrier for actual police owners/assets. No device/game acceptance.
+#[allow(dead_code)]
+#[path="../src/native_avatar_donor_data.rs"]
+mod native_avatar_donor_data;
 #[path="../src/native_avatar_roles.rs"]
 mod native_avatar_roles;
 #[path="../src/native_car_environment.rs"]

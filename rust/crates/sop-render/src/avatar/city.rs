@@ -1,7 +1,7 @@
 //! Additive, retained same-model civilian instancing. Gameplay owns identity,
 //! pose, appearance and visibility. No per-person GPU bindings or resources.
 #[cfg(not(target_arch = "wasm32"))]
-crate::antialiasing::visit::fields!(ReadyCityAvatars; legacy, source, coarse; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
+crate::antialiasing::visit::fields!(ReadyCityAvatars; legacy, source, coarse, donors; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 #[cfg(target_arch = "wasm32")]
 crate::antialiasing::visit::fields!(ReadyCityAvatars; legacy, source; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 use super::{MaterialDraw, ReadyAvatar, Streams, vertex_layouts};
@@ -24,11 +24,23 @@ mod police_source;
 #[path="police_poses.rs"]
 mod police_poses;
 pub use police_poses::{ReadyPolicePoseRoom,PolicePoseRoomBytes,PolicePoseRoomRequest};
+#[cfg(not(target_arch="wasm32"))]
+#[path="civilian_donors.rs"]
+mod civilian_donors;
+#[cfg(not(target_arch="wasm32"))]
+pub use civilian_donors::{DonorInstance,donor_cpu_bytes,donor_gpu_bytes,DONORS,CIVILIAN_ROOM,DONOR_UPDATE_CPU_BYTES};
+#[cfg(not(target_arch="wasm32"))]
+pub const DONOR_HEADER_BYTES:usize=13*size_of::<ReadyCityAvatars>();
 pub const MAX_INSTANCES: usize = 8;
 /// Internal dedicated Source role banks share the real City population ceiling.
 /// The public ordinary/civilian constructor remains explicitly1..8.
 const MAX_ROLE_INSTANCES: usize = 1024;
 pub const PACKED_POSE_BYTES: usize = 5392;
+/// Conservative cold transport quote; actual acknowledged bank contracts to its
+/// Storage or lossless Uint prefix before its permanent Queue share is adopted.
+pub fn packed_queue_ceiling(capacity:usize)->Result<usize>{ensure!((1..=MAX_ROLE_INSTANCES).contains(&capacity),"actual packed pose room");Ok(crate::road_pose::avatar::bytes(capacity))}
+const SHARED_POSE_CPU_BYTES:usize=size_of::<crate::road_pose::Bank>()+2*size_of::<usize>();
+const _:()=assert!((2*size_of::<usize>()).is_multiple_of(std::mem::align_of::<crate::road_pose::Bank>()));
 #[derive(Clone, Copy)]
 pub struct Instance<'a> {
     pub id: CityActorId,
@@ -211,10 +223,10 @@ fn police_member(source: &AvatarSource) -> Result<usize> {
 /// Texture collect+push may double its logical capacity; pixels/GPU stay in
 /// their existing separate owners. No allocator/RSS measurement is claimed.
 pub fn police_people_cpu_capacity_bytes(source: &PreparedAvatar) -> usize {
-    size_of::<ReadyCityAvatars>()
+    size_of::<ReadyCityAvatars>()+SHARED_POSE_CPU_BYTES
         + MAX_INSTANCES * (size_of::<Packed>() + 2 * size_of::<u64>())
         + (source.source.draws.len() + 1) * size_of::<MaterialDraw>()
-        + 2 * (source.textures.len() + 1) * size_of::<wgpu::Texture>()
+        + 2 * (source.textures.len() + 1) * size_of::<super::Image>()
 }
 /// Existing Source M013 civilian/rider bank, using the SAME role storage.
 /// The old public ordinary1..8 constructor remains unchanged.
@@ -224,7 +236,7 @@ pub fn source_people_cpu_capacity_bytes(source:&PreparedAvatar,capacity:usize)->
 }
 fn role_cpu_capacity_bytes(source:&PreparedAvatar,capacity:usize)->Result<usize>{
     ensure!((1..=MAX_ROLE_INSTANCES).contains(&capacity),"actual primary role picture capacity");
-    Ok(size_of::<ReadyCityAvatars>()+capacity*(size_of::<Packed>()+2*size_of::<u64>())+(source.source.draws.len()+1)*size_of::<MaterialDraw>()+2*(source.textures.len()+1)*size_of::<wgpu::Texture>())
+    Ok(size_of::<ReadyCityAvatars>()+SHARED_POSE_CPU_BYTES+capacity*(size_of::<Packed>()+2*size_of::<u64>())+(source.source.draws.len()+1)*size_of::<MaterialDraw>()+2*(source.textures.len()+1)*size_of::<super::Image>())
 }
 pub fn source_police_people_cpu_capacity_bytes(source:&PreparedAvatar,capacity:usize)->Result<usize>{
     police_source::member(&source.source)?;role_cpu_capacity_bytes(source,capacity)
@@ -408,14 +420,14 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     Ok(s)
 }
 #[derive(Clone)]
-struct SceneOwner {
+pub(super) struct SceneOwner {
     token: Arc<()>,
     generation: u64,
     profile: SourceProfile,
     samples: u32,
 }
 impl SceneOwner {
-    fn new(scene: &ReadySourceScene) -> Self {
+    pub(super) fn new(scene: &ReadySourceScene) -> Self {
         Self {
             token: scene.city_token().clone(),
             generation: scene.generation(),
@@ -423,7 +435,7 @@ impl SceneOwner {
             samples: scene.sample_count(),
         }
     }
-    fn check(&self, scene: &ReadySourceScene) -> Result<()> {
+    pub(super) fn check(&self, scene: &ReadySourceScene) -> Result<()> {
         self.check_parts(
             scene.city_token(),
             scene.generation(),
@@ -431,6 +443,7 @@ impl SceneOwner {
             scene.sample_count(),
         )
     }
+    pub(super) fn check_immutable(&self,scene:&ReadySourceScene)->Result<()>{ensure!(Arc::ptr_eq(&self.token,scene.city_token())&&self.generation==scene.generation()&&self.profile==scene.profile(),"immutable avatar Source owner/generation/profile mismatch");Ok(())}
     fn check_parts(
         &self,
         token: &Arc<()>,
@@ -455,10 +468,19 @@ pub struct ReadyCityAvatars {
     body: Streams,
     phone: Streams,
     materials: Vec<MaterialDraw>,
-    _textures: Vec<wgpu::Texture>,
+    _textures: Vec<super::Image>,
     _sampler: wgpu::Sampler,
     texture_bytes: u64,
-    pose: crate::road_pose::Bank,
+    pose: Arc<crate::road_pose::Bank>,
+    first_instance:u32,
+    draw_instances:Option<u32>,
+    draw_phones:Option<usize>,
+    #[cfg(not(target_arch="wasm32"))]
+    pose_dirty:std::sync::atomic::AtomicBool,
+    #[cfg(not(target_arch="wasm32"))]
+    donors:Vec<ReadyCityAvatars>,
+    #[cfg(not(target_arch="wasm32"))]
+    borrowed_pose:bool,
     bind: wgpu::BindGroup,
     legacy: [crate::sun_shadows::Pipeline; 2],
     source: Option<[crate::sun_shadows::Pipeline; 2]>,
@@ -468,12 +490,15 @@ pub struct ReadyCityAvatars {
     /// Existing cold asset preparation's temporary single-pose buffer, dropped
     /// before Ready. Static assets are moved, never duplicated in the bank.
     pub preparation_pose_overlap_bytes: u64,
+    // Last: all bank, binding, frame and sibling resources drop first.
+    #[cfg(not(target_arch="wasm32"))]
+    pose_credit:Option<Arc<super::immutable::Resident>>,
 }
 impl ReadyCityAvatars {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn borrows_figure_kit(&self)->bool{self.coarse.is_some()}
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
-    pub(crate) fn queue_bytes(&self)->u64{self.pose.buffer_bytes()+self.pose.texture_bytes()}
+    pub fn queue_bytes(&self)->u64{self.pose.buffer_bytes()+self.pose.texture_bytes()}
     pub fn owns(&self, source: &AvatarSource) -> bool {
         source.owns(&self.owner)
     }
@@ -481,21 +506,34 @@ impl ReadyCityAvatars {
         self.frame.status
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.body.bytes()
+        #[cfg(not(target_arch="wasm32"))]
+        let extra=self.donors.iter().map(Self::buffer_bytes).sum::<u64>();
+        #[cfg(target_arch="wasm32")]
+        let extra=0;
+        self.body.bytes()+extra
             + self.phone.bytes()
-            + self.pose.buffer_bytes()
+            + if self.owns_pose(){self.pose.buffer_bytes()}else{0}
             + self.materials.iter().map(|m| m.uniform.size()).sum::<u64>()
     }
     pub fn texture_bytes(&self) -> u64 {
-        self.texture_bytes + self.pose.texture_bytes()
+        #[cfg(not(target_arch="wasm32"))]
+        let extra=self.donors.iter().map(Self::texture_bytes).sum::<u64>();
+        #[cfg(target_arch="wasm32")]
+        let extra=0;
+        self.texture_bytes+extra+if self.owns_pose(){self.pose.texture_bytes()}else{0}
     }
     pub fn retained_bytes(&self) -> u64 {
         self.buffer_bytes() + self.texture_bytes()
     }
+    fn owns_pose(&self)->bool{#[cfg(not(target_arch="wasm32"))]{!self.borrowed_pose}#[cfg(target_arch="wasm32")]{true}}
     pub fn retained_cpu_bytes(&self) -> usize {
-        size_of::<Self>() + self.frame.cpu_bytes() - size_of::<Frame>()
+        #[cfg(not(target_arch="wasm32"))]
+        let extra=self.donors.capacity()*size_of::<Self>()+self.donors.iter().map(|d|d.retained_cpu_bytes()-size_of::<Self>()).sum::<usize>();
+        #[cfg(target_arch="wasm32")]
+        let extra=0;
+        size_of::<Self>()+extra+if self.owns_pose(){SHARED_POSE_CPU_BYTES}else{0} + self.frame.cpu_bytes() - size_of::<Frame>()
             + self.materials.capacity() * size_of::<MaterialDraw>()
-            + self._textures.capacity() * size_of::<wgpu::Texture>()
+            + self._textures.capacity() * size_of::<super::Image>()
     }
     fn check(&self, renderer: &Renderer) -> Result<()> {
         renderer.device_loss.check_owner(&renderer.lighting_owner)?;
@@ -513,6 +551,8 @@ impl ReadyCityAvatars {
         }
         #[cfg(not(target_arch="wasm32"))]
         if let Some(coarse)=&self.coarse{coarse.check(renderer)?;}
+        #[cfg(not(target_arch="wasm32"))]
+        for donor in &self.donors{donor.check(renderer)?;}
         Ok(())
     }
     pub(crate) fn draw<'a>(
@@ -523,7 +563,9 @@ impl ReadyCityAvatars {
     ) {
         #[cfg(not(target_arch="wasm32"))]
         if self.frame.simple.1>0{self.coarse.as_ref().expect("validated same-bank role fallback").draw(pass,stats,source,false,false,(self.frame.simple.0/crate::simple_people::INSTANCE_BYTES)as u32..(self.frame.simple.0/crate::simple_people::INSTANCE_BYTES+self.frame.simple.1)as u32);}
-        let n = self.frame.status.visible as u32;
+        #[cfg(not(target_arch="wasm32"))]
+        for donor in &self.donors{donor.draw(pass,stats,source);}
+        let n = self.draw_instances.unwrap_or(self.frame.status.visible as u32);
         if n == 0 {
             return;
         }
@@ -539,7 +581,7 @@ impl ReadyCityAvatars {
             pass.set_vertex_buffer(0, streams.vertices.slice(..));
             pass.set_vertex_buffer(1, streams.surface.slice(..));
             pass.set_index_buffer(streams.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(m.indices.clone(), 0, 0..n);
+            pass.draw_indexed(m.indices.clone(), 0, self.first_instance..self.first_instance+n);
         };
         for m in &self.materials[..self.materials.len() - 1] {
             draw(pass, &self.body, m);
@@ -547,7 +589,7 @@ impl ReadyCityAvatars {
             stats.city_avatar_draws += 1;
             stats.triangles += u64::from(m.indices.end - m.indices.start) * u64::from(n) / 3;
         }
-        if self.frame.status.phones > 0 {
+        if self.draw_phones.unwrap_or(self.frame.status.phones) > 0 {
             pass.set_pipeline(&pipelines[1]);
             draw(pass, &self.phone, self.materials.last().unwrap());
             stats.actor_draws += 1;
@@ -569,7 +611,9 @@ impl ReadyCityAvatars {
         let _=simple;
         #[cfg(not(target_arch="wasm32"))]
         if self.frame.simple.1>0{self.coarse.as_ref().expect("validated same-bank role fallback").draw(pass,stats,source,true,simple,(self.frame.simple.0/crate::simple_people::INSTANCE_BYTES)as u32..(self.frame.simple.0/crate::simple_people::INSTANCE_BYTES+self.frame.simple.1)as u32);}
-        let n = self.frame.status.visible as u32;
+        #[cfg(not(target_arch="wasm32"))]
+        for donor in &self.donors{donor.draw_sun_shadow(pass,stats,source,simple);}
+        let n = self.draw_instances.unwrap_or(self.frame.status.visible as u32);
         if n == 0 {
             return;
         }
@@ -585,7 +629,7 @@ impl ReadyCityAvatars {
             pass.set_vertex_buffer(0, streams.vertices.slice(..));
             pass.set_vertex_buffer(1, streams.surface.slice(..));
             pass.set_index_buffer(streams.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(m.indices.clone(), 0, 0..n);
+            pass.draw_indexed(m.indices.clone(), 0, self.first_instance..self.first_instance+n);
         };
         for m in &self.materials[..self.materials.len() - 1] {
             draw(pass, &self.body, m);
@@ -593,7 +637,7 @@ impl ReadyCityAvatars {
             stats.city_avatar_draws += 1;
             stats.triangles += u64::from(m.indices.end - m.indices.start) * u64::from(n) / 3;
         }
-        if self.frame.status.phones > 0 {
+        if self.draw_phones.unwrap_or(self.frame.status.phones) > 0 {
             pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[1]));
             draw(pass, &self.phone, self.materials.last().unwrap());
             stats.actor_draws += 1;
@@ -723,11 +767,13 @@ impl Renderer {
     pub(crate) async fn prepare_role_avatars(&self,source:&PreparedAvatar,capacity:usize)->Result<ReadyCityAvatars>{
         self.prepare_role_avatars_mode(source,capacity,crate::road_pose::Mode::Storage).await
     }
-    async fn prepare_role_avatars_mode(&self,source:&PreparedAvatar,capacity:usize,mode:crate::road_pose::Mode)->Result<ReadyCityAvatars>{
+    async fn prepare_role_avatars_mode(&self,source:&PreparedAvatar,capacity:usize,mode:crate::road_pose::Mode)->Result<ReadyCityAvatars>{self.prepare_role_avatars_mode_inner(source,capacity,mode,true).await}
+    async fn prepare_role_avatars_mode_inner(&self,source:&PreparedAvatar,capacity:usize,mode:crate::road_pose::Mode,role_fallback:bool)->Result<ReadyCityAvatars>{
+        #[cfg(target_arch="wasm32")] let _=role_fallback;
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let bytes = if mode==crate::road_pose::Mode::Storage{role_gpu_bytes(source,&self.device.limits(),capacity)?}else if source.source.choice.index()==9{source_people_portable_gpu_bytes(source,&self.device.limits(),capacity)?}else{
-            source_police_people_portable_gpu_bytes(source,&self.device.limits(),capacity)?
+            portable_role_gpu_bytes(source,&self.device.limits(),capacity)?
         };
         let frame = if capacity <= MAX_INSTANCES { Frame::new(capacity)? } else { Frame::role(capacity)? };
         let scene = self.source_scene.as_ref().map(SceneOwner::new);
@@ -814,7 +860,7 @@ impl Renderer {
             None
         };
         #[cfg(not(target_arch="wasm32"))]
-        let coarse=if source.source.choice.index()!=9{crate::simple_people::role::Role::new(self,&pose,mode)?}else{None};
+        let coarse=if role_fallback&&source.source.choice.index()!=9{crate::simple_people::role::Role::new(self,&pose,mode)?}else{None};
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = self.queue.submit([]);
@@ -832,6 +878,15 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let ready = ReadyCityAvatars {
+            first_instance:0,
+            draw_instances:None,
+            draw_phones:None,
+            #[cfg(not(target_arch="wasm32"))]
+            pose_dirty:std::sync::atomic::AtomicBool::new(false),
+            #[cfg(not(target_arch="wasm32"))]
+            donors:Vec::new(),
+            #[cfg(not(target_arch="wasm32"))]
+            borrowed_pose:false,
             owner,
             renderer,
             scene,
@@ -841,7 +896,7 @@ impl Renderer {
             _textures,
             _sampler,
             texture_bytes,
-            pose,
+            pose:Arc::new(pose),
             bind,
             legacy,
             source: source_pipelines,
@@ -849,13 +904,15 @@ impl Renderer {
             #[cfg(not(target_arch="wasm32"))]
             coarse,
             preparation_pose_overlap_bytes: overlap,
+            #[cfg(not(target_arch="wasm32"))]
+            pose_credit:None,
         };
         ensure!(
             ready.retained_bytes() <= super::MAX_AVATAR_GPU_BYTES as u64,
             "city avatar GPU budget exceeded"
         );
-        debug_assert_eq!(ready.buffer_bytes(), bytes.buffers);
-        debug_assert_eq!(ready.texture_bytes(), bytes.textures);
+        debug_assert!(ready.buffer_bytes()<=bytes.buffers);
+        debug_assert!(ready.texture_bytes()<=bytes.textures);
         ready.check(self)?;
         Ok(ready)
     }
@@ -882,12 +939,21 @@ impl Renderer {
             .as_ref()
             .context("city avatars not prepared")?;
         ready.check(self)?;
+        #[cfg(not(target_arch="wasm32"))]
+        ensure!(ready.donors.is_empty(),"complete donor bank requires its complete actual donor picture");
         ensure!(
             ready.owns(source),
             "city avatar update model owner mismatch"
         );
+        #[cfg(not(target_arch="wasm32"))]
+        let staged=self.has_source_people_queue();
         let ready = self.city_avatars.as_mut().unwrap();
         ready.frame.prepare(source, instances)?;
+        #[cfg(not(target_arch="wasm32"))]
+        if staged{
+            ready.pose_dirty.store(true,std::sync::atomic::Ordering::Release);
+            self.mark_source_people_dirty();return Ok(());
+        }
         if !ready.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&ready.frame.packed);
             let writes=ready.pose.write(&self.queue,bytes);
@@ -901,7 +967,9 @@ impl Renderer {
     }
     pub fn clear_city_avatars(&mut self) {
         if let Some(ready) = &mut self.city_avatars {
-            ready.frame.clear();
+            ready.frame.clear();ready.draw_instances=ready.draw_instances.map(|_|0);ready.draw_phones=ready.draw_phones.map(|_|0);
+            #[cfg(not(target_arch="wasm32"))]
+            for donor in &mut ready.donors{donor.frame.clear();donor.draw_instances=Some(0);donor.draw_phones=Some(0);donor.first_instance=0;}
         }
     }
     pub(crate) fn check_city_avatars_source(&self) -> Result<()> {
@@ -947,8 +1015,13 @@ impl Renderer {
         if crate::road_pose::Mode::for_renderer(self)==crate::road_pose::Mode::Storage{police_people_pair_gpu_bytes(roles,&self.device.limits())}else{police_people_portable_pair_gpu_bytes(roles,&self.device.limits())}
     }
     pub fn source_police_people_gpu_bytes(&self,source:&PreparedAvatar,capacity:usize)->Result<super::AvatarGpuBytes>{
-        source_police_people_cpu_capacity_bytes(source,capacity)?;
-        if crate::road_pose::Mode::for_renderer(self)==crate::road_pose::Mode::Storage{role_gpu_bytes(source,&self.device.limits(),capacity)}else{portable_role_gpu_bytes(source,&self.device.limits(),capacity)}
+        source_police_people_cpu_capacity_bytes(source,capacity)?;self.source_role_picture_gpu_bytes(source,capacity)
+    }
+    pub fn source_role_picture_gpu_bytes(&self,source:&PreparedAvatar,capacity:usize)->Result<super::AvatarGpuBytes>{
+        let bytes=if crate::road_pose::Mode::for_renderer(self)==crate::road_pose::Mode::Storage{role_gpu_bytes(source,&self.device.limits(),capacity)?}else{portable_role_gpu_bytes(source,&self.device.limits(),capacity)?};
+        #[cfg(not(target_arch="wasm32"))]
+        let bytes={let (buffers,textures)=self.avatar_immutable_bytes(source)?;super::AvatarGpuBytes{buffers:bytes.buffers.checked_sub(buffers).context("actual immutable mesh quote")?,textures:bytes.textures.checked_sub(textures).context("actual immutable image quote")?}};
+        Ok(bytes)
     }
     /// Full generation-qualified picture IDs; the historical eight-ID Status
     /// remains a compatibility view and is never the full-Source authority.
@@ -1253,10 +1326,27 @@ mod tests {
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
         let motion=std::fs::read(root.join("clips.bin")).unwrap();let actions=std::fs::read(root.join("actions.bin")).unwrap();
         let mut total_cpu=0usize;let mut total_textures=0u64;let mut total_geometry=0u64;
+        let mut shared_scratch=None;
         for i in 0..14{let choice=AvatarChoice::new(i).unwrap();let encoded=std::fs::read(root.join(format!("{}.glb",choice.id()))).unwrap();
-            let p=PreparedAvatar::prepare(choice,&encoded,&motion,&actions,AvatarAppearance{look:None,outfit:-1}).unwrap();let one=gpu_bytes(&p,&wgpu::Limits::default(),1).unwrap();let pose=48*PACKED_POSE_BYTES;let controller=p.controller_quote().unwrap();
+            let mut p=PreparedAvatar::prepare(choice,&encoded,&motion,&actions,AvatarAppearance{look:None,outfit:-1}).unwrap();let one=gpu_bytes(&p,&wgpu::Limits::default(),1).unwrap();let pose=48*PACKED_POSE_BYTES;let controller=p.controller_quote().unwrap();
             total_cpu+=p.retained_bytes();total_textures+=one.textures;total_geometry+=one.buffers-PACKED_POSE_BYTES as u64;
             println!("{}",serde_json::json!({"donor":choice.id(),"choice":i,"encoded":encoded.len(),"rig_nodes":p.source.rig.nodes.len(),"prepared_cpu":p.retained_bytes(),"one_pose_gpu_buffers":one.buffers,"rgba_gpu_textures_with_neutral":one.textures,"immutable_gpu_buffers":one.buffers-PACKED_POSE_BYTES as u64,"naive48_cpu_coordinator":role_cpu_capacity_bytes(&p,48).unwrap(),"naive48_pose_current":pose,"naive48_pose_queue":pose,"cold_one_pose_complete_upload":one.total(),"temporary_single_pose":5376,"controller":controller}));
+            // The one mounted evaluator changes fitted donor identity without
+            // allocating another node bank or changing an already made packet.
+            let action=sop_world::models::avatar::AvatarAction{name:"bike",time:0.37,from:None,from_time:0.,from_weight:0.,looped:true,from_looped:true,blend:false,gait:1.,phase:0.,foot_down:0.};
+            let mut weights=sop_world::models::avatar::MountedWeights::default();weights.consume(0.25,0.).unwrap();
+            let mut direct=p.clips.evaluator(&p.source).unwrap();
+            let expected=p.mounted_packet(&mut direct,weights,action,glam::DMat4::IDENTITY,1.,-1).unwrap();
+            let scratch=shared_scratch.get_or_insert_with(||p.clips.evaluator(&p.source).unwrap());
+            let paid=scratch.retained_bytes();scratch.rebind_source_scratch(&p.source,&p.clips).unwrap();
+            let actual=p.mounted_packet(scratch,weights,action,glam::DMat4::IDENTITY,1.,-1).unwrap();
+            assert_eq!(scratch.retained_bytes(),paid,"same prepaid evaluator storage for all actual rigs");
+            assert_eq!(bytemuck::bytes_of(actual.uniform()),bytemuck::bytes_of(expected.uniform()),"actual fitted donor clip/first claim parity");
+            p.release_upload_pixels();let retained=p.retained_bytes();let rebuilt=p.rebuild_upload().unwrap();
+            assert!(rebuilt.source.owns(&p.source.identity())&&actual.owns(&rebuilt.source));
+            assert!(rebuilt.clips.owns(&p.source));assert!(rebuilt.retained_bytes()>retained);
+            let again=p.mounted_packet(scratch,weights,action,glam::DMat4::IDENTITY,1.,-1).unwrap();
+            assert_eq!(bytemuck::bytes_of(actual.uniform()),bytemuck::bytes_of(again.uniform()),"upload release/recovery never advances the accepted pose");
         }
         assert_eq!(total_textures,282_765_952,"actual full RGBA chains +14 neutral normals; M013 is not a representative donor");
         println!("{}",serde_json::json!({"actual14_prepared_cpu_sum":total_cpu,"actual14_texture_sum":total_textures,"actual14_immutable_buffer_sum":total_geometry,"scope":"sequential real preparation invoices; no fourteen simultaneous banks or joint fit asserted"}));
@@ -1471,5 +1561,19 @@ mod tests {
             send(renderer.prepare_city_avatars(source, 1));
         }
         let _ = compile_send;
+    }
+}
+
+#[cfg(not(target_arch="wasm32"))]
+impl Renderer {
+    pub(crate) fn flush_source_civilian_pose(&self)->Result<bool>{
+        use std::sync::atomic::Ordering;
+        let Some(bank)=&self.city_avatars else{return Ok(false);};
+        if !bank.pose_dirty.load(Ordering::Acquire){return Ok(false);}
+        bank.check(self)?;bank.pose_dirty.store(false,Ordering::Release);
+        if bank.frame.packed.is_empty(){return Ok(false);}
+        let bytes=bytemuck::cast_slice(&bank.frame.packed);let writes=bank.pose.write(&self.queue,bytes);
+        if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len()as u64;u.1+=writes;}
+        Ok(true)
     }
 }

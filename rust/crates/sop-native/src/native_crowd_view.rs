@@ -18,6 +18,8 @@ pub struct CivilianView {
     actor: Option<Actor>,
     random: sop_core::random::SessionRandom,
     pub inspector:Option<crate::native_inspector_view::View>,
+    pub(crate) donors:Option<Arc<crate::native_avatar_donor_data::Prepared>>,
+    pub(crate) original:Option<Arc<crate::native_avatar_donor_data::Original>>,
 }
 struct Actor {
     id: CityActorId,
@@ -48,6 +50,7 @@ impl CivilianView {
     pub fn new(prepared: Arc<PreparedAvatar>) -> Self {
         Self {
             prepared,
+            donors:None,original:None,
             actor: None,
             random: Default::default(),
             inspector:None,
@@ -200,7 +203,7 @@ impl CivilianView {
             })
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"model":"male-adult-07","prepared_cpu_bytes":self.prepared.retained_bytes(),
+        serde_json::json!({"model":"male-adult-07","donors":self.donors.as_ref().map(|p|serde_json::json!({"loaded":14,"retained_cpu":p.retained_bytes()})),"prepared_cpu_bytes":self.prepared.retained_bytes(),
             "actor":self.actor.as_ref().map(|a|serde_json::json!({"id":a.id,"appearance":a.appearance,
                 "outfit":a.outfit,"root":a.controller.state().root.to_cols_array(),
                 "phase":a.controller.state().phase,"speed":a.controller.state().speed,

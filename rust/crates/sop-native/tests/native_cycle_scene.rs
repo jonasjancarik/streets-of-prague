@@ -1,5 +1,8 @@
 //! Cold CPU transaction only. Real local source assets, no window/device/network.
 #![allow(dead_code, unused_imports)]
+#[allow(dead_code)]
+#[path="../src/native_avatar_donor_data.rs"]
+mod native_avatar_donor_data;
 #[path = "../src/native_bag_placement.rs"]
 mod native_bag_placement;
 #[path = "../src/native_crowd.rs"]

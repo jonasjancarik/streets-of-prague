@@ -99,7 +99,7 @@ struct Data {
     source_sha256: String,
     catalogue: Vec<AvatarWardrobe>,
 }
-#[derive(Deserialize)]
+#[derive(Clone,Deserialize)]
 pub struct AvatarWardrobe {
     #[serde(skip)]
     pub source_sha256: String,

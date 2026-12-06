@@ -72,6 +72,8 @@ pub(super) struct Finished {
 /// Existing retained allocations only: no actor, copy, request or GPU work.
 /// Any private old-Cache capacity worker must complete before this publication.
 pub(super) struct CacheHandoff{
+    avatars:crate::native_avatar_donors::CacheHandoff,
+    services:crate::native_service_gpu::CacheHandoff,
     renderer_cpu:Option<TemporaryCpu>,renderer_gpu:Option<TemporaryGpu>,host:Option<TemporaryCpu>,
     areas:crate::native_car_environment::CacheHandoff,lights:Option<TemporaryCpu>,
     simple:crate::native_simple_people_gpu::CacheHandoff,
@@ -80,6 +82,8 @@ pub(super) const HANDOFF_CPU_BYTES:usize=std::mem::size_of::<CacheHandoff>();
 impl CacheHandoff{
     pub(super) fn prepare<T>(cache:&sop_world::streaming::Cache<T>,app:&App)->Result<Self>{
         anyhow::ensure!(app.parking.picture_pending.is_none(),"parking capacity worker acknowledgement pending; old Cache retained");
+        let avatars=crate::native_avatar_donors::CacheHandoff::prepare(cache,app)?;
+        let services=crate::native_service_gpu::CacheHandoff::prepare(cache,app.gpu.as_deref())?;
         let simple=crate::native_simple_people_gpu::CacheHandoff::prepare(cache,app.gpu.as_deref())?;
         let areas=app.car_areas.prepare_cache_handoff(cache)?;
         let lights=app.street_lamps.vehicles.prepare_cache_handoff(cache)?;
@@ -99,9 +103,12 @@ impl CacheHandoff{
                 renderer_gpu=Some(cache.reserve_temporary_gpu(gpu_bytes).context("incoming Cache retained logical car buffer and Queue prefix")?);
             }
         }
-        Ok(Self{renderer_cpu,renderer_gpu,host,areas,lights,simple})
+        Ok(Self{renderer_cpu,renderer_gpu,host,areas,lights,simple,avatars,services})
     }
     pub(super) fn publish(self,app:&mut App){
+        assert!(self.avatars.validates(app)&&self.services.validates(app.gpu.as_deref()),"same avatar/service Cache owners before any handoff mutation");
+        self.avatars.publish(app);
+        self.services.publish(app.gpu.as_deref_mut());
         self.simple.publish(app.gpu.as_deref_mut());
         if let Some(gpu)=&mut app.gpu{
             if let Some(memory)=self.renderer_cpu{gpu.parking_picture_cpu=Some(memory);}

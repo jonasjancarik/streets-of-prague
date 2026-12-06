@@ -204,6 +204,18 @@ impl PreparedAvatar {
             state.phone_visible,
         )
     }
+    /// Reconstruct actual upload chains from the retained authenticated encoded
+    /// images. Caller prepays the existing qualified64MiB preparation bound;
+    /// the original source/clip identities remain unchanged for held packets.
+    pub fn rebuild_upload(&self)->Result<Self>{
+        let mut result=Self{source:self.source.clone(),clips:self.clips.clone(),textures:Vec::new(),wardrobe:self.wardrobe.clone(),phone:self.phone.clone(),appearance:self.appearance,dye:self.dye};
+        let pixels=result.source.images.iter().try_fold(0usize,|sum,image|sum.checked_add(image.info.rgba_bytes).ok_or_else(||anyhow::anyhow!("avatar actual upload bytes overflow")))?;
+        let headers=result.source.images.len()*std::mem::size_of::<Texture>()+result.source.images.iter().map(|image|image.info.levels as usize*std::mem::size_of::<Mip>()).sum::<usize>();
+        ensure!(result.retained_bytes()+pixels+headers+CONTROLLER_RESERVE<=MAX_FOREGROUND_AVATAR_CPU_BYTES,"actual retained avatar upload reconstruction budget");
+        result.textures=result.source.decode_textures()?;
+        ensure!(result.retained_bytes()+CONTROLLER_RESERVE<=MAX_FOREGROUND_AVATAR_CPU_BYTES,"actual reconstructed upload retained budget");
+        Ok(result)
+    }
     pub fn texture_bytes(&self) -> usize {
         self.textures.iter().map(Texture::bytes).sum()
     }

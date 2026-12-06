@@ -274,6 +274,8 @@ pub struct Renderer {
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
+    #[cfg(not(target_arch="wasm32"))]
+    avatar_immutable:Option<avatar::immutable::Pool>,
     police_people: [Option<city_avatars::ReadyCityAvatars>; 2],
     fire_people:[Option<city_avatars::ReadyCityAvatars>;2],
     medical_people: [Option<city_avatars::ReadyCityAvatars>;2],
@@ -520,6 +522,8 @@ impl Renderer {
             furniture_benches: None,
             signal_heads: None,
             city_avatars: None,
+            #[cfg(not(target_arch="wasm32"))]
+            avatar_immutable:None,
             police_people: [None, None],
             medical_people: [None,None],
             refuse_people: [None,None],

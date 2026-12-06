@@ -58,6 +58,7 @@ impl AvatarClip {
             + self.tracks.iter().map(|t| t.keys.bytes()).sum::<usize>()
     }
 }
+#[derive(Clone)]
 pub struct AvatarClips {
     pub clips: Vec<AvatarClip>,
     pub stride: [f64; 3],
