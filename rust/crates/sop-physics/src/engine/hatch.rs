@@ -55,13 +55,7 @@ impl Hatch {
     /// Same controller, only for exact profiles already admitted by the game.
     /// City lease/role and complete source support are the host's preflight.
     pub(super) fn insert_owned_four_wheel(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
-        if !(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_police_body(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car)||sop_core::traffic::CityVehicle::supported_ambulance_body(car)||sop_core::traffic::CityVehicle::supported_fire_body(car)||super::ridden::live_burn_profile(car)){return Err(Error::ForeignSource);}
-        let class=car.four_wheel().ok_or(Error::ForeignSource)?.class;
-        let mut vehicle=Self::insert_class(backend,car,matrix,class,false)?;
-        // A later-admitted body joins the existing Scene clock, never starts a
-        // second simulation sequence or advances a legacy owner to catch up.
-        vehicle.sequence=sequence;
-        Ok(vehicle)
+        Self::insert_source_four_wheel(backend,car,matrix,sequence)
     }
     pub(super) fn class(&self)->FourWheelClass{self.class}
     pub(super) fn observation(&self,backend:&Backend,epoch:u64)->serde_json::Value{
@@ -254,12 +248,7 @@ impl Hatch {
     pub(super) fn tires_status(&self) -> serde_json::Value {
         self.tires.status()
     }
-    pub(super) fn update(
-        &mut self,
-        backend: &mut Backend,
-        controls: Option<Controls>,
-        tires: super::tires::Targets,
-    ) -> Result<(), Error> {
+    pub(in super::super) fn validate_controls(controls:Option<Controls>)->Result<(),Error>{
         if ![
             controls.unwrap_or_default().throttle,
             controls.unwrap_or_default().steer,
@@ -270,6 +259,15 @@ impl Hatch {
         {
             return Err(Error::Invalid);
         }
+        Ok(())
+    }
+    pub(super) fn update(
+        &mut self,
+        backend: &mut Backend,
+        controls: Option<Controls>,
+        tires: super::tires::Targets,
+    ) -> Result<(), Error> {
+        Self::validate_controls(controls)?;
         if self.tires.apply(self.vehicle.controller_mut(), tires)? {
             backend.world.wake_up(self.body(), true);
         }

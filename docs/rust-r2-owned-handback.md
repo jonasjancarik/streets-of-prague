@@ -28,6 +28,16 @@ The existing Scene union still authenticates primary cars and service people tog
 
 The existing `actual_full_source_storage_keeps_transient_officers_and_refunds_return_room` now retains17 actual Source cars/officers, sends the same17 insertion-ordered IDs through Native Plan, verifies historical16 and foreign/stale refusal, and retains its actual last-reference/credit refunds. Source full mover stamps and Frame1024 officer witnesses are reused. Parsers3 and diff check pass; Native/default/test declarations and whole five-star device fit remain Root gates.
 
+## Canonical Source Physical handoff follow-on
+
+The existing responder importer now also prepares canonical ordinary, heavy and Bus/Minibus controllers. Native and the existing Web borrowed pose adapters use the actual authenticated `Physics::handoff`, including committed Source corrections. The historical responder wrapper keeps its profile gate and return policy.
+
+Preparation retains the same `Car.physical` owner. Retry, current placement, profile, Scene epoch, source readback/lease and pending-import exit/adoption checks use the same unstepped candidate. Transfer-only preflight validates all affected controllers before an old solver is dropped. The existing sole-step path commits the owned import immediately before its controller update, then publishes genuine Scene readback. There is no catch-up integration or elapsed/pose reset. Subsequent dynamics use the existing Rapier controller's spring/contact model.
+
+Existing `Hatch.importing`/`reference_up`, body/collider/wheel records and Car ownership suffice. No owner fields, arrays, caps, buffers or persistent/temporary heap allocations are added. The existing Handoff stack value remains bounded to512B. Genuine Source `BentWheels` or `Unreconciled` refusal remains; preparation/cancel cannot erase that old solver.
+
+The existing `sedan_admission_never_erases_a_live_legacy_solver` checks wrong placement, exact prepare/retry and cancellation with the same old Physical pointer. `real_home_moving_source_road_handoff_preserves_one_controller_and_retries` reuses the Home fixture for moving Hatch/Truck/Artic/Bus, absorbed contact corrections, stale pose/velocity/epoch/control refusal, pre-step exit/adoption, same handle and genuine first readback. Existing responder handoff/return coverage remains. Root2931's late previous-owner borrow is retained. Parsers10/diff check pass; coherent builds and practical routes remain Root gates.
+
 ## Remaining R2 work
 
-Nearby canonical ordinary cars already use dynamic Rapier controllers, Source intents and same-Scene readback. Already-legacy `Car.physical` hot-import handoff remains the next explicit R2 completion gap. Whole five-star device acceptance remains required after these source-level admission corrections.
+Nearby canonical ordinary cars already use dynamic Rapier controllers, Source intents and same-Scene readback. Genuine Source bent-wheel and unreconciled handoff states remain explicit refusal/qualification boundaries. Whole five-star and ordinary ownership device acceptance remain required after these source-level corrections.

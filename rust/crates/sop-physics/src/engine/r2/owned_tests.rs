@@ -53,7 +53,12 @@ fn real_home_admitted_road_classes_keep_same_scene_and_actual_lease(){
 fn real_home_canonical_heavy_owned_support_keeps_source_extent_and_same_scene(){
     for class in [FourWheelClass::Truck,FourWheelClass::Artic,FourWheelClass::Garbage]{real_home_four_wheel_pair(class,None);}
 }
-fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
+#[test]
+fn real_home_moving_source_road_handoff_preserves_one_controller_and_retries(){
+    for class in [FourWheelClass::Hatch,FourWheelClass::Truck,FourWheelClass::Artic,FourWheelClass::Bus]{real_home_four_wheel_pair_impl(class,None,true);}
+}
+fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){real_home_four_wheel_pair_impl(class,variant,false);}
+fn real_home_four_wheel_pair_impl(class:FourWheelClass,variant:Option<&str>,import:bool){
     let files = Files(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
     );
@@ -145,12 +150,23 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
     let mut van = CityVehicle::from_restored_four_wheel(&budget, &ids, van, vs, paint).unwrap();
     let id = van.id();
     van.car.vy = 4.;
+    let source=if import{
+        native_car::advance_on(&mut van.car,&mut van.support,&*tile.world,Some(Controls{throttle:0.4,steer:0.1,..Default::default()}),DT,Default::default(),Default::default()).unwrap();
+        // Genuine committed Source corrections must enter the handoff; the old
+        // published render matrix alone cannot silently discard them.
+        van.car.x+=0.02;van.car.vx+=0.1;van.car.w+=0.01;
+        let old=std::ptr::from_ref(van.car.physical.as_deref().unwrap());
+        let frame=van.car.physical.as_ref().unwrap().handoff(&van.car).unwrap();
+        Some((old,frame))
+    }else{None};
     let input = Inputs::default();
     let trees = Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());
     let mut solved = false;
     for _ in 0..120 {
         let hm = pose(&hatch, &hs, &tile.world);
-        let vm = pose(&van.car, &van.support, &tile.world);
+        let vm=if let Some(source)=&van.car.physical{
+            let frame=source.handoff(&van.car).unwrap();sop_core::presentation::Transform{origin:frame.origin,axes:frame.axes}.render_matrix_f64().to_cols_array_2d()
+        }else{pose(&van.car,&van.support,&tile.world)};
         if scene.steps()==1 {
             // Actual returned-body snapshot shape/pose, deliberately presented
             // as a contradictory legacy proxy. No Scene/car state may change.
@@ -163,7 +179,7 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
             assert!(matches!(scene.prepare_r2(1,&hatch,hm,&duplicate),Err(Error::ForeignSource)));
             assert!(matches!(scene.run_r2_pair(1,&mut hatch,None,Some((id,&mut van.car,None)),&duplicate,Default::default()),Err(Error::ForeignSource)));
             assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),hatch.external_motion,van.car.external_motion),before);
-            let mut foreign_profile=Car::new(van.car.x,van.car.y,van.car.h);
+            let mut foreign_profile=if class==FourWheelClass::Hatch{Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),van.car.x,van.car.y,van.car.h).unwrap()}else{Car::new(van.car.x,van.car.y,van.car.h)};
             foreign_profile.external_motion=van.car.external_motion;
             assert!(matches!(scene.prepare_r2_owned(1,id,&foreign_profile,vm,&hatch,hm),Err(Error::ForeignSource)));
             assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),hatch.external_motion,van.car.external_motion),before);
@@ -189,6 +205,34 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
                 .body(),
         );
         assert_ne!(handles.0, handles.1);
+        if before==0&&let Some((old,frame))=source{
+            let state=(van.car.x,van.car.y,van.car.h,van.car.vx,van.car.vy,van.car.w,van.car.origin,van.car.axes);
+            let counts=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len());
+            assert_eq!(std::ptr::from_ref(van.car.physical.as_deref().unwrap()),old);assert!(van.car.external_motion.is_none());
+            let controller=&scene.r2.as_ref().unwrap().owned.as_ref().unwrap().hatch;
+            assert!(controller.legacy_import_pending());controller.validate_import_at(&scene.backend,&van.car,vm).unwrap();
+            let body=&scene.backend.world.bodies[handles.1];let v=body.velocity_at_point(body.position().translation);
+            for(a,b)in [v.x,-v.z,v.y].into_iter().zip(frame.linear_velocity){assert!((a-b).abs()<1e-8);}
+            assert!((controller.stopped_reference_up()-frame.reference_up).abs()<1e-8);
+            scene.prepare_r2_owned(1,id,&van.car,vm,&hatch,hm).unwrap();
+            let mut changed=vm;changed[3][0]+=0.01;
+            assert!(scene.prepare_r2_owned(1,id,&van.car,changed,&hatch,hm).is_err());
+            let vx=van.car.vx;van.car.vx+=0.2;
+            assert!(scene.prepare_r2_owned(1,id,&van.car,vm,&hatch,hm).is_err());van.car.vx=vx;
+            assert!(scene.prepare_r2_owned(2,id,&van.car,vm,&hatch,hm).is_err());
+            assert!(scene.run_r2_pair(1,&mut hatch,None,Some((id,&mut van.car,Some(Controls{throttle:f64::NAN,..Default::default()}))),&input,Default::default()).is_err());
+            assert_eq!(std::ptr::from_ref(van.car.physical.as_deref().unwrap()),old);assert!(van.car.external_motion.is_none());
+            assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len()),counts);
+            // Actual exit/adoption roles can change before the first solve,
+            // while the same unstepped candidate and old authority remain.
+            assert!(scene.handback_r2_owned(1,id,&van.car,vm).unwrap());
+            let mut pending=super::super::ridden::empty_prepared();pending[0]=Some(super::super::ridden::Prepared{vehicle:&van,matrix:vm,intent:None});
+            scene.set_r2_ridden_footprints(&pending).unwrap();scene.prepare_r2_ridden(1,&pending,&[]).unwrap();drop(pending);
+            scene.prepare_r2_owned(1,id,&van.car,vm,&hatch,hm).unwrap();scene.set_r2_ridden_footprints(&Vec::new()).unwrap();
+            assert_eq!(scene.r2.as_ref().unwrap().owned.as_ref().unwrap().hatch.body(),handles.1);
+            assert_eq!((van.car.x,van.car.y,van.car.h,van.car.vx,van.car.vy,van.car.w,van.car.origin,van.car.axes),state);
+            assert_eq!(std::ptr::from_ref(van.car.physical.as_deref().unwrap()),old);
+        }
         assert_eq!(scene.steps(), before);
         if before == 0 {
             use rapier3d_f64::{parry::query::Ray, prelude::QueryFilter};

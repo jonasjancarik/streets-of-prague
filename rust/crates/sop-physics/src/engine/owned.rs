@@ -56,6 +56,8 @@ impl Controller {
     }
     pub fn legacy_import_pending(&self)->bool {matches!(self,Self::FourWheel(h) if h.import_pending())}
     pub fn validate_import(&self,b:&Backend,c:&Car)->Result<(),Error>{match self{Self::FourWheel(h)=>h.validate_import(b,c),Self::Bike(_)=>if c.physical.is_none(){Ok(())}else{Err(Error::ForeignSource)}}}
+    pub fn validate_import_at(&self,b:&Backend,c:&Car,m:[[f64;4];4])->Result<(),Error>{match self{Self::FourWheel(h)=>h.validate_import_at(b,c,m),Self::Bike(_)=>self.validate_import(b,c)}}
+    pub fn validate_import_controls(&self,ctl:Option<Controls>)->Result<(),Error>{match self{Self::FourWheel(_)=>Hatch::validate_controls(ctl),Self::Bike(_)=>Ok(())}}
     pub fn commit_import(&mut self,b:&Backend,c:&mut Car)->Result<(),Error>{match self{Self::FourWheel(h)=>h.commit_import(b,c),Self::Bike(_)=>if c.physical.is_none(){Ok(())}else{Err(Error::ForeignSource)}}}
     pub fn fallen(&self)->bool{matches!(self,Self::Bike(v) if v.fallen())}
     pub fn player_adopted(&mut self){if let Self::Bike(v)=self{v.player_adopted();}}

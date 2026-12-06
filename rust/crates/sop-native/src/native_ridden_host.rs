@@ -44,7 +44,7 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     if !kept&&bare&&!matches!(candidate.intent,Some(Intent::Parked))&&!(contact&&candidate.loose){return Ok(());}
     if !(car.two_wheel().is_some()||road){return if contact{Ok(())}else{Err("actual_ridden_profile_physics_unavailable")};}
     if !crate::native_physics::ridden::admitted(car){return Err("actual_ridden_profile_physics_unavailable");}
-    if (cop||medic||firefighter)&&!kept&&car.physical.as_ref().is_some_and(|p|p.handoff(car).is_err()){return Ok(());}
+    if !kept&&car.physical.as_ref().is_some_and(|p|p.handoff(car).is_err()){return Ok(());}
     if !crate::native_traffic::traffic_footprint_ready(world,car)||!native_car::ready(car,world,1./60.){return Err(support_error(v,support));}
     if !crate::native_physics::driver::rider_level_supported(v,world){return Err(support_error(v,support));}
     car_transform(car,&v.support,world).map_err(|_|support_error(v,support))?;
@@ -128,7 +128,7 @@ pub fn matrix(
     support: &sop_core::support::Support,
     world: &impl Ground,
 ) -> anyhow::Result<[[f64; 4]; 4]> {
-    if (crate::native_physics::ridden::responder_profile(car)||car.source_burn_owner().is_some())&&let Some(physical)=&car.physical {
+    if car.four_wheel().is_some()&&let Some(physical)=&car.physical {
         let frame=physical.handoff(car).map_err(|e|anyhow::anyhow!("R2 police Source handoff: {e:?}"))?;
         return Ok(sop_core::presentation::Transform{origin:frame.origin,axes:frame.axes}.render_matrix_f64().to_cols_array_2d());
     }

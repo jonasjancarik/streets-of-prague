@@ -44,6 +44,10 @@ pub(super) fn sources<'a>(
 }
 pub(super) fn vehicle<'a>(id:CityActorId,traffic:&'a NativeTraffic,motion:&'a NativeMotion,police:Option<&'a crate::native_police::State>)->Option<&'a CityVehicle>{traffic.vehicle(id).or_else(||motion.vehicle(id)).or_else(||police?.vehicle(id))}
 pub(super) fn matrix(v: &CityVehicle, world: &impl Ground) -> Result<[[f64; 4]; 4]> {
+    if let Some(source)=&v.car.physical{
+        let frame=source.handoff(&v.car).map_err(|e|anyhow::anyhow!("traffic actual Source handoff: {e:?}"))?;
+        return Ok(sop_core::presentation::Transform{origin:frame.origin,axes:frame.axes}.render_matrix_f64().to_cols_array_2d());
+    }
     Ok(
         sop_core::presentation::car_transform(&v.car, &v.support, world)
             .map_err(|e| anyhow::anyhow!("traffic actual body picture: {e:?}"))?
@@ -115,6 +119,7 @@ impl State {
             if !sop_physics::ridden::admitted(car) {
                 return Err("actual traffic profile unavailable".into());
             }
+            if !kept&&car.physical.as_ref().is_some_and(|p|p.handoff(car).is_err()){return Ok(());}
             if !super::shared::traffic_footprint_ready(world, car)
                 || !sop_core::play::native_car::ready(car, world, 1. / 60.)
                 || !driver::rider_level_supported(v, world)

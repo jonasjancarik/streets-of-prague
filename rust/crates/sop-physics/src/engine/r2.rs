@@ -633,10 +633,9 @@ impl Scene {
         self.check_epoch(epoch)?;RigidPose::from_matrix(matrix)?;
         let r=self.r2.as_ref().ok_or(Error::ForeignSource)?;
         let old=r.owned.as_ref().ok_or(Error::ForeignSource)?;
-        if r.pending||old.id!=id||car.physical.is_some()||!old.hatch.matches(car)
-            ||old.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=old.hatch.wheel_count()||!m.valid_wheels()),|b|!b.matches(id,car,matrix,epoch,self.steps)){
-            return Err(Error::ForeignSource);
-        }
+        if r.pending||old.id!=id||!old.hatch.matches(car){return Err(Error::ForeignSource);}
+        if old.hatch.legacy_import_pending(){old.hatch.validate_import_at(&self.backend,car,matrix)?;}
+        else if car.physical.is_some()||old.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=old.hatch.wheel_count()||!m.valid_wheels()),|b|!b.matches(id,car,matrix,epoch,self.steps)){return Err(Error::ForeignSource);}
         Ok(())
     }
     /// A real App exit has published this exact lease back to its provider.
@@ -663,20 +662,18 @@ impl Scene {
         if r.pending {
             return Err(Error::ForeignSource);
         }
-        if let Some(v)=r.riders.slots.iter().flatten().find(|v|v.id==id) && (!v.bike.matches(car)||v.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=v.bike.wheel_count()||!m.valid_wheels()),|b|!b.matches(id,car,matrix,epoch,self.steps))){return Err(Error::ForeignSource);}
+        if let Some(v)=r.riders.slots.iter().flatten().find(|v|v.id==id){
+            if !v.bike.matches(car){return Err(Error::ForeignSource);}
+            if v.bike.legacy_import_pending(){v.bike.validate_import_at(&self.backend,car,matrix)?;}
+            else if car.physical.is_some()||v.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=v.bike.wheel_count()||!m.valid_wheels()),|b|!b.matches(id,car,matrix,epoch,self.steps)){return Err(Error::ForeignSource);}
+        }
         let changing = r.owned.as_ref().is_some_and(|v|v.id!=id);
         if changing {
             let (old_id,old_car,old_matrix)=previous.ok_or(Error::ForeignSource)?;
             self.validate_r2_owned_handback(epoch,old_id,old_car,old_matrix)?;
             if !r.riders.contains(id) { return Err(Error::ForeignSource); }
         } else if previous.is_some() { return Err(Error::ForeignSource); }
-        if let Some(v) = &r.owned
-            && !changing && (v.id != id
-                || !v.hatch.matches(car)
-                || v.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=v.hatch.wheel_count()),|b|!b.matches(id,car,matrix,epoch,self.steps)))
-            {
-                return Err(Error::ForeignSource);
-            }
+        if !changing&&r.owned.is_some(){self.validate_r2_owned_handback(epoch,id,car,matrix)?;}
         let original_body=r.hatch.as_ref().map(|h|Body{body:h.body(),collider:h.collider()});
         self.prepare_pins_pair(
             None,
@@ -699,7 +696,11 @@ impl Scene {
         }
         if self.r2.as_ref().unwrap().owned.is_some(){let _=self.prepare_r2_contact_budget(epoch)?;return Ok(());}
         RigidPose::from_matrix(matrix)?;
-        let (mut hatch,birth) = if let Some((mut bike,birth))=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();(bike,birth)}else{(if car.requires_external_import(){super::owned::Controller::insert_stopped(&mut self.backend,car,matrix,epoch,Some(id),self.steps)?}else{super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?},Some(super::ridden::Birth::new(id,car,matrix,epoch,self.steps)))};
+        let (mut hatch,birth) = if let Some((mut bike,birth))=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();(bike,birth)}else{
+            let controller=if car.requires_external_import(){super::owned::Controller::insert_stopped(&mut self.backend,car,matrix,epoch,Some(id),self.steps)?}else{super::owned::Controller::insert(&mut self.backend,car,matrix,self.steps)?};
+            let birth=(!controller.legacy_import_pending()).then(||super::ridden::Birth::new(id,car,matrix,epoch,self.steps));
+            (controller,birth)
+        };
         // Both actual chassis must be query-visible on their very first frame,
         // before any controller ray or sole pipeline step. Use body×local pose,
         // never the potentially stale cached collider transform.
@@ -803,6 +804,20 @@ impl Scene {
             {
                 return Err(Error::ForeignSource);
             }
+            if let Some((_,car,ctl))=owned.as_ref(){
+                let controller=&r.owned.as_ref().unwrap().hatch;
+                controller.validate_import(&self.backend,car)?;controller.validate_import_controls(*ctl)?;
+            }
+            // A transfer must not release one old solver before another real
+            // controller rejects this frame. Extra validation is transfer-only.
+            if r.owned.as_ref().is_some_and(|v|v.hatch.legacy_import_pending())||r.riders.slots.iter().flatten().any(|v|v.bike.legacy_import_pending()){
+                for rider in r.riders.slots.iter().flatten(){
+                    let source=ridden.iter().flatten().find(|p|p.vehicle.id()==rider.id).ok_or(Error::ForeignSource)?;
+                    rider.bike.validate_import_at(&self.backend,&source.vehicle.car,source.matrix)?;
+                    let controls=super::ridden::controls(&source.vehicle.car,source.intent)?;
+                    rider.bike.validate_import_controls(controls)?;rider.bike.tire_targets(road,controls.is_some())?;
+                }
+            }
             let tires=original.as_ref().map(|(_,ctl)|r.hatch.as_ref().unwrap().tire_targets(road,ctl.is_some())).transpose()?;
             let other_tires = owned
                 .as_ref()
@@ -841,6 +856,7 @@ impl Scene {
             let before=original.as_ref().map(|(car,_)|[car.x,car.y]);
             let peer_before = owned.as_ref().map(|(_, c, _)| [c.x, c.y]);
             if let Some(h)=r.hatch.as_mut(){h.update(&mut self.backend,original.as_ref().unwrap().1,tires.unwrap()).map_err(|e|e.at("Hatch wheel update"))?;}
+            if let Some((_,source,_))=owned.as_mut(){r.owned.as_mut().unwrap().hatch.commit_import(&self.backend,source)?;}
             if let Some((_, source, ctl)) = owned.as_ref() {
                 r.owned.as_mut().unwrap().hatch.update(
                     &mut self.backend,

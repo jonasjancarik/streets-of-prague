@@ -100,7 +100,7 @@ impl Riders {
                 if let Some(old)=self.slots.iter().flatten().find(|r|r.id==id) {
                     if !old.bike.matches(&p.vehicle.car){return Err(Error::ForeignSource);}
                     if old.bike.legacy_import_pending() {
-                        old.bike.validate_import(backend,&p.vehicle.car)?;
+                        old.bike.validate_import_at(backend,&p.vehicle.car,p.matrix)?;
                     } else if let Some(birth)=old.birth{
                         if !birth.matches(id,&p.vehicle.car,p.matrix,epoch,sequence){return Err(Error::ForeignSource);}
                     } else if p.vehicle.car.external_motion.is_none_or(|m| {
@@ -321,11 +321,9 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         ..Default::default()
     }))
 }
+pub fn four_wheel_profile(car:&Car)->bool{car.four_wheel().is_some()&&(live_burn_profile(car)||responder_profile(car)||sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car)||sop_core::traffic::CityVehicle::supported_bus_body(car))}
 pub fn admitted(car:&Car)->bool{
-    live_burn_profile(car)||responder_profile(car) || (car.physical.is_none() && match car.kind(){
-        sop_core::driving::VehicleKind::TwoWheel(_)=>true,
-        sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car)||sop_core::traffic::CityVehicle::supported_bus_body(car),
-    })
+    four_wheel_profile(car)||(car.two_wheel().is_some()&&car.physical.is_none())
 }
 fn admitted_for(car:&Car,epoch:u64,id:CityActorId)->bool{
     if car.burnt==Some(true){u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::City(id)))}else{admitted(car)}
@@ -405,9 +403,22 @@ mod tests{
         let mut car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Sedan,None).unwrap(),0.,0.,0.).unwrap();
         car.physical=Some(Box::new(sop_core::physical::Physics::new(&mut car,&Flat).unwrap()));
         let original=std::ptr::from_ref(car.physical.as_deref().unwrap());
-        let mut backend=Backend::new();assert!(!admitted(&car));
-        assert!(matches!(Controller::insert_near(&mut backend,&car,glam::DMat4::IDENTITY.to_cols_array_2d(),0),Err(Error::ForeignSource)));
+        let mut backend=Backend::new();assert!(admitted(&car));
+        let frame=car.physical.as_ref().unwrap().handoff(&car).unwrap();
+        let matrix=sop_core::presentation::Transform{origin:frame.origin,axes:frame.axes}.render_matrix_f64().to_cols_array_2d();
+        let mut wrong=matrix;wrong[3][0]+=10.;
+        assert!(matches!(Controller::insert_near(&mut backend,&car,wrong,0),Err(Error::ForeignSource)));
         assert_eq!(std::ptr::from_ref(car.physical.as_deref().unwrap()),original);
         assert_eq!(backend.world.bodies.len(),0);assert_eq!(backend.world.colliders.len(),0);
+        let candidate=Controller::insert_near(&mut backend,&car,matrix,0).unwrap();
+        assert!(candidate.legacy_import_pending());candidate.validate_import_at(&backend,&car,matrix).unwrap();
+        assert!(candidate.validate_import_at(&backend,&car,wrong).is_err());
+        car.vx+=0.1;assert!(candidate.validate_import(&backend,&car).is_err());car.vx-=0.1;
+        candidate.validate_import_at(&backend,&car,matrix).unwrap();
+        // Cancellation removes only the unstepped replacement. The Source
+        // owner was never cleared, moved or advanced by its preparation.
+        backend.remove(Body{body:candidate.body(),collider:candidate.collider()});
+        assert_eq!(std::ptr::from_ref(car.physical.as_deref().unwrap()),original);
+        assert!(car.external_motion.is_none());assert_eq!(backend.world.bodies.len(),0);assert_eq!(backend.world.colliders.len(),0);
     }
 }
