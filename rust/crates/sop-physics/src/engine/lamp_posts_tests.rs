@@ -188,6 +188,24 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
         proxy
     ));
     assert_eq!(scene.status().shape_reservation_bytes, shape_before + 128);
+    let contact_peer = scene.backend.world.insert(
+        RigidBodyBuilder::dynamic().translation(Vector::from_array(lamp.centre())),
+        ColliderBuilder::ball(0.5).mass(1.),
+    ).0;
+    scene.backend.world.bodies[contact_peer].sleep();
+    assert!(!scene.can_retire_lamp_post(1, &lamp, None).unwrap());
+    // R107b: a standing post can leave the current offer scan while a real
+    // contact still retains it in `wanted`. Omitting its live source is not a
+    // retirement or a valid transaction. The exact wanted/current union below
+    // authenticates it again without replacing its one existing body.
+    assert!(matches!(
+        scene.prepare_lamp_posts(
+            1, &[], &wanted, None,
+            Work::prepare(&cache, &scope, &scratch).unwrap(),
+        ),
+        Err(Error::ForeignSource)
+    ));
+    assert_eq!(scene.props[0].body.body, body.body);
     scene
         .prepare_lamp_posts(
             1,
@@ -199,6 +217,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
         .unwrap()
         .publish();
     assert_eq!(scene.props[0].body.body, body.body);
+    scene.backend.world.remove_body(contact_peer);
     // No standing contact proxy cap is accepted by the real support query.
     scene
         .backend
@@ -312,6 +331,13 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     scene.retire(1, ticket).unwrap();
     assert_eq!(scene.props[0].body.body, body.body);
     assert!(scene.lamp_post_state(1, &lamp).unwrap().unwrap().0);
+    // An unchanged detached authority uses its own exact retained descriptor;
+    // unlike a standing post, it no longer needs a birth World witness.
+    scene.prepare_lamp_posts(
+        1, &[], &wanted, None,
+        Work::prepare(&cache, &scope, &scratch).unwrap(),
+    ).unwrap().publish();
+    assert_eq!(scene.props[0].body.body, body.body);
     let dead = Arc::downgrade(world);
     let retired = cache
         .reconcile([Demand { cpu_required: false, gpu_requested: true,

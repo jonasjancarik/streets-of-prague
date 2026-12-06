@@ -533,6 +533,16 @@ impl State {
             for &tile in &row.needed{if !out.iter().any(|d:&Demand|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{ cpu_required: false, gpu_requested: true,tile,priority:0,required:true});}}
         }Ok(out)
     }
+    /// Genuine placement dependency: current home and its actual missing height
+    /// donors retain CPU Worlds independently from render residency.
+    pub fn parking_demands(&self,cache:&Cache<PreparedTile>,home:Ticket)->Result<Vec<Demand>,Error>{
+        let Some(row)=self.rows.iter().find(|r|r.home.value.ticket==home&&r.home.current(cache))else{return Ok(Vec::new());};
+        let mut out=Vec::new();out.try_reserve_exact(MAX_HOMES).map_err(|_|Error::Allocation)?;
+        out.push(Demand{tile:home.tile,priority:0,required:true,cpu_required:true,gpu_requested:false});
+        if self.receipt(cache,home).is_none(){for &tile in &row.needed{
+            if !out.iter().any(|d|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{tile,priority:0,required:true,cpu_required:true,gpu_requested:false});}
+        }}Ok(out)
+    }
     pub fn neighbor_demands(&self, cache: &Cache<PreparedTile>) -> Vec<Demand> {
         let mut out = Vec::new();
         for r in &self.rows {
@@ -551,11 +561,14 @@ impl State {
         }
         out
     }
-    pub fn plan(&self, cache: &Cache<PreparedTile>) -> Result<Option<Plan>, Error> {
+    pub fn plan(&self,cache:&Cache<PreparedTile>)->Result<Option<Plan>,Error>{self.plan_selected(cache,None)}
+    pub fn plan_for_parking(&self,cache:&Cache<PreparedTile>,home:Ticket)->Result<Option<Plan>,Error>{self.plan_selected(cache,Some(home))}
+    fn plan_selected(&self, cache: &Cache<PreparedTile>,home:Option<Ticket>) -> Result<Option<Plan>, Error> {
         if self.pending.is_some() || cache.counts().pending_jobs >= 2 {
             return Ok(None);
         }
         for row in &self.rows {
+            if home.is_some_and(|home|row.home.value.ticket!=home){continue;}
             if row.permanent
                 || !row.home.current(cache)
                 || self.receipt(cache, row.home.value.ticket).is_some()

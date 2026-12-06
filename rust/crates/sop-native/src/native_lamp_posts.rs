@@ -30,6 +30,8 @@ impl State {
                 * (4 * size_of::<Kept>()
                     + 4 * size_of::<Arc<Lamp>>()
                     + 4 * size_of::<sop_render::street_lamps::Post>()
+                    // Full wanted-source witness (not merely new offers),
+                    // plus the existing per-slot construction allowance.
                     + 512)
     }
     fn cold_bytes(physics: &crate::native_physics_main::State) -> usize {
@@ -205,7 +207,18 @@ impl State {
             });
         }
         let mut current = Vec::with_capacity(CAP);
-        for lamp in &offers {
+        // A standing post outside today's offer bounds can still be required
+        // by a real resting/contact body. It is in `wanted` until that SAME
+        // body can retire, so its current Source witness must be in the atomic
+        // transaction too. The offer scan alone is not the ownership cohort.
+        for lamp in &wanted {
+            let unchanged_detached = self.kept.iter().any(|k| Arc::ptr_eq(&k.source, lamp))
+                && physics.lamp_post_state(epoch, lamp)?.is_some_and(|s| s.0);
+            if unchanged_detached {
+                // Scene authenticates this exact retained descriptor/body; a
+                // detached prop may legitimately outlive its birth World.
+                continue;
+            }
             let resident = cache
                 .resident(lamp.key().ticket.tile)
                 .filter(|r| r.ticket == lamp.key().ticket)

@@ -56,9 +56,18 @@ Checks use existing fixtures:
   fields, Unicode text/overflow refusal and fixed route identity.
 - Existing native_controls_help service-page test covers both feedback footer
   actions and cancellation while preserving prior pause and prepaid rows.
-- Existing rust-route-smoke.mjs --ui-only --pointer-check exports the real clean
+- Existing rust-route-smoke.mjs --ui-only --fast --pointer-ui with a genuine
+  noon on-foot --seed-profile exports the real clean
   Native frame/report in its own evidence folder, verifies bounded PNG and frozen
   gameplay, and records no Native submission. It never opens/sends the hosted form.
 
 Native/device capture, actual hosted deployment/import/user-send acceptance and
 all broader Stage9/update services remain separately required qualification.
+
+R107 frozen1065d177/source45585c50 passes the focused ordinary pointer/UI run
+1796517973112-15284 using the existing genuine noon water-route foot seed.
+It exports1,159,268B of actual clean Native960×640 PNG/context capsule, preserves
+held gameplay, and passes pause/CS/EN/audio/graphics/camera/help/credits/saved-list
+controls. The Web services screenshot is readable at the ordinary viewport.
+OS pointer delivery, actual hosted import/send and platform gates remain open;
+no HTTP submission or form sending was exercised.

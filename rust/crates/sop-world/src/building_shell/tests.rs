@@ -185,7 +185,7 @@ fn actual_ujezd_osm_no_ipr_shell_roofs_and_single_physical_authority() -> Result
 }
 
 #[test]
-#[ignore = "actual Praha 44_56 Source panel/loggia producer; Root batches the existing World target"]
+#[ignore = "actual Praha 51_62 Source panel/loggia producer; Root batches the existing World target"]
 fn actual_source_panel_loggias_keep_complete_materials_and_parent_transaction() -> Result<()> {
     use crate::{
         building_close,
@@ -218,12 +218,12 @@ fn actual_source_panel_loggias_keep_complete_materials_and_parent_transaction() 
         public,
     };
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
-    let id = TileId(44, 56);
+    let id = TileId(51, 62);
     let tile = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?
         .with_source_ground()
         .build(index.clone())?;
     let input = ready(Inputs::fetch(&files, &index, id))?;
-    let raw = crate::unpack(&ready(files.read("tiles/44_56.ipr.bin.gz"))?)?;
+    let raw = crate::unpack(&ready(files.read("tiles/51_62.ipr.bin.gz"))?)?;
     let shell = prepare(&tile.world, &input, &raw, &[])?;
     let source = shell
         .close
@@ -231,17 +231,16 @@ fn actual_source_panel_loggias_keep_complete_materials_and_parent_transaction() 
         .map_err(|e| anyhow::anyhow!("{e}"))?
         .clone();
     let eye = [
-        -6089.739615384616,
-        tile.world.ground(-6089.739615384616, 1138.2780769230767) + 1.75,
-        -1138.2780769230767,
+        -4394.850932846524,
+        tile.world.ground(-4394.850932846524, 2616.7616324003893) + 1.75,
+        -2616.7616324003893,
     ];
-    let wall = source
-        .walls
-        .iter()
-        .filter(|w| w.input[0].facade[3].floor() == 3.)
-        .filter_map(|w| w.distance(eye).map(|d| (d, w.id)))
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .context("actual facing panel wall beside public foot edge")?;
+    let mut styles=std::collections::BTreeMap::<usize,usize>::new();
+    for w in &source.walls { *styles.entry(w.input[0].facade[3].floor() as usize).or_default()+=1; }
+    eprintln!("actual51_62 Source complete groups={} styles={styles:?} parent627_owners={:?}",source.walls.len(),source.walls.iter().filter(|w|w.parents.contains(&627)).map(|w|(w.id,w.input[0].facade[3],w.normal,w.bounds)).collect::<Vec<_>>());
+    let source_wall=source.walls.iter().find(|w|w.parents.contains(&627)).context("actual retained Source parent627")?;
+    assert_eq!(source_wall.input[0].facade[3].floor(),3.,"authored IPR code4 must select Source panel, never guessed OSM height");
+    let wall=(source_wall.distance(eye).context("actual parent627 faces public foot edge")?,source_wall.id);
     assert!(wall.0 < 42.);
     let key = building_close::Key {
         ticket: Ticket {
@@ -301,7 +300,7 @@ fn actual_source_panel_loggias_keep_complete_materials_and_parent_transaction() 
         .parents;
     assert!(parents.iter().all(|p| shell.parents.contains(p)));
     eprintln!(
-        "actual panel44_56 wall={} materials={counts:?} vertices={} peak={} retained={} work={}",
+        "actual panel51_62 wall={} materials={counts:?} vertices={} peak={} retained={} work={}",
         wall.1,
         face.positions().len(),
         complete.peak_bytes,

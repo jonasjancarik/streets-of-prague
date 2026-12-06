@@ -1,5 +1,27 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R107 on 6 December
+
+1. Integration: Native09d6b3c5 departure/parked lifecycle after genuine first-step,
+   boarding/recovery progress; matching browser NPC-notice ACK correction then
+   moving walk/drive/weather/save/recovery. Reuse unchanged cases and accepted
+   bike/tram/headlight/stair lifecycles; preserve all failed receipts.
+2. World (`bus_recovery`, codex/rust-browser-police): full five-star response,
+   same Wanted/map/Scene, complete paid role/controller/pose/event consumers,
+   authentic car-window shots and arrest density. Private, not admitted/qualified.
+3. Vehicles (`sedan_recovery`, codex/rust-browser-radio-r106): finish preserved
+   Claude94e897ce LOCALLY: all actual-owner warm/linger, epoch-safe station memory,
+   Source policy controls and bounded pre-copy. No Claude process/external transfer.
+   Native identity/version-notice WIP is preserved in its separate tree.
+4. Presentation (`lighting_recovery`): exact real shade plane-crossing fix58f25266
+   returned; next Source filtering setting in its separate worktree while Root
+   checks actual shade fit. Genuine51_62 panel CPU producer passes, views pending.
+
+The current four Codex slots include integration. External radio follow-up was
+rejected by automatic approval review, so local work continues without an
+Anthropic worker. Collect substantial compatible returns, build once and run
+affected scenarios; no per-helper full lifecycle or precision corpus expansion.
+
 ## Current critical path and owners, 6 December
 
 1. Integration: R10656527a8c combines parked-owner/contact activation, feedback,
