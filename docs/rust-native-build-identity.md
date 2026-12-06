@@ -38,3 +38,6 @@ could not create three local junction fixtures (EPERM); the same complete suite
 then passed with workspace-local junction permission. Parser/type checks and
 the affected Native tests are recorded in the return manifest. No live version
 request, browser launch, Native executable or device test is claimed here.
+The existing `scripts/rust-controls-help-check.mjs` now includes the ordinary
+offline identity panel in its current language/pause/capture route. Its device
+execution remains for Root's shared candidate; it makes no R/B request.
