@@ -269,7 +269,15 @@ fn cells(
     push(current, first)?;
     let mut crossings = 0;
     for ci in 0..candidates.len() {
-        crossings += overlay_candidate(ci, candidates, current, next, resolve_crossings, meter)?;
+        crossings += overlay_candidate(
+            ci,
+            candidates,
+            current,
+            next,
+            resolve_crossings,
+            false,
+            meter,
+        )?;
     }
     finish_cells(
         current,
@@ -285,6 +293,7 @@ fn overlay_candidate(
     current: &mut Vec<Cell>,
     next: &mut Vec<Cell>,
     resolve_crossings: bool,
+    elide_hidden: bool,
     meter: &mut Meter<'_>,
 ) -> Result<usize> {
     let t = &candidates[ci];
@@ -293,6 +302,36 @@ fn overlay_candidate(
     let [a, b, c] = t.points;
     let sign = cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]]).signum();
     for &cell in current.iter() {
+        if elide_hidden && let Some(old) = cell.winner {
+            // Same exact clip and lower-plane decision as below, but do not
+            // retain edge-line fragments until this ground face contributes.
+            // Covered cells remain tied to their genuine previous receiver.
+            let mut overlap = cell;
+            for i in 0..3 {
+                if overlap.len < 3 {
+                    break;
+                }
+                overlap = split(overlap, t.points[i], t.points[(i + 1) % 3], sign, meter)?.0;
+            }
+            meter.tick(1 + 8 * overlap.len.saturating_sub(2) as u64)?;
+            let mut unchanged = overlap.len < 3 || overlap.area().abs() <= AREA_EPS;
+            if !unchanged {
+                let mut lower = true;
+                for &p in &overlap.points[..overlap.len] {
+                    meter.tick(1)?;
+                    let delta = plane(t, p) - plane(&candidates[old], p);
+                    if !delta.is_finite() {
+                        return Err(Error::Invalid);
+                    }
+                    lower &= delta <= HEIGHT_EPS;
+                }
+                unchanged = lower;
+            }
+            if unchanged {
+                push(next, cell)?;
+                continue;
+            }
+        }
         let mut inside = cell;
         for i in 0..3 {
             if inside.len < 3 {
@@ -648,7 +687,7 @@ fn project_piece(
 // array and the live clipping records; no extra uncharged scratch allocation.
 const _: () = assert!(
     std::mem::size_of::<[usize; MAX_CELLS + 1]>()
-        + 3 * std::mem::size_of::<Cell>()
+        + 6 * std::mem::size_of::<Cell>()
         + 3 * std::mem::size_of::<GroundTriangle>()
         < STACK_ALLOWANCE / 2
 );
@@ -726,7 +765,8 @@ fn project_streamed(
                 meter.tick(2)?;
                 input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
             }
-            crossings += overlay_candidate(slot, winners, current, next, resolve_crossings, meter)?;
+            crossings +=
+                overlay_candidate(slot, winners, current, next, resolve_crossings, true, meter)?;
         }
         after = candidates.last().map(|t| t.order);
         if !more {
@@ -1101,7 +1141,8 @@ mod tests {
                 let slot = winner_slot(&a, &mut stamps, serial, &mut meter).unwrap();
                 winners[slot] = *candidate;
                 crossings +=
-                    overlay_candidate(slot, &winners, &mut a, &mut b, true, &mut meter).unwrap();
+                    overlay_candidate(slot, &winners, &mut a, &mut b, true, false, &mut meter)
+                        .unwrap();
             }
         }
         let streamed = finish_cells(&mut a, 0., false, crossings, first.area().abs()).unwrap();
@@ -1114,6 +1155,53 @@ mod tests {
             let b = many[expected.winner.unwrap()];
             assert_eq!(a.order, b.order);
             assert_eq!(a.points, b.points);
+        }
+        // Hidden/disjoint edge lines cannot consume the visible-cell bank.
+        // A genuine higher contribution must retain the ordinary exact split.
+        let base = tri(2.);
+        let hidden = GroundTriangle {
+            points: [[0.2, 0., 0.2], [1.3, 0., 0.2], [0.2, 0., 1.3]],
+            order: 7,
+        };
+        let mut higher = hidden;
+        higher.points[1][1] = 4.;
+        for incoming in [hidden, higher] {
+            let planes = [base, incoming];
+            let mut normal = Vec::with_capacity(MAX_CELLS);
+            let mut work = Vec::with_capacity(MAX_CELLS);
+            let reference = cells(
+                source,
+                &planes,
+                &mut normal,
+                &mut work,
+                0.,
+                true,
+                false,
+                &mut meter,
+            )
+            .unwrap();
+            a.clear();
+            push(&mut a, first).unwrap();
+            let mut crossings = 0;
+            for ci in 0..planes.len() {
+                crossings +=
+                    overlay_candidate(ci, &planes, &mut a, &mut b, true, true, &mut meter).unwrap();
+            }
+            let actual = finish_cells(&mut a, 0., false, crossings, first.area().abs()).unwrap();
+            assert_eq!(actual, reference);
+            assert!((a.iter().map(|c| c.area().abs()).sum::<f64>() - 2.).abs() < 1e-12);
+            if incoming.points == hidden.points {
+                assert_eq!(a.len(), 1);
+                assert!(normal.len() > a.len());
+                assert_eq!(a[0].winner, Some(0));
+                assert_eq!(a[0].points[..3], first.points[..3]);
+            } else {
+                assert_eq!(a.len(), normal.len());
+                for (actual, expected) in a.iter().zip(&normal) {
+                    assert_eq!(actual.points, expected.points);
+                    assert_eq!(actual.winner, expected.winner);
+                }
+            }
         }
         let mut stamps = [1; MAX_CELLS + 1];
         assert_eq!(
