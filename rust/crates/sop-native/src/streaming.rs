@@ -56,7 +56,7 @@ const CPU_ADMISSION_BYTES:usize=sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::m
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>()
-    +std::mem::size_of::<worker_pool::SourceWorkerPool>()+std::mem::size_of::<Option<Ticket>>() /* required Source-credit hold */
+    +std::mem::size_of::<worker_pool::SourceWorkerPool>()+std::mem::size_of::<Option<Ticket>>() /* required Source-credit hold */+std::mem::size_of::<Option<Ticket>>() /* mandatory parking wire home */+std::mem::size_of::<Vec<sop_world::streaming::Demand>>()+crate::native_stream_wires::MAX_HOMES*std::mem::size_of::<sop_world::streaming::Demand>()+4*std::mem::size_of::<usize>() /* reused-phase mandatory donor demand scratch */
     +std::mem::size_of::<Option<Arc<TrackedAssets>>>()+std::mem::size_of::<TrackedAssets>()+2*std::mem::size_of::<usize>()+4096
     +51*(std::mem::size_of::<Vec<usize>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<std::sync::Weak<World>>>());
 pub struct StreamView {
@@ -143,6 +143,7 @@ pub struct Streaming {
     pub(super) tram_bed:crate::native_static_tram_jobs::State,
     shade_revision:u64,
     wire_backpressure: Option<&'static str>,
+    parking_wire_home:Option<Ticket>,
     physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
     upgrades: r1_upgrade::State,
     source_epoch:u64,
@@ -216,10 +217,24 @@ impl Streaming {
     pub(crate) fn parking_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn service_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn parking_credit(&mut self,bytes:usize)->Option<Arc<sop_world::streaming::TemporaryCpu>>{self.worker_pool.reserve_parking(&self.cache,bytes)}
+    pub(crate) fn set_parking_wire_home(&mut self,home:Option<Ticket>)->Result<()>{
+        anyhow::ensure!(home.is_none_or(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==t&&r.payload.is_some())),"parking wire actual accepted home");
+        if self.parking_wire_home!=home{self.parking_wire_home=home;self.last_demand=None;}Ok(())
+    }
+    fn parking_wire_priority(&self)->Option<Ticket>{self.parking_wire_home.filter(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&r.payload.is_some()))}
+    fn parking_wire_cpu_need(&self)->Result<Option<(usize,bool)>>{
+        let Some(home)=self.parking_wire_priority()else{return Ok(None);};
+        if self.parking_wire_receipt(home).is_some(){return Ok(None);}
+        let demands=self.wires.parking_demands(&self.cache,home)?;
+        if demands.iter().any(|d|self.cache.resident(d.tile).is_none_or(|r|r.payload.is_none())){return Ok(Some((self.r1_worker_budget().bytes(),true)));}
+        let Some(plan)=self.wires.plan_for_parking(&self.cache,home)?else{return Ok(None);};
+        let bytes=plan.temporary_bytes().checked_add(if self.source.inner.dynamic_country().is_some(){sop_world::countryside::memory::WORKING_BYTES}else{0}).ok_or_else(||anyhow::anyhow!("mandatory wire actual worker invoice"))?;
+        Ok(Some((bytes,false)))
+    }
     pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
     }
-    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;}
+    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;self.parking_wire_home=None;}
     pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool)->Result<()> {
         anyhow::ensure!(tickets.len()<=49,"Source constructor support ticket envelope");
         let mut next=[None;49];for (n,ticket) in tickets.iter().enumerate(){
@@ -637,6 +652,7 @@ impl Streaming {
             tram_bed:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Trambed)?,
             shade_revision:u64::MAX,
             wire_backpressure: None,
+            parking_wire_home:None,
             physics_jobs: BTreeMap::new(),
             upgrades: Default::default(),
             source_epoch:0,
@@ -858,7 +874,7 @@ impl Streaming {
             // A refused mandatory actor transaction needs residency room, not
             // the source cooker's entire worker reservation. The typed exact
             // byte request remains with its real owner until admission.
-            let mandatory_residency=!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
+            let mandatory_residency=self.parking_wire_priority().is_some()||!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
             if mandatory_residency {
                 demand.retain(|d| d.required || d.cpu_required);
             }
@@ -869,6 +885,10 @@ impl Streaming {
             for neighbor in self.wires.pole_neighbor_demands(&self.cache,self.wire_poles.source_wait())?{
                 if let Some(old)=demand.iter_mut().find(|d|d.tile==neighbor.tile){old.required=true;old.priority=old.priority.min(neighbor.priority);}else{demand.push(neighbor);}
             }
+            if let Some(home)=self.parking_wire_priority(){for neighbor in self.wires.parking_demands(&self.cache,home)?{
+                if let Some(old)=demand.iter_mut().find(|d|d.tile==neighbor.tile){old.required=true;old.cpu_required=true;old.priority=old.priority.min(neighbor.priority);}else{demand.push(neighbor);}
+                wanted.insert(neighbor.tile);
+            }}
             for neighbor in self.wires.neighbor_demands(&self.cache) {
                 if mandatory_residency {
                     break;
@@ -1182,7 +1202,7 @@ impl Streaming {
     }
     pub(super) fn wires_pending(&self)->usize {self.wires.pending_jobs()}
     pub fn wire_status(&self) -> serde_json::Value {
-        let status=serde_json::json!({"cpu":self.wires.status(), "backpressure":self.wire_backpressure,"actor_gpu_allowance":sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES,"actor_gpu_buffers":sop_render::tram_wires::ACTOR_GPU_BYTES,"actor_upload_limit":sop_render::tram_wires::ACTOR_UPLOAD_BYTES});
+        let status=serde_json::json!({"cpu":self.wires.status(), "backpressure":self.wire_backpressure,"parking_home":self.parking_wire_priority(),"actor_gpu_allowance":sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES,"actor_gpu_buffers":sop_render::tram_wires::ACTOR_GPU_BYTES,"actor_upload_limit":sop_render::tram_wires::ACTOR_UPLOAD_BYTES});
         #[cfg(feature="rapier-physics")] let status={let mut status=status;status["poles"]=self.wire_poles.status();status};
         status
     }
@@ -1196,7 +1216,8 @@ impl Streaming {
         if self.water.pending_jobs()!=0 || self.wires.pending_jobs() != 0 || self.cache.counts().pending_jobs != 0 {
             return Ok(());
         }
-        let Some(plan) = self.wires.plan(&self.cache)? else {
+        let selected=if let Some(home)=self.parking_wire_priority(){self.wires.plan_for_parking(&self.cache,home)?}else{self.wires.plan(&self.cache)?};
+        let Some(plan) = selected else {
             return Ok(());
         };
         let Some(permit) = self.cache.reserve_temporary_cpu(plan.temporary_bytes().checked_add(if self.source.inner.dynamic_country().is_some(){sop_world::countryside::memory::WORKING_BYTES}else{0}).ok_or_else(||anyhow::anyhow!("fine-wire country phase invoice overflow"))?) else {

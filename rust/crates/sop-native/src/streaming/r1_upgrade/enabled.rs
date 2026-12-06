@@ -126,6 +126,12 @@ impl State {
     }
     /// A retained fully prepared candidate still owns replacement/Cache credit,
     /// but its blocking CPU task has joined before candidate becomes Some.
+    fn preempt_for_parking(&self,need:Option<(usize,bool)>,headroom:usize)->bool{
+        let Some((bytes,blocked_lane))=need else{return false;};
+        if !blocked_lane&&headroom>=bytes{return false;}
+        self.wait==Some("primary_gpu_admission")&&self.pending.as_ref().is_some_and(|p|
+            p.candidate.is_some()&&!p.key.scene&&!p.key.capture&&!p.scene_expected&&!p.charged&&p.uploaded==0)
+    }
     pub(crate) fn worker_running(&self) -> bool {
         self.pending.as_ref().is_some_and(|p|p.candidate.is_none())
     }
@@ -326,6 +332,11 @@ impl Streaming {
             self.upgrades.required_credit_wait=None;
             self.upgrades.failed.clear();
             self.upgrades.error = None;
+        }
+        // A joined cosmetic replacement may not retain the only Source lane
+        // or required wire credit indefinitely while GPU admission is refused.
+        if self.upgrades.preempt_for_parking(self.parking_wire_cpu_need()?,self.cache.cpu_headroom()){
+            self.upgrades.cancel_worker();
         }
         let Some(mut pending) = self.upgrades.pending.take() else {
             return Ok(());
@@ -625,6 +636,9 @@ impl Streaming {
         for r in self.cache.residents() {
             let Some(p)=r.payload.as_ref()else{continue;};
             let scene=physics.capture_required(r.ticket.tile);
+            // Do not immediately requeue optional detail before the same
+            // mandatory donor/wire/parked-constructor phase obtains its credit.
+            if self.parking_wire_priority().is_some()&&!scene{continue;}
             // Completed constructor queries are only optional warmth. Preparing
             // their distant detail must not spend the next chosen query's worker
             // credit or evict its neighbors during a held scene replacement.
@@ -837,7 +851,7 @@ impl Streaming {
             "published":self.upgrades.published,"cancelled":self.upgrades.cancelled,"error":self.upgrades.error,"wait":self.upgrades.wait,"required_credit_wait":self.upgrades.required_credit_wait,
             "ground_demand_refusals":self.upgrades.ground_demand_refusals,"budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
             "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),
-            "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,
+            "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,"scene":p.key.scene,"capture":p.key.capture,
                 "old":p.key.replacement.old(),"next":p.key.replacement.next(),"render_spacing":p.key.spacing,"roof_clutter":p.key.roof_clutter,"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
                 "cpu_bytes":p.candidate.as_ref().map_or(0,|c|c.tile.cpu_budget_bytes),"uploaded":p.uploaded,
                 "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"worker_reservation_bytes":p.budget.bytes(),"worker_profile":format!("{:?}",p.budget)}))})

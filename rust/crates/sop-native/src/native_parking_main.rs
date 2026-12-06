@@ -216,7 +216,7 @@ impl App {
         let Some(signals)=self.traffic_signals.source().cloned()else{self.parking.wait=Some("actual parking signal catalogue");return Ok(false);};
         if !self.prepare_parking_lamp_source()? { return Ok(false); }
         let (Some(stream), Some(mvp)) = (&mut self.streaming, &self.mvp) else { return Ok(false); };
-        if self.parking.cold.as_ref().is_some_and(|c|if live{!c.same_scene(stream.index(),epoch)||!self.parking.live_mode}else{!c.matches(stream.index(),epoch,target)||self.parking.live_mode}) { self.parking.cancel_candidate(); }
+        if self.parking.cold.as_ref().is_some_and(|c|if live{!c.same_scene(stream.index(),epoch)||!self.parking.live_mode}else{!c.matches(stream.index(),epoch,target)||self.parking.live_mode}) { self.parking.cancel_candidate();stream.set_parking_wire_home(None)?; }
         if self.signal_head_placement.is_none(){self.signal_head_placement=Some(native_signal_placement::State::new(signals,stream.index(),&stream.navigation.drive)?);}
         self.signal_head_placement.as_mut().unwrap().sync_graph(&stream.navigation.drive,stream.navigation.revision())?;
         let source = &self.parking.placement.as_ref().unwrap().source;
@@ -233,7 +233,7 @@ impl App {
                 self.parking.cold=Some(Box::new(next));self.parking.live_mode=false;
             }
         }
-        if live&&self.parking.cold.as_ref().is_some_and(|c|!c.tickets_current(&stream.cache)){self.parking.cold=None;self.parking.live_mode=false;self.parking.wait=Some("actual parking source page retired");return Ok(false);}
+        if live&&self.parking.cold.as_ref().is_some_and(|c|!c.tickets_current(&stream.cache)){self.parking.cold=None;self.parking.live_mode=false;stream.set_parking_wire_home(None)?;self.parking.wait=Some("actual parking source page retired");return Ok(false);}
         let cohort = self.parking.cold.as_mut().unwrap();
         if stream.parking_should_yield(){cohort.yield_required_world();self.parking.wait=Some("actual required World worker before parking");return Ok(false);}
         if let Some(replacement) = stream.crowd_constructor_replacement() { cohort.follow_published(&stream.cache, replacement)?; }
@@ -274,6 +274,7 @@ impl App {
             cohort.resume(&work, stream.index())?; self.launch_parking_work(work, false); return Ok(false);
         }
         let Some(ticket) = cohort.next() else { return Ok(false); };
+        stream.set_parking_wire_home(Some(ticket))?;
         let prepared = stream.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).context("parking next accepted World retired")?;
         let bounds=prepared.world.bounds;let bounds=[bounds[0]-26.,bounds[1]-26.,bounds[2]+26.,bounds[3]+26.];
         if !self.signal_head_placement.as_mut().unwrap().prepare_parking_region(&GroundView::new(&mvp.world,Some(stream)),bounds)?{
@@ -299,6 +300,8 @@ impl App {
         let work = Work::new(Start { epoch, serial: cohort.next_serial()?, home, index: stream.index().clone(), source: assets, snapshot,
             night: cohort.night(), graph: stream.navigation.drive.budget().clone(), cancel: Arc::new(AtomicBool::new(false)), permit })?;
         cohort.begin(&work, stream.index())?;self.parking.serial=work.key.serial;
+        // Only the funded actual constructor may release this mandatory phase.
+        stream.set_parking_wire_home(None)?;
         self.launch_parking_work(work, true);
         Ok(false)
     }

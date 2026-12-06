@@ -132,10 +132,20 @@ impl City {
                 &mut |_| false,
             )
             .map_err(|e| anyhow::anyhow!("actual Original E: {e:?}"))?;
-        Ok(!matches!(
-            action,
-            sop_app::road_player::CabinAction::Progress(sop_app::road_player::CabinProgress::None)
-        ))
+        // The shared selector returns Hatch to let the host run the SAME
+        // ordinary Core boarding action (as native Main does). Merely reporting
+        // that selection as success never starts its door/approach animation.
+        use sop_app::road_player::{CabinAction, CabinProgress, MountAction};
+        match action {
+            CabinAction::Legacy(MountAction::Hatch) => Ok(game.interact(world)),
+            CabinAction::Legacy(MountAction::None)
+            | CabinAction::Progress(CabinProgress::None) => Ok(false),
+            CabinAction::ImmediateExit(outcome) => {
+                owner.outcome = Some(outcome);
+                Ok(true)
+            }
+            CabinAction::Legacy(MountAction::Mounted(_)) | CabinAction::Progress(_) => Ok(true),
+        }
     }
     #[allow(
         clippy::too_many_arguments,

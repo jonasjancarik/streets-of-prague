@@ -72,7 +72,7 @@ async function observeStarter(page,record){
  }
  assert(entered,'ordinary Source starter encounter did not reach the genuine Bike');record('Source-starter-same-lease-mounted',s);
  const before=[s.game.car.x,s.game.car.y];s=await advance(page,90,{throttle:.25});assert(s.game.driving&&Math.hypot(s.game.car.x-before[0],s.game.car.y-before[1])>.5);s=await advance(page,180,{brake:true});
- const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-source-starter',1700000000007)),car=JSON.parse(raw).car;assert(car&&car.type==='bike');
+ const raw=await page.evaluate(()=>__rust.saveSlot('hand:1700000000007',1700000000007)),car=JSON.parse(raw).car;assert(car&&car.type==='bike');
  assert(await page.evaluate(()=>__rust.interact()));s=record('Source-starter-same-body-return',await advance(page,1));assert(!s.game.driving&&same(city(s).starter_body?.id,id));
  return{id,Source_capture:car,same_lease_E_drive_return:true};
 }
@@ -121,14 +121,14 @@ export async function observeTraffic(page,out,record){
  for(let i=0;i<300;i++){s=await advance(page,1);if(s.game.driving&&!s.game.boarding.play)break;}
  record('traffic-same-car-seated',s);assert(s.game.driving&&!s.game.boarding.play&&same(s.streaming.physics.owned.id,id));assert.equal(s.streaming.physics.epoch,epoch);
  const distance=s.game.distance_driven;s=await advance(page,120,{throttle:.3});assert(s.game.distance_driven>distance+.5,'taken actual car did not drive');s=await advance(page,120,{brake:true});
- const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-traffic',1700000000500)),saved=JSON.parse(raw);assert(saved.car&&typeof saved.heat==='number');
+ const raw=await page.evaluate(()=>__rust.saveSlot('hand:1700000000500',1700000000500)),saved=JSON.parse(raw);assert(saved.car&&typeof saved.heat==='number');
  for(const v of ['third','eye','overhead']){await page.evaluate(async v=>{__rust.view(v);await __rust.step(1);},v);await page.screenshot({path:join(out,'traffic-owned-'+v+'.png')});}
  assert(await page.evaluate(()=>__rust.interact()));s=await advance(page,180);assert(!s.game.driving&&s.streaming.physics.owned.parked&&same(s.streaming.physics.owned.id,id));
  const canceled=await page.evaluate(async raw=>{
-  __rust.pause(true);const before=__rust.status(),draws=__rust.randomDraws(),slot=localStorage.getItem('save:hand:browser-traffic');
+  __rust.pause(true);const before=__rust.status(),draws=__rust.randomDraws(),slot=localStorage.getItem('save:hand:1700000000500');
   const pending=__rust.importSource(raw).then(()=>({ok:true}),error=>({error:String(error)}));
   const middle=__rust.status();__rust.settings.escape();const outcome=await pending,after=__rust.status();
-  return{before,middle,after,draws,after_draws:__rust.randomDraws(),slot,after_slot:localStorage.getItem('save:hand:browser-traffic'),outcome};
+  return{before,middle,after,draws,after_draws:__rust.randomDraws(),slot,after_slot:localStorage.getItem('save:hand:1700000000500'),outcome};
  },raw);
  assert(canceled.middle.streaming.arrival_candidate.pending,'real Source replacement must stage before publication');
  assert.match(canceled.outcome.error,/Arrival canceled/);assert.equal(canceled.after.streaming.physics.epoch,canceled.before.streaming.physics.epoch);
@@ -178,7 +178,7 @@ async function observeOccupiedCycle(page,out,record,kind){
  const taken=record('traffic-'+kind+'-same-body-mounted',s),epoch=s.streaming.physics.epoch;
  assert(!city(s).actors.some(a=>same(a.id,target)),'taken cycle still belongs to Traffic');assert(s.traffic_picture.avatars.visible<=48);
  const start=[s.game.car.x,s.game.car.y];s=await advance(page,120,{throttle:.25});assert(Math.hypot(s.game.car.x-start[0],s.game.car.y-start[1])>.5,'actual same cycle did not drive');s=await advance(page,180,{brake:true});assert(s.game.driving,'ordinary bounded cycle drive unexpectedly fell; preserve receipt');
- const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-traffic-cycle',1700000000600)),saved=JSON.parse(raw);assert.equal(saved.car.type,kind);assert.equal(saved.car.broken,0);assert.deepEqual(saved.car.blows,[]);assert.equal(saved.car.box??null,null);
+ const raw=await page.evaluate(()=>__rust.saveSlot('hand:1700000000600',1700000000600)),saved=JSON.parse(raw);assert.equal(saved.car.type,kind);assert.equal(saved.car.broken,0);assert.deepEqual(saved.car.blows,[]);assert.equal(saved.car.box??null,null);
  for(const v of ['third','eye','overhead']){await page.evaluate(async v=>{__rust.view(v);await __rust.step(1);},v);await page.screenshot({path:join(out,'traffic-owned-'+kind+'-'+v+'.png')});}
  assert(await page.evaluate(()=>__rust.interact()));s=record('traffic-'+kind+'-ordinary-E-return',await advance(page,1));assert(!s.game.driving&&s.streaming.physics.owned.parked&&same(s.streaming.physics.owned.id,target));
  // Bags keep Source E priority. A real nearby dropped box may be picked up

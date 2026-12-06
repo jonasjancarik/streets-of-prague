@@ -670,6 +670,13 @@ impl WebGame {
         self.snapshot().map_err(js_error)
     }
 
+    /// Accepted fixed steps, excluding every held Source prefix/tail. The
+    /// ordinary-control observer can count progress without serializing the
+    /// entire city or mistaking a rendered readiness hold for simulation time.
+    pub fn completed_steps(&self) -> u64 {
+        self.steps
+    }
+
     /// Read-only completion polling for the accelerated ordinary-control host.
     /// JS yields between calls; no mutable Rust host borrow crosses that await.
     pub fn actor_queue_ready(&self)->Result<bool,JsValue>{
@@ -1309,7 +1316,7 @@ impl WebGame {
                         // AUDIO ONLY: the City's actual (scene epoch, controller
                         // step_sequence) before this call; read-only.
                         let honk_before=source.traffic.as_ref().map(|c|(c.epoch,c.runtime.traffic.step_sequence()));
-                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress.health)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress.health,&mut self.audio)?{source.holds+=1;self.accumulator=0.;return Ok(());}
                         // AUDIO ONLY (Source Traffic.onHonk -> Sound.toot): this
                         // accepted step's own ordered events and pre-controller
                         // origins, borrowed before the next step replaces them,

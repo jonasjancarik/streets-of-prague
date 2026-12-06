@@ -7,6 +7,7 @@ const STACK_ALLOWANCE: usize = 64 * 1024;
 const MAX_POINTS: usize = 16;
 const AREA_EPS: f64 = 1e-14;
 const HEIGHT_EPS: f64 = 1e-8;
+fn capacity_limit(stage: &'static str) -> Error { Error::ProjectionLimit{stage,work:0,bytes:0,face:0} }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -152,7 +153,7 @@ impl Cell {
     }
     fn push(&mut self, p: [f64; 3]) -> Result<()> {
         if self.len == MAX_POINTS {
-            return Err(Error::Limit);
+            return Err(capacity_limit("convex cell points"));
         }
         if self.len == 0 || self.points[self.len - 1] != p {
             self.points[self.len] = p;
@@ -234,7 +235,7 @@ fn push(out: &mut Vec<Cell>, c: Cell) -> Result<()> {
         return Ok(());
     }
     if out.len() == MAX_CELLS {
-        return Err(Error::Limit);
+        return Err(capacity_limit("overlay cells"));
     }
     out.push(c);
     Ok(())
@@ -288,7 +289,9 @@ fn cells(
                 }
                 if !lower && !higher {
                     if !resolve_crossings {
-                        return Err(Error::Ambiguous);
+                        let mut range=[f64::INFINITY,f64::NEG_INFINITY];
+                        for &p in &inside.points[..inside.len] { meter.tick(1)?;let delta=plane(t,p)-plane(&candidates[old],p);range[0]=range[0].min(delta);range[1]=range[1].max(delta); }
+                        return Err(Error::AmbiguousDetail{stage:"plane crossing",face:0,orders:[candidates[old].order,t.order],range});
                     }
                     // Split real final render planes at their equal-height
                     // line; select the genuine visible upper plane on each side.
@@ -396,7 +399,7 @@ fn cells(
     let expected = first.area().abs();
     let actual = current.iter().map(|c| c.area().abs()).sum::<f64>();
     if (expected - actual).abs() > 1e-9 * (1. + expected) {
-        return Err(Error::Ambiguous);
+        return Err(Error::AmbiguousDetail{stage:"cell partition area",face:0,orders:[0,0],range:[expected,actual]});
     }
     current.retain(|c| c.winner.is_some());
     Ok(skipped)
@@ -440,13 +443,13 @@ fn project_piece(
     meter.tick(1)?;
     stats.attempts += 1;
     if stats.attempts > 65536 {
-        return Err(Error::Limit);
+        return Err(capacity_limit("dyadic attempts"));
     }
     match index.query_meter(t, candidates, meter) {
         Ok(()) => {}
         Err(Error::LocalCandidates) => {
             if depth == 8 {
-                return Err(Error::Limit);
+                return Err(capacity_limit("candidate dyadic depth"));
             }
             // Exact dyadic subdivision of the original source XY/alpha plane.
             let edge = (0..3)
@@ -498,7 +501,7 @@ fn project_piece(
     }
     stats.subfaces += 1;
     if stats.subfaces > 32768 {
-        return Err(Error::Limit);
+        return Err(capacity_limit("projected subfaces"));
     }
     stats.max_candidates = stats.max_candidates.max(candidates.len());
     let mut input_ulp = source_ulp;
@@ -535,7 +538,7 @@ fn project_piece(
                 .checked_add(3)
                 .is_none_or(|n| n > meter.limits.output_vertices)
             {
-                return Err(Error::Limit);
+                return Err(capacity_limit("output vertices"));
             }
             for p in [cell.points[0], cell.points[i], cell.points[i + 1]] {
                 let position = [p[0] as f32, plane(ground, p) as f32, p[1] as f32];
@@ -564,15 +567,16 @@ pub fn prepare(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
     limits.validate()?;
-    // Close facade foot shadows share the same genuine intersecting render
-    // planes as tram decals. Split at their real equal-height line; retain
-    // legacy offline-facade refusal when no actual close bank participates.
+    // Every GroundIndex candidate is authentic visible ground_level0. Legacy
+    // facade shade can cross the same base/overlay planes as close/tram shade;
+    // split their exact equal-height line and keep the real visible upper plane.
+    // Other levels never enter this index; no height epsilon or area guard moves.
     let close_projection = source
         .close
         .as_ref()
         .and_then(|b| b.upgrade())
         .is_some_and(|b| !b.is_empty());
-    let resolve_crossings = source.tram.is_some() || close_projection;
+    let bounded_projection = source.tram.is_some() || close_projection;
     let mut meter = Meter {
         limits,
         work: source.work,
@@ -626,7 +630,7 @@ pub fn prepare(
     meter.reserve(&mut candidates, limits.local_candidates)?;
     let mut index_limits = limits;
     index_limits.bytes = limits.bytes.checked_sub(meter.bytes).ok_or(Error::Limit)?;
-    let source_bounds = if resolve_crossings {
+    let source_bounds = if bounded_projection {
         let mut b = [
             f32::INFINITY,
             f32::INFINITY,
@@ -653,7 +657,7 @@ pub fn prepare(
     };
     let index = GroundIndex::prepare_in_bounds(owners, index_limits, cancelled, source_bounds)
         .map_err(|e| {
-            if source.tram.is_some() && e == Error::Limit {
+            if e == Error::Limit {
                 Error::ProjectionLimit {
                     stage: "ground index",
                     work: meter.work,
@@ -687,7 +691,7 @@ pub fn prepare(
             &index,
             t.map(|p| p.map(f64::from)),
             0,
-            resolve_crossings,
+            true,
             close_projection,
             t.iter()
                 .flat_map(|p| [p[0], p[2]])
@@ -703,9 +707,11 @@ pub fn prepare(
             &mut stats,
         )
         .map_err(|e| {
-            if source.tram.is_some() && e == Error::Limit {
+            if let Error::AmbiguousDetail{stage,orders,range,..}=e { return Error::AmbiguousDetail{stage,face:count,orders,range}; }
+            if let Error::ProjectionLimit{stage,..}=e { return Error::ProjectionLimit{stage,work:meter.work,bytes:meter.bytes,face:count}; }
+            if e == Error::Limit {
                 Error::ProjectionLimit {
-                    stage: "project face",
+                    stage: if meter.work>meter.limits.work { "projection work" } else { "project face" },
                     work: meter.work,
                     bytes: meter.bytes,
                     face: count,
@@ -718,10 +724,10 @@ pub fn prepare(
     if (source_area - stats.covered_area - stats.skipped.area - stats.skipped.collapsed_area).abs()
         > 1e-9 * (1. + source_area)
     {
-        return Err(Error::Ambiguous);
+        return Err(Error::AmbiguousDetail{stage:"whole projected area",face:count,orders:[0,0],range:[source_area,stats.covered_area+stats.skipped.area+stats.skipped.collapsed_area]});
     }
     if stats.skipped.area > source_area * 1e-5 {
-        return Err(Error::Ambiguous);
+        return Err(Error::AmbiguousDetail{stage:"quantized area fraction",face:count,orders:[0,0],range:[source_area*1e-5,stats.skipped.area]});
     }
     let bounds = (!vertices.is_empty()).then_some(bounds);
     Ok(Prepared {
@@ -784,7 +790,7 @@ mod tests {
         ));
         let mut crossing = tri(0.);
         crossing.points[1][1] = 3.;
-        assert_eq!(
+        assert!(matches!(
             cells(
                 source,
                 &[tri(1.), crossing],
@@ -795,8 +801,8 @@ mod tests {
                 false,
                 &mut meter
             ),
-            Err(Error::Ambiguous)
-        );
+            Err(Error::AmbiguousDetail {stage:"plane crossing",..})
+        ));
         let planes = [tri(1.), crossing];
         let split = cells(source, &planes, &mut a, &mut b, 0., true, false, &mut meter).unwrap();
         assert_eq!(split.crossings, 1);
