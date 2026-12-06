@@ -355,19 +355,20 @@ async function checkGraphics({call,held,shot,profile,state}) {
   }
   assert.equal(state.settings.page,'Graphics');
   await select('Water');
+  const waterBefore=stored();
   const water=view().water,waterOwner=state.mapped_water?.requested&&state.mapped_water.ready&&state.mapped_water.error===null;
   if(waterOwner){
     const refusals=g().refusals;
     await act('activate');
     if(g().refusals>refusals){
       assert.equal(view().refused,'Water');assert.equal(view().water,water);
-      assert.deepEqual(stored(),before,'refused Water edit wrote a preference');
+      assert.deepEqual(stored(),waterBefore,'refused Water edit wrote a preference');
       assert(g().last_error,'Water refusal lacks its owner error');
     }else{
       assert.equal(view().water,!water,'ready Water row did not edit');
       assert.equal(state.mapped_water.water_preference,!water,'Water did not reach its actual preference owner');
       assert.equal(readSettings(profile,'water'),water?'off':'on');
-      for(const key of GRAPHICS_KEYS.filter(k=>k!=='water'))assert.equal(stored()[key],before[key],`Water changed ${key}`);
+      for(const key of GRAPHICS_KEYS.filter(k=>k!=='water'))assert.equal(stored()[key],waterBefore[key],`Water changed ${key}`);
       await act('activate');
       assert.equal(view().water,water,'Water did not restore its starting value');
       assert.equal(state.mapped_water.water_preference,water);
@@ -375,7 +376,7 @@ async function checkGraphics({call,held,shot,profile,state}) {
     }
   }else{
     for(const a of ['left','right','activate'])await act(a);
-    assert.deepEqual(stored(),before,'unavailable Water owner wrote a preference');
+    assert.deepEqual(stored(),waterBefore,'unavailable Water owner wrote a preference');
   }
   const afterWater=stored();
   await shot('settings-graphics-page');

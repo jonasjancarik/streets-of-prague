@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R138 on 6 December
+
+R135b all three strict gates, both production builds and affected library/Native
+builds pass. Fourteen executed cases pass, including actual Home two-controller
+exchange, exact Search/Look lifetime/refusal, shader/resource census, probe
+settings/persistence and raw/indexed water upload. R136/R137 all three strict
+gates also pass after Artic/full-source Police, signal cues, cold Police lifecycle
+and shared moving road-vehicle Physical handoff integration. Parser checks are
+not substituted for pending actual mover/device acceptance.
+
+The R135b Native route1796561032265-23128 clears the old mixed shade-pose fatal
+error but holds at364 on physical lamp admission during a sealed Police tail.
+The static lamp kit now uses the same authenticated complete-picture gate; no
+Source contact mutation or fake readiness is introduced. Corrected route pending.
+Frozen browser31e9/sourcee9d passes old graph allocation, then fails cold Police
+next-solve ForeignSource at0 steps. Genuine pending-birth predicates now let the
+original body setup install before requesting its real first sequence. Mandatory
+in-car Network representation/funding remains active; no B1 pass is claimed.
+
+Water route1796562198911-20352 passes ordinary approach, Eye/TPV/top, rain,
+recovery and return. Comparing older pictures exposed a large beige footprint;
+executed Source OSM production identifies real Mánes fallback geometry which
+older Native pictures omitted. Existing4_0 qualification now checks actual Native
+placement/all55 triangles against that Source result; execution pending before
+appearance sign-off. No water/index or surveyed-height mutation follows a picture
+comparison alone; authored Mánes asset availability stays explicit.
+
+Complete Unix host-native build/package adapters are integrated with owner
+fixtures64pass/13explicit target/input skips; real SDK/device/assembly evidence
+remains open. Browser F1 contextual help is integrated (shared context, modal
+pause/focus, typed CPU loans, existing observer); type/runtime acceptance follows
+in the next compatible batch. Physical remains sole mode; all stages/platforms
+and required secondary browser scope remain open until their genuine exits.
+
 ## Current integration, R135 on 6 December
 
 Candidate2f77a241 combines same-body City/Police controller handback, exact
