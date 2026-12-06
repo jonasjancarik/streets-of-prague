@@ -87,6 +87,7 @@ impl WebGame{
         a.session.base_car=a.physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         source.cancel();source.physics=a.physics.take();source.traffic=Some(a.city);source.grounds=Some(a.grounds);
         if let Some(metro)=source.metro.as_mut(){metro.reset_scene(source.physics.as_ref().context("published Metro scene epoch")?.epoch)?;}
+        source.reset_recovery_after_scene();
         self.session=a.session;self.game=a.game;self.detailed=a.detailed;self.post_picture.clear();
         // The imported document/controller storage escapes into the public
         // scene. Keep its actual input credit until that scene is replaced.

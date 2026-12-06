@@ -366,6 +366,7 @@ impl native_police::arrest::Transitions for Transitions<'_> {
         motion: &mut native_motion::NativeMotion,
         progress: &mut Progress,
         random: &mut dyn FnMut() -> f64,
+        _police: &mut native_police::State,
     ) -> Result<(), NetworkError> {
         if let native_motion::Key::City(id) = receipt.key {
             native_shared_bikes_host::left(

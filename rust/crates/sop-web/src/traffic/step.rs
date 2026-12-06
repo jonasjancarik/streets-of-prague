@@ -97,6 +97,7 @@ impl City {
         renderer:&sop_render::Renderer,
         field:&sop_world::ambience_spatial::FootfallMap,
         audio: &mut crate::audio::Audio,
+        recovery:&mut crate::recovery::Recovery,
     ) -> Result<bool> {
         if !physics.credit_ready(){self.wait=Some("capturing_worker_shape_credit");return Ok(false);}
 
@@ -117,7 +118,7 @@ impl City {
             if !self.carjack_witness_ready(at,world)?{return Ok(false);}
             let owner=physics.owner.as_mut().context("same actual Police E owner")?;
             let police=self.wanted.police_mut().expect("same Police owner");
-            police.take(id,owner,&physics.scene,game,&mut self.runtime.traffic,&self.crowd,&self.roads,&self.coverage,&mvp.world.index,&self.ids,world,renderer,random)?;
+            police.take(id,owner,&physics.scene,game,&mut self.runtime.traffic,&self.crowd,&self.roads,&self.coverage,&mvp.world.index,&self.ids,world,renderer,random,recovery)?;
             police.cancel_take();
         }
         let (mut scope, mut controls, road) = *self.control.get_or_insert((scope, controls, road));
@@ -160,7 +161,7 @@ impl City {
             self.held = true;
             if let Some(police)=self.wanted.police_mut(){
                 let owner=physics.owner.as_mut().context("same Police player prefix owner")?;
-                if !police.player_prefix(physics.scene.checked_mut()?,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,world,scope,progress,random,&mut self.police_prefix,&mut self.police_frozen)?{
+                if !police.player_prefix(physics.scene.checked_mut()?,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,world,scope,progress,random,&mut self.police_prefix,&mut self.police_frozen,recovery)?{
                     self.wait=Some("actual_police_player_arrival");return Ok(false);
                 }
                 let mut clock=progress.clock;clock.advance(1./60.);scope.clock=clock.t;
@@ -321,8 +322,10 @@ impl City {
         }
         if !self.pending.as_ref().expect("actual solved player tail").player_prepared{
             let owner=physics.owner.as_mut().context("same post-solve player owner")?;
-            if let Some(fall)=owner.player.controller_fall(game)&&!finish_cycle_exit(owner,game,world,sop_app::road_player::ExitCause::ControllerFall(fall),&mut self.player_exit_support,&mut progress.health)?{self.wait=Some("actual_cycle_fall_exit_support");return Ok(false);}
+            if let Some(fall)=owner.player.controller_fall(game)&&!finish_cycle_exit(owner,game,world,sop_app::road_player::ExitCause::ControllerFall(fall),&mut self.player_exit_support,recovery,progress,&mut self.wanted,random)?{self.wait=Some("actual_cycle_fall_exit_support");return Ok(false);}
             self.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
+            let landing=std::mem::take(&mut game.player_outcomes.hurt_points);
+            crate::recovery::hurt_city(recovery,game,progress,landing,&mut self.wanted,&mut||random.draw())?;
             self.pending.as_mut().unwrap().player_prepared=true;
         }
         if !self
@@ -352,7 +355,7 @@ impl City {
             if !self.pending.as_ref().unwrap().police{
                 if let Some(police)=self.wanted.police_mut(){
                     let owner=physics.owner.as_mut().context("same Police Source owner")?;
-                    if !police.update(physics.scene.checked_mut()?,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.bridge,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,renderer,world,scope,road,progress,random,audio)?{
+                    if !police.update(physics.scene.checked_mut()?,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.bridge,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,renderer,world,scope,road,progress,random,audio,recovery)?{
                         self.wait=Some("actual_source_police");return Ok(false);
                     }
                 }
@@ -476,7 +479,7 @@ impl City {
             }
                 pending.vehicle_contacts=true;
             }
-            if owner.player.contact_throw_required(game)&&!finish_cycle_exit(owner,game,world,sop_app::road_player::ExitCause::ContactThrow,&mut self.player_exit_support,&mut progress.health)?{self.wait=Some("actual_cycle_contact_exit_support");return Ok(false);}
+            if owner.player.contact_throw_required(game)&&!finish_cycle_exit(owner,game,world,sop_app::road_player::ExitCause::ContactThrow,&mut self.player_exit_support,recovery,progress,&mut self.wanted,random)?{self.wait=Some("actual_cycle_contact_exit_support");return Ok(false);}
             let stamp = physics
                 .scene
                 .r2_contacts_stamp()
@@ -488,7 +491,7 @@ impl City {
                 game,
                 &mut || random.draw(),
             )?;
-            self.hurt = self.hurt.max(hurt);
+            crate::recovery::hurt_city(recovery,game,progress,hurt,&mut self.wanted,&mut||random.draw())?;
             {
                 let police=self.wanted.police_mut().context("same Police person contacts owner")?;
                 let environment=crate::police::Environment{world,index:&mvp.world.index,coverage:&self.coverage,ids:&self.ids,scene:None,scope:None,signals:&police.signals,tracks:&assets.police.tracks,camera:scope.camera,radius:scope.radius,clock:scope.clock};
@@ -498,6 +501,9 @@ impl City {
                 crate::native_police::rigid_effects::apply(stamp,||physics.scene.r2_contacts(),&mut contact_owner,&mut self.people,&self.crowd,&owner.motion,world,&mut||random.draw())?;
                 self.people.step_owner(&mut self.crowd,&mut contact_owner,&self.runtime.traffic,&owner.motion,world,1./60.,pending.updated,&mut||random.draw())?;
             }
+            // These are the shared semantic contacts delivered by this exact
+            // once-only Source contact phase, before it is sealed complete.
+            for event in self.people.events(){if let sop_app::road_people::Event::PlayerHurt{points}=*event{crate::recovery::hurt_city(recovery,game,progress,points,&mut self.wanted,&mut||random.draw())?;}}
             pending.contacts = true;
         }
         if let Some(population) = pending.population.take() {
@@ -607,10 +613,11 @@ impl City {
     }
 }
 
-fn finish_cycle_exit(owner:&mut crate::van::Owner,game:&mut Game,world:&impl Ground,cause:sop_app::road_player::ExitCause,support:&mut Option<[[f64;2];2]>,health:&mut sop_core::health::Health)->Result<bool>{
+#[allow(clippy::too_many_arguments,reason="Actual linear cycle return followed by borrowed shared recovery/Police/Inspector and Source RNG") ]
+fn finish_cycle_exit(owner:&mut crate::van::Owner,game:&mut Game,world:&impl Ground,cause:sop_app::road_player::ExitCause,support:&mut Option<[[f64;2];2]>,recovery:&mut crate::recovery::Recovery,progress:&mut sop_app::progress::Progress,law:&mut crate::police::Law,random:&mut SessionRandom)->Result<bool>{
     if let Some(at)=sop_app::road_player::exit_readiness(game,world).map_err(|e|anyhow::anyhow!("same actual cycle exit readiness: {e:?}"))?{*support=Some([[at[0]-8.,at[1]-8.],[at[0]+8.,at[1]+8.]]);return Ok(false);}
     *support=None;let mut outcome=owner.player.quick_exit(game,&mut owner.motion,world,cause).map_err(|e|anyhow::anyhow!("same actual cycle fall/throw return: {e:?}"))?;
-    health.hurt(outcome.hurt_points);
+    crate::recovery::hurt_city(recovery,game,progress,outcome.hurt_points,law,&mut||random.draw())?;
     if let Some([vx,vy])=outcome.knock_velocity.take(){game.walker.knock(vx,vy);}
     outcome.hurt_points=0.;owner.outcome=Some(outcome);Ok(true)
 }

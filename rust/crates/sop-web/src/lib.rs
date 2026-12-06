@@ -81,6 +81,8 @@ mod directions;
 #[cfg(target_arch="wasm32")]
 mod metro;
 #[cfg(target_arch="wasm32")]
+mod recovery;
+#[cfg(target_arch="wasm32")]
 #[path="../../sop-native/src/native_metro.rs"]
 mod native_metro;
 #[cfg(target_arch="wasm32")]

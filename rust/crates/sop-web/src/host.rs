@@ -539,6 +539,8 @@ impl WebGame {
     }
 
     pub fn interact(&mut self) -> bool {
+        if self.source.as_ref().is_some_and(|s|s.recovery.state.frozen>0.||s.recovery.state.wasted_t>0.||s.traffic.as_ref().and_then(|c|c.wanted.police()).is_some_and(|p|p.arrest.active())){return false;}
+        if self.source.as_ref().and_then(|s|s.physics.as_ref()).is_some_and(|p|!p.credit_ready()){return false;}
         if self.metro_active(){return self.metro_input("confirm",false).unwrap_or(false); }
         match self.try_metro_entry(){Ok(true)=>return true,Ok(false)=>{},Err(error)=>{web_sys::console::error_1(&js_error(error));return false;}}
         if self.game.paused {
@@ -549,13 +551,13 @@ impl WebGame {
             if !city.ready(){return false;}
             let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
             let result=(||{let physics=source.physics.as_mut().context("actual Traffic Scene")?;let roads=self.van.as_ref().context("actual Traffic road bank")?;let gpu=self.gpu.as_ref().context("actual Traffic renderer")?;city.interact(physics,&self.mvp,&mut self.game,&ground,roads,&gpu.renderer,&mut self.session.random)})();
-            if result.is_ok()&&let Some(outcome)=source.physics.as_mut().and_then(|p|p.owner.as_mut()).and_then(|o|o.outcome.take()){self.session.progress.health.hurt(outcome.hurt_points);self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);}
+            if result.is_ok()&&let Some(outcome)=source.physics.as_mut().and_then(|p|p.owner.as_mut()).and_then(|o|o.outcome.take()){if let Err(error)=source.hurt_foot(&mut self.game,&mut self.session.progress,outcome.hurt_points,&mut self.session.random){web_sys::console::error_1(&js_error(error));return false;}self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);}
             return match result{Ok(changed)=>changed,Err(e)=>{web_sys::console::error_1(&js_error(e));false}};
         }
         let ground=sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage};
         if let Some(owner)=source.physics.as_mut().and_then(|p|p.owner.as_mut()){
             let result=self.van.as_ref().zip(self.gpu.as_ref()).ok_or_else(||anyhow::anyhow!("Van E requires actual source resources")).and_then(|(a,g)|owner.interact(&mut self.game,&ground,a,&g.renderer));
-            match result{Ok(changed)=>{if let Some(outcome)=owner.outcome.take(){self.session.progress.health.hurt(outcome.hurt_points);let shake=outcome.shake;outcome.after_hurt(&mut self.game);self.haptic_impact=self.haptic_impact.max(shake);}changed},Err(e)=>{web_sys::console::error_1(&js_error(e));false}}
+            match result{Ok(changed)=>{if let Some(outcome)=owner.outcome.take(){if let Err(error)=source.hurt_foot(&mut self.game,&mut self.session.progress,outcome.hurt_points,&mut self.session.random){web_sys::console::error_1(&js_error(error));return false;}let shake=outcome.shake;outcome.after_hurt(&mut self.game);self.haptic_impact=self.haptic_impact.max(shake);}changed},Err(e)=>{web_sys::console::error_1(&js_error(e));false}}
         }else{self.game.interact(&ground)}
     }
 
@@ -1189,7 +1191,7 @@ impl WebGame {
         if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();gpu.renderer.clear_spray();}
         session.base_car=physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         self.session=session;self.game=game;self.detailed=detailed;self.post_picture.clear();
-        if let Some(source)=self.source.as_mut(){if physics.is_some(){source.cancel();}source.physics=physics;if let Some(city)=next_city{source.traffic=Some(city);source.grounds=next_grounds;}}
+        if let Some(source)=self.source.as_mut(){if physics.is_some(){source.cancel();}source.physics=physics;if let Some(city)=next_city{source.traffic=Some(city);source.grounds=next_grounds;}source.reset_recovery_after_scene();}
         if let Some(x)=self.xr_graphics.as_mut(){
             // Source saves replace gameplay, not the live headset/eye owner.
             self.game.view=View::Eye;x.seat_turn=0.;x.driving=self.game.driving;
@@ -1688,8 +1690,9 @@ impl WebGame {
         }
     }
     fn with_traffic_heat(&self,data:sop_app::persistence::SaveData)->Result<sop_app::persistence::SaveData>{
+        if let Some(source)=self.source.as_ref(){ensure!(source.recovery.state.wasted_t<=0.&&!self.session.progress.health.dead(),"Source capture waits for actual recovery/player phase");}
         if let Some(city)=self.source.as_ref().and_then(|s|s.traffic.as_ref()){
-            ensure!(!city.held&&!city.take.active()&&!city.cycle_take.active()&&!city.wanted.police().is_some_and(|p|p.arrest.active()||p.recovery.state.frozen>0.||p.recovery.state.wasted_t>0.||p.pending_take.is_some()),"Source capture waits for actual Police/Traffic/player phase");
+            ensure!(!city.held&&!city.take.active()&&!city.cycle_take.active()&&!city.wanted.police().is_some_and(|p|p.arrest.active()||p.pending_take.is_some()),"Source capture waits for actual Police/Traffic/player phase");
             Ok(data.patched([sop_app::persistence::SavePatch::set(&["heat"],serde_json::json!(city.wanted.heat()))])?)
         }else{Ok(data)}
     }
@@ -1838,11 +1841,11 @@ impl WebGame {
             let owner=source.physics.as_ref().and_then(|p|p.owner.as_ref());
             let walker=owner.is_none()||!self.game.driving;
             let car=owner.is_none_or(|o|o.player.current_present());
-            let ground=source.ground();
+            let ground=crate::source::View::new(Some(source),&self.mvp);
             if walker&&!sop_core::play::Ground::ready(&ground,self.game.walker.x,self.game.walker.y)||car&&!sop_core::play::Ground::ready(&ground,self.game.car.x,self.game.car.y){source.holds+=1;self.accumulator=0.;return Ok(());}
         }
         if self.traffic_assets.is_none() && !self.game.paused && let Some(source)=self.source.as_mut() && let Some(physics)=source.physics.as_mut(){
-            let ground=sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage};
+            let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
             if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;return Ok(());}
         }
         let metro_active=self.metro_tick(dt)?;
@@ -1877,6 +1880,9 @@ impl WebGame {
                 controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
                 controls.throttle = controls.throttle.clamp(-1., 1.);
                 controls.steer = controls.steer.clamp(-1., 1.);
+                if let Some(source)=self.source.as_mut(){
+                    let Some(next)=source.foreground_prefix(&mut self.game,&mut self.session.progress,&mut self.session.random,self.steps,controls)?else{source.holds+=1;self.accumulator=0.;return Ok(());};controls=next;
+                }
                 if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
                     let source=self.source.as_mut().context("Source Rapier host owner")?;
                     let w=self.session.progress.weather.conditions();
@@ -1919,10 +1925,10 @@ impl WebGame {
                             let horns=self.audio.honks(sop_app::sound::EventStamp{epoch:city.epoch,sequence:t.step_sequence()},t.events(),t.honk_origins(),t.cycle_honk_origins(),crate::traffic_audio::listener(&self.game,self.last_camera,key));
                             if let Some(s)=self.settings.as_mut(){s.set_horns(horns);}
                         }
-                        if let Some(city)=source.traffic.as_mut(){self.session.progress.health.hurt(std::mem::take(&mut city.hurt));}
+                        // Player injuries were consumed once in the retained Source contact phase.
                     }else{
                     let physics=source.physics.as_mut().context("Source Rapier Scene owner")?;
-                    let ground=sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage};
+                    let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
                     if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;break;}
                     ensure!(physics.step(&mut self.game,&ground,controls,road)?,"Source Rapier preflight/step disagreement");
                     }
@@ -1934,11 +1940,15 @@ impl WebGame {
                     let listener=crate::audio::Audio::listener(&self.game,key,self.last_camera);
                     self.audio.impacts(self.game.take_native_impacts(),key,listener)?;
                     if let Some(owner)=physics.owner.as_mut(){
-                        if let Some(outcome)=owner.outcome.take(){self.session.progress.health.hurt(outcome.hurt_points);self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);}
+                        if let Some(outcome)=owner.outcome.take(){
+                            if let Some(city)=source.traffic.as_mut(){crate::recovery::hurt_city(&mut source.recovery,&mut self.game,&mut self.session.progress,outcome.hurt_points,&mut city.wanted,&mut||self.session.random.draw())?;}
+                            else{crate::recovery::hurt_foot(&mut source.recovery,&mut self.game,&mut self.session.progress,outcome.hurt_points,None,None,&mut||self.session.random.draw())?;}
+                            self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);
+                        }
                         let traffic_events=source.traffic.as_ref().map(|c|c.people.events());
                         let own=if traffic_events.is_none(){owner.self_contacts(&mut self.game,&ground)?}else{[None;16]};
                         for event in own.into_iter().flatten().chain(traffic_events.into_iter().flat_map(|events|events.iter().copied())){match event{
-                            sop_app::road_people::Event::PlayerHurt{points}=>{self.session.progress.health.hurt(points);},
+                            sop_app::road_people::Event::PlayerHurt{points}=>{if traffic_events.is_none(){crate::recovery::hurt_foot(&mut source.recovery,&mut self.game,&mut self.session.progress,points,None,None,&mut||self.session.random.draw())?;}},
                             sop_app::road_people::Event::Shake{amount}=>self.haptic_impact=self.haptic_impact.max(amount),
                             sop_app::road_people::Event::PersonCrash{car,point,speed,mass}=>{
                                 let car=match car{sop_app::road_motion::Key::Foreground=>self.audio.hatch_key(),sop_app::road_motion::Key::City(id)=>id.encoded()};
@@ -1950,6 +1960,10 @@ impl WebGame {
                     let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);self.game.tick(&ground, controls, 1. / 60.);
                     let key=self.audio.hatch_key();
                     self.audio.impacts(self.game.take_native_impacts(),key,crate::audio::Audio::listener(&self.game,key,self.last_camera))?;
+                }
+                if let Some(source)=self.source.as_mut()&&source.traffic.is_none(){
+                    let landing=std::mem::take(&mut self.game.player_outcomes.hurt_points);
+                    source.hurt_foot(&mut self.game,&mut self.session.progress,landing,&mut self.session.random)?;
                 }
                 self.audio_throttle=controls.throttle;
                 // Source FPV gait contact -> footfall/landing (sound on only,
@@ -1995,9 +2009,9 @@ impl WebGame {
         let post=self.post_settings();
         let weather_detail=self.settings.as_ref().is_none_or(crate::settings::Settings::weather_detail);
         let input=Self::source_input(&self.session,&self.game);
-        let (ground,mut owner,mut weather,mut city,volume_sources,mut metro)=if let Some(source)=self.source.as_mut(){
-            (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut(),source.weather_grounds.as_ref(),source.metro.as_deref_mut())
-        }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None,None,None)};
+        let (ground,mut owner,mut weather,mut city,volume_sources,mut metro,recovery_hud)=if let Some(source)=self.source.as_mut(){
+            (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut(),source.weather_grounds.as_ref(),source.metro.as_deref_mut(),Some((&mut source.recovery_rows,&source.recovery)))
+        }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None,None,None,None)};
         if let Some(owner)=owner.as_deref_mut(){
             if let Some(city)=city.as_deref_mut()&&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
             owner.player.advance_presentation(&mut self.game,presentation_dt).map_err(|e|anyhow::anyhow!("same controlled cycle visual clock: {e:?}"))?;
@@ -2114,7 +2128,7 @@ impl WebGame {
         // Host HTML supplies responsive, accessible input hints. The fixed
         // desktop bitmap instructions otherwise overlap phone controls.
         let language=self.settings.as_ref().map_or(sop_app::persistence::preferences::Lang::En,|s|s.language());
-        let rows=city.as_deref_mut().and_then(|c|c.wanted.police_mut()).map_or(&[][..],|p|p.rows(language));
+        let rows=recovery_hud.map_or(&[][..],|(rows,recovery)|crate::recovery::rows(rows,recovery,city.as_deref().and_then(|c|c.wanted.police()),language));
         gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         // Source minimap.update(dt, minimapOn() && !vr.active, me): the shared
         // picture from the streamed tiles' streets, drawn by the renderer in

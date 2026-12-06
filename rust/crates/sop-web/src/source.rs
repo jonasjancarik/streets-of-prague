@@ -1,6 +1,7 @@
 //! Opt-in Source streaming owner. An exported cold job owns its loan and fetch
 //! cancellation; no WebGame borrow survives its IO or CPU preparation.
 pub(crate) mod geography;
+mod recovery;
 pub(crate) mod support;
 #[path="source/actor.rs"] mod actor;
 pub(crate) use actor::Upload as ActorUpload;
@@ -326,6 +327,10 @@ pub(crate) struct State {
     pub(crate) traffic:Option<Box<crate::traffic::City>>,
     pub(crate) density:Option<footfall::Prepared>,
     density_error:Option<String>,
+    pub(crate) recovery:crate::recovery::Recovery,
+    pub(crate) recovery_prefix:Option<crate::recovery::Prefix>,
+    recovery_arrival:Option<crate::native_onfoot_arrival::Arrival>,
+    pub(crate) recovery_rows:[String;4],
     pub(crate) metro:Option<Box<crate::metro::State>>,
     metro_error:Option<String>,
     pub(crate) arrival_request:Option<arrival::Request>,
@@ -440,6 +445,8 @@ impl State {
             + std::mem::size_of::<crate::gpu::BrowserGpu>()
             + std::mem::size_of::<crate::weather::State>()
             + std::mem::size_of::<roofs::State>()
+            +std::mem::size_of::<crate::recovery::Recovery>()+std::mem::size_of::<Option<crate::recovery::Prefix>>()+std::mem::size_of::<Option<crate::native_onfoot_arrival::Arrival>>()
+            +std::mem::size_of::<[String;4]>()+4*128
             // Audio-independent horn input/cadence in the actual host.
             + std::mem::size_of::<sop_app::road_horn::State>()
             + if materials{sop_render::precipitation::LAMP_CPU_BYTES+16*1024}else{0};
@@ -494,7 +501,7 @@ impl State {
                 restore_target: None,
                 restore_parked: None,
                 materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,credit_pending:None,material_gpu:None,material_shadow:None,relief_gpu,
-                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,weather_grounds:None,volume_interest:None,traffic:None,density:None,density_error:None,metro:None,metro_error:None,arrival_request:None,arrival:None,arrival_error:None,arrival_credit:None,weather_requested:false,
+                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,weather_grounds:None,volume_interest:None,traffic:None,density:None,density_error:None,recovery:Default::default(),recovery_prefix:None,recovery_arrival:None,recovery_rows:std::array::from_fn(|_|String::with_capacity(128)),metro:None,metro_error:None,arrival_request:None,arrival:None,arrival_error:None,arrival_credit:None,weather_requested:false,
             },
             mvp,
         ))
@@ -820,7 +827,7 @@ impl State {
         if self.physics.as_ref().is_some_and(|p|!p.credit_ready()){return Ok(false);}
         let ground=SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&self.cache,index:&self.index,coverage:&self.coverage},roofs:&self.roofs,sources:&self.sources,grounds:self.grounds.as_ref()};
         let field=self.density.as_ref().context("actual Source Footfall before city step")?.map(&self.index)?;
-        self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random,progress,renderer,field,audio)
+        self.traffic.as_mut().context("actual city owner")?.tick(self.physics.as_mut().context("actual city Scene")?,mvp,assets,roads,game,&ground,controls,road,scope,random,progress,renderer,field,audio,&mut self.recovery)
     }
     pub fn weather_interest(&mut self,active:bool){self.weather_requested=self.materials_requested&&active;}
     pub fn weather_reset(&mut self)->Result<()>{self.cancel();self.roofs.reset()?;self.weather.reset();Ok(())}
@@ -850,6 +857,24 @@ impl State {
             if let Some(owner)=self.physics.as_ref().and_then(|p|p.owner.as_ref()){
                 let metro=self.metro.as_ref().map(|m|m.regions()).transpose()?;
                 self.grounds.as_mut().context("actual traffic ground owner")?.plan(&self.cache,&self.index,&self.coverage,city.regions(&owner.motion).chain(metro.into_iter().flatten()))?;
+            }
+        }
+        if self.traffic.is_none(){
+            // Genuine foreground hospital support uses the same donor builder;
+            // old parked bodies and the actual walker stay in the full union.
+            if self.grounds.is_none()&&self.recovery.pending.is_some(){
+                let epoch=self.physics.as_ref().map_or(1,|p|p.epoch);
+                self.grounds=Some(grounds::State::new(&self.cache,&self.index,epoch,self.order.as_ref())?);
+            }
+            if let Some(grounds)=self.grounds.as_mut(){
+                let mut regions=[None;4];let mut n=0;
+                let mut add=|p:[f64;2],r:f64|->Result<()>{ensure!(n<regions.len(),"actual foreground support owner count");regions[n]=Some([[p[0]-r,p[1]-r],[p[0]+r,p[1]+r]]);n+=1;Ok(())};
+                if !game.driving{add([game.walker.x,game.walker.y],8.)?;}
+                if let Some(owner)=self.physics.as_ref().and_then(|p|p.owner.as_ref()){
+                    let mut error=None;owner.positions(game,&mut|p,_|{if error.is_none(){error=add(p,8.).err();}})?;if let Some(error)=error{return Err(error);}
+                }else{add([game.car.x,game.car.y],8.)?;}
+                if let Some(hospital)=self.recovery.pending{add(hospital.local,158.)?;}
+                grounds.plan(&self.cache,&self.index,&self.coverage,regions.into_iter().flatten().map(Ok))?;
             }
         }
         if let Some(a)=self.arrival.as_mut(){
@@ -1499,7 +1524,14 @@ impl State {
         }
         status["weather_ground"]=self.weather_grounds.as_ref().map(weather_grounds::State::status).into();
         status["traffic_ground"]=serde_json::json!(self.grounds.as_ref().map(grounds::State::status));
-        status["traffic"]=serde_json::json!(self.traffic.as_ref().map(|t|t.status()));        if let Some(city)=self.traffic.as_ref(){
+        status["recovery"]=crate::recovery::status(&self.recovery);
+        status["traffic"]=serde_json::json!(self.traffic.as_ref().map(|t|t.status()));
+        if let Some(city)=self.traffic.as_ref(){
+            if city.wanted.police().is_some(){
+                status["traffic"]["police"]["frozen"]=self.recovery.state.frozen.into();
+                status["traffic"]["police"]["wasted"]=self.recovery.wasted.into();
+                status["traffic"]["police"]["wasted_in"]=self.recovery.state.wasted_t.into();
+            }
             status["traffic"]["starter_body"]=city.stock.id().and_then(|id|self.physics.as_ref()?.owner.as_ref()?.motion.vehicle(id)).map(|v|serde_json::json!({"id":v.id(),"x":v.car.x,"y":v.car.y,"h":v.car.h,"source_startup":v.is_source_startup_bike(),"kind":"bike"})).into();
         }
         status["metro"]=serde_json::json!({"owner":self.metro.as_ref().map(|m|m.status()),"error":self.metro_error});

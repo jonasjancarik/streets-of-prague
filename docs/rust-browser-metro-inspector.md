@@ -64,8 +64,10 @@ through the existing callback, and actual wasted actions clear the same owner.
 Required next checks are coherent Native/Wasm declarations, the existing Metro,
 Inspector, marker and trip integrity cases, the ordinary Praha approach/trip/
 inspection/save/recovery observer, and both actual browser backends. Fatal
-ordinary contact/cycle damage still bypassing Recovery::hurt_live is an explicit
-required follow-on after Metro; shared shot recovery is already connected.
+The connected [fatal recovery follow-on](rust-browser-fatal-recovery.md) now routes
+ordinary contacts, cycle exits/falls and landings through that same Source owner.
+The ordinary fatal/device route remains a qualification gate; shared shot recovery
+continues using its existing qualified car-exit transaction.
 
 The existing browser runner now accepts `--metro` (and optionally
 `--metro-inspector`) with the genuine shared Source profile. The default Metro

@@ -241,3 +241,64 @@ export async function observePolice(page,out,record){
  }
  return{ordinary_E_cancel_same_body:true,source_id:target,actual_cab_three_views:true,drive_return_remount_once_crime:true,Source_menu_and_fresh_restore:true,full_five_star_policy:law(s).runtime.max_supported_stars,five_star_device_response_qualified:false};
 }
+
+// A real cycle exit/fall, then the same Source death and hospital return. This
+// extends the occupied-cycle route above; no actor/health/position is injected.
+export async function observeFatalRecovery(page,out,record,{backend}){
+ let s=await page.evaluate(()=>__rust.status());const original=s;
+ assert(s.game.driving&&s.streaming.physics.owned.kind==='moto','fatal continuation starts on the actual previously restored Moto');
+ const epoch=s.streaming.physics.epoch,id=s.streaming.physics.owned.controlled,first=s.streaming.recovery.wasted,attempts=[];
+ const sound=(await page.evaluate(()=>__rust.audioStatus())).on;
+ if(sound)await page.keyboard.press('KeyM');
+ const slot='hand:1700000000600',prior=await page.evaluate(slot=>localStorage.getItem('save:'+slot),slot);
+ for(let round=0;round<8&&s.streaming.recovery.wasted===first;round++){
+  // Ordinary lane assistance and throttle, on the actual current accepted road.
+  for(let n=0;n<240&&s.game.driving;n+=4){
+   s=await advance(page,4,{throttle:.8,run:true});
+   if(s.streaming.recovery.wasted>first)break;
+   const speed=Math.hypot(s.game.car.vx,s.game.car.vy),want=Math.min(28,(s.progress.health+1)/1.2);
+   if(speed>=want){const before=s;assert(await page.evaluate(()=>__rust.interact()),'ordinary moving-cycle E refused');s=await page.evaluate(()=>__rust.status());
+    assert(!s.game.driving,'moving-cycle E did not use the real return owner');
+    assert(Math.abs(s.progress.health-Math.max(0,before.progress.health-speed*1.2))<1e-6,'actual Source exit health arithmetic');
+    attempts.push({kind:'ordinary_cycle_exit',speed,health_before:before.progress.health,health_after:s.progress.health});break;
+   }
+  }
+  if(s.streaming.recovery.wasted>first)break;
+  if(!s.game.driving){
+   attempts.push({kind:'actual_exit_or_controller_fall',health:s.progress.health,walker:s.game.walker});
+   // Follow the same returned body and ordinary E priority (including bags).
+   let mounted=false,stalled=0,last=[s.game.walker.x,s.game.walker.y];
+   for(let n=0;n<1800;n+=4){
+    if(s.streaming.recovery.wasted>first)break;
+    const body=s.streaming.physics.owned.parked_pose,w=s.game.walker;
+    assert(body&&same(body.id,id),'actual returned cycle/lease disappeared');
+    const goal=[body.x-Math.sin(body.h)*.9,body.y+Math.cos(body.h)*.9],d=Math.hypot(goal[0]-w.x,goal[1]-w.y);
+    if(d<.4){await page.evaluate(()=>__rust.interact());s=await advance(page,1);if(s.game.driving){assert(same(s.streaming.physics.owned.controlled,id));mounted=true;break;}}
+    const turn=Math.atan2(Math.sin(Math.atan2(goal[1]-w.y,goal[0]-w.x)-w.h),Math.cos(Math.atan2(goal[1]-w.y,goal[0]-w.x)-w.h));
+    await page.evaluate(turn=>__rust.orbit(turn,0),turn);s=await advance(page,4,{throttle:d<1?.3:.8});
+    const moved=Math.hypot(s.game.walker.x-last[0],s.game.walker.y-last[1]);stalled=moved<.005&&s.game.walker.down<=0?stalled+4:0;last=[s.game.walker.x,s.game.walker.y];assert(stalled<180,'actual returned-cycle approach blocked');
+   }
+   assert(mounted||s.streaming.recovery.wasted>first,'same genuine cycle did not remount');
+  }
+ }
+ s=record('actual-muted-cycle-wasted',s);assert.equal(s.streaming.recovery.wasted,first+1,'bounded real cycle route did not cause fatal injury');
+ assert.equal(s.progress.health,0);assert(s.streaming.recovery.wasted_in>0&&s.streaming.recovery.frozen>0&&!s.game.driving&&s.game.walker.down>0);
+ assert.equal(s.streaming.physics.epoch,epoch);assert.equal(city(s).wanted.heat,0);assert(!city(s).inspector||city(s).inspector.owed===0);
+ assert.equal((await page.evaluate(()=>__rust.audioStatus())).on,false,'muted injury must still run gameplay');
+ const rejected=await page.evaluate(async slot=>{try{await __rust.saveSlot(slot,1700000000600);return false;}catch{return true;}},slot);assert(rejected,'dead Source player saved before recovery');
+ assert.equal(await page.evaluate(slot=>localStorage.getItem('save:'+slot),slot),prior,'busy save replaced existing slot');
+ await page.evaluate(()=>__rust.pause(true));const held=await page.evaluate(()=>({s:__rust.status(),draws:__rust.randomDraws()}));
+ const after=await advance(page,60,{throttle:1});assert.deepEqual(after.progress,held.s.progress);assert.deepEqual(after.streaming.recovery,held.s.streaming.recovery);assert.equal(await page.evaluate(()=>__rust.randomDraws()),held.draws);
+ const failed=await page.evaluate(async()=>{try{await __rust.importSource('{broken');return false;}catch{return true;}});assert(failed);assert.deepEqual((await page.evaluate(()=>__rust.status())).streaming.recovery,held.s.streaming.recovery,'failed load reset the active death owner');
+ for(const view of ['third','eye','overhead']){await page.evaluate(async view=>{__rust.view(view);await __rust.step(1);},view);await page.screenshot({path:join(out,'actual-wasted-'+view+'.png')});}
+ // The existing graphics recovery is presentation-only, even while wasted.
+ await page.evaluate(()=>__rust.destroyDevice());await page.waitForFunction(backend=>{const g=__rust.status().graphics;return backend==='webgpu'?g.callback_observed:g.destroyed_by_host&&g.lost;},backend,{timeout:10000});
+ await page.evaluate(()=>__rust.recoverGraphics());s=await advance(page,1);assert.deepEqual(s.streaming.recovery,held.s.streaming.recovery);assert.deepEqual(s.progress,held.s.progress);assert.equal(s.streaming.physics.epoch,epoch);
+ await page.evaluate(()=>__rust.pause(false));
+ for(let n=0;n<300;n++){s=await advance(page,1);if(s.streaming.recovery.wasted_in<=0&&s.streaming.recovery.frozen<=0&&!s.streaming.recovery.hospital&&!city(s).police.arrest.active)break;}
+ s=record('actual-wasted-same-Scene-return',s);assert.equal(s.progress.health,100);assert.equal(s.streaming.recovery.wasted,first+1);assert(!s.streaming.recovery.hospital&&!s.game.driving);assert.equal(s.streaming.physics.epoch,epoch);
+ const jump=s.progress.clock-held.s.progress.clock;assert(jump>=4*3600&&jump<=12*3600+6,'Source hospital clock advance');assert.equal(s.progress.money,held.s.progress.money,'wasted must not charge arrest/Inspector debt');
+ const saved=JSON.parse(await page.evaluate(()=>__rust.saveSlot('hand:1700000000800',1700000000800)));assert.equal(saved.health,100);assert.equal(saved.heat,0);
+ if(sound)await page.keyboard.press('KeyM');
+ return{cause:'genuine_cycle_exit_or_fall',attempts,same_scene_epoch:epoch,wasted:first+1,game_seconds:jump,muted_gameplay:true,pause_failedload_and_gpu_recovery_retained:true,Source_save_after_return:true,initial_health:original.progress.health};
+}
