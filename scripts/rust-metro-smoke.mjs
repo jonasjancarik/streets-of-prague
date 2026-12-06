@@ -16,11 +16,20 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms)),hash=b=>createHash('sha256').up
 function read(p,max=16*1024*1024){const s=statSync(p);assert(s.isFile()&&s.size<=max,'bounded observer input');return readFileSync(p);}
 function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<16*1024*1024);writeFileSync(p,b);}
 export function launchArguments({resume=false,profile,port}){return['--stream','--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--tile','5_10',...(resume?['--resume','hand:1']:[`--at=${START.join(',')}`]),'--data',join(root,'public/data/centrum_now'),'--assets',join(root,'public'),'--save-dir',profile,'--test-port',String(port),'--width','960','--height','640'];}
+// Cold observer audit only. Any real151.8m retained detail disc, including
+// Source's30m placement movement, fits a conservative364m square of source points.
+export function detailCatalogueBound(data){
+ const stations=[];for(const line of data.lines)for(const station of line.stations)if(!stations.some(s=>s.name===station.name))stations.push(station);
+ const points=stations.flatMap((s,station)=>s.entrances.map(point=>({station,point})));let maximum=0;
+ for(const a of points)for(const b of points){const visible=new Set();for(const p of points)if(p.point[0]>=a.point[0]&&p.point[0]<=a.point[0]+364&&p.point[1]>=b.point[1]&&p.point[1]<=b.point[1]+364)visible.add(p.station);maximum=Math.max(maximum,visible.size);}
+ return{stations:stations.length,entrances:points.length,max_detail_stations:maximum,source_keep_m:55*2.4*1.15,placement_m:30,conservative_source_square_m:364};
+}
 function ring(p,ps){let a=false;for(let i=0,j=ps.length-1;i<ps.length;j=i++){const x=ps[i],y=ps[j];if((x[1]>p[1])!==(y[1]>p[1])&&p[0]<(y[0]-x[0])*(p[1]-x[1])/(y[1]-x[1])+x[0])a=!a;}return a;}
 function audit(){
  const paths=['public/data/centrum_now/index.json','public/data/centrum_now/metro.json','public/data/centrum_now/tiles/5_10.json','src/metro.ts','src/metroMarker.ts','rust/assets/metro-markers-v1.bin'];
  const bytes=paths.map(p=>read(join(root,p))),[index,data,tile]=bytes.slice(0,3).map(b=>JSON.parse(b));assert.equal(index.area,'centrum');assert.deepEqual(tile.box,[-897.84,998.82,-647.84,1248.82]);
  const stations=[];for(const line of data.lines)for(const s of line.stations)if(!stations.some(t=>t.name===s.name))stations.push(s);
+ const detail_bound=detailCatalogueBound(data);assert.equal(detail_bound.stations,57);assert.equal(detail_bound.entrances,331);assert(detail_bound.max_detail_stations<=8,'complete real marker detail obligation exceeds paid print bank');
  const station=stations.find(s=>s.name==='Malostranská');assert.deepEqual(station.entrances,[[-758.8,1035.1]]);assert.equal(stations.slice(0,stations.indexOf(station)).reduce((n,s)=>n+s.entrances.length,0),KEY);
  const building=p=>tile.buildings.some(b=>(b.minh??0)<=.9&&b.rings.reduce((a,r)=>a!==ring(p,r),false));
  const coldHatch=[START[0]-2,START[1]+5],samples=[];
@@ -30,10 +39,16 @@ function audit(){
  // Cold walker seed independently passes Source resume five-cell clearance.
  assert(FRONT[1]<PLACED[1]);const d=Math.hypot(FRONT[0]-PLACED[0],FRONT[1]-PLACED[1]);assert((PLACED[1]-FRONT[1])/d>.98);
  assert.equal(bytes[5].subarray(0,8).toString(),'SOPMETR1');
- return{files:Object.fromEntries(paths.map((p,i)=>[p,hash(bytes[i])])),map:'centrum_now',tile:[5,10],station:station.name,station_index:stations.indexOf(station),key:KEY,source_point:station.entrances[0],cpu_qualified_placement:PLACED,start:START,front:FRONT,cold_hatch: coldHatch,path_samples:samples.length,scope:'source outline audit + separately checked actual native World CPU support; live support/camera still mandatory'};
+ return{detail_bound,files:Object.fromEntries(paths.map((p,i)=>[p,hash(bytes[i])])),map:'centrum_now',tile:[5,10],station:station.name,station_index:stations.indexOf(station),key:KEY,source_point:station.entrances[0],cpu_qualified_placement:PLACED,start:START,front:FRONT,cold_hatch: coldHatch,path_samples:samples.length,scope:'source outline audit + separately checked actual native World CPU support; live support/camera still mandatory'};
 }
 function target(s){const i=s.metro_markers.instances.find(i=>i.key===KEY);assert(i,'actual mapped entrance missing');assert.equal(i.station,9);assert(Math.hypot(i.root[3][0]-PLACED[0],i.root[3][2]+PLACED[1])<1e-5,'source placement differs from qualified actual native tile');assert(Math.abs(i.angle)<1e-10,'moved Source facing must be south');return i;}
-function packet(s,view,capture=false){const m=s.metro_markers;for(const k of ['source_error','gpu_error'])assert(!m[k],JSON.stringify(m));assert(!m.cpu.error);assert(m.gpu_ready&&m.cpu.source_ready);assert.equal(m.render.visible,m.instances.length);assert.equal(m.render.street,view!=='overhead');target(s);if(view!=='overhead'){assert.equal(m.render.pending_detail,0);assert(m.render.detailed>0);}if(capture){assert.equal(s.capture_draw.metro_marker_draws,2);assert.equal(s.capture_draw.metro_marker_instances,m.render.visible);assert.equal(s.capture_draw.metro_marker_detailed_instances,m.render.detailed);assert.equal(s.capture_draw.metro_marker_transparent_draws,view==='overhead'?1:0);}}
+export function detailPolicy(s){
+ const m=s.metro_markers.cpu,reach=s.settings.graphics.source_inputs.street.few_reach;
+ assert.equal(m.few_reach,reach);assert.equal(m.detail_enter_m,55*reach);assert.equal(m.detail_keep_m,55*reach*1.15);
+ assert(m.detail_wanted<=8&&m.instances<=128);assert.equal(m.stations,57);assert.equal(m.entrances,331);
+ return{few_reach:reach,enter:m.detail_enter_m,keep:m.detail_keep_m};
+}
+function packet(s,view,capture=false){detailPolicy(s);const m=s.metro_markers;for(const k of ['source_error','gpu_error'])assert(!m[k],JSON.stringify(m));assert(!m.cpu.error);assert(m.gpu_ready&&m.cpu.source_ready);assert.equal(m.render.visible,m.instances.length);assert.equal(m.render.street,view!=='overhead');target(s);if(view!=='overhead'){assert.equal(m.render.pending_detail,0);assert(m.render.detailed>0);}if(capture){assert.equal(s.capture_draw.metro_marker_draws,2);assert.equal(s.capture_draw.metro_marker_instances,m.render.visible);assert.equal(s.capture_draw.metro_marker_detailed_instances,m.render.detailed);assert.equal(s.capture_draw.metro_marker_transparent_draws,view==='overhead'?1:0);}}
 export function selfTest(){const source=audit();assert(launchArguments({profile:'test',port:1}).some(a=>a.startsWith('--at=')));assert(!launchArguments({resume:true,profile:'test',port:1}).some(a=>a.startsWith('--at=')));assert(!launchArguments({profile:'test',port:1}).includes('--traffic'));return source;}
 async function main(){
  const options=process.argv.slice(2);assert(options.every(a=>a.startsWith('--binary=')),'only optional --binary=PATH');const binary=resolve(root,options.find(a=>a.startsWith('--binary='))?.slice(9)??'rust/target/release/sop-native.exe'),binaryHash=hash(read(binary,512*1024*1024));const source=audit(),validator=await sourceValidator();

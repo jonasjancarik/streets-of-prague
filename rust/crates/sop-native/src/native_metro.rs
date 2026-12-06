@@ -84,6 +84,7 @@ pub struct State {
     uploaded: [bool; DETAIL_SLOTS],
     wanted: [usize; DETAIL_SLOTS],
     wanted_len: usize,
+    few_reach:Option<f64>,
     pending: Option<Pending>,
     serial: u64,
     epoch: u64,
@@ -100,6 +101,9 @@ pub struct Status<'a> {
     pub instances: usize,
     pub detail_ready: usize,
     pub detail_wanted: usize,
+    pub few_reach:Option<f64>,
+    pub detail_enter_m:Option<f64>,
+    pub detail_keep_m:Option<f64>,
     pub decode_pending: bool,
     pub error: Option<&'a str>,
 }
@@ -114,6 +118,7 @@ impl State {
             uploaded: [false; DETAIL_SLOTS],
             wanted: [0; DETAIL_SLOTS],
             wanted_len: 0,
+            few_reach:None,
             pending: None,
             serial: 0,
             epoch: 0,
@@ -151,10 +156,12 @@ impl State {
         camera: Camera,
         source_radius: f64,
         street: bool,
+        few_reach:f64,
     ) -> Result<()> {
         self.instances.clear();
         self.wanted_len = 0;
-        let result = self.refresh_inner(world, camera, source_radius, street);
+        let result = self.refresh_inner(world, camera, source_radius, street,few_reach);
+        if result.is_ok(){self.few_reach=Some(few_reach);}
         if let Err(ref e) = result {
             self.instances.clear();
             self.wanted_len = 0;
@@ -168,6 +175,7 @@ impl State {
         camera: Camera,
         source_radius: f64,
         street: bool,
+        few_reach:f64,
     ) -> Result<()> {
         ensure!(
             source_radius.is_finite() && (0.0..=4036.).contains(&source_radius),
@@ -179,7 +187,7 @@ impl State {
                 eye: [camera.eye[0], -camera.eye[2]],
                 radius: source_radius + 60.,
                 street,
-                few_reach: 1.25,
+                few_reach,
             },
             |x, y| {
                 if !source.available([x, y]) {
@@ -363,6 +371,9 @@ impl State {
                 })
                 .count(),
             detail_wanted: self.wanted_len,
+            few_reach:self.few_reach,
+            detail_enter_m:self.few_reach.map(|r|55.*r),
+            detail_keep_m:self.few_reach.map(|r|55.*r*1.15),
             decode_pending: self.pending.is_some(),
             error: self.error.as_deref(),
         }
