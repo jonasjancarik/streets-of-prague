@@ -141,6 +141,7 @@ pub(crate) struct Lease {
 }
 impl Lease {
     pub(crate) fn budget(&self)->&GraphBudget{&self.budget}
+    pub(crate) fn owned_bytes(&self)->usize{self.bytes}
     /// Grow this same real owner before allocation. A failed atomic admission
     /// leaves every original counter/lease unchanged; the delta cannot escape.
     pub(crate) fn ensure_owned(&mut self,points:usize,bytes:usize)->Result<(),NetworkError>{
