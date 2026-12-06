@@ -9,6 +9,7 @@ pub(super) struct Kept {
 pub(super) struct Boundary {
     chunk: usize,
     vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
     count: u32,
 }
 pub(crate) struct GpuPair {
@@ -36,7 +37,11 @@ impl GpuPair {
                 .iter()
                 .map(|p| p.indices.as_ref().map_or(0, wgpu::Buffer::size))
                 .sum::<u64>()
-            + self.boundary.iter().map(|p| p.vertices.size()).sum::<u64>()
+            + self
+                .boundary
+                .iter()
+                .map(|p| p.vertices.size() + p.indices.size())
+                .sum::<u64>()
     }
     pub(super) fn upload(
         r: &crate::Renderer,
@@ -74,7 +79,13 @@ impl GpuPair {
                     bytemuck::cast_slice(&b.vertices),
                     wgpu::BufferUsages::VERTEX,
                 )?,
-                count: b.vertices.len().try_into()?,
+                indices: crate::buffer_upload::create(
+                    &r.device,
+                    "weir boundary lossless original triangle indices",
+                    bytemuck::cast_slice(&b.indices),
+                    wgpu::BufferUsages::INDEX,
+                )?,
+                count: b.indices.len().try_into()?,
             });
         }
         let vertices = crate::buffer_upload::create(
@@ -169,7 +180,8 @@ impl GpuPair {
         if let Ok(i) = self.boundary.binary_search_by_key(&chunk, |k| k.chunk) {
             let p = &self.boundary[i];
             pass.set_vertex_buffer(0, p.vertices.slice(..));
-            pass.draw(0..p.count, 0..1);
+            pass.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..p.count, 0, 0..1);
             stats.land_use_base_draws += 1;
             stats.world_draws += 1;
             stats.triangles += u64::from(p.count) / 3;

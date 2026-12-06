@@ -1,5 +1,29 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R127 on 6 December
+
+R126's three strict gates, both builds and16 affected cases pass. The immediate
+civilian admission correction additionally passes the existing callback, tram
+alighter and waiting-queue cases. Frozen c6038322/source268f clears that lookup
+failure and advances872 steps; its whole route1796554933829-22348 then holds on a
+physical wire pole whose standing page was retired under GPU pressure. The pole
+already has a paid exact actor mesh. Standing actor fallback while no static
+ticket exists separates its physical admission from that optional upload, with
+no extra bank/Queue budget or invented geometry. Corrected runtime pending.
+
+Frozen browser3031/sourceb8 reaches required-page upload but refuses it before
+the first frame (fresh QA1796554198424-25464). The original generic recovery
+message discards the actual quote; the owner returned a bounded diagnostic
+checkpoint, retaining the fit task. Geometry, actor, target and Queue ownership
+will be measured before changing admission; no cap/content reduction.
+
+The riverbank owner found a concrete missing layer: actual4_0 rejected the
+1,294,024-byte water/quay pair against its1MiB SourceAux bound. Lossless indexing
+of all44-byte boundary attributes and an indexed draw path are returned; real
+complete-producer fit and representative views remain pending. The surveyed
+height notch is authored and remains unchanged. Clean release-plan/build recipe
+c35 is integrated with11 focused owner tests; it is not an actual release build.
+
 ## Current integration, R126 on 6 December
 
 Candidate b8aa59f8 integrates complete parked mission membership/insertion order,

@@ -210,3 +210,92 @@ fn actual_weir_pair_credit() -> Result<()> {
     eprintln!("WATER_PAIR_ADMITTED actual_normal_tiles={admitted}");
     Ok(())
 }
+
+/// Exact consumer/spacing of the accepted ColdHalf riverbank failure. This does
+/// not request an R1 capture or substitute the default ground recipe.
+#[test]
+#[ignore = "actual ColdHalf Ujezd4_0 complete paired bank/integrity; no game/GPU"]
+fn actual_cold_half_weir_pair_4_0() -> Result<()> {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let spacing = crate::ground_quality::Spacing { fine: 2., flat: 8. };
+    let mut input =
+        ready(TileBytes::fetch(&files, &index, TileId(4, 0)))?.with_ground_spacing(spacing)?;
+    ready(input.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+    let p =
+        input
+            .build_with_sources_and_coverage_and_bins(index, Some(sources), &[], None, || false)?;
+    assert!(p.world.source_ground);
+    assert_eq!(p.world.render_spacing, Some(spacing));
+    assert!(p.physics.as_ref().is_ok_and(Option::is_none));
+    assert_eq!(
+        p.source_digest,
+        [
+            242, 134, 27, 101, 186, 36, 173, 93, 17, 234, 135, 71, 42, 74, 213, 14, 159, 32, 125,
+            58, 98, 254, 133, 32, 186, 229, 98, 240, 250, 70, 224, 214
+        ]
+    );
+    let points = [
+        [513.42, -443.85],
+        [509., -452.],
+        [509., -460.],
+        [509., -468.],
+    ];
+    let support = points.map(|[x, y]| p.world.ground(x, y).to_bits());
+    let bank = super::weir::prepare(
+        &p.world,
+        &p.chunks,
+        p.source_digest,
+        Budget {
+            preparation_bytes: PREPARATION_BYTES,
+            retained_bytes: OUTPUT_BYTES,
+        },
+        &|| false,
+    )?;
+    bank.check(&p.world, p.source_digest)?;
+    let pair = bank.pair().context("actual complete Source pair")?;
+    assert!(pair.matches(&Arc::downgrade(&p.chunks)));
+    assert!(
+        bank.parts
+            .iter()
+            .any(|p| p.kind == Kind::Rim && !p.indices.is_empty())
+    );
+    assert!(
+        bank.parts
+            .iter()
+            .any(|p| p.kind == Kind::Open && !p.indices.is_empty())
+    );
+    assert!(pair.stats.boundary_indices > pair.stats.boundary_vertices);
+    for row in &pair.boundary {
+        assert!(row.indices.len().is_multiple_of(3));
+        assert!(row.chunk < p.chunks.len());
+        assert!(
+            row.indices
+                .iter()
+                .all(|&i| (i as usize) < row.vertices.len())
+        );
+        assert!(row.vertices.iter().all(|v| {
+            v.position
+                .iter()
+                .chain(&v.normal)
+                .chain(&v.color)
+                .chain(&v.uv)
+                .all(|x| x.is_finite())
+        }));
+    }
+    assert_eq!(points.map(|[x, y]| p.world.ground(x, y).to_bits()), support);
+    // The survey's real quay opening/notch remains intact; this fix restores
+    // the refused Source picture and never flattens or changes its support.
+    assert!(f64::from_bits(support[1]) - f64::from_bits(support[2]) > 4.);
+    assert!(f64::from_bits(support[3]) - f64::from_bits(support[2]) > 4.);
+    assert!(bank.retained_bytes() <= OUTPUT_BYTES);
+    assert!(bank.stats.preparation_peak <= PREPARATION_BYTES);
+    assert!(bank.stats.work <= super::weir::WORK);
+    eprintln!(
+        "WATER_COLD_HALF_PAIR {}",
+        serde_json::json!({"tile":[4,0],"aux":bank.retained_bytes(),"gpu":bank.gpu_bytes(),"work":bank.stats.work,"peak":bank.stats.preparation_peak,"pair":pair.stats,"unchanged_support":support})
+    );
+    Ok(())
+}

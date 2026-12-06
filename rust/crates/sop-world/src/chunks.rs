@@ -168,17 +168,7 @@ fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<C
             let mut lookup = HashMap::<[u32; 11], u32>::new();
             for first in batch {
                 for v in &mesh.vertices[*first..*first + 3] {
-                    let mut key = [0; 11];
-                    for (i, x) in v
-                        .position
-                        .iter()
-                        .chain(&v.normal)
-                        .chain(&v.color)
-                        .chain(&v.uv)
-                        .enumerate()
-                    {
-                        key[i] = if normalize_zero && *x == 0. { 0 } else { x.to_bits() };
-                    }
+                    let key = vertex_key(v, normalize_zero);
                     let index = *lookup.entry(key).or_insert_with(|| {
                         let i = chunk.vertices.len() as u32;
                         for a in 0..3 {
@@ -196,4 +186,24 @@ fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<C
         }
     }
     Ok(chunks)
+}
+
+/// Exact complete vertex identity, shared by immutable indexed boundary packets.
+pub(crate) fn vertex_key(v: &crate::Vertex, normalize_zero: bool) -> [u32; 11] {
+    let mut key = [0; 11];
+    for (i, x) in v
+        .position
+        .iter()
+        .chain(&v.normal)
+        .chain(&v.color)
+        .chain(&v.uv)
+        .enumerate()
+    {
+        key[i] = if normalize_zero && *x == 0. {
+            0
+        } else {
+            x.to_bits()
+        };
+    }
+    key
 }
