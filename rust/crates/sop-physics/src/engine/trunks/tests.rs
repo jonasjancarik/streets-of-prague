@@ -61,7 +61,10 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     for row in r2["nearby_four_wheel"].as_array().unwrap(){
         let mass=row["readback"]["mass"].as_f64().unwrap();
         let class=serde_json::from_value(row["class"].clone()).unwrap();
-        let dims=sop_core::vehicle::profiles().filter(|p|p.class==class&&p.body_style==sop_core::vehicle::BodyStyle::Default&&p.spec.mass==mass).map(|p|sop_core::driving::Car::from_profile(p,0.,0.,0.).unwrap().dimensions()).reduce(|a,b|sop_core::vehicle::Dimensions{length:a.length.max(b.length),width:a.width.max(b.width),height:a.height.max(b.height)}).unwrap();
+        // Rapier retains inverse mass and exposes its reciprocal: genuine
+        // nominal1700 reads back1700.0000000000002. Authenticate that exact
+        // representation, not an epsilon or a guessed replacement profile.
+        let dims=sop_core::vehicle::profiles().filter(|p|p.class==class&&p.body_style==sop_core::vehicle::BodyStyle::Default&&(p.spec.mass==mass||p.spec.mass.recip().recip()==mass)).map(|p|sop_core::driving::Car::from_profile(p,0.,0.,0.).unwrap().dimensions()).reduce(|a,b|sop_core::vehicle::Dimensions{length:a.length.max(b.length),width:a.width.max(b.width),height:a.height.max(b.height)}).unwrap_or_else(||panic!("no authentic Source profile for captured class{class:?} mass{mass:?}"));
         add(&row["readback"],dims);
     }
     for row in r2["ridden_bikes"].as_array().unwrap(){let kind=match row["readback"]["kind"].as_str().unwrap(){"bike"=>sop_core::two_wheel::Kind::Bike,"moto"=>sop_core::two_wheel::Kind::Moto,_=>panic!("actual source two-wheel")};add(&row["readback"],sop_core::driving::Car::from_two_wheel(kind,0.,0.,0.).unwrap().dimensions());}
