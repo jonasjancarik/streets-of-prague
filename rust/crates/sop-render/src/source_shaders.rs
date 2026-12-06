@@ -380,6 +380,8 @@ mod tests {
             ("SimplePeople",crate::simple_people::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
             ("SimplePeopleBase",crate::simple_people::shader(Some(crate::source_scene::SourceProfile::BaseLightingNoPost))),
             ("SimplePeopleLegacy",crate::simple_people::shader(None)),
+            #[cfg(not(target_arch="wasm32"))]
+            ("SimplePeopleShadow",Ok(crate::simple_people::shadow_shader().to_owned())),
             ("GroundBags",crate::ground_bags::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
             ("GroundBagsBase",crate::ground_bags::shader(Some(crate::source_scene::SourceProfile::BaseLightingNoPost))),
             ("GroundBagsLegacy",crate::ground_bags::shader(None)),

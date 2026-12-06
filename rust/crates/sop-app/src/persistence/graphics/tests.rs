@@ -468,3 +468,11 @@ fn actual_samples_chips_preserve_opaque_source_members_and_other_consumers(){
  for samples in [0,4]{assert_eq!(prefs.edit_samples(samples,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().samples,samples);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);}
  let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();for samples in [1,2,8,u32::MAX]{assert!(prefs.with_samples(samples).is_err());assert_eq!(prefs.edit_samples(samples,&mut saved),PersistenceOutcome::Failed);}assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);assert!(!saved.map.contains_key("samples"));
 }
+
+#[test]
+fn people_shadow_chips_preserve_opaque_source_members_and_other_consumers(){
+ let mut saved=store(&[("graphics","high")]);let mut custom=object(&custom_from(Tier::High)).unwrap();custom.set("future",raw(r#"{"keep":7}"#)).unwrap();saved.map.insert("graphicsCustom".into(),custom.encode());let mut prefs=GraphicsPrefs::load(&saved);
+ let before=prefs.effective().unwrap();let next=prefs.with_people_shadows(true);let mut expected=before;expected.tier=Tier::Ultra;expected.people_simple=true;assert_eq!(next.effective().unwrap(),expected);assert!(saved.log.is_empty());assert_eq!(prefs.effective().unwrap(),before);
+ for simple in [true,false]{assert_eq!(prefs.edit_people_shadows(simple,&mut saved),PersistenceOutcome::Stored);assert_eq!(prefs.effective().unwrap().people_simple,simple);assert_eq!(GraphicsPrefs::load(&saved).effective().unwrap(),prefs.effective().unwrap());assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);let mut expected=before;expected.tier=Tier::Ultra;expected.people_simple=simple;assert_eq!(prefs.effective().unwrap(),expected);}
+ assert!(!saved.map.contains_key("people"));let unsupported=GraphicsPrefs::load(&store(&[("graphics","custom"),("graphicsCustom",r#"{"people":"future","future":{"keep":7}}"#)]));assert!(unsupported.effective().is_err());assert_eq!(member(unsupported.custom().unwrap(),"people"),r#""future""#);
+}

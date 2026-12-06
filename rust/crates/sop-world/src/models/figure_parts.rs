@@ -2,6 +2,14 @@
 use super::{Model, ModelIdentity, Values, decoder};
 use anyhow::{Context, Result, ensure};
 pub const PARTS: [&str; 6] = ["Skin", "Shirt", "Sleeve", "Trousers", "Shoes", "Hair"];
+/// figures.ts standIn: raw FigureKit bounds, six vertices and eight faces.
+/// Skinned Model vertices retain the same untransformed authored coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowShape {
+    pub positions: [[f32; 3]; 6],
+    pub indices: [u16; 24],
+}
+const _: () = assert!(std::mem::size_of::<ShadowShape>() == 120);
 pub struct PreparedFigureParts {
     parts: Vec<u32>,
     owner: ModelIdentity,
@@ -99,6 +107,40 @@ impl PreparedFigureParts {
     }
     pub fn owns(&self, model: &Model) -> bool {
         model.owns(&self.owner)
+    }
+    pub fn shadow_shape(&self, model: &Model) -> Result<ShadowShape> {
+        ensure!(self.owns(model), "figure shadow shape/model owner mismatch");
+        let mut low = [f64::INFINITY; 3];
+        let mut high = [f64::NEG_INFINITY; 3];
+        for vertex in &model.vertices {
+            for ((low,high),&v) in low.iter_mut().zip(high.iter_mut()).zip(vertex.position.iter()) {
+                let v = f64::from(v);
+                ensure!(v.is_finite(), "nonfinite source figure shadow bounds");
+                *low = low.min(v);
+                *high = high.max(v);
+            }
+        }
+        let size: [f64; 3] = std::array::from_fn(|i| high[i] - low[i]);
+        ensure!(size.into_iter().all(|v| v.is_finite() && v > 0.), "source figure shadow bounds");
+        let mid: [f64; 3] = std::array::from_fn(|i| (low[i] + high[i]) * 0.5);
+        let up = if size[1] >= size[2] { 1 } else { 2 };
+        let deep = if up == 1 { 2 } else { 1 };
+        // Source computes in JS f64, then writes the Float32 geometry once.
+        let at = |across: f64, height: f64, back: f64| {
+            let mut p = [0.; 3];
+            p[0] = mid[0] + across * size[0] * 0.5;
+            p[up] = low[up] + height * size[up];
+            p[deep] = mid[deep] + back * size[deep] * 0.5;
+            p.map(|v| v as f32)
+        };
+        let positions = [at(0., 0., 0.), at(0., 1., 0.), at(-0.55, 0.78, 0.),
+            at(0., 0.78, 0.7), at(0.55, 0.78, 0.), at(0., 0.78, -0.7)];
+        let mut indices = [0; 24];
+        for i in 0..4u16 {
+            indices[usize::from(i) * 6..usize::from(i) * 6 + 6]
+                .copy_from_slice(&[0, 2 + i, 2 + (i + 1) % 4, 1, 2 + (i + 1) % 4, 2 + i]);
+        }
+        Ok(ShadowShape { positions, indices })
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.parts.capacity() * 4

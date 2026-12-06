@@ -343,6 +343,7 @@ impl Preferences {
             PreferenceEdit::StreetDetail(on)=>return self.graphics.edit_street_detail(on,store),
             PreferenceEdit::Textures(half)=>return self.graphics.edit_textures(half,store),
             PreferenceEdit::Samples(samples)=>return self.graphics.edit_samples(samples,store),
+            PreferenceEdit::PeopleShadows(simple)=>return self.graphics.edit_people_shadows(simple,store),
             PreferenceEdit::Sharpness(chip)=>return self.graphics.edit_sharpness(chip,store),
             PreferenceEdit::Filtering(chip)=>return self.graphics.edit_filtering(chip,store),
             PreferenceEdit::LightFx(on)=>return self.graphics.edit_light_fx(on,store),
@@ -391,7 +392,7 @@ impl Preferences {
             PreferenceEdit::Radio(_)
             | PreferenceEdit::Character(_)
             | PreferenceEdit::GraphicsCustom(_)
-            | PreferenceEdit::Reflections(_)|PreferenceEdit::Water(_)|PreferenceEdit::Shadows(_)|PreferenceEdit::Look(_)|PreferenceEdit::CloseRelief(_)|PreferenceEdit::StreetDetail(_)|PreferenceEdit::GroundFine(_)|PreferenceEdit::Roof(_)|PreferenceEdit::Canopy(_)|PreferenceEdit::LightFx(_)|PreferenceEdit::Filtering(_)|PreferenceEdit::Sharpness(_)|PreferenceEdit::Textures(_)|PreferenceEdit::Samples(_) => unreachable!(),
+            | PreferenceEdit::Reflections(_)|PreferenceEdit::Water(_)|PreferenceEdit::Shadows(_)|PreferenceEdit::Look(_)|PreferenceEdit::CloseRelief(_)|PreferenceEdit::StreetDetail(_)|PreferenceEdit::GroundFine(_)|PreferenceEdit::Roof(_)|PreferenceEdit::Canopy(_)|PreferenceEdit::LightFx(_)|PreferenceEdit::Filtering(_)|PreferenceEdit::Sharpness(_)|PreferenceEdit::Textures(_)|PreferenceEdit::Samples(_)|PreferenceEdit::PeopleShadows(_) => unreachable!(),
             PreferenceEdit::Tab(v) => {
                 self.tab = v;
                 ("settingsTab", v.as_str().into())
@@ -440,6 +441,7 @@ pub enum PreferenceEdit {
     Sharpness(u8),
     Textures(bool),
     Samples(u32),
+    PeopleShadows(bool),
     Look(bool),
     CloseRelief(bool),
     StreetDetail(bool),

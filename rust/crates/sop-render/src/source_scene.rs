@@ -123,6 +123,7 @@ pub struct SourceFramePacket {
     precipitation:Option<crate::precipitation::Input>,
     street_lamps:Option<crate::street_lamps::Input>,
     sun_shadows:Option<crate::sun_shadows::Input>,
+    people_simple:bool,
     post:Option<crate::source_post::PostFrame>,
     /// Source wet-street mirror (mirror.ts renderMirror) for this camera/extent.
     mirror:Option<crate::source_mirror::MirrorFrame>,
@@ -157,6 +158,7 @@ pub(crate) struct AtmosphericFrame {
     pub view: AtmosphereView,
 }
 impl SourceFramePacket {
+    pub fn with_people_shadows(mut self,simple:bool)->Self{self.people_simple=simple;self}
     pub fn with_standing_signs(mut self,enabled:bool)->Self{self.standing_signs=enabled;self}
     pub fn with_charles_stone(mut self,street:bool)->Result<Self>{let cut=self.native_windows.as_ref().context("Charles actual Source cut frame")?.source_cut();self.charles_stone=Some(crate::charles_stone::Input{street,cut});Ok(self)}
     pub fn with_charles_statues(mut self,mask:u64,detail:bool)->Self{self.charles_statues=(mask,detail);self}
@@ -207,7 +209,7 @@ impl SourceFramePacket {
             native_asphalt: None,
             native_pavement:false,
             native_passages:false,
-            native_setts:false,land_use:None,mapped_fences:None,street_vegetation:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,sun_shadows:None,
+            native_setts:false,land_use:None,mapped_fences:None,street_vegetation:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,sun_shadows:None,people_simple:false,
             post:None,
             mirror:None,
             charles_arches:false,standing_signs:false,
@@ -1463,6 +1465,8 @@ impl Renderer {
         self.check_near_city_drivers_source()?;
         self.check_city_cycles_source()?;
         self.check_simple_people_source()?;
+        #[cfg(not(target_arch="wasm32"))]
+        ensure!(!packet.people_simple||self.simple_people.as_ref().is_none_or(|p|p.simple_shadow_ready()),"Source FigureKit stand-in not prepared");
         self.check_ground_bags_source()?;
         self.check_trams_source()?;
         self.check_buses_source()?;self.check_heavy_road_source()?;
@@ -2649,8 +2653,9 @@ impl Renderer {
   let Some(shared)=&self.shared_atmosphere else{return Ok(());};let maps=&shared.sun_shadows;
   let Some(mut input)=packet.sun_shadows else{maps.coverage.store(false,std::sync::atomic::Ordering::Relaxed);*maps.last.lock().unwrap()=None;stats.upload_calls+=1;stats.upload_bytes+=80;self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]}));return Ok(());};
   input.uniform.control[2]=maps.blur/maps.size as f32;
+  input.people_simple=packet.people_simple&&!self.ground_picture_street;
   maps.coverage.store(input.coverage_ready,std::sync::atomic::Ordering::Relaxed);
-  let mut last=maps.last.lock().unwrap();if !maps.every_frame&&last.is_some_and(|p|input.owner_epoch==p.owner_epoch&&input.uniform.matrix==p.uniform.matrix&&input.milliseconds>=p.milliseconds&&input.milliseconds-p.milliseconds<24.&&(0..3).map(|i|(f64::from(input.camera.eye[i])-f64::from(p.camera.eye[i])).powi(2)).sum::<f64>()<=25.){return Ok(());}*last=Some(input);drop(last);
+  let mut last=maps.last.lock().unwrap();if !maps.every_frame&&last.is_some_and(|p|input.owner_epoch==p.owner_epoch&&input.people_simple==p.people_simple&&input.uniform.matrix==p.uniform.matrix&&input.milliseconds>=p.milliseconds&&input.milliseconds-p.milliseconds<24.&&(0..3).map(|i|(f64::from(input.camera.eye[i])-f64::from(p.camera.eye[i])).powi(2)).sum::<f64>()<=25.){return Ok(());}*last=Some(input);drop(last);
   self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&input.uniform));self.queue.write_buffer(&maps.camera,0,bytemuck::bytes_of(&input.caster));stats.upload_calls+=2;stats.upload_bytes+=160;
   let source=self.source_scene.as_ref().context("sun shadow Source scene")?;let view=maps.texture.create_view(&Default::default());let mut d=DrawStats::default();
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});
@@ -2705,7 +2710,7 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let (Some(p),Some(n))=(&self.formed_coupe,&self.near_city_cars)&&n.formed_coupe_active(){for glass in [false,true]{let counts=p.ready.draw_sun_shadow(&mut pass,n,glass);d.actor_draws+=counts.draws;d.triangles+=counts.triangles;}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.near_city_drivers{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.city_cycles{p.draw_sun_shadow(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));}
-  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.simple_people{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.simple_people{p.draw_sun_shadow(&mut pass,&mut d,true,input.people_simple);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.ground_bags{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_bins{p.draw_sun_shadow(&mut pass,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.refuse_bins{p.draw(&mut pass,&mut d,true);}

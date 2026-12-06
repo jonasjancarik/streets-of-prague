@@ -16,6 +16,7 @@ pub struct Uniform {pub matrix:[[f32;4];4],pub control:[f32;4]}
 const _:()=assert!(std::mem::size_of::<Uniform>()==80);
 #[derive(Clone,Copy,Debug)]
 pub struct Input {
+    pub(crate) people_simple:bool,
     pub(crate) camera:crate::CameraUniform,
     pub(crate) milliseconds:f64,
     pub coverage_ready:bool,
@@ -49,7 +50,7 @@ impl Input {
         ensure!(matrix.into_iter().flatten().all(f32::is_finite),"sun shadow finite f32 matrix");
         let mut interest=Interest::receiver([centre[0],-centre[2]],height,fov,aspect,screen_up);
         let span=(high-low).max(0.);let reach=if sz.y>0.000001{span/sz.y}else{1e9};let shift=[sz.x*reach,-sz.z*reach];for a in 0..2{interest.bounds[0][a]=(interest.bounds[0][a]+shift[a].min(0.)).max(interest.centre[a]-400.);interest.bounds[1][a]=(interest.bounds[1][a]+shift[a].max(0.)).min(interest.centre[a]+400.);}
-        Ok(Self{camera,milliseconds,owner_epoch,coverage_ready:false,interest,uniform:Uniform{matrix,control:[-0.0004,0.4,1./SIZE as f32,1.]},caster:crate::CameraUniform{view_projection:matrix,eye:[eye.x as f32,eye.y as f32,eye.z as f32,1.]}})
+        Ok(Self{people_simple:false,camera,milliseconds,owner_epoch,coverage_ready:false,interest,uniform:Uniform{matrix,control:[-0.0004,0.4,1./SIZE as f32,1.]},caster:crate::CameraUniform{view_projection:matrix,eye:[eye.x as f32,eye.y as f32,eye.z as f32,1.]}})
     }
     pub(crate) fn check(&self,camera:&crate::CameraUniform)->Result<()> {ensure!(bytemuck::bytes_of(&self.camera)==bytemuck::bytes_of(camera),"sun shadow final camera/source frame mismatch");Ok(())}
 }
@@ -155,7 +156,7 @@ impl Interest{
 }
 
 #[derive(serde::Serialize)]
-pub struct Status{pub map_passes:u64,pub world_draws:u64,pub actor_draws:u64,pub vegetation_draws:u64,pub active:bool,pub coverage_ready:bool,pub size:u32,pub gpu_bytes:u64,pub gpu_allowance_bytes:u64,pub cpu_allowance_bytes:usize,pub owner_epoch:Option<u64>,pub interest:Option<Interest>,pub refresh_ms:u32,pub lamplight_shadows:bool,pub ultra_filter:bool}
+pub struct Status{pub people_simple:Option<bool>,pub map_passes:u64,pub world_draws:u64,pub actor_draws:u64,pub vegetation_draws:u64,pub active:bool,pub coverage_ready:bool,pub size:u32,pub gpu_bytes:u64,pub gpu_allowance_bytes:u64,pub cpu_allowance_bytes:usize,pub owner_epoch:Option<u64>,pub interest:Option<Interest>,pub refresh_ms:u32,pub lamplight_shadows:bool,pub ultra_filter:bool}
 impl crate::Renderer{
- pub fn sun_shadow_status(&self,epoch:u64)->Option<Status>{let maps=&self.shared_atmosphere.as_ref()?.sun_shadows;let last=maps.last.lock().unwrap();let [map_passes,world_draws,actor_draws,vegetation_draws]=*maps.counts.lock().unwrap();Some(Status{map_passes,world_draws,actor_draws,vegetation_draws,active:last.is_some(),coverage_ready:last.is_some_and(|i|i.owner_epoch==epoch)&&maps.coverage.load(std::sync::atomic::Ordering::Relaxed),size:maps.size,gpu_bytes:u64::from(maps.size).pow(2)*4+(GPU_BYTES-TEXTURE_BYTES),gpu_allowance_bytes:u64::from(maps.size).pow(2)*4+(GPU_ALLOWANCE_BYTES-TEXTURE_BYTES),cpu_allowance_bytes:CPU_BYTES,owner_epoch:last.map(|i|i.owner_epoch),interest:last.map(|i|i.interest),refresh_ms:if maps.every_frame{0}else{24},lamplight_shadows:false,ultra_filter:self.shadow_quality().soft})}
+ pub fn sun_shadow_status(&self,epoch:u64)->Option<Status>{let maps=&self.shared_atmosphere.as_ref()?.sun_shadows;let last=maps.last.lock().unwrap();let [map_passes,world_draws,actor_draws,vegetation_draws]=*maps.counts.lock().unwrap();Some(Status{people_simple:last.map(|i|i.people_simple),map_passes,world_draws,actor_draws,vegetation_draws,active:last.is_some(),coverage_ready:last.is_some_and(|i|i.owner_epoch==epoch)&&maps.coverage.load(std::sync::atomic::Ordering::Relaxed),size:maps.size,gpu_bytes:u64::from(maps.size).pow(2)*4+(GPU_BYTES-TEXTURE_BYTES),gpu_allowance_bytes:u64::from(maps.size).pow(2)*4+(GPU_ALLOWANCE_BYTES-TEXTURE_BYTES),cpu_allowance_bytes:CPU_BYTES,owner_epoch:last.map(|i|i.owner_epoch),interest:last.map(|i|i.interest),refresh_ms:if maps.every_frame{0}else{24},lamplight_shadows:false,ultra_filter:self.shadow_quality().soft})}
 }

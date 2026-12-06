@@ -14,11 +14,19 @@ fn actual_source_parts_match_retained_vat_vertices_and_refuse_changed_owner_or_g
     let parts = PreparedFigureParts::prepare(&m, &bytes).unwrap();
     assert_eq!(parts.parts().len(), m.vertices.len());
     assert!(parts.owns(&m));
+    let shape=parts.shadow_shape(&m).unwrap();
+    // Existing genuine figures.glb through Source figures.ts standIn arithmetic
+    // (f64 bounds/arithmetic, one final Float32 write), not an invented human.
+    let expected=[1025758987,0,0,1025758987,1071980216,0,3175390117,1068676782,0,
+        1025758987,1068676782,1044987184,1040388719,1068676782,0,1025758987,1068676782,3192470832];
+    assert_eq!(shape.positions.into_iter().flatten().map(f32::to_bits).collect::<Vec<_>>(),expected);
+    assert_eq!(shape.indices,[0,2,3,1,3,2,0,3,4,1,4,3,0,4,5,1,5,4,0,5,2,1,2,5]);
     for role in 0..6 {
         assert!(parts.parts().contains(&role));
     }
     let (other, _) = model();
     assert!(!parts.owns(&other));
+    assert!(parts.shadow_shape(&other).is_err());
     m.indices.swap(0, 1);
     assert!(PreparedFigureParts::prepare(&m, &bytes).is_err());
     println!(
