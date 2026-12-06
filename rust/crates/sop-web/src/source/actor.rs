@@ -27,6 +27,12 @@ impl Upload {
         anyhow::ensure!(ready.acknowledges(&self.queue),"actual aircraft upload Queue receipt");
         self.loan=None;Ok(())
     }
+    pub fn retained_metro_markers(mut self,ready:&sop_render::metro_markers::ReadyMetroMarkers)->Result<Self>{
+        anyhow::ensure!(ready.acknowledges(&self.queue),"actual Metro marker upload Queue receipt");self.acknowledged=true;Ok(self)
+    }
+    pub fn retained_metro_ride(mut self,ready:&sop_render::metro_ride::ReadyMetroRide)->Result<Self>{
+        anyhow::ensure!(ready.acknowledges(&self.queue),"actual Metro ride upload Queue receipt");self.acknowledged=true;Ok(self)
+    }
     /// ACK does not retire a still-owned candidate bank. Keep its full credit
     /// through Source-result waiting and old-bank replacement/publication.
     pub fn retained_people(mut self,ready:&sop_render::city_avatars::ReadyPolicePoseRoom)->Result<Self>{

@@ -31,7 +31,7 @@ fn decorated_ground(i:Output,c0:vec3<f32>,front:bool)->vec4<f32>{
  c*=source_ground_relief(p);let w=asphalt_frame.weather;var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
  if(wet>.01){c*=mix(1.,.6,wet);let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;if(w.w>.01){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);let snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));c=mix(c,mix(snow*vec3(.72,.7,.68),snow,w.z*w.z),cover);shine*=1.-cover;}
- let normal=normalize(select(-i.normal,i.normal,front));var lit=source_ground_lit(c,normal,i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+ let normal=normalize(select(-i.normal,i.normal,front));c=source_dig_colour(c,i.world,true);var lit=source_ground_lit(c,normal,i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
 @fragment fn fs_court(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return decorated_ground(i,paint_colour(i),front);}
 // Source laying angle is a genuine per-piece attribute. It has a dedicated

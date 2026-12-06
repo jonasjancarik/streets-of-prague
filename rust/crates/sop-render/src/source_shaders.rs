@@ -188,6 +188,11 @@ struct SharedAtmosphere {
 @group(3) @binding(5) var<uniform> source_atmosphere:SharedAtmosphere;
 @group(3) @binding(6) var cloud_bank:texture_2d<f32>;
 @group(3) @binding(7) var source_noise:texture_2d<f32>;
+// Atmosphere304 ABI: only these audited colour alpha lanes carry presentation
+// CUT/DIG. All colour/fog/dome consumers continue reading their original RGB.
+fn source_cutaway()->vec4<f32>{return vec4(source_atmosphere.zenith.w,source_atmosphere.horizon.w,source_atmosphere.lit.w,source_atmosphere.base.w);}
+fn source_dig()->vec4<f32>{return vec4(source_atmosphere.disc.w,source_atmosphere.glow.w,source_atmosphere.dusk.w,source_atmosphere.fog_color.w);}
+fn source_cut_hidden(world:vec3<f32>)->bool{let c=source_cutaway();return c.w>0.&&world.y>c.y&&distance(world.xz,c.xz)<c.w;}
 fn source_apply_fog(rgba:vec4<f32>,depth:f32)->vec4<f32>{
  // Actual disabled sentinel is admitted only below the validated camera far.
  // Do not evaluate equal-edge smoothstep and do not invent an epsilon edge.
@@ -195,6 +200,12 @@ fn source_apply_fog(rgba:vec4<f32>,depth:f32)->vec4<f32>{
  return vec4(mix(rgba.rgb,source_atmosphere.fog_color.rgb,smoothstep(source_atmosphere.fog_control.x,source_atmosphere.fog_control.y,depth)),rgba.a);
 }
 "#;
+/// Same Source fog block for effects with no lighting/material/image input.
+pub(crate) fn fog_bindings() -> String {
+    ATMOSPHERE_BINDINGS
+        .replace("@group(3) @binding(6) var cloud_bank:texture_2d<f32>;", "")
+        .replace("@group(3) @binding(7) var source_noise:texture_2d<f32>;", "")
+}
 /// Coherent atmosphere variants only; the baseline shader function is unchanged.
 pub fn atmosphere_shader(f: Family) -> Result<String> {
     if matches!(f, Family::Dome) {
@@ -272,6 +283,10 @@ pub fn atmosphere_shader(f: Family) -> Result<String> {
     }
     let expected = if matches!(f,Family::World){3}else if matches!(f,Family::Canopy|Family::Hatch|Family::Avatar){2}else{1};
     ensure!(count == expected, "source fragment fog membership changed");
+    if matches!(f,Family::World){
+        replace(&mut s,"@fragment fn fs_main(in:Output)->@location(0) vec4<f32>{", "@fragment fn fs_main(in:Output)->@location(0) vec4<f32>{if(source_cut_hidden(in.world)){discard;}")?;
+        replace(&mut s,"@fragment fn fs_double_sided(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{", "@fragment fn fs_double_sided(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{if(source_cut_hidden(in.world)){discard;}")?;
+    }
     let lamp=crate::street_lamps::WGSL;
     let sun=crate::sun_shadows::WGSL;
     s=s.replace("return base_lambert(color,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),source_cloud(world),1.);","return base_lambert(color,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),source_cloud(world),1.)+color*source_lamp_light(world,n,false);");
@@ -305,10 +320,43 @@ mod tests {
         fn portable(source:&str)->Result<(),String>{
             use wgpu::naga::{self,back::glsl};
             let limits=wgpu::Limits::downlevel_webgl2_defaults();
+            let mosaic=source.contains("@fragment fn fs_tram_mosaic(");
+            if mosaic{
+                let full=crate::shared_atmosphere::layout_entries_portable();
+                let reduced=crate::shared_atmosphere::tram_layout_entries_portable();
+                assert_eq!(reduced.len(),19);
+                assert!(!reduced.iter().any(|e|e.binding==6));
+                for entry in &reduced{assert_eq!(Some(entry),full.iter().find(|e|e.binding==entry.binding));}
+                let camera=crate::camera_layout_entries();let material=crate::native_pavement::layout_entries();let mask=crate::static_tram::layout_entries();
+                crate::shadow_quality::portable::layout_limits(&limits,&[&camera,&material,&mask,&reduced]).map_err(|e|format!("actual mosaic bound layouts: {e:#}"))?;
+                assert!(crate::shadow_quality::portable::layout_limits(&limits,&[&camera,&material,&mask,&full]).is_err(),"the original17 bound images must still refuse");
+            }
+            let noise=source.matches("textureSampleLevel(source_noise,asphalt_noise_sampler,").count();
             let source=crate::shadow_quality::portable::adapt_source(source.into(),&limits).map_err(|e|format!("GLES resource preflight: {e:#}"))?;
+            if mosaic{assert!(!source.contains("cloud_bank"));}
+            if noise>0{
+                assert!(!source.contains("textureSampleLevel(source_noise,asphalt_noise_sampler,"));
+                assert!(source.matches("textureSampleLevel(source_noise,cloud_sampler,").count()>=noise);
+                // Same one-level explicit-LOD0 SourceNoise rules. The gritty
+                // image and its authored mip filtering remain a different owner.
+                let cloud=crate::shared_lighting::sampler(true);let original=crate::sky_textures::noise_sampler_descriptor();
+                assert_eq!(cloud.address_mode_u,original.address_mode_u);assert_eq!(cloud.address_mode_v,original.address_mode_v);
+                assert_eq!(cloud.mag_filter,original.mag_filter);assert_eq!(cloud.min_filter,original.min_filter);
+                assert_eq!(cloud.anisotropy_clamp,1);assert_eq!(original.anisotropy_clamp,1);
+                assert_eq!(cloud.lod_min_clamp,0.);assert_eq!(cloud.lod_max_clamp,0.);
+                assert_eq!(crate::sky_textures::NOISE_R8.len(),256*256);
+            }
             let module=naga::front::wgsl::parse_str(&source).map_err(|e|e.emit_to_string(&source))?;
             let caps=if source.contains("texture_cube_array"){naga::valid::Capabilities::CUBE_ARRAY_TEXTURES}else{naga::valid::Capabilities::empty()};
             let info=naga::valid::Validator::new(naga::valid::ValidationFlags::all(),caps).validate(&module).map_err(|e|format!("GLES adapted WGSL: {e:?}"))?;
+            if source.contains("@interpolate(flat) source_ground:u32"){
+                let output=module.types.iter().find(|(_,ty)|ty.name.as_deref()==Some("Output")).map(|(_,ty)|ty).ok_or("actual tram Output absent")?;
+                let naga::TypeInner::Struct{members,..}=&output.inner else{return Err("actual tram Output is not a struct".into());};
+                let field=members.iter().find(|m|m.name.as_deref()==Some("source_ground")).ok_or("actual ground discriminator absent")?;
+                if !matches!(field.binding,Some(naga::Binding::Location{location:7,interpolation:Some(naga::Interpolation::Flat),..}))||!matches!(module.types[field.ty].inner,naga::TypeInner::Scalar(naga::Scalar{kind:naga::ScalarKind::Uint,width:4})){return Err("actual Source ground discriminator must remain flat u32 at7".into());}
+                let users=members.iter().filter(|m|matches!(m.binding,Some(naga::Binding::Location{..}))).count();
+                if users!=8||users+2>16{return Err(format!("actual tram varying envelope {users}+Position/FrontFacing exceeds admitted16"));}
+            }
             for soft in [0.,1.]{
                 let mut constants=naga::back::PipelineConstants::default();
                 if module.overrides.iter().any(|(_,v)|v.name.as_deref()==Some(crate::shadow_quality::FILTER_OVERRIDE)){constants.insert(crate::shadow_quality::FILTER_OVERRIDE.into(),soft);}
@@ -319,6 +367,7 @@ mod tests {
                     let options=glsl::Options{version:if source.contains("texture_cube_array"){glsl::Version::Desktop(430)}else{glsl::Version::Embedded{version:310,is_webgl:false}},..Default::default()};
                     let pipeline=glsl::PipelineOptions{shader_stage:entry.stage,entry_point:entry.name.clone(),multiview:None};
                     let reflection=glsl::Writer::new(&mut output,&active,&active_info,&options,&pipeline,Default::default()).map_err(|e|format!("GLES {:?}/{} soft={soft} setup: {e:?}",entry.stage,entry.name))?.write().map_err(|e|format!("GLES {:?}/{} soft={soft} write: {e:?}",entry.stage,entry.name))?;
+                    if entry.stage==naga::ShaderStage::Vertex&&matches!(entry.name.as_str(),"vs_static_tram"|"vs_deck_paint")&&(!output.contains("gl_InstanceID")||!output.contains("naga_vs_first_instance")){return Err(format!("GLES {} lost actual Source level first_instance transport",entry.name));}
                     let binding=|h:naga::Handle<naga::GlobalVariable>|active.global_variables[h].binding.as_ref().map(|b|(b.group,b.binding)).expect("bound actual GLES image");
                     for(name,mapping)in &reflection.texture_mapping{
                         let key=binding(mapping.texture);

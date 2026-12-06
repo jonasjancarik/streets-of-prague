@@ -304,6 +304,10 @@ pub struct Crowd {
     sides: BTreeMap<u64, Sides>,
     segments: Vec<IndexedSegment>,
     indexed: Vec<Arc<WalkEdge>>,
+    // Sequential running length through each indexed edge, and Source's
+    // anywhere() total in its own summation order; same lease as `indexed`.
+    reach: Vec<f64>,
+    total_length: f64,
     turn_opts: Vec<(Arc<WalkEdge>, bool)>,
     index_allocation: Option<OwnedAllocation>,
     _allocation: OwnedAllocation,
@@ -360,6 +364,8 @@ impl Crowd {
             sides: BTreeMap::new(),
             segments: Vec::new(),
             indexed: Vec::new(),
+            reach: Vec::new(),
+            total_length: 0.,
             turn_opts,
             index_allocation: None,
             _allocation: allocation,
@@ -464,6 +470,7 @@ impl Crowd {
         Self::roster_bytes(self.limits)
             + self.cache_bytes
             + self.indexed.capacity() * std::mem::size_of::<Arc<WalkEdge>>()
+            + self.reach.capacity() * std::mem::size_of::<f64>()
             + self.segments.capacity() * std::mem::size_of::<IndexedSegment>()
             + 256
     }

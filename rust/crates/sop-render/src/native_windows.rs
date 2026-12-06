@@ -42,6 +42,7 @@ impl WindowUniform{
     }
 }
 impl NativeWindowFrame {
+    pub(crate) fn with_cut(mut self,cut:[f32;4])->Self{self.stone=self.stone.with_cut(cut);self.uniform.cut=cut;self}
     pub fn new(display: NativeDisplayFrame, room_detail: bool) -> Self {
         let stone = display.stone();
         let p: &[f32] = bytemuck::cast_slice(display.uniform_bytes());

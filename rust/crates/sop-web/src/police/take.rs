@@ -7,10 +7,10 @@ impl Police{
     pub fn cancel_take(&mut self)->bool{let was=self.pending_take.take().is_some();self.take_support=None;if was{self.owner.shot_readiness(None);}was}
 
     #[allow(clippy::too_many_arguments,reason="Actual E proof, existing linear transfer and shared policy/body owners")]
-    pub(crate) fn take(&mut self,id:CityActorId,owner:&mut crate::van::Owner,scene:&sop_physics::Scene,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&crate::native_crowd::NativeCrowd,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,world:&impl Ground,renderer:&sop_render::Renderer,random:&mut SessionRandom)->Result<()>{
+    pub(crate) fn take(&mut self,id:CityActorId,owner:&mut crate::van::Owner,scene:&sop_physics::Scene,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&crate::native_crowd::NativeCrowd,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,world:&impl Ground,renderer:&sop_render::Renderer,random:&mut SessionRandom,recovery:&crate::recovery::Recovery)->Result<()>{
         let scope=self.scope.context("Police E actual accepted Source visibility frame")?;
         ensure!(owner.epoch==scope.epoch&&scene.owns_index(index)&&scene.r2_acknowledged(scope.epoch).map_err(|e|anyhow::anyhow!("Police E Scene phase: {e:?}"))?,"Police E actual same acknowledged Scene");
-        ensure!(!self.arrest.active()&&self.recovery.state.frozen<=0.&&ids.is_live(id)&&renderer.police_cars_ready(&self.assets.models.bodies),"Police E actual player/picture/full-ID readiness");
+        ensure!(!self.arrest.active()&&recovery.state.frozen<=0.&&ids.is_live(id)&&renderer.police_cars_ready(&self.assets.models.bodies),"Police E actual player/picture/full-ID readiness");
         ensure!(scene.r2_ridden_ids().any(|key|key==id),"chosen Police awaits actual finite admission");
         if owner.player.original_present()&&owner.player.retained_transform(crate::native_motion::Key::Foreground).is_none(){owner.player.prepare_original(game,world).map_err(|e|anyhow::anyhow!("same Police Original body: {e:?}"))?;}
         let next=scene.r2_next_sequence().map_err(|e|anyhow::anyhow!("same Police finite sequence: {e:?}"))?;

@@ -36,7 +36,7 @@ pub(super) struct BrowserGpu {
 }
 impl BrowserGpu {
     pub(super) fn shadow_recipe_cpu_bytes(&self)->usize{self._recipe_cpu.as_ref().map_or(0,|p|p.bytes())}
-    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,cold:Cold,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Self> {
+    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,cold:Cold,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Box<Self>> {
         let Cold{streamed,quality,rows,shadow,recipe_cpu}=cold;
         let backends = match backend {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
@@ -108,13 +108,16 @@ impl BrowserGpu {
         surface.configure(&renderer.device, &config);
         let depth = (!materials).then(||renderer.texture(width,height,true).create_view(&Default::default()));
 
-        Ok(Self {
+        // The host already retains this owner in a Box. Return that same
+        // allocation rather than carrying another complete Renderer through
+        // every enclosing async result on the bounded Wasm stack.
+        Ok(Box::new(Self {
             surface,
             renderer,
             config,
             depth,
             target:None,target_credit:None,target_failed_credit:None,device_ratio:1.,shadow_failed:None,_recipe_cpu:recipe_cpu,
-        })
+        }))
     }
     pub async fn prepare_materials(&mut self,request:Materials<'_>)->Result<()> {
         let Materials{pixels,mvp,input,camera,ambient,volume,resolution}=request;
@@ -202,7 +205,7 @@ impl BrowserGpu {
         self.publish_target(target);self.device_ratio=device_ratio;Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="One actual accepted camera/weather/body packet, shared across Source post and scene")]
-    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings,mist:Option<([f64;3],f64)>,volume:(u64,Option<(u64,u32)>),post_scene:&sop_render::source_post::PostScene,sky:&sop_render::atmosphere::SourceSkyFrame,fade:f32)->Result<sop_render::diagnostics::DrawStats>{
+    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input,weather:&crate::weather::State,ground:Option<f64>,radius:f64,post:sop_render::source_post::PostSettings,mist:Option<([f64;3],f64)>,volume:(u64,Option<(u64,u32)>),post_scene:&sop_render::source_post::PostScene,sky:&sop_render::atmosphere::SourceSkyFrame,fade:f32,metro:bool)->Result<sop_render::diagnostics::DrawStats>{
         let target=self.target.as_ref().context("Source HDR target absent")?;
         let precipitation=ground.map(|ground|sop_render::precipitation::Input::from_source(sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],aspect:target.extent().aspect(),street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather,sky)?.with_mist_origin(mist)?.with_local_mist(&sop_render::precipitation::View{camera,extent:[target.extent().width(),target.extent().height()],aspect:target.extent().aspect(),street:input.street,ground,radius,time:weather.time,cover:weather.cover},input.weather.mist,sky,if volume.1.is_some(){u32::try_from(volume.0)?}else{0},volume.1)).transpose()?;
         self.renderer.precipitation_cover(&weather.pixels,weather.published)?;
@@ -211,7 +214,7 @@ impl BrowserGpu {
             .with_native_asphalt(sop_render::native_asphalt::Input::from_source(input.weather.wet,input.weather.cover,input.weather.cleared,input.weather.rain,input.clock,input.street)?.with_visual_time(input.phase)?)?
             .with_native_pavement()?.with_native_setts()?;
         if let Some(precipitation)=precipitation{packet=packet.with_precipitation(precipitation)?;}
-        packet=packet.with_screen_fade(fade)?.with_post(post,post_scene,camera,target.extent())?;
+        packet=packet.with_metro_ride(metro).with_screen_fade(fade)?.with_post(post,post_scene,camera,target.extent())?;
         let format=match self.config.format.remove_srgb_suffix(){wgpu::TextureFormat::Rgba8Unorm=>sop_render::source_scene::OutputFormat::Rgba8Unorm,wgpu::TextureFormat::Bgra8Unorm=>sop_render::source_scene::OutputFormat::Bgra8Unorm,_=>bail!("Source output format")};
         self.renderer.draw_source_frame(target,sop_render::source_scene::OutputAttachment{view,extent:target.extent().viewport(),format},camera,&packet)
     }

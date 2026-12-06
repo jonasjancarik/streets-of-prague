@@ -1,6 +1,7 @@
 use super::*;
 
 const NATIVE: Supports = Supports {
+    tunnels:true,
     crowd_density:true,traffic_density:true,
     people_shadows:false,probe:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
@@ -14,6 +15,7 @@ const NATIVE: Supports = Supports {
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
+    tunnels:false,
     crowd_density:false,traffic_density:false,
     people_shadows:false,probe:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
@@ -27,6 +29,7 @@ const BROWSER: Supports = Supports {
 };
 fn snap() -> Snapshot {
     Snapshot {
+        tunnel_view:sop_core::source_cutaway::Mode::Normal,
         view: SourceView::Third,
         view_available: true,
         motion_blur: true,
@@ -539,7 +542,7 @@ fn unsupported_and_gated_rows_never_invent_edits() {
     assert_eq!(rows[4], line(false, "First-person controls", "-"));
     assert_eq!(rows[6], line(false, "Minimap", "Off"), "stored value shown");
     assert_eq!(
-        rows[8],
+        rows[9],
         line(true, "Crash slow motion", "On"),
         "stored crash value preserved"
     );
@@ -593,8 +596,9 @@ fn source_labels_cache_and_widths_in_both_languages() {
     assert_eq!(rows[4], line(false, "First-person controls", "F11"));
     assert_eq!(rows[5], line(false, "Graphics", "Auto (high)"));
     assert_eq!(rows[6], line(false, "Minimap", "On"));
-    assert_eq!(rows[7], line(false, "Car handling", "Physical"));
-    assert_eq!(rows[8], line(false, "Crash slow motion", "Off"));
+    assert_eq!(rows[7],line(false,"Tunnels","Usual view"));
+    assert_eq!(rows[8], line(false, "Car handling", "Physical"));
+    assert_eq!(rows[9], line(false, "Crash slow motion", "Off"));
     let revision = p.revision();
     p.rows(snap());
     assert_eq!(p.revision(), revision, "unchanged snapshot reformatted");
@@ -770,6 +774,19 @@ fn source_labels_cache_and_widths_in_both_languages() {
         rows.iter()
             .any(|r| r.contains("Rozmazání pohybem při jízdě") && r.ends_with("Zapnutý"))
     );
+}
+
+#[test]
+fn actual_source_tunnel_chips_keep_order_gates_and_published_row_width(){
+    use sop_core::source_cutaway::Mode;
+    let mut p=Panel::default();p.open();select(&mut p,Row::Tunnels);
+    assert_eq!(p.input(Key::Left,snap()),Action::Consumed);
+    assert_eq!(p.input(Key::Activate,snap()),Action::Edit(Edit::Tunnels(Mode::Wide)));
+    let full=Snapshot{tunnel_view:Mode::Full,..snap()};
+    assert_eq!(p.input(Key::Right,full),Action::Consumed);
+    assert_eq!(p.input(Key::Activate,full),Action::Edit(Edit::Tunnels(Mode::Normal)));
+    assert_eq!(p.input(Key::Activate,Snapshot{supports:BROWSER,..full}),Action::Consumed);
+    for lang in [Lang::En,Lang::Cs]{p.set_language(lang);let rows=p.rows(full);assert!(rows.iter().all(|r|r.chars().count()<=WIDTH));assert!(rows[FIRST_ROW+4].contains(if lang==Lang::Cs{"Celý tunel"}else{"Whole tunnel"}));}
 }
 
 #[test]

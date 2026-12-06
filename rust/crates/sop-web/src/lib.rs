@@ -78,6 +78,24 @@ mod native_minimap;
 mod native_lane_assist;
 #[cfg(target_arch="wasm32")]
 mod directions;
+#[cfg(target_arch="wasm32")]
+mod metro;
+#[cfg(target_arch="wasm32")]
+mod recovery;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_metro.rs"]
+mod native_metro;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_metro_trip.rs"]
+mod native_metro_trip;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_metro_arrival.rs"]
+mod native_metro_arrival;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_inspector_view.rs"]
+mod native_inspector_view;
+#[cfg(target_arch="wasm32")]
+mod native_metro_network{pub(crate) use crate::metro::network::Prepared;}
 // Find a place (F) on the open map: the shared Native/Source dev.ts lookup
 // rules (names catalogue, folding, ranking, coordinates and map links).
 #[cfg(target_arch="wasm32")]

@@ -35,6 +35,7 @@ pub trait Transitions {
         motion: &mut NativeMotion,
         progress: &mut Progress,
         random: &mut dyn FnMut() -> f64,
+        police: &mut State,
     ) -> Result<(), NetworkError>;
     /// Remove matching render/contact/physics registrations before consuming
     /// the proof. A rental-only logical Car may retain the real City lease.
@@ -146,7 +147,7 @@ impl<F:Density> Scene<F> {
             let receipt = player
                 .arrest_leave(motion, environment.world(), None, step.as_mut())
                 .map_err(player_error)?;
-            transitions.left(receipt, player.game_mut(), motion, progress, random)?;
+            transitions.left(receipt, player.game_mut(), motion, progress, random, police)?;
         }
         let car = player.game().driving.then(|| player.controlled_key());
         if let Some(key) = car {
@@ -402,6 +403,7 @@ impl<F:Density,E: Environment, T: Transitions, R: FnMut() -> f64> arrest::Host f
             self.motion,
             self.progress,
             self.random,
+            self.police,
         )
     }
     fn hold(&mut self, on: bool) -> Result<(), NetworkError> {

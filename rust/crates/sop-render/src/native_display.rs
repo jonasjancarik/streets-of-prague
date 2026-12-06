@@ -27,6 +27,7 @@ pub struct DisplayUniform {
     parameters: [f32; 4],
 }
 impl NativeDisplayFrame {
+    pub(crate) fn with_cut(mut self,cut:[f32;4])->Self{self.stone=self.stone.with_cut(cut);self.uniform.cut=cut;self}
     pub(crate) fn stone(&self) -> NativeStoneFrame {
         self.stone
     }

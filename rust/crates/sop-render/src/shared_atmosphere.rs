@@ -126,6 +126,9 @@ impl AtmosphereView {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct AtmosphereUniform {
+    // CUTAWAY xyzw occupies zenith/horizon/lit/base.w; DIG xyzw occupies
+    // disc/glow/dusk/fog_color.w. Every colour consumer reads RGB only. Keep
+    // this304B ABI and the default zero values; no new binding/upload owner.
     zenith: [f32; 4],
     horizon: [f32; 4],
     lit: [f32; 4],
@@ -214,6 +217,16 @@ impl AtmosphereUniform {
     pub fn show_dome(&self) -> bool {
         self.fog_control[3] == 1.
     }
+    pub fn with_cutaway(mut self,p:sop_core::source_cutaway::Picture)->Result<Self>{
+        ensure!(p.valid(),"actual Source CUTAWAY/DIG picture");
+        [self.zenith[3],self.horizon[3],self.lit[3],self.base[3]]=p.cut;
+        [self.disc[3],self.glow[3],self.dusk[3],self.fog_color[3]]=p.dig;
+        Ok(self)
+    }
+    pub fn cutaway(&self)->sop_core::source_cutaway::Picture{sop_core::source_cutaway::Picture{
+        cut:[self.zenith[3],self.horizon[3],self.lit[3],self.base[3]],
+        dig:[self.disc[3],self.glow[3],self.dusk[3],self.fog_color[3]],
+    }}
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AtmosphereBytes {
@@ -304,6 +317,12 @@ pub fn layout_entries_portable()->[wgpu::BindGroupLayoutEntry;20]{
         count:None,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,
             view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}}})
 }
+/// GLES mosaic reads every ordinary ground input except the sky cloud bank.
+/// Preserve binding numbers, raw/comparison view identity and all other stages.
+pub(crate) fn tram_layout_entries_portable()->[wgpu::BindGroupLayoutEntry;19]{
+    let entries=layout_entries_portable();
+    std::array::from_fn(|i|entries[if i<6{i}else{i+1}])
+}
 pub struct ReadyAtmosphere {
     owner: Arc<()>,
     light: Arc<()>,
@@ -311,6 +330,8 @@ pub struct ReadyAtmosphere {
     pub(super) uniform: wgpu::Buffer,
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) bind: wgpu::BindGroup,
+    pub(crate) tram_layout:Option<wgpu::BindGroupLayout>,
+    pub(crate) tram_bind:Option<wgpu::BindGroup>,
     pub(crate) shadow_bind:wgpu::BindGroup,
     pub(crate) _textures: [wgpu::Texture; 2],
     pub(crate) lamps:crate::street_lamps::Maps,
@@ -366,6 +387,9 @@ impl Renderer {
                 label: Some("source lighting+fog+dome retained group3"),
                 entries: &entries[..if raw_alias{20}else{19}],
             });
+        let tram_layout=raw_alias.then(||self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{
+            label:Some("Source GLES mosaic G3 without unused cloud bank"),entries:&tram_layout_entries_portable(),
+        }));
         let uniform = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -430,8 +454,9 @@ impl Renderer {
         let sun_view=sun_shadows.texture.create_view(&Default::default());
         let close_view=lamps.close.texture.create_view(&Default::default());
         let fallback_view=sun_shadows.fallback.create_view(&Default::default());
-        let bind=shadow_bind(self,&layout,&uniform,&bank,&noise,&lamps,&sun_shadows,&lamps.textures,point_sampler.as_ref(),&sun_view,&close_view,None,None)?;
-        let shadow_bind=shadow_bind(self,&layout,&uniform,&bank,&noise,&lamps,&sun_shadows,&lamps.textures,point_sampler.as_ref(),&fallback_view,&fallback_view,None,None)?;
+        let bind=shadow_bind(self,&layout,&uniform,&bank,&noise,&lamps,&sun_shadows,&lamps.textures,point_sampler.as_ref(),&sun_view,&close_view,None,None,false)?;
+        let shadow_bind=shadow_bind(self,&layout,&uniform,&bank,&noise,&lamps,&sun_shadows,&lamps.textures,point_sampler.as_ref(),&fallback_view,&fallback_view,None,None,false)?;
+        let tram_bind=tram_layout.as_ref().map(|layout|self::shadow_bind(self,layout,&uniform,&bank,&noise,&lamps,&sun_shadows,&lamps.textures,point_sampler.as_ref(),&sun_view,&close_view,None,None,true)).transpose()?;
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
@@ -446,7 +471,7 @@ impl Renderer {
             token: Arc::new(()),
             uniform,
             layout,
-            bind,shadow_bind,
+            bind,shadow_bind,tram_layout,tram_bind,
             _textures: [bank, noise],lamps,sun_shadows,_point_sampler:point_sampler,
         })
     }
@@ -487,7 +512,7 @@ impl Renderer {
 #[allow(clippy::too_many_arguments,reason="One exact group3 resource/layout declaration shared by cold and staged preparation")]
 pub(crate) fn shadow_bind(r:&Renderer,layout:&wgpu::BindGroupLayout,uniform:&wgpu::Buffer,
  bank:&wgpu::Texture,noise:&wgpu::Texture,lamps:&crate::street_lamps::Maps,sun_shadows:&crate::sun_shadows::Maps,
- lamp_textures:&[wgpu::Texture;4],point_sampler:Option<&wgpu::Sampler>,sun_view:&wgpu::TextureView,close_view:&wgpu::TextureView,lamp_uniform:Option<&wgpu::Buffer>,sun_uniform:Option<&wgpu::Buffer>)->Result<wgpu::BindGroup>{
+ lamp_textures:&[wgpu::Texture;4],point_sampler:Option<&wgpu::Sampler>,sun_view:&wgpu::TextureView,close_view:&wgpu::TextureView,lamp_uniform:Option<&wgpu::Buffer>,sun_uniform:Option<&wgpu::Buffer>,tram:bool)->Result<wgpu::BindGroup>{
  let light=r.shared_lighting.as_ref().context("Source lighting owner absent")?;
  let (light_buffer,light_textures,samplers,_)=light.atmosphere_resources();
  let views=[light_textures[0].create_view(&Default::default()),light_textures[1].create_view(&Default::default()),bank.create_view(&Default::default()),noise.create_view(&Default::default())];
@@ -537,8 +562,27 @@ pub(crate) fn shadow_bind(r:&Renderer,layout:&wgpu::BindGroupLayout,uniform:&wgp
                 // accepted/candidate/fallback/private-probe view.
                 wgpu::BindGroupEntry{binding:19,resource:wgpu::BindingResource::TextureView(sun_view)},
             ];
+ // The reduced bind is made from these SAME accepted/candidate views. Ground
+ // never joins MIRROR/probe/caster passes, so their normal/private G3 stays full.
+ let reduced:[wgpu::BindGroupEntry<'_>;19]=std::array::from_fn(|i|entries[if i<6{i}else{i+1}].clone());
+ ensure!(!tram||crate::shadow_quality::portable::needed(&r.device),"Source reduced mosaic bind is GLES-only");
  Ok(r.device.create_bind_group(&wgpu::BindGroupDescriptor{
      label:Some("source complete atmosphere group3 with Source lamps"),layout,
-     entries:&entries[..if crate::shadow_quality::portable::needed(&r.device){20}else{19}],
+     entries:if tram{&reduced}else{&entries[..if crate::shadow_quality::portable::needed(&r.device){20}else{19}]},
  }))
+}
+
+#[cfg(test)]
+mod cutaway_tests{
+    use super::*;
+    #[test]
+    fn source_cutaway_reuses_only_eight_colour_alpha_lanes(){
+        let before:AtmosphereUniform=bytemuck::Zeroable::zeroed();
+        let p=sop_core::source_cutaway::Picture{cut:[12.,4.5,-8.,9.],dig:[12.,-8.,9.,0.]};
+        let after=before.with_cutaway(p).unwrap();assert_eq!(after.cutaway(),p);
+        assert_eq!(std::mem::size_of::<AtmosphereUniform>(),304);
+        let a:&[f32]=bytemuck::cast_slice(std::slice::from_ref(&before));let b:&[f32]=bytemuck::cast_slice(std::slice::from_ref(&after));
+        for i in 0..a.len(){if ![3,7,11,15,19,23,27,43].contains(&i){assert_eq!(a[i].to_bits(),b[i].to_bits(),"colour/camera/light lane {i}");}}
+        assert!(before.with_cutaway(sop_core::source_cutaway::Picture{cut:[f32::NAN;4],..p}).is_err());
+    }
 }

@@ -28,6 +28,7 @@ pub struct Prepared {
     close:Option<wgpu::Texture>,
     bind: wgpu::BindGroup,
     shadow_bind: wgpu::BindGroup,
+    tram_bind:Option<wgpu::BindGroup>,
     #[cfg(not(target_arch="wasm32"))]
     probe_bind:Option<wgpu::BindGroup>,
     filter:Option<super::filter::Candidate>,
@@ -41,6 +42,7 @@ struct Retired {
     _lamps: Option<[wgpu::Texture; 4]>,
     _bind: wgpu::BindGroup,
     _shadow_bind: wgpu::BindGroup,
+    _tram_bind:Option<wgpu::BindGroup>,
 }
 pub struct Publication<'a> {
     renderer: &'a mut Renderer,
@@ -68,6 +70,7 @@ impl Publication<'_> {
                 .map(|t| std::mem::replace(&mut a.lamps.textures, t)),
             _bind: std::mem::replace(&mut a.bind, ready.bind),
             _shadow_bind: std::mem::replace(&mut a.shadow_bind, ready.shadow_bind),
+            _tram_bind: std::mem::replace(&mut a.tram_bind, ready.tram_bind),
         };
         a.sun_shadows.size = a.sun_shadows.texture.width();
         a.sun_shadows.blur = ready.wanted.sun_blur;
@@ -120,7 +123,8 @@ impl Renderer {
         // now stages this same map transaction too, so its temporary descriptors
         // are quoted before the first view/bind allocation.
         #[cfg(target_arch="wasm32")]
-        let bytes=bytes+std::mem::size_of::<[wgpu::BindGroupEntry<'static>;20]>()+std::mem::size_of::<[wgpu::TextureView;8]>();
+        let bytes=bytes+std::mem::size_of::<[wgpu::BindGroupEntry<'static>;20]>()+std::mem::size_of::<[wgpu::TextureView;8]>()
+            +if super::portable::needed(&self.device){std::mem::size_of::<[wgpu::BindGroupEntry<'static>;19]>()}else{0};
         Ok(bytes)
     }
     pub async fn prepare_shadow_maps<T>(&self, q: Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu) -> Result<Prepared> {
@@ -193,7 +197,7 @@ impl Renderer {
                     lamps.as_ref().unwrap_or(&a.lamps.textures),
                     a._point_sampler.as_ref(),
                     &sun_view,
-                    &close,None,None,
+                    &close,None,None,false,
                 )?,
                 shadow_bind(
                     self,
@@ -206,13 +210,14 @@ impl Renderer {
                     lamps.as_ref().unwrap_or(&a.lamps.textures),
                     a._point_sampler.as_ref(),
                     &fallback,
-                    &fallback,None,None,
+                    &fallback,None,None,false,
                 )?,
             ))
         };
         let binds = build();
         #[cfg(not(target_arch="wasm32"))]
-        let probe_bind=self.car_probe.as_ref().map(|p|shadow_bind(self,&a.layout,&a.uniform,&a._textures[0],&a._textures[1],&a.lamps,&a.sun_shadows,lamps.as_ref().unwrap_or(&a.lamps.textures),a._point_sampler.as_ref(),&sun_view,&close,Some(&p.lamp),Some(&p.sun))).transpose();
+        let probe_bind=self.car_probe.as_ref().map(|p|shadow_bind(self,&a.layout,&a.uniform,&a._textures[0],&a._textures[1],&a.lamps,&a.sun_shadows,lamps.as_ref().unwrap_or(&a.lamps.textures),a._point_sampler.as_ref(),&sun_view,&close,Some(&p.lamp),Some(&p.sun),false)).transpose();
+        let tram_bind=a.tram_layout.as_ref().map(|layout|shadow_bind(self,layout,&a.uniform,&a._textures[0],&a._textures[1],&a.lamps,&a.sun_shadows,lamps.as_ref().unwrap_or(&a.lamps.textures),a._point_sampler.as_ref(),&sun_view,&close,None,None,true)).transpose();
         let mut encoder = self.device.create_command_encoder(&Default::default());
         for t in sun.iter().chain(close_texture.iter()) {
             let view = t.create_view(&Default::default());
@@ -278,6 +283,7 @@ impl Renderer {
             close:close_texture,
             bind,
             shadow_bind,
+            tram_bind:tram_bind?,
             #[cfg(not(target_arch="wasm32"))]
             probe_bind:probe_bind?,
             filter:filter?,

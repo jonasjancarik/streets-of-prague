@@ -508,7 +508,7 @@ impl World {
         let tile = &self.tiles[0].metadata;
         // Source ground.layers order. A nonempty unimplemented family is an
         // explicit refusal, never a silently absent physical surface.
-        const ORDER: [&str; 8] = [
+        const ORDER: [&str; 9] = [
             "parking",
             "dirt",
             "path",
@@ -516,24 +516,33 @@ impl World {
             "pavement",
             "sett",
             "road",
+            "bridge",
             "trambed",
         ];
         ensure!(
             tile.roads.iter().all(|(name, p)| p.is_empty()
-                || ORDER[1..].contains(&name.as_str())
-                || (name == "bridge" && !tile.structures.is_empty())),
+                || ORDER[1..].contains(&name.as_str())),
             "R1 unimplemented road family"
         );
-        // Source lower.layers uses R.bridge only as a visual shadow input.
-        // Its actual physical deck comes from the declared level slab, while
-        // the lower terrain remains present beneath it. Never add it to ORDER
-        // or terrain_mask as a level-zero road/cut.
+        // Source builtGround without level grids draws A.bridge then R.bridge
+        // on its actual draped ground. With levels, the lower layer excludes
+        // both: the physical deck belongs to the separate declared slab.
+        let legacy_bridges = self.levels.is_empty();
         let mut ordered = Vec::new();
         ordered.try_reserve_exact(
             tile.roads.values().map(Vec::len).sum::<usize>()
-                + tile.areas.get("parking").map_or(0, Vec::len),
+                + tile.areas.get("parking").map_or(0, Vec::len)
+                + if legacy_bridges { tile.areas.get("bridge").map_or(0, Vec::len) } else { 0 },
         )?;
         for name in ORDER {
+            if name == "bridge" {
+                if legacy_bridges {
+                    for ps in [tile.areas.get(name), tile.roads.get(name)].into_iter().flatten() {
+                        for p in ps { ordered.push((name, p)); }
+                    }
+                }
+                continue;
+            }
             let ps = if name == "parking" {
                 tile.areas.get(name)
             } else {
@@ -658,6 +667,7 @@ impl World {
                 "pavement" => [0.43,0.42,0.39],
                 "pavement_asphalt" => [146,144,140].map(crate::linear),
                 "parking"=>[106,105,104].map(crate::linear),
+                "bridge"=>[109,108,106].map(crate::linear),
                 _ => [0.30, 0.29, 0.26],
             };
             let render_first = out.road.vertices.len();let mut seeds=Vec::new();
@@ -672,7 +682,7 @@ impl World {
                 if matches!(*name,"parking"|"sett"|"road"|"trambed"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}}
                 road_picture.render(&mut out.road,t,color,true)
             })?;
-            if matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"parking") && out.road.vertices.len() > render_first {
+            if matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"parking"|"bridge") && out.road.vertices.len() > render_first {
                 out.road.materials.try_reserve(1)?;
                 out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:match *name {"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt}});
             }

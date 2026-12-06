@@ -124,6 +124,7 @@ impl Renderer {
     }
     pub async fn prepare_charles_stone(&self, source: &Arc<Skin>) -> Result<Ready> {
         crate::source_shaders::require_world_extension(&self.device)?;
+        ensure!(self.device.limits().max_inter_stage_shader_variables>=10,"Charles deck shared ground discriminator varying");
         let scene = self
             .source_scene
             .as_ref()

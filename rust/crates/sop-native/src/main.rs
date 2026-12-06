@@ -131,6 +131,7 @@ mod native_water_main;
 mod native_static_tram_jobs;
 mod native_static_tram_jobs_main;
 mod native_standing_trees;
+mod native_cutaway;
 mod native_foot_shade;
 mod native_close_facades;
 mod native_foot_shade_main;
@@ -950,6 +951,7 @@ struct App {
     traffic_take:native_traffic_take_main::State,
     cycle_take:native_cycle_take::State,
     scene_epoch: u32,
+    cutaway:native_cutaway::State,
     audio_clock: sop_app::sound::SourceContextClock,
     audio_preferences: native_audio_preferences::Session,
     audio_preference_receipt: Option<native_audio_preferences::Receipt>,
@@ -3067,6 +3069,7 @@ impl App {
                 self.game.camera.fresh = true;
                 self.settings_receipt = Some(self.audio_preferences.set_view(view));
             }
+            Action::Edit(Edit::Tunnels(mode))=>{self.settings_receipt=Some(self.audio_preferences.set_tunnel_view(mode));}
             Action::Edit(Edit::Minimap(on)) => {
                 self.settings_receipt = Some(self.audio_preferences.set_minimap(on));
             }
@@ -3100,9 +3103,11 @@ impl App {
             // Gated: the stored value is shown unchanged until an owner applies it.
             motion_blur: self.settings_motion_blur.unwrap_or(prefs.motion_blur()),
             minimap: prefs.minimap(),
+            tunnel_view:prefs.tunnel_view(),
             crash_slow_mo: prefs.crash_slow_mo(),
             graphics: self.graphics_view(),
             supports: Supports {
+                tunnels:self.tunnels_available(),
                 crowd_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Crowd),
                 traffic_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Traffic),
                 roof_quality:self.roof_edit_available(),
@@ -3145,6 +3150,7 @@ impl App {
             "view":sop_app::persistence::preferences::SourceView::from_native(self.game.view).as_str(),
             "view_available":self.settings_view_available(),
             "minimap":self.audio_preferences.minimap(),
+            "tunnel_view":self.audio_preferences.tunnel_view(),"tunnel_view_ready":self.tunnels_available(),
             "motion_blur_stored":self.audio_preferences.motion_blur(),
             "motion_blur_applied":self.settings_motion_blur,
             "crash_slow_mo":self.audio_preferences.crash_slow_mo(),
@@ -6403,7 +6409,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
-            let packet=packet.with_ground_materials(self.graphics_settings.ground()).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
+            let packet=self.cutaway_packet(packet)?.with_ground_materials(self.graphics_settings.ground()).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
             let packet=self.charles_arches_packet(packet)?;
             let packet=self.charles_statues_packet(packet)?;
             let packet=self.charles_stone_packet(packet)?;
@@ -6720,6 +6726,7 @@ impl App {
  "fog":{"color":s.atmosphere.fog.color,"near":s.atmosphere.fog.near,"far":s.atmosphere.fog.far,"enabled":s.atmosphere.fog.enabled},
  "dome":{"zenith":s.atmosphere.dome.zenith,"horizon":s.atmosphere.dome.horizon,"cloud_lit":s.atmosphere.dome.cloud_lit,"cloud_base":s.atmosphere.dome.cloud_base,"disc":s.atmosphere.dome.disc,"glow":s.atmosphere.dome.glow,"dusk":s.atmosphere.dome.dusk,"sun":s.atmosphere.dome.sun,"shade":s.atmosphere.dome.shade,"air":s.atmosphere.dome.air}}))},
             "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":(!self.options.source_atmosphere).then_some([0.38,0.55,0.72])}))});
+        status["cutaway"]=self.cutaway_status();
         status["resolution"]=self.sharpness_status();
         // (Attached after: the object above is at json! macro recursion depth.)
         status["mirror"]=self.mirror_status();
@@ -7810,6 +7817,7 @@ impl App {
         if self.metro_trip.trip.is_some() && !world.ready(self.game.walker.x,self.game.walker.y) {
             let dt=if self.game.paused||self.suspended||self.occluded {0.}else{dt};
             if let Err(e)=self.refresh_metro_picture(true,dt){self.metro_trip.gpu_error=Some(format!("{e:#}"));}
+            if let Err(error)=self.refresh_cutaway(){tracing::warn!(%error,"Source Metro cutaway proof held");}
             return;
         }
         let door_dt=if self.game.paused||self.suspended||self.occluded {0.}else{dt};
@@ -8562,6 +8570,7 @@ impl App {
         if let Err(error)=self.refresh_medical_view(){self.medical.gpu_error=Some(format!("{error:#}"));}
         if let Err(error)=self.refresh_fire_view(){self.fire.gpu_error=Some(format!("{error:#}"));}
         match self.refresh_refuse_view(){Ok(true)=>(),Ok(false)=>return,Err(error)=>{self.refuse.gpu_error=Some(format!("{error:#}"));return;}}
+        if let Err(error)=self.refresh_cutaway(){tracing::warn!(%error,"Source cutaway proof held");}
         self.street_lamps.error=self.update_street_lamps(camera_dt).err().map(|e|format!("{e:#}"));
         self.standing_view_error=self.standing_tree_cut().and_then(|cut|self.update_standing_trees(cut)).err().map(|e|format!("{e:#}"));
         if let (Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){
@@ -10932,7 +10941,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.map(|packet|packet.with_ground_materials(self.graphics_settings.ground())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.sun_shadow_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
+                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_ground_materials(self.graphics_settings.ground())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.sun_shadow_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -11668,6 +11677,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         traffic_take:Default::default(),
         cycle_take:Default::default(),
         scene_epoch: 1,
+        cutaway:Default::default(),
         audio_clock,
         audio_preferences,
         audio_preference_receipt: None,

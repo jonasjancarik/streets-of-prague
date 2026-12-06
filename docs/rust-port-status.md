@@ -1,5 +1,31 @@
 # Rust engine port: remaining-stage ledger
 
+## Current integration, R159 on 6 December
+
+R159b source `77134f24` passes all seven strict/build gates. Frozen correctness
+outputs are Native `a695cd36` and browser `e38275bd`; neither is release or
+performance qualified. R158 executes 10 passing shared cases, with two real GLES
+shader checks failed. R159b executes six passing Native ownership/credit cases;
+its additional all-services case refuses the real metadata-worker/map pin loan.
+The Source-only global-claim scratch correction is integrated for the next batch;
+actor counts and complete coarse-role pictures remain unchanged.
+
+The Native route renders both views and attempts ordinary car entry, then fails
+at step 742 on a newly published person's contact lookup. Two missing driver/rider
+lookup publications are corrected in source; the new memory profile's eighth-tile
+and complete walking/driving acceptance remain open. Browser cold startup fails
+with an out-of-bounds stack access: linked nested startup reservations total over
+1 MiB. GPU-owner boxing is moved to the producer; actual linked/runtime acceptance
+is pending. Preserve both failed receipts.
+
+Actual `0_36`, `2_17` and `0_0` frontage preparation passes: 544 supported clusters,
+no geometry refusals, and `0_36` context work 223,048 within the unchanged 20M
+limit. Its 55 house/two street artwork gaps remain. Full-Praha inventory next
+exposes missing effective Source context in the offline tool at `3_41`; the tool
+now fetches the same real TileSources as runtime. No production shelter rule was
+relaxed. Portable shader fixes, remaining donors and fatal browser Recovery are
+active owners; all remaining plan and platform scope stays required.
+
 ## Current integration, R156–R158 on 6 December
 
 Native R156 (`fa39a43f`, frozen `78219f30`) reaches rendered TPV/overhead play

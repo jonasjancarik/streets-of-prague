@@ -40,6 +40,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
+        tunnels:false,
         crowd_density:false,traffic_density:false,
         roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,antialiasing:false,people_shadows:false,probe:false,
         first_person: true,
@@ -281,6 +282,9 @@ impl<S: Storage> Settings<S> {
         });
     }
     /// The numeric Other field owns keyboard text while it is focused.
+    /// Same accepted/fallback Source inputs as the existing browser consumers;
+    /// this does not unlock or rewrite an unprepared quality preset.
+    pub fn metro_few_reach(&self)->f64{self.prefs.graphics.effective().unwrap_or_else(|_|AUTO_TIER.settings()).street.few_reach}
     pub fn population_entry_active(&self) -> bool {
         self.panel.population_entry_active()
     }
@@ -564,6 +568,7 @@ impl<S: Storage> Settings<S> {
     }
     pub fn snapshot(&self, view: View, view_available: bool, minimap: bool) -> Snapshot {
         Snapshot {
+            tunnel_view:self.prefs.tunnel_view,
             view: SourceView::from_native(view),
             view_available,
             motion_blur: self.motion_blur(),
@@ -613,6 +618,8 @@ impl<S: Storage> Settings<S> {
                     ..Applied::default()
                 }
             }
+            // Shared intent is displayed; browser cutaway consumer is pending.
+            Action::Edit(Edit::Tunnels(_))=>Applied::default(),
             // Source setMinimap; the next frame's minimap.update reads it.
             Action::Edit(Edit::Minimap(on)) => {
                 self.edit(PreferenceEdit::Minimap(on));

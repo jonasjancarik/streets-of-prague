@@ -68,13 +68,18 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     let home = TileId(2, 1);
     let neighbor = TileId(1, 1);
     cache
-        .reconcile([home, neighbor].map(|tile| Demand { cpu_required: false, gpu_requested: true,
+        .reconcile([home, neighbor, TileId(2,2)].map(|tile| Demand { cpu_required: false, gpu_requested: true,
             tile,
             priority: 0,
             required: true,
         }))
         .unwrap();
-    for ticket in cache.requests() {
+    // Three genuine pages, but the existing Cache admits only two jobs at
+    // once. Finish each batch before asking for the remaining real request.
+    loop {
+      let requests=cache.requests();
+      if requests.is_empty(){break;}
+      for ticket in requests {
         let tile = ready(TileBytes::fetch(&files, &index, ticket.tile))
             .unwrap()
             .with_source_ground()
@@ -89,6 +94,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
         scene.prepare_install(1, ticket, cooked).unwrap().publish();
         let bytes = tile.cpu_budget_bytes;
         assert!(cache.finish(ticket, Ok((tile, bytes))));
+    }
     }
     let resident = cache.resident(home).unwrap();
     let ticket = resident.ticket;
@@ -188,6 +194,42 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
         proxy
     ));
     assert_eq!(scene.status().shape_reservation_bytes, shape_before + 128);
+    // The failed Praha pair59311/76890 is this SAME authenticated physical
+    // survey pair475/601 in the already qualified Ujezd2_2 projection. Both
+    // genuine standing proxies used to pin each other forever through the
+    // conservative0.15m retirement margin, exhausting the SAME32 props.
+    let pair_owner=cache.resident(TileId(2,2)).unwrap();
+    let pair_tile=pair_owner.payload.as_ref().unwrap();
+    let pair_credit=cache.reserve_temporary_cpu(2*Lamp::reservation_bytes()).unwrap();
+    let pair=[475,601].map(|id|{
+        let row=*source.rows().iter().find(|r|r.id==id).unwrap();
+        let ground=pair_tile.world.lamp_deck(row.point[0],row.point[1]).unwrap()
+            .unwrap_or_else(||pair_tile.world.lamp_terrain(row.point[0],row.point[1]).unwrap());
+        // The standing canonical cylinder is angle-independent; its real
+        // authored position/height/model and World/digest remain authenticated.
+        Lamp::survey(&source,row,crate::native_lamp_post_source::Owner{ticket:pair_owner.ticket,world:&pair_tile.world,digest:pair_tile.source_digest},&models,
+            crate::native_lamp_post_source::Style{ground,angle:0.,model:0}).unwrap()
+    });
+    let distance=(pair[0].point()[0]-pair[1].point()[0]).hypot(pair[0].point()[1]-pair[1].point()[1]);
+    assert!((distance-0.35535154323872653).abs()<1e-8,"actual Source pair moved");
+    let pair_sources=[LiveSource{ticket,world,descriptor:&lamp},LiveSource{ticket:pair_owner.ticket,world:&pair_tile.world,descriptor:&pair[0]},LiveSource{ticket:pair_owner.ticket,world:&pair_tile.world,descriptor:&pair[1]}];
+    let pair_wanted=[lamp.clone(),pair[0].clone(),pair[1].clone()];
+    scene.prepare_lamp_posts(1,&pair_sources,&pair_wanted,None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
+    assert_eq!(scene.props.len(),3);
+    assert!(scene.can_retire_lamp_post(1,&pair[0],None).unwrap(),"authentic standing Source pair must not mutually pin temporary leases");
+    assert!(scene.can_retire_lamp_post(1,&pair[1],None).unwrap());
+    assert!(!scene.can_retire_lamp_post(1,&pair[0],Some(pair[0].point())).unwrap(),"actual walker remains a supporter");
+    let peer=scene.backend.world.insert(RigidBodyBuilder::fixed().translation(Vector::from_array(pair[0].root())),ColliderBuilder::ball(0.5).mass(1.)).0;
+    assert!(!scene.can_retire_lamp_post(1,&pair[0],None).unwrap(),"unknown fixed gameplay owner cannot be discarded by its body type");
+    scene.backend.world.bodies[peer].set_body_type(RigidBodyType::Dynamic,true);
+    scene.backend.world.bodies[peer].sleep();
+    assert!(!scene.can_retire_lamp_post(1,&pair[0],None).unwrap(),"sleeping dynamic supporter remains live");
+    scene.backend.world.bodies[peer].set_body_type(RigidBodyType::KinematicPositionBased,true);
+    assert!(!scene.can_retire_lamp_post(1,&pair[0],None).unwrap(),"legacy kinematic peer remains live");
+    scene.backend.world.remove_body(peer);
+    scene.prepare_lamp_posts(1,&sources,&wanted,None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
+    assert_eq!(scene.props.len(),1,"both unneeded Source leases retire atomically without changing any standing art/world source");
+    drop(pair_wanted);drop(pair);drop(pair_credit);
     let contact_peer = scene.backend.world.insert(
         RigidBodyBuilder::dynamic().translation(Vector::from_array(lamp.root())),
         ColliderBuilder::ball(0.5).mass(1.),
@@ -278,6 +320,7 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     assert!(car.damage >= GIVE * 2. * 0.85);
     assert_eq!(scene.props[0].body.body, body.body);
     assert!(scene.props[0].detached);
+    assert!(scene.post_support_body(body.body,&scene.backend.world.bodies[body.body]),"actual detached Source prop remains a live supporter");
     let collider = &scene.backend.world.colliders[body.collider];
     assert_eq!(collider.user_data, 0);
     assert!(collider.active_hooks().is_empty());

@@ -160,6 +160,8 @@ pub struct LoadContext<'a> {
 }
 #[derive(Clone, Debug)]
 pub struct Preferences {
+    /// Source tunnelView.ts; unknown intent stays stored until an actual edit.
+    pub tunnel_view:sop_core::source_cutaway::Mode,
     pub difficulty: sop_core::police::GunDifficulty,
     pub lang: Lang,
     pub view: SourceView,
@@ -281,6 +283,7 @@ impl Preferences {
             .and_then(SettingsTab::parse)
             .unwrap_or(SettingsTab::Game);
         Self {
+            tunnel_view:sop_core::source_cutaway::Mode::from_source(read(store,"tunnelView").as_deref()),
             difficulty: sop_core::police::GunDifficulty::from_source(read(store,"difficulty").as_deref()),
             lang,
             view,
@@ -360,6 +363,7 @@ impl Preferences {
             _ => {}
         }
         let (key, value) = match edit {
+            PreferenceEdit::TunnelView(mode)=>{self.tunnel_view=mode;("tunnelView",mode.as_str().into())}
             PreferenceEdit::Language(v) => {
                 if self.lang == v {
                     return PersistenceOutcome::NotNeeded;
@@ -416,6 +420,7 @@ impl Preferences {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum PreferenceEdit {
+    TunnelView(sop_core::source_cutaway::Mode),
     Difficulty(sop_core::police::GunDifficulty),
     Language(Lang),
     View(SourceView),

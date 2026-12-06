@@ -237,6 +237,8 @@ impl NativeCrowd {
             .unwrap();
         *self.core.people_mut()[i].support_mut() = support;
         self.held[i] = false;
+        // Contacts run before the deferred pose refresh in this same phase.
+        self.indices[id.slot() as usize] = i as u32;
         if let Some(role)=role{self.note_shared_person(id,role)?;}else{for row in &mut self.shared_people{if row.is_some_and(|(old,_)|old==id){*row=None;}}}self.tram_driver_reserved=false;
         self.driver_reserved = false;
         self.prepared = false;
@@ -372,6 +374,10 @@ mod tests {
             .unwrap();
         assert_eq!(published, id);
         assert!(!shared);
+        let (contact, held) = c.contact_person(id).expect("published driver is immediately contact-owned");
+        assert_eq!([contact.x, contact.y], exit.point);
+        assert!(!held);
+        assert!(c.contact_revision(id).is_some());
         assert_eq!(c.future_actor_obligations(), 0);
         let p = c
             .core

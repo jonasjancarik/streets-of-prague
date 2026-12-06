@@ -15,15 +15,7 @@ impl App {
         {
             return Ok(packet);
         }
-        // The SAME actual Metro receipt as the ride and standing tree consumers.
-        let cut = self.metro_trip.frame()?.map(|f| {
-            [
-                f.picture.x as f32,
-                (f.ground - sop_core::metro_trip::DEPTH) as f32,
-                -f.picture.y as f32,
-                sop_core::metro_trip::HOLE as f32,
-            ]
-        });
+        let cut=self.source_cutaway_picture().cut_option();
         packet.with_land_use(sop_render::land_use::Input::from_source(
             self.progress.season_day,
             cut,

@@ -279,7 +279,7 @@ impl Scene {
             .world
             .bodies
             .iter()
-            .filter(|(_, b)| b.is_enabled())
+            .filter(|(handle, body)| self.post_support_body(*handle,body))
         {
             if h == p.body.body {
                 continue;

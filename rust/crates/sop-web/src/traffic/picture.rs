@@ -226,6 +226,12 @@ impl City {
             let mut bodies=crate::native_police::Bodies::optional(&mut base,self.wanted.police_mut().map(|p|&mut *p.owner))?;
             self.bridge.refresh_poses_owned_with_cycles(&owner.motion,&mut self.runtime.traffic,&mut bodies,world,&mut self.contacts)?;
         }
+        let inspector_reserved=self.wanted.police().and_then(|p|p.inspector.as_ref()).is_some_and(|i|i.id().is_some());
+        if let Some(police)=self.wanted.police_mut()&&let Some(picture)=police.inspector_view.as_deref_mut(){
+            ensure!(picture.owns(&assets.detailed),"Inspector same current avatar bank");
+            let visual=police.inspector.as_deref().map(|i|i.visual()).transpose()?.flatten().map(|p|crate::native_inspector_view::Person{id:p.id,look:p.look,animation:p.animation,transform:p.transform});
+            picture.update(visual,camera,dt,game.view!=View::Overhead&&mvp.detailed_avatar.is_some(),mvp.detailed_avatar.is_some()&&picture.ready(r))?;
+        }
         view.plan_claims_with_life_size(
             self.bridge
                 .merged_cycle_poses(&self.runtime.traffic)
@@ -236,7 +242,7 @@ impl City {
                 bag_life_size: game.view != View::Overhead && mvp.detailed_avatar.is_some(),
                 car_reach: 30.,
                 avatar_reach: 36.,
-                avatar_budget: 24,
+                avatar_budget: 24-u8::from(inspector_reserved),
                 night,
             },
             crate::native_cycle_view::Ready::from_renderer(r),
@@ -281,7 +287,8 @@ impl City {
             umbrella_rig,
         )?;
         {
-            let mut roles = view.instances().peekable();
+            let inspector=self.wanted.police().and_then(|p|p.inspector_view.as_deref()).filter(|p|p.owns(&assets.detailed)&&p.ready(r)).and_then(|p|p.instance());
+            let mut roles = inspector.into_iter().chain(view.instances()).peekable();
             if let Some(first) = roles.peek().copied() {
                 let mut cohort = [first; 48];
                 let mut count = 0;
@@ -303,7 +310,9 @@ impl City {
         let mut cycle=mounted.map(|c|c.cycle_instance_with_policy(game.view!=View::Overhead,game.view!=View::Overhead&&mvp.detailed_avatar.is_some(),night)).transpose()?;
         if let Some(packet)=&mut cycle{let c=mounted.unwrap();packet.lamps=pictures.areas.pack(c.id.encoded(),[c.frame.origin[0],c.frame.origin[1]],packet.lamps,world)?;}
         let simple=mounted.filter(|_|game.view==View::Overhead||mvp.detailed_avatar.is_none()).map(|c|c.simple_instance(&mvp.avatar,game.view!=View::Overhead&&mvp.detailed_avatar.is_some())).transpose()?;
-        view.render_with_player(r,&mvp.avatar,cycle,simple)?;
+        let detailed=self.wanted.police().and_then(|p|p.inspector_view.as_deref()).filter(|p|p.owns(&assets.detailed)&&p.ready(r)).and_then(|p|p.instance());
+        let inspector=self.wanted.police().and_then(|p|p.inspector.as_deref()).map(|i|i.picture(&mvp.avatar,game.view!=View::Overhead&&mvp.detailed_avatar.is_some())).transpose()?.flatten().filter(|p|detailed.is_none_or(|d|d.id!=p.id));
+        view.render_with_player_and_inspector(r,&mvp.avatar,cycle,simple,inspector)?;
         r.update_carried_bag(crate::body_picture::carried_bag_instance(game,&self.carried,&bodies.frame,game.view!=View::Overhead&&mvp.detailed_avatar.is_some())?)?;
         Ok(true)
     }

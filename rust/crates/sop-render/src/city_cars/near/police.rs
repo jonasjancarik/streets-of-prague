@@ -173,6 +173,7 @@ pub struct ReadyPoliceCars {
     legacy_beacons:[crate::antialiasing::Pipeline;2],
     source_beacons:Option<[crate::antialiasing::Pipeline;2]>,
     bind: wgpu::BindGroup,
+    beacon_bind:Option<wgpu::BindGroup>,
     material: wgpu::BindGroup,
     registration: wgpu::Texture,
     registration_bytes: u64,
@@ -303,6 +304,7 @@ impl ReadyPoliceCars {
         }
         if !self.frame.beacons.is_empty(){
             let effects=if source{self.source_beacons.as_ref().unwrap()}else{&self.legacy_beacons};
+            if let Some(bind)=&self.beacon_bind{pass.set_bind_group(1,bind,&[]);pass.set_bind_group(2,None::<&wgpu::BindGroup>,&[]);}
             pass.set_pipeline(&effects[usize::from(glass)]);
             let vertices=if glass{6}else{36};let count=self.frame.beacons.len()as u32;
             pass.draw(0..vertices,0..count);stats.actor_draws+=1;stats.triangles+=u64::from(vertices*count/3);
@@ -350,6 +352,29 @@ impl ReadyPoliceCars {
             stats.near_city_car_instances += self.frame.status.visible as u64;
         }
     }
+}
+pub(crate) fn registration_layout_entries()->[wgpu::BindGroupLayoutEntry;2]{
+    [
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                    ]
+}
+pub(crate) fn pose_layout_entries(mode:crate::road_pose::Mode)->[wgpu::BindGroupLayoutEntry;4]{
+    [mode.entry(0,(MAX_INSTANCES*INSTANCE_BYTES)as u64),mode.entry(1,EXTERNAL_WHEEL_BYTES as u64),mode.entry(2,(MAX_INSTANCES*size_of::<dents::Dents>())as u64),mode.entry(3,beacon_bytes(mode))]
 }
 impl Renderer {
     /// Immutable model plus exact mutable banks; the registration atlas remains
@@ -423,37 +448,20 @@ impl Renderer {
             .transpose()?;
         let legacy_beacon_code=crate::road_pose::police(beacons::code(None)?,mode,true)?;
         let source_beacon_code=scene.as_ref().map(|s|crate::road_pose::police(beacons::code(Some(s.profile))?,mode,true)).transpose()?;
+        let material_entries=self.car_environment()?.material_layout_entries(&registration_layout_entries());
+        let pose_entries=pose_layout_entries(mode);
+        let body_entries=&pose_entries[..if mode==crate::road_pose::Mode::UintTexture{3}else{4}];
+        if mode==crate::road_pose::Mode::UintTexture{
+            let g3=crate::shared_atmosphere::layout_entries_portable();
+            let g3=&g3[..scene.as_ref().map_or(0,|s|if s.profile==SourceProfile::BaseLightingAtmosphereNoPost{20}else{5})];
+            crate::shadow_quality::portable::layout_limits(&self.device.limits(),&[&crate::camera_layout_entries(),body_entries,&material_entries,g3])?;
+            crate::shadow_quality::portable::layout_limits(&self.device.limits(),&[&crate::camera_layout_entries(),&pose_entries,&[],g3])?;
+        }
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let pose_layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("police shared source pose storage"),
-                entries: &[mode.entry(0,(MAX_INSTANCES*INSTANCE_BYTES)as u64),mode.entry(1,EXTERNAL_WHEEL_BYTES as u64),mode.entry(2,(MAX_INSTANCES*size_of::<dents::Dents>())as u64),mode.entry(3,beacon_bytes(mode))],
-            });
-        let material_layout =
-            self.device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("police shared existing registration atlas"),
-                    entries: &self.car_environment()?.material_layout_entries(&[
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 0,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Texture {
-                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                                view_dimension: wgpu::TextureViewDimension::D2,
-                                multisampled: false,
-                            },
-                            count: None,
-                        },
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 1,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                            count: None,
-                        },
-                    ]),
-                });
+        let pose_layout=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Police body pose/wheels/dents"),entries:body_entries});
+        let beacon_layout=(mode==crate::road_pose::Mode::UintTexture).then(||self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Police beacon same pose + lamp rows"),entries:&pose_entries}));
+        let material_layout=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("police shared existing registration atlas"),entries:&material_entries});
         let environment = self.car_environment()?;
         let instances=crate::road_pose::Bank::new(&self.device,"Police actual poses",(MAX_INSTANCES*INSTANCE_BYTES)as u64,mode)?;
         let external_wheels=crate::road_pose::Bank::new(&self.device,"Police actual wheel readback",EXTERNAL_WHEEL_BYTES as u64,mode)?;
@@ -461,17 +469,15 @@ impl Renderer {
         let beacons=if mode==crate::road_pose::Mode::Storage{
             crate::road_pose::Bank::from_storage(self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source Police64 lamp rows"),size:beacon_bytes(mode),usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}))
         }else{crate::road_pose::Bank::new(&self.device,"Source Police64 lamp rows",beacon_bytes(mode),mode)?};
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("one police pose binding"),
-            layout: &pose_layout,
-            entries: &[wgpu::BindGroupEntry {
+        let pose_bind_entries=[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: instances.binding(),
             },wgpu::BindGroupEntry {
                 binding:1,
                 resource:external_wheels.binding(),
-            },wgpu::BindGroupEntry{binding:2,resource:dents.binding()},wgpu::BindGroupEntry{binding:3,resource:beacons.binding()}],
-        });
+            },wgpu::BindGroupEntry{binding:2,resource:dents.binding()},wgpu::BindGroupEntry{binding:3,resource:beacons.binding()}];
+        let bind=self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Police body accepted pose binding"),layout:&pose_layout,entries:&pose_bind_entries[..body_entries.len()]});
+        let beacon_bind=beacon_layout.as_ref().map(|layout|self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Police beacon accepted same pose binding"),layout,entries:&pose_bind_entries}));
         let view = texture.create_view(&Default::default());
 
         let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -522,8 +528,8 @@ impl Renderer {
                     .clone(),
             })
             .collect();
-        let legacy_beacons=beacons::pipelines(self,legacy_beacon_code,&pose_layout,&material_layout,None,1);
-        let source_beacons=source_beacon_code.map(|code|beacons::pipelines(self,code,&pose_layout,&material_layout,shared,scene.as_ref().unwrap().samples));
+        let legacy_beacons=beacons::pipelines(self,legacy_beacon_code,beacon_layout.as_ref().unwrap_or(&pose_layout),&material_layout,None,1);
+        let source_beacons=source_beacon_code.map(|code|beacons::pipelines(self,code,beacon_layout.as_ref().unwrap_or(&pose_layout),&material_layout,shared,scene.as_ref().unwrap().samples));
         let legacy = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
         let source = source_code.map(|code| {
             pipelines(
@@ -557,7 +563,7 @@ impl Renderer {
             external_wheels,
             dents,
             beacons,legacy_beacons,source_beacons,
-            bind,
+            bind,beacon_bind,
             material,
             registration: texture.clone(),
             registration_bytes,

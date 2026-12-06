@@ -1,6 +1,6 @@
 // Actual Source pSetts pattern2; raw scan/laid normal, procedural far joints.
 fn setts_blocks(p:vec2<f32>)->vec2<f32>{let row=floor(p.y/.14);let q=vec2(p.x/.17+fract(row*.5),p.y/.14);let f=fract(q);let e=min(f,vec2(1.)-f)*vec2(.17,.14);return vec2(min(e.x,e.y),road_hash(floor(q)));}
-fn setts_surface(input:Output,n0:vec3<f32>)->vec4<f32>{
+fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));let d=1.-smoothstep(.034,.119,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
  let axes=vec2(cos(input.lay),-sin(input.lay));let q=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
  let scan=textureSample(asphalt_scan,asphalt_sampler,q/2.5);var c=input.color*.85;
@@ -13,6 +13,7 @@ fn setts_surface(input:Output,n0:vec3<f32>)->vec4<f32>{
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*w.z*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}
 
  var n=n0;if(asphalt_frame.control.y>.5){let v=(scan.gb-vec2(.5))*1.5;let xy=vec2(v.x*axes.x+v.y*axes.y,v.y*axes.x-v.x*axes.y);n=normalize(n+vec3(xy.x,0.,-xy.y)*abs(n.y));}
+ c=source_dig_colour(c,input.world,dig);
  var lit=source_ground_lit(c,n,input.world,shine);
  // Source mirrorOf: the sky, under the wet-street mirror where drawn (source_mirror).
  let slant=1.-max(normalize(asphalt_frame.eye.xyz-input.world).y,0.);let s2=slant*slant;
@@ -20,5 +21,5 @@ fn setts_surface(input:Output,n0:vec3<f32>)->vec4<f32>{
  return source_apply_fog(vec4(max(lit,vec3(0.)),1.),input.view_depth);
 }
 
-@fragment fn fs_setts(input:Output)->@location(0) vec4<f32>{return setts_surface(input,normalize(input.normal));}
-@fragment fn fs_setts_double(input:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return setts_surface(input,normalize(select(-input.normal,input.normal,front)));}
+@fragment fn fs_setts(input:Output)->@location(0) vec4<f32>{return setts_surface(input,normalize(input.normal),true);}
+@fragment fn fs_setts_double(input:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return setts_surface(input,normalize(select(-input.normal,input.normal,front)),true);}

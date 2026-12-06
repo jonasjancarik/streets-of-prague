@@ -13,17 +13,18 @@ struct Transitions<'a,'s>{
     scene:&'a RefCell<&'s mut sop_physics::Scene>,
     epoch:u64,
     contacts:&'a mut crate::native_person_contacts::NativePersonContacts,
+    inspector:Option<&'a mut crate::native_police::inspector::Inspector>,
 }
 impl native_police::arrest::Transitions for Transitions<'_,'_>{
-    fn busted(&mut self,_wallet:&mut sop_core::money::Wallet){}
+    fn busted(&mut self,wallet:&mut sop_core::money::Wallet){if let Some(i)=self.inspector.as_deref_mut(){i.busted(wallet);}}
     fn frozen(&self)->f64{self.recovery.state.frozen}
     fn set_frozen(&mut self,value:f64){self.recovery.state.frozen=value;}
-    fn left(&mut self,receipt:ScriptLeave,game:&mut Game,motion:&mut NativeMotion,progress:&mut Progress,random:&mut dyn FnMut()->f64)->Result<(),NetworkError>{
+    fn left(&mut self,receipt:ScriptLeave,game:&mut Game,motion:&mut NativeMotion,progress:&mut Progress,random:&mut dyn FnMut()->f64,police:&mut native_police::State)->Result<(),NetworkError>{
         if let Key::City(id)=receipt.key&&motion.vehicle(id).is_some_and(|v|v.car.share.is_some()){
             return Err(NetworkError::Invalid("browser Police rental leave dependency"));
         }
         if let Some(outcome)=receipt.outcome{
-            if outcome.hurt_points>0.{self.recovery.hurt_with_random(game,progress,random,outcome.hurt_points).map_err(|_|NetworkError::Invalid("Police actual ordinary leave injury"))?;}
+            if outcome.hurt_points>0.{crate::recovery::hurt_foot(self.recovery,game,progress,outcome.hurt_points,Some(police),self.inspector.as_deref_mut(),random).map_err(|_|NetworkError::Invalid("Police actual ordinary leave injury"))?;}
             *self.shake=self.shake.max(outcome.shake);outcome.after_hurt(game);
         }Ok(())
     }
@@ -49,7 +50,7 @@ impl Police{
         self.owner.crime(kind,at,cop,&environment,traffic,motion,crowd,nav,coverage,scope.dim,&mut||random.draw())?;Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="One borrowed post-solve Source phase, genuine existing owners and synchronous effects")]
-    pub(crate) fn update(&mut self,scene:&mut sop_physics::Scene,owner:&mut crate::van::Owner,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&mut crate::native_crowd::NativeCrowd,contacts:&mut crate::native_person_contacts::NativePersonContacts,bridge:&crate::native_motion_bridge::NativeMotionBridge,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,renderer:&sop_render::Renderer,world:&impl Ground,scope:crate::traffic::Scope,road:sop_core::vehicle::RoadConditions,progress:&mut Progress,random:&mut SessionRandom,audio:&mut crate::audio::Audio)->Result<bool>{
+    pub(crate) fn update(&mut self,scene:&mut sop_physics::Scene,owner:&mut crate::van::Owner,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&mut crate::native_crowd::NativeCrowd,contacts:&mut crate::native_person_contacts::NativePersonContacts,bridge:&crate::native_motion_bridge::NativeMotionBridge,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,renderer:&sop_render::Renderer,world:&impl Ground,scope:crate::traffic::Scope,road:sop_core::vehicle::RoadConditions,progress:&mut Progress,random:&mut SessionRandom,audio:&mut crate::audio::Audio,recovery:&mut crate::recovery::Recovery)->Result<bool>{
         use native_police::arrest::Transitions as _;
         let stamp=owner.motion.source_frame_stamp().context("same Police Source motion prefix")?;
         self.scope=Some(scope);
@@ -67,7 +68,7 @@ impl Police{
         if !self.view.source_has_room(super::body_room(count,ids.capacity())?,room)
             ||self.assets.models.roles().iter().any(|role|!renderer.source_police_people_has_room(&role.source,room)){return Ok(false);}
         let pictures=super::Pictures{scope:crate::native_police_view::SourceReady{renderer,view:&self.view,ids,bodies:count,scene:crate::native_police_view::SourceScene::Sealed(&scene),epoch:scope.epoch,sequence:Some(stamp),map:index},room};
-        let mut transitions=Transitions{recovery:&mut self.recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts};
+        let mut transitions=Transitions{recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts,inspector:self.inspector.as_deref_mut()};
         let mut host=owner.player.bodies(game);
         self.owner.update(native_police::Frame{
             epoch:u32::try_from(scope.epoch)?,guns:scope.guns,
@@ -97,11 +98,10 @@ impl Police{
                     if shot.hit{
                         if host.game().driving{let key=host.controlled_key();host.car_mut(key).ok_or(NetworkError::Invalid("Police actual shot controlled body"))?.damage+=6.;}
                         use sop_app::recovery::{Action,Capabilities,Context};
-                        let context=Context{mission:false,funicular:false,ferry:false,bus:false,boat:false,helicopter:None,car:host.game().driving,inspector:false,police:true,arrest:false};
-                        let caps=Capabilities{car_exit:true,police:true,..Default::default()};
+                        let context=Context{mission:false,funicular:false,ferry:false,bus:false,boat:false,helicopter:None,car:host.game().driving,inspector:transitions.inspector.as_ref().is_some_and(|i|i.core.phase!=sop_core::inspector::Phase::Off),police:true,arrest:false};
+                        let caps=Capabilities{car_exit:true,police:true,inspector:true,..Default::default()};
                         transitions.recovery.hurt_live(&mut progress.health,points,context,caps,random,&mut|action,_,_|{
                             match action{
-                                Action::MissionWasted{active:false}|Action::ClearBoat{active:false}|Action::ResetInspector{active:false}|Action::ClearInspectorOwed|Action::ShowWalker|Action::ShowWastedBanner=>{},
                                 Action::ExitCar=>{
                                     host.arrest_cancel(motion,returned.as_mut()).map_err(|_|NetworkError::Invalid("Police fatal boarding cancel"))?;
                                     if host.game().driving{
@@ -110,10 +110,7 @@ impl Police{
                                         if let Some(outcome)=receipt.outcome{*transitions.shake=transitions.shake.max(outcome.shake);outcome.after_hurt(host.game_mut());}
                                     }
                                 },
-                                Action::Knock{east,north}=>host.game_mut().walker.knock(east,north),
-                                Action::Down(t)=>host.game_mut().walker.down=t,
-                                Action::PoliceForgive{live:true}=>police.forgive()?,
-                                _=>return Err(NetworkError::Invalid("Police unqualified active recovery dependency")),
+                                action=>crate::recovery::foot_action(action,host.game_mut(),Some(police),transitions.inspector.as_deref_mut())?,
                             }Ok(())
                         })?;
                         *transitions.shake=transitions.shake.max(0.3);
@@ -127,18 +124,18 @@ impl Police{
     /// Once before the next sole solve. The host retains this completion across
     /// ordinary support holds; Clock itself remains in Session's accepted tail.
     #[allow(clippy::too_many_arguments,reason="Borrowed shared arrest/arrival, actual player and one source cursor")]
-    pub(crate) fn player_prefix(&mut self,scene:&mut sop_physics::Scene,owner:&mut crate::van::Owner,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&mut crate::native_crowd::NativeCrowd,contacts:&mut crate::native_person_contacts::NativePersonContacts,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,world:&impl Ground,scope:crate::traffic::Scope,progress:&mut Progress,random:&mut SessionRandom,started:&mut bool,frozen:&mut bool)->Result<bool>{
+    pub(crate) fn player_prefix(&mut self,scene:&mut sop_physics::Scene,owner:&mut crate::van::Owner,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&mut crate::native_crowd::NativeCrowd,contacts:&mut crate::native_person_contacts::NativePersonContacts,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,world:&impl Ground,scope:crate::traffic::Scope,progress:&mut Progress,random:&mut SessionRandom,started:&mut bool,frozen:&mut bool,recovery:&mut crate::recovery::Recovery)->Result<bool>{
         let scene=RefCell::new(scene);
         let environment=environment::Environment{world,index,coverage,ids,scene:None,scope:None,signals:&self.signals,tracks,camera:scope.camera,radius:scope.radius,clock:scope.clock};
         if !*started{
             // Same Source frozen decrement, with the real clock committed only
             // once by the existing Session tail after this entire step accepts.
             let mut clock=progress.clock;
-            *frozen=self.recovery.state.before_arrest(&mut clock,1./60.);
-            let mut transitions=Transitions{recovery:&mut self.recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts};
+            *frozen=recovery.state.before_arrest(&mut clock,1./60.);
+            let mut transitions=Transitions{recovery,shake:&mut self.shake,scene:&scene,epoch:scope.epoch,contacts,inspector:self.inspector.as_deref_mut()};
             self.arrest.step(&mut self.owner,&mut owner.player.bodies(game),traffic,&mut owner.motion,&environment,progress,scope.epoch,1./60.,&mut transitions,&mut||random.draw())?;
-            self.recovery.after_arrest(game,progress,random,index,Default::default(),1./60.)?;
-            if let Some(hospital)=self.recovery.pending{
+            recovery.after_arrest(game,progress,random,index,Default::default(),1./60.)?;
+            if let Some(hospital)=recovery.pending{
                 ensure!(self.arrest.arrival.is_none(),"one actual Source on-foot arrival");
                 self.arrest.arrival=Some(crate::native_onfoot_arrival::Arrival::new(hospital.local));
             }
@@ -146,7 +143,7 @@ impl Police{
         }
         if self.arrest.arrival.is_some(){
             if !self.arrest.arrive(&mut self.owner,game,nav,coverage,world,crowd,traffic,&mut||random.draw())?{return Ok(false);}
-            self.recovery.pending=None;
+            recovery.pending=None;
         }
         owner.id=owner.player.city_id();
         Ok(true)

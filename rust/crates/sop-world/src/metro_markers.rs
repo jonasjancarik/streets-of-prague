@@ -6,7 +6,8 @@ use std::{mem::size_of, ops::Range, sync::Arc};
 pub const MAX_ENTRANCES: usize = 4096;
 pub const MAX_STATIONS: usize = 512;
 pub const MAX_LINES: usize = 16;
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const PREPARATION_BYTES: usize = 16 * 1024 * 1024;
+const MAX_BYTES:usize=PREPARATION_BYTES;
 const MAX_JSON: usize = 1024 * 1024;
 #[derive(Debug)]
 pub struct Stop {

@@ -59,6 +59,7 @@ pub enum Row {
     /// Opens the Graphics page; shows the Source graphics choice.
     Graphics,
     Minimap,
+    Tunnels,
     CarHandling,
     CrashSlowMo,
     // Graphics page, Source Display order.
@@ -74,11 +75,12 @@ pub enum Row {
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, CarProbe, ShadowBack,
     MaterialLook,CloseRelief,StreetDetail,GroundFine,StreetDistance,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,PopulationControls,CrowdDensity,TrafficDensity,PopulationBack,
 }
-pub const ORDER: [Row; 6] = [
+pub const ORDER: [Row; 7] = [
     Row::CameraView,
     Row::FirstPerson,
     Row::Graphics,
     Row::Minimap,
+    Row::Tunnels,
     Row::CarHandling,
     Row::CrashSlowMo,
 ];
@@ -110,6 +112,7 @@ const AMBIENT: [&str; 4] = ["Off", "Light", "Medium", "Strong"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
+    Tunnels(sop_core::source_cutaway::Mode),
     View(SourceView),
     MotionBlur(bool),
     Minimap(bool),
@@ -157,6 +160,8 @@ pub enum Save {
 /// Graphics presets remain gated until every required tier consumer is ready.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Supports {
+    /// Automatic Source passage/tunnel cutaway is connected to accepted support.
+    pub tunnels:bool,
     /// The host has the first-person field of view/look/walking camera panel.
     pub crowd_density:bool,
     pub traffic_density:bool,
@@ -263,6 +268,7 @@ impl Default for Graphics {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Snapshot {
+    pub tunnel_view:sop_core::source_cutaway::Mode,
     /// The host's current camera, not the stored intent.
     pub view: SourceView,
     /// False while another owner (map, ride, flight) holds the camera.
@@ -504,6 +510,7 @@ impl Panel {
                 .map_or(Action::Consumed, |on| Action::Edit(Edit::MotionBlur(on))),
             Row::Minimap => on_off(s.minimap, step)
                 .map_or(Action::Consumed, |on| Action::Edit(Edit::Minimap(on))),
+            Row::Tunnels=>{let modes=sop_core::source_cutaway::Mode::ALL;chip(modes.iter().position(|m|*m==s.tunnel_view).unwrap_or(0),3,step).map_or(Action::Consumed,|i|Action::Edit(Edit::Tunnels(modes[i])))},
             _ => Action::Consumed,
         }
     }
@@ -681,6 +688,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::LampLevel=>("Shadows in lamplight",["None","Soft under cars","Cars","Cars, people, trams and posts"][usize::from(g.shadows.lamp_level.min(3))]),
         Row::ShadowBack=>("Back","Enter"),
         Row::Minimap => ("Minimap", on(s.minimap)),
+        Row::Tunnels=>("Tunnels",match s.tunnel_view{sop_core::source_cutaway::Mode::Normal=>"Usual view",sop_core::source_cutaway::Mode::Wide=>"Wider view",sop_core::source_cutaway::Mode::Full=>"Whole tunnel"}),
         Row::CarHandling => ("Car handling", "Physical"),
         Row::CrashSlowMo => ("Crash slow motion", on(s.crash_slow_mo)),
         Row::Glow => ("Glow round bright lights", on(g.glow)),
@@ -720,6 +728,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::FirstPerson => s.supports.first_person,
         Row::Graphics => true,
         Row::Minimap => s.supports.minimap,
+        Row::Tunnels=>s.supports.tunnels,
         Row::Glow => s.supports.glow,
         Row::Ambient => s.supports.ambient,
         Row::WetStreets => s.supports.reflections,
@@ -766,6 +775,8 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::CrowdDensity|Row::TrafficDensity if !editable(selected,s)=>"PEOPLE AND TRAFFIC CANNOT CHANGE RIGHT NOW",
         Row::CrowdDensity|Row::TrafficDensity=>"OTHER ACCEPTS 0 TO 10 TIMES THE USUAL",
         Row::Graphics => "ENTER OPENS GRAPHICS",
+        Row::Tunnels if s.supports.tunnels=>"HOW MUCH OF A TUNNEL YOU SEE FROM ABOVE",
+        Row::Tunnels=>"NOT AVAILABLE IN THIS GAME YET",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
         Row::Quality if s.supports.materials=>"ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING",
         Row::Quality if (s.supports.sharpness||s.supports.textures||population_owner(s))&&!s.supports.shadows=>"ENTER OPENS SURFACE CONTROLS - PRESETS PENDING",
@@ -871,6 +882,11 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "First-person controls" => "Ovládání z první osoby",
         "Motion blur when driving" => "Rozmazání pohybem při jízdě",
         "Minimap" => "Minimapa",
+        "Tunnels"=>"Tunely",
+        "Usual view"=>"Běžný pohled",
+        "Wider view"=>"Širší pohled",
+        "Whole tunnel"=>"Celý tunel",
+        "HOW MUCH OF A TUNNEL YOU SEE FROM ABOVE"=>"KOLIK TUNELU VIDÍTE SHORA",
         "On" => "Zapnutý",
         "Off" => "Vypnutý",
         "Car handling" => "Jízdní model",

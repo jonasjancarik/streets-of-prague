@@ -27,6 +27,7 @@ impl StoneFrame {
     pub fn cut(&self) -> [f32; 4] {
         self.cut
     }
+    pub(crate) fn with_cut(mut self,cut:[f32;4])->Self{self.cut=cut;self}
     pub fn wet(&self) -> f32 {
         self.parameters[0]
     }

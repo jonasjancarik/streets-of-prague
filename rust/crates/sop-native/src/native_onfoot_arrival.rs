@@ -52,6 +52,51 @@ impl Arrival {
         }
     }
 }
+/// The authentic teleportTo placement prefix, also used when the Source
+/// foreground has no population owners. No Scene, actor or density is made.
+pub fn place(at:&mut Arrival,hold:&mut Option<&'static str>,game:&mut Game,ground:&impl Ground)->Result<bool>{
+    ensure!(!game.driving&&!game.boarding.active()&&at.target.into_iter().all(f64::is_finite),"Source on-foot placement actual role/target");
+    if !at.began {
+        game.walker.end_flight();
+        game.walker_support.invalidate_teleport_position();
+        [game.walker.x, game.walker.y] = at.target;
+        game.walker.vx = 0.;
+        game.walker.vy = 0.;
+        at.began = true;
+    }
+    if !at.placed {
+        // All broad reads are real existing NativeKnown collision cells. Refuse on
+        // first unready query; no missing cell becomes empty or a guessed height.
+        let mut work = 0usize;
+        let point = sop_world::placement::nearest_walkable(
+            |x, y| {
+                work += 1;
+                ensure!(work <= 100_000, "Metro arrival placement work cap");
+                ensure!(ground.ready(x, y), "Metro arrival collision is preparing");
+                Ok(ground.base_cell(x, y))
+            },
+            game.walker.x,
+            game.walker.y,
+            150.,
+        );
+        let point = match point {
+            Ok(p) => p,
+            Err(e) if e.to_string() == "Metro arrival collision is preparing" => {
+                *hold = Some("The arrival pavement is preparing");
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        };
+        [game.walker.x, game.walker.y] = point;
+        game.walker_support.track(ground, point[0], point[1]);
+        ensure!(
+            game.walker_support.height.is_some_and(f64::is_finite),
+            "Metro arrival support invalid"
+        );
+        at.placed = true;
+    }
+    *hold=None;Ok(true)
+}
 #[allow(clippy::too_many_arguments)]
 #[allow(
     dead_code,
@@ -120,49 +165,8 @@ pub fn step_with_density<F:Density+?Sized>(
         at.target.into_iter().all(f64::is_finite) && coverage.at(at.target).is_some(),
         "Source arrival outside actual map"
     );
-    if !at.began {
-        ensure!(
-            crowd.preflight_arrival(&nav.walk)? && traffic.preflight_arrival_release()?,
-            "Metro pending population changed during hold"
-        );
-        game.walker.end_flight();
-        game.walker_support.invalidate_teleport_position();
-        [game.walker.x, game.walker.y] = at.target;
-        game.walker.vx = 0.;
-        game.walker.vy = 0.;
-        at.began = true;
-    }
-    if !at.placed {
-        // All broad reads are real existing NativeKnown collision cells. Refuse on
-        // first unready query; no missing cell becomes empty or a guessed height.
-        let mut work = 0usize;
-        let point = sop_world::placement::nearest_walkable(
-            |x, y| {
-                work += 1;
-                ensure!(work <= 100_000, "Metro arrival placement work cap");
-                ensure!(ground.ready(x, y), "Metro arrival collision is preparing");
-                Ok(ground.base_cell(x, y))
-            },
-            game.walker.x,
-            game.walker.y,
-            150.,
-        );
-        let point = match point {
-            Ok(p) => p,
-            Err(e) if e.to_string() == "Metro arrival collision is preparing" => {
-                *hold = Some("The arrival pavement is preparing");
-                return Ok(false);
-            }
-            Err(e) => return Err(e),
-        };
-        [game.walker.x, game.walker.y] = point;
-        game.walker_support.track(ground, point[0], point[1]);
-        ensure!(
-            game.walker_support.height.is_some_and(f64::is_finite),
-            "Metro arrival support invalid"
-        );
-        at.placed = true;
-    }
+    if !at.began {ensure!(crowd.preflight_arrival(&nav.walk)? && traffic.preflight_arrival_release()?,"Metro pending population changed during hold");}
+    if !place(at,hold,game,ground)?{return Ok(false);}
     if crowd.source_population_enabled(){
         if !at.source_scatter {
             let centre=[game.walker.x,game.walker.y];

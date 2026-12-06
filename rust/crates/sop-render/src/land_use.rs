@@ -1,5 +1,5 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
-crate::antialiasing::visit::fields!(Ready; base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; base, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
@@ -95,6 +95,7 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     base: [crate::antialiasing::Pipeline; 2],
+    reveal_base:crate::antialiasing::Pipeline,
     picture_base:crate::antialiasing::Pipeline,
     pipeline: crate::antialiasing::Pipeline,
     binds: Vec<wgpu::BindGroup>,
@@ -135,6 +136,7 @@ impl Ready {
         p.set_pipeline(&self.base[usize::from(double)]);
         p.set_bind_group(1, &self.binds[0], &[]);
     }
+    pub(crate) fn bind_reveal_base<'a>(&'a self,p:&mut wgpu::RenderPass<'a>){p.set_pipeline(&self.reveal_base);p.set_bind_group(1,&self.binds[0],&[]);}
     pub(crate) fn bind_picture_base<'a>(&'a self,p:&mut wgpu::RenderPass<'a>){p.set_pipeline(&self.picture_base);p.set_bind_group(1,&self.binds[0],&[]);}
     pub(crate) fn draw<'a>(
         &'a self,
@@ -409,7 +411,7 @@ impl crate::Renderer {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some("fs_land"),
+                        entry_point: Some(if base{if picture{"fs_land_reveal"}else{"fs_land_cut"}}else{"fs_land"}),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: crate::source_scene::SCENE_FORMAT,
@@ -427,7 +429,7 @@ impl crate::Renderer {
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(base),
+                        depth_write_enabled: Some(base&&!picture),
                         depth_compare: Some(wgpu::CompareFunction::LessEqual),
                         stencil: Default::default(),
                         bias: if base || picture {
@@ -450,6 +452,7 @@ impl crate::Renderer {
         };
         let base = [build(true, false,false), build(true, true,false)];
         let picture_base=build(false,true,true);
+        let reveal_base=build(true,true,true);
         let pipeline = build(false, true,false);
         let submission = self.queue.submit([]);
         let validation = validation.pop();
@@ -470,7 +473,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),
             samples,
-            base,picture_base,
+            base,reveal_base,picture_base,
             pipeline,
             binds,
             season,

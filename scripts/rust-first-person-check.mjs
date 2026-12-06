@@ -37,6 +37,7 @@ export function retainedFirstPerson(s, receipt, profile) {
     assert.equal(s.settings.motion_blur_stored,r.motion_blur!=='off','loaded motion blur differs from its Source value');
     if(r.motion_blur_live)assert.equal(s.settings.motion_blur_applied,s.settings.motion_blur_stored&&!(s.shared_lighting.post?.state.blur_asked_off),'reload did not hand motion blur to its owner');
     assert.equal(s.settings.minimap,r.minimap!=='off','loaded minimap differs from its Source value');
+    if(r.tunnels){assert.equal(readSettings(profile,'tunnelView'),r.tunnels);assert.equal(s.settings.tunnel_view,r.tunnels);}
     assert.equal(s.minimap.enabled,s.settings.minimap);
     assert.equal(s.settings.handling,'physical');
     if(r.graphics)retainedGraphics(s,r.graphics,profile);
@@ -228,6 +229,21 @@ export async function checkSettings({call,step,shot,mark,profile,deviceLoss=fals
     assert.equal(state.minimap.frame,null,'hidden minimap still produced a frame');
     await shot('settings-minimap-off');
   }
+  // Genuine Source tunnelView normal/wide/full; one published-rect pointer
+  // activation joins the same canonical command path, with no gameplay advance.
+  const tunnels=state.settings.tunnel_view;
+  if(state.settings.tunnel_view_ready){
+    const modes=['normal','wide','full'];assert(modes.includes(tunnels));
+    await select('Tunnels');
+    for(let i=0;i<3;i++){
+      const expected=modes[(modes.indexOf(state.settings.tunnel_view)+1)%3];
+      if(i===0){state=await pointer(call).item('settings',4);assert.deepEqual(freeze(state),held);}
+      else await act('activate');
+      assert.equal(state.settings.tunnel_view,expected);assert.equal(readSettings(profile,'tunnelView'),expected);
+      assert.equal(state.shared_lighting.cutaway.mode,expected);
+    }
+    assert.equal(state.settings.tunnel_view,tunnels);
+  }
   // Explicit gates: unchanged values, no invented edits.
   await select('CarHandling');
   for(const a of ['left','right','activate'])await act(a);
@@ -253,6 +269,7 @@ export async function checkSettings({call,step,shot,mark,profile,deviceLoss=fals
   if(minimapWasVisible)assert.equal(state.minimap.state.visible,true,'minimap On did not return');
   const receipt={view:readSettings(profile,'playerView'),minimap:readSettings(profile,'minimap'),
     motion_blur:readSettings(profile,'motionBlur'),motion_blur_live:state.settings.motion_blur_applied!==null,
+    tunnels:state.settings.tunnel_view_ready?readSettings(profile,'tunnelView'):null,
     crash_slow_mo:crash,eye_motion_checked:true,os_reduce_motion_toggled:false,graphics:graphics.receipt};
   mark('settings-camera-minimap-graphics-gates',state);
   return {state,receipt};

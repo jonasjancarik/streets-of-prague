@@ -4,12 +4,21 @@ use super::soft::Tokens;
 use anyhow::{Result, ensure};
 use std::{borrow::Cow, mem::size_of};
 pub(crate) const RAW_BINDING: u32 = 19;
+// These fields exist even when None on non-GLES. The ordinary cold recipe
+// owner pays their actual headers on every backend before constructing kits.
+pub(crate) const OWNER_CPU_BYTES: usize =
+    size_of::<Option<wgpu::BindGroupLayout>>() + size_of::<Option<wgpu::BindGroup>>();
 // One additional layout entry plus simultaneous current/candidate ordinary,
 // caster-fallback and private-probe bind descriptors. The image is NOT new.
-pub(crate) const RETAINED_CPU_BYTES: usize = 6 * size_of::<wgpu::BindGroupEntry<'static>>();
+pub(crate) const RETAINED_CPU_BYTES: usize = 6 * size_of::<wgpu::BindGroupEntry<'static>>()
+    // Actual GLES mosaic layout and current/candidate bind handles. No texture
+    // or upload is added. Probe/MIRROR/caster passes never draw ground pages.
+    + size_of::<[wgpu::BindGroupLayoutEntry;19]>()
+    + 2 * size_of::<[wgpu::BindGroupEntry<'static>;19]>();
 pub(crate) const CPU_BYTES: usize = size_of::<[wgpu::BindGroupLayoutEntry; 20]>()
     + size_of::<[wgpu::BindGroupLayoutEntry; 19]>()
-    + 6 * size_of::<wgpu::BindGroupEntry<'static>>()
+    + RETAINED_CPU_BYTES
+    + size_of::<[wgpu::BindGroupEntry<'static>; 19]>()
     + size_of::<Census>();
 #[derive(Default)]
 struct Census {
@@ -40,34 +49,94 @@ pub(crate) fn limits(l: &wgpu::Limits) -> Result<()> {
         "Source GLES raw depth binding unsupported"
     );
     let entries = crate::shared_atmosphere::layout_entries_portable();
-    for stage in [wgpu::ShaderStages::VERTEX, wgpu::ShaderStages::FRAGMENT] {
-        let mut c = Census {
-            images: OTHER_IMAGES,
-            samplers: OTHER_SAMPLERS,
-            uniforms: OTHER_UNIFORMS,
-        };
-        for entry in &entries {
-            if !entry.visibility.contains(stage) {
-                continue;
+    // Ordinary families: at most five non-G3 images. Mosaic: four actual
+    // material images plus mask + relief, and the G3 cloud-bank is not read.
+    for mosaic in [false, true] {
+        for stage in [wgpu::ShaderStages::VERTEX, wgpu::ShaderStages::FRAGMENT] {
+            let mut c = Census {
+                images: if mosaic { 6 } else { OTHER_IMAGES },
+                samplers: OTHER_SAMPLERS,
+                uniforms: if mosaic { 5 } else { OTHER_UNIFORMS },
+            };
+            for entry in &entries {
+                if !entry.visibility.contains(stage) || (mosaic && entry.binding == 6) {
+                    continue;
+                }
+                let count = entry.count.map_or(1, std::num::NonZeroU32::get);
+                match entry.ty {
+                    wgpu::BindingType::Texture { .. } => c.images += count,
+                    wgpu::BindingType::Sampler(_) => c.samplers += count,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        ..
+                    } => c.uniforms += count,
+                    _ => {}
+                }
             }
-            let count = entry.count.map_or(1, std::num::NonZeroU32::get);
-            match entry.ty {
-                wgpu::BindingType::Texture { .. } => c.images += count,
-                wgpu::BindingType::Sampler(_) => c.samplers += count,
+            ensure!(
+                c.images <= 16
+                    && c.images <= l.max_sampled_textures_per_shader_stage
+                    && c.samplers <= l.max_samplers_per_shader_stage
+                    && c.uniforms <= l.max_uniform_buffers_per_shader_stage
+                    && c.images + c.uniforms <= l.max_non_sampler_bindings,
+                "Source GLES installed layout stage {stage:?} refused: images={} samplers={} uniforms={}",
+                c.images,
+                c.samplers,
+                c.uniforms
+            );
+        }
+    }
+    Ok(())
+}
+/// Inspect the descriptors actually installed by the finite family, including
+/// unused-but-bound entries: GLES combined units are not just fragment globals.
+pub(crate) fn layout_limits(
+    l: &wgpu::Limits,
+    groups: &[&[wgpu::BindGroupLayoutEntry]],
+) -> Result<()> {
+    ensure!(
+        groups.len() <= l.max_bind_groups as usize
+            && groups
+                .iter()
+                .flat_map(|g| g.iter())
+                .all(|e| e.binding < l.max_bindings_per_bind_group),
+        "Source GLES actual group/binding slots"
+    );
+    let images = groups
+        .iter()
+        .flat_map(|g| g.iter())
+        .filter(|e| matches!(e.ty, wgpu::BindingType::Texture { .. }))
+        .map(|e| e.count.map_or(1, std::num::NonZeroU32::get))
+        .sum::<u32>();
+    ensure!(
+        images <= 16,
+        "Source GLES complete bound image union {images} exceeds16"
+    );
+    for stage in [wgpu::ShaderStages::VERTEX, wgpu::ShaderStages::FRAGMENT] {
+        let mut c = Census::default();
+        for e in groups
+            .iter()
+            .flat_map(|g| g.iter())
+            .filter(|e| e.visibility.contains(stage))
+        {
+            let n = e.count.map_or(1, std::num::NonZeroU32::get);
+            match e.ty {
+                wgpu::BindingType::Texture { .. } => c.images += n,
+                wgpu::BindingType::Sampler(_) => c.samplers += n,
                 wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     ..
-                } => c.uniforms += count,
+                } => c.uniforms += n,
                 _ => {}
             }
         }
         ensure!(
-            c.images <= 16
-                && c.images <= l.max_sampled_textures_per_shader_stage
+            c.images <= l.max_sampled_textures_per_shader_stage
                 && c.samplers <= l.max_samplers_per_shader_stage
                 && c.uniforms <= l.max_uniform_buffers_per_shader_stage
+                && c.uniforms <= l.max_buffers_and_acceleration_structures_per_shader_stage
                 && c.images + c.uniforms <= l.max_non_sampler_bindings,
-            "Source GLES installed layout stage {stage:?} refused: images={} samplers={} uniforms={}",
+            "Source GLES bound {stage:?} images={} samplers={} uniforms={}",
             c.images,
             c.samplers,
             c.uniforms
@@ -177,6 +246,39 @@ pub(crate) fn adapt_source<'a>(
         out.push_str(tail);
         ensure!(out.len() == size, "Source GLES depth alias output bound");
         Cow::Owned(out)
+    } else {
+        source
+    };
+    // Both genuine uses address the SAME one-level R8 Source noise at LOD0.
+    // Repeat U/V and linear min/mag are identical. Mip-filter/LOD maxima cannot
+    // affect that image; GLES requires one image->sampler identity per program.
+    // The gritty, mipmapped material image keeps its separate sampler unchanged.
+    const NOISE: &str = "textureSampleLevel(source_noise,asphalt_noise_sampler,";
+    let source = if source.contains(NOISE) {
+        ensure!(
+            source.contains("var cloud_sampler:sampler"),
+            "Source noise canonical sampler declaration"
+        );
+        Cow::Owned(source.replace(NOISE, "textureSampleLevel(source_noise,cloud_sampler,"))
+    } else {
+        source
+    };
+    let source = if source.contains("@fragment fn fs_tram_mosaic(") {
+        let mut tokens = Tokens::new(&source);
+        let mut banks = 0;
+        while let Some(t) = tokens.next() {
+            banks += usize::from(t.text == "cloud_bank");
+        }
+        ensure!(
+            banks == 1,
+            "Source tram mosaic acquired a real cloud-bank consumer"
+        );
+        const BANK: &str = "@group(3) @binding(6) var cloud_bank:texture_2d<f32>;";
+        ensure!(
+            source.matches(BANK).count() == 1,
+            "Source tram cloud-bank declaration changed"
+        );
+        Cow::Owned(source.replace(BANK, ""))
     } else {
         source
     };

@@ -47,13 +47,13 @@ fn actual_fantova_collapsed_big_row_keeps_source_grid_and_near_hold() {
     assert!(work <= 65536);
 }
 #[test]
-#[ignore = "uses a preserved funicular or scheduled-tram actual-state receipt; no device or simulation"]
+#[ignore = "uses a preserved actual-state receipt; no device or simulation"]
 fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limit(){
     let path=std::env::var_os("SOP_FUNI_STANDING_RECEIPT").expect("preserved last.json");
     let raw=std::fs::read(path).unwrap();assert!(raw.len()<=16*1024*1024);
     let record:serde_json::Value=serde_json::from_slice(&raw).unwrap();let last=record.get("last").unwrap_or(&record);
     let steps=last["physics"]["scene"]["steps"].as_u64().unwrap();
-    let old=steps==16890;let parking=steps==730;assert!(old||parking||steps==5034);
+    let old=steps==16890;let parking=steps==730;let standing=steps==1333;assert!(old||parking||standing||steps==5034);
     let r2=&last["physics"]["r2"];
     let mut bodies=Vec::new();
     let mut add=|value:&serde_json::Value,d:sop_core::vehicle::Dimensions|{
@@ -73,9 +73,11 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         add(&row["readback"],dims);
     }
     for row in r2["ridden_bikes"].as_array().unwrap(){let kind=match row["readback"]["kind"].as_str().unwrap(){"bike"=>sop_core::two_wheel::Kind::Bike,"moto"=>sop_core::two_wheel::Kind::Moto,_=>panic!("actual source two-wheel")};add(&row["readback"],sop_core::driving::Car::from_two_wheel(kind,0.,0.,0.).unwrap().dimensions());}
-    let roots=bodies.len();assert_eq!(roots,if old{8}else if parking{206}else{5});
+    let roots=bodies.len();assert_eq!(roots,if old{8}else if parking{206}else if standing{266}else{5});
+    if standing{eprintln!("R163 captured PARTIAL Inputs: Original+247 four-wheel+18 ridden; detached non-home prop/complete actor input state absent. This is query evidence, not exact live preflight replay.");}
     // Same complete fixed1058-slot dense storage as production; only actual
-    // captured bodies populate its checked prefix. No geometry is omitted.
+    // captured bodies populate its checked prefix. Every installed Source tree
+    // is still visited; this does not reconstruct uncaptured actor/prop Inputs.
     let mut bodies=body_scratch(bodies);
     let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -96,7 +98,7 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         }
         eprintln!("captured standing tile{pair:?}: rows={}, work={}, cumulative={work}, row_cost_bins(<=32,<=64,<=256,>256)={bins:?}",standing.instances.count(),work-before);
     }
-    assert_eq!(total,if old{2726}else if parking{1595}else{974});assert!(work<=65536);
+    assert_eq!(total,if old{2726}else if parking{1595}else if standing{1991}else{974});assert!(work<=65536);
     eprintln!("actual captured standing reader: {total} source rows,{roots} actual body roots with conservative Source-class dimensions/1.3m sweeps, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",Trunks::records_bytes());
 }
 #[test]

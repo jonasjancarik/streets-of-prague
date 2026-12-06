@@ -60,7 +60,7 @@ fn live_walk_graph_refresh_keeps_held_cursor_and_admits_new_indoor_scatter_edge(
         {"id":"second","u":"c","v":"d","hw":"footway","width":4,"pts":[[100,0],[120,0]]}
     ])).unwrap()).unwrap();
     let before_index=crowd.retained_bytes();
-    let index_quote=2*std::mem::size_of::<IndexedSegment>()+2*std::mem::size_of::<Arc<WalkEdge>>()+256;
+    let index_quote=2*std::mem::size_of::<IndexedSegment>()+2*std::mem::size_of::<Arc<WalkEdge>>()+2*std::mem::size_of::<f64>()+256;
     let remaining=graph.budget().limits().bytes-graph.budget().usage().bytes;
     let blocker=graph.budget().reserve_memory(remaining-index_quote+1).unwrap();
     assert_eq!(crowd.sync_graph(&graph),Err(Error::Limit("retained graph budget")));
@@ -120,4 +120,26 @@ fn compact_spatial_index_keeps_original_bucket_ties_and_exact_stations() {
     }}
     assert_eq!(std::mem::size_of::<IndexedSegment>(),24);
     assert!(u16::try_from(65_535usize).is_ok());assert!(u16::try_from(65_536usize).is_err());
+    // Source anywhere(): the same edge as its sequential subtraction, at
+    // logarithmic charged work, including draws landing on exact boundaries.
+    let mut many=WalkGraph::default();
+    let rows:Vec<_>=(0..2048).map(|i:usize|{let (x,y)=((i%64) as f64*100.,(i/64) as f64*10.);let length=0.5+((i*37)%97) as f64*0.731;
+        serde_json::json!({"id":format!("e{i}"),"u":format!("a{i}"),"v":format!("b{i}"),"hw":"footway","width":4,"pts":[[x,y],[x+length,y]]})}).collect();
+    let _many=many.add_batch(serde_json::from_value(serde_json::Value::Array(rows)).unwrap()).unwrap();
+    for (graph,crowd) in [(&graph,&crowd),(&many,&Crowd::new(&many,Limits::default()).unwrap())]{
+        let total=graph.edges().iter().map(|e|e.path().length()).sum::<f64>();
+        let source=|u:f64|{let mut x=u*total;for e in graph.edges(){x-=e.path().length();if x<0.{return e.clone();}}graph.edges()[0].clone()};
+        let probes=usize::BITS as usize-graph.edges().len().leading_zeros() as usize;
+        let mut draws:Vec<f64>=(0..1000).map(|i|(f64::from(i)+0.5)/1000.).collect();
+        let grid=draws.len();
+        let mut running=0.;
+        for e in graph.edges(){running+=e.path().length();let u=running/total;
+            for step in -3i64..=3{let v=f64::from_bits((u.to_bits() as i64+step) as u64);if (0. ..1.).contains(&v){draws.push(v);}}}
+        for (i,u) in draws.into_iter().enumerate(){
+            let q=Queries::new(&Clear,100_000);
+            let chosen=crowd.anywhere(&q,&mut||u).unwrap();
+            assert!(Arc::ptr_eq(&chosen,&source(u)),"anywhere draw {u}");
+            if i<grid{assert!(100_000-q.left.get()<=2+probes,"logarithmic anywhere work");}
+        }
+    }
 }

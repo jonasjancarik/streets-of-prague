@@ -9,7 +9,8 @@ pub(super) fn code(profile:Option<SourceProfile>)->Result<String>{
  code.push_str(if profile==Some(SourceProfile::BaseLightingAtmosphereNoPost){"\nfn police_fog(v:vec4<f32>,d:f32)->vec4<f32>{return source_apply_fog(v,d);}"}else{"\nfn police_fog(v:vec4<f32>,d:f32)->vec4<f32>{return v;}"});Ok(code)
 }
 pub(super) fn pipelines(r:&Renderer,code:String,pose:&wgpu::BindGroupLayout,material:&wgpu::BindGroupLayout,shared:Option<&wgpu::BindGroupLayout>,samples:u32)->[crate::antialiasing::Pipeline;2]{
- let mut groups=vec![Some(&r.camera_layout),Some(pose),Some(material)];if let Some(s)=shared{groups.push(Some(s));}
+ let portable=crate::road_pose::Mode::for_renderer(r)==crate::road_pose::Mode::UintTexture;
+ let mut groups=vec![Some(&r.camera_layout),Some(pose),if portable{None}else{Some(material)}];if let Some(s)=shared{groups.push(Some(s));}
  let layout=r.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("same Police pose/Source beacon owner"),bind_group_layouts:&groups,immediate_size:0});
  let module=crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor{label:Some("actual Police LED/corona"),source:wgpu::ShaderSource::Wgsl(code.into())},r.shadow_quality());
  [false,true].map(|halo|crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor{

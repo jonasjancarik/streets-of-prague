@@ -329,6 +329,18 @@ impl SourceFramePacket {
     pub(crate) fn atmospheric(&self) -> Option<&AtmosphericFrame> {
         self.atmosphere.as_ref()
     }
+    /// One accepted Source recipe, including capture/reflection/probe frames.
+    /// Updates the existing material snapshots without resetting any quality,
+    /// roof/weather parameters or their shared camera/lighting identities.
+    pub fn with_cutaway(mut self,p:sop_core::source_cutaway::Picture)->Result<Self>{
+        ensure!(p.valid(),"actual Source cutaway packet");
+        let a=self.atmosphere.as_mut().context("Source cutaway atmosphere unavailable")?;
+        a.uniform=a.uniform.with_cutaway(p)?;
+        self.native_stone=self.native_stone.map(|f|f.with_cut(p.cut));
+        self.native_display=self.native_display.map(|f|f.with_cut(p.cut));
+        self.native_windows=self.native_windows.map(|f|f.with_cut(p.cut));
+        Ok(self)
+    }
     /// Native representative material packet from this SAME light/camera state.
     /// Window and capture extents must each build their own coherent packet.
     pub fn with_native_stone(
@@ -350,7 +362,7 @@ impl SourceFramePacket {
             .context("native stone packet requires atmospheric source profile")?
             .view
             .check_camera(frame.camera(), extent)?;
-        self.native_stone = Some(frame);
+        self.native_stone = Some(frame.with_cut(self.atmosphere.as_ref().unwrap().uniform.cutaway().cut));
         self.native_display = None;
         self.native_windows = None;
         self.native_masonry = false;
@@ -1816,7 +1828,7 @@ impl Renderer {
             });
         {let(bytes,calls)=self.flush_chimney_smoke(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_spray(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
-        if packet.lighting.look(){let(bytes,calls)=self.flush_car_shade(packet.static_tram.map_or([0.;4],crate::static_tram::Input::source_dig))?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
+        if packet.lighting.look(){let(bytes,calls)=self.flush_car_shade(packet.atmospheric().map_or([0.;4],|a|a.uniform.cutaway().dig))?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         // Source streaks: only the list staged for exactly this camera, and
         // only with the lamps' frame (their LAMP_ON) in this packet.
         let(light_fx_counts,bytes,calls)=self.flush_light_fx(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;
@@ -1932,6 +1944,13 @@ impl Renderer {
                             stats.land_use_base_draws += 1;
                             stats.world_draws += 1;
                             stats.triangles += u64::from(chunk.count) / 3;
+                            }
+                            if packet.atmospheric().is_some_and(|a|a.uniform.cutaway().cut[3]>0.){
+                                kit.bind_reveal_base(&mut pass);
+                                if let Some(pair)=pair{pair.draw_outside(&mut pass,chunk_id,chunk,&mut stats);}else{
+                                    pass.set_vertex_buffer(0,chunk.vertices.slice(..));pass.set_index_buffer(chunk.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..chunk.count,0,0..1);
+                                    stats.land_use_base_draws+=1;stats.world_draws+=1;stats.triangles+=u64::from(chunk.count)/3;
+                                }
                             }
                         }
                     }
@@ -2123,7 +2142,7 @@ impl Renderer {
                 if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,source.samples,false,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.charles_arches{self.charles_arches.as_ref().unwrap().draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,camera.view_projection,source.samples,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
-                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{camera:camera.view_projection,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some())},&mut stats);}
+                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{camera:camera.view_projection,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
                 if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),camera.view_projection,&mut stats);}
                 if let (Some(kit),Some(input))=(&self.street_vegetation,packet.street_vegetation){kit.draw(&mut pass,camera,input,&mut stats);}
                 // Every other family retains its original exact group layouts.

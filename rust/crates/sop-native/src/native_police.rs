@@ -498,7 +498,10 @@ impl State {
         // an invalid/readback-missing seal leaves the previous receipt intact.
         let mut source=source;
         if let Some(storage)=source.as_deref_mut(){storage.mover_stage.clear();}
-        for (count,id) in ids.enumerate() {
+        // A Police chassis can belong to ordinary Traffic/parking or the
+        // player. Only this policy owner's live cars enter its mover receipt.
+        let owned_cars = &self.cars;
+        for (count,id) in ids.filter(|id| owned_cars.iter().any(|c| c.vehicle.id() == *id)).enumerate() {
             if let Some(storage)=source.as_deref_mut(){
                 if count==storage.mover_stage.capacity()||storage.mover_stage.contains(&id){return Err(NetworkError::Limit("actual Source Police mover set"));}
                 storage.mover_stage.push(id);
@@ -2512,6 +2515,17 @@ mod arrival_retirement_tests {
         let mut state=State::new_inner(&nav,&traffic,&motion,assets,16.,&mut wanted,true,Some(123)).unwrap();
         assert!(wanted.is_none());assert_eq!(state.response_stars,5);
         assert!(!state.source_births_pending());
+
+        #[cfg(feature="rapier-physics")]
+        {
+            // Actual failing state: two live ordinary Police-class chassis,
+            // no policy-owned pursuit car. Neither consumes its mover room.
+            let first=ids.allocate().unwrap();let second=ids.allocate().unwrap();
+            state.install_r2_movers(2,954,[first.id(),second.id()].into_iter()).unwrap();
+            let storage=state.source_storage.as_ref().unwrap();
+            assert!(storage.movers.is_empty());assert_eq!(storage.mover_stamp,Some((2,954)));
+            assert!(ids.is_live(first.id())&&ids.is_live(second.id()));
+        }
 
         #[cfg(not(target_arch="wasm32"))]{
         assert_eq!(state.retired_logical.capacity(),0,"absent full-Source retirement bodies have no cold payload");

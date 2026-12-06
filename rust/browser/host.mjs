@@ -1,3 +1,4 @@
+import {MetroUI} from './metro.mjs';
 import {keyboardHelp} from './keyboard-help.mjs';
 import init, {WebGame} from './pkg/sop_web.js';
 import {BrowserAudio} from './audio.mjs';
@@ -16,6 +17,8 @@ let contextLost=false,contextLosses=0,contextRestores=0,pendingRecovery=false;
 let padLabel='';
 let xrPreparing=false;
 let stepping=false;
+const metro=new MetroUI(()=>game,{allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!sourceRestoring&&!help?.shown(),changed:()=>{keys.clear();touch?.clear();previous=undefined;},failure:error=>fail(error)});
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||!game)return;if(metro.key(e.code,e.repeat)){e.preventDefault();e.stopImmediatePropagation();}},true);
 const fingers=new Map();let spread=0;
 function clearCamera(){drag=null;fingers.clear();spread=0;}
 function setView(v){if(xr.active||xr.busy||sizing||recovering||sourceDraining||contextLost||xrPreparing||sourceRestoring)return;clearCamera();game.view(v);}
@@ -65,7 +68,7 @@ function showArrival(){
  message.classList.remove('toast');message.hidden=false;
  message.textContent=s.error?'Arrival could not finish: '+s.error:!s.footfall?'Arriving · Reading the neighbourhood…':p?.constructed<p?.constructor_room*1200?`Arriving · Preparing people ${p.constructed}/${p.constructor_room*1200}…`:p?.scatter_pending?'Arriving · Placing people in the neighbourhood…':'Arriving · Preparing the streets…';
 }
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());game.frame(dt,...input);showArrival();haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);serviceNav(false);void serviceWorld();}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());game.frame(dt,...input);showArrival();metro.render();haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);serviceNav(false);void serviceWorld();}
 // Source map and directions (satnav.ts, startmap.ts). Rust owns the choice,
 // the Satnav and every rule; the page draws the street picture in CSS pixels
 // (hit testing uses the same CSS pixels, never the world's Sharpness scale)
@@ -74,7 +77,7 @@ const mapBox=document.querySelector('#map'),mapCanvas=document.querySelector('#m
 let mapShown=false,mapWasPaused=false,mapView=null,mapRevision=null,mapSegments=null,navPaint=0,navNotice='';
 const mapKeys={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',Enter:'confirm',KeyE:'confirm',Space:'confirm',KeyK:'stop',Equal:'zoom_in',NumpadAdd:'zoom_in',Minus:'zoom_out',NumpadSubtract:'zoom_out',Escape:'close'};
 const mapPadKeys={Escape:'close',Enter:'confirm',KeyE:'confirm',ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',KeyF:'zoom_in',ShiftLeft:'zoom_out'};
-function mapBusy(){return !game||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||sourceRestoring||xr.active||xr.busy;}
+function mapBusy(){return !game||game.metro_active()||sizing||recovering||sourceDraining||contextLost||xrPreparing||stopped||sourceRestoring||xr.active||xr.busy;}
 function openMap(){
  if(help?.shown()||mapShown||settingsShown||mapBusy())return false;
  const nav=JSON.parse(game.navigation_state());
@@ -468,6 +471,7 @@ function pollPad(dt){
  const state=JSON.parse(game.gamepad(JSON.stringify(raw),xr.active?xr.session?.visibilityState==='visible':document.hasFocus()&&!document.hidden,dt));
  if(state.horn_tick)haptics.emit('tick');
  for(const change of state.changes){if(!change.down)continue;
+  if(metro.key(change.key,false))continue;
   // The open map takes the controller: B back, A/X choose, D-pad move, LB/RB zoom.
   if(mapShown&&searchShown){const a=searchPadKeys[change.key];if(a)searchAction(a);continue;}
   if(mapShown){const a=mapPadKeys[change.key];if(a)mapAction(a);continue;}
@@ -588,7 +592,7 @@ try{
   settings:{open:openSettings,close:closeSettings,back:settingsBack,key:settingsKey,pick:settingsPick,page:settingsPage,sound:settingsSound,radio:settingsRadio,radioToggle:settingsRadioToggle,escape,state:settingsRead,shown:()=>settingsShown&&!document.querySelector('#settings').hidden},
   // Read-only map/directions views; the observer drives them with ordinary keys/pointer.
   navigation:()=>JSON.parse(game.navigation_state()),help:{open:()=>help.open(),close:()=>help.close(),status:()=>help.status()},map:{shown:()=>mapShown&&!mapBox.hidden,view:()=>mapView,segments:()=>mapSegments,paused:()=>paused,
-   search:()=>({shown:searchShown&&!searchBox.hidden,busy:searchBusy,addressBusy,attribution:document.querySelector('#map-search-attribution').textContent,focused:document.activeElement===searchInput,value:searchInput.value,view:mapView?.search??null,rows:[...searchList.children].map(li=>({label:li.textContent,selected:li.getAttribute('aria-selected')==='true'}))}),canvas:()=>{const r=mapCanvas.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,backing:[mapCanvas.width,mapCanvas.height]};}},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),
+   search:()=>({shown:searchShown&&!searchBox.hidden,busy:searchBusy,addressBusy,attribution:document.querySelector('#map-search-attribution').textContent,focused:document.activeElement===searchInput,value:searchInput.value,view:mapView?.search??null,rows:[...searchList.children].map(li=>({label:li.textContent,selected:li.getAttribute('aria-selected')==='true'}))}),canvas:()=>{const r=mapCanvas.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,backing:[mapCanvas.width,mapCanvas.height]};}},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),metro:()=>JSON.parse(game.metro_state()),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
 
   step:async(count,input={})=>{

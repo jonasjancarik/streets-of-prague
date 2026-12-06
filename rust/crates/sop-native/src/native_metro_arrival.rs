@@ -36,7 +36,7 @@ pub fn step_with_reset(state:&mut State,game:&mut Game,nav:&Navigation,coverage:
         .arrival
         .as_mut()
         .context("Metro arrival request absent")?;
-    let ready = native_onfoot_arrival::step_with_reset(
+    let ready = native_onfoot_arrival::step_with_density(
         at,
         &mut state.hold,
         &p.footfall,

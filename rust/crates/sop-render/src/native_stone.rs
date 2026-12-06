@@ -59,6 +59,7 @@ impl NativeStoneFrame {
     pub(crate) fn with_look(mut self,look:bool)->Self{
         self.material.set_look(look);self
     }
+    pub(crate) fn with_cut(mut self,cut:[f32;4])->Self{self.material=self.material.with_cut(cut);self}
     /// Must run before any writes/query acquisition in the source frame path.
     pub fn check(&self, camera: &CameraUniform, lighting: &LightingUniform) -> Result<()> {
         ensure!(

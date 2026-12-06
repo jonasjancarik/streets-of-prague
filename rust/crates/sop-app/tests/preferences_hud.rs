@@ -133,6 +133,17 @@ fn setup(case: &Value) -> (Preferences, Store) {
     );
     (p, s)
 }
+
+#[test]
+fn actual_tunnel_view_preserves_unknown_source_intent_until_explicit_edit(){
+    use sop_core::source_cutaway::Mode;
+    let mut store=Store::default();store.map.insert("tunnelView".into(),"future".into());store.map.insert("unrelated".into(),"opaque".into());
+    let load=|s:&Store|Preferences::load(s,LoadContext{lang_query:None,host_language:"en",view_flags:ViewFlags::default()});
+    let mut prefs=load(&store);assert_eq!(prefs.tunnel_view,Mode::Normal);assert_eq!(store.map["tunnelView"],"future");assert!(store.writes.is_empty());
+    assert_eq!(prefs.edit(PreferenceEdit::TunnelView(Mode::Full),&mut store),PersistenceOutcome::Stored);
+    assert_eq!(store.map["tunnelView"],"full");assert_eq!(store.map["unrelated"],"opaque");assert_eq!(load(&store).tunnel_view,Mode::Full);
+    store.write_fail.insert("tunnelView".into());assert_eq!(prefs.edit(PreferenceEdit::TunnelView(Mode::Wide),&mut store),PersistenceOutcome::Failed);assert_eq!(prefs.tunnel_view,Mode::Wide);assert_eq!(store.map["tunnelView"],"full");
+}
 fn edit(value: &Value) -> PreferenceEdit {
     let v = &value["value"];
     match value["op"].as_str().unwrap() {

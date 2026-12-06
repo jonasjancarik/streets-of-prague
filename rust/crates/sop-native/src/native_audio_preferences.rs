@@ -311,6 +311,10 @@ where
     pub fn minimap(&self) -> bool {
         self.prefs.minimap
     }
+    pub fn tunnel_view(&self)->sop_core::source_cutaway::Mode{self.prefs.tunnel_view}
+    pub fn set_tunnel_view(&mut self,mode:sop_core::source_cutaway::Mode)->Persistence{
+        let outcome=self.prefs.edit(PreferenceEdit::TunnelView(mode),&mut self.store);self.persistence(outcome)
+    }
     /// Stored Source crashSlowMo, shown read-only; no native consumer yet.
     pub fn crash_slow_mo(&self) -> bool {
         self.prefs.crash_slow_mo
