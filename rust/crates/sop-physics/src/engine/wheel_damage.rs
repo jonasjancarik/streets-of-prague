@@ -8,8 +8,9 @@ const _:()=assert!(std::mem::size_of::<Cache>()==104 && std::mem::size_of::<Opti
 impl Cache{
     pub fn preview(last:Option<Self>,car:&Car)->Result<Self,Error>{
         let c=car.four_wheel().ok_or(Error::ForeignSource)?;
-        if let Some(last)=last&&last.version==c.dents.version(){return Ok(last);}
-        Ok(Self{version:c.dents.version(),wheels:c.dents.wheel_dynamics(c.axles).map_err(|_|Error::Invalid)?})
+        let dents=car.damage_state().ok_or(Error::ForeignSource)?;
+        if let Some(last)=last&&last.version==dents.version(){return Ok(last);}
+        Ok(Self{version:dents.version(),wheels:dents.wheel_dynamics(c.axles).map_err(|_|Error::Invalid)?})
     }
 }
 /// Uses the current controller's real ray/load and already spent friction room.
