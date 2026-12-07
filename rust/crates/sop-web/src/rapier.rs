@@ -117,7 +117,6 @@ impl State {
         // Validate the transfer first. No Scene borrow can escape this call;
         // same-cache exclusive tokens then publish the hold before returning.
         self.scene.credit.lock().expect("exclusive Scene credit").charge.move_bytes_to(target,bytes)?;
-        self.wait=Some("capturing_worker_shape_credit");
         Ok(true)
     }
     pub(super) fn worker_credit(&self,permit:TemporaryCpu)->WorkerCredit {WorkerCredit::new(permit,(!self.credit_ready()).then(||self.scene.credit.clone()))}
@@ -183,7 +182,7 @@ impl State {
                 .is_none_or(|p| !self.scene.matches_source(ticket, p))
     }
     pub fn ready(&mut self, game: &Game, ground: &impl Ground) -> Result<bool> {
-        if !self.credit_ready(){self.wait=Some("capturing_worker_shape_credit");return Ok(false);}
+        if !self.credit_ready(){return Ok(false);}
         if let Some(owner)=self.owner.as_mut(){let ready=owner.ready(self.scene.checked_mut()?,game,ground,&self.input)?;self.wait=if ready{None}else{Some("saved_van_real_support")};return Ok(ready);}
         if !game.step_ready_with_options(ground, 1. / 60., PlayOptions::default()) {
             self.wait = Some("source_ground");
@@ -217,7 +216,7 @@ impl State {
         controls: Controls,
         road: sop_core::vehicle::RoadConditions,
     ) -> Result<bool> {
-        if !self.credit_ready(){self.wait=Some("capturing_worker_shape_credit");return Ok(false);}
+        if !self.credit_ready(){return Ok(false);}
         if let Some(owner)=self.owner.as_mut(){return owner.step(self.scene.checked_mut()?,game,ground,&self.input,controls,road);}
         let options = PlayOptions {
             road_conditions: road,
@@ -348,7 +347,8 @@ impl State {
         self.scene.credit.lock().expect("exclusive Scene credit").charge.bytes()
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"support_wait_tile":self.support_wait,"cpu_reservation":self.cpu_reservation(),"worker_borrowed_shape_bytes":self.borrowed_credit(),"worker_credit_ready":self.credit_ready(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
+        let wait=self.scene.credit.lock().expect("exclusive Scene credit").reported_wait(self.wait);
+        serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":wait,"support_wait_tile":self.support_wait,"cpu_reservation":self.cpu_reservation(),"worker_borrowed_shape_bytes":self.borrowed_credit(),"worker_credit_ready":self.credit_ready(),"scene_category_bytes":SCENE_BYTES,"owned":self.owner.as_ref().map(|o|o.status()),"remaining_full_browser_gameplay":true})
     }
 }
 pub fn cold_bytes(

@@ -88,7 +88,17 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));let slot,server,browser;
 // running context; scripted step bursts defer engine control by design).
 const both=page=>page.evaluate(()=>({s:__rust.status(),a:__rust.audioStatus(),h:__rust.hapticsStatus()}));
 async function observeEngine(page,record){
- const b=await both(page);await page.evaluate(()=>__rust.resume());await page.waitForTimeout(700);
+ const b=await both(page);await page.evaluate(()=>__rust.resume());
+ // The preceding route/weather witness may end stationary. Build the actual
+ // moving engine witness through ordinary input, never a velocity/pose write.
+ if(Math.hypot(b.s.game.car.vx,b.s.game.car.vy)<1){
+  let moving=b.s;await page.keyboard.down('ArrowUp');
+  try{for(let n=0;n<60&&Math.hypot(moving.game.car.vx,moving.game.car.vy)<1;n++){await page.waitForTimeout(50);moving=await page.evaluate(()=>__rust.status());}}
+  finally{await page.keyboard.up('ArrowUp');}
+  record('engine-ordinary-moving-precondition',moving);
+  assert(Math.hypot(moving.game.car.vx,moving.game.car.vy)>=1,'ordinary engine witness could not move the actual car');
+ }
+ await page.waitForTimeout(700);
  const l=await both(page);await page.evaluate(()=>__rust.step(1));record('engine-real-frames',l.s);
  const s=l.s.audio.synth,f=s.foreground;assert(l.s.game.driving&&f.actor,'engine check needs the occupied car');
  assert(f.submissions>b.s.audio.synth.foreground.submissions&&/^Queued/.test(f.last),'one Sound.update per real frame: '+f.last);
@@ -138,7 +148,7 @@ async function observeEngine(page,record){
  if(squealObserved)assert(sl.a.foreground.tyreBlocks>sb.a.foreground.tyreBlocks&&sl.a.foreground.tyrePeak>0,'Source squeal PCM did not reach the tyre channel: '+JSON.stringify(sl.a.foreground));
  else assert.equal(sl.a.foreground.tyreBlocks,sb.a.foreground.tyreBlocks,'subthreshold turn produced squeal PCM');
  assert(sl.s.audio.tyre.queries>t.queries,'surfaceT kept refreshing while sliding');
- return {kind:f.actor.kind,vmax:f.actor.vmax,speed:f.actor.speed,rpm:f.drive.rpm,gear:f.drive.gear,submissions:f.submissions-b.s.audio.synth.foreground.submissions,deferred:f.deferred,
+ return {weather:l.s.weather.kind,wet:l.s.progress.weather.conditions.wet,phase:'after_source_route_and_requested_wet_witness',kind:f.actor.kind,vmax:f.actor.vmax,speed:f.actor.speed,rpm:f.drive.rpm,gear:f.drive.gear,submissions:f.submissions-b.s.audio.synth.foreground.submissions,deferred:f.deferred,
   blocks:l.a.foreground.blocks-b.a.foreground.blocks,underruns:l.a.foreground.underruns,render_avg_ms:l.a.foreground.renderAvgMs,render_max_ms:l.a.foreground.renderMax,
   cpu_charge:s.cpu_charge,crash_recordings:l.a.crash,tyre:{material:t,unknown_before_material:unknown,during_slide:during,after:sl.s.audio.tyre,max_slip:slip,
    squeal_blocks:sl.a.foreground.tyreBlocks-sb.a.foreground.tyreBlocks,tyre_peak:sl.a.foreground.tyrePeak,positive_squeal_qualified:squealObserved}};
@@ -149,6 +159,13 @@ async function observeEngine(page,record){
 // bicycle rings once per press; the bell is checked only when the controlled
 // body actually is a Bike, otherwise recorded as not available.
 async function observeHorn(page,record){
+ // Finish the deliberate tyre manoeuvre before sounding the stationary horn.
+ // Otherwise its real-frame coast can hit a wall during this unrelated check.
+ await page.evaluate(()=>__rust.resume());await page.keyboard.down('Space');let stopped;
+ try{for(let n=0;n<120;n++){await page.waitForTimeout(100);stopped=await page.evaluate(()=>__rust.status());if(Math.hypot(stopped.game.car.vx,stopped.game.car.vy)<.25)break;}}
+ finally{await page.keyboard.up('Space');}
+ record('player-horn-ordinary-braked',stopped);
+ assert(Math.hypot(stopped.game.car.vx,stopped.game.car.vy)<.25,'ordinary handbrake did not stop the actual car before horn sampling');
  // Source's existing device adapter rate-limits feedback to120ms.
  await page.evaluate(()=>__rust.resume());await page.waitForTimeout(150);
  const b=await both(page);
@@ -174,7 +191,7 @@ async function observeHorn(page,record){
  const after=await page.evaluate(()=>__rust.step(1));record('player-horn-real-frames',after);
  assert(!after.audio.player_horn.held,'horn still held after release');
  assert(!after.horn_gameplay.held,'gameplay horn still held after release');
- return {kind:pd.kind,bell:bell?'rung':'not available: controlled body is '+pd.kind,presses:pu.presses-p0.presses,releases:pu.releases-p0.releases,
+ return {weather:d.s.weather.kind,wet:d.s.progress.weather.conditions.wet,phase:'after_source_route_and_requested_wet_witness',kind:pd.kind,bell:bell?'rung':'not available: controlled body is '+pd.kind,presses:pu.presses-p0.presses,releases:pu.releases-p0.releases,
   sounding_frames:vd.sounding_frames-v0.sounding_frames,peak:vd.peak,page:{blocks:d.a.foreground.hornBlocks-b.a.foreground.hornBlocks,peak:d.a.foreground.hornPeak},
   retained_bytes:vu.retained_bytes,muted_last:m.s.audio.player_horn.last};
 }
@@ -538,14 +555,23 @@ try{
  }
  if(args.includes('--owned-van'))result.saved_van=await beginSavedVan(page,out,record);
  if(ordinary)result.saved_ordinary=await beginSavedRoad(page,out,record,ordinary);
+ const routeDamageBeforeDrive=args.includes('--source-world')?await page.evaluate(()=>__rust.status().game.car.damage):null;
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  if(args.includes('--settings')&&args.includes('--materials')&&!ordinary&&!args.includes('--owned-van')&&!args.includes('--traffic'))result.motion_blur=await observeDrivingPost(page,out,record);
- if(args.includes('--audio')&&args.includes('--source-world')){result.audio_engine=await observeEngine(page,record);result.audio_horn=await observeHorn(page,record);}
- if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
+ if(args.includes('--source-world')){
+  const routeStart=record('source-world-ordinary-start',await page.evaluate(()=>__rust.status()));
+  assert.equal(routeStart.game.car.damage,routeDamageBeforeDrive,'preceding controls damaged the current car before the Source boundary route');
+  assert([routeStart.game.car.x,routeStart.game.car.y,routeStart.game.car.h].every(Number.isFinite),'Source route needs a genuine finite current pose');
+  result.source_world=await observeSourceWorld(page,out,record);
+ }
  // Keep the existing Clear driving route as its own workload, then exercise
  // Rain through ordinary controls and subsequent save/recovery. The combined
  // wet-turn failure1796483663639-26140 remains separate vehicle evidence.
  if(args.includes('--precipitation')){result.precipitation_begin=await preparePrecipitation(page,record);if(args.includes('--spray'))result.tyre_spray=await observeWetSpray(page,out,record);}
+ // The deliberate tyre slide is a separate real-input workload. Run it only
+ // after the street route and moving wet-spray witness; never use
+ // its post-slide pose as a fresh forward-only route starting condition.
+ if(args.includes('--audio')&&args.includes('--source-world')){result.audio_engine=await observeEngine(page,record);result.audio_horn=await observeHorn(page,record);}
  if(args.includes('--haptics')){
   // Substitute only optional device endpoints; shared Rust produces the real
   // driven impact. Keep one unresolved effect so pause/disable must cancel it.

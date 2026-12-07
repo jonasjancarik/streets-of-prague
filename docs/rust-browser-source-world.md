@@ -144,3 +144,30 @@ its captured recipe guard plus the typed wrapper quote closes exactly, while
 omitting the wrapper or counting a recipe twice still rejects. This is captured
 owner arithmetic, not live producer execution. The next ordinary full-profile
 route must witness actual getter values and recovery on the serialized device.
+
+## Live credit status and route preconditions
+
+R171's focused route closed that ledger with0 unnamed bytes. Its later
+`capturing_worker_shape_credit` label was stale: the actual Scene loan was
+fully returned, borrowed bytes0, no job or completion pending, and Scene and
+Traffic had both completed3,183 steps. Traffic prepares the same Scene directly
+instead of calling `State::ready`, so a cached credit label could outlive its
+owner's hold. Status now derives that hold from the real loan. Successful
+complete Traffic preflight clears the prior Physics refusal; every funding,
+support and sole-solve guard is unchanged. The existing actual R145 loan case
+checks the displayed hold before restoration and its removal after restoration
+without another readiness call, while retaining independent collider waits.
+Those added status assertions await the combined CPU case; the lane's cold
+Physics compilation was interrupted and is not counted as an execution pass.
+
+The failed R171 car was genuinely obstructed: the deliberate audio handbrake
+turn faced a wall and the subsequent horn sampling coast caused damage before
+the forward-only street route began. The observer now runs that street route
+and any requested moving wet-spray witness first, checks/records the genuine
+route-start pose and damage, and retains all engine/tyre/horn assertions later.
+A stationary engine witness uses bounded ordinary throttle; horn sampling uses
+ordinary braking first. Audio reports actual weather/wetness and workload phase.
+Earlier Clear audio positives remain separate; this ordering change does not
+qualify a wet audio workload or the corrected full route without a new device
+run. No pose, velocity, actor, route point or clock is injected, and an actual
+obstruction still fails the existing bounded route checks.
