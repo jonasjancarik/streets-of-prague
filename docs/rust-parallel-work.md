@@ -31,7 +31,29 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R180
+## Current critical path and owners, R181
+
+1. Main reviews complete returns and shared contracts, merges explicitly, then
+   builds one compatible candidate and owns the serialized device queue. Whole
+   Native52_66 geometry and the exact parked-stop publication fix are integrated.
+   Reuse unchanged worker checks and R177 Eye evidence; do not rebuild each helper.
+2. lighting_recovery owns shared cold bridge placement end to end: the narrow
+   Source global-grid rule, real player/Original/starter support and both hosts.
+   Actual3_2+2_2 startup passes; Core guards and final strict checks precede return.
+3. bus_recovery owns the complete cold Praha Graph admission fix: actual metadata,
+   Crowd/Police/service lifetimes and Cache-paid presentation views. Preserve all
+   caps, Source radii and population. Return wiring plus focused ownership proof;
+   execute its new private Native case once in the combined warm unit build.
+4. ground_cold preserves the halted city suffix attempt and remains Native reset
+   on call. Restart the existing bounded inventory only after the two final worker
+   checks complete, reducing simultaneous codegen/disk pressure. No new corpus.
+
+The25GiB guard actually halted worker builds; no inventory ran in that attempt.
+Only the verified inactive presentation/debug cache was cleared, reclaiming
+12109557760B. Keep fixed slots, separate targets, immutable outputs and all failed
+receipts. All remaining stage, feature and secondary browser/platform scope stays.
+
+## Previous critical path and owners, R180
 
 Main owns integration, contracts and the serialized device queue. Ready Native
 reset527ff7cfb and authentic hero skyeb2e39dc0 are integrated for one candidate.

@@ -1,5 +1,50 @@
 # Rust engine port: remaining-stage ledger
 
+## R180 reset advances; R181 collects complete bridge, parking and Graph fixes
+
+Source26c04f3e0 builds and freezes as Nativea5497b98 and hostedWasm79a09955.
+The remaining-configuration strict check passes28.712s; one Native unit build
+takes239.895s and the exact missing-required-packet reset case passes0.178s.
+Production builds take158.202s Native and84.663s Wasm. Matching worker strict,
+App/World and shader checks are reused. These are correctness candidates, not
+clean performance measurements.
+
+Native1796647169079-11904 runs233.612s. The former reset Source-lane cycle clears:
+epoch3 has zero missing required pages. Reset then fails parked Motion publication
+with Provider. Wholef47f51fc repairs the preflight/publication mismatch: an exact
+unconsumed same-ID/state/epoch stopped-import witness permits historical movement;
+ordinary moving cars and wrong/replayed witnesses still refuse. The real public
+owner regression passes0.941s; Native53.608s/Wasm41.791s strict checks pass. Full
+reset, menu and fresh restore remain device gates; the failed receipt stays failed.
+
+The observer-only browser reuse preserves the same frozen game and restores QA
+cleanly. Browser1796647889873-31300 exposes a shared cold bridge-placement defect:
+raw blocked river cells omit Original and starter bike and relocate the player
+ashore. Source's global grid instead accepts a prepared positive bridge mask.
+The worker's real3_2+2_2 App case now passes2.30s with the player, Original and
+starter bike on the deck, actual membership/door checks and paid-owner refund.
+Final Core guards and Native/Wasm strict checks precede the whole handoff.
+
+Whole677f612db is integrated, including its initial TIN change and later complete
+road-family staging. Actual52_66 retains246147 physical triangles/248 chunks and
+44205114B. Ordered geometry, complete-family Source UVs, support, cancellation
+and refunds pass; Native60.405s/Wasm47.309s strict checks pass. No geometry or
+envelope is cut. City continuation remains5586 rows through52_65 until a real
+suffix run succeeds. The attempted refresh was halted before inventory by the
+25GiB guard; its partial build and explicit halt receipt are preserved.
+
+The Bus owner has reproduced the actual cold Praha joint Graph invoice, including
+metadata, Crowd, Police and complete scheduled-service planning. Pure CycleView
+presentation moves to a real same-Cache lifetime loan; final strict checks and the
+whole return are pending. Main collects both complete returns for one R181 build,
+one affected Native ownership case and serialized ordinary Native/browser routes.
+
+Disk preflight halted all owned expensive children at the25GiB floor. Main verified
+the unused presentation/debug target had no owning compiler or reparse entries,
+then removed only that generated cache. Actual free space rose26835443712 to
+38945001472B:12109557760B reclaimed. Source, worktrees, receipts, release targets
+and immutable binaries were preserved. Workers resume only above the guard.
+
 ## R179 exit authority repaired; Native reset progress and material slice ready
 
 Whole d3527467d is frozen as Native2897d7b6 and rawWasm480777a5 /
