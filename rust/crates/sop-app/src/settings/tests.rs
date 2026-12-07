@@ -49,6 +49,16 @@ fn manual_quality_uses_all_source_choices_preserves_custom_and_keeps_auto_gated(
         assert!(p.back());assert_eq!(p.page(),Page::Graphics);
         s.graphics.ground_preparing=false;s.graphics.choice=Choice::Auto;
     }
+    // A cold manual High owner can offer Auto without an already installed
+    // probe; the host selection action owes its paid preparation before accept.
+    s.supports.automatic_quality=true;s.graphics.choice=Choice::High;
+    for lang in [Lang::En,Lang::Cs]{let mut p=Panel::default();p.set_language(lang);graphics_page(&mut p);p.input(Key::Left,s);
+        assert_eq!(p.input(Key::Left,s),Action::Edit(Edit::ManualQuality(Choice::Ultra)));
+        s.graphics.choice=Choice::Ultra;
+        assert_eq!(p.input(Key::Left,s),Action::Edit(Edit::ManualQuality(Choice::Auto)));
+        assert_eq!(s.graphics.choice,Choice::Ultra,"UI emits intent without publishing a prepared owner");
+        s.graphics.choice=Choice::High;
+    }
     s.supports.automatic_quality=true;s.graphics.choice=Choice::Custom;
     for lang in [Lang::En,Lang::Cs]{let mut p=Panel::default();p.set_language(lang);graphics_page(&mut p);p.input(Key::Left,s);
         for choice in AUTO_CHOICES{let key=if s.graphics.choice==Choice::Auto{assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::ManualQuality(Choice::High)));Key::Right}else{Key::Activate};assert_eq!(p.input(key,s),Action::Edit(Edit::ManualQuality(choice)));s.graphics.choice=choice;assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));}

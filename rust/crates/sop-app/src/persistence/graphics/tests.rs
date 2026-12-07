@@ -37,6 +37,17 @@ fn source_auto_session_keeps_installed_filter_lamp_and_startup_images_without_sa
  assert_eq!(auto.accept(&mut fixed,&mut session,&mut start),PersistenceOutcome::Stored);
  assert_eq!(start.log,["graphics=auto"]);assert!(Session::new(&fixed,Tier::High).unwrap().active_half_textures(),"recovery retains the actual process image choice");assert!(session.at_auto_tier(Tier::High).unwrap().active_half_textures());
  assert!(fixed.with_manual_choice(Choice::Auto).is_err()); // No live/UI Auto unlock.
+ // Cold saved manual High has no implicit Auto/probe owner. Selecting Auto
+ // preserves High and cannot write until the host's paid preparation accepts.
+ let mut cold_store=store(&[("graphics","high")]);let mut cold=GraphicsPrefs::load(&cold_store);
+ let mut session=Session::new(&cold,Tier::High).unwrap();assert!(!cold.has_auto_session());
+ let selection=session.select(&cold,Choice::Auto,Tier::Ultra).unwrap();
+ assert_eq!(selection.session().effective(),Tier::High.settings());
+ assert_eq!(cold.choice,Choice::High);assert!(cold_store.log.is_empty());
+ drop(selection);assert_eq!(GraphicsPrefs::load(&cold_store).choice,Choice::High,"preparation refusal keeps saved/manual owner");
+ let selection=session.select(&cold,Choice::Auto,Tier::Ultra).unwrap();
+ assert_eq!(selection.accept(&mut cold,&mut session,&mut cold_store),PersistenceOutcome::Stored);
+ assert_eq!(cold_store.log,["graphics=auto"]);assert_eq!(cold.effective().unwrap(),Tier::High.settings());
 }
 
 #[test]

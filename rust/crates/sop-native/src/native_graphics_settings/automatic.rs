@@ -66,20 +66,28 @@ impl App {
     }
     pub(crate) fn take_auto_deferred(&mut self)->Option<crate::Event>{if self.auto_quality_pending(){None}else{self.graphics_settings.automatic.deferred.take().map(|e|*e)}}
     fn auto_top(&self)->Tier{if self.gpu.as_ref().is_some_and(|g|g.renderer.device.adapter_info().backend==wgpu::Backend::Gl){Tier::High}else{Tier::Ultra}}
-    pub(crate) fn auto_quality_available(&self)->bool{
+    /// Selection can invoke the existing paid probe producer; policy admission
+    /// below still requires its actual completed owner. Cold manual starts must
+    /// not hide Auto just because they have never requested an Ultra probe.
+    pub(crate) fn auto_quality_selectable(&self)->bool{
         self.auto_quality_pending()||self.options.source_atmosphere&&!self.initializing&&!self.suspended&&!self.menu_loading&&self.menu_candidate.is_none()&&self.pending_restore.is_none()&&self.cold_startup.is_none()
             &&self.presentation_frame_ready&&self.graphics_settings.pending_ground.is_none()&&self.graphics_settings.input_error.is_none()
             &&self.look_consumers_ready()&&self.graphics_view_reflections_ready()
             &&self.gpu.as_ref().zip(self.streaming.as_ref()).is_some_and(|(g,s)|g.auto_metrics.is_some()&&g.source_target.is_some()
                 &&g.target_failed_credit.is_none()&&g.aa_failed_credit.is_none()&&g.target_credit.as_ref().is_some_and(|c|c.owns(&s.cache))
                 &&s.manual_quality_pages_ready(&g.renderer)&&g.renderer.car_probe_queue_ready().unwrap_or(false)
-                &&(self.auto_top()==Tier::High||g.renderer.car_probe_ready()))
+                &&(self.auto_top()==Tier::High||g.renderer.car_probe_supported()))
+    }
+    pub(crate) fn auto_quality_available(&self)->bool{
+        self.auto_quality_selectable()&&(self.auto_top()==Tier::High
+            ||self.gpu.as_ref().is_some_and(|g|g.renderer.car_probe_ready()))
     }
     /// User selection only: Settings already paused the game. Prewarming the
     /// genuine Ultra probe here never inserts a pause into an ordinary drive.
     pub(crate) fn graphics_auto_quality(&mut self)->Option<Persistence>{
         let result=(||->Result<Option<Persistence>>{
             ensure!(self.game.paused&&!self.auto_quality_pending()&&!self.manual_quality_pending(),"Auto admission requires the ordinary idle Settings boundary");
+            ensure!(self.auto_quality_selectable(),"actual Source Auto selection owners are preparing or unsupported");
             if self.auto_top()==Tier::Ultra{ensure!(self.prepare_probe_kit()?,"actual Auto probe prewarm is preparing");}
             ensure!(self.auto_quality_available(),"complete Source Auto owners are preparing or unsupported");
             let prefs=self.audio_preferences.graphics();let session=Session::new(prefs,prefs.tier()).map_err(anyhow::Error::msg)?.with_active_images(self.image_quality.half());

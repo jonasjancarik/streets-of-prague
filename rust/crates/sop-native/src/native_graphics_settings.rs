@@ -650,6 +650,7 @@ impl App {
             "manual_preset":self.manual_quality_status(),
             "automatic":self.auto_quality_status(),
             "auto_policy_ready":self.auto_quality_available(),
+            "auto_selection_ready":self.auto_quality_selectable(),
             "auto_frame_timing":self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.status(
                 crate::native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},
                 !self.manual_quality_pending()&&!self.occluded&&!self.suspended&&self.window.as_ref().is_some_and(|w|{let s=w.inner_size();s.width==g.config.width&&s.height==g.config.height})))),

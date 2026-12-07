@@ -3127,7 +3127,7 @@ impl App {
             crash_slow_mo: prefs.crash_slow_mo(),
             graphics: self.graphics_view(),
             supports: Supports {
-                manual_quality:self.manual_quality_available(),automatic_quality:self.auto_quality_available(),
+                manual_quality:self.manual_quality_available(),automatic_quality:self.auto_quality_selectable(),
                 tunnels:self.tunnels_available(),
                 crowd_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Crowd),
                 traffic_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Traffic),
