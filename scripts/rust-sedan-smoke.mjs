@@ -22,7 +22,7 @@ import {ordinaryCollector,sourceRoadProfile} from './rust-rapier-r2-sedans.mjs';
 import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 const root=resolve(import.meta.dirname,'..');
 export const NAME='Schade|Avanta|1.4 T';
-export const SOURCE_NAMES=Object.freeze({hatch:null,sedan:NAME,van:null,suv:'Schade|Vexa|1.5 T',estate:'Schade|Avanta Kombi|1.4 T',coupe:'Kronberg|Silhouette|3.0 S',pickup:'Prairie|Rancher|5.0 V8',taxi:'Schade|Avanta|1.5 T',truck:null,artic:null,garbage:null});
+export const SOURCE_NAMES=Object.freeze({hatch:'Nordwerk|Vento|1.6',sedan:NAME,van:null,suv:'Schade|Vexa|1.5 T',estate:'Schade|Avanta Kombi|1.4 T',coupe:'Kronberg|Silhouette|3.0 S',pickup:'Prairie|Rancher|5.0 V8',taxi:'Schade|Avanta|1.5 T',truck:null,artic:null,garbage:null});
 const NEAR_CLASS=Object.freeze({hatch:0,sedan:1,suv:2,van:3,coupe:4,estate:5,taxi:6,pickup:7});
 const SOURCE_ENGINE_IDS=Object.freeze({sedan:'sedan',suv:'suv',estate:'estate',coupe:'flat6',pickup:'v8',taxi:'taxi'});
 export const TAXI_PAINT='#e9c62f';
@@ -42,7 +42,7 @@ export function sourceVariant(vehicle,name=SOURCE_NAMES[vehicle]){
 }
 export function nearCabinEye(raw,vehicle){if(heavyRoad(vehicle))return heavyEye(vehicle);assert.equal(raw.subarray(0,8).toString(),'SOPNEAR1');const m=JSON.parse(raw.subarray(64,64+raw.readUInt32LE(12))),l=m.bodies.find(b=>b.class===vehicle)?.cabin_layout;assert(l?.length>=12&&l.every(Number.isFinite));return[l[9]-.06,Math.min(l[3]+.205+.74,l[5]-.1),-l[10]];}
 export function deriveSeed(seed,vehicle='sedan',area='ujezd',sourceName=SOURCE_NAMES[vehicle],constructorChoice=false){
-  if(constructorChoice)assert(['suv','estate','taxi','coupe','pickup'].includes(vehicle)&&sourceName===null,'only actual Source null-constructor families');else sourceVariant(vehicle,sourceName);
+  if(constructorChoice)assert(['hatch','suv','estate','taxi','coupe','pickup'].includes(vehicle)&&sourceName===null,'only actual Source null-constructor families');else sourceVariant(vehicle,sourceName);
   assert(Object.hasOwn(SOURCE_NAMES,vehicle),'unsupported owned vehicle');
   assert.equal(seed.v,2);assert.equal(seed.area,area,'supply a genuine save from the selected map');assert.equal(seed.car,null,'supply a genuine on-foot seed');
   if(area==='ujezd')assert.equal(seed.clock,43200,'supply genuine noon seed; no clock patch');
@@ -61,7 +61,7 @@ export function deriveBrowserVan(seed){
   return deriveCarFields(seed,'van',null,0);
 }
 // Same actual descriptor factory for the already prepared ordinary browser kit.
-export const BROWSER_ORDINARY_NAMES=Object.freeze({hatch:'Nordwerk|Vento|1.6',suv:SOURCE_NAMES.suv,estate:SOURCE_NAMES.estate,pickup:SOURCE_NAMES.pickup,taxi:SOURCE_NAMES.taxi,sedan:SOURCE_NAMES.sedan,coupe:SOURCE_NAMES.coupe});
+export const BROWSER_ORDINARY_NAMES=Object.freeze({hatch:SOURCE_NAMES.hatch,suv:SOURCE_NAMES.suv,estate:SOURCE_NAMES.estate,pickup:SOURCE_NAMES.pickup,taxi:SOURCE_NAMES.taxi,sedan:SOURCE_NAMES.sedan,coupe:SOURCE_NAMES.coupe});
 export function deriveBrowserOrdinary(seed,vehicle){
   assert(Object.hasOwn(BROWSER_ORDINARY_NAMES,vehicle),'browser class needs its real additional consumer');
   const name=BROWSER_ORDINARY_NAMES[vehicle];sourceVariant(vehicle,name);
@@ -160,12 +160,36 @@ export function segmentHitsCar(a,b,car,margin=.35){
   }
   return true;
 }
+const testSeed=()=>({v:2,area:'ujezd',at:1,car:null,clock:43200,heading:0,lat:50.079845779217706,lon:14.407037721644969,street:null,money:400,ticket:null,health:100,heat:0,weather:{kind:'clear',fixed:true},jobs:{done:{},failed:0,earned:0},rep:{},future:{keep:'\ud800'}});
+export async function selfTestHatch(){
+  const seed=testSeed(),before=JSON.stringify(seed),validator=await sourceValidator();
+  const named=deriveSeed(seed,'hatch');assert.equal(named.car.variant,SOURCE_NAMES.hatch);assert.equal(JSON.stringify(seed),before);
+  assert(validator.upgrade(named));assert(!('ram'in named.car));
+  const dto=(id,name)=>({game:{driving:true,car:{class:'hatch',variant:{id,name}}},player_vehicle:{controlled:true,phase:'Seated',kind:'hatch',id:{slot:1,generation:1},key:4294967300,appearance_ready:true,parked:{car:{class:'hatch'}}}});
+  validateSeated(dto('hatch',SOURCE_NAMES.hatch),'hatch');
+  assert.throws(()=>validateSeated(dto('diesel',SOURCE_NAMES.hatch),'hatch'));
+  assert.throws(()=>validateSeated(dto('hatch','Schade|Alva|1.0 T'),'hatch'));
+  const absent=dto('hatch',SOURCE_NAMES.hatch);absent.game.car.variant=null;assert.throws(()=>validateSeated(absent,'hatch'));
+  const {loadModels,carModule:C}=await import('./offline-city.mjs');await loadModels();
+  let draws=0;const actual=new C.Car('hatch',()=>{draws++;return .5},1,-179,.7,'#12AbEF');assert.equal(draws,2);
+  const choice=actual.modelName,variant=actual.variant,spec=actual.spec,mass=actual.mass;sourceVariant('hatch',choice);
+  actual.setVariant(null);assert.equal(actual.modelName,choice);assert.equal(actual.variant,variant);assert.equal(actual.spec,spec);assert.equal(actual.mass,mass);assert.equal(draws,2,'setVariant(null) must not reroll');
+  const request=deriveSeed(seed,'hatch','ujezd',null,true),requestRaw=JSON.stringify(request);assert(validator.upgrade(request));
+  const saved={...structuredClone(request),car:{...request.car,variant:actual.modelName}};assert(validator.upgrade(saved));
+  for(const load of ['menu','cold']){
+    let restoredDraws=0;const restored=new C.Car(saved.car.type,()=>{restoredDraws++;return .99},1,-179,.7,saved.car.paint);
+    restored.setVariant(saved.car.variant);assert.equal(restoredDraws,2,load+' constructor draw count');assert.equal(restored.modelName,choice);assert.equal(restored.variant.id,variant.id);validateSeated(dto(restored.variant.id,restored.modelName),'hatch',choice);
+  }
+  assert.equal(JSON.stringify(request),requestRaw,'selected-load auto retains the original null request');
+  actual.setVariant(SOURCE_NAMES.hatch);assert.equal(actual.modelName,SOURCE_NAMES.hatch);assert.equal(actual.variant.id,'hatch');assert.equal(draws,2);
+  assert.equal(JSON.stringify(seed),before);return{default:SOURCE_NAMES.hatch,constructor:choice,draws};
+}
 export async function selfTest(){vanR2SelfTest();await startupStockSelfTest();
-  await taxiOfferSelfTest();
-  const seed={v:2,area:'ujezd',at:1,car:null,clock:43200,heading:0,lat:50.079845779217706,lon:14.407037721644969,street:null,money:400,ticket:null,health:100,heat:0,weather:{kind:'clear',fixed:true},jobs:{done:{},failed:0,earned:0},rep:{},future:{keep:'\ud800'}};
+  await taxiOfferSelfTest();await selfTestHatch();
+  const seed=testSeed();
   const before=JSON.stringify(seed),d=deriveSeed(seed);assert.equal(JSON.stringify(seed),before);assert.equal(d.car.variant,NAME);assert.equal(d.future.keep,'\ud800');
   assert((await sourceValidator()).upgrade(d),'actual save.ts rejects named Sedan seed');
-  for(const kind of ['suv','estate','taxi','coupe','pickup']){const c=deriveSeed(seed,kind,'ujezd',null,true);assert.equal(c.car.variant,null);assert((await sourceValidator()).upgrade(c),'actual save.ts rejects constructor request');}
+  for(const kind of ['hatch','suv','estate','taxi','coupe','pickup']){const c=deriveSeed(seed,kind,'ujezd',null,true);assert.equal(c.car.variant,null);assert((await sourceValidator()).upgrade(c),'actual save.ts rejects constructor request');}
   const van=deriveSeed(seed,'van');assert.equal(van.car.variant,null);assert(!('ram'in van.car));assert((await sourceValidator()).upgrade(van),'actual save.ts rejects base Van seed');
   const suv=deriveSeed(seed,'suv');assert.equal(suv.car.variant,SOURCE_NAMES.suv);assert(!('ram'in suv.car));assert((await sourceValidator()).upgrade(suv),'actual save.ts rejects named SUV seed');
   const missing=structuredClone(van);delete missing.car.variant;assert(!(await sourceValidator()).upgrade(missing),'actual source requires variant:null');
