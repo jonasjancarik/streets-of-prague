@@ -169,14 +169,15 @@ impl Assets {
     pub fn start_population(&self) -> super::Population {
         self.population
     }
-    pub fn view(&self, mvp: &Mvp, graph: &sop_core::network::GraphBudget) -> Result<CycleView> {
-        CycleView::new_population(
+    pub fn view(&self, mvp: &Mvp, cache: &Cache<PreparedTile>) -> Result<CycleView> {
+        ensure!(cache.owns_temporary_cpu(&self._cycles),"cycle picture same model Cache");
+        CycleView::new_population_cached(
             self.cycles.clone(),
             &mvp.avatar,
             self.detailed.clone(),
             sop_world::models::avatar::source_outfit,
             self.population.people(),
-            graph,
+            cache,
         )
     }
     /// Caller prepays every resident in the existing Source actor owner.

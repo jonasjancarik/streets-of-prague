@@ -192,7 +192,6 @@ struct Detailed {
 }
 pub struct CycleView {
     cycle_limit:usize,
-    parked_memory:Option<sop_world::streaming::TemporaryCpu>,
     _memory:Option<sop_core::network::GraphMemory>,
     pub assets: Arc<CycleAssets>,
     slots: Vec<Option<Slot>>,
@@ -233,6 +232,12 @@ pub struct CycleView {
     natural:Option<Box<natural::Cohort>>,
     #[cfg(not(target_arch="wasm32"))]
     original:Option<Arc<crate::native_avatar_donor_data::Original>>,
+    parked_memory:Option<sop_world::streaming::TemporaryCpu>,
+    // Browser picture rows/controllers belong to the same Cache as their
+    // immutable models, rather than consuming the semantic City Graph. Last
+    // field: all actual picture storage is destroyed before its loan refunds.
+    #[cfg(any(target_arch="wasm32",test))]
+    cache_memory:Option<sop_world::streaming::TemporaryCpu>,
 }
 /// The SELF cycle packet the bank actually committed: ID, exact frame and the
 /// renderer that holds it. Cleared before every publication attempt.
@@ -267,6 +272,8 @@ impl CycleView {
     /// Census-funded logical Moto CPU rows. This does not enlarge mounted
     /// people, packet banks, a model cache, GPU buffers or the physical union.
     pub fn prepare_parked<T>(&mut self,cache:&sop_world::streaming::Cache<T>,motos:usize)->Result<bool>{
+        #[cfg(any(target_arch="wasm32",test))]
+        ensure!(self.cache_memory.as_ref().is_none_or(|m|cache.owns_temporary_cpu(m)),"cycle picture growth same Cache");
         let required=MAX_CYCLES.checked_add(motos).context("parked Moto census overflow")?;
         if required<=self.cycle_limit{return Ok(true);}
         let buckets=required.checked_mul(8).map(|n|n.div_ceil(7)).and_then(usize::checked_next_power_of_two).context("parked Moto lookup size")?;
@@ -312,6 +319,7 @@ impl CycleView {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub fn new_source_bounded(assets:Arc<CycleAssets>,model:&Model,prepared:Arc<PreparedAvatar>,resolver:OutfitResolver,budget:&sop_core::network::GraphBudget)->Result<Self>{let mut view=Self::new_bounded(assets,model,prepared,resolver,budget)?;view.natural=Some(natural::Cohort::new(budget)?);Ok(view)}
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn new_population(assets: Arc<CycleAssets>, model: &Model, prepared: Arc<PreparedAvatar>,
         resolver: OutfitResolver, crowd_capacity: usize, budget: &sop_core::network::GraphBudget) -> Result<Self> {
         let cohort = crowd_capacity.checked_add(SIMPLE_RIDERS).context("Source combined cohort overflow")?;
@@ -324,6 +332,18 @@ impl CycleView {
         {view.natural=Some(natural::Cohort::new(budget)?);ensure!(view._memory.as_ref().unwrap().bytes()+view.natural.as_ref().unwrap().fixed_credit()==Self::source_population_fixed_bytes(cohort),"complete Source M013 fixed owner invoice");}
         Ok(view)
     }
+    #[cfg(any(target_arch="wasm32",test))]
+    pub(crate) fn new_population_cached<T>(assets:Arc<CycleAssets>,model:&Model,prepared:Arc<PreparedAvatar>,
+        resolver:OutfitResolver,crowd_capacity:usize,cache:&sop_world::streaming::Cache<T>)->Result<Self>{
+        let cohort=crowd_capacity.checked_add(SIMPLE_RIDERS).context("Source combined cohort overflow")?;
+        ensure!(cohort.checked_add(2).is_some_and(|n|n<=simple_people::MAX_SOURCE_INSTANCES),"Source combined people capacity");
+        let memory=cache.reserve_temporary_cpu(Self::population_bytes(cohort)).context("Source cycle/full Crowd picture Cache prepayment")?;
+        let mut view=Self::new_configured(assets,model,prepared,resolver,cohort,true)?;
+        ensure!(view.retained_bytes()<=memory.bytes(),"Source cycle/full Crowd picture invoice");
+        view.cache_memory=Some(memory);Ok(view)
+    }
+    #[cfg(any(target_arch="wasm32",test))]
+    pub(crate) fn cache_credit_bytes(&self)->usize{self.cache_memory.as_ref().map_or(0,|p|p.bytes())}
     /// Cold same-donor owner. Every eligible actual M013 occupant shares one
     /// evaluator and prepaid packets; other donors keep the genuine FigureKit
     /// fallback. Per-identity mounted weights never allocate a controller.
@@ -391,6 +411,8 @@ impl CycleView {
             natural:None,
             #[cfg(not(target_arch="wasm32"))]
             original:None,
+            #[cfg(any(target_arch="wasm32",test))]
+            cache_memory:None,
         })
     }
     /// Readonly SELF receipt (Source CarPool.matrixOf): the exact frame the
@@ -1142,3 +1164,46 @@ impl CycleView {
 }
 
 pub(crate) fn simple_capacity_with_inspector()->usize{MAX_COHORT+2}
+
+// Target-sized nominal Source room used by the actual cold Graph invoice.
+#[cfg(target_arch="wasm32")]
+const _: ()=assert!(CycleView::population_bytes(2480)==2_941_056);
+
+#[cfg(test)]
+mod cache_picture_tests{
+    use super::*;
+    #[test]
+    #[ignore="requires actual FigureKit/M013; SOP_NATIVE_PUBLIC"]
+    fn actual_cycle_picture_cache_current_candidate_refusal_and_last_drop(){
+        use sop_world::streaming::{Budget,Cache};
+        let root=std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").expect("actual public models"));
+        let figures=std::fs::read(root.join("figures.glb")).unwrap();
+        let model=Model::decode(&figures,true).unwrap();
+        let assets=CycleAssets::prepare(&model,&figures).unwrap();
+        let read=|p|std::fs::read(root.join("rocketbox").join(p)).unwrap();
+        let prepared=Arc::new(PreparedAvatar::prepare(sop_world::models::avatar::AvatarChoice::new(9).unwrap(),
+            &read("male-adult-07.glb"),&read("clips.bin"),&read("actions.bin"),
+            sop_world::models::avatar::AvatarAppearance{look:None,outfit:-1}).unwrap());
+        let people=2416;
+        let quote=CycleView::population_bytes(people+SIMPLE_RIDERS);
+        let make=|cache:&Cache<()>|CycleView::new_population_cached(assets.clone(),&model,prepared.clone(),sop_world::models::avatar::source_outfit,people,cache);
+        let refused=Cache::new(Budget{cpu_bytes:quote-1,..Default::default()}).unwrap();
+        assert!(make(&refused).is_err());assert_eq!(refused.counts().cpu_bytes,0);
+        let cache=Cache::new(Budget{cpu_bytes:2*quote,..Default::default()}).unwrap();
+        let mut current=Box::new(make(&cache).unwrap());
+        assert!(current.retained_bytes()<=quote);assert_eq!(current.cache_credit_bytes(),quote);
+        let candidate=Box::new(make(&cache).unwrap());
+        assert_eq!(cache.counts().cpu_bytes,2*quote);
+        assert!(make(&cache).is_err());assert_eq!(cache.counts().cpu_bytes,2*quote);
+        drop(candidate);assert_eq!(cache.counts().cpu_bytes,quote);
+        let foreign=Cache::<()>::new(Budget{cpu_bytes:quote,..Default::default()}).unwrap();
+        assert!(current.prepare_parked(&foreign,0).is_err());
+        assert_eq!((foreign.counts().cpu_bytes,cache.counts().cpu_bytes),(0,quote));
+        assert_eq!(current.people_capacity(),people+SIMPLE_RIDERS);
+        let escaped=current;
+        drop((assets,prepared,model));
+        assert_eq!(cache.counts().cpu_bytes,quote);
+        drop(escaped);assert_eq!(cache.counts().cpu_bytes,0);
+        eprintln!("actual full-cycle picture Native-test quote={quote}; current+candidate={}",2*quote);
+    }
+}

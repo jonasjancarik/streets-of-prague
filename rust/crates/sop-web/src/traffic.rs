@@ -177,7 +177,7 @@ impl City{
         self.crowd.sync_graph(&self.roads.walk,self.roads.revision())?;
         self.metadata=None;Ok(())
     }
-    pub fn bytes(&self)->usize{self._credit.bytes()+self.pictures.as_ref().map_or(0,|p|p.bytes())+self.queued.as_ref().map_or(0,|(_,_,p)|p.bytes())}
+    pub fn bytes(&self)->usize{self._credit.bytes()+self.view.as_ref().map_or(0,|v|v.cache_credit_bytes()+v.parked_credit_bytes())+self.pictures.as_ref().map_or(0,|p|p.bytes())+self.queued.as_ref().map_or(0,|(_,_,p)|p.bytes())}
     pub fn graph_bytes(&self)->usize{self._graph_credit.bytes()}
     pub(crate) fn graph_owner(&self)->std::sync::Arc<sop_world::streaming::TemporaryCpu>{self._graph_credit.clone()}
     pub fn status(&self)->serde_json::Value{
