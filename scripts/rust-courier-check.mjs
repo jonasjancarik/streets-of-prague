@@ -73,10 +73,40 @@ export function checkPrimaryHdrCapture(s){
  }
  return h;
 }
-export async function observeOriginalHdr({call,shot}){
+function assertGlowSelection(s,on,readSetting){
+ assert.equal(s.settings.graphics.view.glow,on,'accepted Graphics Glow');
+ assert.equal(s.shared_lighting.post.state.tier_glow,on,'Glow did not reach actual post owner');
+ assert.equal(s.shared_lighting.post.settings.glow,on);
+ assert.equal(readSetting('graphics'),'custom','Source graphics selection not persisted');
+ assert.equal(JSON.parse(readSetting('graphicsCustom')).post,on,'Source graphicsCustom.post not persisted');
+}
+export async function observeOriginalHdr({call,shot,readSetting}){
  let s=await call({op:'status'});const body=originalHatch(s),before={money:s.progress.money,progress:structuredClone(mission(s).progress)};
- const views=[];for(const view of ['eye','third']){s=await shot('primary-original-hatch-'+view,view);assert.equal(originalHatch(s),body);assert.equal(mission(s).state,'idle');assert.deepEqual({money:s.progress.money,progress:mission(s).progress},before);views.push({view,camera:s.camera,hdr:checkPrimaryHdrCapture(s)});}
- return{completed:false,capture_completed:true,body,before,views,scope:'ordinary Original Hatch entry plus Eye/TPV primary-HDR/final-PNG diagnosis only; no job, route, recovery or visual acceptance claim'};
+ assert.equal(s.shared_lighting.post.settings.glow,true,'comparison starts with actual Source Glow on');
+ const views=[];
+ async function capture(label,view,glow){
+  const clock=s.progress.clock;s=await shot(label,view);assert.equal(originalHatch(s),body);assert.equal(mission(s).state,'idle');assert.deepEqual({money:s.progress.money,progress:mission(s).progress},before);
+  assert(s.progress.clock>=clock,'ordinary capture steps reversed the clock');assert.equal(s.shared_lighting.post.settings.glow,glow);
+  views.push({view,label,glow,clock_before:clock,clock:s.progress.clock,camera:s.camera,hdr:checkPrimaryHdrCapture(s)});
+ }
+ async function glow(on){
+  s=await call({op:'status'});assert(!s.game.paused&&!s.settings.open);
+  const held={clock:s.progress.clock,elapsed:s.game.elapsed,car:structuredClone(s.game.car)};
+  async function command(op,action){s=await call({op,action});assert.deepEqual({clock:s.progress.clock,elapsed:s.game.elapsed,car:s.game.car},held,'ordinary paused Glow edit changed body/clock');assert.equal(originalHatch(s),body);return s;}
+  await command('pause_menu','toggle');assert(s.game.paused&&s.pause_menu.state.open);
+  for(let n=0;n<7&&s.pause_menu.state.selected!==5;n++)await command('pause_menu','down');assert.equal(s.pause_menu.state.selected,5);
+  await command('pause_menu','activate');assert(s.settings.open&&s.game.paused&&s.settings.page==='Main');
+  for(let n=0;n<7&&s.settings.selected!=='Graphics';n++)await command('settings','down');assert.equal(s.settings.selected,'Graphics');
+  await command('settings','activate');assert.equal(s.settings.page,'Graphics');
+  for(let n=0;n<6&&s.settings.selected!=='Glow';n++)await command('settings','down');assert.equal(s.settings.selected,'Glow');assert.equal(s.settings.graphics.view.glow,!on);assert.equal(s.settings.graphics.view.glow_fixed,false);
+  const refusals=s.settings.graphics.refusals;await command('settings','activate');assert.equal(s.settings.graphics.refusals,refusals,s.settings.graphics.last_error??'Glow refused');assertGlowSelection(s,on,readSetting);
+  await command('settings','back');assert.equal(s.settings.page,'Main');await command('settings','back');assert(!s.settings.open);await command('pause_menu','close');assert(!s.game.paused);
+ }
+ await capture('primary-original-hatch-eye','eye',true);
+ await glow(false);await capture('primary-original-hatch-eye-glow-off','eye',false);
+ await glow(true);await capture('primary-original-hatch-eye-glow-restored','eye',true);
+ await capture('primary-original-hatch-third','third',true);
+ return{completed:false,capture_completed:true,body,before,views,settings:{graphics:readSetting('graphics'),graphicsCustom:readSetting('graphicsCustom')},scope:'ordinary Original Hatch entry plus Eye Glow on/off/restored and TPV primary-HDR/final-PNG diagnosis only; no job, route, recovery or visual acceptance claim'};
 }
 export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,walkingArrival,portraitReview,portraitOnly=false}){
   let s=await call({op:'status'}),m=mission(s);originalHatch(s);assert.equal(m.state,'idle');
@@ -141,6 +171,8 @@ export async function selfTest(){await routeTest();const plan={from:{x:0,y:0},to
   }
   const hdr={format:'Rgba16Float',source_generation:1,samples_per_pixel:4,world_extent:[960,640],output_extent:[960,640],samples:Array.from({length:4},()=>({world_pixel:[480,80],output_pixel:[480,80],half_bits:[0x3c00,0,0x7c00,0x7e01],finite:[true,true,false,false],rgba:[1,0,null,null]}))};
   const capture={capture_primary_hdr:hdr,capture_samples:4,size:[960,640]};checkPrimaryHdrCapture(capture);
+  for(const on of [false,true]){const status={settings:{graphics:{view:{glow:on}}},shared_lighting:{post:{state:{tier_glow:on},settings:{glow:on}}}},read=name=>name==='graphics'?'custom':JSON.stringify({post:on});assertGlowSelection(status,on,read);assert.throws(()=>assertGlowSelection(status,!on,read));assert.throws(()=>assertGlowSelection(status,on,name=>name==='graphics'?'high':read(name)));assert.throws(()=>assertGlowSelection(status,on,name=>name==='graphicsCustom'?JSON.stringify({post:!on}):read(name)));}
+
   for(const change of [s=>s.capture_primary_hdr=null,s=>s.capture_primary_hdr.samples[0].rgba[2]=0,s=>s.capture_primary_hdr.samples[0].finite[2]=true,s=>s.capture_primary_hdr.samples[0].world_pixel[0]=960,s=>s.capture_primary_hdr.source_generation=-1]){const changed=structuredClone(capture);change(changed);assert.throws(()=>checkPrimaryHdrCapture(changed));}
   // Execute the unmodified Source classic step, including exact radius/speed
   // boundaries and its separate carry/end calls. No browser or game is started.
