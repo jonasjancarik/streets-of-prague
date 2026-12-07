@@ -5,15 +5,17 @@ use anyhow::Context;
 use crate::physics_source::{Collector, Kind, Provenance, Role};
 
 impl World {
-    pub(super) fn add_tunnels(&mut self, mut capture: Option<&mut Collector<'_>>,profile:crate::ground_work::Profile) -> Result<()> {
+    pub(super) fn add_tunnels(&mut self, mut capture: Option<&mut Collector<'_>>,profile:crate::ground_work::Profile,mut staged:Option<(&mut physics::RenderParts,physics::StageScope)>,cancel:Option<&dyn Fn()->bool>) -> Result<()> {
         let captured = capture.is_some();
         let m = &self.tiles[0].metadata;
         let lines = crate::roads::level_lines(m, &self.levels)?;
+        let lines_bytes=std::mem::size_of_val(&lines)+lines.capacity()*std::mem::size_of::<crate::roads::LevelLine>()+lines.iter().map(|l|l.pts.capacity()*16).sum::<usize>();
         let mut mesh = Mesh::default();
         for (k, (l, s)) in self.levels.iter().zip(&m.structures).enumerate() {
             if s.kind != crate::levels::Kind::Tunnel {
                 continue;
             }
+            ensure!(!cancel.is_some_and(|f|f()),"Source tunnel cancelled");
             let height = |x, y| {
                 self.level_floor(l, s, x, y)
             };
@@ -134,10 +136,32 @@ impl World {
                     p.double_sided.push(0..p.vertices.len());
                 }
             }
-            physics::append(&mut mesh, floor, captured,profile).context("R1 tunnel floor append")?;
-            physics::append(&mut mesh, sides, captured,profile).context("R1 tunnel sides append")?;
-            physics::append(&mut mesh, shell.roof, captured,profile).context("R1 tunnel soffit append")?;
-            physics::append(&mut mesh, shell.walls, captured,profile).context("R1 tunnel lining append")?;
+            if let Some((parts,scope))=staged.as_mut(){
+                // Native already owns a component Chunk collector. Keep each
+                // authored level/family rather than copying all tunnel levels
+                // into a second giant raw Mesh. The generators/capture order
+                // above and every material/sidedness word remain unchanged.
+                let ways_bytes=std::mem::size_of_val(&ways)+ways.capacity()*std::mem::size_of::<Vec<[f64;2]>>()+ways.iter().map(|p|p.capacity()*16).sum::<usize>();
+                let inputs=crate::streaming::checked_bytes([lines_bytes,ways_bytes])?;
+                let components=[floor,sides,shell.roof,shell.walls];
+                let mut siblings=crate::streaming::checked_bytes(components.iter().map(crate::pavement_laying::mesh_bytes))?;
+                ensure!(siblings.checked_add(inputs).is_some_and(|n|n<=physics::RENDER_APPEND_BYTES),"Native tunnel source families exceed existing raw owner budget");
+                for component in components{
+                    siblings=siblings.checked_sub(crate::pavement_laying::mesh_bytes(&component)).context("tunnel sibling release")?;
+                    let mut current=*scope;
+                    current.other_meshes=crate::streaming::checked_bytes([current.other_meshes,inputs,siblings])?;
+                    // The full bounded Collector allocation was prepaid by the
+                    // caller; it can grow while later levels emit source faces.
+                    current.capture=capture.as_deref().map_or(0,Collector::construction_limit_bytes);
+                    self.structure_triangles+=component.vertices.len()/3;
+                    parts.stage(component,current,profile,cancel)?;
+                }
+            }else{
+                physics::append(&mut mesh, floor, captured,profile).context("R1 tunnel floor append")?;
+                physics::append(&mut mesh, sides, captured,profile).context("R1 tunnel sides append")?;
+                physics::append(&mut mesh, shell.roof, captured,profile).context("R1 tunnel soffit append")?;
+                physics::append(&mut mesh, shell.walls, captured,profile).context("R1 tunnel lining append")?;
+            }
         }
         self.structure_triangles += mesh.vertices.len() / 3;
         physics::append(&mut self.mesh, mesh, captured,profile).context("R1 complete tunnel append")?;
